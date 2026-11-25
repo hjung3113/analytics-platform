@@ -2,8 +2,8 @@
   "name": "@ap/tsconfig",
   "private": true,
   "version": "0.0.0",
-  "files": ["base.json", "bin"],
-  "exports": { "./base.json": "./base.json" },
+  "files": ["base.json", "bin", "sdk-dist-env.d.ts"],
+  "exports": { "./base.json": "./base.json", "./sdk-dist-env.d.ts": "./sdk-dist-env.d.ts" },
   "bin": { "ap-tsc": "./bin/ap-tsc.mjs" },
   "dependencies": { "typescript7": "npm:typescript@7.0.2" }
 }
