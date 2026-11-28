@@ -58,7 +58,12 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // Writes and traversals publish here before React renders. A newer arrival also supersedes a pending rewrite.
   const latestArrival = useRef(arrival);
   // The sidebar pick (saved-view/my-menus.ts): this provider only calls it at its write points.
-  const { pick, visit: myMenuVisit, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, usageNav });
+  const isOnMenu = useCallback((menuId: string) => {
+    const [path = ''] = latestArrival.current.url.split('?');
+    const route = matchRoute(path);
+    return route?.menu.id === menuId && !route.viaAlias;
+  }, [matchRoute]);
+  const { pick, visit: myMenuVisit, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu });
   const readAddress = useCallback(() => latestArrival.current, []);
   // Unsaved-edit guard (ADR-0115). `idxRef`: this entry's position in the Kernel's own writes (`apIdx`), null where the boundary keeps no state.
   const [bootIdx] = useState(() => readHistoryIdx(location.readState?.()));

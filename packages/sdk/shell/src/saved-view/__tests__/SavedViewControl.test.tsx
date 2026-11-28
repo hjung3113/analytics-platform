@@ -1532,6 +1532,60 @@ describe('My Menus sidebar', () => {
     expect(nextFocus).toHaveFocus();
   });
 
+  // #3249 (1): a waiting pick lands after the user clicked the page; body focus there is the user's, not the pick's.
+  it('leaves body focus alone when a clean sidebar pick lands after the user clicked the page', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine, shared], { 'u1:home': mine.id });
+    const pending = deferred<void>();
+    const list = store.list;
+    const read = vi.spyOn(store, 'list').mockImplementation(async key => {
+      await pending.promise;
+      return list(key);
+    });
+    mountMyMenus(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`);
+    const link = within(await screen.findByRole('region', { name: '내 메뉴' })).getByRole('link', { name: /공유 뷰.*home/ });
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    await user.click(link);
+    await user.tab({ shift: true });
+    await user.click(document.body);
+    expect(document.body).toHaveFocus();
+    await act(async () => pending.resolve(undefined));
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 공유 뷰'));
+    expect(link).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
+  // #3249 (2): «save and switch» finishes after the user moved to another menu; the row still in the sidebar must not take focus there.
+  it('does not refocus the sidebar row when a sidebar save-and-switch completes after navigation', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine, shared]);
+    const pending = deferred<void>();
+    const update = store.update;
+    const write = vi.spyOn(store, 'update').mockImplementation(async (...args) => {
+      await pending.promise;
+      return update(...args);
+    });
+    mountMyMenus(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`);
+    await user.click(await screen.findByRole('link', { name: /포토 뷰.*home/ }));
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
+    act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+    const second = within(section()).getByRole('link', { name: /공유 뷰.*home/ });
+    await user.click(second);
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '저장하고 이동' }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The dialog this pick opened hands focus back to the row once.
+    await waitFor(() => expect(second).toHaveFocus());
+    await act(async () => { platform.navigate(`/live?scopeId=MEM&${period}`); });
+    expect(platform.route?.menu.id).toBe('live');
+    act(() => second.blur());
+    expect(document.body).toHaveFocus();
+    await act(async () => pending.resolve(undefined));
+    expect(second).toBeInTheDocument();
+    expect(second).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
   // Sidebar focus return after a retired pick lands on the body: #3249.
   it('does not warn on the next screen when a pending picker save-and-switch completes after navigation', async () => {
     const user = userEvent.setup();

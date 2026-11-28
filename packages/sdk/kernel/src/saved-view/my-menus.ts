@@ -4,7 +4,11 @@ import { AppContext, type UsageNavTrail } from '../platform/contexts';
 import type { SelectOutcome } from './useSavedViews';
 
 type OpenMyMenuOptions = {
-  focusOrigin?: () => void;
+  /**
+   * Returns focus to the sidebar row. `released`: the dialog this pick opened has just closed and let focus fall to the page body, so the
+   * row may reclaim it from the body; otherwise only focus still on the row counts.
+   */
+  focusOrigin?: (released?: boolean) => void;
   onOutcome?: (outcome: SelectOutcome) => void;
 };
 
@@ -37,10 +41,12 @@ type PickRoute = { menu: { id: string }; viaAlias?: boolean } | null | undefined
  * The main screen's sidebar pick: the one live pick, when a committed write keeps or drops it, and how a sidebar row opens a view.
  * `MainScreenProvider` calls the members at its write points; every rule about a pick lives here.
  */
-export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav }: {
+export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu }: {
   isCurrentGeneration: () => boolean;
   canOpen: (menuId: string) => boolean;
   usageNav: { current: UsageNavTrail };
+  /** Whether the latest accepted address is still on this menu (no alias): a pick whose screen moved away never moves focus (#3249). */
+  isOnMenu: (menuId: string) => boolean;
 }) {
   // `active` is read by writes and async callbacks before React renders; `stored` is what the screen renders with.
   const active = useRef<MyMenuPick | undefined>(undefined);
@@ -78,12 +84,13 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav }: {
    */
   const open = useCallback((route: PickRoute, commit: PickCommit, ...[menuId, viewId, href, options]: Parameters<OpenMyMenu>) => {
     if (!isCurrentGeneration() || !canOpen(menuId)) return;
+    const focusOrigin = options?.focusOrigin;
     const sameMenu = route?.menu.id === menuId && !route.viaAlias;
     const request: MyMenuPick = createMyMenuPick({
       menuId, viewId, kind: sameMenu ? 'current' : 'arrival', generation: isCurrentGeneration,
       isCurrent: () => active.current === request && isCurrentGeneration() && canOpen(menuId),
       ...(sameMenu ? {
-        focusOrigin: options?.focusOrigin,
+        focusOrigin: focusOrigin && (released => { if (isOnMenu(menuId)) focusOrigin(released); }),
         accept: () => {
           if (!isCurrentGeneration() || !canOpen(menuId)) return;
           usageNav.current.via = 'my-menus';
@@ -99,7 +106,7 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav }: {
     const prior = usageNav.current.via;
     usageNav.current.via = 'my-menus';
     if (!commit(href, 'push', { focus: 'page', myMenuPick: request })) usageNav.current.via = prior;
-  }, [isCurrentGeneration, canOpen, usageNav]);
+  }, [isCurrentGeneration, canOpen, usageNav, isOnMenu]);
 
   return { pick, visit, admits, settle, drop, open };
 }
@@ -124,7 +131,7 @@ const noSubscribe = () => () => {};
 export function useMyMenus(): {
   revision: number;
   open?: OpenMyMenu;
-  selectionRequest?: { take: () => string | null; focusOrigin?: () => void };
+  selectionRequest?: { take: () => string | null; focusOrigin?: OpenMyMenuOptions['focusOrigin'] };
 } {
   const changes = useContext(AppContext)?.internal.savedViewChanges;
   const navigation = useContext(MyMenuPickContext);
