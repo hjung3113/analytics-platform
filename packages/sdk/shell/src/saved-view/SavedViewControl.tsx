@@ -412,7 +412,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       saveBlock={saveBlock}
     />
     <ViewManagement
-      open={manageOpen} onOpenChange={next => { setManageOpen(next); if (!next) { reviewAttempt.current += 1; setReturnFocus(n => n + 1); } }} entries={items} diagnoses={diagnoses} requests={requests} currentUserId={userId} personName={id => people.get(id) ?? id} groupName={id => groupNames.get(id) ?? id}
+      open={manageOpen} onOpenChange={next => { setManageOpen(next); if (!next) { reviewAttempt.current += 1; setReturnFocus(n => n + 1); } }} entries={items} diagnoses={diagnoses} requests={requests} currentUserId={userId} personName={ownerName} groupName={id => groupNames.get(id) ?? id}
       onOpenReview={openReview ? id => { void startReview(id); } : undefined}
       onDecide={async (id, decision, noteText, expectedVersion) => { return views.decide(id, decision, noteText, { expectedVersion }); }}
       onRevoke={async (id, expectedVersion) => { return views.revoke(id, { expectedVersion }); }}

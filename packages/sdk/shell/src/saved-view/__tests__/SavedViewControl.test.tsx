@@ -1120,9 +1120,9 @@ describe('late shell completions after the surface changed (C1)', () => {
 
 describe('person names come from exact lookup (#1105)', () => {
   const owned = (id: string, ownerId: string, over: Record<string, unknown> = {}) => viewOf({ id, name: `뷰 ${id}`, kind: 'menu-view', ownerId, menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null, context: {}, ...over } as never);
-  const withLookup = (lookup: (ids: readonly string[], signal?: AbortSignal) => Promise<readonly { userId: string; displayName: string; affiliation: string }[]>, store: FakeViewStore) => {
+  const withLookup = (lookup: (ids: readonly string[], signal?: AbortSignal) => Promise<readonly { userId: string; displayName: string; affiliation: string }[]>, store: FakeViewStore, as = session) => {
     window.history.replaceState(null, '', `/?scopeId=MEM&${period}`);
-    return render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, lookupPeople: lookup })} savedViews={store}><Probe /><GlobalContextBar /><ToastProbe /></PlatformProvider></I18nProvider>);
+    return render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => as, lookupPeople: lookup })} savedViews={store}><Probe /><GlobalContextBar /><ToastProbe /></PlatformProvider></I18nProvider>);
   };
   const openManage = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
@@ -1138,6 +1138,18 @@ describe('person names come from exact lookup (#1105)', () => {
     const dialog = await openManage(user);
     await within(dialog).findAllByText(/먼 사람/);
     expect(lookup.mock.calls.map(c => [...c[0]])).toEqual([['u-far']]);
+  });
+
+  // The session user is never looked up, so a self-owned view outside every group needs the session's own name.
+  it('names the current user on their own views when they belong to no group (#3254)', async () => {
+    const user = userEvent.setup();
+    const me = testSession(['platform:view'], { user: { name: 'Mock Admin' } });
+    const lookup = vi.fn(async () => []);
+    withLookup(lookup, createFakeViewStore([owned('mine', me.user.id)]), me);
+    const dialog = await openManage(user);
+    await within(dialog).findAllByText(/Mock Admin/);
+    // The row label is one text node (owner · time), so check the row's whole text for the raw id.
+    expect(within(dialog).getByRole('button', { name: /뷰 mine/ })).not.toHaveTextContent(new RegExp(`\\b${me.user.id}\\b`));
   });
 
   it('chunks more than 200 ids and falls back to the opaque id when a lookup fails', async () => {
