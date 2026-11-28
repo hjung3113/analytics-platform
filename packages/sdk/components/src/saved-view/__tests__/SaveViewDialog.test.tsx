@@ -76,6 +76,13 @@ describe('SaveViewDialog', () => {
     expect(onSubmit).toHaveBeenCalledWith({ mode: 'new', unit: 'condition-set', name: '뷰1', visibility: 'team' });
   });
 
+  it('describes a choice by its hint and leaves a choice without one undescribed', () => {
+    view({ visibilityOptions: [{ value: 'private', label: '나만' }, { value: 'share', label: '공유 대상 지정…', hint: '저장 뒤 공유 대상 창이 열립니다.' }] });
+    expect(screen.getByRole('radio', { name: '공유 대상 지정…' })).toHaveAccessibleDescription('저장 뒤 공유 대상 창이 열립니다.');
+    expect(screen.getByText('저장 뒤 공유 대상 창이 열립니다.')).toBeVisible();
+    expect(screen.getByRole('radio', { name: '나만' })).not.toHaveAttribute('aria-describedby');
+  });
+
   it('updates the current view without a name field', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn().mockResolvedValue({ ok: true, value: null });

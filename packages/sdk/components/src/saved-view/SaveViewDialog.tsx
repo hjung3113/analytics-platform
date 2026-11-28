@@ -4,7 +4,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { failureText, panelBadgeText, summarizeContext } from './text';
-import { VisibilityOptionsPicker } from './VisibilityOptionsPicker';
+import { VisibilityOptionsPicker, type VisibilityOption } from './VisibilityOptionsPicker';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
 
 /** What this dialog saves: views only. Custom groups (`custom-group`) are saved from the target dialog (ADR-0164). */
@@ -28,7 +28,7 @@ export type SaveViewDialogProps = {
   /** Read-only summary of the panels the view carries and the values left out of it. */
   panels?: { count: number; excluded?: readonly string[] };
   /** Audience choices for a new view (first is the default); chosen only by the final save. */
-  visibilityOptions?: readonly { value: string; label: string }[];
+  visibilityOptions?: readonly VisibilityOption[];
   /** Where focus goes when the dialog closes (e.g. the save menu button). Without it, the element focused when the dialog opened is used if it is still on the page. */
   returnFocusRef?: RefObject<HTMLElement | null>;
   saveBlock?: SaveBlock;
