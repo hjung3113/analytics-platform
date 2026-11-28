@@ -107,8 +107,11 @@ export default function EquipmentMaster() {
       bulkSelectionActions={selection => selection.kind === 'all' ? <span className="text-xs text-text-secondary">{m('equipmentMasterAnalyzeAllHint')}</span> : null}
       bulkActions={ids => <Button asChild size="sm"><PlatformLink href={linkTo('productivity-overview', { global: { selection: ids } })}>{m('equipmentMasterAnalyzeSelectedEquipment')}</PlatformLink></Button>}
       // Table-owned export (#173): the page only says how to read the rows; the table builds the file.
-      exportRows={(request, signal) => exports.fetch(exportParams({ q }, request), signal)}
-      exportFilterSummary={exportFilterSummary({ q }, lang)} exportContext={equipmentExportEndpoint.context}
+      export={{
+        rows: (request, signal) => exports.fetch(exportParams({ q }, request), signal),
+        filterSummary: exportFilterSummary({ q }, lang),
+        context: equipmentExportEndpoint.context,
+      }}
       emptyAction={clearButton}
     /></div>} />
 

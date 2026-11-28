@@ -64,7 +64,7 @@ export type ChartSeries = {
   /** Native step geometry for line series. Omit for a straight line. */
   step?: 'start' | 'middle' | 'end';
   dashed?: boolean;
-  /** Absent = left. `'right'` draws on the Frame's `rightAxis` (a vertical, unstacked chart with `rightAxis` given; otherwise drawn on the left, with a dev warning). */
+  /** Absent = left. `'right'` draws on the Frame's `vertical.rightAxis` (a vertical, unstacked chart with `rightAxis` given; otherwise drawn on the left, with a dev warning). */
   axis?: 'left' | 'right';
 };
 
@@ -154,13 +154,62 @@ export type ChartSelectionAction = {
   onSelect: (selection: Selection) => void;
 };
 
-export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions & ChartReferenceOptions & {
+export type AnalysisChartVerticalOptions = {
+  /** Per x (the exact point string), each entry holds until the next entry; an absent side clears that side. */
+  bounds?: ChartBounds;
+  /** Legend and reading-aid labels; defaults to localized Upper bound / Lower bound / Bound range. */
+  boundLabels?: ChartBoundLabels;
+  /** Fit the left value axis for line-only charts. Omit to keep the zero baseline. */
+  yFit?: boolean;
+  /** A second value axis on the right for series with `axis: 'right'`: its own scale from 0, this unit in the axis name, in the tooltip, the table and CSV headers (`name (unit)`), and `valueFormat` for tooltip, point selector and table values (default: the Frame's `valueFormat`). With stacking, every series is drawn on the left, with a dev warning. `markLines` stay on the left axis. */
+  rightAxis?: { unit: string; valueFormat?: (v: number) => string };
+};
+
+export type AnalysisChartHorizontalOptions = {
+  /** Category axes only. Read-only group spans, no hierarchy or group values. */
+  rowGroups?: ChartRowGroups;
+  /** Category bars on a shared numeric axis. One independent value per row key, in the Frame's unit. Missing, null and non-finite values draw no mark. */
+  categoryValueMarks?: { label: string; byCategory: ReadonlyMap<string, number | null> };
+  /** Category bars only. Labels a row when all displayed series lack a value, including with startAlign. The tooltip, table and CSV use the same text. */
+  emptyCategoryLabel?: string;
+  /**
+   * Category axes only. Controlled row highlight: while the prop is present (null = no row)
+   * the frame never changes its own highlight; it draws a border on that row's bars and a bold category label, and names the row in the selection summary.
+   */
+  activeCategory?: string | null;
+  /** A bar click ('pointer') or the point picker moving to a row ('keyboard'). Row selection and drill activation are separate (06 §16, ADR-0079). */
+  onActiveCategoryChange?: (category: string | null, how: 'pointer' | 'keyboard') => void;
+  /** With `rowPitch`: when `activeCategory` changes from outside, scroll that row into view inside the frame. Never moves focus; a change that came from this frame's own click does not scroll. */
+  revealActive?: boolean;
+  /** Px per row, minimum 24 (WCAG 2.2 2.5.8). The plot becomes `rows × pitch + axes` tall and scrolls inside the frame; category zoom is off, Brush stays. Menus cap the rows through the endpoint's `limits.maxRows` (06 §15). */
+  rowPitch?: number;
+  /**
+   * With `rowPitch`, rows without `rowGroups`: the width of the row-name gutter. Absent = 140 px (unchanged), a number = that width in px (at least 32),
+   * 'auto' = the longest row name's width, never wider than the default; a longer name is cut with … exactly as before. Opt-in for narrow panels.
+   */
+  rowLabelWidth?: 'auto' | number;
+  /** Requires a stacked category chart; otherwise ignored with a dev warning. Visual only: each series gets a lane as wide as its largest value and every row's piece starts at its lane's left edge; values, totals, table and export are unchanged. The value axis shows lane names instead of numbers, and Brush is off (x is no longer one value scale). */
+  startAlign?: boolean;
+  /** Category axes only. Per series (category), outlines the segment with its smallest and the one with its largest value and labels them 최소/최대. `null`, points `isPointSelectable` rejects, hidden series and series with fewer than 2 measured rows are left out. */
+  minMax?: boolean;
+  /** Requires a stacked category chart; otherwise ignored with a dev warning. `segment`: the short value inside each segment that fits; `total`: one total per row; `both`. Absent = no labels. */
+  valueLabels?: ValueLabels;
+};
+
+type AnalysisChartOrientation =
+  | { orientation?: 'vertical'; vertical?: AnalysisChartVerticalOptions; horizontal?: never }
+  | {
+    /** Category axes only: horizontal bars with consumer labels in top-to-bottom order. */
+    orientation: 'horizontal';
+    horizontal?: AnalysisChartHorizontalOptions;
+    vertical?: never;
+  };
+
+export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions & ChartReferenceOptions & AnalysisChartOrientation & {
   /** Use standard plot sizing with a visible card title, optional legend caption below it, and only info and zoom tools. */
   zoomOnly?: boolean;
   /** Selection summary presentation in standard/minimal chrome. Quiet hides resting text visually; full ignores it. Default: standard. */
   summary?: 'standard' | 'quiet';
-  /** Horizontal category charts only; ignored elsewhere with one dev warning. Read-only group spans, no hierarchy or group values. */
-  rowGroups?: ChartRowGroups;
   /** Consumer-given bar-piece or line-point status. Undefined = none. Keep the callback stable, like isPointSelectable; the Frame never judges. */
   pointStatus?: (point: ChartPoint) => ChartStatus | undefined;
   /** Transient hover focus (#2342): `none` (default) keeps other series undimmed and only the hovered series takes ECharts' own emphasis; `series` dims the others. */
@@ -172,15 +221,11 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   description?: ReactNode;
   metricVersion?: string;
   series: ChartSeries[];
-  /** Fit the left value axis for vertical line-only charts. Omit to keep the zero baseline. */
-  yFit?: boolean;
   /** Shown only while Compare is on (e.g. previous period, other group). */
   compareSeries?: ChartSeries[];
   xType?: 'time' | 'category';
   /** Category bars only. Rank the visible values and optionally sum the remaining rows. */
   categoryTopN?: CategoryTopN;
-  /** Category axes only: horizontal bars with consumer labels in top-to-bottom order. */
-  orientation?: 'vertical' | 'horizontal';
   /** Controlled visibility includes current and comparison series IDs. */
   visibleSeriesIds?: readonly string[];
   onVisibleSeriesChange?: (ids: string[]) => void;
@@ -219,21 +264,11 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   pointClickHint?: string;
   /** A line whose `unit` or `metricVersion` is given and differs from this Frame's is not drawn; the Frame says so in a note. Omitted fields leave the line as it is. Not drawn with `startAlign` (x is not one value scale). */
   markLines?: { y: number; label: string; unit?: string; metricVersion?: string }[];
-  /** Horizontal category bars on a shared numeric axis. One independent value per row key, in the Frame's unit. Missing, null and non-finite values draw no mark. */
-  categoryValueMarks?: { label: string; byCategory: ReadonlyMap<string, number | null> };
-  /** Horizontal category bars only. Labels a row when all displayed series lack a value, including with startAlign. The tooltip, table and CSV use the same text. */
-  emptyCategoryLabel?: string;
-  /** Vertical charts only. Per x (the exact point string), each entry holds until the next entry; an absent side clears that side. */
-  bounds?: ChartBounds;
-  /** Legend and reading-aid labels; defaults to localized Upper bound / Lower bound / Bound range. */
-  boundLabels?: ChartBoundLabels;
   extraActions?: ReactNode;
   /** Shows the chart heading in the toolbar row even when compact chrome already has a panel title. */
   headingInToolbar?: boolean;
   /** Menu controls at the start of the chart row, outside More. */
   toolbarStart?: ReactNode;
-  /** A second value axis on the right for series with `axis: 'right'`: its own scale from 0, this unit in the axis name, in the tooltip, the table and CSV headers (`name (unit)`), and `valueFormat` for tooltip, point selector and table values (default: the Frame's `valueFormat`). Vertical, unstacked charts only; with `orientation="horizontal"` or `stacked` every series is drawn on the left, with a dev warning. `markLines` stay on the left axis. */
-  rightAxis?: { unit: string; valueFormat?: (v: number) => string };
   /** Adds a `이미지 복사` button (PNG to the clipboard, or a download when the clipboard is unavailable), shown only when the current menu manifest enables `features.export`. Without a `PlatformProvider` it shows only when `exportActions.exportAllowed` is true (#1953). */
   imageCopy?: boolean;
   /** Adds a `인쇄` button: the same image as `imageCopy`, printed under the chart's title. Same gate as `imageCopy`. */
@@ -260,28 +295,6 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   stackMode?: 'none' | 'stack' | 'percent';
   /** Fill every line when true, or no lines when false. Absent keeps the single solid line default. */
   areaFill?: boolean;
-  /**
-   * Horizontal category charts only (ignored elsewhere, with a dev warning). Controlled row highlight: while the prop is present (null = no row)
-   * the frame never changes its own highlight; it draws a border on that row's bars and a bold category label, and names the row in the selection summary.
-   */
-  activeCategory?: string | null;
-  /** A bar click ('pointer') or the point picker moving to a row ('keyboard'). Row selection and drill activation are separate (06 §16, ADR-0079). */
-  onActiveCategoryChange?: (category: string | null, how: 'pointer' | 'keyboard') => void;
-  /** With `rowPitch`: when `activeCategory` changes from outside, scroll that row into view inside the frame. Never moves focus; a change that came from this frame's own click does not scroll. */
-  revealActive?: boolean;
-  /** Horizontal only: px per row, minimum 24 (WCAG 2.2 2.5.8). The plot becomes `rows × pitch + axes` tall and scrolls inside the frame; category zoom is off, Brush stays. Menus cap the rows through the endpoint's `limits.maxRows` (06 §15). */
-  rowPitch?: number;
-  /**
-   * With `rowPitch`, rows without `rowGroups`: the width of the row-name gutter. Absent = 140 px (unchanged), a number = that width in px (at least 32),
-   * 'auto' = the longest row name's width, never wider than the default; a longer name is cut with … exactly as before. Opt-in for narrow panels.
-   */
-  rowLabelWidth?: 'auto' | number;
-  /** Horizontal + stacked only (ignored elsewhere, with a dev warning). Visual only: each series gets a lane as wide as its largest value and every row's piece starts at its lane's left edge; values, totals, table and export are unchanged. The value axis shows lane names instead of numbers, and Brush is off (x is no longer one value scale). */
-  startAlign?: boolean;
-  /** Horizontal only. Per series (category), outlines the segment with its smallest and the one with its largest value and labels them 최소/최대. `null`, points `isPointSelectable` rejects, hidden series and series with fewer than 2 measured rows are left out. */
-  minMax?: boolean;
-  /** Horizontal + stacked only (ignored elsewhere, with a dev warning). `segment`: the short value inside each segment that fits; `total`: one total per row; `both`. Absent = no labels. */
-  valueLabels?: ValueLabels;
   /** Default true. Set false when the page already explains the `◇ ≥` partial total, to drop the Frame's one-line note. */
   partialTotalNote?: boolean;
   /** How this chart's measure may be recombined. The Frame adds segments itself only when `canClientSum({ reaggregation })`; absent counts as "may not add". */
@@ -444,8 +457,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const previousPeriodId = useId();
   const xType = p.xType ?? 'time';
   const horizontal = xType === 'category' && p.orientation === 'horizontal';
-  const rowGroups = horizontal ? p.rowGroups : undefined;
-  const rawRowGroups = p.rowGroups !== undefined;
+  const { horizontal: horizontalOptions, vertical: verticalOptions } = p;
+  const rowGroups = horizontal ? horizontalOptions?.rowGroups : undefined;
+  const rawRowGroups = horizontalOptions?.rowGroups !== undefined;
   const { stackMode, areaFill, reaggregation: rawReaggregation } = p;
   const mayClientSum = rawReaggregation !== undefined && canClientSum({ reaggregation: rawReaggregation });
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -459,8 +473,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const explicitStack = requestsStack && mayClientSum && !timeStack?.mismatched;
   const stacked = stackMode === undefined ? p.stacked : explicitStack;
   // A stack cannot add values on two scales, and a horizontal chart puts the category on its y axis: both draw everything on the left.
-  const rightActive = !!p.rightAxis && !horizontal && !stacked;
-  const rightUnit = p.rightAxis?.unit;
+  const rightActive = !!verticalOptions?.rightAxis && !stacked;
+  const rightUnit = verticalOptions?.rightAxis?.unit;
   const isRight = (s: ChartSeries) => rightActive && s.axis === 'right';
   const chart = useRef<ECharts | null>(null);
   // Focus anchors for the confirm row (#297 UX): it unmounts on both outcomes, so its handlers hand focus back —
@@ -493,14 +507,13 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     wheelNode.current = node;
     node?.addEventListener('wheel', stopPlainWheel, { capture: true, passive: true });
   }, []);
-  const activeCategory = horizontal ? p.activeCategory : undefined;
-  const rowPitch = horizontal && p.rowPitch !== undefined ? clampRowPitch(p.rowPitch) : undefined;
+  const activeCategory = horizontal ? horizontalOptions?.activeCategory : undefined;
+  const rowPitch = horizontal && horizontalOptions?.rowPitch !== undefined ? clampRowPitch(horizontalOptions.rowPitch) : undefined;
   // The category the last pointer click reported: the row is already visible, so that echo must not scroll.
   const [pointerRequest, setPointerRequest] = useState<string | null>(null);
   const revealedCategory = useRef<string | null | undefined>(undefined);
-  const { startAlign: rawStartAlign, minMax: rawMinMax, valueLabels: rawValueLabels } = p;
-  const rawBounds = p.bounds !== undefined;
-  const rawRightAxis = p.rightAxis !== undefined; const rawHasRight = [...p.series, ...(p.compareSeries ?? [])].some(s => s.axis === 'right');
+  const { startAlign: rawStartAlign, minMax: rawMinMax, valueLabels: rawValueLabels } = horizontalOptions ?? {};
+  const rawRightAxis = verticalOptions?.rightAxis !== undefined; const rawHasRight = [...p.series, ...(p.compareSeries ?? [])].some(s => s.axis === 'right');
   const { categoryTopN: rawTopN } = p;
   const ranksValues = rawTopN?.sortBy !== 'original';
   const unsupportedTopN = !!rawTopN && (xType !== 'category' || (horizontal && !!stacked && !!rawStartAlign)
@@ -513,7 +526,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (!rawTopN || invalidTopN || unsupportedTopN || blockedValueRanking) return undefined;
     return blockedOther ? { ...rawTopN, other: false } : rawTopN;
   }, [rawTopN, invalidTopN, unsupportedTopN, blockedValueRanking, blockedOther]);
-  const { rowPitch: rawRowPitch, activeCategory: rawActive, onActiveCategoryChange, revealActive } = p;
+  const { rowPitch: rawRowPitch, activeCategory: rawActive, onActiveCategoryChange, revealActive } = horizontalOptions ?? {};
   // A misuse warns once while it lasts (an unrelated active-row or callback change re-runs this effect), and again if it goes away and comes back.
   const warned = useRef(new Set<string>());
   useEffect(() => {
@@ -521,25 +534,24 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       if (!misuse) { warned.current.delete(key); return; }
       if (!warned.current.has(key)) { warned.current.add(key); rowFocusDiagnostic(message); }
     };
-    if (!horizontal && (rawRowPitch !== undefined || rawActive !== undefined || onActiveCategoryChange || revealActive)) rowFocusDiagnostic('activeCategory, onActiveCategoryChange, revealActive and rowPitch apply only to orientation="horizontal" with a category x axis; ignored.');
-    if (rawStartAlign && !(horizontal && stacked)) rowFocusDiagnostic('startAlign applies only to a stacked chart with orientation="horizontal"; ignored.');
-    if (rawMinMax && !horizontal) rowFocusDiagnostic('minMax applies only to orientation="horizontal" with a category x axis; ignored.');
-    once('bounds', rawBounds && horizontal, 'bounds applies only to vertical charts; ignored.');
+    if (xType !== 'category' && (rawRowPitch !== undefined || rawActive !== undefined || onActiveCategoryChange || revealActive)) rowFocusDiagnostic('activeCategory, onActiveCategoryChange, revealActive and rowPitch require a category x axis; ignored.');
+    if (rawStartAlign && !(xType === 'category' && stacked)) rowFocusDiagnostic('startAlign requires a stacked category chart; ignored.');
+    if (rawMinMax && xType !== 'category') rowFocusDiagnostic('minMax requires a category x axis; ignored.');
     once('categoryTopNUnsupported', unsupportedTopN, 'categoryTopN requires category bars on a common scale for value ranking and no startAlign; ignored.');
     once('categoryTopNInvalid', invalidTopN, 'categoryTopN.count must be a positive safe integer; ignored.');
     once('categoryTopNValueRanking', blockedValueRanking, 'categoryTopN value ranking across visible series requires reaggregation="sum"; ignored.');
     once('categoryTopNOther', blockedOther, categoryOtherWarning);
-    once('rowGroups', rawRowGroups && !horizontal, 'rowGroups applies only to orientation="horizontal" with a category x axis; ignored.');
-    once('valueLabels', !!rawValueLabels && !(horizontal && stacked), 'valueLabels applies only to a stacked chart with orientation="horizontal"; ignored.');
+    once('rowGroups', rawRowGroups && xType !== 'category', 'rowGroups requires a category x axis; ignored.');
+    once('valueLabels', !!rawValueLabels && !(xType === 'category' && stacked), 'valueLabels applies only to stacked category charts; ignored.');
     once('nonAdditive', stackMode === undefined && !!stacked && rawReaggregation !== undefined && !mayClientSum, `stacked draws a sum of the segments, but reaggregation "${rawReaggregation}" is not additive; draw grouped bars instead.`);
     once('stackModeNonAdditive', requestsStack && !mayClientSum, `stackMode="${stackMode}" requires additive reaggregation="sum"; drawing unstacked series.`);
     once('stackTimeMismatch', !!timeStack?.mismatched, `stackMode="${stackMode}" requires matching timestamps within each mark kind; drawing unstacked series.`);
     once('duplicateTime', !!timeStack?.duplicate, 'duplicate timestamp in a series; using the first observation.');
     once('noReaggregation', stackMode === undefined && !!rawValueLabels && rawValueLabels !== 'segment' && rawReaggregation === undefined, 'valueLabels="total" or "both" without reaggregation: the Frame treats the measure as not additive and draws only serverTotals.');
-    once('rightAxisUnsupported', (rawRightAxis || rawHasRight) && (horizontal || !!stacked), 'axis: "right" and rightAxis apply only to a vertical, unstacked chart; every series is drawn on the left.');
+    once('rightAxisUnsupported', (rawHasRight && horizontal) || ((rawRightAxis || rawHasRight) && !!stacked), 'axis: "right" and rightAxis apply only to a vertical, unstacked chart; every series is drawn on the left.');
     once('rightAxisMissing', rawHasRight && !rawRightAxis && !horizontal && !stacked, 'a series has axis: "right" but rightAxis is not given; it is drawn on the left.');
     if (horizontal && rawRowPitch !== undefined && !(rawRowPitch >= ROW_PITCH_MIN)) rowFocusDiagnostic(`rowPitch ${rawRowPitch} is below the ${ROW_PITCH_MIN}px target size; using ${ROW_PITCH_MIN}.`);
-  }, [horizontal, rawRowPitch, rawActive, onActiveCategoryChange, revealActive, rawStartAlign, stacked, stackMode, requestsStack, timeStack, mayClientSum, rawMinMax, rawValueLabels, rawReaggregation, rawRightAxis, rawHasRight, rawRowGroups, rawBounds, unsupportedTopN, invalidTopN, blockedValueRanking, blockedOther]);
+  }, [horizontal, xType, rawRowPitch, rawActive, onActiveCategoryChange, revealActive, rawStartAlign, stacked, stackMode, requestsStack, timeStack, mayClientSum, rawMinMax, rawValueLabels, rawReaggregation, rawRightAxis, rawHasRight, rawRowGroups, unsupportedTopN, invalidTopN, blockedValueRanking, blockedOther]);
   // Bumped from onReady: imperative instance effects below must replay once the lazy EChartImpl
   // creates the instance (a Brush click during chunk load would otherwise never reach it, #48 P1).
   const rawFillMin = p.fillMin; const legendProp = p.legend; const controlledVisibility = p.visibleSeriesIds !== undefined;
@@ -666,11 +678,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   useEffect(() => {
     if (negativeShares) rowFocusDiagnostic('stackMode="percent" cannot normalize negative values; drawing a raw stack.');
   }, [negativeShares]);
-  const emptyCategoryLabel = horizontal ? p.emptyCategoryLabel : undefined;
+  const emptyCategoryLabel = horizontal ? horizontalOptions?.emptyCategoryLabel : undefined;
   const emptyLabels = useMemo(() => emptyCategoryLabels({ horizontal, xType, categories, displayed, emptyCategoryLabel }),
     [horizontal, xType, categories, displayed, emptyCategoryLabel]);
-  const plotPointControls = !zoomOnly && (canDrill || hasPointActions || !!p.pointStatus || host.outputShape === 'set' || (rawBounds && !horizontal && !percent));
-  const boundsProp = percent ? undefined : p.bounds; const boundLabels = p.boundLabels;
+  const plotPointControls = !zoomOnly && (canDrill || hasPointActions || !!p.pointStatus || host.outputShape === 'set' || (verticalOptions?.bounds !== undefined && !percent));
+  const boundsProp = percent ? undefined : verticalOptions?.bounds; const boundLabels = verticalOptions?.boundLabels;
   const bounds = useMemo(() => projectChartBounds({ bounds: boundsProp, boundLabels, lang, displayed, previousIds, xType, horizontal, categories }), [boundsProp, boundLabels, lang, displayed, previousIds, xType, horizontal, categories]);
   const pointBoundsText = (point: ChartPoint) => bounds && !previousIds.has(point.seriesId) ? ` · ${boundText(bounds, point.x, format)}` : '';
   const statuses = useMemo(() => pointStatuses(realSeries, p.pointStatus), [realSeries, p.pointStatus]);
@@ -717,9 +729,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, [rangeOutput, outputSuspended, output?.panelId, output?.key, urlFrom, urlTo, rangeActions, closeEditor]);
   const statusParts = (x: string) => displayed.flatMap(s => { const status = statuses.get(chartPointKey({ seriesId: s.id, x })); return status ? [{ id: s.id, name: s.name, status, csvLabel: frameStatusCsvLabel(s, horizontal, status) }] : []; });
   // One visible series has nothing to align to: StartAlign then does nothing (normal value axis, Brush stays); hiding series is a normal user action, so no diagnostic.
-  const startAlign = !percent && !negativeShares && horizontal && !!stacked && !!p.startAlign && displayed.length >= 2;
+  const startAlign = !percent && !negativeShares && horizontal && !!stacked && !!horizontalOptions?.startAlign && displayed.length >= 2;
   const markDeclaration = !percent && horizontal && xType === 'category' && !startAlign && displayed.length > 0
-    ? p.categoryValueMarks : undefined;
+    ? horizontalOptions?.categoryValueMarks : undefined;
   const categoryValueMarks = useMemo(() => {
     if (!markDeclaration) return undefined;
     const byCategory = new Map<string, number>();
@@ -752,7 +764,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   // Declared after the reveal effect: the request lives for the render of its own click only, so an ignored one cannot swallow a later outside reveal of the same row.
   useEffect(() => { if (pointerRequest !== null) setPointerRequest(null); }, [pointerRequest]);
   // Computed from the displayed (visible) series, so a hidden series has none; the point selector's own rule decides which rows count.
-  const showExtremes = !percent && horizontal && !!p.minMax;
+  const showExtremes = !percent && horizontal && !!horizontalOptions?.minMax;
   const extremes = useMemo(() => showExtremes ? seriesExtremes(realSeries, isPointSelectable) : undefined, [showExtremes, realSeries, isPointSelectable]);
   const equalIds = useMemo(() => showExtremes ? equalSeriesIds(realSeries, isPointSelectable) : undefined, [showExtremes, realSeries, isPointSelectable]);
   const pointKeys = useMemo(() => new Set(pointEntries.map(entry => entry.key)), [pointEntries]);
@@ -811,11 +823,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const plotFormat = percent ? formatNumberValue : format;
   const formatRef = useRef(plotFormat);
   useLayoutEffect(() => { formatRef.current = plotFormat; });
-  const rightFormat = p.rightAxis?.valueFormat ?? format;
+  const rightFormat = verticalOptions?.rightAxis?.valueFormat ?? format;
   const rightFormatRef = useRef(rightFormat);
   useLayoutEffect(() => { rightFormatRef.current = rightFormat; });
   const fmtOf = (s: ChartSeries) => (isRight(s) ? rightFormat : format);
-  const unitOf = (s: ChartSeries) => s.unit?.trim() || (isRight(s) ? p.rightAxis!.unit : p.unit);
+  const unitOf = (s: ChartSeries) => s.unit?.trim() || (isRight(s) ? rightUnit! : p.unit);
   const selectedSeries = selectedPoint && allSeries.find(series => series.id === selectedPoint.seriesId);
   const selectedExtremes = selectedSeries && extremes?.get(selectedSeries.id);
   const warnedUnits = useRef(new Set<string>());
@@ -929,7 +941,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const rightValueFormat = useCallback((v: number) => rightFormatRef.current(v), []);
   const rightAxisOption = useMemo(() => (rightActive && rightUnit !== undefined ? { unit: rightUnit, valueFormat: rightValueFormat } : undefined), [rightActive, rightUnit, rightValueFormat]);
   // Value labels exist for horizontal stacked bars only. Totals: the client adds the shown segments only for an additive measure; a server total needs every series shown.
-  let valueLabels = horizontal && stacked ? p.valueLabels : undefined;
+  let valueLabels = horizontal && stacked ? horizontalOptions?.valueLabels : undefined;
   if (percent && valueLabels === 'total') valueLabels = undefined;
   if (percent && valueLabels === 'both') valueLabels = 'segment';
   const wantsTotal = valueLabels === 'total' || valueLabels === 'both';
@@ -970,7 +982,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (percent) return undefined;
     return (p.referenceMarks ?? frameReferenceLines(p.markLines ?? [], horizontal ? 'x' : 'y')).filter(isFiniteReferenceMark);
   }, [percent, p.referenceMarks, p.markLines, horizontal]);
-  const yFit = !percent && p.yFit;
+  const yFit = !percent && verticalOptions?.yFit;
   // A reference line in another unit or metric version would sit on the wrong scale: it is not drawn and the Frame names it. No lines are drawn with startAlign, so no note either.
   const mismatchedLines = useMemo(() => (startAlign ? [] : (rawReferences ?? []).filter(mark => mark.type === 'line' && ((mark.unit !== undefined && mark.unit !== p.unit) || (mark.metricVersion !== undefined && mark.metricVersion !== p.metricVersion)))), [startAlign, rawReferences, p.unit, p.metricVersion]);
   const referenceMarks = useMemo(() => (mismatchedLines.length ? rawReferences?.filter(mark => !mismatchedLines.includes(mark)) : rawReferences), [rawReferences, mismatchedLines]);
@@ -987,10 +999,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     // A root `data-theme` change re-resolves them too (#2723).
     void instanceReady; void themeRevision;
     return buildChartOption({
-      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, rowPitch, rowLabelWidth: p.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys }),
+      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys }),
       palette: resolveChartPalette(plotSeries),
     });
-  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, categoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, rowPitch, p.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, zoomOnly, instanceReady, themeRevision]);
+  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, categoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, zoomOnly, instanceReady, themeRevision]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
   useEffect(() => {
     const instance = chart.current;

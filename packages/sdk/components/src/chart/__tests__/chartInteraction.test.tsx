@@ -125,7 +125,7 @@ it('reapplies the controlled row and retires the old point menu when the chart i
   const onDrill = vi.fn();
   const pointActions = [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }];
   const tree = (chartId: string, value: number) => <I18nProvider><AnalysisChartFrame
-    chartId={chartId} title="Rows" orientation="horizontal" xType="category" unit="s" activeCategory="B"
+    chartId={chartId} title="Rows" orientation="horizontal" xType="category" unit="s" horizontal={{ activeCategory: "B" }}
     series={[{ ...categorySeries, points: [['A', 1], ['B', value]] }]} pointActivation={{ on: 'click', onActivate: onDrill }}
     pointActions={pointActions} /></I18nProvider>;
   const view = render(tree('original', 2));
@@ -342,7 +342,7 @@ it('prunes a removed point while keeping another selection on the same category 
 });
 
 it('uses the selected series formatter and unit for the horizontal min/max summary', async () => {
-  render(<I18nProvider><AnalysisChartFrame chartId="extrema" title="Extrema" orientation="horizontal" xType="category" minMax
+  render(<I18nProvider><AnalysisChartFrame chartId="extrema" title="Extrema" orientation="horizontal" xType="category" horizontal={{ minMax: true }}
     unit="min" valueFormat={value => value.toFixed(2)} onPointClick={vi.fn()} series={[categorySeries]} /></I18nProvider>);
   await screen.findByRole('img');
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('Series: 최소 A 1.00 · 최대 C 3.00 s');

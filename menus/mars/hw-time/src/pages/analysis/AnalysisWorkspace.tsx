@@ -202,10 +202,18 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
       nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
       series={shaped.series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} description={<>{overview('synthetic')}<br />{scaleText}</>}
       legend={depth < 3 || allMotions} visibleSeriesIds={depth >= 3 && !allMotions ? shaped.series.map(series => series.id) : undefined} legendPlacement="bottom" toolsReveal="always" xType="category" orientation="horizontal" stacked
-      startAlign={values.align === true} minMax={values.minMax === true} emphasisFocus="none" size="fill" fillMin={CHART_FILL_MIN} rowPitch={BAR_ROW_PITCH} rowLabelWidth="auto"
-      rowGroups={shaped.rowGroups} activeCategory={activeCategory} revealActive
-      onActiveCategoryChange={(row, via) => setPage({ row }, { replace: true, preserveSelectionUndo: !!analysisSelectionOutput && via === 'pointer' })}
-      canApplyRange={false} reaggregation="sum" valueLabels="both" pointStatus={statusOf}
+      horizontal={{
+        startAlign: values.align === true,
+        minMax: values.minMax === true,
+        rowPitch: BAR_ROW_PITCH,
+        rowLabelWidth: 'auto',
+        rowGroups: shaped.rowGroups,
+        activeCategory,
+        revealActive: true,
+        onActiveCategoryChange: (row, via) => setPage({ row }, { replace: true, preserveSelectionUndo: !!analysisSelectionOutput && via === 'pointer' }),
+        valueLabels: 'both',
+      }} emphasisFocus="none" size="fill" fillMin={CHART_FILL_MIN}
+      canApplyRange={false} reaggregation="sum" pointStatus={statusOf}
       pointActivation={depth < 4 ? { on: 'dblclick', onActivate: openTrend } : undefined} pointActions={pointActions} />
   </div>;
   return matricesView(queries, required, body);

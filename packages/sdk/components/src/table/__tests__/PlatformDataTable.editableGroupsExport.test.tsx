@@ -33,7 +33,7 @@ describe('editable groups export uses the screen model', () => {
     const groups: StoredColumnGroups = { basis: basis === 'current' ? columnGroupBasis(columns, labels) : basis, items };
     localStorage.setItem('platform:columns:v1:export-user:export', JSON.stringify({ groups }));
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
-      <PlatformDataTable editableColumnGroups title="T" ariaLabel="export" rows={rows} columns={columns} columnGroups={labels} getRowId={r => r.id} preferenceKey="export" exportRows={exportRows} />
+      <PlatformDataTable editableColumnGroups title="T" ariaLabel="export" rows={rows} columns={columns} columnGroups={labels} getRowId={r => r.id} preferenceKey="export" export={{ rows: exportRows }} />
     </PlatformProvider></I18nProvider>);
     const groupHeader = await screen.findByRole('columnheader', { name: group });
     expect(groupHeader).toBeTruthy();

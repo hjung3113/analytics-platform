@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { RowSelectionState } from '@tanstack/react-table';
-import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, PageSort } from '@ap/contracts';
+import type { ColumnFilter, ColumnFilterSpec, PageSort } from '@ap/contracts';
 import { useEquipmentAxes, useI18n, useMessages, usePlatform, useQueryContext } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import type { PlatformColumn } from './PlatformDataTable';
+import type { PlatformColumn, TableExportOptions } from './PlatformDataTable';
 import type { ColumnGroups } from './columnGroups';
 import { downloadBlob, fileStamp, safeFileName } from './download';
 import { exportCell, exportColumns, exportHeaders, type ExportHeaders, toClipboardHtml, toCsv, toTsv, toXlsx } from './tableExport';
@@ -36,11 +36,7 @@ type TransferInput<T> = {
   columns: PlatformColumn<T>[];
   columnGroups?: ColumnGroups;
   getRowId: (row: T) => string;
-  exportRows: ((request: TableExportRequest, signal: AbortSignal) => Promise<ApiResponse<T[]>>) | undefined;
-  /** Menu note appended to the export toast. */
-  menuNote: string | undefined;
-  exportFilterSummary: readonly (readonly [string, string])[] | undefined;
-  exportContext: Readonly<Partial<Record<ContextKey, Capability>>> | undefined;
+  exportOptions: TableExportOptions<T> | undefined;
   canExport: boolean;
   selectedIds: string[];
   selection: RowSelectionState;
@@ -109,12 +105,12 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
     setExporting(true);
     const startTarget = exportTarget(kind, kind === 'selected' ? (allSelection ? allSelection.count : selectedIds.length) : input.resultOk ? input.total : null, lang);
     setExportNote(exportPreparingNote(startTarget, format, lang));
-    // Only this export's controller cancels (#186, like the Kernel #183): an exportRows that rejects with its
+    // Only this export's controller cancels (#186, like the Kernel #183): an export.rows that rejects with its
     // own DOMException('…','AbortError') (internal timeout) is a failure, so the failure toast must appear.
     const cancelled = () => controller.signal.aborted;
     try {
       const filters = scope.kind !== 'selected' && input.columnFilters.length > 0 ? input.columnFilters : undefined;
-      const response = await input.exportRows!({ scope, sorting: activeSorting, ...(filters ? { filters } : {}) }, controller.signal);
+      const response = await input.exportOptions!.rows({ scope, sorting: activeSorting, ...(filters ? { filters } : {}) }, controller.signal);
       if (controller.signal.aborted) return;
       if (!isAnswered(response.outcome)) {
         const refusalOf = exportRefusal(response.outcome, response, lang);
@@ -158,17 +154,17 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
         // "조회 정보" sheet: what was exported, from which Context, with which filters and trust. Missing values stay
         // empty — never invented. Values render like the screen (shared Trust formatter): instants in the viewer's zone, coverage as a percent string or the unknown wording.
         const trust = response.trust;
-        // Labels follow the UI language, like the menus' exportFilterSummary (#173 review N-P3-4). 기간/Scope are written
+        // Labels follow the UI language, like the menus' export.filterSummary (#173 review N-P3-4). 기간/Scope are written
         // only when they apply (export endpoint's — else the manifest's — time 'apply' / requiresScope) — never a condition that did not filter (N-P2-1).
         const menu = route?.menu;
-        const appliedContext = input.exportContext ?? menu?.context;
+        const appliedContext = input.exportOptions?.context ?? menu?.context;
         const info: [string, string | number][] = [
           [m('tableInfoMenu'), menu?.id ?? ''],
           [m('tableInfoTarget'), exportTarget(kind, rows.length, lang)],
           [m('tableInfoExportedAt'), `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`],
           ...(menu?.requiresScope ? [['Scope', global.scopeId ?? ''] as [string, string]] : []),
           ...(appliedContext?.time === 'apply' ? [[t('period'), global.from && global.to ? `${global.from} – ${global.to}` : ''] as [string, string]] : []),
-          ...(input.exportFilterSummary ?? []).map(([label, value]) => [label, value] as [string, string]),
+          ...(input.exportOptions?.filterSummary ?? []).map(([label, value]) => [label, value] as [string, string]),
           ...(filters ? filterInfoRows(filters, input.filterFields.map(f => ({ id: f.id, label: f.label, filter: f.spec, entry: f.entry })), lang) : []),
           ...(appliedContext ? globalContextRows(queryContext, appliedContext, lang, axes, t('membershipAsOf')) : []),
           [m('tableInfoUpdatedAt'), trust?.updatedAt ? trustInstantText(trust.updatedAt, lang, 'minute') : ''],
@@ -185,7 +181,8 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
       downloadBlob(blob, `${safeFileName(route?.menu.id ?? 'table')}-${stamp}${response.trust?.provisional ? '-provisional' : ''}.${format}`);
       const done = exportDoneText(target, format, lang);
       const provisional = provisionalSuffix(response.trust, lang);
-      toast(input.menuNote ? `${done}${provisional} · ${input.menuNote}` : done + provisional);
+      const note = input.exportOptions?.note;
+      toast(note ? `${done}${provisional} · ${note}` : done + provisional);
     } catch (error) {
       if (cancelled()) return;
       toast(EXPORT_REFUSAL.error[lang], { tone: 'warning' });
@@ -194,7 +191,7 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
     }
   }
 
-  // Row copy (#174, ADR-0008 toolbar D): copy is an export — same gate, same `exportRows` read, columns and values; TSV
+  // Row copy (#174, ADR-0008 toolbar D): copy is an export — same gate, same `export.rows` read, columns and values; TSV
   // for spreadsheets plus `text/html` so leading zeros stay text. Secure context: ClipboardItem with promised blobs,
   // written inside the user gesture and filled after the server read (multi-page selections copy in full). Insecure
   // context (and browsers refusing promised ClipboardItem values): `execCommand('copy')` inside the gesture with a
@@ -210,7 +207,7 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
   }
   /** Server read of the selection in the table's sort, reconciled by getRowId like export. Rejects with CopyStop for the user. */
   async function readSelection(ids: string[], signal: AbortSignal): Promise<CopyPayload> {
-    const response = await input.exportRows!({ scope: { kind: 'selected', ids }, sorting: activeSorting }, signal);
+    const response = await input.exportOptions!.rows({ scope: { kind: 'selected', ids }, sorting: activeSorting }, signal);
     // Same controller whose catch checks `signal.aborted` (#186): this throw is the table's own cancel there.
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
     if (!isAnswered(response.outcome)) {

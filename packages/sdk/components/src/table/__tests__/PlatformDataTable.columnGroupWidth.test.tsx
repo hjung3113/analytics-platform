@@ -25,7 +25,7 @@ const columns: PlatformColumn<Row>[] = [
   { id: 'c', header: 'Third', size: 300, columnGroup: ['A'] },
 ];
 const rows: Row[] = [{ id: 'r1', line: 'L', a: 1, b: 2, c: 3 }];
-type Extra = Partial<Pick<PlatformDataTableProps<Row>, 'columns' | 'columnGroups' | 'columnDividers' | 'rows' | 'rowAction' | 'exportRows' | 'pageSize'>>;
+type Extra = Partial<Pick<PlatformDataTableProps<Row>, 'columns' | 'columnGroups' | 'columnDividers' | 'rows' | 'rowAction' | 'export' | 'pageSize'>>;
 function Harness(extra: Extra) {
   return <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
     <PlatformDataTable title="Widths" ariaLabel="width table" columns={columns} columnGroups={{ A: { label: 'Group A', width: 320 } }}
@@ -288,7 +288,7 @@ describe('declared column group width (#2418 N2)', () => {
   });
   it('exports all member columns in grouped order with identical CSV after a nonzero pan', async () => {
     const downloaded = vi.spyOn(download, 'downloadBlob').mockImplementation(() => {});
-    render(<Harness exportRows={async () => ({ outcome: 'ok', data: rows, trust: null, assessments: [], correlationId: 'export' })} />); await ready();
+    render(<Harness export={{ rows: async () => ({ outcome: 'ok', data: rows, trust: null, assessments: [], correlationId: 'export' }) }} />); await ready();
     const csv = async () => {
       await userEvent.click(screen.getByRole('button', { name: /^내보내기/ }));
       await userEvent.click(await screen.findByRole('menuitem', { name: '필터 결과 전체 1행을 CSV로 내보내기' }));

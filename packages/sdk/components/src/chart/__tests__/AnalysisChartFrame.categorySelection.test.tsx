@@ -1,3 +1,4 @@
+import { frameOverrides } from '../__fixtures__/frameOverrides';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -18,7 +19,7 @@ const session = testSession(['platform:view', 'analytics:view']);
 const none = async () => ({ data: null, assessments: [], trust: null, correlationId: 'fixture', outcome: 'empty' as const });
 const adapter = testAdapter({ session: () => session, getEntity: none, listAnnotations: none, saveAnnotation: none });
 const tree = (props: Partial<AnalysisChartFrameProps>) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
-  <AnalysisChartFrame chartId="sel" title="Sel" series={[]} unit="s" {...props} /></PlatformProvider></I18nProvider>;
+  <AnalysisChartFrame chartId="sel" title="Sel" series={[]} unit="s" {...frameOverrides(props)} /></PlatformProvider></I18nProvider>;
 const summary = () => screen.getByRole('region', { name: '선택 요약' });
 const brush = (range: [number, number]) => act(() => plot.onEvents?.brushEnd?.({ areas: [{ coordRange: range }] }, { dispatchAction: () => {} } as never));
 const dataOf = (id: string) => (plot.option as unknown as { series: { id: string; data: unknown[] }[] }).series.find(s => s.id === id)!.data;
@@ -126,7 +127,7 @@ const compareRegistry = createRegistry({
   menus: [{ id: 'home', group: groupId('overview'), primary: true, label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'analysis', query: { mode: 'live' as const }, features: { export: false, savedView: false, annotate: true, compare: true }, pageKeys: [] }],
 });
 const compareTree = (props: Partial<AnalysisChartFrameProps>) => <I18nProvider><PlatformProvider adapter={adapter} registry={compareRegistry}>
-  <AnalysisChartFrame chartId="sel" title="Sel" series={[]} unit="s" {...props} /></PlatformProvider></I18nProvider>;
+  <AnalysisChartFrame chartId="sel" title="Sel" series={[]} unit="s" {...frameOverrides(props)} /></PlatformProvider></I18nProvider>;
 const ShiftEnd = ({ to }: { to: string }) => { const { setGlobal } = usePlatform(); return <button type="button" onClick={() => setGlobal({ to })}>shift-end</button>; };
 
 describe('review fix round (#2020 FIX1)', () => {
@@ -231,7 +232,7 @@ describe('category keyboard walk (#2024, FIX1 C4)', () => {
   it('offers no start/end selects for StartAlign (Brush is off)', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const two: ChartSeries = { ...B, id: 'b2', name: 'B2' };
-    render(tree({ series: [A, two], xType: 'category', orientation: 'horizontal', stacked: true, startAlign: true }));
+    render(tree({ series: [A, two], xType: 'category', orientation: 'horizontal', stacked: true, horizontal: { startAlign: true } }));
     await screen.findByRole('img');
     expect(screen.queryByRole('combobox', { name: '구간 시작' })).toBeNull();
   });

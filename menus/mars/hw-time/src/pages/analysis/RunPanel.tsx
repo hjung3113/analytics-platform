@@ -83,7 +83,6 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
       trend: shapeRunTrend(daily.rows, settings, motions, lang) };
   }, [data, fields, filters, lang, motions, settings]);
   const observations = kind === 'scatter' ? projected.sampled.rows : projected.daily.rows;
-  const activeDay = date && projected.trend.categories.find(category => category === date || category === date.slice(5));
   const partial = observations.some(point => point.value === null);
   const contextNote = [m('synthetic'), judgement && htmStatusText(judgement, lang), partial && m('partial')].filter(Boolean).join(' · ');
   const axis = projected.scatter.axis;
@@ -157,7 +156,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
           <SmallMultiplesGrid series={multiples.series} sortOptions={multiples.sortOptions} title={subtitle} unit={HW_TIME_UNIT[lang]}
           boundLabels={projected.trend.boundLabels} showAxisControl showDensityControl analysisSelectionOutput={equipmentSelectionOutput}
           selectionDisabled={selectionDisabled} table={multiples.table} actions={<>{viewToggle}{settingsPopover}</>} /></div>}
-        {joinTrendHeader && <div className="flex min-h-min flex-1 flex-col"><RunTrendChart chartId="hw-overview-runs-trend" trend={projected.trend} description={contextNote} activeCategory={activeDay || null} toolbarStart={panelHeader}
+        {joinTrendHeader && <div className="flex min-h-min flex-1 flex-col"><RunTrendChart chartId="hw-overview-runs-trend" trend={projected.trend} description={contextNote} toolbarStart={panelHeader}
           analysisSelectionOutput={analysisSelectionOutput} nextAnalysisTarget={nextAnalysisTarget} /></div>}
         {/* Prototype A (#2740): the split view is the grid alone; the daily verdict counts belong to the overlay. */}
         {joinTrendHeader && <div className="flex h-48 shrink-0 flex-col"><AnalysisChartFrame summary="quiet" chartId="hw-overview-runs-trend-verdicts" title={m('trendVerdicts')}

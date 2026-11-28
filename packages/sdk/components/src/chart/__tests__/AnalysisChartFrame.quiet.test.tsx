@@ -1,3 +1,4 @@
+import { frameOverrides } from '../__fixtures__/frameOverrides';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
@@ -22,7 +23,7 @@ const series: ChartSeries[] = [{ id: 's', name: 'Series', color: 'chart-blue', k
 async function mount(props: Partial<AnalysisChartFrameProps> = {}) {
   window.history.replaceState(null, '', '/?v=1&scopeId=MEM&from=2026-10-01T00:00:00&to=2026-10-03T00:00:00');
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
-    <AnalysisChartFrame chartId="quiet" title="Quiet" unit="s" series={series} xType="category" orientation="horizontal" chrome="standard" {...props} />
+    <AnalysisChartFrame chartId="quiet" title="Quiet" unit="s" series={series} xType="category" chrome="standard" {...frameOverrides(props, 'horizontal')} />
   </PlatformProvider></I18nProvider>);
   await screen.findByRole('img', { name: 'plot' });
 }
@@ -86,7 +87,7 @@ it('turns brush off from the keyboard like a pointer press and keeps the selecti
 });
 
 it.each(['standard', 'minimal'] as const)('quiet %s keeps live active row and point details accessible at rest', async chrome => {
-  await mount({ chrome, summary: 'quiet', activeCategory: 'A', pointStatus: () => ({ tone: 'warning', label: 'Check' }) });
+  await mount({ chrome, summary: 'quiet', horizontal: { activeCategory: 'A' }, pointStatus: () => ({ tone: 'warning', label: 'Check' }) });
   expect(summary()).toHaveAttribute('aria-live', 'polite');
   expect(summary()).toHaveClass('sr-only');
   expect(within(summary()).getByText('활성 행: A')).toHaveClass('sr-only');
@@ -94,7 +95,7 @@ it.each(['standard', 'minimal'] as const)('quiet %s keeps live active row and po
   expect(within(summary()).queryByRole('combobox')).toBeNull();
 });
 it('shows a compact committed range with counts, existing actions and clear', async () => {
-  await mount({ summary: 'quiet', activeCategory: 'A', selectionActions: () => <button>Range action</button> });
+  await mount({ summary: 'quiet', horizontal: { activeCategory: 'A' }, selectionActions: () => <button>Range action</button> });
   brush([0, 1]);
   expect(summary()).not.toHaveClass('sr-only');
   const line = within(summary()).getByText('선택 구간: A – B').closest<HTMLElement>('[data-reveal-x]')!;
@@ -108,7 +109,7 @@ it('shows a compact committed range with counts, existing actions and clear', as
   expect(summary()).toHaveClass('sr-only');
 });
 it('keeps selected-point bounds accessible but visually hidden', async () => {
-  await mount({ summary: 'quiet', orientation: 'vertical', bounds: new Map([['A', { lower: 0, upper: 2 }]]) });
+  await mount({ summary: 'quiet', orientation: 'vertical', vertical: { bounds: new Map([['A', { lower: 0, upper: 2 }]]) } });
   act(() => plot.onEvents?.click?.({ seriesId: 's', dataIndex: 0 }, {} as never));
   expect(within(summary()).getByText(/현재 기간 기준/)).toHaveClass('sr-only');
   expect(summary()).toHaveClass('sr-only');
@@ -133,7 +134,7 @@ it('keeps apply preview and the note editor visually present', async () => {
   expect(summary()).not.toHaveClass('sr-only');
 });
 it('ignores quiet in full chrome', async () => {
-  await mount({ chrome: 'full', summary: 'quiet', activeCategory: 'A' });
+  await mount({ chrome: 'full', summary: 'quiet', horizontal: { activeCategory: 'A' } });
   expect(summary()).not.toHaveClass('sr-only');
   expect(within(summary()).getByText('활성 행: A')).not.toHaveClass('sr-only');
 });

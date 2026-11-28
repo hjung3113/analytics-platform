@@ -55,7 +55,7 @@ function Harness(p: { load?: ReturnType<typeof makeLoad>; subtitle?: string; sea
   const cols = p.cols ?? (p.filterable ? [{ ...columns[0], filter: { kind: 'text' as const } }, columns[1]] : columns);
   return <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
     <PlatformDataTable<Row> title="설비 목록" subtitle={p.subtitle} search={p.search} ariaLabel="table" columns={cols} getRowId={r => r.id} loadPage={p.load ?? makeLoad()}
-      selectAllResults={p.selectAllResults} filterKey="f" preferenceKey="toolbar-test" pageSize={25} height={300} exportRows={async () => ({ outcome: 'ok', assessments: [], trust: null, correlationId: 'c', data })} />
+      selectAllResults={p.selectAllResults} filterKey="f" preferenceKey="toolbar-test" pageSize={25} height={300} export={{ rows: async () => ({ outcome: 'ok', assessments: [], trust: null, correlationId: 'c', data }) }} />
   </PlatformProvider></I18nProvider>;
 }
 const toolbar = () => document.querySelector('[data-table-toolbar]') as HTMLElement;

@@ -7,7 +7,9 @@ export type ChartFieldMeta = { label: string; unit?: string; reaggregation?: Rea
 export type ChartConfigRow = Readonly<Record<string, string | number | null | undefined>>;
 
 /** The Chart Frame props a config decides. Identity, title, trust and callbacks stay with the menu. */
-export type ResolvedChartFrame = Pick<AnalysisChartFrameProps, 'series' | 'unit' | 'xType' | 'orientation' | 'stackMode' | 'areaFill' | 'reaggregation' | 'valueFormat' | 'rightAxis' | 'metricVersion'>;
+type ResolvedFrameKey = 'series' | 'unit' | 'xType' | 'orientation' | 'stackMode' | 'areaFill' | 'reaggregation' | 'valueFormat' | 'vertical' | 'horizontal' | 'metricVersion';
+type ResolvedFrame<T extends AnalysisChartFrameProps> = T extends AnalysisChartFrameProps ? Pick<T, ResolvedFrameKey> : never;
+export type ResolvedChartFrame = ResolvedFrame<AnalysisChartFrameProps>;
 
 /**
  * Why a valid config cannot be drawn from these rows and fields. The menu shows its own words; nothing is repaired.
@@ -149,12 +151,16 @@ export function resolveChartConfig(config: ChartConfig, rows: readonly ChartConf
       series,
       unit: unitOf(left[0]!.field),
       xType: config.x.type,
-      orientation: config.orientation ?? 'vertical',
+      ...(config.orientation === 'horizontal'
+        ? { orientation: 'horizontal' }
+        : {
+          orientation: 'vertical',
+          ...(right.length ? { vertical: { rightAxis: { unit: unitOf(right[0]!.field), ...(valueFormat ? { valueFormat } : {}) } } } : {}),
+        }),
       stackMode,
       ...(config.areaFill === undefined ? {} : { areaFill: config.areaFill }),
       ...(reaggregation ? { reaggregation } : {}),
       ...(valueFormat ? { valueFormat } : {}),
-      ...(right.length ? { rightAxis: { unit: unitOf(right[0]!.field), ...(valueFormat ? { valueFormat } : {}) } } : {}),
       ...(metricVersion ? { metricVersion } : {}),
     },
   };

@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom';
 import { ArrowRight, ChartColumn, Gauge, ListFilter, RotateCw } from 'lucide-react';
 import { formatNumber, periodHours, type GlobalContext, type Pair } from '@ap/contracts';
 import { type PageProps, PlatformLink, useAnalysisSelectionInputs, useI18n, useMenuFetch, useMenuQuery, useQueryDraft, usePlatform, useSavedViewSupport } from '@ap/kernel';
-import { PanelWorkspace, RowAction, AnalysisChartFrame, DataTrustIndicator, getAnalysisSelectionFilterBadge, PageFilterBar, type PageFilterAppliedChip, type PlatformColumn, parsePageIndex, PageKeyWarning, PlatformDataTable, PlatformPage, QueryView, StatCard, type StatCardComparison, StateMessage, usePageKeyRules } from '@ap/components';
+import { PanelWorkspace, RowAction, AnalysisChartFrame, DataTrustIndicator, getAnalysisSelectionFilterBadge, PageFilterBar, type PageFilterAppliedChip, type PlatformColumn, parsePageIndex, PageKeyWarning, PlatformDataTable, PlatformPage, QueryView, StatCard, type StatCardComparison, type TableExportRequest, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, StatusBadge } from '@ap/ui';
 import {
   CYCLE_VERSION_NOTE, PAGE_METRIC_ID, bucketEnd, cycleDistEndpoint, cycleExportEndpoint, cycleKpiEndpoint, cycleSlowPageEndpoint,
@@ -132,6 +132,8 @@ export default function CycleTimeDrilldown(_: PageProps) {
   const trendData = trend.response?.outcome === 'ok' ? trend.response.data : null;
   const cardTrend = (percentile: keyof CycleTrend) => trendData?.current[percentile].map(([, value]) => value) ?? [];
   const listFilter = { tail: tailMode, granularity, bucket, bin };
+  const exportRows = exportRowsWhenConfirmed(cycleVersion, (request: TableExportRequest, signal: AbortSignal) =>
+    exports.fetch(exportParams(listFilter, request), signal));
 
   const columns = useMemo<PlatformColumn<SlowRow>[]>(() => [
     { id: 'equipmentId', header: 'Equipment', analysisSelectionOutput: CYCLE_EQUIPMENT_OUTPUT, cell: row => <span className="t-mono">{row.equipmentId}</span> },
@@ -357,9 +359,12 @@ export default function CycleTimeDrilldown(_: PageProps) {
             }}
             // Table-owned export (#173): the page only says how to read the rows; the table builds the file and toasts.
             // No confirmed metric version → no export menu (D-9).
-            exportRows={exportRowsWhenConfirmed(cycleVersion, (request, signal) => exports.fetch(exportParams(listFilter, request), signal))}
-            exportFilterSummary={exportFilterSummary(listFilter, lang === 'ko')} exportContext={cycleExportEndpoint.context}
-            exportNote={m('cycleTimeDrilldownPageFilteredListSeparateFromTheKpi')}
+            export={exportRows ? {
+              rows: exportRows,
+              filterSummary: exportFilterSummary(listFilter, lang === 'ko'),
+              context: cycleExportEndpoint.context,
+              note: m('cycleTimeDrilldownPageFilteredListSeparateFromTheKpi'),
+            } : undefined}
             emptyAction={(bucketRange || bin || tailMode !== 'p95')
               ? <Button size="sm" variant="secondary" onClick={() => setPage({ bucket: null, bin: null, percentile: 'all', page: null })}>{m('cycleTimeDrilldownClearListFilters')}</Button>
               : undefined}

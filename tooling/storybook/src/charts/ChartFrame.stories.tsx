@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { userEvent, within } from 'storybook/test';
-import { AnalysisChartFrame } from '@ap/components';
+import { AnalysisChartFrame, type AnalysisChartFrameProps } from '@ap/components';
 import { ALARM_SERIES, UTIL_PREVIOUS, UTIL_SERIES } from '../equipment';
 import { guidedPage } from '../guidance';
 import { platformDecorator } from '../platform';
@@ -39,6 +39,8 @@ const meta = {
 } satisfies Meta<typeof AnalysisChartFrame>;
 export default meta;
 type Story = StoryObj<typeof meta>;
+type HorizontalStory = StoryObj<Partial<Extract<AnalysisChartFrameProps, { orientation: 'horizontal' }>>>;
+const alarmBars = { title: '설비별 알람', unit: '건', xType: 'category', series: ALARM_SERIES } as const;
 
 /** 시간축 선 차트. 증착은 11-06·11-07이 미측정이라 선이 끊긴다. */
 export const Line: Story = {};
@@ -54,10 +56,17 @@ export const Annotated: Story = { args: { chartId: 'sb-annotate' }, play: async 
 /** 표로 보기를 켠 상태. 차트와 같은 데이터를 표로 읽는다(미측정 칸 포함). */
 export const AsTable: Story = { args: { chartId: 'sb-table' }, play: press('표로 보기') };
 /** 범주축 세로 막대: 설비별 알람 종류. */
-export const Bars: Story = { args: { chartId: 'sb-bars', title: '설비별 알람', unit: '건', xType: 'category', series: ALARM_SERIES } };
-/** 가로 범주 막대에서 EQ-0207 행을 고른 상태(`activeCategory`). EQ-0315의 이송은 기록이 없다. */
-export const HorizontalSelected: Story = { args: { ...Bars.args, chartId: 'sb-horizontal', orientation: 'horizontal', activeCategory: 'EQ-0207', rowPitch: 28 } };
+export const Bars: Story = { args: { ...alarmBars, chartId: 'sb-bars' } };
+/** 가로 범주 막대에서 EQ-0207 행을 고른 상태(`horizontal.activeCategory`). EQ-0315의 이송은 기록이 없다. */
+export const HorizontalSelected = {
+  args: { ...alarmBars, chartId: 'sb-horizontal', orientation: 'horizontal', horizontal: { activeCategory: 'EQ-0207', rowPitch: 28 } },
+} satisfies HorizontalStory;
 /** 누적 막대(`stackMode="stack"`, 더할 수 있는 측정). */
-export const Stacked: Story = { args: { ...HorizontalSelected.args, chartId: 'sb-stack', stackMode: 'stack', reaggregation: 'sum', valueLabels: 'total' } };
+export const Stacked: HorizontalStory = {
+  args: {
+    ...HorizontalSelected.args, chartId: 'sb-stack', stackMode: 'stack', reaggregation: 'sum',
+    horizontal: { ...HorizontalSelected.args.horizontal, valueLabels: 'total' },
+  },
+};
 /** 100% 누적 막대(`stackMode="percent"`): 행마다 보이는 값의 합이 분모다. */
-export const Percent: Story = { args: { ...Bars.args, chartId: 'sb-percent', stackMode: 'percent', reaggregation: 'sum' } };
+export const Percent: Story = { args: { ...alarmBars, chartId: 'sb-percent', stackMode: 'percent', reaggregation: 'sum' } };

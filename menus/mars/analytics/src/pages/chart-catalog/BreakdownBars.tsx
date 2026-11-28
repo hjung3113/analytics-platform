@@ -62,6 +62,7 @@ export function BreakdownBars({ height, trust, stackMode, stackControl }: { heig
   const half = Math.max(200, Math.floor(height / 2));
   const common = { xType: 'category' as const, orientation: 'horizontal' as const, metricVersion: 'synthetic v1', trust, height: half, size: 'hero' as const,
     legend: false };
+  const valueLabels = stackMode === 'none' ? undefined : 'both' as const;
   const none = m('breakdownBarsNone');
   const caption = `${m('breakdownBarsServerTotal')} · ${rows.map(row => `${row.label} ${row.serverUtilizationTotal === null ? none : `${row.serverUtilizationTotal}%`}`).join(' · ')}`;
   return <div className="flex min-w-0 gap-3">
@@ -75,7 +76,7 @@ export function BreakdownBars({ height, trust, stackMode, stackControl }: { heig
         {minMaxDisabled && <p id={minMaxReasonId} className="t-caption text-text-secondary">{m('breakdownBarsMinMaxPercentDisabled')}</p>}
         <AnalysisChartFrame {...common} {...frameVisibility(STATE_IDS)} chartId="chart-catalog-breakdown-stacked" title={m('breakdownBarsTimeByState')}
           description={m('breakdownBarsAdditiveMeasureMinutes')} toolbarStart={stackControl}
-          series={minutes} unit={m('breakdownBarsMin')} stacked stackMode={stackMode} valueLabels={stackMode === 'none' ? undefined : 'both'} reaggregation="sum" minMax={minMax} />
+          series={minutes} unit={m('breakdownBarsMin')} stacked stackMode={stackMode} horizontal={{ valueLabels, minMax }} reaggregation="sum" />
       </div>
       <div className="space-y-1">
         <AnalysisChartFrame {...common} {...frameVisibility(SHIFT_IDS)} chartId="chart-catalog-breakdown-ratio" title={m('breakdownBarsUtilizationByShiftGrouped')}

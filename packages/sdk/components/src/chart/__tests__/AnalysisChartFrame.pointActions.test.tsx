@@ -8,6 +8,8 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartPoint, type
 import type { EChartProps } from '../EChart';
 import { installResizeObserver } from '../../dock/__tests__/harness';
 
+type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation: 'horizontal' }>>;
+
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 
 let plotProps: EChartProps | null = null;
@@ -30,7 +32,7 @@ const rows: ChartSeries[] = [
   { id: 'a', name: 'A', unit: 's', color: 'chart-blue', points: [['R1', 3], ['R2', 5], ['AUX', null]] },
   { id: 'b', name: 'B', unit: 's', color: 'chart-teal', points: [['R1', 1], ['R2', 2], ['AUX', null]] },
 ];
-function mount(props: Partial<AnalysisChartFrameProps> = {}) {
+function mount(props: FrameOverrides = {}) {
   window.history.replaceState(null, '', '/?v=1');
   return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
     <AnalysisChartFrame chartId="pa" title="Rows" series={rows} xType="category" orientation="horizontal" stacked unit="s" {...props} />
@@ -156,7 +158,7 @@ describe('fillMin (#690n)', () => {
   });
 
   it('works with rowPitch', async () => {
-    const { container } = mount({ size: 'fill', fillMin: 180, rowPitch: 26 });
+    const { container } = mount({ size: 'fill', fillMin: 180, horizontal: { rowPitch: 26 } });
     await screen.findByRole('img');
     expect(plotBox(container).style.minHeight).toBe('180px');
     expect(plotBox(container).className).toContain('overflow-y-auto');
@@ -210,7 +212,7 @@ describe('isPointSelectable (#690n)', () => {
 
   it('ignores a skipped row and activates a selectable row only on double-click', async () => {
     const onActivate = vi.fn(); const onActiveCategoryChange = vi.fn();
-    mount({ pointActivation: { on: 'click', onActivate }, isPointSelectable: selectable, onActiveCategoryChange });
+    mount({ pointActivation: { on: 'click', onActivate }, isPointSelectable: selectable, horizontal: { onActiveCategoryChange } });
     fireEvent.click(await screen.findByRole('button', { name: 'bar-AUX' }));
     expect(onActivate).not.toHaveBeenCalled();
     expect(onActiveCategoryChange).not.toHaveBeenCalled();

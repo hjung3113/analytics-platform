@@ -76,7 +76,7 @@ function mount(registry: ReturnType<typeof registryFor>, at: string, filterKey =
   const session = testSession(['platform:view']);
   render(<I18nProvider><PlatformProvider registry={registry} equipmentAxes={axes} adapter={testAdapter({ session: () => session })}>
     <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id}
-      loadPage={loadPage} filterKey={filterKey} preferenceKey="preset-table" pageSize={25} height={200} exportRows={exportRows} />
+      loadPage={loadPage} filterKey={filterKey} preferenceKey="preset-table" pageSize={25} height={200} export={{ rows: exportRows }} />
     <Controls />
   </PlatformProvider></I18nProvider>);
   return { loadPage };

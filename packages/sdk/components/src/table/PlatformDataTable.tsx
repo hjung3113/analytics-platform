@@ -113,7 +113,7 @@ export type PlatformColumn<T> = {
   exportValue?: (row: T) => string | number | boolean | null;
   /**
    * Opt-in column filter (#556b, ADR-0104): the header gets a filter button and the table sends the user's `ColumnFilter`
-   * to `loadPage` (`query.filters`) and `exportRows`. The id is the server field; the server applies the filter.
+   * to `loadPage` (`query.filters`) and `export.rows`. The id is the server field; the server applies the filter.
    */
   filter?: ColumnFilterSpec;
   /** Display only (ADR-0105): this column's filter button sits on the filter line (a chip once set). Needs `filter`. A number is the pinned position (1 first); `true` keeps column order after the numbered ones. */
@@ -232,26 +232,8 @@ type TableBaseProps<T> = {
   bulkActions?: (selectedIds: string[]) => ReactNode;
   /** Bulk actions for either selection kind (renders in `ids` and `all` mode, after `bulkActions`). The second argument carries active column filters and sorting; the menu supplies its own Context/page filters. Existing one-argument callbacks remain valid. Without it, an `all` selection shows no bulk action. */
   bulkSelectionActions?: (selection: TableSelection, query: { filters: ColumnFilter[]; sorting: PageSort[] }) => ReactNode;
-  /**
-   * Table-owned export (#173, 06 §15): the menu only says how to read the rows to export from the server — permission/
-   * Scope/limits re-checked per request. Omit to make the screen un-exportable. `sorting` is the table's active sort, so
-   * the export follows the screen's order (#173 UX P2-6).
-   */
-  exportRows?: (request: TableExportRequest, signal: AbortSignal) => Promise<ApiResponse<T[]>>;
-  /** Menu note appended to the export toast (e.g. cycle-time "page filters apply; not the full KPI population"). */
-  exportNote?: string;
-  /**
-   * Readable page filters for the XLSX "조회 정보" sheet (#173 review P2-3): `[label, value]` pairs as the screen shows
-   * them. Omit a pair for an unset filter; the table adds the applied global Context keys itself.
-   */
-  exportFilterSummary?: readonly (readonly [string, string])[];
-  /**
-   * The export endpoint's Context declaration (`endpoint.context`, #173 review R-P2-1). The 조회 정보 sheet lists only the
-   * global keys — and 기간 — this declaration applies; without it the menu manifest's applied keys are used. Pass it
-   * whenever the export endpoint applies fewer keys than the menu (e.g. a catalog whose manifest applies `metric` for
-   * another endpoint).
-   */
-  exportContext?: Readonly<Partial<Record<ContextKey, Capability>>>;
+  /** Table-owned export and copy. Omit to make the table un-exportable. */
+  export?: TableExportOptions<T>;
   activeRowId?: string | null;
   /** Passively emphasize rows by getRowId. Omit to leave all row surfaces at their defaults. */
   highlightedRowIds?: readonly string[];
@@ -278,6 +260,29 @@ type TableBaseProps<T> = {
   filterFields?: TableFilterField[];
   /** Controlled sort/page (§6.1 page keys). Omit to keep today's internal state. The table never knows URL key names. */
   urlState?: TableUrlState;
+};
+
+export type TableExportOptions<T> = {
+  /**
+   * Table-owned export (#173, 06 §15): the menu only says how to read the rows to export from the server — permission/
+   * Scope/limits re-checked per request. `sorting` is the table's active sort, so
+   * the export follows the screen's order (#173 UX P2-6).
+   */
+  rows: (request: TableExportRequest, signal: AbortSignal) => Promise<ApiResponse<T[]>>;
+  /** Menu note appended to the export toast (e.g. cycle-time "page filters apply; not the full KPI population"). */
+  note?: string;
+  /**
+   * Readable page filters for the XLSX "조회 정보" sheet (#173 review P2-3): `[label, value]` pairs as the screen shows
+   * them. Omit a pair for an unset filter; the table adds the applied global Context keys itself.
+   */
+  filterSummary?: readonly (readonly [string, string])[];
+  /**
+   * The export endpoint's Context declaration (`endpoint.context`, #173 review R-P2-1). The 조회 정보 sheet lists only the
+   * global keys — and 기간 — this declaration applies; without it the menu manifest's applied keys are used. Pass it
+   * whenever the export endpoint applies fewer keys than the menu (e.g. a catalog whose manifest applies `metric` for
+   * another endpoint).
+   */
+  context?: Readonly<Partial<Record<ContextKey, Capability>>>;
 };
 
 /** The data source is one of two exclusive inputs (ADR-0137 names the choice): a server-shaped `loadPage`, or the `rows` the page already holds. */
@@ -385,7 +390,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   // §15: a workspace panel or board pane body scrolls too, so the row area chains the wheel outward at its edge; flow pages and drawers contain it.
   const chainWheel = inPanel || screenMode === 'pane';
   // Registry declares export capability (§5); the table never offers Export on a menu that did not declare it.
-  const canExport = !p.pageOwnedToolbar && !!p.exportRows && !!route?.menu.features.export;
+  const canExport = !p.pageOwnedToolbar && !!p.export && !!route?.menu.features.export;
   // Selection exists only for features that read it (export/copy, bulk actions); ADR-0037.
   const selectable = canExport || !!p.bulkActions || !!p.bulkSelectionActions;
   const pageSize = p.pageSize ?? 100;
@@ -505,7 +510,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const selectedCount = selectionState.count;
   const { headerState, clear: clearSelection } = selectionState;
   const { exporting, copying, exportNote, copyNote, runExport, runCopy, onShortcut, abortTransfers } = useTableTransfer<T>({
-    columns: p.columns, columnGroups: p.columnGroups, getRowId: p.getRowId, exportRows: p.exportRows, menuNote: p.exportNote, exportFilterSummary: p.exportFilterSummary, exportContext: p.exportContext,
+    columns: p.columns, columnGroups: p.columnGroups, getRowId: p.getRowId, exportOptions: p.export,
     canExport, selectedIds, selection: effectiveSelection, allSelection: selectionState.all ? { excludedIds: selectionState.excludedIds, count: selectedCount } : null, columnFilters: effectiveFilters, filterFields, loadedRows: data.rows, total: data.total, resultOk: shown?.outcome === 'ok', activeSorting, preferences, overlayOpen,
   });
 

@@ -31,7 +31,7 @@ function SelectionPage() {
   return <div className="flex flex-col gap-3">
     <div className="flex h-10 items-center rounded-md border border-border-subtle px-3 text-sm text-text-secondary">조회 조건: 1공장 · 11-01 – 11-14<AnalysisSelectionChipZone /></div>
     <div className="grid grid-cols-2 gap-3">
-      <AnalysisChartFrame chartId="sb-selection" title="설비별 알람" unit="건" xType="category" orientation="horizontal" rowPitch={28} series={ALARM_SERIES}
+      <AnalysisChartFrame chartId="sb-selection" title="설비별 알람" unit="건" xType="category" orientation="horizontal" horizontal={{ rowPitch: 28 }} series={ALARM_SERIES}
         pointActions={actions} highlightedValues={output.highlighted ? picked : []} />
       <div className="flex h-[440px] flex-col"><PlatformDataTable<Eq> title={filter ? `설비 상세 · 선택 적용 ${rows.length}대` : '설비 상세'} ariaLabel="설비 상세 표"
         columns={TABLE_COLUMNS} rows={rows} getRowId={e => e.id} preferenceKey="storybook:selection:v1" fill /></div>

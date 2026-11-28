@@ -8,6 +8,8 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import type { EChartProps } from '../EChart';
 import { exportRegistry } from './test-support';
 
+type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation?: 'vertical' }>>;
+
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 const at = (value: string) => parseDateTime(value, 'x').getTime();
 /** Stand-in plot: one button plays a Brush selection over the first two hours. */
@@ -20,7 +22,7 @@ function FakePlot(props: EChartProps): ReactElement {
 const hours = ['2026-09-01T00:00:00', '2026-09-01T01:00:00', '2026-09-01T02:00:00', '2026-09-01T03:00:00', '2026-09-01T04:00:00', '2026-09-01T05:00:00'];
 const series: ChartSeries[] = [{ id: 'a', name: 'A', unit: 'ea', color: 'chart-blue', points: hours.map((x, i) => [x, i + 1]) }];
 const previous: ChartSeries[] = [{ id: 'p', name: 'P', unit: 'ea', color: 'chart-teal', points: hours.map((x, i) => [x, i]) }];
-const frame = (props: Partial<AnalysisChartFrameProps> = {}) => <AnalysisChartFrame chartId="flow" title="Flow" unit="ea" series={series} compareSeries={previous} {...props} />;
+const frame = (props: FrameOverrides = {}) => <AnalysisChartFrame chartId="flow" title="Flow" unit="ea" series={series} compareSeries={previous} {...props} />;
 const bare = (element: ReactElement) => render(<I18nProvider>{element}</I18nProvider>);
 const button = (name: string) => screen.queryByRole('button', { name });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });

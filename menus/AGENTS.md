@@ -13,7 +13,7 @@ Holds only business-system menu Consumer packages: `menus/<system>/<group>/` (tw
 - Pure contracts shared by screen and server (codecs, metric-version resolution) live in `src/endpoints.ts`.
 - Reject malformed page keys (`sort`, `trend`, `row`, table `filter`, …) with SDK `usePageKeyRules` / `PageKeyWarning` (tables: `TableUrlWarning`). Do not silently repair them.
 - `@ap/menu-analytics` is the reference implementation of the query pattern (`productivity-overview` = apply path, `execution-detail` = every Context `reference`).
-- `PlatformDataTable` owns table export and copy ([components/AGENTS.md](../packages/sdk/components/AGENTS.md), 06 §15). Menus provide only `exportRows`, `exportNote`, `exportFilterSummary`, and declare the export endpoint in `src/endpoints.ts` as a row array with `limits.maxRows`. Never read the full list through a render gate.
+- `PlatformDataTable` owns table export and copy ([components/AGENTS.md](../packages/sdk/components/AGENTS.md), 06 §15). Menus supply the `export` bundle (`rows` is required) and declare the export endpoint in `src/endpoints.ts` as a row array with `limits.maxRows`. Never read the full list through a render gate.
 - Do not hang a screen on a `component`-less entry: adding a screen needs a separate request and verification (06 §5, §29).
 - For Analysis manifest defaults and opt-outs, see [query declaration, Kernel §5](../docs/contract/kernel.md#5-menu-extension-contract) and [saved views, §21](../docs/contract/kernel.md#21-saved-view-contract).
 - Before adding or changing a screen, read and follow the [`ap-sdk-consumer`](../.agents/skills/ap-sdk-consumer/SKILL.md) skill. It has the steps and the intent table for finding SDK pieces that already exist.

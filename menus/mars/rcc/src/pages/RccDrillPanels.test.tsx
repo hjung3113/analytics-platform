@@ -15,9 +15,9 @@ vi.mock('@ap/kernel', async importOriginal => ({
 vi.mock('@ap/components', async importOriginal => ({
   ...await importOriginal<typeof import('@ap/components')>(),
   AnalysisChart: ({ spec }: AnalysisChartProps) => <div>{spec.kind === 'heatmap' && spec.scale?.type === 'diverging' && spec.scale.pivotLabel}</div>,
-  AnalysisChartFrame: ({ chartId, emptyCategoryLabel, series, startAlign, valueLabels }: AnalysisChartFrameProps) =>
-    <div data-chart={chartId} data-empty-label={emptyCategoryLabel} data-series={series.map(item => item.id).join(',')}
-      data-start-align={String(!!startAlign)} data-value-labels={valueLabels} />,
+  AnalysisChartFrame: ({ chartId, horizontal, series }: AnalysisChartFrameProps) =>
+    <div data-chart={chartId} data-empty-label={horizontal?.emptyCategoryLabel} data-series={series.map(item => item.id).join(',')}
+      data-start-align={String(!!horizontal?.startAlign)} data-value-labels={horizontal?.valueLabels} />,
   PageFilterBar: () => null,
   PanelWorkspace: ({ panels }: PanelWorkspaceProps) => <>{panels.map(({ id, render, preferredHeight }) => <div key={id} data-panel={id} data-preferred={preferredHeight}>{render()}</div>)}</>,
   PlatformDataTable: ({ columns, rows, height }: PlatformDataTableProps<Run>) => rows && rows[0] && <div data-height={height}>

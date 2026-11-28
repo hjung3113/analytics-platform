@@ -1,3 +1,4 @@
+import { frameOverrides } from '../__fixtures__/frameOverrides';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
@@ -23,7 +24,7 @@ const SERIES: ChartSeries[] = [
 function mount(extra: Partial<AnalysisChartFrameProps> = {}, canExport = false) {
   window.history.replaceState(null, '', '/?v=1');
   return render(<I18nProvider><PlatformProvider adapter={adapter} registry={exportRegistry(canExport)}>
-    <AnalysisChartFrame chartId="dual" title="Dual" series={SERIES} unit="s" {...extra} />
+    <AnalysisChartFrame chartId="dual" title="Dual" series={SERIES} unit="s" {...frameOverrides(extra)} />
   </PlatformProvider></I18nProvider>);
 }
 const rightAxis = { unit: '%', valueFormat: (v: number) => `${Math.round(v * 100)}` };
@@ -34,7 +35,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('AnalysisChartFrame right axis (#1657)', () => {
   it('names each point\'s own unit in the point selector while the right axis is active', async () => {
-    mount({ rightAxis, pointActions: [{ id: 'a', label: 'Act', onSelect: () => {} }] });
+    mount({ vertical: { rightAxis }, pointActions: [{ id: 'a', label: 'Act', onSelect: () => {} }] });
     await screen.findByRole('img');
     const options = within(screen.getByRole('combobox', { name: '차트 지점 선택' })).getAllByRole('option').map(o => o.textContent);
     expect(options.some(t => t?.includes('Rate') && t.endsWith('50 %'))).toBe(true);
@@ -42,7 +43,7 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
   });
 
   it('draws axis:right series on a second y axis with the right unit', async () => {
-    mount({ rightAxis });
+    mount({ vertical: { rightAxis } });
     await screen.findByRole('img');
     expect((option().yAxis as { name: string }[]).map(a => a.name)).toEqual(['s', '%']);
     expect(option().series.find(s => s.id === 'rate')!.yAxisIndex).toBe(1);
@@ -66,11 +67,12 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
   });
 
   it.each([
-    ['stacked', { stacked: true }],
-    ['horizontal', { xType: 'category' as const, orientation: 'horizontal' as const }],
-  ])('ignores axis and warns for a %s chart', async (_name, extra) => {
+    ['stacked', { stacked: true, vertical: { rightAxis } }],
+    ['horizontal', { orientation: 'horizontal' }],
+  ] satisfies [string, Partial<AnalysisChartFrameProps>][]
+  )('ignores axis and warns for a %s chart', async (_name, extra) => {
     const bars = SERIES.map(s => ({ ...s, kind: 'bar' as const, points: s.points.map(([, y], n) => [`C${n}`, y] as [string, number]) }));
-    mount({ rightAxis, series: bars, xType: 'category', ...extra });
+    mount({ series: bars, xType: 'category', ...extra });
     await screen.findByRole('img');
     expect(Array.isArray(option().yAxis)).toBe(false);
     expect(option().series.some(s => s.yAxisIndex === 1)).toBe(false);
@@ -78,14 +80,14 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
   });
 
   it('formats each tooltip value with its own axis format and unit', async () => {
-    mount({ rightAxis, valueFormat: v => `${v}` });
+    mount({ vertical: { rightAxis }, valueFormat: v => `${v}` });
     await screen.findByRole('img');
     expect(option().series.find(s => s.id === 'rate')!.tooltip!.valueFormatter(0.5)).toBe('50 %');
     expect((plotProps!.option as unknown as { tooltip: { valueFormatter: (v: number) => string } }).tooltip.valueFormatter(10)).toBe('10 s');
   });
 
   it('puts the unit in table headers and formats cells per series only while the right axis is active', async () => {
-    const view = mount({ rightAxis });
+    const view = mount({ vertical: { rightAxis } });
     fireEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
     const table = screen.getByRole('table');
     expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'Time (s)', 'Rate (%)']);
@@ -103,7 +105,7 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return 'blob:csv'; }; URL.revokeObjectURL = () => {};
     try {
-      mount({ rightAxis }, true);
+      mount({ vertical: { rightAxis } }, true);
       fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
       fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
       cleanup();
@@ -117,7 +119,7 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
   });
 
   it('keeps per-series summaries on their own unit and never adds across axes', async () => {
-    mount({ rightAxis });
+    mount({ vertical: { rightAxis } });
     fireEvent.click(await screen.findByRole('button', { name: '구간 선택' }));
     plotProps!.onEvents!.brushEnd({ areas: [{ coordRange: [Date.parse('2026-08-31T00:00:00Z'), Date.parse('2026-09-03T00:00:00Z')] }] }, { dispatchAction: () => {} } as never);
     const summary = await screen.findByRole('region', { name: '선택 요약' });

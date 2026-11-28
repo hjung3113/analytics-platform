@@ -79,7 +79,7 @@ export function StepEvidence({ cohort, days, structure, step, equipment, baselin
           referenceMarks: [{ type: 'line', axis: 'y', value: baselineValue, label: baselineLabel }],
         }} />
       <AnalysisChartFrame chartId="rcc-step-trend" title={m('trend')} description={m('dailyMetric')} series={trend}
-        height={EVIDENCE_PLOT_HEIGHT} unit={unit} xType="category" canApplyRange={false} valueFormat={numberText} yFit />
+        height={EVIDENCE_PLOT_HEIGHT} unit={unit} xType="category" canApplyRange={false} valueFormat={numberText} vertical={{ yFit: true }} />
     </div>
     <PlatformDataTable title={m('runs')} ariaLabel={m('runs')} rows={evidence.runs} columns={columns} getRowId={run => run.id}
       pageSize={RUNS_PER_PAGE} height={RUN_TABLE_HEIGHT} preferenceKey="rcc-prototype-runs"

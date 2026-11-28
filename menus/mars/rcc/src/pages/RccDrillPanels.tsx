@@ -1,7 +1,7 @@
 import { formatNumber, type Text } from '@ap/contracts';
 import {
   AnalysisChart, AnalysisChartFrame, LegendTree, PageFilterBar, PanelWorkspace, heatmapMinCanvasHeight, rowPitchChartHeight,
-  type ChartPoint, type ChartSeries, type HeatmapCell, type LegendTreeNode, type PanelWorkspaceLayout,
+  type AnalysisChartHorizontalOptions, type ChartPoint, type ChartSeries, type HeatmapCell, type LegendTreeNode, type PanelWorkspaceLayout,
   type PanelWorkspacePanel,
 } from '@ap/components';
 import { useI18n, useMessages, usePlatform } from '@ap/kernel';
@@ -63,7 +63,8 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
   const barPanelHeight = Math.max(BAR_PANEL_HEIGHT, BAR_PANEL_CHROME + rowPitchChartHeight(targets.length, BAR_ROW_PITCH));
   const commonBars = {
     unit: unitText, xType: 'category', orientation: 'horizontal', canApplyRange: false, summary: 'quiet',
-    size: 'fill', rowPitch: BAR_ROW_PITCH, rowLabelWidth: 'auto', valueFormat: numberText, activeCategory: equipment,
+    size: 'fill', valueFormat: numberText,
+    horizontal: { rowPitch: BAR_ROW_PITCH, rowLabelWidth: 'auto', activeCategory: equipment },
   } as const;
 
   const totalPanel = (id: string, title: Text, usages: readonly Cohort[], previous = false): PanelWorkspacePanel => ({
@@ -92,13 +93,14 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
       }));
       // One layer has nothing to start-align: the SDK draws a plain bar, so the row total is its value label (chart.md §value labels).
       const lanes = series.length > 1;
+      const valueLabels: AnalysisChartHorizontalOptions['valueLabels'] = lanes ? 'segment' : 'total';
       const rowGroups = {
         header: m('structure'),
         byCategory: new Map(targets.map(item => [item.id, { group: item.structure === structure ? structure : `${item.structure} · ${m('held')}` }])),
       };
       return <AnalysisChartFrame {...commonBars} chartId="rcc-layers" title={m('layerTimes')} series={series}
-        emphasisFocus="none" legendPlacement="top" stacked startAlign={lanes} rowGroups={rowGroups} emptyCategoryLabel={m('held')}
-        valueLabels={lanes ? 'segment' : 'total'} reaggregation="sum"
+        emphasisFocus="none" legendPlacement="top" stacked horizontal={{ ...commonBars.horizontal, startAlign: lanes, rowGroups, emptyCategoryLabel: m('held'), valueLabels }}
+        reaggregation="sum"
         toolbarStart={lanes ? <span className="t-caption text-text-secondary">{m('startAlign')}</span> : undefined}
         pointActivation={previous ? undefined : { on: 'dblclick', onActivate: point => drillTo({ layer: point.seriesId, equipment: point.x }) }}
         isPointSelectable={point => point.value !== null} />;
@@ -150,7 +152,7 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
       id: 'steps', title: step ? previousTitle(M.stepTimes) : M.stepTimes, primary: true, preferredHeight: MATRIX_PANEL_HEIGHT,
       render: () => <AnalysisChartFrame {...commonBars} chartId="rcc-steps" title={m('stepTimes')} series={series} stacked
         legend={false} visibleSeriesIds={series.map(item => item.id)} emphasisFocus="none"
-        categoryValueMarks={categoryValueMarks} emptyCategoryLabel={m('held')}
+        horizontal={{ ...commonBars.horizontal, categoryValueMarks, emptyCategoryLabel: m('held') }}
         toolbarStart={<span className="t-caption text-text-secondary"><span aria-hidden>◆ </span>{categoryValueMarks.label}</span>}
         pointActivation={{ on: 'dblclick', onActivate: toStep }} isPointSelectable={point => point.value !== null} />,
     };

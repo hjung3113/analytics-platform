@@ -146,8 +146,11 @@ export default function MetricCatalogPage(_: PageProps) {
           </span>;
         }}
         // Table-owned export (#173): the page only says how to read the rows; the table builds the file.
-        exportRows={(request, signal) => exports.fetch(exportParams(filter, request), signal)}
-        exportFilterSummary={exportFilterSummary(filter, lang)} exportContext={catalogExportEndpoint.context}
+        export={{
+          rows: (request, signal) => exports.fetch(exportParams(filter, request), signal),
+          filterSummary: exportFilterSummary(filter, lang),
+          context: catalogExportEndpoint.context,
+        }}
       />}
       <p className="t-caption text-text-muted">
         {m('metricCatalogConditionsForOtherAnalysisScreensThisList', { notFilters: String(notFilters) })}

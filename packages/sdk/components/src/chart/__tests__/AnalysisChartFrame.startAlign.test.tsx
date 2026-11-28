@@ -8,6 +8,8 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartPoint, type
 import { equalSeriesIds, laneLayout, seriesExtremes, LANE_GAP_RATIO, NOMINAL_LANE_WIDTH } from '../chartLanes';
 import type { EChartProps } from '../EChart';
 
+type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation: 'horizontal' }>>;
+
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 
 type Plotted = { id?: string; type?: string; markArea?: unknown; symbol?: string; stack?: string; silent?: boolean; tooltip?: { show?: boolean }; emphasis?: { disabled?: boolean }; itemStyle?: { color?: string }; data?: unknown[] };
@@ -28,14 +30,14 @@ const line = (id: string, values: (number | null)[]): ChartSeries => ({ id, name
 // a has a null at R3, c is constant, d is hidden through visibleSeriesIds.
 const SERIES = [line('a', [4, 2, null, 6]), line('b', [1, 3, 2, 5]), line('c', [2, 2, 2, 2]), line('d', [9, 9, 9, 9])];
 const VISIBLE = ['a', 'b', 'c'];
-async function mount(extra: Partial<AnalysisChartFrameProps> = {}) {
+async function mount(extra: FrameOverrides = {}) {
   window.history.replaceState(null, '', '/?v=1');
-  const frame = (more: Partial<AnalysisChartFrameProps>) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
-    <AnalysisChartFrame chartId="sa" title="Lanes" series={SERIES} visibleSeriesIds={VISIBLE} xType="category" orientation="horizontal" stacked unit="s" rowPitch={26} {...extra} {...more} />
+  const frame = (more: FrameOverrides) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <AnalysisChartFrame chartId="sa" title="Lanes" series={SERIES} visibleSeriesIds={VISIBLE} xType="category" orientation="horizontal" stacked unit="s" {...extra} {...more} horizontal={{ rowPitch: 26, ...extra.horizontal, ...more.horizontal }} />
   </PlatformProvider></I18nProvider>;
   const view = render(frame({}));
   await screen.findByRole('img');
-  return { ...view, update: (more: Partial<AnalysisChartFrameProps>) => view.rerender(frame(more)) };
+  return { ...view, update: (more: FrameOverrides) => view.rerender(frame(more)) };
 }
 const tableText = async () => {
   fireEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
@@ -46,6 +48,23 @@ const spacers = () => option().series.filter(s => s.id?.startsWith('__spacer-'))
 
 beforeEach(() => { plotProps = null; vi.spyOn(console, 'warn').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+it.each([
+  { environment: 'development', stacked: false, warns: true },
+  { environment: 'development', stacked: true, warns: false },
+  { environment: 'production', stacked: false, warns: false },
+])('checks stack-dependent options in $environment with stacked=$stacked', async ({ environment, stacked, warns }) => {
+  vi.stubEnv('NODE_ENV', environment);
+  try {
+    await mount({ horizontal: { startAlign: true, valueLabels: 'both' }, reaggregation: 'sum', stacked });
+    const messages = vi.mocked(console.warn).mock.calls.map(([message]) => String(message));
+    for (const option of ['startAlign', 'valueLabels']) {
+      expect(messages.some(message => message.includes(option))).toBe(warns);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 describe('laneLayout (#690o)', () => {
   it('sizes lanes by the series maximum, counts null as 0 and keeps an all-zero lane', async () => {
@@ -89,13 +108,13 @@ describe('seriesExtremes (#690o)', () => {
 
 describe('startAlign zero-width lanes in the option (#690o, D16)', () => {
   it('keeps a zero lane\'s name with a readable label budget', async () => {
-    await mount({ series: [SERIES[0], line('z', [0, null, 0, 0]), SERIES[1]], visibleSeriesIds: ['a', 'z', 'b'], startAlign: true });
+    await mount({ series: [SERIES[0], line('z', [0, null, 0, 0]), SERIES[1]], visibleSeriesIds: ['a', 'z', 'b'], horizontal: { startAlign: true } });
     const marks = overlay().markLine!.data;
     expect(marks.map(d => d.name)).toEqual(['A', 'Z', 'B']);
     expect(marks[1].label.width).toBeGreaterThanOrEqual(40);
   });
   it('keeps lane names and distinct starts on the axis when every visible lane is zero', async () => {
-    await mount({ series: [line('p', [0, 0, 0, 0]), line('q', [null, null, null, null])], visibleSeriesIds: ['p', 'q'], startAlign: true });
+    await mount({ series: [line('p', [0, 0, 0, 0]), line('q', [null, null, null, null])], visibleSeriesIds: ['p', 'q'], horizontal: { startAlign: true } });
     const marks = overlay().markLine!.data;
     expect(marks.map(d => d.name)).toEqual(['P', 'Q']);
     expect(marks[1].xAxis).toBeGreaterThan(marks[0].xAxis);
@@ -105,7 +124,7 @@ describe('startAlign zero-width lanes in the option (#690o, D16)', () => {
 
 describe('startAlign (#690o)', () => {
   it('inserts spacers with laneWidth(k-1) + gap - v(row, k-1), so each piece starts at its lane start in every row', async () => {
-    await mount({ startAlign: true });
+    await mount({ horizontal: { startAlign: true } });
     const widths = [6, 5, 2];
     const gap = 13 * LANE_GAP_RATIO;
     const bars = realSeries();
@@ -127,7 +146,7 @@ describe('startAlign (#690o)', () => {
   });
 
   it('makes spacers silent, tooltip-hidden, emphasis-free and transparent, and keeps them out of the legend, selector and table', async () => {
-    await mount({ startAlign: true, pointActivation: { on: 'click', onActivate: () => {} } });
+    await mount({ horizontal: { startAlign: true }, pointActivation: { on: 'click', onActivate: () => {} } });
     for (const s of spacers()) {
       expect(s).toMatchObject({ type: 'bar', stack: 'total', silent: true, tooltip: { show: false }, emphasis: { disabled: true }, itemStyle: { color: 'transparent' } });
     }
@@ -138,7 +157,7 @@ describe('startAlign (#690o)', () => {
   });
 
   it('shows lane names instead of axis numbers and unit, with separators at lane starts', async () => {
-    await mount({ startAlign: true });
+    await mount({ horizontal: { startAlign: true } });
     expect(option().xAxis.axisLabel).toEqual({ show: false });
     expect(option().xAxis.name).toBeUndefined();
     expect(overlay().markLine!.data.map(d => d.name)).toEqual(['A', 'B', 'C']);
@@ -156,12 +175,12 @@ describe('startAlign (#690o)', () => {
 
   it('keeps table values identical with and without it', async () => {
     const off = await mount(); const withoutAlign = await tableText(); off.unmount();
-    await mount({ startAlign: true });
+    await mount({ horizontal: { startAlign: true } });
     expect(await tableText()).toEqual(withoutAlign);
   });
 
   it('recomputes lanes from the visible series', async () => {
-    const view = await mount({ startAlign: true });
+    const view = await mount({ horizontal: { startAlign: true } });
     view.update({ visibleSeriesIds: ['a', 'c'] });
     expect(realSeries().map(s => s.id)).toEqual(['a', 'c']);
     expect(spacers()).toHaveLength(1);
@@ -169,7 +188,7 @@ describe('startAlign (#690o)', () => {
   });
 
   it('turns Brush off with a reason and stops advertising brushing', async () => {
-    await mount({ startAlign: true });
+    await mount({ horizontal: { startAlign: true } });
     const brush = screen.getByRole('button', { name: '구간 선택' }) as HTMLButtonElement;
     expect(brush.disabled).toBe(true);
     expect(brush.title).toContain('시작 위치 맞춤');
@@ -177,7 +196,7 @@ describe('startAlign (#690o)', () => {
   });
 
   it('does nothing with fewer than 2 visible series: normal value axis and unit, Brush stays, no warning', async () => {
-    await mount({ startAlign: true, visibleSeriesIds: ['a'] });
+    await mount({ horizontal: { startAlign: true }, visibleSeriesIds: ['a'] });
     expect(spacers()).toEqual([]);
     expect(option().xAxis.name).toBe('s');
     expect(option().xAxis.axisLabel).toBeUndefined();
@@ -187,14 +206,14 @@ describe('startAlign (#690o)', () => {
   });
 
   it('suppresses category marks only while startAlign is effective', async () => {
-    const view = await mount({ startAlign: true, visibleSeriesIds: ['a'], categoryValueMarks: { label: 'Actual', byCategory: new Map([['R1', 9]]) } });
+    const view = await mount({ horizontal: { startAlign: true, categoryValueMarks: { label: 'Actual', byCategory: new Map([['R1', 9]]) } }, visibleSeriesIds: ['a'] });
     expect(option().series.some(series => series.symbol === 'diamond')).toBe(true);
     view.update({ visibleSeriesIds: ['a', 'b'] });
     expect(option().series.some(series => series.symbol === 'diamond')).toBe(false);
   });
 
   it('warns and does nothing outside horizontal stacked', async () => {
-    await mount({ startAlign: true, stacked: false });
+    await mount({ horizontal: { startAlign: true }, stacked: false });
     expect(spacers()).toEqual([]);
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('startAlign'));
     expect((screen.getByRole('button', { name: '구간 선택' }) as HTMLButtonElement).disabled).toBe(false);
@@ -205,7 +224,7 @@ describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
   const item = (id: string, row: string) => (realSeries().find(s => s.id === id)!.data![ROWS.indexOf(row)]) as { itemStyle?: { borderWidth: number; borderColor: string; shadowBlur?: number }; label?: { show: boolean; formatter: string } } | number | null;
 
   it('outlines each series\' min and max segment thickly with a 최소/최대 label, and nothing else', async () => {
-    await mount({ startAlign: align, minMax: true, isPointSelectable: (point: ChartPoint) => point.x !== 'R4' });
+    await mount({ horizontal: { startAlign: align, minMax: true }, isPointSelectable: (point: ChartPoint) => point.x !== 'R4' });
     expect(item('a', 'R2')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '최소' } });
     expect(item('a', 'R1')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '최대' } });
     expect(item('b', 'R1')).toMatchObject({ label: { formatter: '최소' } });
@@ -219,7 +238,7 @@ describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
   });
 
   it('puts each label on a chip (surface background, emphasis border) and places it by mode, reserving right room', async () => {
-    await mount({ startAlign: align, minMax: true });
+    await mount({ horizontal: { startAlign: align, minMax: true } });
     const label = (row: string) => (item('a', row) as { label: Record<string, unknown> }).label;
     for (const row of ['R2', 'R4']) {
       expect(label(row)).toMatchObject({ backgroundColor: expect.any(String), borderWidth: 1, padding: expect.any(Array) });
@@ -231,12 +250,12 @@ describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
   });
 
   it('keeps the normal right margin when min/max is off', async () => {
-    await mount({ startAlign: align });
+    await mount({ horizontal: { startAlign: align } });
     expect(option().grid.right).toBe(20);
   });
 
   it('states all values equal for the selected constant series, in the summary and the picker', async () => {
-    await mount({ startAlign: align, minMax: true, visibleSeriesIds: ['c'], pointActivation: { on: 'click', onActivate: () => {} } });
+    await mount({ horizontal: { startAlign: align, minMax: true }, visibleSeriesIds: ['c'], pointActivation: { on: 'click', onActivate: () => {} } });
     expect(screen.getByRole('region', { name: '선택 요약' }).textContent).toContain('C: 모든 값이 같음');
     const options = within(screen.getByRole('combobox', { name: '차트 지점 선택' })).getAllByRole('option').map(o => o.textContent);
     expect(options[0]).toContain('모든 값이 같음');
@@ -244,16 +263,16 @@ describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
   });
 
   it('keeps the row focus cue next to the min/max outline', async () => {
-    await mount({ startAlign: align, minMax: true, activeCategory: 'R2' });
+    await mount({ horizontal: { startAlign: align, minMax: true, activeCategory: 'R2' } });
     expect(item('a', 'R2')).toMatchObject({ itemStyle: { borderWidth: 3, shadowBlur: 6 } });
     expect(item('c', 'R2')).toMatchObject({ itemStyle: { borderWidth: 2 } });
     expect(item('c', 'R3')).toBe(2);
   });
 
   it('is absent when off, and names min and max for the keyboard picker and the selection summary', async () => {
-    const view = await mount({ startAlign: align, pointActivation: { on: 'click', onActivate: () => {} } });
+    const view = await mount({ horizontal: { startAlign: align }, pointActivation: { on: 'click', onActivate: () => {} } });
     expect(item('a', 'R2')).toBe(2);
-    view.update({ minMax: true });
+    view.update({ horizontal: { minMax: true } });
     const options = within(screen.getByRole('combobox', { name: '차트 지점 선택' })).getAllByRole('option').map(o => o.textContent);
     expect(options.find(t => t!.startsWith('R2 · A'))).toContain('최소');
     expect(options.find(t => t!.startsWith('R4 · A'))).toContain('최대');

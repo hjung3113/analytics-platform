@@ -47,7 +47,7 @@ const loadPage = async (_q: TableQuery, _s: AbortSignal): Promise<ApiResponse<Pa
 function mount(extra: { isRowMuted?: (row: Row) => boolean; activeRowId?: string; action?: boolean } = {}) {
   return render(<I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
     <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={loadPage} filterKey="f" preferenceKey="test-muted"
-      pageSize={25} height={200} exportRows={async () => ({ outcome: 'ok', data: rows, assessments: [], trust: null, correlationId: 'c' })}
+      pageSize={25} height={200} export={{ rows: async () => ({ outcome: 'ok', data: rows, assessments: [], trust: null, correlationId: 'c' }) }}
       isRowMuted={extra.isRowMuted} activeRowId={extra.activeRowId} rowAction={extra.action ? row => <button type="button">{row.id} 열기</button> : undefined} />
   </PlatformProvider></I18nProvider>);
 }
@@ -107,7 +107,7 @@ describe('PlatformDataTable highlightedRowIds', () => {
     render(<I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
       <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={row => row.id} loadPage={loadPage}
         filterKey="f" preferenceKey="test-highlight" pageSize={25} height={200} highlightedRowIds={['r1', 'r2']} isRowMuted={mutedIfInactive}
-        exportRows={async () => ({ outcome: 'ok', data: rows, assessments: [], trust: null, correlationId: 'c' })} />
+        export={{ rows: async () => ({ outcome: 'ok', data: rows, assessments: [], trust: null, correlationId: 'c' }) }} />
     </PlatformProvider></I18nProvider>);
     await screen.findByText('alpha');
     for (const id of ['r1', 'r2']) {

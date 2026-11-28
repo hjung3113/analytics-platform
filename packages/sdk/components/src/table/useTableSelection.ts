@@ -10,7 +10,7 @@ import type { ColumnFilter, PageSort } from '@ap/contracts';
  */
 export type TableSelection = { kind: 'ids'; ids: string[] } | { kind: 'all'; excludedIds: string[]; total: number };
 
-/** The `exportRows` request (06 §15): which rows (`selected` ids / `filtered` whole result / `all` = whole result minus `excludedIds`), the table's sort and the active column filters. */
+/** The `export.rows` request (06 §15): which rows (`selected` ids / `filtered` whole result / `all` = whole result minus `excludedIds`), the table's sort and the active column filters. */
 export type TableExportRequest = {
   scope: { kind: 'selected'; ids: string[] } | { kind: 'filtered' } | { kind: 'all'; excludedIds: string[] };
   sorting: PageSort[];
@@ -18,7 +18,7 @@ export type TableExportRequest = {
 };
 
 /**
- * How an `exportRows` helper reads `request.scope` (#556c): `ids: null` = every filtered row, `ids: [...]` = that selection, and
+ * How an `export.rows` helper reads `request.scope` (#556c): `ids: null` = every filtered row, `ids: [...]` = that selection, and
  * `all-except` = every filtered row but `excludedIds`. A helper that handles the first mode only fails to compile on `.ids`,
  * so a new scope cannot silently export excluded rows.
  */
@@ -43,7 +43,7 @@ export type TableExportParams = {
 };
 
 /**
- * Turns an `exportRows` request into server parameters (#1974, 06 §15). The menu declares only whether its table enabled
+ * Turns an `export.rows` request into server parameters (#1974, 06 §15). The menu declares only whether its table enabled
  * `selectAllResults` (`selectAll`). An `all` scope from a table that did not declare it throws: **data integrity** — sending
  * `ids: null` alone would export the rows the user excluded.
  */

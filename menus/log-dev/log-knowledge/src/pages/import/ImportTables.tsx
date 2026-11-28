@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { ApiResponse, ColumnFilter, ColumnFilterSpec, GroupedPageResult, TableQuery } from '@ap/contracts';
-import { PlatformDataTable, type PlatformColumn } from '@ap/components';
+import { PlatformDataTable, type PlatformColumn, type TableExportRequest } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
 import {
   IMPORT_APPLY_STATUSES, IMPORT_PLAN_STATES, type ImportApplyStatus, type ImportDetail, type ImportDetailParams, type ImportJobView, type ImportPlanState, type ImportRowView,
@@ -58,7 +58,7 @@ export function ImportRowsTable({ mode, jobId, mapping, fetchDetail, onDetail, t
     if (res.outcome === 'ok' && res.data) onDetail(res.data);
     return { ...res, data: res.data ? { rows: res.data.rows, total: res.data.total } : null };
   };
-  const exportRows = async (request: Parameters<NonNullable<Parameters<typeof PlatformDataTable<ImportRowView>>[0]['exportRows']>>[0], signal: AbortSignal): Promise<ApiResponse<ImportRowView[]>> => {
+  const exportRows = async (request: TableExportRequest, signal: AbortSignal): Promise<ApiResponse<ImportRowView[]>> => {
     const filters: ColumnFilter[] | undefined = request.scope.kind === 'selected' ? undefined : request.filters;
     const all = await fetchAllRows(page => fetchDetail({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] }, signal), filters, DETAIL_PAGE_SIZE);
     const base = { assessments: [], trust: null, correlationId: '' };
@@ -70,7 +70,7 @@ export function ImportRowsTable({ mode, jobId, mapping, fetchDetail, onDetail, t
   };
   return <PlatformDataTable<ImportRowView>
     title={title} ariaLabel={title} columns={columns} getRowId={r => String(r.rowNo)} preferenceKey={`log-knowledge-import:${mode}:v1`} pageSize={25}
-    loadPage={loadPage} exportRows={exportRows} height={420}
+    loadPage={loadPage} export={{ rows: exportRows }} height={420}
   />;
 }
 

@@ -50,7 +50,7 @@ describe('resolveChartConfig (#2745)', () => {
   it('puts right-axis measures on rightAxis with their own unit', () => {
     const frame = ok({ ...line, measures: [{ field: 'count' }, { field: 'yield', axis: 'right' }] });
     expect(frame.unit).toBe('건');
-    expect(frame.rightAxis?.unit).toBe('%');
+    expect(frame.vertical?.rightAxis?.unit).toBe('%');
     expect(frame.series[1]).toMatchObject({ axis: 'right' });
     expect(frame.reaggregation).toBeUndefined();
   });
@@ -62,8 +62,8 @@ describe('resolveChartConfig (#2745)', () => {
     expect(frame.series[0]?.points[0]).toEqual(['2026-11-01T00:00:00', 300]);
     // The Frame appends the unit, so the formatter leaves the % to it: «12.3 %», never «12.3% %».
     expect(frame.valueFormat?.(12.34)).toBe('12.3');
-    expect(frame.rightAxis?.valueFormat?.(50)).toBe('50.0');
-    expect([frame.unit, frame.rightAxis?.unit, ...frame.series.map(s => s.unit)]).toEqual(['%', '%', '%', '%']);
+    expect(frame.vertical?.rightAxis?.valueFormat?.(50)).toBe('50.0');
+    expect([frame.unit, frame.vertical?.rightAxis?.unit, ...frame.series.map(s => s.unit)]).toEqual(['%', '%', '%', '%']);
     expect(ok({ ...line, valueFormat: { kind: 'number', decimals: 0 } }).valueFormat?.(1234.5)).toBe('1,235');
   });
 

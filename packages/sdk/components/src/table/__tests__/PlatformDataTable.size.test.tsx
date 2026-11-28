@@ -45,7 +45,7 @@ afterEach(() => { cleanup(); restoreGeometry(); });
 function Harness({ user = adapter, rowAction }: { user?: typeof adapter; rowAction?: (row: Row, context: { compact: boolean }) => ReactNode } = {}) {
   return <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={user} registry={registry}>
     <PlatformDataTable<Row> title="설비 목록" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={load} filterKey="f" preferenceKey="size-test" pageSize={25} height={300} rowAction={rowAction}
-      exportRows={async () => ({ outcome: 'ok', assessments: [], trust: null, correlationId: 'c', data })} />
+      export={{ rows: async () => ({ outcome: 'ok', assessments: [], trust: null, correlationId: 'c', data }) }} />
   </PlatformProvider></I18nProvider>;
 }
 const section = () => document.querySelector('section[aria-label="table"]') as HTMLElement;
