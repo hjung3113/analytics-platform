@@ -1,4 +1,4 @@
-CanvasProbe | type | type CanvasProbe = { dispose: ReturnType<typeof vi.fn>; init: ReturnType<typeof vi.fn>; options: unknown[]; }
+CanvasProbe | type | type CanvasProbe = { dispose: Mock<() => void>; init: Mock<(...args: unknown[]) => void>; options: unknown[]; }
 DockEngineApi | type | type DockEngineApi = { panels: { api: { setSize: (size: { width: number; }) => void; }; }[]; }
 DockEngineProbe | type | type DockEngineProbe = { api: @ap/components/testing/engines#DockEngineApi | undefined; beforeRender?: () => void; }
 mockEchartsCanvas | function | function mockEchartsCanvas(): @ap/components/testing/engines#CanvasProbe
