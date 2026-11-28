@@ -23,7 +23,7 @@
     "@ap/kernel": "workspace:*",
     "@ap/mock-server": "workspace:*",
     "@ap/ui": "workspace:*",
-    "lucide-react": "^1.79.0"
+    "lucide-react": "^1.80.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",
@@ -33,7 +33,7 @@
     "@ap/eslint-config": "workspace:*",
     "@ap/tsconfig": "workspace:*",
     "@testing-library/react": "16.3.3",
-    "@types/react": "^19.3.1",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "eslint": "^10.15.0",
     "jsdom": "26.1.0",
