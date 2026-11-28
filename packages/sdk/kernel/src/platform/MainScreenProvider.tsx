@@ -7,7 +7,7 @@ import { incompleteMetricPair, menuPermissions, isAppRelativePath, type Pair, ty
 import { readSpaceLast, sameParams, writeSpaceLast } from './preferences';
 import { MainBoundContext, ScreenContext, type AppValue, type CommitOptions, type MainBound, type ScreenSource } from './contexts';
 import { useScreenState } from './useScreenState';
-import { createMyMenuPick, MyMenuPickContext, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
+import { MyMenuPickContext, useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
 import { ScreenSavedViews } from '../saved-view/useSavedViews';
 import { createOriginHistory, originPosition, recordOrigin, type OriginRecord } from './return-origin';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx } from './navigationGuard';
@@ -50,15 +50,15 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     return { url: raw, hidden: fromState.filter(([key]) => keys.includes(key)), rewrite: false };
   }, [hiddenKeysFor]);
   const originHistory = useMemo(() => createOriginHistory(registry, isCurrentGeneration), [registry, isCurrentGeneration]);
-  const [{ arrival, url, hidden, pick: storedPick, myMenuVisit }, setView] = useState(() => {
+  const [{ arrival, url, hidden }, setView] = useState(() => {
     const arrival: ReturnType<typeof arrive> & { generation: symbol; origin?: { history: typeof originHistory; record: OriginRecord } }
       = { ...arrive(initialUrl, readHiddenState(location.readState?.())), generation: Symbol() };
-    return { arrival, url: arrival.url, hidden: arrival.hidden, pick: undefined as MyMenuPick | undefined, myMenuVisit: 0 };
+    return { arrival, url: arrival.url, hidden: arrival.hidden };
   });
   // Writes and traversals publish here before React renders. A newer arrival also supersedes a pending rewrite.
   const latestArrival = useRef(arrival);
-  const activePick = useRef<MyMenuPick | undefined>(undefined);
-  const pick = storedPick?.generation === isCurrentGeneration ? storedPick : undefined;
+  // The sidebar pick (saved-view/my-menus.ts): this provider only calls it at its write points.
+  const { pick, visit: myMenuVisit, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, usageNav });
   const readAddress = useCallback(() => latestArrival.current, []);
   // Unsaved-edit guard (ADR-0115). `idxRef`: this entry's position in the Kernel's own writes (`apIdx`), null where the boundary keeps no state.
   const [bootIdx] = useState(() => readHistoryIdx(location.readState?.()));
@@ -118,11 +118,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       }
     }
     // The host's own step (#2061): after any confirmed leave and before the write, so a cancelled leave never runs it; it may still refuse.
-    if (options.myMenuPick && (!options.myMenuPick.generation() || !canOpen(options.myMenuPick.menuId))) {
-      usageNav.current.via = null;
-      pageNavigation.cancel();
-      return false;
-    }
+    if (!admitsPick(options.myMenuPick)) { pageNavigation.cancel(); return false; }
     if (options.run && !options.run({ from: location.read() ?? '', to: split.url })) { pageNavigation.cancel(); return false; }
     // An accepted write changes the origin the pending request was made from (a replace, a Scope change, a confirmed replay): that request is stale (F3).
     guard.dropRequest();
@@ -190,15 +186,11 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     latestArrival.current = committed;
     const presentationOnly = how === 'replace' && sameHidden(nextHidden, previousHidden)
       && stripDetailExpansion(departure) === stripDetailExpansion(writtenUrl);
-    const keepsPick = !scopeChanged && (options.materialize || options.redirect || presentationOnly);
-    if (options.myMenuPick || !keepsPick) {
-      activePick.current = options.myMenuPick;
-    }
-    const committedPick = activePick.current;
-    setView(current => ({ ...current, arrival: committed, url: writtenUrl, hidden: nextHidden, pick: committedPick }));
+    settlePick(options.myMenuPick, !scopeChanged && Boolean(options.materialize || options.redirect || presentationOnly));
+    setView({ arrival: committed, url: writtenUrl, hidden: nextHidden });
     if (how === 'push') document.getElementById('platform-main')?.scrollTo({ top: 0 });
     return true;
-  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, registry, originHistory, canOpen]);
+  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, registry, originHistory, admitsPick, settlePick]);
   useLayoutEffect(() => { commitRef.current = commit; }, [commit]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
@@ -210,30 +202,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const source: ScreenSource = { origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
   const { screen, sidebarSpace, resolveEntryLink, initialSavedView } = useScreenState(app, source);
   const { pathname, route, contractError, navigate, currentSpace } = screen;
-  const openMyMenu = useCallback<OpenMyMenu>((menuId, viewId, href, options) => {
-    if (!isCurrentGeneration() || !canOpen(menuId)) return;
-    const sameMenu = route?.menu.id === menuId && !route.viaAlias;
-    const request: MyMenuPick = createMyMenuPick({
-      menuId, viewId, kind: sameMenu ? 'current' : 'arrival', generation: isCurrentGeneration,
-      isCurrent: () => activePick.current === request && isCurrentGeneration() && canOpen(menuId),
-      ...(sameMenu ? {
-        focusOrigin: options?.focusOrigin,
-        accept: () => {
-          if (!isCurrentGeneration() || !canOpen(menuId)) return;
-          usageNav.current.via = 'my-menus';
-          setView(current => ({ ...current, myMenuVisit: current.myMenuVisit + 1 }));
-        },
-      } : { onOutcome: options?.onOutcome }),
-    });
-    if (sameMenu) {
-      activePick.current = request;
-      setView(current => ({ ...current, pick: request }));
-      return;
-    }
-    const prior = usageNav.current.via;
-    usageNav.current.via = 'my-menus';
-    if (!commit(href, 'push', { focus: 'page', myMenuPick: request })) usageNav.current.via = prior;
-  }, [route, isCurrentGeneration, canOpen, usageNav, commit]);
+  const openMyMenu = useCallback<OpenMyMenu>((...pickArgs) => openPick(route, commit, ...pickArgs), [openPick, route, commit]);
   const myMenus = useMemo(() => ({ pick, open: openMyMenu }), [pick, openMyMenu]);
   useLayoutEffect(() => {
     const steps = selectionSteps.current;
@@ -275,9 +244,9 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       guard.dropRequest(); // an accepted arrival ends any request made from the entry we left (F3)
       const traversed = { url: next, hidden: arrived.hidden, rewrite: false, generation: Symbol(), origin };
       latestArrival.current = traversed;
-      activePick.current = undefined;
+      dropPick();
       guard.traversed();
-      setView(current => ({ ...current, arrival: traversed, url: next, hidden: arrived.hidden, pick: undefined }));
+      setView({ arrival: traversed, url: next, hidden: arrived.hidden });
     };
     const onPop = () => {
       selectionUndoPending.current = false;
@@ -332,7 +301,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('keydown', onUndo);
     };
-  }, [pageNavigation, location, usageNav, arrive, guard, menuFor, hiddenKeysFor, originHistory]);
+  }, [pageNavigation, location, usageNav, arrive, guard, menuFor, hiddenKeysFor, originHistory, dropPick]);
 
   // Recent visits (the main screen's own history; a pane never writes them).
   useEffect(() => {
