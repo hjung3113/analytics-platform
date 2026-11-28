@@ -13,7 +13,7 @@ UI Primitive layer (06 §13) and the design-system CSS. It knows no platform con
 - Motion (tokens, overlay enter/exit, reduced-motion) comes from `theme.css`, `compat.css` and the primitives (FO ADR-0063, 06 §26); never override it in the platform. `useListMotion` and the motion constants are public for feature screens; platform screens do not use them yet (06 §24).
 - In the platform, pass `closeLabel` when rendering `DialogContent`/`SheetContent`, and `listboxLabel`/`emptyText` for `Combobox`, from i18n.
 - The command palette uses `DialogContent scrim="palette"`; other `DialogContent` keep the default modal scrim.
-- Transferred tests run under `vitest.config.ts` (`globals`, jest-dom setup `src/vitest.setup.ts`) on dependency versions that differ from the feature's (vitest 3, jsdom 26, lucide 1.x). Find the cause of a new failure before changing code.
+- Transferred tests run under `vitest.config.ts` (`globals`, jest-dom setup `src/vitest.setup.ts`) on dependency versions that differ from the feature's (jsdom 26, lucide 1.x). Find the cause of a new failure before changing code.
 
 ## Structure
 
