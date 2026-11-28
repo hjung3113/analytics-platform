@@ -1,4 +1,5 @@
 import { QueryClient, type QueryKey } from '@tanstack/react-query';
+import { jsonHash } from '../json-hash';
 
 /**
  * The Kernel's internal query client (ADR-0086). One per `PlatformProvider`, never recreated: a mounted observer stays
@@ -21,6 +22,8 @@ export function createQueryClient(): QueryClient {
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
         structuralSharing: false,
+        // A record field named `constructor` makes TanStack's `hashKey` throw (#3247).
+        queryKeyHashFn: jsonHash,
       },
     },
   });

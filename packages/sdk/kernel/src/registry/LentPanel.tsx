@@ -1,5 +1,4 @@
 import { createContext, memo, Suspense, useContext, useId, useInsertionEffect, useMemo, useState, type ComponentType, type MemoExoticComponent, type ReactNode } from 'react';
-import { replaceEqualDeep } from '@tanstack/react-query';
 import { heldSelectionProblem, missingRequiredContext, type GlobalContext, type PanelBinding } from '@ap/contracts';
 import { useHeldAnalysisSelection } from '../context/analysisSelection';
 import { messageText } from '../i18n';
@@ -86,8 +85,7 @@ function sourceCopy(inputs: Inputs): Inputs | { missing: string } {
 }
 
 function sameInputs(held: Inputs, next: Inputs): boolean {
-  const query = { context: held.context, page: held.page };
-  return replaceEqualDeep(query, { context: next.context, page: next.page }) === query && jsonEqual(held.display, next.display);
+  return jsonEqual(held.context, next.context) && jsonEqual(held.page, next.page) && jsonEqual(held.display, next.display);
 }
 
 function rejectedHeld(key: string): Extract<LentPanelVerdict, { allowed: false }> {
@@ -166,7 +164,7 @@ function LentPanelSource({ resolved, actions, disablePageOutputs }: {
 }) {
   const { Component, receiverPlatform, source, binding: lending } = resolved;
   const inputs = useStable(resolved.inputs, sameInputs);
-  const queryInputs = useStable({ context: inputs.context, page: inputs.page }, (held, next) => replaceEqualDeep(held, next) === held);
+  const queryInputs = useStable({ context: inputs.context, page: inputs.page }, (held, next) => jsonEqual(held, next));
   const { adapter, route, session, revision, queryPolicy } = receiverPlatform;
   const currentRevision = useContext(AppContext)?.internal.currentRevision;
   const instanceId = useId();

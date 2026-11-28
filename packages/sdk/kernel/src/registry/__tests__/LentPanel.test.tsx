@@ -284,6 +284,25 @@ describe('LentPanel', () => {
     expect(menuQuery).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a value-bound page record with a null constructor field mounted across a receiver rerender', async () => {
+    const level = { constructor: null, step: 'module' };
+    let received: LentPanelProps['inputs'] | undefined;
+    function PageRecord(props: LentPanelProps) {
+      useEffect(() => { received = props.inputs; }, [props.inputs]);
+      return <SourceSummary {...props} />;
+    }
+    registerLentPanel(source, PageRecord);
+    const { menuQuery, update } = mount({ ...values, mapped: { ...level } });
+    await screen.findByText('from source');
+    const first = received;
+    update({ ...values, mapped: { ...level } });
+    await settleQueries();
+    expect(screen.getByText('from source')).toBeTruthy();
+    expect(received).toBe(first);
+    expect(received?.page).toEqual({ level });
+    expect(menuQuery).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, 0, '', [], null].map(value => ({ value })))('passes through the supplied display value $value', async ({ value }) => {
     const accepts = vi.fn(() => undefined);
     registerLentPanel(source, { component: SourceSummary, accepts });
