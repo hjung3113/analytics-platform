@@ -47,6 +47,7 @@ export interface ViewRecord {
   ownerId: string;
   kind: SavedViewJson['kind'];
   menuId: string | null;
+  myMenu?: true;
   name: string;
   content: ViewBody;
   version: number;
@@ -64,6 +65,14 @@ export interface ActorContext {
   workspaceId: string;
   /** `console:access` (workspace.admin mapping), judged by the server, never by the client. */
   approver: boolean;
+  approvesMenu?: (menuId: string) => boolean;
+}
+
+export const hasApprovalAuthority = (actor: ActorContext, menuId: string | null): boolean =>
+  actor.approver || (menuId !== null && actor.approvesMenu?.(menuId) === true);
+
+export function mayApproveView(view: ViewRecord, actor: ActorContext, options: { revoking?: boolean } = {}): boolean {
+  return hasApprovalAuthority(actor, view.menuId) && (actor.approver || options.revoking === true || view.ownerId !== actor.id);
 }
 
 export interface GroupStanding {
@@ -79,6 +88,7 @@ export interface ViewCapabilitiesOut {
   canShare: boolean;
   canApprove: boolean;
   canRevoke: boolean;
+  canWithdraw: boolean;
   reason?: string;
 }
 
@@ -92,7 +102,7 @@ export interface Shown {
 /** The owner and an approver see the proposed change; everyone else the approved copy. */
 export function shownTo(view: ViewRecord, actor: ActorContext): Shown {
   const owner = view.ownerId === actor.id;
-  if (view.pending && (owner || actor.approver)) {
+  if (view.pending && (owner || mayApproveView(view, actor))) {
     return {
       name: view.pending.name,
       content: view.pending.content,
@@ -116,12 +126,17 @@ export function isOwnerOrManager(view: ViewRecord, actor: ActorContext, standing
   return view.ownerId === actor.id || (view.kind !== 'custom-group' && sharedStanding(view, standings).some((s) => s.manager));
 }
 
-/** Reachable by any path: owner, named person, shared group member/manager, official, or an approver of a pending application. */
+/** Owner, named person, or shared group member/manager. */
+export function isPersonallyReachable(view: ViewRecord, actor: ActorContext, standings: Standings): boolean {
+  return view.ownerId === actor.id
+    || (view.visibilityKind === 'people' && view.people.includes(actor.id))
+    || sharedStanding(view, standings).some((s) => s.member || s.manager);
+}
+
+/** Reachable by any path, including publication or a pending application. */
 export function isReachable(view: ViewRecord, actor: ActorContext, standings: Standings): boolean {
-  if (view.ownerId === actor.id || view.visibilityKind === 'official') return true;
-  if (view.visibilityKind === 'people' && view.people.includes(actor.id)) return true;
-  if (sharedStanding(view, standings).some((s) => s.member || s.manager)) return true;
-  return actor.approver && (view.approval === 'pending' || view.pending?.approval === 'pending');
+  return isPersonallyReachable(view, actor, standings) || view.visibilityKind === 'official'
+    || (mayApproveView(view, actor) && (view.approval === 'pending' || view.pending?.approval === 'pending'));
 }
 
 export function capabilitiesOf(
@@ -140,8 +155,9 @@ export function capabilitiesOf(
     canCopy: true,
     canEdit,
     canShare: (owner || manager) && !official,
-    canApprove: view.kind !== 'custom-group' && actor.approver && canTransition(shown.approval, 'approve'),
-    canRevoke: view.kind !== 'custom-group' && actor.approver && official && canTransition(view.approval, 'revoke'),
+    canApprove: view.kind !== 'custom-group' && mayApproveView(view, actor) && canTransition(shown.approval, 'approve'),
+    canWithdraw: view.kind !== 'custom-group' && owner && shown.approval === 'pending',
+    canRevoke: view.kind !== 'custom-group' && mayApproveView(view, actor, { revoking: true }) && official && canTransition(view.approval, 'revoke'),
     ...(canEdit
       ? {}
       : {
@@ -152,7 +168,7 @@ export function capabilitiesOf(
   };
 }
 
-/** What the viewer may learn of the audience: the owner, group managers and approvers see it all; others only their own part. */
+/** What the viewer may learn of the audience: the owner, shared-group managers and workspace administrators see it all; others only their own part. */
 export function visibilityOut(
   view: ViewRecord,
   actor: ActorContext,
@@ -206,6 +222,7 @@ export function savedViewOf(
     context: shown.content.context,
     kind: 'menu-view',
     menuId: view.menuId,
+    ...(view.myMenu ? { myMenu: true } : {}),
     menuSchemaVersion: shown.content.menuSchemaVersion,
     page: shown.content.page,
     chartOptions: shown.content.chartOptions,

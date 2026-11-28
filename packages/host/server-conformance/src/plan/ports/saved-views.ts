@@ -1,4 +1,4 @@
-import type { Result, SavedViewDraft, SavedViewListItem, SavedViewStore } from '@ap/contracts';
+import type { MenuViewDraft, Result, SavedViewDraft, SavedViewListItem, SavedViewStore } from '@ap/contracts';
 import type { ConformanceCheck, SavedViewPortMethod, ServerConformanceHarness } from '../../types';
 import { sameJson } from './shared';
 
@@ -19,8 +19,8 @@ export type SavedViewPortSamples = {
 
 /** Every `SavedViewStore` member: `uses` names these, and the sample's presence — not `implemented` — gates them. */
 export const SAVED_VIEW_PORT_METHODS: readonly SavedViewPortMethod[] = [
-  'list', 'get', 'save', 'update', 'remove', 'setDefault', 'getDefaultId', 'setVisibility', 'requestOfficial',
-  'decide', 'revoke', 'listApprovalRequests', 'listGroups', 'createGroup', 'updateGroup', 'searchPeople',
+  'list', 'listMyMenus', 'get', 'save', 'update', 'remove', 'setDefault', 'getDefaultId', 'setVisibility', 'requestOfficial',
+  'decide', 'withdraw', 'revoke', 'listApprovalRequests', 'listGroups', 'createGroup', 'updateGroup', 'searchPeople',
 ];
 
 // The decision values this suite exists to pin (#1131): the mock (@ap/mock-server saved-view/saved-view-store.ts) and
@@ -38,7 +38,7 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
   }
   const checks: ConformanceCheck[] = [];
   let n = 0;
-  const draft = (): SavedViewDraft => ({
+  const draft = (): MenuViewDraft => ({
     schemaVersion: 1,
     kind: 'menu-view',
     name: `적합성 ${++n}`,
@@ -282,6 +282,8 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
       if (request.requestedBy !== who.user) return `requestedBy is the owner, got ${request.requestedBy}`;
       if (request.targetVersion !== pending.view.version) return 'targetVersion is the version the approval would publish';
       if (JSON.stringify(request.changes) !== JSON.stringify([`공식 등록 신청: "${saved.view.name}"`])) return `the change summary of a first request is one line naming the view, got ${JSON.stringify(request.changes)}`;
+      if (request.approverSpace !== undefined && (typeof request.approverSpace !== 'string' || request.approverSpace.length === 0))
+        return 'approverSpace is a non-empty Registry Space id when supplied';
       if (typeof request.requestedAt !== 'number') return 'requestedAt is a timestamp';
       const approved = okOf(await admin.decide(id, 'approve', undefined, { expectedVersion: pending.view.version }), 'decide(approve)');
       if (typeof approved === 'string') return approved;
@@ -360,6 +362,32 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
     },
   });
 
+  checks.push({
+    id: 'port · savedViews: an update of an official view that changes neither content nor myMenu writes no proposal and keeps the version',
+    uses: ['save', 'requestOfficial', 'decide', 'get', 'update', 'listApprovalRequests'],
+    mode: 'sequential',
+    nonEnvelope: true,
+    run: async () => {
+      const { user, admin, menuId } = sample;
+      const who = await actors(user, admin);
+      if (typeof who === 'string') return who;
+      const saved = okOf(await user.save(draft()), 'save');
+      if (typeof saved === 'string') return saved;
+      const id = saved.view.id;
+      const pending = okOf(await user.requestOfficial(id, { expectedVersion: saved.view.version }), 'requestOfficial');
+      if (typeof pending === 'string') return pending;
+      const approved = okOf(await admin.decide(id, 'approve', undefined, { expectedVersion: pending.view.version }), 'decide(approve)');
+      if (typeof approved === 'string') return approved;
+      const before = await user.get(id);
+      if (before === null || before.denied || before.view.approval !== 'approved') return 'the owner reads the approved view';
+      const updated = okOf(await user.update(id, { name: before.view.name }, { expectedVersion: before.view.version }), 'unchanged update');
+      if (typeof updated === 'string') return updated;
+      if (!sameJson(updated.view, before.view) || !sameJson(await user.get(id), before)) return 'the update and get both return the unchanged approved view';
+      if ((await admin.listApprovalRequests({ userId: who.admin, menuId })).some(row => row.viewId === id)) return 'an unchanged edit creates no approval request';
+      return null;
+    },
+  });
+
   // The per-action outcome vocabulary (Result): conflict on a stale version with nothing written, invalid where
   // visibility is not an input, forbidden for another actor's key and for decisions without the approval right.
   checks.push({
@@ -396,6 +424,83 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
         if (bad) return bad;
       }
       return null;
+    },
+  });
+  checks.push({
+    id: 'port · savedViews: My Menus lists owned views and current shares (#2764)',
+    uses: ['listMyMenus', 'save', 'createGroup', 'setVisibility', 'updateGroup', 'requestOfficial', 'decide'],
+    mode: 'sequential', nonEnvelope: true,
+    run: async () => {
+      const { user, admin } = sample;
+      if (!user.listMyMenus || !admin.listMyMenus) return { skipped: 'listMyMenus is optional' };
+      const who = await actors(user, admin);
+      if (typeof who === 'string') return who;
+      const [shared, privateView, official, unmarked] = [
+        okOf(await user.save({ ...draft(), myMenu: true }), 'save group view'),
+        okOf(await user.save({ ...draft(), myMenu: true }), 'save private view'),
+        okOf(await user.save({ ...draft(), myMenu: true }), 'save official candidate'),
+        okOf(await user.save(draft()), 'save unmarked view'),
+      ];
+      if (typeof shared === 'string') return shared;
+      if (typeof privateView === 'string') return privateView;
+      if (typeof official === 'string') return official;
+      if (typeof unmarked === 'string') return unmarked;
+      const group = okOf(await user.createGroup({ name: 'My Menus audience', memberIds: [who.admin] }), 'create group');
+      if (typeof group === 'string') return group;
+      const applied = okOf(await user.setVisibility(shared.view.id, { kind: 'groups', groupIds: [group.group.id] }, { expectedVersion: shared.view.version }), 'share');
+      if (typeof applied === 'string') return applied;
+      const requested = okOf(await user.requestOfficial(official.view.id, { expectedVersion: official.view.version }), 'request official');
+      if (typeof requested === 'string') return requested;
+      const published = okOf(await admin.decide(official.view.id, 'approve', undefined, { expectedVersion: requested.view.version }), 'approve');
+      if (typeof published === 'string') return published;
+      const owned = await user.listMyMenus(who.user);
+      if (!owned.some(({ view }) => view.id === privateView.view.id) || owned.some(({ view }) => view.id === unmarked.view.id)) return 'expected the marked owned view and no unmarked view';
+      const visible = (await admin.listMyMenus(who.admin)).map(({ view }) => view.id);
+      if (!visible.includes(shared.view.id) || visible.includes(privateView.view.id) || visible.includes(official.view.id)) return 'expected the current group share and neither private nor official-only views';
+      const removed = okOf(await user.updateGroup(group.group.id, { removeMembers: [who.admin] }), 'remove member');
+      if (typeof removed === 'string') return removed;
+      return (await admin.listMyMenus(who.admin)).some(({ view }) => view.id === shared.view.id) ? 'the removed member still sees the shared view' : null;
+    },
+  });
+  checks.push({
+    id: 'port · savedViews: rejecting an official request requires a reason (#2765)',
+    uses: ['save', 'requestOfficial', 'decide', 'get'],
+    mode: 'sequential', nonEnvelope: true,
+    run: async () => {
+      const { user, admin } = sample;
+      const saved = okOf(await user.save(draft()), 'save');
+      if (typeof saved === 'string') return saved;
+      const { id, version } = saved.view;
+      const pending = okOf(await user.requestOfficial(id, { expectedVersion: version }), 'requestOfficial');
+      if (typeof pending === 'string') return pending;
+      const before = structuredClone(pending.view);
+      const refusal = want(await admin.decide(id, 'reject', '  ', { expectedVersion: before.version }), 'invalid', 'reject with a blank reason');
+      if (refusal) return refusal;
+      const after = await user.get(id);
+      return after && !after.denied && after.view.approval === 'pending' && sameJson(after.view, before)
+        ? null : 'rejecting with a blank reason must leave the pending request unchanged';
+    },
+  });
+  checks.push({
+    id: 'port · savedViews: a pending official request can be withdrawn only by its owner (#2765)',
+    uses: ['save', 'requestOfficial', 'withdraw'],
+    mode: 'sequential', nonEnvelope: true,
+    run: async () => {
+      const { user, admin } = sample;
+      if (!user.withdraw || !admin.withdraw) return { skipped: 'withdraw is optional' };
+      const saved = okOf(await user.save(draft()), 'save');
+      if (typeof saved === 'string') return saved;
+      const { id, version, visibility } = saved.view;
+      const pending = okOf(await user.requestOfficial(id, { expectedVersion: version }), 'requestOfficial');
+      if (typeof pending === 'string') return pending;
+      if (pending.capabilities.canWithdraw !== true) return 'the pending request must grant withdrawal to its owner';
+      const opts = { expectedVersion: pending.view.version };
+      const forbidden = want(await admin.withdraw(id, opts), 'forbidden', 'withdraw by approver');
+      if (forbidden) return forbidden;
+      const withdrawn = okOf(await user.withdraw(id, opts), 'withdraw');
+      if (typeof withdrawn === 'string') return withdrawn;
+      return withdrawn.view.approval === 'none' && sameJson(withdrawn.view.visibility, visibility) && withdrawn.capabilities.canWithdraw === false
+        ? null : 'withdraw must clear the request and preserve visibility';
     },
   });
   return checks;

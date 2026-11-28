@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import type { SavedView, SavedViewDraft, SavedViewEntry, SavedViewListItem, SavedViewPatch, SavedViewStore } from '@ap/contracts';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { JsonValue, SavedView, SavedViewDraft, SavedViewEntry, SavedViewListItem, SavedViewPatch, SavedViewStore, ViewVisibility } from '@ap/contracts';
 import { rejectedChartConfigCases, storedPanelCases } from '@ap/contracts/testing/saved-view-panels';
+import { ACTORS } from '../saved-view-seed';
 import { createLocalSavedViewStore, savedViewDefaultStorageKey, savedViewGroupsStorageKey, savedViewsStorageKey } from '../saved-view-store';
 // The kernel `testing` entry is not a dependency of this package, so the storage helper is defined here with the same semantics.
 const memoryStorage = (): Storage => {
@@ -30,10 +31,202 @@ const locks = { request: async <T,>(_name: string, callback: () => T | Promise<T
 const store = (): SavedViewStore => createLocalSavedViewStore({ getStorage: () => storage, locks, now: () => 5, menuPermissionsOf: permissionOf });
 const key = (userId: string, menuId: string | null = MENU) => ({ userId, menuId });
 const ENG = 'engineer'; const ADMIN = 'admin';
-const draft = (name = '새 뷰'): SavedViewDraft => ({ schemaVersion: 1, kind: 'menu-view', name, menuId: MENU, menuSchemaVersion: 2, context: { relativePeriod: { hours: 24 } }, page: { grain: ['hour'] }, chartOptions: {}, layout: null, panels: null });
+const draft = (name = '새 뷰'): Extract<SavedViewDraft, { kind: 'menu-view' }> => ({ schemaVersion: 1, kind: 'menu-view', name, menuId: MENU, menuSchemaVersion: 2, context: { relativePeriod: { hours: 24 } }, page: { grain: ['hour'] }, chartOptions: {}, layout: null, panels: null });
 const visible = (items: readonly SavedViewListItem[]): SavedViewEntry[] => items.filter((i): i is SavedViewEntry => !i.denied);
 const byName = (items: readonly SavedViewListItem[], name: string) => visible(items).find(i => i.view.name === name)!;
 const ok = <T,>(r: { ok: true; value: T } | { ok: false; reason: string }): T => { if (!r.ok) throw new Error(r.reason); return r.value; };
+
+it('delegates official decisions only for the granted space and never to the delegated owner', async () => {
+  let grantRevoked = false;
+  const s = createLocalSavedViewStore({
+    getStorage: () => storage, locks, now: () => 5,
+    getActor: () => {
+      const role = JSON.parse(storage.getItem('platform:role') ?? '"engineer"') as string;
+      const actor = ACTORS[role]!;
+      return role === 'viewer' ? { ...actor, approvalSpaces: grantRevoked ? [] : ['mars'] } : actor;
+    },
+    menuPermissionsOf: () => ['metrics:view'],
+    spaceOf: id => id === MENU ? 'mars' : 'bravo',
+  });
+  const first = ok(await s.save(draft('delegated'))).view;
+  const pending = ok(await s.requestOfficial(first.id, { expectedVersion: first.version })).view;
+  const other = ok(await s.save({ ...draft('other'), menuId: 'equipment-master' })).view;
+  const otherPending = ok(await s.requestOfficial(other.id, { expectedVersion: other.version })).view;
+  const cond = ok(await s.save({ schemaVersion: 1, kind: 'condition-set', name: 'Set', context: {} })).view;
+  const condPending = ok(await s.requestOfficial(cond.id, { expectedVersion: cond.version })).view;
+  as('viewer');
+  expect(await s.listApprovalRequests(key('viewer'))).toContainEqual(expect.objectContaining({ viewId: first.id, approverSpace: 'mars' }));
+  expect(await s.listApprovalRequests(key('viewer', 'equipment-master'))).toEqual([]);
+  for (const outOfScope of [otherPending, condPending])
+    expect(await s.decide(outOfScope.id, 'approve', undefined, { expectedVersion: outOfScope.version })).toEqual({ ok: false, reason: 'forbidden' });
+  expect(await s.listApprovalRequests(key('viewer', null))).toEqual([]);
+  as('admin');
+  expect(ok(await s.decide(cond.id, 'approve', undefined, { expectedVersion: condPending.version })).view.approval).toBe('approved');
+  as('viewer');
+  const own = ok(await s.save(draft('self'))).view;
+  const ownPending = ok(await s.requestOfficial(own.id, { expectedVersion: own.version })).view;
+  expect(await s.decide(own.id, 'approve', undefined, { expectedVersion: ownPending.version })).toMatchObject({ ok: false, reason: 'forbidden' });
+  const rejected = ok(await s.decide(first.id, 'reject', 'Revise', { expectedVersion: pending.version })).view;
+  as('engineer');
+  const retried = ok(await s.requestOfficial(first.id, { expectedVersion: rejected.version })).view;
+  as('viewer');
+  const approved = ok(await s.decide(first.id, 'approve', undefined, { expectedVersion: retried.version }));
+  expect(approved.capabilities.canRevoke).toBe(true);
+  expect(ok(await s.revoke(first.id, { expectedVersion: approved.view.version })).view.visibility.kind).toBe('private');
+  as('engineer');
+  const after = ok(await s.save(draft('grant lifecycle'))).view;
+  const afterPending = ok(await s.requestOfficial(after.id, { expectedVersion: after.version })).view;
+  as('viewer');
+  grantRevoked = true;
+  expect(await s.listApprovalRequests(key('viewer'))).toEqual([]);
+  expect(await s.decide(after.id, 'approve', undefined, { expectedVersion: afterPending.version })).toEqual({ ok: false, reason: 'forbidden' });
+});
+
+it.each(['room', 'menu'] as const)('allows same-space approval while %s access remains denied', async boundary => {
+  const s = createLocalSavedViewStore({
+    getStorage: () => storage, locks, now: () => 5,
+    getActor: () => storage.getItem('platform:role') === '"viewer"'
+      ? { ...ACTORS.viewer!, approvalSpaces: ['mars'] }
+      : ACTORS.engineer!,
+    menuPermissionsOf: () => [boundary === 'room' ? 'metrics:view' : 'analytics:view'],
+    spaceOf: () => 'mars',
+  });
+  const saved = ok(await s.save({ ...draft(), context: { roomNames: ['ETCH'] } })).view;
+  const pending = ok(await s.requestOfficial(saved.id, { expectedVersion: saved.version })).view;
+  as('viewer');
+  const delegateKey = key('viewer');
+  expect(await s.listApprovalRequests(delegateKey)).toContainEqual(expect.objectContaining({ viewId: pending.id, approverSpace: 'mars' }));
+  expect(await s.get(pending.id)).toMatchObject({ denied: true });
+  const approved = ok(await s.decide(pending.id, 'approve', undefined, { expectedVersion: pending.version }));
+  expect(approved).toMatchObject({ view: { approval: 'approved' }, capabilities: { canRevoke: true } });
+  expect(await s.get(pending.id)).toMatchObject({ denied: true });
+  expect(await s.setDefault(delegateKey, pending.id)).toMatchObject({ ok: false });
+  expect(await s.listApprovalRequests(delegateKey)).not.toContainEqual(expect.objectContaining({ viewId: pending.id }));
+  expect(ok(await s.revoke(pending.id, { expectedVersion: approved.view.version })).view.visibility.kind).toBe('private');
+});
+
+it.each<ViewVisibility>([
+  { kind: 'people', userIds: [ADMIN, 'u-seojia'] },
+  { kind: 'groups', groupIds: ['g-photo-team', 'g-night-ops'] },
+])('projects only the delegate\'s own share targets after a $kind rejection, as the server does', async visibility => {
+  const s = createLocalSavedViewStore({
+    getStorage: () => storage, locks, now: () => 5,
+    getActor: () => storage.getItem('platform:role') === '"viewer"' ? { ...ACTORS.viewer!, approvalSpaces: ['mars'] } : ACTORS.engineer!,
+    menuPermissionsOf: () => ['metrics:view'],
+    spaceOf: () => 'mars',
+  });
+  const saved = ok(await s.save({ ...draft(), context: { roomNames: ['ETCH'] } })).view;
+  const shared = ok(await s.setVisibility(saved.id, visibility, { expectedVersion: saved.version })).view;
+  const pending = ok(await s.requestOfficial(shared.id, { expectedVersion: shared.version })).view;
+  as('viewer');
+  const rejected = ok(await s.decide(pending.id, 'reject', 'Revise', { expectedVersion: pending.version })).view;
+  expect(rejected.approval).toBe('rejected');
+  expect(rejected.visibility).toEqual(visibility.kind === 'people' ? { kind: 'people', userIds: [] } : { kind: 'groups', groupIds: [] });
+  as('engineer');
+  expect(await s.get(pending.id)).toMatchObject({ view: { visibility } });
+});
+
+it('shows a share recipient only their own target on list and get', async () => {
+  const s = store();
+  const saved = ok(await s.save(draft('people share'))).view;
+  ok(await s.setVisibility(saved.id, { kind: 'people', userIds: [ADMIN, 'viewer', 'u-seojia'] }, { expectedVersion: saved.version }));
+  as('viewer');
+  const recipient = createLocalSavedViewStore({ getStorage: () => storage, locks, now: () => 5, menuPermissionsOf: () => [] });
+  expect(await recipient.get(saved.id)).toMatchObject({ view: { visibility: { kind: 'people', userIds: ['viewer'] } } });
+  expect(byName(await recipient.list(key('viewer')), 'people share').view.visibility).toEqual({ kind: 'people', userIds: ['viewer'] });
+});
+
+it.each(['first request', 'official edit'])('only the owner can withdraw a pending %s', async (scenario) => {
+  const s = store();
+  const original = ok(await s.save(draft())).view;
+  const shared = ok(await s.setVisibility(original.id, { kind: 'people', userIds: [ADMIN] }, { expectedVersion: original.version })).view;
+  let pending = ok(await s.requestOfficial(shared.id, { expectedVersion: shared.version })).view;
+  const official = scenario === 'official edit';
+  if (official) {
+    as('admin');
+    const published = ok(await s.decide(shared.id, 'approve', undefined, { expectedVersion: pending.version })).view;
+    as('engineer');
+    pending = ok(await s.update(shared.id, { name: 'proposal' }, { expectedVersion: published.version })).view;
+  }
+  const at = { expectedVersion: pending.version };
+  expect(await s.get(shared.id)).toMatchObject({ capabilities: { canWithdraw: true } });
+  as('admin');
+  expect(await s.withdraw?.(shared.id, at)).toMatchObject({ ok: false, reason: 'forbidden' });
+  as('engineer');
+  expect(await s.withdraw?.(shared.id, { expectedVersion: original.version })).toMatchObject({ ok: false, reason: 'conflict' });
+  const result = await s.withdraw?.(shared.id, at);
+  expect(result).toMatchObject({ ok: true, value: { view: { name: original.name, approval: official ? 'approved' : 'none', visibility: pending.visibility, version: pending.version + 1 }, capabilities: { canWithdraw: false } } });
+  expect(await s.withdraw?.(shared.id, { expectedVersion: pending.version + 1 })).toMatchObject({ ok: false, reason: 'invalid', detail: 'approval-state' });
+});
+
+it.each([undefined, '', ' \t '])('rejects a blank reason (%j) without changing the request', async (note) => {
+  const s = store();
+  const { view } = ok(await s.save(draft()));
+  const pending = ok(await s.requestOfficial(view.id, { expectedVersion: view.version })).view;
+  as('admin');
+  const before = await s.get(view.id);
+  expect(await s.decide(view.id, 'reject', note, { expectedVersion: pending.version })).toMatchObject({ ok: false, reason: 'invalid', detail: 'note' });
+  expect(await s.get(view.id)).toEqual(before);
+});
+
+it('saving the contents of an official view as a copy starts private and unofficial', async () => {
+  const s = store();
+  const { view } = ok(await s.save(draft()));
+  const pending = ok(await s.requestOfficial(view.id, { expectedVersion: view.version })).view;
+  as('admin');
+  const source = ok(await s.decide(view.id, 'approve', undefined, { expectedVersion: pending.version })).view;
+  if (source.kind !== 'menu-view') throw new Error('expected an official menu view');
+  const copy = ok(await s.save({ ...draft('private copy'), context: source.context, page: source.page })).view;
+  expect(copy).toMatchObject({ ownerId: ADMIN, visibility: { kind: 'private' }, approval: 'none', context: source.context });
+  expect(copy.id).not.toBe(source.id);
+});
+
+it('saves, sets and clears myMenu and refuses it for other view kinds', async () => {
+  const s = store();
+  const { view } = ok(await s.save({ ...draft(), myMenu: true } as SavedViewDraft));
+  expect(await s.get(view.id)).toMatchObject({ view: { myMenu: true } });
+  const cleared = ok(await s.update(view.id, { myMenu: false }, { expectedVersion: view.version }));
+  expect(cleared.view).not.toHaveProperty('myMenu');
+  expect(await s.get(view.id)).not.toHaveProperty('view.myMenu');
+  expect(ok(await s.update(view.id, { myMenu: true }, { expectedVersion: cleared.view.version })).view).toHaveProperty('myMenu', true);
+  const condition = { schemaVersion: 1, kind: 'condition-set', name: 'C', context: {} } as const;
+  expect(await s.save({ ...condition, myMenu: true } as SavedViewDraft)).toMatchObject({ ok: false, reason: 'invalid' });
+  const custom = { schemaVersion: 1, kind: 'custom-group', name: 'Custom', savedScopeId: 'S', target: { fixed: ['a'] } } as const;
+  expect(await s.save({ ...custom, myMenu: true } as SavedViewDraft)).toMatchObject({ ok: false, reason: 'invalid' });
+  for (const input of [condition, custom]) {
+    const { view: other } = ok(await s.save(input));
+    expect(await s.update(other.id, { myMenu: false }, { expectedVersion: other.version })).toMatchObject({ ok: false, reason: 'invalid' });
+  }
+});
+
+it('lists current people and group shares with owned views first', async () => {
+  const s = store();
+  const { group } = ok(await s.createGroup({ name: 'Audience', memberIds: [ADMIN] }));
+  const { view: grouped } = ok(await s.save({ ...draft('Grouped'), myMenu: true } as SavedViewDraft));
+  const { view: named } = ok(await s.save({ ...draft('Named'), myMenu: true } as SavedViewDraft));
+  const { view: pending } = ok(await s.save({ ...draft('Pending'), myMenu: true } as SavedViewDraft));
+  const { view: hidden } = ok(await s.save({ ...draft('Hidden'), myMenu: true } as SavedViewDraft));
+  const { view: unmarked } = ok(await s.save(draft('Unmarked')));
+  ok(await s.setVisibility(grouped.id, { kind: 'groups', groupIds: [group.id] }, { expectedVersion: grouped.version }));
+  const { view: namedShared } = ok(await s.setVisibility(named.id, { kind: 'people', userIds: [ADMIN] }, { expectedVersion: named.version }));
+  ok(await s.requestOfficial(pending.id, { expectedVersion: pending.version }));
+  const ids = async (actor: string) => (await s.listMyMenus?.(actor))?.map(({ view }) => view.id);
+  expect(await ids(ENG)).toEqual([grouped.id, named.id, pending.id, hidden.id].sort());
+  as('admin');
+  const { view: own } = ok(await s.save({ ...draft('Own'), myMenu: true } as SavedViewDraft));
+  expect(await ids(ADMIN)).toEqual([own.id, ...[grouped.id, named.id].sort()]);
+  expect(await ids(ENG)).toEqual([]);
+  expect(await s.update(named.id, { myMenu: false }, { expectedVersion: namedShared.version })).toMatchObject({ ok: false, reason: 'forbidden' });
+  expect(await ids(ADMIN)).not.toContain(unmarked.id);
+  as('engineer');
+  ok(await s.updateGroup(group.id, { removeMembers: [ADMIN] }));
+  as('admin');
+  expect(await ids(ADMIN)).toEqual([own.id, named.id]);
+  as('engineer');
+  ok(await s.setVisibility(named.id, { kind: 'private' }, { expectedVersion: namedShared.version }));
+  as('admin');
+  expect(await ids(ADMIN)).toEqual([own.id]);
+});
 
 it.each(storedPanelCases)('projects $label panels and preserves the stored value on rename', async ({ stored, read, rename }) => {
   const s = store();
@@ -80,7 +273,8 @@ it('round-trips tables, refuses invalid nested fields and condition-set patches,
   const requested = ok(await s.requestOfficial(saved.view.id, { expectedVersion: changed.view.version }));
   as('admin'); const approved = ok(await s.decide(saved.view.id, 'approve', undefined, { expectedVersion: requested.view.version }));
   as('engineer'); ok(await s.update(saved.view.id, { tables }, { expectedVersion: approved.view.version }));
-  expect((await s.listApprovalRequests(key(ENG))).find(request => request.viewId === saved.view.id)?.changes).toEqual(['열 묶음']);
+  as('admin');
+  expect((await s.listApprovalRequests(key(ADMIN))).find(request => request.viewId === saved.view.id)?.changes).toEqual(['열 묶음']);
 });
 
 it('stores custom groups separately from condition sets, with owner-only editing and private/groups sharing', async () => {
@@ -201,6 +395,24 @@ it('menu permission is re-judged on read: a viewer without the menu permission g
   expect(items.length).toBeGreaterThan(0);
   expect(items.every(i => i.denied)).toBe(true);
   expect(await s.save(draft('권한 없음'))).toMatchObject({ ok: false, reason: 'forbidden' });
+});
+
+it('keeps an unchanged official view without writing or proposing an edit', async () => {
+  const s = store();
+  const saved = ok(await s.save(draft())).view;
+  const requested = ok(await s.requestOfficial(saved.id, { expectedVersion: saved.version })).view;
+  as('admin');
+  const approved = ok(await s.decide(saved.id, 'approve', undefined, { expectedVersion: requested.version })).view;
+  as('engineer');
+  const before = await s.get(saved.id);
+  using write = vi.spyOn(storage, 'setItem');
+
+  const result = await s.update(saved.id, { name: approved.name }, { expectedVersion: approved.version });
+
+  expect(result).toEqual({ ok: true, value: before });
+  expect(write).not.toHaveBeenCalled();
+  expect(await s.get(saved.id)).toEqual(before);
+  expect(await s.listApprovalRequests(key(ENG))).toEqual([]);
 });
 
 it('editing an official copy asks for approval again and leaves who can see it unchanged', async () => {
@@ -344,6 +556,20 @@ it('C3: editing an official copy keeps readers on the approved content until re-
   expect(again).toMatchObject({ view: { name: '공식 (수정)', approval: 'rejected' } });
 });
 
+it('includes the approved copy only when the reviewer can read its rooms', async () => {
+  const id = `${ENG}|${MENU}|9`;
+  const published = { ...byName(await store().list(key(ENG)), '공식 생산성 일일 점검').view, ownerId: ENG, id };
+  const pending = { ...published, approval: 'pending', version: published.version + 1 };
+  const review = async (room: string) => {
+    storage.setItem(savedViewsStorageKey(ENG, MENU), JSON.stringify({ schemaVersion: 1, views: [{ ...published, pending, context: { roomNames: [room] } }] }));
+    return (await store().listApprovalRequests(key(ADMIN))).find(row => row.viewId === id);
+  };
+  as('admin');
+  expect(await review('PHOTO')).toMatchObject({ approvedCopy: { id, approval: 'approved' } });
+  expect(await review('FORBIDDEN')).toMatchObject({ viewId: id, targetVersion: pending.version });
+  expect(await review('FORBIDDEN')).not.toHaveProperty('approvedCopy');
+});
+
 it('clears legacy panels in a proposal while readers still see the approved copy', async () => {
   const s = store();
   const { view: saved } = ok(await s.save(draft()));
@@ -365,7 +591,8 @@ it('clears legacy panels in a proposal while readers still see the approved copy
   const stored = JSON.parse(storage.getItem(bucket) ?? '{}');
   expect(stored.views).toMatchObject([{ id: saved.id, pending: { panels: null } }]);
   expect(stored.views[0].panels).toStrictEqual(oldPanels);
-  expect((await s.listApprovalRequests(key(ENG))).find(request => request.viewId === saved.id)?.changes).toEqual(['패널 변경']);
+  as('admin');
+  expect((await s.listApprovalRequests(key(ADMIN))).find(request => request.viewId === saved.id)?.changes).toEqual(['패널 변경']);
 });
 
 it('C4: updating a readable view with a context the caller may not read is forbidden and changes nothing', async () => {
@@ -420,16 +647,15 @@ it('update carries menuSchemaVersion of a menu view and refuses it on a conditio
   expect(await s.update(set.id, { menuSchemaVersion: 2 }, { expectedVersion: set.version })).toMatchObject({ ok: false, reason: 'invalid' });
 });
 
-it('listApprovalRequests tells the requester and the approver what is waiting, and nobody else', async () => {
-  const mine = await store().listApprovalRequests(key(ENG));
-  expect(mine).toHaveLength(1);
-  expect(mine[0]).toMatchObject({ requestedBy: ENG, targetVersion: 1, changes: expect.any(Array) });
-  expect(byName(await store().list(key(ENG)), '일일 점검 (승인 대기)').view.id).toBe(mine[0].viewId);
+it('lists pending decisions only for approvers and retains the owner’s pending view', async () => {
+  const mine = byName(await store().list(key(ENG)), '일일 점검 (승인 대기)').view;
+  expect(await store().listApprovalRequests(key(ENG))).toEqual([]);
   as('viewer');
   expect(await store().listApprovalRequests(key('viewer'))).toEqual([]);
   as('admin');
   const forAdmin = await store().listApprovalRequests(key(ADMIN));
   expect(forAdmin.map(r => r.requestedBy)).toContain('u-yoondohyun');
+  expect(forAdmin).toContainEqual(expect.objectContaining({ viewId: mine.id, requestedBy: ENG, targetVersion: 1, changes: expect.any(Array) }));
   expect(forAdmin.every(r => r.viewId.length > 0)).toBe(true);
   expect(await store().listApprovalRequests(key('someone-else'))).toEqual([]);
 });
@@ -439,12 +665,47 @@ it('an edit of an official copy lists what the proposal changes and a rejection 
   const official = { ...byName(await s.list(key(ENG)), '공식 생산성 일일 점검').view, ownerId: ENG, id: `${ENG}|${MENU}|9` };
   storage.setItem(savedViewsStorageKey(ENG, MENU), JSON.stringify({ schemaVersion: 1, views: [official] }));
   const edited = ok(await s.update(official.id, { name: '공식 (수정)' }, { expectedVersion: official.version }));
-  const [request] = await s.listApprovalRequests(key(ENG));
-  expect(request.changes.join(' ')).toContain('공식 (수정)');
   as('admin');
+  const request = (await s.listApprovalRequests(key(ADMIN))).find(row => row.viewId === official.id);
+  expect(request?.changes.join(' ')).toContain('공식 (수정)');
   ok(await store().decide(official.id, 'reject', '근거 부족', { expectedVersion: edited.view.version }));
   as('engineer');
   expect((await store().listApprovalRequests(key(ENG)))[0]).toMatchObject({ rejectReason: '근거 부족' });
+});
+
+it('keeps the rejected official proposal when a My Menus patch echoes the shown name', async () => {
+  const s = store();
+  const { view: saved } = ok(await s.save({ ...draft('Published'), myMenu: true } as SavedViewDraft));
+  const { view: requested } = ok(await s.requestOfficial(saved.id, { expectedVersion: saved.version }));
+  as('admin');
+  const { view: approved } = ok(await s.decide(saved.id, 'approve', undefined, { expectedVersion: requested.version }));
+  as('engineer');
+  const proposedContent = { name: 'Proposed', page: { grain: ['day'] } };
+  const { view: pending } = ok(await s.update(saved.id, proposedContent, { expectedVersion: approved.version }));
+  as('admin');
+  const { view: rejected } = ok(await s.decide(saved.id, 'reject', 'Needs evidence', { expectedVersion: pending.version }));
+  as('engineer');
+  const { view: updated } = ok(await s.update(saved.id, { myMenu: false, name: rejected.name }, { expectedVersion: rejected.version }));
+  expect(updated).toMatchObject({ ...proposedContent, approval: 'rejected', approvalNote: 'Needs evidence' });
+  expect(updated).not.toHaveProperty('myMenu');
+});
+
+it('treats a sparse layout sent with a My Menus patch as a content edit, as stored JSON reads it', async () => {
+  const s = store();
+  const { view: saved } = ok(await s.save({ ...draft('Published'), myMenu: true } as SavedViewDraft));
+  const { view: requested } = ok(await s.requestOfficial(saved.id, { expectedVersion: saved.version }));
+  as('admin');
+  const { view: approved } = ok(await s.decide(saved.id, 'approve', undefined, { expectedVersion: requested.version }));
+  as('engineer');
+  const { view: pending } = ok(await s.update(saved.id, { layout: [1] }, { expectedVersion: approved.version }));
+  as('admin');
+  const { view: rejected } = ok(await s.decide(saved.id, 'reject', 'Needs evidence', { expectedVersion: pending.version }));
+  as('engineer');
+  // A hole is written as null, so `[1]` → `new Array(1)` changes the content and must become a pending proposal again.
+  ok(await s.update(saved.id, { myMenu: false, layout: new Array<JsonValue>(1) }, { expectedVersion: rejected.version }));
+  const read = await s.get(saved.id);
+  expect(read).toMatchObject({ view: { approval: 'pending', layout: [null] } });
+  expect(read).not.toHaveProperty('view.myMenu');
 });
 
 // A menu that needs two grants (menuPermissions): each grant alone is not enough on any path, both are, revoking one denies an existing view.
@@ -514,6 +775,39 @@ it('the three storage key formats are the pinned literals', async () => {
 const SCOPE_REASON = '조회 권한이 없는 공정이 포함되어 있습니다.';
 const conditionDraft = (roomNames: string[]): SavedViewDraft =>
   ({ schemaVersion: 1, kind: 'condition-set', name: 'CMP 조건', context: { roomNames } });
+
+it.each(['withdraw', 'revoke'] as const)('allows %s while the approved copy stays outside the caller’s room grant', async op => {
+  const make = (userId: string, admin: boolean, rooms: string[]) => createLocalSavedViewStore({
+    getStorage: () => storage, locks, now: () => 5, menuPermissionsOf: permissionOf,
+    getActor: () => ({ userId, admin, permissions: ['analytics:view'], rooms }),
+  });
+  const ownerId = 'u-limchaewon';
+  const owner = make(ownerId, false, ['CMP', 'PHOTO']);
+  const approver = make(ADMIN, true, ['CMP', 'PHOTO']);
+  const { view: { id, version } } = ok(await owner.save(conditionDraft(['CMP'])));
+  const request = ok(await owner.requestOfficial(id, { expectedVersion: version }));
+  const approved = ok(await approver.decide(id, 'approve', undefined, { expectedVersion: request.view.version }));
+  const proposal = ok(await owner.update(id, { context: { roomNames: ['PHOTO'] } }, { expectedVersion: approved.view.version }));
+
+  const caller = op === 'withdraw' ? make(ownerId, false, ['PHOTO']) : make(ADMIN, true, ['PHOTO']);
+  expect(await caller.get(id)).toMatchObject({ view: { approval: 'pending', context: { roomNames: ['PHOTO'] } } });
+  const result = await caller[op]?.(id, { expectedVersion: proposal.view.version });
+  expect(result).toMatchObject({ ok: true, value: { view: { approval: op === 'withdraw' ? 'approved' : 'none', context: { roomNames: ['CMP'] } } } });
+  const reader = op === 'withdraw' ? caller : make(ownerId, false, ['PHOTO']);
+  expect(await reader.get(id)).toEqual({ id, denied: true, reason: SCOPE_REASON });
+});
+
+it('allows an owner to request approval after losing access to the saved room', async () => {
+  let rooms = ['CMP'];
+  const s = createLocalSavedViewStore({
+    getStorage: () => storage, locks, now: () => 5, menuPermissionsOf: permissionOf,
+    getActor: () => ({ userId: ENG, admin: false, permissions: ['analytics:view'], rooms }),
+  });
+  const { view } = ok(await s.save(conditionDraft(['CMP'])));
+  rooms = ['PHOTO'];
+  expect(await s.requestOfficial(view.id, { expectedVersion: view.version })).toMatchObject({ ok: true, value: { view: { approval: 'pending' } } });
+  expect(await s.get(view.id)).toEqual({ id: view.id, denied: true, reason: SCOPE_REASON });
+});
 
 it('a condition set with a room outside the actor is refused on save, like a menu view', async () => {
   expect(await store().save(conditionDraft(['CMP']))).toMatchObject({ ok: false, reason: 'forbidden' });

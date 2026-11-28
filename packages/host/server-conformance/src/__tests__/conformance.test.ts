@@ -1,6 +1,6 @@
 import { optionSamples, referenceSelectionPorts } from './selection-ports.test-support';
 import { describe, expect, it, vi } from 'vitest';
-import { UPLOAD_FILE_MAX_BYTES, defineAction, defineEndpoint, emptyGlobal, projectContext, type ActionResponse, type ApiResponse, type Assessment, type AuditEvent, type ChartAnnotation, type EntityAuditPage, type GroupMember, type JsonValue, type Notice, type PreferencesSnapshot, type UploadedFile, type ClientErrorReport, type GlobalContext, type MenuAction, type MenuQuery, type Permission, type PlatformAdapter, type SavedView, type SavedViewListItem, type SavedViewStore, type Session, type Trust, type UsageEvent, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type ViewCapabilities, menuPermission, spaceId } from '@ap/contracts';
+import { PANE_USAGE_VIAS, UPLOAD_FILE_MAX_BYTES, USAGE_VIAS, defineAction, defineEndpoint, emptyGlobal, projectContext, type ActionResponse, type ApiResponse, type Assessment, type AuditEvent, type ChartAnnotation, type EntityAuditPage, type GroupMember, type JsonValue, type Notice, type PreferencesSnapshot, type UploadedFile, type ClientErrorReport, type GlobalContext, type MenuAction, type MenuQuery, type Permission, type PlatformAdapter, type SavedView, type SavedViewListItem, type SavedViewStore, type Session, type Trust, type UsageEvent, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type ViewCapabilities, menuPermission, spaceId } from '@ap/contracts';
 import { describeServerConformance, planServerConformance, runServerConformance, type ActionCase, type ConformanceResult, type ConformanceCase, type PortSamples, type ServerConformanceHarness } from '../index';
 import { SAVED_VIEW_PORT_METHODS } from '../plan/ports/saved-views';
 import { UNKNOWN_ENDPOINT } from '../helpers';
@@ -395,9 +395,9 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
         && (breaks.has('usage-allows-query') ? !/[#&\s]/.test(v) : !/[?#&\s]/.test(v));
       const invalid = (e: UsageEvent) => {
         const allowed = e.name === 'dwell' ? [...USAGE_KEYS, 'dwellMs', 'enteredAt', 'source', 'stayId'] : [...USAGE_KEYS, 'source', 'stayId', 'via', 'fromMenuId'];
-        // #605: via/fromMenuId belong to an entry only; `via` is a closed set split by source: a main entry takes the old values, a board entry paneOpen/paneReplace ('usage-accepts-bad-via' lets any string through).
-        const MAIN_VIA = ['sidebar', 'switcher', 'palette', 'board', 'return', 'crossLink', 'drill', 'history', 'direct', 'link'];
-        const VIA = e.source === 'board' ? ['paneOpen', 'paneReplace'] : MAIN_VIA;
+        // #605: via/fromMenuId belong to an entry only; `via` is a closed set split by source: a main entry takes the main-screen values, a board entry paneOpen/paneReplace ('usage-accepts-bad-via' lets any string through).
+        const paneVias: readonly string[] = PANE_USAGE_VIAS;
+        const VIA: readonly string[] = e.source === 'board' ? paneVias : USAGE_VIAS.filter(via => !paneVias.includes(via));
         const badNavigation = (e.via !== undefined && !breaks.has('usage-accepts-bad-via') && !VIA.includes(e.via))
           || (e.via !== undefined && typeof e.via !== 'string')
           || (e.fromMenuId !== undefined && e.fromMenuId !== null && !(breaks.has('usage-accepts-path-from-menu') ? token(e.fromMenuId, 80) : typeof e.fromMenuId === 'string' && /^[^\s?#&/=\p{C}]{1,80}$/u.test(e.fromMenuId)));
@@ -2299,7 +2299,7 @@ describe('savedViews denied-entry shape (ADR-0099 §1)', () => {
       updateGroup: unimplemented,
       searchPeople: unimplemented,
     });
-    return { user: storeOf('fixture-user'), admin: storeOf('fixture-admin'), menuId: 'fixture-menu' };
+    return { user: storeOf('fixture-user'), admin: storeOf('fixture-admin'), menuId: 'fixture-menu', views };
   };
   it.each(['harness', 'adapter', 'store', 'all'] as const)('plans and runs with frozen %s', async frozen => {
     const h = harness();
@@ -2317,6 +2317,46 @@ describe('savedViews denied-entry shape (ADR-0099 §1)', () => {
     expect(results.find(r => r.id === 'port · getEntity(sample) → ok with the row')?.status).toBe('passed');
     expect(results.find(r => r.id === invisibility.id)?.status).toBe('passed');
     expect(getUser).toHaveBeenCalled();
+  });
+  it('reports the withdrawal check as skipped for a legacy store', async () => {
+    const h = { ...harness(), ports: { ...PORTS, savedViews: sampleOf(false) } };
+    const results = await runServerConformance(h);
+    expect(results.find(r => r.id.includes('a pending official request can be withdrawn')))
+      .toMatchObject({ status: 'skipped', reason: 'withdraw is optional' });
+  });
+  const legacyApprovalSample = () => {
+    const sample = sampleOf(false);
+    sample.user.requestOfficial = async id => {
+      const saved = await sample.user.get(id);
+      if (!saved || saved.denied) throw new Error('fixture view missing');
+      const view = { ...saved.view, approval: 'pending' as const, version: 2 };
+      sample.views.set(id, view);
+      return { ok: true, value: { ...saved, view } };
+    };
+    return sample;
+  };
+  it.each(['passed', 'failed'] as const)('reports the blank-reject check as %s for a legacy store', async status => {
+    const sample = legacyApprovalSample();
+    const decide = vi.fn<SavedViewStore['decide']>(async id => status === 'passed'
+      ? { ok: false, reason: 'invalid', detail: 'note' }
+      : sample.user.requestOfficial(id, { expectedVersion: 1 }));
+    sample.admin.decide = decide;
+    const h = { ...harness(), ports: { ...PORTS, savedViews: sample } };
+    const results = await runServerConformance(h);
+    expect(results.find(r => r.id.includes('rejecting an official request requires a reason'))).toMatchObject({ status });
+    expect(decide).toHaveBeenCalledWith(expect.any(String), 'reject', '  ', { expectedVersion: 2 });
+  });
+  it('fails the blank-reject check when a legacy store increments the pending version despite refusing', async () => {
+    const sample = legacyApprovalSample();
+    sample.admin.decide = async id => {
+      const pending = sample.views.get(id);
+      if (!pending || pending.approval !== 'pending') throw new Error('fixture request missing');
+      pending.version += 1;
+      return { ok: false, reason: 'invalid', detail: 'note' };
+    };
+    const h = { ...harness(), ports: { ...PORTS, savedViews: sample } };
+    const results = await runServerConformance(h);
+    expect(results.find(r => r.id.includes('rejecting an official request requires a reason'))).toMatchObject({ status: 'failed' });
   });
   const runInvisibility = async (leak: boolean) => {
     const check = planServerConformance({ ...harness(), ports: { ...PORTS, savedViews: sampleOf(leak) } })

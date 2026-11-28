@@ -3,11 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type SavedViewSupport } from '@ap/contracts';
+import { groupId, spaceId, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
 import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
+import { AppSidebar } from '../../frame/AppSidebar';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
+import { AppShell } from '../../frame/AppShell';
 
 // Passes through to the real diagnosis; one test swaps in a stale view whose migration throws when applied.
 vi.mock('@ap/kernel', async importOriginal => {
@@ -26,12 +28,13 @@ const registry = createRegistry({
 });
 const session = testSession(['platform:view']);
 let platform: ReturnType<typeof useHostPlatform>;
+function Conditions() { return <p>{useHostPlatform().global.roomNames?.join(',') ?? '기존 화면'}</p>; }
 function Probe() { useSavedViewSupport(support); platform = useHostPlatform(); return null; }
 const L1 = viewOf({ id: 'l1', name: '포토 뷰', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: [{ id: 'p' }], context: { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] } } as never);
 
-function mount(store: FakeViewStore | undefined, url = '/', body = <GlobalContextBar />) {
+function mount(store: FakeViewStore | undefined, url = '/', body = <GlobalContextBar />, screenRegistry = registry, adapter = testAdapter({ session: () => session })) {
   window.history.replaceState(null, '', `/${url.replace(/^\//, '')}`);
-  return render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} savedViews={store}><Probe />{body}<ToastProbe /></PlatformProvider></I18nProvider>);
+  return render(<I18nProvider><PlatformProvider registry={screenRegistry} adapter={adapter} savedViews={store}><Probe />{body}<ToastProbe /></PlatformProvider></I18nProvider>);
 }
 const row = (name: string) => ({ name: new RegExp(`^${name}(?! 동작)`) });
 // Switching away from unsaved conditions asks first; the tests drop them.
@@ -747,6 +750,161 @@ describe('the selection survives folding the query bar (C5)', () => {
   });
 });
 
+describe('approval review', () => {
+  const frame = () => screen.queryByRole('region', { name: '승인 검토' });
+
+  function setup({ requester = 'u9', schema = 1 } = {}) {
+    const user = userEvent.setup();
+    if (L1.kind !== 'menu-view') throw new Error('Expected menu view fixture');
+    const approved = { ...L1, id: 'request', ownerId: requester, approval: 'approved' as const };
+    const waiting = { ...approved, name: '공식 신청', approval: 'pending' as const, menuSchemaVersion: schema,
+      context: { ...L1.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeViewStore([L1, waiting]);
+    store.caps.set(waiting.id, { ...ALL, canApprove: requester !== 'u1' });
+    store.requests = requester === 'u1' ? [] : [{ viewId: waiting.id, requestedBy: requester, requestedAt: 1, targetVersion: waiting.version, changes: [], approvedCopy: approved }];
+    const reviewRegistry = createRegistry({ spaces: registry.spaces, groups: registry.groups,
+      menus: [menu('home', '/', { component: Conditions }), menu('live', '/live', { requiresScope: false })] });
+    let currentSession = session;
+    let notify = () => {};
+    const adapter = testAdapter({ session: () => currentSession, subscribe: listener => { notify = listener; return () => {}; } });
+    mount(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`, <AppShell><Conditions /><GlobalContextBar /></AppShell>, reviewRegistry, adapter);
+    const replaceSession = () => {
+      currentSession = currentSession === session ? testSession(['platform:view'], { user: { id: 'u2' } }) : session;
+      notify();
+    };
+    async function reviewButton(filter = '승인 대기') {
+      await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+      await user.click(await screen.findByRole('button', { name: '뷰 관리' }));
+      const dialog = within(await screen.findByRole('dialog', { name: '뷰 관리' }));
+      await user.click(dialog.getByRole('radio', { name: filter }));
+      await user.click(await dialog.findByRole('button', row(waiting.name)));
+      return dialog.getByRole('button', { name: '검토 열기' });
+    }
+    async function open(filter?: string) {
+      await user.click(await reviewButton(filter));
+      return within(await screen.findByRole('region', { name: '승인 검토' }));
+    }
+    return { user, store, waiting, open, reviewButton, replaceSession };
+  }
+
+  it('previews both copies at the same address and keeps the selection and unapplied draft on close', async () => {
+    const { user, open } = setup();
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await user.click(selector());
+    await pick(user, L1.name);
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
+    act(() => platform.queryDraft.setDraftGlobal({ roomNames: ['ETCH'] }));
+    const address = window.location.href;
+
+    const review = await open();
+    const body = within(screen.getByRole('region', { name: '검토 본문' }));
+    expect(body.getByText('CVD')).toBeVisible();
+    expect(review.getByText('현재 화면: 신청본')).toBeVisible();
+    const toggle = screen.getByRole('button', { name: '승인본 화면 보기', pressed: false });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(body.getByText('PHOTO')).toBeVisible();
+    expect(review.getByText('현재 화면: 승인본')).toBeVisible();
+    expect(window.location.href).toBe(address);
+    expect(screen.getByText('승인 후 공개 대상')).toBeVisible();
+    expect(screen.getByText('공식', { exact: true })).toBeVisible();
+
+    await user.click(review.getByRole('button', { name: '검토 닫기' }));
+    expect(window.location.href).toBe(address);
+    expect(platform.queryDraft.draft.global.roomNames).toEqual(['ETCH']);
+    // Closing hands focus to the main region on the next frame; opening the selector before that would lose the list.
+    await waitFor(() => expect(document.getElementById('platform-main')).toHaveFocus());
+    await user.click(selector());
+    expect(await screen.findByRole('button', { ...row(L1.name), current: true })).toBeVisible();
+  });
+
+  it.each([['반려', '승인 대기', 'u9'], ['거두기', '전체', 'u1'], ['반려', '낡음·권한 부족', 'u9']] as const)(
+    'allows %s from %s when the menu schema cannot restore the proposal', async (action, filter, requester) => {
+      const { user, store, waiting, open } = setup({ requester, schema: 99 });
+      const review = await open(filter);
+      expect(screen.getByRole('region', { name: '검토 본문' })).toHaveTextContent('메뉴 화면 버전이 달라');
+      if (action === '반려') {
+        expect(review.getByRole('button', { name: '승인' })).toBeDisabled();
+        await user.click(review.getByRole('button', { name: '반려…' }));
+        const dialog = within(screen.getByRole('dialog', { name: '반려' }));
+        await user.type(dialog.getByRole('textbox', { name: '반려 이유' }), '화면 버전 갱신 필요');
+        await user.click(dialog.getByRole('button', { name: '반려' }));
+      } else await user.click(review.getByRole('button', { name: '신청 거두기' }));
+      await waitFor(() => expect(frame()).toBeNull());
+      expect(store.rows.get(waiting.id)?.approval).toBe(action === '반려' ? 'rejected' : 'none');
+    },
+  );
+
+  it.each(['fresh version', 'denied', 'not readable', 'no longer pending', 'other owner', 'no withdrawal right'] as const)(
+    'rechecks an owner withdrawal without queue metadata after %s', async change => {
+      const { user, store, waiting, open } = setup({ requester: 'u1' });
+      const withdraw = vi.spyOn(store, 'withdraw');
+      const review = await open();
+      expect(screen.queryByRole('heading', { name: '이전 승인본과 차이' })).not.toBeInTheDocument();
+      expect(review.queryByRole('button', { name: '승인' })).not.toBeInTheDocument();
+      const latest = { ...waiting, version: waiting.version + 1 };
+      store.rows.set(waiting.id, change === 'no longer pending' ? { ...latest, approval: 'none' }
+        : change === 'other owner' ? { ...latest, ownerId: 'u9' } : latest);
+      if (change === 'denied') store.denied.add(waiting.id);
+      if (change === 'not readable') store.caps.set(waiting.id, { ...ALL, canView: false });
+      if (change === 'no withdrawal right') vi.spyOn(store, 'get').mockResolvedValueOnce({ view: latest, capabilities: { ...ALL, canWithdraw: false } });
+      await user.click(review.getByRole('button', { name: '신청 거두기' }));
+      if (change === 'fresh version') {
+        await waitFor(() => expect(frame()).toBeNull());
+        expect(withdraw).toHaveBeenCalledExactlyOnceWith(waiting.id, { expectedVersion: latest.version });
+        expect(store.rows.get(waiting.id)?.approval).toBe('none');
+      } else {
+        expect(await review.findByRole('alert')).toBeVisible();
+        expect(withdraw).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each(['menu', 'Scope', 'session'] as const)('closes review when %s changes and stays closed after returning', async change => {
+    const { open, replaceSession, store } = setup();
+    await open();
+    const original = platform.appliedUrl;
+    Object.defineProperty(document.getElementById('platform-main')!, 'scrollTo', { configurable: true, value: () => {} });
+    const leave = change === 'session' ? replaceSession
+      : () => { platform.navigate(change === 'menu' ? '/live' : original.replace('scopeId=MEM', 'scopeId=FDRY')); };
+    act(leave);
+    await waitFor(() => expect(frame()).toBeNull());
+    if (change === 'session') expect(platform.user.id).toBe('u2');
+    else expect(platform.appliedUrl).not.toBe(original);
+    act(change === 'session' ? replaceSession : () => { platform.navigate(original); });
+    await waitFor(() => {
+      expect(platform.user.id).toBe('u1');
+      expect(platform.appliedUrl).toBe(original);
+      expect(platform.scope.status).toBe('valid');
+    });
+    expect(frame()).toBeNull();
+    expect(store.calls).toEqual([]);
+  });
+
+  it.each(['denied', 'version mismatch'] as const)('keeps review closed and sends no write after a fresh read reports %s', async failure => {
+    const { user, store, waiting, reviewButton } = setup();
+    const button = await reviewButton();
+    if (failure === 'denied') store.denied.add(waiting.id);
+    else store.rows.set(waiting.id, { ...waiting, version: waiting.version + 1 });
+    await user.click(button);
+    await waitFor(() => expect(screen.getByText('뷰를 불러오지 못했습니다.', { selector: 'li' })).toBeInTheDocument());
+    expect(frame()).toBeNull();
+    expect(store.calls).toEqual([]);
+  });
+
+  it('shows a conflict and preserves the newer request if the version changes during review', async () => {
+    const { user, store, waiting, open } = setup();
+    const decide = vi.spyOn(store, 'decide');
+    const review = await open();
+    const newer = { ...waiting, version: waiting.version + 1 };
+    store.rows.set(waiting.id, newer);
+    await user.click(review.getByRole('button', { name: '승인' }));
+    expect(await review.findByRole('alert')).toHaveTextContent('다른 곳에서 먼저 바뀌었습니다.');
+    expect(decide).toHaveBeenCalledWith(waiting.id, 'approve', undefined, { expectedVersion: waiting.version });
+    expect(store.rows.get(waiting.id)).toEqual(newer);
+  });
+});
+
 describe('approval detail comes from the store (C6)', () => {
   it('shows the target version, requester and change lines of a waiting request', async () => {
     const user = userEvent.setup();
@@ -1154,5 +1312,309 @@ describe('a view saved in another Scope (#2175)', () => {
     expect(dialog).toContain('현재와 다른 Scope에서 저장한 뷰입니다. 현재 Scope로 저장하면 그곳에서 붙잡은 패널 값(room)이 지워지고, 지금 패널의 입력 방식이 저장됩니다.');
     expect(dialog).toContain('«새 뷰로 저장»');
     expect(dialog).not.toContain('현재 Scope의 값으로 바뀝니다');
+  });
+});
+
+describe('My Menus sidebar', () => {
+  if (L1.kind !== 'menu-view') throw new Error('My Menus requires a menu view');
+  const mine = { ...L1, myMenu: true } as const;
+  const shared = viewOf({ ...L1, id: 'shared', name: '공유 뷰', ownerId: 'peer', myMenu: true, visibility: { kind: 'people', userIds: ['u1'] } });
+  const section = () => screen.getByRole('region', { name: '내 메뉴' });
+
+  it.each(['unsupported', 'empty', 'failed'] as const)('hides the section for a %s list', async kind => {
+    const store = createFakeViewStore(kind === 'empty' ? [] : [mine]);
+    if (kind === 'unsupported') delete store.listMyMenus;
+    if (kind === 'failed') store.listMyMenus = vi.fn().mockRejectedValue(new Error('offline'));
+    const list = store.listMyMenus && vi.spyOn(store, 'listMyMenus');
+    mount(store, '/', <AppSidebar onToggle={() => {}} />);
+    await waitFor(() => expect(platform.scope.status).not.toBe('validating'));
+    if (kind !== 'unsupported') expect(list).toHaveBeenCalledWith('u1');
+    expect(screen.queryByRole('region', { name: '내 메뉴' })).toBeNull();
+  });
+
+  it('counts openable views and shows collapsible groups with two-line links', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine, shared, { ...mine, id: 'missing', name: '없는 메뉴 뷰', menuId: 'missing' }]);
+    mount(store, '/', <AppSidebar onToggle={() => {}} />);
+    await screen.findByRole('region', { name: '내 메뉴' });
+    const owned = within(section()).getByRole('button', { name: '내가 만든 것 1' });
+    expect(within(section()).getByRole('button', { name: '공유받음 1' })).toBeVisible();
+    const link = within(section()).getByRole('link', { name: /포토 뷰.*home/ });
+    expect(within(link).getByText('포토 뷰')).toBeVisible();
+    expect(within(link).getByText('home')).toBeVisible();
+    expect(within(section()).getByRole('link', { name: /공유 뷰.*peer/ })).toBeVisible();
+    expect(within(section()).queryByText('없는 메뉴 뷰')).toBeNull();
+    owned.focus();
+    await user.keyboard('{Enter}');
+    expect(owned).toHaveAttribute('aria-expanded', 'false');
+    expect(link).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { clipped: null },
+    { clipped: '포토 뷰' },
+    { clipped: 'home' },
+  ])('shows a native title only when one of the row labels is clipped ($clipped)', async ({ clipped }) => {
+    using width = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return clipped !== null && this.textContent === clipped ? this.clientWidth + 1 : this.clientWidth;
+    });
+    mount(createFakeViewStore([mine]), '/', <AppSidebar onToggle={() => {}} />);
+    const link = await screen.findByRole('link', { name: '포토 뷰 · home' });
+
+    if (clipped === null) expect(link).not.toHaveAttribute('title');
+    else expect(link).toHaveAttribute('title', '포토 뷰 · home');
+  });
+
+  it('opens the source menu and selects the view using the current Scope', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine]);
+    const recordUsage = vi.fn(async () => ({ accepted: 1 }));
+    const adapter = testAdapter({ session: () => session, recordUsage });
+    window.history.replaceState(null, '', `/live?scopeId=MEM&${period}`);
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} savedViews={store}>
+      <Probe /><AppSidebar onToggle={() => {}} /><GlobalContextBar />
+    </PlatformProvider></I18nProvider>);
+    await user.click(await screen.findByRole('link', { name: /포토 뷰.*home/ }));
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
+    expect(platform.route?.menu.id).toBe('home');
+    expect(platform.global.scopeId).toBe('MEM');
+    expect(platform.global.roomNames).toEqual(['PHOTO']);
+    expect(new URLSearchParams(window.location.search).has('savedViewToken')).toBe(false);
+    await waitFor(() => expect(recordUsage).toHaveBeenCalledWith([expect.objectContaining({ name: 'entry', menuId: 'home', via: 'my-menus' })]));
+  });
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
+  }
+
+  function trackMyMenusReads(store: FakeViewStore) {
+    const read = store.listMyMenus;
+    if (!read) throw new Error('My Menus fixture requires a list reader');
+    const list = vi.fn(read);
+    store.listMyMenus = list;
+    return list;
+  }
+
+  function mountMyMenus(store: FakeViewStore, url: string, options: { autoApply?: boolean } = {}) {
+    const recordUsage = vi.fn(async (events: UsageEvent[]) => ({ accepted: events.length }));
+    const chosenRegistry = options.autoApply ? createRegistry({
+      spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      menus: [menu('home', '/', { requiresScope: false, query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true } }),
+        menu('live', '/live', { requiresScope: false, savedViews: undefined, features: { export: false, savedView: false, annotate: false, compare: false } })],
+    }) : registry;
+    window.history.replaceState(null, '', url);
+    render(<I18nProvider><PlatformProvider registry={chosenRegistry} adapter={testAdapter({ session: () => session, recordUsage })} savedViews={store}>
+      <Probe /><AppSidebar onToggle={() => {}} /><GlobalContextBar /><ToastProbe />
+    </PlatformProvider></I18nProvider>);
+    return recordUsage;
+  }
+
+  it.each(['legacy period', 'personal default'] as const)('keeps a deferred sidebar pick through %s initialization', async kind => {
+    const fallback = { ...mine, id: 'fallback', name: '개인 기본', myMenu: undefined, context: { ...mine.context, roomNames: ['ETCH'] } };
+    const store = createFakeViewStore([mine, fallback]);
+    store.defaults.set('u1:home', fallback.id);
+    const pending = deferred<Awaited<ReturnType<FakeViewStore['get']>>>();
+    const get = store.get;
+    const reread = vi.spyOn(store, 'get').mockImplementation(id => id === mine.id ? pending.promise : get(id));
+    const beyondDefaultDeadline = 10_000;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      mountMyMenus(store, kind === 'legacy period' ? '/live?scopeId=MEM&roomNames=ETCH' : '/live', { autoApply: true });
+      // Drive the application timers without adding user-event's own delays.
+      await act(async () => {});
+      fireEvent.click(screen.getByRole('link', { name: /포토 뷰.*home/ }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(beyondDefaultDeadline); });
+      await act(async () => pending.resolve(await get(mine.id)));
+      expect(reread).toHaveBeenCalledWith(mine.id);
+      expect(reread).not.toHaveBeenCalledWith(fallback.id);
+      expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰');
+      expect(platform.global.roomNames).toEqual(['PHOTO']);
+      expect(toasts().join(' ')).not.toContain('개인 기본');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['presentation', 'navigation', 'Scope'] as const)('checks a deferred sidebar pick after a %s change', async change => {
+    const store = createFakeViewStore([mine]);
+    const hold = deferred<void>();
+    store.getHold.set(mine.id, hold.promise);
+    mountMyMenus(store, `/live?scopeId=MEM&${period}`);
+    fireEvent.click(await screen.findByRole('link', { name: /포토 뷰.*home/ }));
+    await waitFor(() => expect(store.reads).toContain('get'));
+    act(() => {
+      switch (change) {
+        case 'presentation': platform.setDetailExpanded(true); break;
+        case 'navigation': platform.setGlobal({ roomNames: ['ETCH'] }); break;
+        case 'Scope': platform.setGlobal({ scopeId: 'FDRY' }); break;
+      }
+    });
+    if (change === 'presentation') expect(platform.detailExpanded).toBe(true);
+    await act(async () => hold.resolve());
+    if (change === 'presentation') {
+      expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰');
+    } else {
+      expect(selector()).not.toHaveAccessibleName('저장된 뷰: 포토 뷰');
+      expect(toasts()).toEqual([]);
+    }
+  });
+
+  it.each([
+    ['denied', '이 뷰를 볼 권한이 없습니다.'],
+    ['missing', '뷰를 불러오지 못했습니다.'],
+    ['stale', '메뉴 화면 버전이 달라 적용하지 못했습니다.'],
+  ] as const)('warns when a cross-menu pick is %s at click time', async (kind, message) => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine]);
+    const answers = {
+      denied: { denied: true, id: mine.id, reason: 'scope' } as const,
+      missing: null,
+      stale: { view: { ...mine, menuSchemaVersion: 99 }, capabilities: ALL },
+    };
+    vi.spyOn(store, 'get').mockResolvedValue(answers[kind]);
+    mountMyMenus(store, `/live?scopeId=MEM&${period}`);
+    await user.click(await screen.findByRole('link', { name: /포토 뷰.*home/ }));
+    await waitFor(() => expect(toasts().join(' ')).toContain(message));
+  });
+
+  it.each(['cancel', 'already selected', 'refused', 'discard'] as const)('records only accepted same-menu picks and restores sidebar focus (%s)', async action => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine, shared]);
+    const recordUsage = mountMyMenus(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`);
+    const entries = () => recordUsage.mock.calls.flatMap(([events]) => events).filter(event => event.name === 'entry');
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    const first = await screen.findByRole('link', { name: /포토 뷰.*home/ });
+    await user.click(first);
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
+    await waitFor(() => expect(entries()).toHaveLength(2));
+    const second = action === 'already selected' ? first : within(section()).getByRole('link', { name: /공유 뷰.*home/ });
+    if (action === 'cancel' || action === 'discard') act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+    if (action === 'refused') vi.spyOn(store, 'get').mockResolvedValue(null);
+    await user.click(second);
+    if (action === 'cancel' || action === 'discard') {
+      const dialog = await screen.findByRole('dialog');
+      expect.soft(entries()).toHaveLength(2);
+      await user.click(within(dialog).getByRole('button', { name: action === 'cancel' ? '취소' : '버리고 이동' }));
+    }
+    if (action === 'refused') await waitFor(() => expect(toasts().join(' ')).toContain('뷰를 불러오지 못했습니다.'));
+    if (action === 'discard') {
+      await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 공유 뷰'));
+      await waitFor(() => expect(entries()).toHaveLength(3));
+      expect(entries()[2]).toMatchObject({ via: 'my-menus' });
+    } else {
+      expect.soft(entries()).toHaveLength(2);
+    }
+    await waitFor(() => expect(second).toHaveFocus());
+  });
+
+  it('keeps focus on another control when a clean sidebar pick waits for the view list', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine, shared], { 'u1:home': mine.id });
+    const pending = deferred<void>();
+    const list = store.list;
+    const read = vi.spyOn(store, 'list').mockImplementation(async key => {
+      await pending.promise;
+      return list(key);
+    });
+    mountMyMenus(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`);
+    const link = within(await screen.findByRole('region', { name: '내 메뉴' })).getByRole('link', { name: /공유 뷰.*home/ });
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    // The sidebar list has its own read, so the row is usable while the picker loads.
+    await user.click(link);
+    await user.tab({ shift: true });
+    const nextFocus = within(section()).getByRole('button', { name: '공유받음 1' });
+    expect(nextFocus).toHaveFocus();
+    await act(async () => pending.resolve(undefined));
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 공유 뷰'));
+    expect(nextFocus).toHaveFocus();
+  });
+
+  // Sidebar focus return after a retired pick lands on the body: #3249.
+  it('does not warn on the next screen when a pending picker save-and-switch completes after navigation', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine, shared]);
+    const pending = deferred<void>();
+    const update = store.update;
+    const write = vi.spyOn(store, 'update').mockImplementation(async (...args) => {
+      await pending.promise;
+      return update(...args);
+    });
+    mountMyMenus(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`);
+    await user.click(await screen.findByRole('link', { name: /포토 뷰.*home/ }));
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
+    act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', row(shared.name)));
+    await user.click(await screen.findByRole('button', { name: '저장하고 이동' }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(async () => { platform.navigate(`/live?scopeId=MEM&${period}`); });
+    expect(platform.route?.menu.id).toBe('live');
+    await act(async () => pending.resolve(undefined));
+    expect(store.rows.get(mine.id)?.version).toBe(mine.version + 1);
+    expect(toasts()).not.toContain('뷰를 불러오지 못했습니다.');
+  });
+
+  it('keeps a collapsed group mounted during refresh and hides it if the read fails', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine, shared]);
+    const pending = deferred<Awaited<ReturnType<NonNullable<FakeViewStore['listMyMenus']>>>>();
+    const list = trackMyMenusReads(store);
+    mountMyMenus(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`);
+    const owned = await screen.findByRole('button', { name: '내가 만든 것 1' });
+    await user.click(owned);
+    const readsBeforeWrite = list.mock.calls.length;
+    list.mockReturnValue(pending.promise);
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: '포토 뷰 동작' }));
+    await user.click(await screen.findByRole('menuitem', { name: '내 메뉴에서 내리기' }));
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(readsBeforeWrite));
+    expect(owned).toBeInTheDocument();
+    expect(owned).toHaveAttribute('aria-expanded', 'false');
+    await act(async () => pending.reject(new Error('offline')));
+    expect(screen.queryByRole('region', { name: '내 메뉴' })).toBeNull();
+  });
+
+  it('keeps the completed list when navigation changes only the error reporter', async () => {
+    const store = createFakeViewStore([mine]);
+    const list = trackMyMenusReads(store);
+    mountMyMenus(store, `/?scopeId=MEM&${period}`);
+    await screen.findByRole('region', { name: '내 메뉴' });
+    const count = list.mock.calls.length;
+    await act(async () => { platform.navigate(`/live?scopeId=MEM&${period}`); });
+    expect(platform.route?.menu.id).toBe('live');
+    expect(list).toHaveBeenCalledTimes(count);
+  });
+
+  it('refreshes after saving a marked view and clearing the marker from its menu', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([]);
+    mount(store, `/?scopeId=MEM&${period}`, <><AppSidebar onToggle={() => {}} /><GlobalContextBar /></>);
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name: '새 뷰로 저장' }));
+    await user.type(await screen.findByLabelText('뷰 이름'), '새 메뉴 뷰');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+    await screen.findByRole('link', { name: /새 메뉴 뷰.*home/ });
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: '새 메뉴 뷰 동작' }));
+    await user.click(await screen.findByRole('menuitem', { name: '내 메뉴에서 내리기' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '내 메뉴' })).toBeNull());
+    expect(store.calls).toEqual(['save', 'update']);
+    expect([...store.rows.values()][0]).not.toHaveProperty('myMenu');
+  });
+
+  it('uses the existing save or discard prompt for a same-menu switch', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([mine, shared]);
+    mount(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`, <><AppSidebar onToggle={() => {}} /><GlobalContextBar /></>);
+    await user.click(await screen.findByRole('link', { name: /포토 뷰.*home/ }));
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
+    act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+    await user.click(within(section()).getByRole('link', { name: /공유 뷰.*home/ }));
+    await user.click(await screen.findByRole('button', { name: '버리고 이동' }));
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 공유 뷰'));
   });
 });

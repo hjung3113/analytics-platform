@@ -17,6 +17,7 @@ export { buildShareLink, NAVIGATION_URL_MAX_LENGTH, SHARE_LINK_MAX_LENGTH, type 
 export { paneHref, withPaneContext } from './context/paneContext';
 export { useQueryHistory, type QueryHistory, type QueryHistoryRow } from './query/query-history';
 export { captureApplied } from './saved-view/capture';
+export { useMyMenus } from './saved-view/my-menus';
 export { ScreenContentLoading } from './saved-view/useSavedViews';
 export { useSavedViews, type SaveInput, type SavedViews, type SelectOutcome, type Unsupported, type ViewState } from './saved-view';
 export { type LeaveRequest } from './platform/navigationGuard';
@@ -26,3 +27,4 @@ export { useSavedViewTableState } from './saved-view/useSavedViewTableState';
 export { useHoldsPanels } from './saved-view/useSavedViewPanels';
 export { registerLentPanel } from './registry/LentPanel';
 export { useOptionalAnalysisSelectionOutput, useAnalysisSelectionChannelName, useAnalysisSelectionLabels, useAnalysisSelectionHoverTarget, useAnalysisSelectionSourceHighlighted, useChartInstanceSelectionOutput } from './context/analysisSelection';
+export { prepareSavedViewPreview, SavedViewPreview, useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures, useReadOnlyPreviewTabs } from './saved-view/SavedViewPreview';
