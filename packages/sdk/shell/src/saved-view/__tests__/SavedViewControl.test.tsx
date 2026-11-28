@@ -1350,6 +1350,16 @@ describe('My Menus sidebar', () => {
     expect(link).not.toBeInTheDocument();
   });
 
+  it('shows an empty group as its count only, with nothing to expand', async () => {
+    const store = createFakeViewStore([mine]);
+    mount(store, '/', <AppSidebar onToggle={() => {}} />);
+    await screen.findByRole('region', { name: '내 메뉴' });
+    expect(within(section()).getByRole('button', { name: '내가 만든 것 1' })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(section()).queryByRole('button', { name: /공유받음/ })).toBeNull();
+    expect(within(section()).queryByRole('group', { name: '공유받음' })).toBeNull();
+    expect(within(section()).getByText('공유받음').closest('p')).toHaveTextContent(/^공유받음0$/);
+  });
+
   it.each([
     { clipped: null },
     { clipped: '포토 뷰' },
