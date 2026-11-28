@@ -16,12 +16,13 @@ export function VisibilityOptionsPicker({ label, value, onChange, options }: Vis
   return <fieldset className="space-y-1">
     <legend className="text-xs text-text-secondary">{label}</legend>
     <RadioGroup value={value} onValueChange={onChange}>
-      {options.map(option => <div key={option.value} className="space-y-0.5">
+      {/* IDs come from the position, never the value: a value may hold spaces or end in `-hint` (another option's hint ID). */}
+      {options.map((option, index) => <div key={option.value} className="space-y-0.5">
         <div className="flex items-center gap-2">
-          <RadioGroupItem id={`${id}-${option.value}`} value={option.value} aria-describedby={option.hint ? `${id}-${option.value}-hint` : undefined} />
-          <Label htmlFor={`${id}-${option.value}`}>{option.label}</Label>
+          <RadioGroupItem id={`${id}-option-${index}`} value={option.value} aria-describedby={option.hint ? `${id}-hint-${index}` : undefined} />
+          <Label htmlFor={`${id}-option-${index}`}>{option.label}</Label>
         </div>
-        {option.hint && <p id={`${id}-${option.value}-hint`} className="break-keep pl-6 text-caption text-text-muted">{option.hint}</p>}
+        {option.hint && <p id={`${id}-hint-${index}`} className="break-keep pl-6 text-caption text-text-muted">{option.hint}</p>}
       </div>)}
     </RadioGroup>
   </fieldset>;

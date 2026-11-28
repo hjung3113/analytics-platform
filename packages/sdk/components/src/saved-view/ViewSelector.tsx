@@ -59,12 +59,12 @@ export type ViewSelectorProps = {
   /** Control and anchor the selector when it opens from an existing toolbar action. */
   picker?: { open: boolean; onOpenChange(open: boolean): void; anchorRef: RefObject<HTMLButtonElement | null>; note?: ReactNode };
   onRevert?: () => void;
-  /** An external request to choose a view via the same save/discard interaction as a list row. */
   /**
-   * A selection made outside the picker. `focusOrigin` returns focus to where it was made; it gets `released: true` only when the discard
-   * dialog this selection opened has just closed, the one time focus on the page body is the selection's own.
+   * An external request to choose a view via the same save/discard interaction as a list row. `focusOrigin` returns focus to where the
+   * request was made. `focusOriginAfterDialog`, when given, replaces it only when the discard dialog this request opened has just closed
+   * (focus has fallen to the page body there, and reclaiming it is the request's own business); without it `focusOrigin` runs there too.
    */
-  selectionRequest?: { take: () => string | null; focusOrigin?: (released?: boolean) => void; onSelect?: (id: string) => void };
+  selectionRequest?: { take: () => string | null; focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onSelect?: (id: string) => void };
   onToggleMyMenu?: (id: string) => void;
   onMakeDefault?: (id: string | null) => void;
   onDelete?: (id: string) => void;
@@ -96,7 +96,8 @@ export function ViewSelector(props: ViewSelectorProps) {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const deleteReturn = useRef<{ id: string; index: number } | null>(null);
   const [pending, setPending] = useState<{ id: string; request?: ViewSelectorProps['selectionRequest'] } | null>(null);
-  const pendingFocus = useRef<((released?: boolean) => void) | undefined>(undefined);
+  const pendingFocus = useRef<(() => void) | undefined>(undefined);
+  const pendingDialogFocus = useRef<(() => void) | undefined>(undefined);
   const localTrigger = useRef<HTMLButtonElement>(null);
   const trigger = props.picker?.anchorRef ?? localTrigger;
   const interactedOutside = useRef(false);
@@ -145,6 +146,7 @@ export function ViewSelector(props: ViewSelectorProps) {
     if (id === currentId) { focus(); return; }
     if (discards) {
       pendingFocus.current = request?.focusOrigin;
+      pendingDialogFocus.current = request?.focusOriginAfterDialog ?? request?.focusOrigin;
       setPending({ id, request });
     } else { (request?.onSelect ?? props.onSelect)(id); focus(); }
   };
@@ -320,9 +322,10 @@ export function ViewSelector(props: ViewSelectorProps) {
       <Dialog open={pending !== null} onOpenChange={next => { if (!next) { setPending(null); (pendingFocus.current ?? focusTrigger)(); } }}>
         <DialogContent closeLabel={t('close')} onCloseAutoFocus={event => {
           event.preventDefault();
-          const focus = pendingFocus.current ?? focusTrigger;
+          const focus = pendingDialogFocus.current ?? focusTrigger;
           pendingFocus.current = undefined;
-          focus(true);
+          pendingDialogFocus.current = undefined;
+          focus();
         }}>
           <DialogHeader>
             <DialogTitle>{m('svDiscardTitle')}</DialogTitle>

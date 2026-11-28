@@ -83,6 +83,17 @@ describe('SaveViewDialog', () => {
     expect(screen.getByRole('radio', { name: '나만' })).not.toHaveAttribute('aria-describedby');
   });
 
+  it('keeps every choice named and described when values collide with hint IDs or hold spaces', () => {
+    view({ visibilityOptions: [
+      { value: 'team', label: '팀', hint: '팀 안내' },
+      { value: 'team-hint', label: '팀 안내 값' },
+      { value: 'my group', label: '내 그룹', hint: '그룹 안내' },
+    ] });
+    expect(screen.getByRole('radio', { name: '팀' })).toHaveAccessibleDescription('팀 안내');
+    expect(screen.getByRole('radio', { name: '팀 안내 값' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '내 그룹' })).toHaveAccessibleDescription('그룹 안내');
+  });
+
   it('updates the current view without a name field', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn().mockResolvedValue({ ok: true, value: null });

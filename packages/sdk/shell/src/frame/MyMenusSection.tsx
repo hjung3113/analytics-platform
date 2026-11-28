@@ -90,10 +90,11 @@ function MyMenusRow({ view, owner, href, Icon, source, open, onOutcome }: Row) {
       event.preventDefault();
       const row = event.currentTarget;
       open(view.menuId, view.id, href, {
+        focusOrigin: () => { if (row.isConnected && row.ownerDocument.activeElement === row) row.focus(); },
         // Focus on the body is reclaimed only from the discard dialog this pick opened; any other body focus is the user's (#3249).
-        focusOrigin: released => {
+        focusOriginAfterDialog: () => {
           const { activeElement, body } = row.ownerDocument;
-          if (row.isConnected && (activeElement === row || (released && activeElement === body))) row.focus();
+          if (row.isConnected && (activeElement === row || activeElement === body)) row.focus();
         },
         onOutcome,
       });

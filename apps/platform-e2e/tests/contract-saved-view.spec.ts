@@ -654,7 +654,9 @@ test.describe('My Menus saved-view sharing', () => {
     await recipient.reload();
     await expect(myMenus(recipient).getByRole('link', { name: new RegExp(adminAnchor) })).toBeVisible();
     // The owned anchor and shared count come from the same completed sidebar list read.
-    await expect(myMenus(recipient).getByRole('button', { name: '공유받음 0', exact: true })).toBeVisible();
+    // An empty group shows its count as plain text with nothing to expand (#3263).
+    await expect(myMenus(recipient).locator('p', { hasText: '공유받음' })).toHaveText(/^공유받음\s*0$/);
+    await expect(myMenus(recipient).getByRole('button', { name: /공유받음/ })).toHaveCount(0);
     await expect(sharedLink).toHaveCount(0);
     await evidence(recipient, testInfo, 'my-menus-membership-revoked');
   });
