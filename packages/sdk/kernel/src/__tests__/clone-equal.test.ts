@@ -52,4 +52,11 @@ describe('cloneEqual', () => {
     expect(cloneEqual(a, b)).toBe(false);
     expect(cloneEqual(a, a)).toBe(true);
   });
+
+  it('counts nesting past the depth limit as changed instead of overflowing the stack', () => {
+    const ring = Array.from({ length: 1100 }, () => new Map<string, unknown>());
+    ring.forEach((map, i) => map.set('next', ring[(i + 1) % ring.length]));
+    expect(() => cloneEqual(structuredClone(ring[0]), structuredClone(ring[0]))).not.toThrow();
+    expect(cloneEqual(structuredClone(ring[0]), structuredClone(ring[0]))).toBe(false);
+  });
 });

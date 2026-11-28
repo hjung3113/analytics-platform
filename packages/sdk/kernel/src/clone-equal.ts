@@ -4,22 +4,26 @@
  * holes included), Dates, RegExps, boxed primitives, Maps and Sets compare by content. Cycles and shared references
  * compare by shape: each object on one side pairs with one object on the other, so a cycle ends and two fields that shared
  * one object differ from two equal copies. Any other built-in (Error, binary data, …) counts as changed — the cost is one
- * more render of the source, and such values rarely reach a value binding.
+ * more render of the source, and such values rarely reach a value binding. So does nesting deeper than `MAX_DEPTH`, which
+ * keeps the recursion inside the call stack.
  */
+const MAX_DEPTH = 512;
+
 export function cloneEqual(a: unknown, b: unknown): boolean {
-  return compare(a, b, new Map(), new Map());
+  return compare(a, b, new Map(), new Map(), 0);
 }
 
-function compare(a: unknown, b: unknown, leftToRight: Map<object, object>, rightToLeft: Map<object, object>): boolean {
+function compare(a: unknown, b: unknown, leftToRight: Map<object, object>, rightToLeft: Map<object, object>, depth: number): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   const paired = leftToRight.get(a);
   if (paired !== undefined || rightToLeft.has(b)) return paired === b;
+  if (depth >= MAX_DEPTH) return false;
   const prototype = Object.getPrototypeOf(a);
   if (prototype !== Object.getPrototypeOf(b)) return false;
   leftToRight.set(a, b);
   rightToLeft.set(b, a);
-  const same = (x: unknown, y: unknown) => compare(x, y, leftToRight, rightToLeft);
+  const same = (x: unknown, y: unknown) => compare(x, y, leftToRight, rightToLeft, depth + 1);
   if (a instanceof Date) return Object.is(a.getTime(), (b as Date).getTime());
   if (a instanceof RegExp) return a.source === (b as RegExp).source && a.flags === (b as RegExp).flags;
   if (a instanceof Number || a instanceof String || a instanceof Boolean || a instanceof BigInt) return Object.is(a.valueOf(), (b as typeof a).valueOf());
