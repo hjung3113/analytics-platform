@@ -167,7 +167,7 @@ function evaluate(stored: Stored, a: Actor, groups: readonly GroupRecord[], appr
     canView: true, canCopy: true, canEdit,
     canShare: (owner || manager) && !isOfficial(shown),
     canApprove: v.kind !== 'custom-group' && approval.decide && canTransition(shown.approval, 'approve'),
-    canWithdraw: v.kind !== 'custom-group' && owner && shown.approval === 'pending',
+    canWithdraw: v.kind !== 'custom-group' && owner && canTransition(shown.approval, 'withdraw'),
     canRevoke: v.kind !== 'custom-group' && approval.revoke && isOfficial(v) && canTransition(v.approval, 'revoke'),
     ...(canEdit ? {} : { reason: published ? '공식 등록본은 직접 편집할 수 없습니다. 변경하면 재승인을 요청합니다.' : '다른 사람의 뷰입니다. 복제해서 편집하세요.' }),
   };
@@ -448,7 +448,7 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
       const { stored } = t.value;
       if (stored.kind === 'custom-group') return fail('invalid', 'custom-group-approval');
       const { pending, ...published } = stored;
-      if ((pending ?? published).approval !== 'pending') return fail('invalid', 'approval-state');
+      if (!canTransition((pending ?? published).approval, 'withdraw')) return fail('invalid', 'approval-state');
       const next: Stored = pending ? published : { ...published, approval: 'none', approvalNote: undefined };
       return commit(c, next, c.actor, c.groups, { objectOnly: true });
     }),

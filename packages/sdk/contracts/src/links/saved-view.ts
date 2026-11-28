@@ -144,16 +144,18 @@ export type SavedViewSupport = {
   migrate?(from: number, view: MenuViewDraft): MigrateResult;
 };
 
-export type ApprovalAction = 'request' | 'approve' | 'reject' | 'revoke';
+export type ApprovalAction = 'request' | 'approve' | 'reject' | 'revoke' | 'withdraw';
 /**
- * Allowed transitions: none→pending, pending→approved|rejected, approved→none, rejected→pending (re-application is also `request`).
- * Withdrawal: pending → none for a first request, or pending → approved for an edit with an approved copy.
+ * Allowed transitions: none→pending, pending→approved|rejected, approved→none, rejected→pending (re-application is also
+ * `request`). `withdraw` is the owner taking back a pending request: a first request returns to none, an edit of an
+ * approved view returns to its approved copy; the store picks the target, so the row lists both.
  */
-export const APPROVAL_TRANSITIONS: Readonly<Record<ApprovalAction, { from: readonly ViewApproval[]; to: ViewApproval }>> = {
-  request: { from: ['none', 'rejected'], to: 'pending' },
-  approve: { from: ['pending'], to: 'approved' },
-  reject: { from: ['pending'], to: 'rejected' },
-  revoke: { from: ['approved'], to: 'none' },
+export const APPROVAL_TRANSITIONS: Readonly<Record<ApprovalAction, { from: readonly ViewApproval[]; to: readonly ViewApproval[] }>> = {
+  request: { from: ['none', 'rejected'], to: ['pending'] },
+  approve: { from: ['pending'], to: ['approved'] },
+  reject: { from: ['pending'], to: ['rejected'] },
+  revoke: { from: ['approved'], to: ['none'] },
+  withdraw: { from: ['pending'], to: ['none', 'approved'] },
 };
 /** Visibility is not an input. */
 export function canTransition(approval: ViewApproval, action: ApprovalAction): boolean {

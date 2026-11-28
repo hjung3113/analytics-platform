@@ -7,7 +7,7 @@ import { menuViewPanelsSchema } from '@ap/contract-schemas';
 import type { SavedViewJson } from './types.js';
 
 export type ApprovalState = 'none' | 'pending' | 'approved' | 'rejected';
-export type ApprovalAction = 'request' | 'approve' | 'reject' | 'revoke';
+export type ApprovalAction = 'request' | 'approve' | 'reject' | 'revoke' | 'withdraw';
 
 /** Same transitions as `APPROVAL_TRANSITIONS` in @ap/contracts (the backend does not import it). */
 const TRANSITIONS: Readonly<Record<ApprovalAction, readonly ApprovalState[]>> = {
@@ -15,6 +15,7 @@ const TRANSITIONS: Readonly<Record<ApprovalAction, readonly ApprovalState[]>> = 
   approve: ['pending'],
   reject: ['pending'],
   revoke: ['approved'],
+  withdraw: ['pending'],
 };
 export const canTransition = (approval: ApprovalState, action: ApprovalAction): boolean =>
   TRANSITIONS[action].includes(approval);
@@ -156,7 +157,7 @@ export function capabilitiesOf(
     canEdit,
     canShare: (owner || manager) && !official,
     canApprove: view.kind !== 'custom-group' && mayApproveView(view, actor) && canTransition(shown.approval, 'approve'),
-    canWithdraw: view.kind !== 'custom-group' && owner && shown.approval === 'pending',
+    canWithdraw: view.kind !== 'custom-group' && owner && canTransition(shown.approval, 'withdraw'),
     canRevoke: view.kind !== 'custom-group' && mayApproveView(view, actor, { revoking: true }) && official && canTransition(view.approval, 'revoke'),
     ...(canEdit
       ? {}

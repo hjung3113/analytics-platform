@@ -9,7 +9,7 @@ const ACTIONS = Object.keys(APPROVAL_TRANSITIONS) as ApprovalAction[];
 
 describe('approval transition table drift against @ap/contracts', () => {
   it('covers the same actions as the contract', () => {
-    expect([...ACTIONS].sort()).toEqual(['approve', 'reject', 'request', 'revoke']);
+    expect([...ACTIONS].sort()).toEqual(['approve', 'reject', 'request', 'revoke', 'withdraw']);
   });
 
   it.each(ACTIONS.flatMap((action) => STATES.map((state) => [state, action] as const)))(

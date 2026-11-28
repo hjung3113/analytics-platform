@@ -3,6 +3,7 @@ import {
   APPROVAL_TRANSITIONS,
   canTransition,
   validateSavedView,
+  type ApprovalAction,
   type DeniedSavedView,
   type GroupMember,
   type MigrateResult,
@@ -108,7 +109,7 @@ describe('canTransition (승인 상태 전이표)', () => {
     expect(canTransition(approval, action)).toBe(expected);
   });
   it('승인 신청은 visibility를 입력으로 받지 않는다', () => {
-    expectTypeOf(canTransition).parameters.toEqualTypeOf<[ViewApproval, 'request' | 'approve' | 'reject' | 'revoke']>();
+    expectTypeOf(canTransition).parameters.toEqualTypeOf<[ViewApproval, 'request' | 'approve' | 'reject' | 'revoke' | 'withdraw']>();
     expectTypeOf<SavedViewStore['requestOfficial']>().parameters.toEqualTypeOf<[string, { expectedVersion: number }]>();
   });
 });
@@ -157,12 +158,16 @@ describe('validateSavedView context (C2)', () => {
 
 describe('APPROVAL_TRANSITIONS와 canTransition (C3)', () => {
   const states: ViewApproval[] = ['none', 'pending', 'approved', 'rejected'];
-  it.each(Object.keys(APPROVAL_TRANSITIONS) as ('request' | 'approve' | 'reject' | 'revoke')[])('%s: 모든 상태에서 공개 표와 함수가 일치', action => {
+  it.each(Object.keys(APPROVAL_TRANSITIONS) as ApprovalAction[])('%s: 모든 상태에서 공개 표와 함수가 일치', action => {
     const from: readonly ViewApproval[] = APPROVAL_TRANSITIONS[action].from;
     for (const s of states) expect(canTransition(s, action)).toBe(from.includes(s));
   });
   it('request는 none과 rejected에서 시작', () => {
     expect([...APPROVAL_TRANSITIONS.request.from]).toEqual(['none', 'rejected']);
+  });
+  it('withdraw는 pending에서 첫 신청이면 none, 승인본이 있는 수정이면 approved로 (#3261)', () => {
+    expect(APPROVAL_TRANSITIONS.withdraw).toEqual({ from: ['pending'], to: ['none', 'approved'] });
+    expect(states.filter(s => canTransition(s, 'withdraw'))).toEqual(['pending']);
   });
 });
 
