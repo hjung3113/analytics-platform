@@ -103,7 +103,7 @@ export function exportFilterSummary({ tail, granularity, bucket, bin }: SlowFilt
 
 /**
  * #173 D-9: the export reader only while the metric pair has a confirmed computation version. Without one the table
- * gets `exportRows={undefined}` — no export menu — instead of a header-only file.
+ * gets no `export` bundle — no export menu — instead of a header-only file.
  */
 export function exportRowsWhenConfirmed<F>(cycleVersion: string | null, read: F): F | undefined {
   return cycleVersion === null ? undefined : read;

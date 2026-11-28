@@ -18,7 +18,7 @@
 
 ## Chart Frame
 
-`AnalysisChartFrame.emptyCategoryLabel`(가로 범주 막대의 빈 행 문구) 규칙은 [차트 계약 §16](../../../../docs/contract/chart.md#16-analysis-chart-contract)이 소유한다.
+`AnalysisChartFrame`의 `horizontal.emptyCategoryLabel`(가로 범주 막대의 빈 행 문구) 규칙은 [차트 계약 §16](../../../../docs/contract/chart.md#16-analysis-chart-contract)이 소유한다.
 
 ## TopN
 

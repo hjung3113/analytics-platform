@@ -61,7 +61,7 @@ describe('Chart chrome levels (#2372)', () => {
   });
   it('keeps Frame series/status/bound keys and diagnostic notes outside More', () => {
     mount('frame', true, undefined, {
-      bounds: new Map([['A', { lower: 0, upper: 3 }]]),
+      vertical: { bounds: new Map([['A', { lower: 0, upper: 3 }]]) },
       pointStatus: () => ({ tone: 'warning', label: 'Check' }),
       markLines: [{ y: 2, label: 'Wrong unit', unit: 'ms' }],
     });
