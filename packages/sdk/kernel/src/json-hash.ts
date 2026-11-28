@@ -1,6 +1,8 @@
 /**
- * Hash a query key with plain-object keys sorted, the same output as TanStack's `hashKey`. Plain objects are found by
- * prototype, not by reading `constructor`, so a JSON record with a field named `constructor` is hashed as data.
+ * Hash a query key with plain-object keys sorted, as TanStack's `hashKey` does for ordinary keys. Plain objects are found
+ * by prototype, not by reading `constructor`, so a JSON record with a field named `constructor` is hashed as data (and
+ * sorted, where `hashKey` kept a string-valued `constructor` record in insertion order), and an own `__proto__` field is
+ * kept (where `hashKey` dropped it, so two different filters shared a hash).
  */
 export function jsonHash(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => {

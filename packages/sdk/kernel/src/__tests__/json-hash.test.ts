@@ -16,6 +16,12 @@ describe('jsonHash', () => {
     expect(jsonHash([{ constructor: null, step: 'module' }])).toBe(jsonHash([{ step: 'module', constructor: null }]));
   });
 
+  it('keeps an own __proto__ field and sorts a record with a string constructor field', () => {
+    const parsed = JSON.parse('{"filter":{"__proto__":{"x":1},"a":1}}') as unknown;
+    expect(jsonHash([parsed])).not.toBe(jsonHash([{ filter: { a: 1 } }]));
+    expect(jsonHash([{ z: 1, constructor: 'x' }])).toBe('[{"constructor":"x","z":1}]');
+  });
+
   it('sorts a null-prototype record and leaves class instances to their own JSON', () => {
     const bare = Object.assign(Object.create(null) as Record<string, unknown>, { b: 1, a: 2 });
     expect(jsonHash([bare])).toBe('[{"a":2,"b":1}]');

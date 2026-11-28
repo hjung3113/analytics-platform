@@ -2,6 +2,7 @@ import { createContext, memo, Suspense, useContext, useId, useInsertionEffect, u
 import { heldSelectionProblem, missingRequiredContext, type GlobalContext, type PanelBinding } from '@ap/contracts';
 import { useHeldAnalysisSelection } from '../context/analysisSelection';
 import { messageText } from '../i18n';
+import { cloneEqual } from '../clone-equal';
 import { jsonEqual } from '../json-equal';
 import { AppContext, LentPanelOutputsContext, LentPanelPlatformContext } from '../platform/contexts';
 import { lentPanelOutputs, lentPanelPlatform } from '../platform/lent-panel-platform';
@@ -85,7 +86,7 @@ function sourceCopy(inputs: Inputs): Inputs | { missing: string } {
 }
 
 function sameInputs(held: Inputs, next: Inputs): boolean {
-  return jsonEqual(held.context, next.context) && jsonEqual(held.page, next.page) && jsonEqual(held.display, next.display);
+  return cloneEqual(held.context, next.context) && cloneEqual(held.page, next.page) && jsonEqual(held.display, next.display);
 }
 
 function rejectedHeld(key: string): Extract<LentPanelVerdict, { allowed: false }> {
@@ -164,7 +165,7 @@ function LentPanelSource({ resolved, actions, disablePageOutputs }: {
 }) {
   const { Component, receiverPlatform, source, binding: lending } = resolved;
   const inputs = useStable(resolved.inputs, sameInputs);
-  const queryInputs = useStable({ context: inputs.context, page: inputs.page }, (held, next) => jsonEqual(held, next));
+  const queryInputs = useStable({ context: inputs.context, page: inputs.page }, (held, next) => cloneEqual(held, next));
   const { adapter, route, session, revision, queryPolicy } = receiverPlatform;
   const currentRevision = useContext(AppContext)?.internal.currentRevision;
   const instanceId = useId();

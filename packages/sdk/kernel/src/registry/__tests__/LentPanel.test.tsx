@@ -303,6 +303,24 @@ describe('LentPanel', () => {
     expect(menuQuery).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['a Date', new Date('2026-10-01T00:00:00Z'), new Date('2026-10-02T00:00:00Z')],
+    ['a record with a null constructor field', { constructor: null, step: 'module' }, { constructor: null, step: 'operation' }],
+  ])('passes a changed value-bound page input (%s) to the source and queries again', async (_name, before, after) => {
+    let received: LentPanelProps['inputs'] | undefined;
+    function PageValue(props: LentPanelProps) {
+      useEffect(() => { received = props.inputs; }, [props.inputs]);
+      return <SourceSummary {...props} />;
+    }
+    registerLentPanel(source, PageValue);
+    const { menuQuery, update } = mount({ ...values, mapped: before });
+    await screen.findByText('from source');
+    expect(received?.page).toEqual({ level: before });
+    update({ ...values, mapped: after });
+    await waitFor(() => expect(received?.page).toEqual({ level: after }));
+    await waitFor(() => expect(menuQuery).toHaveBeenCalledTimes(2));
+  });
+
   it.each([false, 0, '', [], null].map(value => ({ value })))('passes through the supplied display value $value', async ({ value }) => {
     const accepts = vi.fn(() => undefined);
     registerLentPanel(source, { component: SourceSummary, accepts });
