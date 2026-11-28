@@ -93,6 +93,8 @@ export const SHELL_MESSAGES = {
   savedViewStaleSchema: { ko: '메뉴 화면 버전이 달라 적용하지 못했습니다. 뷰 관리에서 확인하세요.', en: 'The menu view version differs. Check it in Manage views.' },
   savedViewReview: { ko: '승인 검토', en: 'Approval review' },
   savedViewReviewCopies: { ko: '승인본 → 신청본', en: 'Approved copy → Proposal' },
+  savedViewReviewPublication: { ko: '공식 등록 신청', en: 'Official publication request' },
+  savedViewReviewEditRequest: { ko: '공식 뷰 변경 신청', en: 'Official view update request' },
   savedViewReviewBody: { ko: '검토 본문', en: 'Review content' },
   savedViewReviewProposal: { ko: '현재 화면: 신청본', en: 'Current screen: proposal' },
   savedViewReviewApproved: { ko: '현재 화면: 승인본', en: 'Current screen: approved copy' },

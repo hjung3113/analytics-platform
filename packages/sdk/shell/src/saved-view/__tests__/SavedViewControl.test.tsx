@@ -787,6 +787,29 @@ describe('approval review', () => {
     return { user, store, waiting, open, reviewButton, replaceSession };
   }
 
+  // A pending row of a view that is not official reads the same whether it is the first request or one resubmitted after a
+  // rejection or revocation: the wording follows the current visibility, never the request history (#3262).
+  it.each([
+    { request: 'publication request', visibility: 'private', approvedCopy: 'absent', label: '공식 등록 신청', heading: '신청 내용' },
+    { request: 'edit with an approved copy', visibility: 'official', approvedCopy: 'available', label: '승인본 → 신청본', heading: '이전 승인본과 차이' },
+    { request: 'edit without access to the approved copy', visibility: 'official', approvedCopy: 'absent', label: '공식 뷰 변경 신청', heading: '이전 승인본과 차이' },
+    { request: 'edit whose approved copy cannot be restored', visibility: 'official', approvedCopy: 'stale', label: '공식 뷰 변경 신청', heading: '이전 승인본과 차이' },
+  ] as const)('uses the appropriate review copy for $request', async ({ visibility, approvedCopy, label, heading }) => {
+    const { store, waiting, open } = setup();
+    store.rows.set(waiting.id, { ...waiting, visibility: { kind: visibility } });
+    const approved = { ...waiting, visibility: { kind: 'official' as const }, approval: 'approved' as const,
+      menuSchemaVersion: approvedCopy === 'stale' ? 99 : 1 };
+    store.requests = [{ viewId: waiting.id, requestedBy: waiting.ownerId, requestedAt: 1, targetVersion: waiting.version,
+      changes: ['조회 조건 요약'], ...(approvedCopy !== 'absent' && { approvedCopy: approved }) }];
+
+    const review = await open();
+    expect(review.getByText(label)).toBeVisible();
+    expect(review.queryByText('승인본 → 신청본') !== null).toBe(approvedCopy === 'available');
+    expect(screen.getByRole('heading', { name: heading })).toBeVisible();
+    expect(screen.getByText('조회 조건 요약')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '승인본 화면 보기' }) !== null).toBe(approvedCopy === 'available');
+  });
+
   it('previews both copies at the same address and keeps the selection and unapplied draft on close', async () => {
     const { user, open } = setup();
     await waitFor(() => expect(platform.scope.status).toBe('valid'));

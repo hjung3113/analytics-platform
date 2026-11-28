@@ -6,6 +6,18 @@ import { ApprovalReviewFrame } from '../ApprovalReviewFrame';
 
 afterEach(cleanup);
 
+it.each([
+  ['publication', '공식 등록 신청'],
+  ['edit', '공식 뷰 변경 신청'],
+  ['comparison', '승인본 → 신청본'],
+] as const)('labels the %s review', (reviewMode, label) => {
+  render(<I18nProvider><ApprovalReviewFrame name="주간 분석" scope="MEM" canDecide canWithdraw={false}
+    reviewMode={reviewMode} activeCopy="proposal" onAction={vi.fn()} onClose={vi.fn()} /></I18nProvider>);
+  const review = within(screen.getByRole('region', { name: '승인 검토' }));
+  expect(review.getByText(label)).toBeVisible();
+  expect(review.queryByText('승인본 → 신청본') !== null).toBe(reviewMode === 'comparison');
+});
+
 it('gives the view name and Scope a native title only while clipped (#3258 A4)', () => {
   const frame = () => <I18nProvider><ApprovalReviewFrame name="주간 분석" scope="MEM" canDecide
     canWithdraw={false} onAction={vi.fn()} onClose={vi.fn()} /></I18nProvider>;

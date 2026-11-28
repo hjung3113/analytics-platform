@@ -9,7 +9,7 @@
 
 | 컴포넌트 | 역할 |
 | --- | --- |
-| `ApprovalReviewPanel` (`@ap/components`, #2765) | 신청자·시간·공유 대상, 승인본과의 차이, 저장된 지표 버전, 시스템 승인 단계, 승인본 전환을 그린다. `ApprovalReviewFrame` (`@ap/shell`)은 검토 머리와 승인·반려·신청 거두기를 맡는다. [진입·복원 계약](kernel.md#21-saved-view-contract). |
+| `ApprovalReviewPanel` (`@ap/components`, #2765) | 신청자·시간·공유 대상, 공식 등록 신청 내용 또는 승인본과의 차이, 저장된 지표 버전, 시스템 승인 단계, 승인본 전환을 그린다. `ApprovalReviewFrame` (`@ap/shell`)은 검토 머리와 승인·반려·신청 거두기를 맡는다. [진입·복원 계약](kernel.md#21-saved-view-contract). |
 
 ### 페이지 조건 레이어 (Candidate, #2339)
 

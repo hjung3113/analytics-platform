@@ -1004,6 +1004,7 @@ export const COMPONENTS_MESSAGES = {
   svPartMigrate: { ko: '미리 본 내용으로 갱신', en: 'Update with this preview' },
   svReviewOpen: { ko: '검토 열기', en: 'Open review' },
   svReviewChanges: { ko: '이전 승인본과 차이', en: 'Changes from the approved copy' },
+  svReviewRequestDetails: { ko: '신청 내용', en: 'Request details' },
   svReviewAudience: { ko: '승인 후 공개 대상', en: 'Audience after approval' },
   svReviewMetric: { ko: '쓰인 지표 버전', en: 'Saved metric version' },
   svReviewStage: { ko: '승인 단계', en: 'Approval stage' },
