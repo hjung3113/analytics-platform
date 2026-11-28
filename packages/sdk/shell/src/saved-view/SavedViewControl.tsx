@@ -1,11 +1,14 @@
+import { PICK_FAILURE_KEYS, useSavedViewPickWarning, type PickFailure } from './useSavedViewPickWarning';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PEOPLE_LOOKUP_MAX, type ApprovalRequestInfo, type GroupMember, type SavedViewSupport, type Result, type SavedView, type SavedViewListItem, type SavedViewStore, type ViewVisibility } from '@ap/contracts';
+import type { ApprovalRequestInfo, GroupMember, SavedViewSupport, Result, SavedView, SavedViewListItem, SavedViewStore, ViewVisibility } from '@ap/contracts';
 import { CONTEXT_LABELS, diagnoseSavedView, useEquipmentAxes, useI18n, useMessages, type SavedViewDiagnosis } from '@ap/kernel';
-import { captureApplied, useAnalysisSelectionLabels, useHostPlatform, useSavedViews, type SavedViews, type SelectOutcome } from '@ap/kernel/host';
+import { captureApplied, prepareSavedViewPreview, useAnalysisSelectionLabels, useHostPlatform, useMyMenus, useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { DirtyConfirmation } from '@ap/ui';
 import { failureText, SaveViewDialog, ShareTargetPicker, ViewManagement, ViewSelector, type SaveViewDialogProps, type ShareGroupsState, type ShareTargetDraft, type ViewFilter, type ViewSelectorState } from '@ap/components';
 import { SHELL_MESSAGES } from '../messages';
 import { QueryBarTools } from '../context/queryBarTools';
+import { OpenApprovalReview } from './approvalReview';
+import { lookupPeopleNames } from './lookupPeopleNames';
 
 /**
  * The Saved View selector of the query tool row (06 §21): current view, `수정됨`, the save menu and the requested `뷰 관리` surface.
@@ -38,7 +41,7 @@ const generationKey = (generation: object): number => {
   return key;
 };
 
-type Pending = { unit: 'condition-set' | 'menu-view'; name: string };
+type Pending = { unit: 'condition-set' | 'menu-view'; name: string; myMenu?: true };
 const entriesOf = (items: readonly SavedViewListItem[]) => items.flatMap(item => item.denied ? [] : [item]);
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 /** Whether the stored view already holds what the share step asks for: the same people or groups, or an official request on its way or granted. */
@@ -50,9 +53,12 @@ function shareApplied(view: SavedView, official: boolean, wanted: ViewVisibility
   return false;
 }
 
-function Ready({ views, store, support }: { views: SavedViews; store: Pick<SavedViewStore, 'get' | 'listGroups' | 'listApprovalRequests' | 'searchPeople'>; support: SavedViewSupport }) {
+function Ready({ views, store, support }: { views: SavedViews; store: Pick<SavedViewStore, 'get' | 'listGroups' | 'listApprovalRequests' | 'searchPeople' | 'listMyMenus'>; support: SavedViewSupport }) {
   const host = useHostPlatform();
+  const { selectionRequest } = useMyMenus();
   const selectionLabel = useAnalysisSelectionLabels(host);
+  const openReview = useContext(OpenApprovalReview);
+  const reviewAttempt = useRef(0);
   const tools = useContext(QueryBarTools);
   const external = tools?.folded ? tools : null;
   const axes = useEquipmentAxes();
@@ -61,8 +67,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const userId = host.user.id;
   // False once this surface was replaced or unmounted: its pending writes may finish, but nothing of theirs reaches the screen, the toasts or the parent.
   const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const toast = (text: string, tone: Parameters<typeof host.toast>[1]) => { if (alive.current) host.toast(text, tone); };
+  useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const toast = (text: string, options?: Parameters<typeof host.toast>[1]) => { if (alive.current) host.toast(text, options); };
   const wrapper = useRef<HTMLSpanElement>(null);
   const saveTrigger = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
@@ -96,19 +102,11 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
   const report = (result: Result<unknown> & { code?: 'blocked' }, done: string): boolean => {
-    if (result.ok) toast(done, 'info'); else toast(result.code === 'blocked' ? blockedMessage : fail(result.reason), 'warning');
+    if (result.ok) toast(done); else toast(result.code === 'blocked' ? blockedMessage : fail(result.reason), { tone: 'warning' });
     return result.ok;
   };
-  const pickFailed = (outcome: SelectOutcome) => {
-    if (outcome.ok || outcome.reason === 'held' || outcome.reason === 'cancelled') return;
-    const keys = {
-      'wrong-menu': 'savedViewWrongMenu',
-      'stale-schema': 'savedViewStaleSchema',
-      unavailable: 'savedViewUnavailable',
-      denied: 'savedViewDenied',
-    } as const;
-    toast(m(keys[outcome.reason]), 'warning');
-  };
+  const pickFailed = useSavedViewPickWarning(toast);
+  const pickFailureText = (reason: PickFailure) => m(PICK_FAILURE_KEYS[reason]);
 
   // Focus goes back to the selector after a surface that has no trigger of its own; deferred so it lands after the dialog's own cleanup.
   const [returnFocus, setReturnFocus] = useState(0);
@@ -140,7 +138,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     return result;
   }, [items, support, axes]);
 
-  // What a waiting application changes comes from the store, for the requester or an approver only; read when 뷰 관리 opens or the list changes.
+  // The queue supplies actionable applications and rejection receipts when 뷰 관리 opens or the list changes.
   useEffect(() => {
     if (!manageOpen) return;
     let live = true;
@@ -165,12 +163,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     const ids = lookupKey.split('\n');
     const controller = new AbortController();
     let live = true;
-    const chunks: string[][] = [];
-    for (let at = 0; at < ids.length; at += PEOPLE_LOOKUP_MAX) chunks.push(ids.slice(at, at + PEOPLE_LOOKUP_MAX));
-    // A failed chunk falls through silently: the name then comes from the group members or the opaque id.
-    Promise.all(chunks.map(chunk => adapter.lookupPeople(chunk, controller.signal).then(found => found, () => [] as readonly GroupMember[]))).then(found => {
+    void lookupPeopleNames(adapter, ids, controller.signal).then(names => {
       if (!live) return;
-      setLooked(previous => new Map([...previous, ...found.flat().filter(person => person.displayName !== '').map(person => [person.userId, person.displayName] as const)]));
+      setLooked(previous => new Map([...previous, ...names]));
     });
     return () => { live = false; controller.abort(); };
   }, [lookupKey, adapter]);
@@ -179,6 +174,57 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
 
   const { modified, unsaved, unapplied } = views.state;
   const ownerName = (id: string) => (id === userId ? host.user.name : people.get(id) ?? id);
+  const readPending = async (id: string) => {
+    const item = await store.get(id);
+    if (!item || item.denied || !item.capabilities.canView || item.view.id !== id || item.view.kind !== 'menu-view'
+      || item.view.menuId !== support.menuId || item.view.approval !== 'pending') return null;
+    return { view: item.view, capabilities: item.capabilities };
+  };
+  const startReview = async (id: string) => {
+    if (!openReview) return;
+    const attempt = ++reviewAttempt.current;
+    const unavailable = { ok: false, reason: 'unavailable' } as const;
+    const current = () => alive.current && reviewAttempt.current === attempt && host.isCurrentGeneration();
+    try {
+      const item = await readPending(id);
+      if (!current()) return;
+      if (!item) { pickFailed(unavailable); return; }
+      const ownRequest = item.view.ownerId === userId;
+      // Owners can review from the view read alone. Any queue metadata already loaded for them is display-only.
+      const metadata = ownRequest ? requests[id] : (await store.listApprovalRequests({ userId, menuId: support.menuId })).find(info => info.viewId === id);
+      if (!current()) return;
+      const request = metadata?.targetVersion === item.view.version && metadata.requestedBy === item.view.ownerId ? metadata : undefined;
+      if (ownRequest ? !item.capabilities.canWithdraw : !request || !item.capabilities.canApprove) { pickFailed(unavailable); return; }
+      const proposal = prepareSavedViewPreview(item.view, support, host);
+      const canApprove = 'href' in proposal;
+      const copy = request?.approvedCopy;
+      const previous = copy?.id === id && copy.approval === 'approved' ? prepareSavedViewPreview(copy, support, host) : null;
+      const scope = host.session.scopes.find(option => option.id === host.scope.scopeId)?.label ?? host.scope.scopeId ?? t('scopeNone');
+      openReview({ proposal: canApprove
+        ? { view: item.view, href: proposal.href }
+        : { view: item.view, reason: pickFailureText(proposal.reason) },
+        ...(copy && previous && 'href' in previous ? { approved: { view: copy, href: previous.href } } : {}),
+        ...(request && { request }),
+        requester: ownerName(item.view.ownerId),
+        frame: { scope, canDecide: !ownRequest, canApprove, canWithdraw: ownRequest, onAction: async (action, reason) => {
+          if (!current()) return unavailable;
+          let result: Result<unknown>;
+          if (action === 'withdraw') {
+            if (!ownRequest) return unavailable;
+            const latest = await readPending(id).catch(() => null);
+            if (!current() || !latest || latest.view.ownerId !== userId || !latest.capabilities.canWithdraw) return unavailable;
+            result = await views.withdraw(id, { expectedVersion: latest.view.version });
+          } else {
+            if (ownRequest || !request || (action === 'approve' && !canApprove)) return unavailable;
+            result = await views.decide(id, action, reason, { expectedVersion: request.targetVersion });
+          }
+          if (result.ok) toast(m('savedViewReviewDone'));
+          return result;
+        } },
+      });
+      setManageOpen(false);
+    } catch { if (current()) pickFailed(unavailable); }
+  };
   const staleIds = useMemo(() => new Set(Object.entries(diagnoses).flatMap(([id, found]) => (found.status === 'stale' ? [id] : []))), [diagnoses]);
   const state: ViewSelectorState = modified ? 'modified' : unsaved ? 'unsaved' : unapplied ? 'unapplied' : 'clean';
   const selected = views.selected;
@@ -226,10 +272,10 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     if (saveBlock) return { ok: false, reason: 'invalid', detail: blockedMessage };
     let result: Awaited<ReturnType<SavedViews['saveAs']>>;
     if (input.mode === 'update') { if (views.crossScopeSave && !(await confirmScope())) return { ok: false, reason: 'unavailable' }; result = await views.saveToSelected(); }
-    else if (input.visibility === 'share') { pending.current = { unit: input.unit, name: input.name }; setHandoff(true); return { ok: true, value: null }; }
-    else result = await views.saveAs({ name: input.name, kind: input.unit });
+    else if (input.visibility === 'share') { pending.current = { unit: input.unit, name: input.name, myMenu: input.myMenu }; setHandoff(true); return { ok: true, value: null }; }
+    else result = await views.saveAs({ name: input.name, kind: input.unit, myMenu: input.myMenu });
     if (!result.ok && 'code' in result) return { ...result, detail: blockedMessage };
-    if (result.ok) { toast(input.mode === 'update' ? m('savedViewUpdated') : m('savedViewSavedAs', { name: input.name }), 'info'); if (saveAsDone.current) saveAsDone.current.ok = true; }
+    if (result.ok) { toast(input.mode === 'update' ? m('savedViewUpdated') : m('savedViewSavedAs', { name: input.name })); if (saveAsDone.current) saveAsDone.current.ok = true; }
     return result;
   };
 
@@ -248,7 +294,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     };
     try {
       if (!created.current) {
-        const saved = await views.saveAs({ name: made.name, kind: made.unit });
+        const saved = await views.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu });
         if (!alive.current) return false;
         if (!saved.ok) return 'code' in saved ? false : refused(saved.reason, false);
         created.current = { id: saved.value.view.id, version: saved.value.view.version };
@@ -274,8 +320,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       }
       pending.current = null;
       created.current = null;
-      if (shared === null) { toast(m('savedViewSavedAs', { name: made.name }), 'info'); return true; }
-      toast(draft.mode === 'official' ? m('savedViewSavedOfficialRequested', { name: made.name }) : m('savedViewSavedShared', { name: made.name }), 'info');
+      if (shared === null) { toast(m('savedViewSavedAs', { name: made.name })); return true; }
+      toast(draft.mode === 'official' ? m('savedViewSavedOfficialRequested', { name: made.name }) : m('savedViewSavedShared', { name: made.name }));
       return true;
     } catch {
       return alive.current ? refused('unavailable', created.current !== null) : false;
@@ -328,12 +374,22 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       picker={picker}
       views={items} currentId={selected?.view.id ?? null} defaultId={views.defaultId} state={state} discardsChanges={discards}
       selectionDisabled={host.queryPolicy.autoApplyingDefault === true}
+      selectionRequest={selectionRequest && {
+        ...selectionRequest,
+        onSelect: id => { void views.select(id, { via: 'my-menus' }).then(pickFailed); },
+      }}
       loading={views.status === 'loading'} error={views.status === 'unavailable'} onRetry={views.refresh}
       groups={groups.entries.map(entry => ({ id: entry.group.id, name: entry.group.name }))} query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} userId={userId} ownerLabel={ownerName} staleIds={staleIds} panelCount={panelCount}
       onSelect={id => { void views.select(id).then(pickFailed); }}
       onSave={saveCurrent} onSaveAs={() => openSave('new')} saveTriggerRef={saveTrigger}
       saveBlock={saveBlock}
       onRevert={() => { void views.revertToSaved().then(pickFailed); }}
+      onToggleMyMenu={store.listMyMenus ? async id => {
+        const item = entriesOf(items).find(entry => entry.view.id === id);
+        if (item?.view.kind !== 'menu-view' || !item.capabilities.canEdit) return;
+        const result = await views.update(id, { myMenu: !item.view.myMenu }, { expectedVersion: item.view.version });
+        if (!result.ok) toast(fail(result.reason), { tone: 'warning' });
+      } : undefined}
       onMakeDefault={id => { void views.setDefault(id).then(result => report(result, id === null ? m('savedViewDefaultCleared') : m('savedViewDefaultSet'))); }}
       onDelete={id => { void views.remove(id).then(result => report(result, m('savedViewDeleted'))); }}
       onManage={() => setManageOpen(true)}
@@ -343,6 +399,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       key={saveMode} open={saveOpen} onOpenChange={closeSave} units={['menu-view', 'condition-set']} {...(updatable ? { updatable } : {})} initialMode={saveMode}
       context={captureApplied({ global: host.global, page: [] }, support).context} hasDraft={unapplied} returnFocusRef={external?.anchorRef ?? saveTrigger}
       visibilityOptions={[{ value: 'private', label: m('savedViewVisibilityPrivate') }, { value: 'share', label: m('savedViewVisibilityShare') }]}
+      showMyMenus={store.listMyMenus !== undefined}
       onSubmit={submit}
       saveBlock={saveBlock}
     />
@@ -355,7 +412,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       saveBlock={saveBlock}
     />
     <ViewManagement
-      open={manageOpen} onOpenChange={next => { setManageOpen(next); if (!next) setReturnFocus(n => n + 1); }} entries={items} diagnoses={diagnoses} requests={requests} currentUserId={userId} personName={id => people.get(id) ?? id} groupName={id => groupNames.get(id) ?? id}
+      open={manageOpen} onOpenChange={next => { setManageOpen(next); if (!next) { reviewAttempt.current += 1; setReturnFocus(n => n + 1); } }} entries={items} diagnoses={diagnoses} requests={requests} currentUserId={userId} personName={id => people.get(id) ?? id} groupName={id => groupNames.get(id) ?? id}
+      onOpenReview={openReview ? id => { void startReview(id); } : undefined}
       onDecide={async (id, decision, noteText, expectedVersion) => { return views.decide(id, decision, noteText, { expectedVersion }); }}
       onRevoke={async (id, expectedVersion) => { return views.revoke(id, { expectedVersion }); }}
       onMigrate={id => { void migrate(id); }}

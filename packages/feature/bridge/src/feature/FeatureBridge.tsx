@@ -1,6 +1,6 @@
 import { useMemo, type ComponentType, type ReactNode } from 'react';
 import { ServerOff } from 'lucide-react';
-import { UNDO_WINDOW_MS, formatFeedTime, formatListTime, formatSummaryTime, useI18n, usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { UNDO_WINDOW_MS, useI18n, usePlatform, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
 import { StateMessage, useAccessRequestState } from '@ap/components';
 import { FeatureScreenRoot, type HostLinkProps, type HostNavigate, type HostNotice, type HostSearch, type HostSeam } from '@ap/feature-screens/global-screens/core';
 import type { TargetOf } from './links';
@@ -92,6 +92,7 @@ const useFollowHostHref: NonNullable<HostSeam['useFollowHostHref']> = () => {
 /** `useNavigate`/`useSearch`/`useTitle`/`useHere` must be module-level hooks (stable identities): the seam is memoized on them, so an unrelated render never rebuilds it (with `targetOf`, a navigation does: see `hrefLinkTo`). */
 export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink, targetOf, useNavigate = useNoNavigate, useSearch = useNoSearch, useTitle = useNoTitle, useHere = useNoHere }: { children: ReactNode; canLink?: HostSeam['canLink']; targetOf?: TargetOf; Link?: ComponentType<HostLinkProps>; useNavigate?: () => HostNavigate; useSearch?: () => HostSearch; useTitle?: (title: string | null) => void; useHere?: () => string }) {
   const { lang } = useI18n();
+  const time = useTimeNotation();
   const ko = lang === 'ko';
   const { toast, dismissToast, registry, linkTo, absoluteUrl } = usePlatform();
   const session = useFeatureSession();
@@ -111,11 +112,7 @@ export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink,
     } : {}),
     Link,
     lang,
-    time: {
-      list: at => formatListTime(at),
-      summary: at => formatSummaryTime(at, lang),
-      feed: at => formatFeedTime(at, lang),
-    },
+    time,
     usePermissionLinks,
     useAccessRequestState,
     useFollowHostHref,
@@ -124,8 +121,8 @@ export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink,
     hostOwnsTitle: true,
     // The platform carries the return path as its own `returnTo`, so a screen adds no feature one (Design 6).
     hostCarriesReturn: true,
-    notifyError: message => toast(message, 'danger'),
-    notifySuccess: message => toast(message, 'info'),
+    notifyError: message => toast(message, { tone: 'danger' }),
+    notifySuccess: message => toast(message),
     useNavigate,
     useSearch,
     useTitle,
@@ -133,13 +130,13 @@ export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink,
     // screen's two action lifetimes (D5, #886): no duration is screen's short undo window (standalone 4 s) — the platform keeps its 8 s undo window;
     // `Infinity` is screen's "stay" — the kernel's action default, which stays until acted on or dismissed (06 Toast). A finite duration passes through.
     notify: ({ tone, message, description, action, durationMs }) =>
-      String(toast(message, TONE[tone], description, { ...(action ? { action } : {}), ...(durationMs === undefined ? (action ? { durationMs: UNDO_WINDOW_MS } : {}) : Number.isFinite(durationMs) ? { durationMs } : {}) })),
+      String(toast(message, { tone: TONE[tone], detail: description, ...(action ? { action } : {}), ...(durationMs === undefined ? (action ? { durationMs: UNDO_WINDOW_MS } : {}) : Number.isFinite(durationMs) ? { durationMs } : {}) })),
     dismiss: id => dismissToast(Number(id)),
     useHere,
     // The head element `FeatureScreenPage` offers for a screen's one primary action (null outside it); a module-level hook, so the seam stays stable.
     usePrimaryActionTarget,
     useUnsavedGuard,
-  }), [canLink, targetOf, hrefLinkTo, hrefAbsoluteUrl, registry, Link, lang, toast, dismissToast, useNavigate, useSearch, useTitle, useHere]);
+  }), [canLink, targetOf, hrefLinkTo, hrefAbsoluteUrl, registry, Link, lang, time, toast, dismissToast, useNavigate, useSearch, useTitle, useHere]);
 
   if (session.status === 'no-api') {
     return <StateMessage icon={<ServerOff className="size-4" aria-hidden />}

@@ -16,10 +16,12 @@
 #   1. data services up, supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
 #      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence)
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
-#   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing = stop here
+#   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
+#      (or an interruption) = stop here, printing the safe restart (`start backend`; with `local`, `up -d` would run the new migrate image)
 #   4. only now the new images take the :local tags, then the migrate job runs (drizzle-kit migrate); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
-#   5. docker compose up -d, then /health/ready must return 200
+#   5. docker compose up -d, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
+#      migrated database and the script prints the `stop backend edge` command to run before any restore
 # A restored installation has docker-compose.restore-<project>.yml (restore.sh) pinning the three images by immutable id.
 # Then steps 4-5 run with a pin file naming the TARGET image ids (never the old pins); on success it replaces the restore
 # pin file atomically and the previous one is kept as docker-compose.restore-<project>.yml.pre-<UTC timestamp>; on failure
@@ -95,6 +97,8 @@ BACKUP_DONE=0
 ROLLBACK_PRINTED=0
 MIGRATE_STARTED=0
 MIGRATED=0
+QUIESCED=0
+STACK_STARTED=0
 RESTORE_CMD=''
 
 tmp="$(mktemp -d)"
@@ -149,10 +153,43 @@ settle_children() { # 0 = nothing started by this run can still be working
 pins_committed() { # the pin swap (mv .new -> pin file) is the commit point: it happened when .new-<ts> is gone after the .pre-<ts> copy was made
   [ "$HAS_PINS" -eq 1 ] && [ -n "$PINS_PRE" ] && [ -n "$PINS_NEW" ] && [ ! -e "$PINS_NEW" ]
 }
+dc_hint() { # the operator's compose command for this project (with the restore pin file when the installation has one)
+  if [ "$HAS_PINS" -eq 1 ]; then bk_dc_hint "$PINS_FILE"; else bk_dc_hint; fi
+}
+image_rollback_cmd() { # the docker tag commands that move :local back to the :pre-<ts> rollback set
+  local s=''
+  [ -z "$PRE_BACKEND" ] || s="docker tag $PRE_BACKEND $BACKEND_REPO:local"
+  [ -z "$PRE_MIGRATE" ] || s="${s:+$s; }docker tag $PRE_MIGRATE $MIGRATE_REPO:local"
+  [ -z "$PRE_WEB" ] || s="${s:+$s; }docker tag $PRE_WEB $WEB_REPO:local"
+  printf '%s' "$s"
+}
+print_snapshot_rollback() {
+  bk_log "   If using a declaration bundle, before starting or restoring the previous images, set MENU_DECLARATIONS_SNAPSHOT_FILE in $ENV_FILE to the snapshot staged for the previous release (and restore its matching bundle settings if changed)."
+  bk_log "   Also clear or restore any exported MENU_DECLARATIONS_SNAPSHOT_FILE to match the previous release."
+}
+print_stopped() { # the last lines of a failed run whose maintenance work has settled: what state the stack is in now
+  local rc="$1"
+  if [ "$STACK_STARTED" -eq 1 ]; then
+    bk_log "UPGRADE STOPPED (exit $rc). The stack was started (up -d) on the new images over the migrated database and stays up (restart: unless-stopped). Stop it before starting a restore: $(dc_hint) stop backend edge"
+    return 0
+  fi
+  bk_log "UPGRADE STOPPED (exit $rc). The backend was not started again by this script."
+  { [ "$QUIESCED" -eq 1 ] && [ "$BACKUP_DONE" -eq 0 ]; } || return 0
+  # Stopped in step 3: nothing was migrated. Only `start backend` restarts the existing container without a migration.
+  bk_log "Nothing was migrated. To serve again without upgrading, restart the existing container: $(dc_hint) start backend"
+  [ "$TARGET" = local ] || return 0
+  if [ -n "$PRE_MIGRATE" ]; then
+    print_snapshot_rollback
+    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup. Use \`start backend\` only, or first move :local back: $(image_rollback_cmd)"
+  else
+    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup (no :pre-$TS migrate tag was taken). Use \`start backend\` only."
+  fi
+}
 print_rollback() { # the one place that tells how to go back after a failure past the backup step; printed once
   [ "$ROLLBACK_PRINTED" -eq 0 ] || return 0
   ROLLBACK_PRINTED=1
-  bk_log "Rollback: restore the matching data and image pair:"
+  bk_log "Rollback: restore the matching data and release inputs:"
+  print_snapshot_rollback
   bk_log "   $RESTORE_CMD"
   if [ "$HAS_PINS" -eq 1 ]; then
     if pins_committed; then
@@ -162,12 +199,12 @@ print_rollback() { # the one place that tells how to go back after a failure pas
       # mismatch the pin file exists to prevent.
       bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Do NOT start $PROJECT with it: its database is already migrated. Go back by restoring the backup above into a new project (restore.sh writes that project's own pin file)."
     elif [ "$MIGRATE_STARTED" -eq 1 ] && [ "$pending" != 0 ]; then
-      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied (docker compose -p $PROJECT --env-file <env> -f <compose> exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): docker compose -p $PROJECT --env-file <env> -f <compose> -f $PINS_FILE up -d; otherwise restore the backup above into a new project."
+      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(bk_dc_hint "$PINS_FILE") up -d; otherwise restore the backup above into a new project."
     else
-      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images); start the previous release with it: docker compose -p $PROJECT --env-file <env> -f <compose> -f $PINS_FILE up -d"
+      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images); start the previous release with it: $(bk_dc_hint "$PINS_FILE") up -d"
     fi
   fi
-  [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: docker tag $PRE_BACKEND $BACKEND_REPO:local${PRE_MIGRATE:+; docker tag $PRE_MIGRATE $MIGRATE_REPO:local}${PRE_WEB:+; docker tag $PRE_WEB $WEB_REPO:local}"
+  [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: $(image_rollback_cmd)"
 }
 on_exit() {
   local rc=$?
@@ -180,7 +217,7 @@ on_exit() {
     rm -rf -- "${tmp:?}"
     if [ "$BK_LOCK_HELD" -eq 1 ]; then
       bk_lock_release
-      [ "$rc" -eq 0 ] || bk_log "UPGRADE STOPPED (exit $rc). The backend was not started again by this script."
+      [ "$rc" -eq 0 ] || print_stopped "$rc"
     fi
   else
     rm -rf -- "${tmp:?}"
@@ -196,6 +233,10 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 trap on_exit EXIT
 bk_lock_acquire upgrade
+
+# Check the selected snapshot while the old backend is still serving.
+bash "$HERE/production-preflight.sh" "$ENV_FILE" --snapshot-only "$NEW_BACKEND" "$(dirname "$COMPOSE_FILE")" \
+  || bk_die 'menu snapshot preflight failed; nothing was stopped'
 
 # Pin decision under the lock, before anything is stopped. A failure here still says nothing was stopped.
 if [ -f "$PINS_FILE" ]; then
@@ -240,6 +281,7 @@ fi
 
 # 3. Quiesce, back up, verify. A failure here leaves the backend stopped.
 bk_log 'stopping backend (writers and jobs)'
+QUIESCED=1
 bk_dc stop backend >/dev/null
 run_child backup env BK_LOCK_TOKEN="$BK_LOCK_OWN_TOKEN" BACKUP_PROJECT="$PROJECT" BACKUP_ENV_FILE="$ENV_FILE" BACKUP_COMPOSE_FILE="$COMPOSE_FILE" \
   BACKUP_MIGRATE_IMAGE="${BACKUP_MIGRATE_IMAGE:-${PRE_MIGRATE:-$MIGRATE_REPO:local}}" \
@@ -248,7 +290,8 @@ BACKUP_DIR="$(tail -n 1 "$tmp/backup.out")"
 [ -d "$BACKUP_DIR" ] || bk_die 'backup.sh did not report a backup directory'
 bash "$BACKUP_SCRIPTS/verify-backup.sh" "$BACKUP_DIR" || bk_die "verification of $BACKUP_DIR failed; nothing was migrated and the backend stays stopped"
 BACKUP_DONE=1
-RESTORE_CMD="BACKUP_ROOT=\"$BACKUP_ROOT\" bash $BACKUP_SCRIPTS/restore.sh \"$BACKUP_DIR\" --project <new-project>"
+printf -v RESTORE_CMD 'BACKUP_ROOT=%q bash %q %q --project <new-project> --env-file %q --compose-file %q' \
+  "$BACKUP_ROOT" "$BACKUP_SCRIPTS/restore.sh" "$BACKUP_DIR" "$ENV_FILE" "$COMPOSE_FILE"
 
 # 4. Migrate with the new images.
 if [ "$TARGET" != local ]; then
@@ -269,7 +312,7 @@ MIGRATE_MAY_RUN=1
 MIGRATE_STARTED=1
 if ! run_child migrate bk_dc run --rm --no-deps migrate >&2; then
   bk_log 'MIGRATION FAILED. The backend stays stopped.'
-  bk_log "1. Inspect what was applied: docker compose -p $PROJECT --env-file <env> -f <compose> exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'"
+  bk_log "1. Inspect what was applied: $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'"
   bk_log "2. Forward-fix (new image, rerun this script) or go back:"
   print_rollback
   exit 1
@@ -279,6 +322,7 @@ MIGRATE_MAY_RUN=0
 
 # 5. Start and check readiness.
 bk_log 'starting the stack'
+STACK_STARTED=1
 bk_dc up -d >/dev/null
 ready=0
 i=0
@@ -287,7 +331,7 @@ while [ "$i" -lt 60 ]; do
   i=$((i + 1)); sleep 2
 done
 if [ "$ready" -ne 1 ]; then
-  bk_log 'backend not ready (200 /health/ready) within 120 s after the upgrade. Read: docker compose ... logs backend'
+  bk_log "backend not ready (200 /health/ready) within 120 s after the upgrade. Read: $(dc_hint) logs backend"
   print_rollback
   exit 1
 fi
@@ -300,4 +344,5 @@ if [ "$HAS_PINS" -eq 1 ]; then
   bk_log "restore pin file updated to the new images: $PINS_FILE"
   bk_log "   to roll the pins back: mv -f '$PINS_PRE' '$PINS_FILE' (together with the image rollback)"
 fi
+print_snapshot_rollback
 bk_log "UPGRADE OK. Backup taken first: $BACKUP_DIR"

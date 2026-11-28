@@ -407,8 +407,10 @@ case "$*" in
 "image inspect --format"*platform-release-backend:local) echo "\${STUB_LOCAL_BACKEND_ID:-sha256:imageid}"; exit 0 ;;
 "image inspect --format"*) echo sha256:imageid; exit 0 ;;
 "image inspect"*) case "$*" in *"\${STUB_MISSING_IMAGE:-@@none@@}"*) exit 1 ;; esac; exit 0 ;;
+*"--entrypoint node"*) echo "\${STUB_BACKEND_SNAPSHOT_VERSION:-2}"; exit 0 ;;
 "tag "*) exit 0 ;;
 *" up -d") exit "\${STUB_UP_RC:-0}" ;;
+*"exec -T backend node -e "*"/health/ready"*) exit "\${STUB_READY_RC:-0}" ;;
 "inspect --format {{.State.ExitCode}}"*) echo 0; exit 0 ;;
 "inspect --format {{.Image}} cid-"*) echo "sha256:c\${4#cid-}"; exit 0 ;;
 "inspect --format"*) echo sha256:oldimage; exit 0 ;;
@@ -426,6 +428,7 @@ case "$*" in
   case "$*" in *--globals-only*--no-role-passwords*) echo GLOBALS ;; *) echo "ALTER ROLE platform_app PASSWORD '${ROLE_SECRET}'" ;; esac
   exit 0 ;;
 *"exec -T postgres pg_dump "*)
+  if [ -n "\${STUB_DUMP_RC:-}" ]; then exit "$STUB_DUMP_RC"; fi
   if [ -n "\${STUB_BLOCK_DUMP_DIR:-}" ]; then : >"\$STUB_BLOCK_DUMP_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DUMP_DIR/release" ]; do sleep 0.05; done; fi
   case "$*" in *--exclude-table-data=core.sessions*) echo DUMP ;; *) echo "COPY core.sessions FROM stdin; ${SESSION_SECRET}" ;; esac
   exit 0 ;;
@@ -444,24 +447,36 @@ exit 0
 }
 
 describe('upgrade.sh ordering (stub docker)', () => {
-  function go(extraEnv = {}) {
+  function go(extraEnv = {}, { envName = 'env', composeFile = COMPOSE } = {}) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
     writeStub(bin, log);
-    const envFile = join(tmp(), 'env');
+    const envFile = join(tmp(), envName);
     writeFileSync(
       envFile,
       'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
     );
+    // The readiness loop waits 2 s between 60 tries: a stub `sleep` keeps a failing check fast.
+    if (extraEnv.STUB_READY_RC) {
+      writeFileSync(join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+      chmodSync(join(bin, 'sleep'), 0o755);
+    }
     const root = tmp();
-    const r = run('bash', [UPGRADE, 'local', '--env-file', envFile, '--compose-file', COMPOSE], {
-      PATH: `${bin}:${process.env.PATH}`,
-      BACKUP_ROOT: root,
-      ...extraEnv,
-    });
+    const r = run(
+      'bash',
+      [UPGRADE, 'local', '--env-file', envFile, '--compose-file', composeFile],
+      {
+        PATH: `${bin}:${process.env.PATH}`,
+        BACKUP_ROOT: root,
+        ...extraEnv,
+      },
+    );
     const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
-    return { ...r, calls, root, log: calls.join('\n') };
+    return { ...r, calls, root, envFile, log: calls.join('\n') };
   }
+  // The compose command the operator is told to run, with the values of this run (CI--16).
+  const dcCmd = (envFile, rest) =>
+    `docker compose -p platform-api --env-file ${envFile} -f ${COMPOSE} ${rest}`;
   const idx = (calls, re) => calls.findIndex((c) => re.test(c));
   // Any way to start the backend: `start backend`, or `up -d` that names backend (with or without --no-deps) or names nothing.
   const startsBackend = (c) =>
@@ -480,6 +495,39 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.doesNotMatch(r.log, new RegExp(SECRET));
     assert.doesNotMatch(r.out + r.err, new RegExp(SECRET));
   });
+  function menuEnv(schemaVersion) {
+    const assembly = tmp();
+    writeFileSync(join(assembly, 'declarations.json'), '{}');
+    writeFileSync(join(assembly, 'snapshot.json'), JSON.stringify({ schemaVersion }));
+    return {
+      MENU_ASSEMBLY_DIR: assembly,
+      MENU_DECLARATIONS_FILE: '/menu-assembly/declarations.json',
+      MENU_DECLARATIONS_SNAPSHOT_FILE: '/menu-assembly/snapshot.json',
+    };
+  }
+
+  test('a snapshot version mismatch is refused before the running backend stops', () => {
+    for (const [selected, accepted] of [
+      [1, 2],
+      [2, 3],
+    ]) {
+      const r = go({ ...menuEnv(selected), STUB_BACKEND_SNAPSHOT_VERSION: String(accepted) });
+      assert.equal(r.code, 1, r.err);
+      assert.match(
+        r.out + r.err,
+        new RegExp(`MENU_DECLARATIONS_SNAPSHOT_FILE.*schemaVersion.*${accepted}`),
+      );
+      assert.equal(idx(r.calls, /stop backend$/), -1, r.log);
+    }
+  });
+
+  test('local upgrade recovery pairs the previous snapshot pointer with the previous images', () => {
+    const r = go({ ...menuEnv(2), STUB_DUMP_RC: '3' });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /MENU_DECLARATIONS_SNAPSHOT_FILE.*previous release/);
+    assert.match(r.err, /move :local back: docker tag/);
+  });
+
   test('the dump commands carry the secret-exclusion flags', () => {
     const r = go();
     assert.equal(r.code, 0, r.err);
@@ -512,40 +560,81 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.match(readFileSync(join(dir, 'manifest.json'), 'utf8'), /"identity": "platform"/);
   });
   test('migration failure: no backend start at all, restore command printed, exit 1', () => {
-    const r = go({ STUB_MIGRATE_RC: '1' });
+    const composeFile = join(tmp(), 'custom compose.yml');
+    copyFileSync(COMPOSE, composeFile);
+    const r = go({ ...menuEnv(2), STUB_MIGRATE_RC: '1' }, { envName: 'custom env', composeFile });
     assert.equal(r.code, 1);
     assert.equal(r.calls.findIndex(startsBackend), -1, `backend must stay stopped:\n${r.log}`);
     assert.match(r.err, /MIGRATION FAILED/);
     assert.match(r.err, /restore\.sh/);
-    assert.match(r.err, /--project <new-project>/);
+    assert.match(r.err, /MENU_DECLARATIONS_SNAPSHOT_FILE.*previous release/);
+    assert.match(r.err, /image rollback: docker tag/);
+    assert.ok(
+      r.err.includes(
+        `--project <new-project> --env-file ${r.envFile.replaceAll(' ', '\\ ')} --compose-file ${composeFile.replaceAll(' ', '\\ ')}`,
+      ),
+      r.err,
+    );
+    assert.match(r.err, /clear or restore any exported MENU_DECLARATIONS_SNAPSHOT_FILE/);
   });
-  test('backup failure: migrate never runs and the backend stays stopped', () => {
-    const bin = tmp();
-    const log = join(tmp(), 'calls.log');
-    writeStub(bin, log);
-    // dump fails: replace the pg_dump answer
-    const text = readFileSync(join(bin, 'docker'), 'utf8').replace(
-      '*"exec -T postgres pg_dump "*)',
-      '*"exec -T postgres pg_dump "*) exit 3 ;;\n  *"unused-pattern"*)',
+  test('readiness failure after up -d: the last line says the stack is up and how to stop it', () => {
+    const r = go({ STUB_READY_RC: '1' });
+    assert.equal(r.code, 1, r.err);
+    assert.ok(
+      r.calls.some((c) => / up -d$/.test(c)),
+      r.log,
     );
-    writeFileSync(join(bin, 'docker'), text);
-    const envFile = join(tmp(), 'env');
-    writeFileSync(
-      envFile,
-      'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
+    assert.match(r.err, /backend not ready/);
+    assert.ok(r.err.includes(`Read: ${dcCmd(r.envFile, 'logs backend')}`), r.err);
+    assert.match(
+      r.err,
+      /UPGRADE STOPPED \(exit 1\)\. The stack was started \(up -d\) on the new images/,
     );
-    const r = run('bash', [UPGRADE, 'local', '--env-file', envFile, '--compose-file', COMPOSE], {
-      PATH: `${bin}:${process.env.PATH}`,
-      BACKUP_ROOT: tmp(),
+    assert.ok(
+      r.err.includes(`before starting a restore: ${dcCmd(r.envFile, 'stop backend edge')}`),
+      r.err,
+    );
+    assert.doesNotMatch(r.err, /not started again/);
+  });
+  for (const target of ['local', 'v2']) {
+    test(`backup failure (${target}): migrate never runs, the backend stays stopped, the safe start is named`, () => {
+      const bin = tmp();
+      const log = join(tmp(), 'calls.log');
+      writeStub(bin, log);
+      // dump fails: replace the pg_dump answer
+      const text = readFileSync(join(bin, 'docker'), 'utf8').replace(
+        '*"exec -T postgres pg_dump "*)',
+        '*"exec -T postgres pg_dump "*) exit 3 ;;\n  *"unused-pattern"*)',
+      );
+      writeFileSync(join(bin, 'docker'), text);
+      const envFile = join(tmp(), 'env');
+      writeFileSync(
+        envFile,
+        'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
+      );
+      const r = run('bash', [UPGRADE, target, '--env-file', envFile, '--compose-file', COMPOSE], {
+        PATH: `${bin}:${process.env.PATH}`,
+        BACKUP_ROOT: tmp(),
+      });
+      const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+      assert.notEqual(r.code, 0);
+      assert.equal(
+        calls.findIndex((c) => /run --rm --no-deps migrate/.test(c)),
+        -1,
+      );
+      assert.equal(calls.findIndex(startsBackend), -1);
+      assert.match(r.err, /backup failed; nothing was migrated/);
+      assert.ok(r.err.includes(dcCmd(envFile, 'start backend')), r.err);
+      if (target === 'local') {
+        assert.match(
+          r.err,
+          /`up -d` would first run the NEW migrate image .*docker tag platform-release-migrate:pre-\d{8}T\d{6}Z platform-release-migrate:local/,
+        );
+      } else {
+        assert.doesNotMatch(r.err, /would first run the NEW migrate image/);
+      }
     });
-    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    assert.notEqual(r.code, 0);
-    assert.equal(
-      calls.findIndex((c) => /run --rm --no-deps migrate/.test(c)),
-      -1,
-    );
-    assert.equal(calls.findIndex(startsBackend), -1);
-  });
+  }
   test('a divergent journal is refused before the backend is touched', () => {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
@@ -1137,14 +1226,14 @@ describe('OPS-04 restore: journal check always, images pinned (stub docker)', ()
   function writeStubAndGo(extraEnv = {}, backupOpts = {}) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
-    const envFile = join(tmp(), 'env');
+    const envFile = join(tmp(), 'custom env');
     writeFileSync(
       envFile,
       'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
     );
     const dir = makeBackup(tmp(), undefined, backupOpts);
     const composeDir = tmp();
-    const compose = join(composeDir, 'docker-compose.production.yml');
+    const compose = join(composeDir, 'custom compose.yml');
     copyFileSync(COMPOSE, compose);
     const capture = tmp();
     writeRestoreStubFile(bin, log);
@@ -1167,6 +1256,7 @@ describe('OPS-04 restore: journal check always, images pinned (stub docker)', ()
       calls,
       log: calls.join('\n'),
       compose,
+      envFile,
       pinsPath,
       pinsKept: existsSync(pinsPath),
       pins: existsSync(captured) ? readFileSync(captured, 'utf8') : '',
@@ -1195,12 +1285,13 @@ describe('OPS-04 restore: journal check always, images pinned (stub docker)', ()
       r.log,
     );
     assert.ok(r.pinsKept, 'the pin file is kept for later starts');
-    assert.match(
-      r.err,
-      new RegExp(
-        `-f ${r.compose.replace(/[.]/g, '\\.')} -f ${r.pinsPath.replace(/[.]/g, '\\.')} up -d`,
+    assert.ok(
+      r.err.includes(
+        `docker compose -p restored --env-file ${r.envFile.replaceAll(' ', '\\ ')} -f ${r.compose.replaceAll(' ', '\\ ')} -f ${r.pinsPath} up -d`,
       ),
+      r.err,
     );
+    assert.ok(r.err.includes(`put both lines in ${r.envFile}`), r.err);
   });
 
   test('storage provisioning failure refuses backend startup and readiness', () => {
@@ -1408,6 +1499,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       maint,
       log,
       state,
+      envFile,
       lock: join(maint, 'platform-api.lock'),
     };
   }
@@ -1426,6 +1518,13 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     assert.equal(code, 143, r.state.stderr);
     assert.match(r.state.stderr, /interrupted: stopping the active backup/);
     assert.deepEqual(readdirSync(r.maint), [], 'released once the child was gone');
+    assert.ok(
+      r.state.stderr.includes(
+        `docker compose -p platform-api --env-file ${r.envFile} -f ${COMPOSE} start backend`,
+      ),
+      r.state.stderr,
+    );
+    assert.match(r.state.stderr, /`up -d` would first run the NEW migrate image/);
     assert.equal(
       calls(r).findIndex((c) => /run --rm --no-deps migrate/.test(c)),
       -1,
@@ -1684,10 +1783,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       /NOTIFICATION_EMAIL_CHANNEL|SMTP_/,
       'switch-over file has the real settings',
     );
-    assert.match(
-      r.err,
-      /docker compose -p restored --env-file \.env\.production -f \S+ -f \S+ up -d/,
-    );
+    assert.match(r.err, /docker compose -p restored --env-file \S+\/env -f \S+ -f \S+ up -d/);
     assert.doesNotMatch(
       r.err,
       /no-init|override/,

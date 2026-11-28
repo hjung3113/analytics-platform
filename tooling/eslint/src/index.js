@@ -16,6 +16,7 @@ import noLangCopyTernary from './no-lang-copy-ternary.js';
 import noColorVarShorthand from './no-color-var-shorthand.js';
 import noBrowserRandomUuid from './no-browser-random-uuid.js';
 import imeEnterGuard from './ime-enter-guard.js';
+import noDirectLocaleFormat from './no-direct-locale-format.js';
 import requireApiPath from './require-api-path.js';
 import { featureServer, featureShared, featureUi, featureScreenPaths } from './feature.js';
 
@@ -336,6 +337,7 @@ function layerConfig({ restriction, extraRules = {} }) {
           'no-lang-copy-ternary': noLangCopyTernary,
           'no-color-var-shorthand': noColorVarShorthand,
           'ime-enter-guard': imeEnterGuard,
+          'no-direct-locale-format': noDirectLocaleFormat,
         },
       },
     },
@@ -436,20 +438,34 @@ const BUILD_OUTPUT = { ignores: ['dist/**'] };
 // menu and app, on EV's ui packages and menus (#2216), and on the feature screens (#2217).
 const IME_ENTER_GUARD = { files: ['**/*.{ts,tsx}'], ignores: TEST_ENTRY_FILES, rules: { 'ap/ime-enter-guard': 'error' } };
 
-// #2180: asserting existence hides the missing-value case. Enable as sites are fixed: contracts and kernel first,
-// then components, adapters, menus and shell. Tests may assert fixture invariants.
+// #2180: asserting existence hides the missing-value case. Enabled preset by preset as their sites are fixed (#2181: the
+// per-preset counts are in issue #2181); on in contracts, ui, kernel, app-host, http-adapter, the app, the feature bridge and
+// the bridge menus so far. Tests may assert fixture invariants, and so may a menu's `src/mock/**`: it is test data too (#2181).
 const NON_NULL = {
   files: ['**/*.{ts,tsx}'],
-  ignores: TEST_ENTRY_FILES,
+  ignores: [...TEST_ENTRY_FILES, 'src/mock/**'],
   plugins: { '@typescript-eslint': tsPlugin },
   rules: { '@typescript-eslint/no-non-null-assertion': 'error' },
 };
+
+// #2181: instants and numbers print through the Kernel notation or the contracts formatters, never a direct `toLocale*String`,
+// `Intl.DateTimeFormat` or `'ko-KR'` (rule source: no-direct-locale-format.js). On in every SDK, menu, platform and feature preset;
+// tests are exempt. `sources` is the file allow-list of the preset's package, path → why the file may call Intl directly.
+const directLocaleFormat = (sources = {}) => ({
+  files: ['**/*.{ts,tsx}'],
+  ignores: [...TEST_ENTRY_FILES, '**/__tests__/**', ...Object.keys(sources)],
+  rules: { 'ap/no-direct-locale-format': 'error' },
+});
 
 /** @type {import('eslint').Linter.Config[]} */
 export const contracts = [
   BUILD_OUTPUT,
   layerConfig({ restriction: { allow: [], denyReact: true, mockAllowed: false } }),
   NON_NULL,
+  directLocaleFormat({
+    'src/values/instant.ts': 'formatInstant itself: the low-level instant formatter every notation goes through.',
+    'src/values/number.ts': 'formatNumber itself: maps lang to its locale tag and formats with Intl.',
+  }),
 ];
 
 // contract-schemas (ADR-0096): production code imports no other platform package and no React; "zod only" is held by the manifest and review, not lint.
@@ -464,32 +480,49 @@ export const contractSchemas = [
   BUILD_OUTPUT,
   layerConfig({ restriction: CONTRACT_SCHEMAS_RESTRICTION }),
   testEntryOverride(CONTRACT_SCHEMAS_TEST_RESTRICTION, ['contracts/vocab.json', 'contracts/build', SAVED_VIEW_PANEL_TEST_ENTRY], ['**/*.test.ts']),
+  directLocaleFormat(),
 ];
 
 // #2955: SDK packages promise peer `react ^19.0.0`; `useEffectEvent` exists only from React 19.2, so a 19.0/19.1 consumer gets undefined.
 const NO_EFFECT_EVENT_MESSAGE = 'useEffectEvent needs React 19.2; the SDK supports React 19.0+ (#2955). Keep the latest callback in a ref updated by useInsertionEffect (shell: useLatestRef in src/latestRef.ts).';
-const REACT_FLOOR = {
-  files: ['**/*.{ts,tsx}'],
-  rules: {
-    'no-restricted-syntax': ['error',
-      { selector: "ImportSpecifier[imported.name='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
-      { selector: "MemberExpression[property.name='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
-      { selector: "MemberExpression[computed=true][property.value='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
-      { selector: "ExportSpecifier[local.name='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
-      { selector: "ObjectPattern > Property[key.name='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
-      { selector: "ObjectPattern > Property[key.value='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
-    ],
+const REACT_FLOOR_SYNTAX = [
+  { selector: "ImportSpecifier[imported.name='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
+  { selector: "MemberExpression[property.name='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
+  { selector: "MemberExpression[computed=true][property.value='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
+  { selector: "ExportSpecifier[local.name='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
+  { selector: "ObjectPattern > Property[key.name='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
+  { selector: "ObjectPattern > Property[key.value='useEffectEvent']", message: NO_EFFECT_EVENT_MESSAGE },
+];
+// #3028: Vite 8 (rolldown) does not inline `isDevelopment()` across modules, so code it guards stays in a production bundle.
+// SDK source compares `process.env.NODE_ENV !== 'production'` inline; the helper stays public for consumers. Tests may call it.
+const IS_DEVELOPMENT_MESSAGE = "Vite 8 does not fold isDevelopment() across modules, so the guarded code ships in production (#3028). Write `process.env.NODE_ENV !== 'production'` inline.";
+// Any import (aliased too), member read or destructuring; the re-export in ui's index (an ExportSpecifier) stays legal.
+const IS_DEVELOPMENT_SYNTAX = [
+  "ImportSpecifier[imported.name='isDevelopment']",
+  "MemberExpression[property.name='isDevelopment']",
+  "MemberExpression[computed=true][property.value='isDevelopment']",
+  "ObjectPattern > Property[key.name='isDevelopment']",
+  "ObjectPattern > Property[key.value='isDevelopment']",
+].map(selector => ({ selector, message: IS_DEVELOPMENT_MESSAGE }));
+// SDK source syntax bans: the React floor and the #3028 helper. One rule entry per file set, since a later config replaces `no-restricted-syntax` whole.
+const SDK_SYNTAX = [
+  {
+    files: ['**/*.{ts,tsx}'],
+    ignores: TEST_ENTRY_FILES,
+    rules: { 'no-restricted-syntax': ['error', ...REACT_FLOOR_SYNTAX, ...IS_DEVELOPMENT_SYNTAX] },
   },
-};
+  { files: TEST_ENTRY_FILES, rules: { 'no-restricted-syntax': ['error', ...REACT_FLOOR_SYNTAX] } },
+];
 
 /** @type {import('eslint').Linter.Config[]} */
 export const ui = [
   REACT_HOOKS,
-  REACT_FLOOR,
+  ...SDK_SYNTAX,
   BUILD_OUTPUT,
   layerConfig({ restriction: { allow: [], denyReact: false, mockAllowed: false, allowRadix: true } }),
   designSystem({ componentSource: true }),
   IME_ENTER_GUARD,
+  directLocaleFormat(),  NON_NULL,
 ];
 
 // #2174: ko/en copy lives in a message table, not a language ternary (rule source: no-lang-copy-ternary.js). Tests may
@@ -500,11 +533,12 @@ const LANG_COPY = { files: ['**/*.{ts,tsx}'], ignores: TEST_ENTRY_FILES, rules: 
 /** @type {import('eslint').Linter.Config[]} */
 export const kernel = [
   REACT_HOOKS,
-  REACT_FLOOR,
+  ...SDK_SYNTAX,
   BUILD_OUTPUT,
   layerConfig({ restriction: { allow: ['contracts'], denyReact: false, mockAllowed: false } }),
   LANG_COPY,
   NON_NULL,
+  directLocaleFormat({ 'src/notation/time.ts': 'the Kernel time notation itself (English month names in UTC).' }),
 ];
 
 const COMPONENTS_RESTRICTION = { allow: ['contracts', 'kernel', 'ui'], denyReact: false, denyQueryEngine: true, mockAllowed: false, allowSubpaths: [...UI_THEME_SUBPATHS, HOST_ENTRY_SUBPATH], allowDockEngine: true };
@@ -514,7 +548,7 @@ const SHELL_RESTRICTION = { allow: ['contracts', 'kernel', 'ui', 'components'], 
 /** @type {import('eslint').Linter.Config[]} */
 export const components = [
   REACT_HOOKS,
-  REACT_FLOOR,
+  ...SDK_SYNTAX,
   BUILD_OUTPUT,
   layerConfig({ restriction: COMPONENTS_RESTRICTION }),
   testEntryOverride(COMPONENTS_RESTRICTION),
@@ -523,12 +557,13 @@ export const components = [
   // Shared components are assembled from ui primitives (06 §13) and may not restyle them; their own markup is not a
   // design-system component here (relative imports never match componentImports), so it styles freely with tokens.
   designSystem(),
+  directLocaleFormat({ 'src/table/zonedInstant.ts': 'reads the wall-clock fields of an instant in a zone for the strict instant filter input; prints nothing.' }),
 ];
 
 /** @type {import('eslint').Linter.Config[]} */
 export const shell = [
   REACT_HOOKS,
-  REACT_FLOOR,
+  ...SDK_SYNTAX,
   BUILD_OUTPUT,
   layerConfig({
     restriction: SHELL_RESTRICTION,
@@ -537,6 +572,7 @@ export const shell = [
   testEntryOverride(SHELL_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),  LANG_COPY,
   IME_ENTER_GUARD,
+  directLocaleFormat(),
 ];
 
 // Host assembly package (#1702, host-entry-contract §3): sits above the shell and is domain-free, so it sees exactly the SDK layers
@@ -550,6 +586,7 @@ export const appHost = [
   layerConfig({ restriction: APP_HOST_RESTRICTION }),
   testEntryOverride(APP_HOST_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),
+  NON_NULL,
 ];
 
 const CONTRACTS_ONLY_RESTRICTION = { allow: ['contracts'], denyReact: true, mockAllowed: false };
@@ -558,7 +595,7 @@ const CONTRACTS_ONLY_RESTRICTION = { allow: ['contracts'], denyReact: true, mock
 export const httpAdapter = [
   layerConfig({ restriction: CONTRACTS_ONLY_RESTRICTION }),
   // Test files compare the response guards with the wire schemas and share stored-panel fixtures.
-  testEntryOverride({ ...CONTRACTS_ONLY_RESTRICTION, allow: ['contracts', 'contract-schemas'] }, ['contract-schemas/source', SAVED_VIEW_PANEL_TEST_ENTRY], ['**/*.test.ts']),
+  testEntryOverride({ ...CONTRACTS_ONLY_RESTRICTION, allow: ['contracts', 'contract-schemas'] }, ['contract-schemas/source', SAVED_VIEW_PANEL_TEST_ENTRY], ['**/*.test.ts']),  NON_NULL,
 ];
 
 /** @type {import('eslint').Linter.Config[]} */
@@ -651,6 +688,7 @@ const menuPreset = (restriction) => [
   LANG_COPY,
   designSystem(),
   IME_ENTER_GUARD,
+  directLocaleFormat(),
 ];
 
 /** @type {import('eslint').Linter.Config[]} */
@@ -673,6 +711,7 @@ export const featureBridgeMenuPreset = [
   testEntryOverride(FEATURE_BRIDGE_RESTRICTION, [...ABOVE_COMPONENTS_TEST_ENTRIES, ...FEATURE_BRIDGE_TEST_SUBPATHS]),
   // Last, so the mock policy (contracts + mock-server only) also wins for tests under src/mock/**.
   menuMockOverride,
+  NON_NULL,
 ];
 
 /**
@@ -695,6 +734,8 @@ export const featureBridgePreset = [
     },
   },
   designSystem(),
+  directLocaleFormat(),
+  NON_NULL,
 ];
 
 // App: all package entries allowed, deep subpaths, mock-server and ./dev banned (#153). src/main.tsx keeps only
@@ -730,6 +771,7 @@ export const app = [
   LANG_COPY,
   designSystem(),
   IME_ENTER_GUARD,
+  NON_NULL,
 ];
 
 // Storybook (#2828, tooling/storybook): a dev-only consumer that sees the SDK like a menu (public entries only). Its story
@@ -749,8 +791,8 @@ const eqvBanOnlyFor = (allowEqvPackages = []) => ({
   files: ['**/*.{ts,tsx,js,mjs}'],
   // One `ap` plugin per preset array: flat config rejects a second definition of the same plugin name. The screens-only
   // `no-browser-random-uuid`, `require-api-path` and `ime-enter-guard` are registered here (dormant in every other feature preset)
-  // so `featureScreensPreset` can enable them without redefining `ap`.
-  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard } } },
+  // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` likewise for the screens and shared presets.
+  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat } } },
   rules: {
     'no-restricted-imports': ['error', { patterns: [{ regex: eqvRegex([], allowEqvPackages), message: EQV_MESSAGE }] }],
     'ap/restricted-import-source': ['error', { eqvOnly: true, eqvMessage: EQV_MESSAGE, allowEqvPackages }],
@@ -771,7 +813,7 @@ export const featureServerPreset = [...featureServer(), eqvBanOnlyFor(['@eqv/cor
 export const featureServerUntypedPreset = [...featureServer({ typed: false }), eqvBanOnlyFor(['@eqv/core'])];
 
 /** @type {import('eslint').Linter.Config[]} */
-export const featureSharedPreset = [...featureShared(), eqvBanOnly];
+export const featureSharedPreset = [...featureShared(), eqvBanOnly, directLocaleFormat()];
 
 // feature-screens (#1102 b): the former Oxlint pass over the screens (ops/platform-api/.oxlintrc.json, removed) restyled-component
 // checks included, so `no-restyle` and `require-static-classes` stay on (only packages that define the primitives turn them
@@ -799,7 +841,9 @@ export const featureScreensPreset = [...featureUi({
   rules: {
     'ap/no-browser-random-uuid': ['error'],
   },
-}, IME_ENTER_GUARD, {
+}, IME_ENTER_GUARD, directLocaleFormat({
+  'src/lib/format/datetime.ts': "the screens' own Asia/Seoul formatter for hosts without the Kernel notation (standalone fallback).",
+}), {
   // #2211: src/ui is where the feature primitives are defined (the former feature-ui package): they style themselves, so restyle and
   // static-class checks are off there as for the ui package; arbitrary layout values stay allowed.
   files: ['src/ui/**/*.{ts,tsx}'],

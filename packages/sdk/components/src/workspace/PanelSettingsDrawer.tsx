@@ -1,17 +1,19 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link2, Palette, SlidersHorizontal } from 'lucide-react';
 import {
-  createChartPanel, invalidMenuViewPanels, readChartPanel, readChartPanelDraft, sameChartConfig,
+  createChartPanel, invalidMenuViewPanels, panelOutputRef, readChartPanel, readChartPanelDraft, sameChartConfig,
   type AnalysisSelection, type ChartConfig, type ChartPanelDraft, type ChartPanelProblem, type ChartPermissionCheck, type MenuChartFields,
   type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput, type Text,
 } from '@ap/contracts';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { FieldLabel, ToggleGroup, ToggleGroupItem } from '@ap/ui';
+import { returnToGroupMenu } from '../dock/focusTab';
 import { DetailDrawer } from '../drawer/DetailDrawer';
 import { Inspector } from '../inspector/Inspector';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { PanelMappingSection } from './PanelMappingSection';
 import { PanelShapeSection } from './PanelShapeSection';
+import { focusPageFallback } from '../state/pageFocus';
 
 type DeclaredInput = NonNullable<PanelDeclaration['queryInputs']['page']>[number];
 type Source = { panel: PanelInstance; output: PanelInstanceOutput };
@@ -35,20 +37,27 @@ export type PanelSettingsDrawerProps = {
   outputLabel?: (source: Source) => Text | undefined;
   selectionOf: (source: Source) => AnalysisSelection | null;
   trigger?: HTMLButtonElement;
-  onChange: (value: MenuViewPanels) => void;
+  /**
+   * The accepted configuration, and the drawer section the edit came from (#3124): `mapping` and `shape` change only the chart's
+   * source; `connections` changes what the panel receives, and also applies a mapping or shape draft still pending (rejected) at that
+   * moment, so it does not mean the source is unchanged. Consumers that keep different rules per kind of edit read `section`
+   * instead of comparing the configurations.
+   */
+  onChange: (value: MenuViewPanels, change: { section: PanelSettingsSection }) => void;
   onClose: () => void;
 };
 
 const receivingModes = ['filter', 'highlight', 'ignore'] as const;
 const followModes = ['follow', 'hold'] as const;
 const receivingLabels = { filter: 'panelFilter', highlight: 'panelHighlight', ignore: 'panelIgnore' } as const;
-const reference = ({ panel, output }: Source) => `${panel.id}.${output.key}`;
-type EditSection = 'mapping' | 'shape' | 'connections';
+const reference = ({ panel, output }: Source) => panelOutputRef(panel.id, output.key);
+/** The drawer section an edit came from. */
+export type PanelSettingsSection = 'mapping' | 'shape' | 'connections';
 type RejectedEdit = {
   key: string;
   config: ChartConfig | undefined;
   draft?: ChartPanelDraft;
-  section: EditSection;
+  section: PanelSettingsSection;
   reason: Text;
   problem?: ChartPanelProblem;
 };
@@ -108,13 +117,19 @@ export function PanelSettingsDrawer({ title, panel, value, mapping, projectCandi
   const draft = pendingDraft ?? (config && readChartPanelDraft(config));
   const mappingProblem = pendingDraft ? rejection.problem ?? null : savedProblem;
   const returnFocusRef = useMemo(() => ({ current: trigger ?? null }), [trigger]);
+  // Read while the trigger is still in its group header: a title changed in the drawer draws that header again (#3140, #3166).
+  const returnFocus = useMemo(() => {
+    const layout = trigger?.closest<HTMLElement>('[data-dock-layout]') ?? null;
+    const groupPanel = trigger?.closest<HTMLElement>('[data-dock-group-actions]')?.dataset.dockActive;
+    return trigger && layout && groupPanel !== undefined ? () => { if (!returnToGroupMenu(trigger, layout, groupPanel)) focusPageFallback(layout); return true; } : undefined;
+  }, [trigger]);
   const inputKeys = new Set([...declaredInputs.filter(input => input.selection).map(input => input.key), ...panel.inputs.map(input => input.key)]);
   const sources = value.instances.filter(instance => instance.id !== panel.id).flatMap(instance => instance.outputs.map(output => ({ panel: instance, output })));
   const labelOf = (source: Source) => {
     const label = outputLabel?.(source) ?? mapping?.fields.breakdowns.find(field => field.dimension === source.output.dimension)?.label;
     return label ? tx(label) : source.output.dimension;
   };
-  const save = (updated: PanelInstance, section: EditSection, nextDraft?: ChartPanelDraft) => {
+  const save = (updated: PanelInstance, section: PanelSettingsSection, nextDraft?: ChartPanelDraft) => {
     const reject = (reason: Text, problem?: ChartPanelProblem) => setEdit({ key: editKey, config, draft: nextDraft, section, reason, problem });
     if (nextDraft && mapping) {
       const built = createChartPanel(mapping.fields, nextDraft, panel.id, mapping.granted);
@@ -144,7 +159,7 @@ export function PanelSettingsDrawer({ title, panel, value, mapping, projectCandi
     if (reason) reject(reason);
     else {
       setEdit(null);
-      onChange(candidate);
+      onChange(candidate, { section });
     }
   };
   const update = (key: string, next?: PanelInstanceInput) => {
@@ -207,6 +222,6 @@ export function PanelSettingsDrawer({ title, panel, value, mapping, projectCandi
       {rejection?.section === 'connections' && <p role="alert" className="text-xs text-text-danger-label">{tx(rejection.reason)}</p>}
     </div>,
   }]} />;
-  return <DetailDrawer title={tx(title)} focusOnOpen closeOnSuperseded copyPage={null} returnFocusRef={returnFocusRef} onClose={onClose}
+  return <DetailDrawer title={tx(title)} focusOnOpen closeOnSuperseded copyPage={null} returnFocusRef={returnFocusRef} returnFocus={returnFocus} onClose={onClose}
     tabs={[{ id: 'settings', label: m('panelSettings'), content }]} />;
 }

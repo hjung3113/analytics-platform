@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Button, Checkbox, Input, Label, Textarea, useImeEnterGuard } from '@ap/ui';
+import { FeatureTimestamp } from '../../components/FeatureTimestamp';
+import { Button, Checkbox, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
 import { type Action, type CursorPage, type DiscussionComment, type IssueHistoryEvent, type IssueOccurrence, type LifecycleApi, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueDetail, type ValidationIssueRow, type WriteResult } from './contracts';
-import { ReadView, Section, time, writeFailure, WriteError } from './presentation';
+import { ReadView, Section, writeFailure, WriteError } from './presentation';
+import { formCopy } from './messages';
 
 /**
  * Human validation records (#1808 N3). Issues, their threads and the Round discussion are separate targets with
@@ -97,15 +99,21 @@ export type DiscussionController = ReturnType<typeof useDiscussionController>;
 export const ISSUE_TOTAL_UNAVAILABLE = '검증 항목 집계 불가';
 export function IssueCount() { return <span>{ISSUE_TOTAL_UNAVAILABLE}</span>; }
 
-/** Plain-text composer: limits are visible, oversize input is refused before submit (never truncated). */
-function TextField({ id, label, value, limit, multiline = true, required = false, disabled, onChange }: { id: string; label: string; value: string; limit: number; multiline?: boolean; required?: boolean; disabled: boolean; onChange(value: string): void }) {
+/**
+ * Plain-text composer: the count stays visible and marks oversize input at once; the form refuses blank or oversize input on
+ * submit (#2574), with the error tied to the control and focus on the first one. Input is never truncated.
+ */
+function TextField({ id, label, value, limit, multiline = true, required = false, disabled, error, onChange }: { id: string; label: string; value: string; limit: number; multiline?: boolean; required?: boolean; disabled: boolean; error?: string | undefined; onChange(value: string): void }) {
   const n = length(value);
   const over = n > limit;
-  return <div className="grid gap-2"><Label htmlFor={id}>{label}{required ? ' (필수)' : ''}</Label>
-    {multiline ? <Textarea id={id} value={value} disabled={disabled} aria-invalid={over} aria-describedby={`${id}-count`} onChange={e => onChange(e.target.value)} /> : <Input inputSize="toolbar" id={id} value={value} disabled={disabled} aria-invalid={over} aria-describedby={`${id}-count`} onChange={e => onChange(e.target.value)} />}
-    <p id={`${id}-count`} className={over ? 'text-xs text-text-danger-label' : 'text-xs text-text-secondary'}>{n} / {limit}자{over ? ' · 상한을 넘어 저장할 수 없습니다.' : ''}</p></div>;
+  const count = <span className={over ? 'text-text-danger-label' : 'text-text-secondary'}>{n} / {limit}자{over ? ' · 상한을 넘어 저장할 수 없습니다.' : ''}</span>;
+  return <FormField id={id} label={label} required={required} requiredMark="text" hint={count} error={error}>{control => {
+    const props = { ...control, 'aria-invalid': control['aria-invalid'] ?? (over || undefined), value, disabled, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
+    return multiline ? <Textarea {...props} /> : <Input inputSize="toolbar" {...props} />;
+  }}</FormField>;
 }
-const fits = (value: string | undefined, limit: number, required: boolean) => { const v = (value ?? '').trim(); return (!required || v.length > 0) && length(value ?? '') <= limit; };
+/** The submit-time error of one text field: blank when required, or over its limit. */
+const textError = (value: string | undefined, limit: number, required: string | null) => required !== null && !(value ?? '').trim() ? required : length(value ?? '') > limit ? formCopy.tooLong(limit) : undefined;
 /** A pending send or an answer awaiting the same-request retry locks the draft so a new key cannot duplicate it. */
 const lockedBy = (result: WriteResult | null, pending: boolean) => pending || !!result?.retry;
 function WriteFeedback({ controller, slotKey }: { controller: DiscussionController; slotKey: string }) {
@@ -122,11 +130,16 @@ export function CommentComposer({ controller, slotKey, action, input, label, dis
   const locked = lockedBy(result, pending) || disabled;
   const body = draft.body ?? '';
   const id = `comment-${slotKey.replace(/[^a-z0-9]/gi, '-')}`;
-  return <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2" aria-label={label} onSubmit={e => { e.preventDefault(); if (!locked && fits(body, ISSUE_LIMITS.comment, true)) void controller.submit(slotKey, action, { ...input, body }); }}>
-    <TextField id={id} label={label} value={body} limit={ISSUE_LIMITS.comment} required disabled={locked} onChange={value => controller.edit(slotKey, 'body', value)} />
+  const { errors, handleSubmit, clearError } = useValidatedSubmit<{ body: string }>({
+    validate: values => { const error = textError(values.body, ISSUE_LIMITS.comment, formCopy.commentRequired); return error ? { body: error } : {}; },
+    onValid: values => { void controller.submit(slotKey, action, { ...input, body: values.body }); },
+  });
+  const submit = handleSubmit({ body });
+  return <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2" aria-label={label} onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
+    <TextField id={id} label={label} value={body} limit={ISSUE_LIMITS.comment} required disabled={locked} error={errors.body} onChange={value => { controller.edit(slotKey, 'body', value); clearError('body'); }} />
     <WriteFeedback controller={controller} slotKey={slotKey} />
     {result?.outcome === 'ok' ? <p role="status" className="text-xs text-text-secondary">댓글을 남겼습니다.</p> : null}
-    <div className="flex justify-end"><Button type="submit" variant="primary" size="toolbar" disabled={locked || !fits(body, ISSUE_LIMITS.comment, true)}>{pending ? '저장 중…' : '댓글 남기기'}</Button></div>
+    <div className="flex justify-end"><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? '저장 중…' : '댓글 남기기'}</Button></div>
   </form>;
 }
 
@@ -164,7 +177,7 @@ export function IssueTablePage({ api, roundId, cursor, onRefresh, children }: Pi
   return <ReadView query={query}>{children}</ReadView>;
 }
 function CommentItem({ comment, actorId }: { comment: DiscussionComment; actorId: string }) {
-  return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId)} · {time(comment.createdAt)} KST{comment.correctsCommentId ? ' · 이전 댓글 정정' : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
+  return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId)} · <FeatureTimestamp at={comment.createdAt} notation="feed" />{comment.correctsCommentId ? ' · 이전 댓글 정정' : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
 }
 
 /** Round-wide conversation: its own target and list, never issue comments and never their counts. */
@@ -187,14 +200,14 @@ const FIELD_LABEL: Record<string, string> = { title: '제목', body: '설명', e
 /** The issue drawer body: description, reference-only occurrences, its own thread and correction history. */
 export function IssueDetailBody({ api, round, issue, actorId, canContribute, controller, onOpenSource }: { api: LifecycleApi; round: RoundDetail; issue: ValidationIssueDetail; actorId: string; canContribute: boolean; controller: DiscussionController; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
   return <div className="grid min-w-0 gap-4 break-keep">
-    <p className="text-xs text-text-secondary">등록 {actorLabel(issue.reporterActorId, actorId)} · {time(issue.createdAt)} KST{issue.firstRoundId === round.id ? ' · 이 Round에서 등록' : ' · 다른 Round에서 등록'}</p>
+    <p className="text-xs text-text-secondary">등록 {actorLabel(issue.reporterActorId, actorId)} · <FeatureTimestamp at={issue.createdAt} notation="feed" />{issue.firstRoundId === round.id ? ' · 이 Round에서 등록' : ' · 다른 Round에서 등록'}</p>
     <dl className="grid gap-2 text-sm"><dt className="font-semibold">설명</dt><dd className="whitespace-pre-wrap break-words">{issue.body}</dd>{(['expected', 'actual', 'repro'] as const).map(key => issue[key] ? <div key={key} className="contents"><dt className="font-semibold">{FIELD_LABEL[key]}</dt><dd className="whitespace-pre-wrap break-words">{issue[key]}</dd></div> : null)}</dl>
     <Section title="발생·연결 근거"><p className="text-xs text-text-secondary">근거는 위치 참조만 보여 줍니다. 로그 발췌는 규칙 상세의 발췌 보기 권한으로만 엽니다.</p>
-      <CursorFeed<IssueOccurrence, ValidationIssueDetail> api={api} name="validationIssueDetail" params={{ issueId: issue.id }} label="발생·연결 근거" empty="연결된 규칙 결과·근거 없음" select={data => data.occurrences} render={o => <div className="grid gap-1 text-xs"><p>{o.roundId === round.id ? `Round ${round.seq}` : '다른 Round'} · {o.ruleResultId ? '규칙 결과 연결' : '규칙 없음'} · {actorLabel(o.linkerActorId, actorId)} · {time(o.createdAt)} KST</p><EvidenceLocations occurrence={o} round={round} onOpenSource={onOpenSource} /></div>} />
+      <CursorFeed<IssueOccurrence, ValidationIssueDetail> api={api} name="validationIssueDetail" params={{ issueId: issue.id }} label="발생·연결 근거" empty="연결된 규칙 결과·근거 없음" select={data => data.occurrences} render={o => <div className="grid gap-1 text-xs"><p>{o.roundId === round.id ? `Round ${round.seq}` : '다른 Round'} · {o.ruleResultId ? '규칙 결과 연결' : '규칙 없음'} · {actorLabel(o.linkerActorId, actorId)} · <FeatureTimestamp at={o.createdAt} notation="feed" /></p><EvidenceLocations occurrence={o} round={round} onOpenSource={onOpenSource} /></div>} />
     </Section>
     <Section title="항목 토론"><CursorFeed<DiscussionComment> api={api} name="validationIssueThread" params={{ issueId: issue.id }} label="항목 댓글" empty="항목 댓글 없음" render={c => <CommentItem comment={c} actorId={actorId} />} />
       {canContribute ? <CommentComposer controller={controller} slotKey={`issue:${issue.id}`} action="validationIssueComment" input={{ issueId: issue.id }} label="항목 댓글" /> : null}</Section>
-    <Section title="정정 이력"><CursorFeed<IssueHistoryEvent> api={api} name="validationIssueHistory" params={{ issueId: issue.id }} label="정정 이력" empty="정정 이력 없음" render={e => <div className="grid gap-1 text-xs"><p className="text-text-secondary">{FIELD_LABEL[e.field] ?? e.field} 정정 · {actorLabel(e.actorId, actorId)} · {time(e.createdAt)} KST</p><p className="whitespace-pre-wrap break-words text-sm">{e.body}</p></div>} /></Section>
+    <Section title="정정 이력"><CursorFeed<IssueHistoryEvent> api={api} name="validationIssueHistory" params={{ issueId: issue.id }} label="정정 이력" empty="정정 이력 없음" render={e => <div className="grid gap-1 text-xs"><p className="text-text-secondary">{FIELD_LABEL[e.field] ?? e.field} 정정 · {actorLabel(e.actorId, actorId)} · <FeatureTimestamp at={e.createdAt} notation="feed" /></p><p className="whitespace-pre-wrap break-words text-sm">{e.body}</p></div>} /></Section>
   </div>;
 }
 export function IssueDrawer({ api, ui, round, issueId, actorId, canContribute, controller, returnFocusRef, onClose, onOpenSource }: Pick<ScreenProps, 'api' | 'ui'> & { round: RoundDetail; issueId: string; actorId: string; canContribute: boolean; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
@@ -210,19 +223,28 @@ export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<
   const { draft, result } = controller.slot(key);
   const pending = controller.pending('validationIssueRegister');
   const locked = lockedBy(result, pending);
-  const valid = fits(draft.title, ISSUE_LIMITS.title, true) && fits(draft.body, ISSUE_LIMITS.body, true) && (['expected', 'actual', 'repro'] as const).every(f => fits(draft[f], ISSUE_LIMITS.body, false));
   const saved = (next: WriteResult) => { const id = next.data?.id; if (typeof id === 'string') onSaved(id); };
-  const submit = () => {
-    if (locked || !valid) return;
-    const optional = Object.fromEntries((['expected', 'actual', 'repro'] as const).flatMap(f => draft[f]?.trim() ? [[f, draft[f]]] : []));
-    void controller.submit(key, 'validationIssueRegister', { projectId: round.projectId, firstRoundId: round.id, title: draft.title ?? '', body: draft.body ?? '', ...optional }, saved);
-  };
-  const field = (name: string, label: string, limit: number, required = false, multiline = true) => <TextField key={name} id={`issue-${name}`} label={label} value={draft[name] ?? ''} limit={limit} required={required} multiline={multiline} disabled={locked} onChange={value => controller.edit(key, name, value)} />;
-  const body = <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4 break-keep" onSubmit={e => { e.preventDefault(); submit(); }}>
+  const { errors, handleSubmit, clearError } = useValidatedSubmit<Draft>({
+    validate: values => {
+      const errors: ValidationErrors<Draft> = {};
+      for (const [name, limit, required] of [['title', ISSUE_LIMITS.title, formCopy.issueTitleRequired], ['body', ISSUE_LIMITS.body, formCopy.issueBodyRequired], ['expected', ISSUE_LIMITS.body, null], ['actual', ISSUE_LIMITS.body, null], ['repro', ISSUE_LIMITS.body, null]] as const) {
+        const error = textError(values[name], limit, required);
+        if (error) errors[name] = error;
+      }
+      return errors;
+    },
+    onValid: values => {
+      const optional = Object.fromEntries((['expected', 'actual', 'repro'] as const).flatMap(f => values[f]?.trim() ? [[f, values[f]]] : []));
+      void controller.submit(key, 'validationIssueRegister', { projectId: round.projectId, firstRoundId: round.id, title: values.title ?? '', body: values.body ?? '', ...optional }, saved);
+    },
+  });
+  const submit = handleSubmit(draft);
+  const field = (name: string, label: string, limit: number, required = false, multiline = true) => <TextField key={name} id={`issue-${name}`} label={label} value={draft[name] ?? ''} limit={limit} required={required} multiline={multiline} disabled={locked} error={errors[name]} onChange={value => { controller.edit(key, name, value); clearError(name); }} />;
+  const body = <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4 break-keep" onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
     <p className="text-xs text-text-secondary">규칙이 없어도 등록할 수 있습니다. 로그 원문은 붙여 넣지 말고, 등록 뒤 규칙 상세에서 근거 위치로 연결해 주세요. 등록은 규칙 결과·판정·Gate를 바꾸지 않습니다.</p>
     {field('title', '제목', ISSUE_LIMITS.title, true, false)}{field('body', '설명', ISSUE_LIMITS.body, true)}{field('expected', '기대', ISSUE_LIMITS.body)}{field('actual', '실제', ISSUE_LIMITS.body)}{field('repro', '재현 절차', ISSUE_LIMITS.body)}
     <WriteFeedback controller={controller} slotKey={key} />
-    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>닫기</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked || !valid}>{pending ? '저장 중…' : '검증 항목 등록'}</Button></div>
+    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>닫기</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? '저장 중…' : '검증 항목 등록'}</Button></div>
   </form>;
   return ui.drawer({ title: '검증 항목 등록', subtitle: `Round ${round.seq}`, body, requestClose: onClose });
 }

@@ -13,7 +13,7 @@ export type { CategoryTopN } from './chart/categoryTopN';
 export { AnalysisChart, type AnalysisChartProps, type ChartSpec, type HeatmapSpec, type HeatmapCell, type HeatmapCategory, type DonutSpec, type DonutSlice, type ScatterPoint, type ScatterSpec, type BoxStats, type BoxPlotSpec, type ParetoSpec, type TopNBarSpec, type TopNBarItem, type HistogramSpec, type HistogramBin } from './chart/AnalysisChart';
 export { resolveChartConfig, type ChartConfigProblem, type ChartConfigRow, type ChartFieldMeta, type ResolveChartConfigResult, type ResolvedChartFrame } from './chart/resolveChartConfig';
 export { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries, type ChartPoint, type ChartPointAction, type ChartSelectionAction } from './chart/AnalysisChartFrame';
-export { SmallMultiplesGrid, type SmallMultiplesGridProps, type SmallMultiplesSortOption } from './chart/SmallMultiplesGrid';
+export { SmallMultiplesGrid, type SmallMultiplesGridProps, type SmallMultiplesSortOption, type SmallMultiplesTableColumn, type SmallMultiplesTableOptions, type SmallMultiplesTableRow } from './chart/SmallMultiplesGrid';
 export type { SmallMultiplesSeries } from './chart/smallMultiplesPlot';
 export type { ChartReferenceMark, ChartReferenceLine, ChartReferenceBand } from './chart/referenceMarks';
 export type { NextAnalysisRows, NextAnalysisSourceRows } from './chart/NextAnalysisRowsDrawer';
@@ -23,7 +23,7 @@ export { copyText, useCopyLink } from './state/copyText';
 export * from './state/DataTrustIndicator';
 export type { ChartTrust } from './state/trustFormat';
 export * from './drawer/DetailDrawer';
-export { PanelSettingsDrawer, type PanelSettingsDrawerProps, type PanelSettingsMapping } from './workspace/PanelSettingsDrawer';
+export { PanelSettingsDrawer, type PanelSettingsDrawerProps, type PanelSettingsMapping, type PanelSettingsSection } from './workspace/PanelSettingsDrawer';
 // Explicit: strokeToken·baseTextStyle stay package-internal (chart plumbing and tests only).
 /** @deprecated use '@ap/components/host'; removed next SDK minor */
 export { chartTheme } from './chart/EChart';
@@ -119,3 +119,4 @@ export type { PageConditionLayerOptions } from './filters/DeclaredPageConditions
 
 export { FacetedSetDialog, type FacetedSetDialogProps } from './filters/FacetedSetDialog';
 export type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from './filters/facetedSet';
+export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view/ApprovalReviewPanel';

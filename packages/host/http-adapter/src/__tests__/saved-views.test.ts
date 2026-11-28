@@ -12,6 +12,7 @@ const menuDraft = { schemaVersion: 1, kind: 'menu-view', name: 'v', menuId: 'hom
 const view = { id: 'v1', kind: 'menu-view', schemaVersion: 1, name: 'v', ownerId: 'u1', version: 1, updatedAt: 1, visibility: { kind: 'private' }, approval: 'none', context: {}, menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null };
 const caps = { canView: true, canCopy: true, canEdit: true, canShare: true, canApprove: false, canRevoke: false };
 const entry = { view, capabilities: caps };
+const myMenuEntry = { ...entry, view: { ...view, myMenu: true } };
 const group = { group: { id: 'g1', kind: 'custom', name: 'g', memberCount: 1 }, members: [{ userId: 'u1', displayName: 'U', affiliation: '' }], capabilities: { canView: true, canEditMembers: true, canRename: true, canDelete: true } };
 const ok = (value: unknown) => ({ ok: true, value });
 const key = { userId: 'u1', menuId: 'home' };
@@ -52,6 +53,7 @@ describe('strict table state across contract, schemas and HTTP guards (#2492)', 
 
 type Case = { op: string; run: (s: Awaited<ReturnType<typeof open>>['store']) => Promise<unknown>; body: Record<string, unknown>; reply: unknown };
 const cases: Case[] = [
+  { op: 'listMyMenus', run: async (s) => s.listMyMenus?.('u1'), body: {}, reply: [myMenuEntry] },
   { op: 'list', run: (s) => s.list(key), body: { key: { menuId: 'home' } }, reply: [entry, { id: 'd', denied: true, reason: 'r' }] },
   { op: 'get', run: (s) => s.get('v1'), body: { id: 'v1' }, reply: null },
   { op: 'save', run: (s) => s.save(menuDraft as never), body: { draft: menuDraft }, reply: ok(entry) },
@@ -60,10 +62,11 @@ const cases: Case[] = [
   { op: 'setDefault', run: (s) => s.setDefault(key, 'v1'), body: { key: { menuId: 'home' }, id: 'v1' }, reply: ok(null) },
   { op: 'getDefaultId', run: (s) => s.getDefaultId(key), body: { key: { menuId: 'home' } }, reply: 'v1' },
   { op: 'setVisibility', run: (s) => s.setVisibility('v1', { kind: 'people', userIds: ['u2'] }, v1), body: { id: 'v1', visibility: { kind: 'people', userIds: ['u2'] }, expectedVersion: 1 }, reply: ok(entry) },
+  { op: 'withdraw', run: async (s) => s.withdraw?.('v1', v1), body: { id: 'v1', expectedVersion: 1 }, reply: ok({ ...entry, capabilities: { ...caps, canWithdraw: false } }) },
   { op: 'requestOfficial', run: (s) => s.requestOfficial('v1', v1), body: { id: 'v1', expectedVersion: 1 }, reply: ok(entry) },
   { op: 'decide', run: (s) => s.decide('v1', 'approve', 'ok', v1), body: { id: 'v1', decision: 'approve', note: 'ok', expectedVersion: 1 }, reply: ok(entry) },
   { op: 'revoke', run: (s) => s.revoke('v1', v1), body: { id: 'v1', expectedVersion: 1 }, reply: ok(entry) },
-  { op: 'listApprovalRequests', run: (s) => s.listApprovalRequests({ userId: 'u1', menuId: null }), body: { key: { menuId: null } }, reply: [{ viewId: 'v1', requestedBy: 'u2', requestedAt: 1, targetVersion: 2, changes: ['c'] }] },
+  { op: 'listApprovalRequests', run: (s) => s.listApprovalRequests({ userId: 'u1', menuId: null }), body: { key: { menuId: null } }, reply: [{ viewId: 'v1', requestedBy: 'u2', requestedAt: 1, targetVersion: 2, changes: ['c'], approverSpace: 'bravo' }] },
   { op: 'listGroups', run: (s) => s.listGroups(), body: {}, reply: [group] },
   { op: 'createGroup', run: (s) => s.createGroup({ name: 'g', memberIds: ['u2'] }), body: { name: 'g', memberIds: ['u2'] }, reply: ok(group) },
   { op: 'updateGroup', run: (s) => s.updateGroup('g1', { addMembers: ['u2'] }), body: { id: 'g1', patch: { addMembers: ['u2'] } }, reply: ok(group) },
@@ -78,6 +81,22 @@ async function open(handler: Handler = () => json(null)) {
 }
 
 describe('HTTP saved-view store (#1105)', () => {
+  const request = { viewId: 'v1', requestedBy: 'u1', requestedAt: 1, targetVersion: 2, changes: [] };
+  const approvedCopy = { ...view, visibility: { kind: 'official' }, approval: 'approved' };
+
+  it.each([
+    ['omitted', request, true],
+    ['valid', { ...request, approvedCopy }, true],
+    ['malformed', { ...request, approvedCopy: { ...approvedCopy, page: 'invalid' } }, false],
+  ] as const)('validates an %s approved copy in the approval response', async (_case, item, accepted) => {
+    const response = [item];
+    const { store } = await open(() => json(response));
+    const result = store.listApprovalRequests(key);
+    if (accepted) await expect(result).resolves.toEqual(response);
+    else await expect(result).rejects.toMatchObject({ message: 'invalid_response' });
+    expect(savedViewResponseSchemas.listApprovalRequests.safeParse(response).success).toBe(accepted);
+  });
+
   it('transports custom-group drafts and kind keys without leaking the actor', async () => {
     const draft = { schemaVersion: 1, kind: 'custom-group', name: 'Targets', savedScopeId: 'S', target: { fixed: ['e1'] } } as const;
     const customEntry = { view: { ...draft, id: 'g', ownerId: 'u1', version: 1, updatedAt: 1, visibility: { kind: 'private' }, approval: 'none' }, capabilities: caps };
@@ -107,6 +126,12 @@ describe('HTTP saved-view store (#1105)', () => {
     expect(JSON.stringify(call.body)).not.toMatch(/userId"?:"u1"|ownerId/);
     expect(savedViewCommandSchema.safeParse(call.body).success).toBe(true);
     expect(savedViewResponseSchemas[op as keyof typeof savedViewResponseSchemas].safeParse(reply).success).toBe(true);
+  });
+
+  it('does not send a My Menus request for another actor', async () => {
+    const { store, sent } = await open(() => json([myMenuEntry]));
+    expect(await store.listMyMenus?.('u2')).toEqual([]);
+    expect(sent()).toEqual([]);
   });
 
   it('importLocal sends the strict body and returns the per-row outcome', async () => {
@@ -285,6 +310,8 @@ describe('guards equal the wire schemas', () => {
   });
 
   const replies: [keyof typeof responseGuards, string, unknown][] = [
+    ['listMyMenus', 'denied entry', [{ id: 'v1', denied: true, reason: 'no-access' }]],
+    ['listMyMenus', 'stored false', [{ ...myMenuEntry, view: { ...myMenuEntry.view, myMenu: false } }]],
     ['list', 'valid', [entry]],
     ['list', 'unreadable panels flag', [{ ...entry, view: { ...view, panelsUnreadable: true } }]],
     ['list', 'false panels flag', [{ ...entry, view: { ...view, panelsUnreadable: false } }]],
@@ -314,6 +341,26 @@ describe('guards equal the wire schemas', () => {
   ];
   it.each(replies)('response %s: %s', (op, _name, value) => {
     expect(responseGuards[op](value)).toBe(savedViewResponseSchemas[op].safeParse(value).success);
+  });
+
+  it.each<[string, unknown]>([
+    ['an unmarked menu view', entry],
+    ['a condition set', { capabilities: caps, view: { id: 's1', kind: 'condition-set', schemaVersion: 1, name: 'Set', ownerId: 'u1', version: 1, updatedAt: 1, visibility: { kind: 'private' }, approval: 'none', context: {} } }],
+    ['a marked menu view with canView false', { ...myMenuEntry, capabilities: { ...caps, canView: false } }],
+  ])('rejects %s in My Menus responses in both validators', (_name, invalidEntry) => {
+    const reply = [invalidEntry];
+    expect.soft(savedViewResponseSchemas.listMyMenus.safeParse(reply).success, 'wire schema').toBe(false);
+    expect.soft(responseGuards.listMyMenus(reply), 'HTTP guard').toBe(false);
+  });
+
+  it.each([
+    [{}, true],
+    [{ approverSpace: 'bravo' }, true],
+    [{ approverSpace: '' }, false],
+  ] as const)('validates the optional approval stage space %j', (stage, valid) => {
+    const reply = [{ viewId: 'v1', requestedBy: 'u2', requestedAt: 1, targetVersion: 2, changes: [], ...stage }];
+    expect(savedViewResponseSchemas.listApprovalRequests.safeParse(reply).success).toBe(valid);
+    expect(responseGuards.listApprovalRequests(reply)).toBe(valid);
   });
 
   it('measures depth with the root at 0', () => {

@@ -653,6 +653,10 @@
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
             },
+            "myMenu": {
+              "type": "boolean",
+              "const": true
+            },
             "page": {
               "anyOf": [
                 {
@@ -1200,6 +1204,9 @@
           "type": "boolean"
         },
         "canRevoke": {
+          "type": "boolean"
+        },
+        "canWithdraw": {
           "type": "boolean"
         },
         "reason": {

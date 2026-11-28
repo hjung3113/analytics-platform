@@ -7,6 +7,8 @@ import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, use
 import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useSavedViews, type SavedViews } from '../../host';
 import { ScreenSavedViews, type InitialSavedView } from '../useSavedViews';
 import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities, ToastProbe, type FakeSavedViewStore as FakeStore } from '../../testing';
+import { at } from '../../test-support';
+
 /** A promise the test resolves by hand, to finish a store call out of order. */
 function deferred(): { promise: Promise<void>; release: () => void } {
   let release = () => {};
@@ -35,7 +37,7 @@ function mount(store: FakeStore | undefined, url = '/') {
 
 function mountAutoApply(store: FakeStore, Content = Probe, search = '', adapterOverrides: Parameters<typeof testAdapter>[0] = {}) {
   const chosen = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [{ ...menu('home', '/', true, true), pageKeys: [...base.pageKeys, 'returnTo'], query: { mode: 'apply', autoApplyDefault: true } }] });
-  window.history.replaceState(null, '', chosen.menus[0].path + search);
+  window.history.replaceState(null, '', at(chosen.menus, 0).path + search);
   const replace = vi.spyOn(window.history, 'replaceState');
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session, ...adapterOverrides })} savedViews={store}><Content /></PlatformProvider></I18nProvider>);
   return replace;
@@ -377,7 +379,7 @@ it('emits no notice when the owner tears down while the deadline timer is due', 
       menus: [{ ...menu('home', '/', true, true), query: { mode: 'apply', autoApplyDefault: true } }],
     });
     // Use an explicit query so the outer MainScreenProvider does not arm its own initial timer.
-    window.history.replaceState(null, '', `${chosen.menus[0].path}?lineNames=L2`);
+    window.history.replaceState(null, '', `${at(chosen.menus, 0).path}?lineNames=L2`);
     const settle = vi.fn();
     const initial: InitialSavedView = { settle, materialize: () => true };
     let setMounted: (value: boolean) => void = () => {};
@@ -1051,11 +1053,12 @@ it('without a server anchor a relative view is unavailable and writes nothing; a
   expect(window.location.search).toBe(query(['L2']));
 });
 
-// Shell writes (#1105): the seven store writes the shell used to call directly go through the hook.
+// Approval, sharing and group writes go through the hook.
 const writes = {
   update: ['l1', { name: 'renamed' }, { expectedVersion: 1 }],
   setVisibility: ['l1', { kind: 'people', userIds: ['u2'] }, { expectedVersion: 1 }],
   requestOfficial: ['l1', { expectedVersion: 1 }],
+  withdraw: ['l1', { expectedVersion: 1 }],
   decide: ['l1', 'approve', 'ok', { expectedVersion: 1 }],
   revoke: ['l1', { expectedVersion: 1 }],
   createGroup: [{ name: 'g', memberIds: ['u2'] }],
@@ -1063,9 +1066,21 @@ const writes = {
 } as const;
 type WriteName = keyof typeof writes;
 const writeNames = Object.keys(writes) as WriteName[];
-const entryWriteNames: WriteName[] = ['update', 'setVisibility', 'requestOfficial', 'decide', 'revoke'];
+const entryWriteNames: WriteName[] = ['update', 'setVisibility', 'requestOfficial', 'withdraw', 'decide', 'revoke'];
 const call = (name: WriteName) => (views[name] as (...args: unknown[]) => Promise<unknown>)(...writes[name]);
 const stub = (store: FakeStore, name: WriteName, impl: (...args: unknown[]) => Promise<unknown>) => { const spy = vi.fn(impl); (store as unknown as Record<string, unknown>)[name] = spy; return spy; };
+it('reports unavailable when the store does not implement withdrawal', async () => {
+  const store = createFakeStore([L1]);
+  delete store.withdraw;
+  mount(store, `/${query(['L1'])}`);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  const before = store.reads.length;
+  let result: unknown;
+  await act(async () => { result = await views.withdraw('l1', { expectedVersion: 1 }); });
+  expect(result).toEqual({ ok: false, reason: 'unavailable' });
+  expect(store.reads).toHaveLength(before);
+});
+
 const listCount = (store: FakeStore) => store.reads.filter(read => read === 'list').length;
 const entryAt = (version: number, id = 'l1') => ({ ok: true as const, value: { view: { ...L1, id, version }, capabilities: testViewCapabilities } });
 
@@ -1340,13 +1355,13 @@ it.each(['drill', 'same-path-link'] as const)('switches a pending bare arrival t
   const held = deferred();
   const store = createFakeStore([L1], { 'u1:home': 'l1' });
   store.getHold.set('l1', held.promise);
-  window.history.replaceState(null, '', chosen.menus[0].path);
+  window.history.replaceState(null, '', at(chosen.menus, 0).path);
   const replace = vi.spyOn(window.history, 'replaceState');
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><NoSupportProbe /></PlatformProvider></I18nProvider>);
   await waitFor(() => expect(store.reads).toContain('get'));
   expect(host.global.from).toBeNull();
   if (action === 'drill') act(() => host.setPage({ filter: 'linked' }));
-  else act(() => { host.navigate(chosen.menus[0].path + '?lineNames=L2'); });
+  else act(() => { host.navigate(at(chosen.menus, 0).path + '?lineNames=L2'); });
   await waitFor(() => expect(host.global).toMatchObject({ from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00' }));
   await act(async () => held.release());
   if (action === 'drill') {
@@ -1374,11 +1389,11 @@ it('keeps completed-then-reset, invalid, and history-restored legacy entries exa
   const held = deferred();
   const store = createFakeStore([L1], { 'u1:home': 'l1' });
   store.getHold.set('l1', held.promise);
-  window.history.replaceState(null, '', chosen.menus[0].path);
+  window.history.replaceState(null, '', at(chosen.menus, 0).path);
   const ui = render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><NoSupportProbe /></PlatformProvider></I18nProvider>);
   await waitFor(() => expect(store.reads).toContain('get'));
   act(() => {
-    window.history.replaceState(null, '', chosen.menus[0].path + '?v=1&lineNames=L2');
+    window.history.replaceState(null, '', at(chosen.menus, 0).path + '?v=1&lineNames=L2');
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
   await act(async () => held.release());
@@ -1387,14 +1402,14 @@ it('keeps completed-then-reset, invalid, and history-restored legacy entries exa
 
   ui.unmount();
   store.getHold.clear();
-  window.history.replaceState(null, '', chosen.menus[0].path + '?from=invalid&lineNames=L2');
+  window.history.replaceState(null, '', at(chosen.menus, 0).path + '?from=invalid&lineNames=L2');
   const uiInvalid = render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><NoSupportProbe /></PlatformProvider></I18nProvider>);
   await act(async () => {});
   expect(window.location.search).toBe('?from=invalid&lineNames=L2');
   expect(host.global.from).toBeNull();
 
   uiInvalid.unmount();
-  window.history.replaceState(null, '', chosen.menus[0].path);
+  window.history.replaceState(null, '', at(chosen.menus, 0).path);
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><NoSupportProbe /></PlatformProvider></I18nProvider>);
   await waitFor(() => expect(host.global.lineNames).toEqual(['L1']));
   act(() => host.resetContext());

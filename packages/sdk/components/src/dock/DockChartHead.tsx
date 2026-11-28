@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 type Target = 'toolbar' | 'description' | 'maximize';
 type Targets = Partial<Record<Target, HTMLElement>>;
@@ -88,6 +88,22 @@ export function useDockChartHead(chart: string, { mounted = true, acceptsHead = 
   return { targets: single ? pane?.targets : undefined, stripWidth: single ? pane?.stripWidth : undefined, layoutActions: single ? pane?.layoutActions : undefined, setMaximize };
 }
 
+/**
+ * A chart that will draw but has not yet (a chart query panel before its first result): it counts toward the pane's charts and never takes the
+ * head, so a pane whose first chart answers before the others does not join that chart to its head and split it again when the rest draw.
+ * Registers only; it does not subscribe to the pane.
+ */
+export function useDockPendingChart(pending: boolean) {
+  const panel = useContext(DockChartPaneId);
+  const register = useContext(DockChartContext)?.registerChart;
+  const chart = useId();
+  useLayoutEffect(() => {
+    if (!panel || !register || !pending) return;
+    register(panel, chart, false);
+    return () => { register(panel, chart, null); };
+  }, [panel, chart, pending, register]);
+}
+
 export function useDockChartSlot(panel: string | undefined, slot: 'toolbar' | 'description') {
   const dock = useContext(DockChartContext);
   const setTarget = dock?.setTarget;
@@ -104,4 +120,24 @@ export function useDockChartSlot(panel: string | undefined, slot: 'toolbar' | 'd
     if (panel) setStripWidth?.(panel, width);
   }, [panel, setStripWidth]);
   return { ref, publishStripWidth, singleChart: singleFrameId(pane) !== undefined, maximize: pane?.targets.maximize, registerLayoutActions };
+}
+
+/**
+ * A host's header-right content drawn outside the dock's slot (a portal from the panel, as the board pane head is): whether this panel's single
+ * Chart Frame has joined the group head, the Frame's maximize slot, and where the host registers its menu content for the Frame's one `⋯`.
+ * Read inside the panel (`DockLayout` `mergeChartHead`). Only primitives and stable nodes are read, so registering menu content does not re-render
+ * the caller.
+ */
+export function useDockChartMerge() {
+  const panel = useContext(DockChartPaneId);
+  const dock = useContext(DockChartContext);
+  const subscribe = dock?.subscribe ?? noSubscribe;
+  const read = () => (panel ? dock?.read(panel) : undefined);
+  const merged = useSyncExternalStore(subscribe, () => { const pane = read(); return singleFrameId(pane) !== undefined && !!pane?.targets.toolbar; }, () => false);
+  const maximize = useSyncExternalStore(subscribe, () => read()?.targets.maximize, () => undefined);
+  const setLayoutActions = dock?.setLayoutActions;
+  const registerLayoutActions = useCallback((actions: DockChartLayoutActions | undefined) => {
+    if (panel) setLayoutActions?.(panel, actions);
+  }, [panel, setLayoutActions]);
+  return { merged, maximize: merged ? maximize : undefined, registerLayoutActions };
 }

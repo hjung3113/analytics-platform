@@ -19,6 +19,7 @@ import { DockChartHeadProvider, DockChartLayoutActionsSlot, DockChartMaximizeTar
 import { PanelBoundary } from './PanelBoundary';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { PageBoundContext, PageFlowContext } from '../pageFlow';
+import { menuAfterRebuild } from './focusTab';
 import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
 import { canonicalDockTree, type DockNode } from './schema';
 import './dock.css';
@@ -26,8 +27,9 @@ import './dock.css';
 export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'onLayoutChange' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt'> & {
   /** What the engine shows: `layout`, or the one-group stack of the narrow display. */
   display: DockNode;
-  /** False in the narrow display: no drag and drop, nothing reported. */
+  /** False in the narrow display or preview: no drag and drop or dock layout reports. */
   interactive: boolean;
+  readOnly: boolean;
   /** Effective maximized panel (null in the narrow display). */
   maximizedPanelId: string | null;
   /** Panels whose content is on screen; everything else is inert and its overlays are closed. */
@@ -172,7 +174,9 @@ function GroupActions({ activePanel, panels }: IDockviewHeaderActionsProps) {
   const chart = useDockChartSlot(engine.mergeChartHead && panels.length === 1 && anchor && engine.visible.has(anchor) ? anchor : undefined, 'toolbar');
   const drawn = group !== undefined || chart.singleChart;
   const { publishStripWidth } = chart;
-  const chartStripWidth = chart.singleChart ? stripWidth : undefined;
+  const [hostWidth, setHostWidth] = useState(0);
+  // The Frame's tools get what the host's own head content (the board's chips, a pin) leaves of the strip (#3052).
+  const chartStripWidth = chart.singleChart && stripWidth !== undefined ? Math.max(0, stripWidth - hostWidth) : undefined;
   useLayoutEffect(() => {
     if (chartStripWidth === undefined) return;
     publishStripWidth(chartStripWidth);
@@ -193,9 +197,19 @@ function GroupActions({ activePanel, panels }: IDockviewHeaderActionsProps) {
     observer?.observe(strip);
     return () => { observer?.disconnect(); root?.removeEventListener(RESIZE_END, measure); };
   }, [drawn]);
+  useLayoutEffect(() => {
+    const own = slot.current;
+    if (!own || !chart.singleChart) { setHostWidth(0); return; }
+    const host = Array.from(own.children).filter(child => !child.hasAttribute('data-dock-chart-toolbar-slot'));
+    const measure = () => { setHostWidth(Math.round(host.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0))); };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    host.forEach(child => observer?.observe(child));
+    return () => { observer?.disconnect(); };
+  }, [chart.singleChart, actions]);
   if (!drawn) return null;
   return <div ref={slot} data-dock-group-actions data-dock-active={group?.active ?? anchor} data-dock-chart-head={chart.singleChart ? '' : undefined} className="flex h-full min-w-0 items-center">
-    {chart.singleChart && <div ref={chart.ref} className="min-w-0 flex-1" />}
+    {chart.singleChart && <div ref={chart.ref} data-dock-chart-toolbar-slot className="min-w-0 flex-1" />}
     <DockChartMaximizeTarget.Provider value={chart.singleChart ? chart.maximize : undefined}>
       <DockChartLayoutActionsSlot.Provider value={chart.singleChart ? chart.registerLayoutActions : undefined}>
         {actions}
@@ -251,7 +265,7 @@ function readEngine(api: DockviewApi, stored: DockNode): { tree: DockNode; measu
 }
 
 export default function DockEngine({
-  panels, layout, display, interactive, maximizedPanelId, visible, minPanelSize, onLayoutChange, onActivate, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, separatorLabel, canDropAt,
+  panels, layout, display, interactive, readOnly, maximizedPanelId, visible, minPanelSize, onLayoutChange, onActivate, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, separatorLabel, canDropAt,
   containerRef, instanceId, rows, floating,
 }: DockEngineProps) {
   const [api, setApi] = useState<DockviewApi | null>(null);
@@ -278,7 +292,9 @@ export default function DockEngine({
   const canonicalDisplay = useMemo(() => canonicalDockTree(display), [display]);
   const key = useMemo(() => JSON.stringify(canonicalDisplay), [canonicalDisplay]);
   const panelMinimums = useMemo(() => new Map(panels.map(panel => [panel.id, { minWidth: panel.minWidth, minHeight: panel.minHeight }])), [panels]);
-  const floatingKey = JSON.stringify(floating?.panels);
+  // No floating capability and none floating are the same engine tree: a workspace turns floating off below its narrow width, and a drawer
+  // opening beside it crosses that width. Keyed apart, every open and close rebuilt all groups and dropped focus in their headers (#3140, #3166).
+  const floatingKey = JSON.stringify(floating?.panels ?? []);
   const meta = useMemo(() => JSON.stringify([panels.map(panel => [panel.id, panel.title, panel.minWidth, panel.minHeight]), minPanelSize, floatingKey]), [panels, minPanelSize, floatingKey]);
   // The effects below run on what changed (key, meta, epoch), not on every new object identity; they read the rest from here.
   const rowsTotal = rows ? rows.heights.reduce((sum, height) => sum + height, 0) : undefined;
@@ -382,6 +398,7 @@ export default function DockEngine({
     // A sash drag is measured and reported when it ends, not on every frame of it.
     const sashDrag = dragging.current && !released.current;
     if (!sashDrag) scheduleMeasure();
+    if (readOnly) return;
     const current = live.current;
     const shown = canonicalDockTree(current.layout);
     if (current.floating && !target.hasMaximizedGroup()) {
@@ -408,7 +425,7 @@ export default function DockEngine({
     if (resized && sashDrag) { deferred.current = true; return; }
     // Only a sash drag brings the engine's sizes along; any other change keeps the stored shares (the engine's px are rounded and clamped).
     report(resized ? read.tree : keepStoredSizes(read.tree, shown));
-  }, [scheduleMeasure, endDrag, report]);
+  }, [scheduleMeasure, endDrag, report, readOnly]);
   useEffect(() => {
     if (!api) return;
     const subscriptions = [api.onDidLayoutChange(() => { check(api); }), api.onDidActivePanelChange(() => { check(api); }), api.onDidMovePanel(() => { setMoves(value => value + 1); check(api); })];
@@ -462,7 +479,11 @@ export default function DockEngine({
   const applyLayout = useCallback((target: DockviewApi, appliedKey: string, appliedMeta: string) => {
     const { canonicalDisplay: wanted, panels: wantedPanels, minPanelSize: minimum, rowsBox: total } = live.current;
     const focusedBefore = containerRef.current?.contains(document.activeElement) ? document.activeElement : null;
-    const focusedTabId = focusedBefore instanceof HTMLElement ? focusedBefore.closest<HTMLElement>('[role="tab"]')?.dataset.tabPanelId : undefined;
+    // A group's ⋯ (or merged chart «더보기») is rebuilt with its header: focus goes to that group's tab, and on to the new menu only while a
+    // caller claims it (#3140, `menuAfterRebuild`).
+    const focusedMenuPanel = focusedBefore instanceof HTMLElement && focusedBefore.matches('[data-dock-group-menu]')
+      ? focusedBefore.closest<HTMLElement>('[data-dock-group-actions]')?.dataset.dockActive : undefined;
+    const focusedTabId = focusedBefore instanceof HTMLElement ? focusedBefore.closest<HTMLElement>('[role="tab"]')?.dataset.tabPanelId ?? focusedMenuPanel : undefined;
     if (released.current) endDrag();
     // `fromJSON` replaces the tab nodes; a drag whose source is gone never delivers its `dragend` to the window, so the strip would stay (#2508).
     setTabDrag(false);
@@ -487,6 +508,8 @@ export default function DockEngine({
       const tabs = Array.from(containerRef.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []);
       const tab = tabs.find(item => focusedTabId !== undefined && item.dataset.tabPanelId === focusedTabId) ?? tabs.find(item => item.getAttribute('aria-selected') === 'true');
       if (tab) programmaticFocus(() => { tab.focus({ preventScroll: true }); });
+      const layout = containerRef.current;
+      if (tab && layout && focusedMenuPanel !== undefined && tab.dataset.tabPanelId === focusedMenuPanel) menuAfterRebuild(layout, focusedMenuPanel, tab);
     }
     setReconciles(value => value + 1);
     scheduleMeasure();

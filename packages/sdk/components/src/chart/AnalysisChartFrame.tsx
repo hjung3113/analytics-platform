@@ -365,7 +365,7 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
   const canAnnotate = !p.zoomOnly && !!features?.annotate && analyticsAllowed;
   const editor = useAnnotationEditor({ chartId: p.chartId, scopeId: global.scopeId, canAnnotate, axisKind: p.xType ?? 'time', ...(p.xType !== 'category' ? { from: global.from, to: global.to } : {}) });
   const host: FrameHost = {
-    inPlatform: true, basisDrill, global, contextKey: JSON.stringify([platform.user?.id, platform.revision, analyticsAllowed, global]), url, status: '', notify: toast,
+    inPlatform: true, basisDrill, global, contextKey: JSON.stringify([platform.user?.id, platform.revision, analyticsAllowed, global]), url, status: '', notify: (text, tone) => { toast(text, { tone }); },
     analyticsAllowed,
     features: { compare: !!features?.compare, annotate: !!features?.annotate, export: !!features?.export },
     applyPeriod: analyticsAllowed ? range => setGlobal({ from: range.from, to: range.to }) : null,
@@ -1480,12 +1480,13 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     onClick={event => {
       event.preventDefault(); // This trigger coordinates the editor with the Brush toggle.
       const keyboard = event.detail === 0;
+      // Keyboard and pointer toggle alike (#3141): a press while on turns Brush off and closes the editor; the selection stays.
       if (canEditRange) {
-        const open = !brushMode || (keyboard && !rangeEditorOpen);
+        const open = !brushMode;
         focusRangeForm.current = keyboard && open;
         setRangeEditorOpen(open);
-        if (!brushMode || !open) rangeActions.toggleBrush();
-      } else rangeActions.toggleBrush();
+      }
+      rangeActions.toggleBrush();
     }}><BrushIcon className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartBrush')}</span>}</Button>;
   const gestureHint = useChartGestureHint({
     point: !zoomOnly && canSelectPoint,

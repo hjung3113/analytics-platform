@@ -93,7 +93,11 @@ function planSelectionCarry(source: MenuEntry | undefined, target: MenuEntry, pa
   }
   const selections = inbound.flatMap(({ key, dimension }) => {
     const matches = candidates.get(key);
-    if (matches?.length === 1) return [{ dimension, pairs: matches[0] }];
+    if (matches?.length === 1) {
+      const pairs = matches[0];
+      if (pairs === undefined) throw new Error('A single selection match requires its pairs');
+      return [{ dimension, pairs }];
+    }
     if (matches) droppedSelections.push({ dimension, reason: 'ambiguous' });
     return [];
   });
@@ -118,7 +122,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   const { registry, location, adapter, session, user, can, canOpen, toast, accessibleSpaces, defaultRangeTo, equipmentAxes, isCurrentGeneration } = app.pub;
   const { enters, usageSessionId, userIdRef, usageNav } = app.internal;
   const { matchRoute, menuById, safeReturnTo } = registry;
-  const { url: visibleUrl, hidden, readAddress, navigation: pageNavigation, commit, go, mode, paneId, origin, mintCarry } = source;
+  const { url: visibleUrl, hidden, readAddress, navigation: pageNavigation, commit, go, mode, paneId, origin, mintCarry, myMenuVisit } = source;
   const url = useMemo(() => fullAddress({ url: visibleUrl, hidden }), [visibleUrl, hidden]);
   const paneLabel = source.paneLabel ?? null;
   const { t, lang } = useI18n();
@@ -288,7 +292,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
       next = { ...withoutSiteBound(global), ...patch };
       // Say so when the same change supplied some of those values: they stay (the toast would otherwise contradict the filter the user just set).
       const kept = SITE_BOUND_FIELDS.some(f => f in patch && patch[f] != null);
-      if (had && !options?.silent) toast(kept ? `${t('scopeChangedSiteReset')}${t('scopeChangedSiteKept')}` : t('scopeChangedSiteReset'), 'warning');
+      if (had && !options?.silent) toast(kept ? `${t('scopeChangedSiteReset')}${t('scopeChangedSiteKept')}` : t('scopeChangedSiteReset'), { tone: 'warning' });
     }
     // A Scope change is never held by the unsaved-edit guard, even for a guard that leaves on address change (ADR-0115 decision 4).
     write(pathname + buildQuery(next, dropResetKeys(chartKeys ?? routeMenu, page, global, next), extras), 'scopeId' in patch && patch.scopeId !== global.scopeId ? { ...options, bypassGuard: true } : options);
@@ -310,7 +314,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     const single: Record<string, string | null> = Object.assign(Object.create(null) as Record<string, string | null>, Object.fromEntries(Object.entries(requested).map(([k, v]) => [k, typeof v === 'string' || v === null ? v : (v.find(item => item !== '') ?? null)])));
     const dropped = dropDrillResetKeys(route?.menu, page, single);
     const patch: Record<string, string | readonly string[] | null> = Object.assign(Object.create(null) as Record<string, string | readonly string[] | null>, requested);
-    for (const key of Object.keys(dropped)) if (!Object.hasOwn(patch, key)) patch[key] = dropped[key];
+    for (const [key, value] of Object.entries(dropped)) if (!Object.hasOwn(patch, key)) patch[key] = value;
     const keys = Object.keys(patch);
     const kept = page.filter(([k]) => !keys.includes(k));
     const added = Object.entries(patch).flatMap(([k, v]): Pair[] => (v === null ? [] : (typeof v === 'string' ? [v] : v).map((item): Pair => [k, item]))).filter(([, item]) => item !== '');
@@ -380,7 +384,11 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
       }
     }
     const proof = plan?.selections.length
-      ? mintCarry?.(href, Object.fromEntries(plan.selections.map(({ pairs }) => [pairs[0][0], pairs.map(([, value]) => value)])), g.scopeId)
+      ? mintCarry?.(href, Object.fromEntries(plan.selections.map(({ pairs }) => {
+          const head = pairs[0];
+          if (head === undefined) throw new Error('A carried selection requires a pair');
+          return [head[0], pairs.map(([, value]) => value)] as const;
+        })), g.scopeId)
       : undefined;
     const allowed = canOpen(menuId);
     const requiredPagePairs = plan ? finalPairs : pagePairs;
@@ -535,7 +543,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     settle: () => setSettledSavedView(savedViewEntry),
     materialize: href => materializer.current(href),
   }), [savedViewEntry]);
-  const waitingForSavedView = eligible && entryKind === 'bare' && savedViewEnabled && settledSavedView !== savedViewEntry;
+  const waitingForSavedView = eligible && entryKind === 'bare' && savedViewEnabled && !source.myMenuArrival && settledSavedView !== savedViewEntry;
   if (newEntry || entry.kind !== entryKind || entry.pendingDefault !== waitingForSavedView || entry.traversal !== traversal) {
     setEntry({ route: autoApplyRoute, paneId, kind: entryKind, pendingDefault: waitingForSavedView, traversal });
   }
@@ -586,7 +594,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   // blocks. Admission is `${userId}\0${menu.id}\0${pathname}` (a pane adds its paneId, so two panes with the same
   // menu each count) and requires the menu gate; a space menu also
   // needs space entry, while a global utility menu does not (06 §9.1). Query-only changes (setGlobal/setPage,
-  // default-period replace) never re-admit. `path` is the manifest route pattern, never the concrete pathname,
+  // default-period replace) never re-admit. An accepted in-place My Menus choice starts a new stay. `path` is the manifest route pattern, never the concrete pathname,
   // search or Context values. A pane's events carry `source: 'board'` and one opaque `stayId` per stay (ADR-0049).
   const lastAdmitted = useRef<string | null>(null);
   // A pane's own trail (#605): never shared with the main `usageNav` or another pane, never persisted, starts over when the pane id changes.
@@ -609,6 +617,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     const admitKey = `${userId}\0${paneId ?? ''}\0${route.menu.id}\0${pathname}`;
     if (lastAdmitted.current === admitKey) return;
     lastAdmitted.current = admitKey;
+    const fromMyMenus = mode === 'main' && usageNav.current.via === 'my-menus';
     const admitUser = userId;
     const menu = route.menu;
     const spaceId = registry.spaceOf(menu)?.id ?? null;
@@ -635,7 +644,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     const timer = setTimeout(() => {
       if (userIdRef.current !== admitUser) return;
       enteredAt = Date.now();
-      record({ name: 'entry', menuId: menu.id, spaceId, path: menu.path, at: enteredAt, sessionId: usageSessionId, ...provenance, ...(mode === 'main' ? takeNavigation(usageNav.current, admitUser, menu.id) : takePaneNavigation(paneTrailFor(paneTrail, paneId), admitUser, menu.id)) });
+      record({ name: 'entry', menuId: menu.id, spaceId, path: menu.path, at: enteredAt, sessionId: usageSessionId, ...provenance, ...(mode === 'main' ? takeNavigation(usageNav.current, admitUser, menu.id) : takePaneNavigation(paneTrailFor(paneTrail, paneId), admitUser, menu.id)), ...(fromMyMenus ? { via: 'my-menus' as const } : {}) });
       document.addEventListener('visibilitychange', onHidden);
     }, 0);
     return () => {
@@ -644,7 +653,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
       lastAdmitted.current = null;
       sendDwell();
     };
-  }, [countsUsage, route, routeContractError, pathname, userId, can, enters, registry, adapter, usageSessionId, userIdRef, usageNav, paneId, mode]);
+  }, [countsUsage, route, routeContractError, pathname, userId, can, enters, registry, adapter, usageSessionId, userIdRef, usageNav, paneId, mode, myMenuVisit]);
 
   const pageParam = useCallback((key: string) => page.find(([k]) => k === key)?.[1] ?? null, [page]);
   const pageParams = useCallback((key: string) => page.filter(([k]) => k === key).map(([, v]) => v), [page]);

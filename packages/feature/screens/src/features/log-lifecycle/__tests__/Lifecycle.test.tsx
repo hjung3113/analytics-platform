@@ -7,12 +7,12 @@ import { ModelsScreen } from '../ModelsScreen';
 import { ProjectScreen } from '../ProjectScreen';
 import { RoundScreen } from '../RoundScreen';
 import { RequestsScreen } from '../RequestsScreen';
-import { LifecycleHost } from '../host';
+import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import type { ReactNode } from 'react';
 import { GatePanel } from '../GatePanel';
 import { fakeUi } from './presentation';
 
-const render = (node: ReactNode) => renderBase(<LifecycleHost navigate={vi.fn()}>{node}</LifecycleHost>);
+const render = (node: ReactNode) => renderBase(<MenuQueryHost navigate={vi.fn()}>{node}</MenuQueryHost>);
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const run = vi.fn().mockResolvedValue({ outcome: 'ok', data: {}, fieldErrors: [], version: '2' });
 const ui = fakeUi({ timeline: () => <p>변경 이력이 없습니다.</p>, trust: reasons => <p>{reasons.join(' · ')}</p>, sourceView: undefined });
@@ -120,8 +120,8 @@ describe('log lifecycle screens', () => {
     const user = userEvent.setup(); render(<GatePanel {...props()} round={gate(['verdict_not_pass'])} />);
     await user.click(screen.getByRole('radio', { name: '예외' }));
     await user.type(screen.getByRole('textbox', { name: '결정 사유 (한 줄)' }), '일정상 예외');
-    await user.type(screen.getByLabelText('예외 범위 (필수)'), '이 Round에 한함');
-    const riskActor = screen.getByLabelText('위험 수용자 Actor ID (필수)');
+    await user.type(screen.getByRole('textbox', { name: '예외 범위' }), '이 Round에 한함');
+    const riskActor = screen.getByRole('textbox', { name: '위험 수용자 Actor ID' });
     fireEvent.keyDown(riskActor, { key: 'Enter', isComposing: true });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(run).not.toHaveBeenCalled();
@@ -241,8 +241,12 @@ describe('log lifecycle screens', () => {
   });
   it('fixes the Round when request registration starts there', async () => {
     render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} fixedRound={{ id: ID, seq: 3 }} register />);
-    expect(within(screen.getByRole('dialog')).getByLabelText('Round (필수)')).toHaveValue(ID);
-    expect(within(screen.getByRole('dialog')).getByLabelText('Round (필수)')).toBeDisabled();
+    const fixed = within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Round' });
+    expect(fixed).toHaveValue(ID);
+    expect(fixed).toBeDisabled();
+    // #2574 follow-up C1: the same «· 필수» mark as the other lifecycle forms, not «(필수)» in the label text.
+    expect(document.querySelector(`label[for="${fixed.id}"]`)?.textContent).toBe('Round· 필수');
+    expect(fixed).toHaveAccessibleDescription('Round 3 · 이 Round로 고정');
   });
 });
 
@@ -286,7 +290,7 @@ describe('Round and request states', () => {
     render(<RequestsScreen {...props({ requests: { rows: [request], total: 1 }, requestDetail: request })} selection={ID} />);
     await user.click(screen.getByRole('button', { name: '요청 취소' }));
     expect(run).not.toHaveBeenCalled();
-    await user.type(screen.getByLabelText('사유 (필수)'), '입력 샘플 재확인');
+    await user.type(screen.getByRole('textbox', { name: '사유' }), '입력 샘플 재확인');
     await user.click(screen.getByRole('button', { name: '요청 취소' }));
     expect(run).toHaveBeenCalledWith({ id: ID, reason: '입력 샘플 재확인' }, { expectedVersion: '9' });
   });
@@ -330,10 +334,10 @@ describe('mutation and recovery boundaries', () => {
   it('keeps one page owner while the project read behind a Round resolves', () => {
     const pages = { ...ui, page: (p: Parameters<Presentation['page']>[0]) => <main><button type="button" data-owner="title">{String(p.title)}</button>{p.children}</main> };
     const read = (status: 'loading' | 'done') => ({ ...props({ projectDetail: status === 'done' ? project : null, roundDetail: gate() }), ui: pages, api: { useRead: <T,>(name: string): ReadState<T> => ({ status: name === 'projectDetail' ? status : 'done', data: (name === 'projectDetail' ? (status === 'done' ? project : null) : name === 'roundDetail' ? gate() : null) as T | null, retry: vi.fn() }) as ReadState<T>, useAction: () => ({ pending: false, run }) } });
-    const view = renderBase(<LifecycleHost navigate={vi.fn()}><ProjectScreen {...read('loading')} projectId={ID} roundId={ID} /></LifecycleHost>);
+    const view = renderBase(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...read('loading')} projectId={ID} roundId={ID} /></MenuQueryHost>);
     const heading = view.container.querySelector('[data-owner="title"]') as HTMLElement;
     heading.focus();
-    view.rerender(<LifecycleHost navigate={vi.fn()}><ProjectScreen {...read('done')} projectId={ID} roundId={ID} /></LifecycleHost>);
+    view.rerender(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...read('done')} projectId={ID} roundId={ID} /></MenuQueryHost>);
     expect(view.container.querySelector('[data-owner="title"]')).toBe(heading);
     expect(document.activeElement).toBe(heading);
   });
@@ -359,8 +363,11 @@ describe('mutation and recovery boundaries', () => {
     const user = userEvent.setup(); render(<GatePanel {...props()} round={gate(['verdict_not_pass'])} />);
     await user.click(screen.getByRole('radio', { name: '예외' }));
     await user.type(screen.getByRole('textbox', { name: '결정 사유 (한 줄)' }), '일정상 예외');
-    expect(screen.getByRole('button', { name: /결정 기록/ })).toBeDisabled();
-    await user.type(screen.getByLabelText('예외 범위 (필수)'), '이 Round에 한함');
+    // #2574: an incomplete exception no longer disables the submit; submitting shows the scope error instead.
+    await user.click(screen.getByRole('button', { name: /결정 기록/ }));
+    expect(screen.getByRole('textbox', { name: '예외 범위' })).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await user.type(screen.getByRole('textbox', { name: '예외 범위' }), '이 Round에 한함');
     await user.click(screen.getByRole('button', { name: /결정 기록/ }));
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '기록' }));
     expect(run).toHaveBeenCalledWith({ roundId: ID, targetStage: 'beta', decision: 'exception', reason: '일정상 예외', exception: { riskAcceptedBy: ID, scope: '이 Round에 한함' } }, { expectedVersion: '7' });
@@ -370,12 +377,12 @@ describe('mutation and recovery boundaries', () => {
     render(<ProjectScreen {...props({ projectDetail: project, rounds: { rows: [] } })} projectId={ID} />);
     await user.click(screen.getByRole('button', { name: 'Round 열기' }));
     const form = within(screen.getByRole('dialog'));
-    await user.type(form.getByLabelText('원본 소유자 (필수)'), 'fab-team');
-    await user.type(form.getByLabelText('샘플 1 위치 (필수)'), 's3://samples/first.log');
-    await user.type(form.getByLabelText('샘플 1 SHA-256 (필수)'), 'a'.repeat(64));
+    await user.type(form.getByRole('textbox', { name: '원본 소유자' }), 'fab-team');
+    await user.type(form.getByRole('textbox', { name: '샘플 1 위치' }), 's3://samples/first.log');
+    await user.type(form.getByRole('textbox', { name: '샘플 1 SHA-256' }), 'a'.repeat(64));
     await user.click(form.getByRole('button', { name: '샘플 추가' }));
-    await user.type(form.getByLabelText('샘플 2 위치 (필수)'), 's3://samples/second.log');
-    await user.type(form.getByLabelText('샘플 2 SHA-256 (필수)'), 'b'.repeat(64));
+    await user.type(form.getByRole('textbox', { name: '샘플 2 위치' }), 's3://samples/second.log');
+    await user.type(form.getByRole('textbox', { name: '샘플 2 SHA-256' }), 'b'.repeat(64));
     await user.click(form.getAllByRole('button', { name: '위로' })[1] as HTMLElement);
     await user.click(form.getByRole('button', { name: 'Round 열기' }));
     expect(run).toHaveBeenCalledWith({ projectId: ID, sampleSet: { sourceOwner: 'fab-team', files: [{ fileRef: 's3://samples/second.log', order: 1, sha256: 'b'.repeat(64) }, { fileRef: 's3://samples/first.log', order: 2, sha256: 'a'.repeat(64) }] } }, undefined);

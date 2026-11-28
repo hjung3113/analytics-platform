@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DirtyConfirmation,
   FieldLabel,
+  FormField,
   Input,
   Select,
   SelectContent,
@@ -17,12 +18,15 @@ import {
   SelectTrigger,
   SelectValue,
   useImeEnterGuard,
+  useValidatedSubmit,
 } from '@ap/ui';
 import { useMutation } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
+import { ADMIN_REGISTRY_COPY } from '../../../lib/copy/admin-registry';
+import { hasFieldCode, slugFormatError } from '../lib/fieldErrors';
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
 import type {
   RegisterManagedSystemBody,
@@ -72,6 +76,9 @@ function parseOwnerSelection(value: string): OwnerSelection {
 
 type DefaultErrors = Partial<Record<'owner' | 'reviewer', string>>;
 
+/** The register and edit forms' values; owner and reviewer carry only server rejections (#2574). */
+type RegistryFormValues = { name: string; externalKey: string; owner: OwnerSelection; reviewer: OwnerSelection };
+
 function defaultFieldErrors(error: unknown): DefaultErrors {
   if (!(error instanceof ApiError) || !Array.isArray(error.detail?.fields)) return {};
   const result: DefaultErrors = {};
@@ -93,14 +100,7 @@ function defaultFieldErrors(error: unknown): DefaultErrors {
 
 /** #1289 node i: the server refuses a registry-owned external key (`platform`, `space:*`) with this field code. */
 function externalKeyFieldError(error: unknown): string | null {
-  if (!(error instanceof ApiError) || !Array.isArray(error.detail?.fields)) return null;
-  const reserved = (error.detail.fields as { path?: unknown; code?: unknown }[]).some(
-    (field) =>
-      Array.isArray(field.path) &&
-      field.path[0] === 'external_key' &&
-      field.code === 'reserved_external_key',
-  );
-  return reserved ? MANAGED_SYSTEM_COPY.externalKeyReserved : null;
+  return hasFieldCode(error, 'external_key', 'reserved_external_key') ? MANAGED_SYSTEM_COPY.externalKeyReserved : null;
 }
 
 function OwnerSelect({
@@ -216,12 +216,6 @@ function RegisterDialog({
   const [owner, setOwner] = useState<OwnerSelection>({ kind: 'none' });
   const [reviewer, setReviewer] = useState<OwnerSelection>({ kind: 'none' });
   const [error, setError] = useState<string | null>(null);
-  const [defaultErrors, setDefaultErrors] = useState<DefaultErrors>({});
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<'slug' | 'name', string>>>({});
-  const [keyError, setKeyError] = useState<string | null>(null);
-  const slugRef = useRef<HTMLInputElement>(null);
-  const nameRef = useRef<HTMLInputElement>(null);
-  const keyRef = useRef<HTMLInputElement>(null);
 
   const mutation = useMutation({
     mutationFn: async (body: RegisterManagedSystemBody) => registerManagedSystem(body),
@@ -235,11 +229,26 @@ function RegisterDialog({
       await onSaved();
     },
     onError: (err) => {
-      setDefaultErrors(defaultFieldErrors(err));
+      const badSlug = slugFormatError(err);
       const reservedKey = externalKeyFieldError(err);
-      setKeyError(reservedKey);
-      if (reservedKey) keyRef.current?.focus();
-      setError(reservedKey ? null : envelopeMessage(err));
+      // Field rejections go on their fields with the first one focused (#3173, #2574); anything else stays the dialog message.
+      register.setServerErrors({ ...defaultFieldErrors(err), ...(badSlug ? { slug: badSlug } : {}), ...(reservedKey ? { externalKey: reservedKey } : {}) });
+      setError(badSlug || reservedKey ? null : envelopeMessage(err));
+    },
+  });
+  const register = useValidatedSubmit<RegistryFormValues & { slug: string }>({
+    validate: (values) => ({
+      ...(values.slug.trim() ? {} : { slug: ADMIN_REGISTRY_COPY.slugRequired }),
+      ...(values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
+    }),
+    onValid: () => {
+      const body: RegisterManagedSystemBody = { slug, name };
+      if (externalKey.length > 0) body.external_key = externalKey;
+      if (owner.kind === 'actor') body.default_owner_actor_id = owner.id;
+      if (owner.kind === 'team') body.default_owner_team_id = owner.id;
+      if (reviewer.kind === 'actor') body.default_reviewer_actor_id = reviewer.id;
+      if (reviewer.kind === 'team') body.default_reviewer_team_id = reviewer.id;
+      mutation.mutate(body);
     },
   });
 
@@ -259,104 +268,65 @@ function RegisterDialog({
           className="space-y-3"
           noValidate
           onSubmit={(e) => {
-            e.preventDefault();
             setError(null);
-            setKeyError(null);
-            setDefaultErrors({});
-            const nextErrors: Partial<Record<'slug' | 'name', string>> = {};
-            if (!slug.trim()) nextErrors.slug = '슬러그를 입력해 주세요.';
-            if (!name.trim()) nextErrors.name = '이름을 입력해 주세요.';
-            if (Object.keys(nextErrors).length > 0) {
-              setFieldErrors(nextErrors);
-              (nextErrors.slug ? slugRef : nameRef).current?.focus();
-              return;
-            }
-            setFieldErrors({});
-            const body: RegisterManagedSystemBody = { slug, name };
-            if (externalKey.length > 0) body.external_key = externalKey;
-            if (owner.kind === 'actor') body.default_owner_actor_id = owner.id;
-            if (owner.kind === 'team') body.default_owner_team_id = owner.id;
-            if (reviewer.kind === 'actor') body.default_reviewer_actor_id = reviewer.id;
-            if (reviewer.kind === 'team') body.default_reviewer_team_id = reviewer.id;
-            mutation.mutate(body);
+            register.handleSubmit({ slug, name, externalKey, owner, reviewer })(e);
           }}
         >
-          <div className="space-y-1">
-            <FieldLabel htmlFor="ms-create-slug" tone="secondary">
-              슬러그 <span className="text-accent-danger">· 필수</span>
-            </FieldLabel>
-            <Input
-              id="ms-create-slug"
-              ref={slugRef}
-              value={slug}
-              onChange={(e) => setSlug(e.target.value)}
-              aria-describedby={fieldErrors.slug ? 'ms-create-slug-error' : undefined}
-              aria-invalid={Boolean(fieldErrors.slug)}
-              aria-required="true"
-              data-testid="create-slug"
-            />
-            {fieldErrors.slug && (
-              <p id="ms-create-slug-error" className="text-sm text-accent-danger">
-                {fieldErrors.slug}
-              </p>
+          <FormField id="ms-create-slug" label="슬러그" required requiredMark="text" error={register.errors.slug}>
+            {(control) => (
+              <Input
+                {...control}
+                value={slug}
+                onChange={(e) => {
+                  setSlug(e.target.value);
+                  register.clearError('slug');
+                }}
+                data-testid="create-slug"
+              />
             )}
-          </div>
-          <div className="space-y-1">
-            <FieldLabel htmlFor="ms-create-name" tone="secondary">
-              이름 <span className="text-accent-danger">· 필수</span>
-            </FieldLabel>
-            <Input
-              id="ms-create-name"
-              ref={nameRef}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              aria-describedby={fieldErrors.name ? 'ms-create-name-error' : undefined}
-              aria-invalid={Boolean(fieldErrors.name)}
-              aria-required="true"
-              data-testid="create-name"
-            />
-            {fieldErrors.name && (
-              <p id="ms-create-name-error" className="text-sm text-accent-danger">
-                {fieldErrors.name}
-              </p>
+          </FormField>
+          <FormField id="ms-create-name" label="이름" required requiredMark="text" error={register.errors.name}>
+            {(control) => (
+              <Input
+                {...control}
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  register.clearError('name');
+                }}
+                data-testid="create-name"
+              />
             )}
-          </div>
-          <div className="space-y-1">
-            <FieldLabel htmlFor="ms-create-external-key" tone="secondary">
-              외부 키 (선택)
-            </FieldLabel>
-            <Input
-              id="ms-create-external-key"
-              ref={keyRef}
-              value={externalKey}
-              onChange={(e) => {
-                setExternalKey(e.target.value);
-                setKeyError(null);
-              }}
-              aria-invalid={Boolean(keyError)}
-              aria-describedby={keyError ? 'ms-create-external-key-error' : undefined}
-              data-testid="create-external-key"
-            />
-            {keyError && (
-              <p
-                id="ms-create-external-key-error"
-                className="text-sm text-accent-danger"
-                data-testid="create-external-key-error"
-              >
-                {keyError}
-              </p>
+          </FormField>
+          <FormField id="ms-create-external-key" label="외부 키 (선택)" error={register.errors.externalKey}>
+            {(control) => (
+              <Input
+                {...control}
+                value={externalKey}
+                onChange={(e) => {
+                  setExternalKey(e.target.value);
+                  register.clearError('externalKey');
+                }}
+                data-testid="create-external-key"
+              />
             )}
-          </div>
+          </FormField>
           <OwnerSelect
             value={owner}
-            onChange={setOwner}
+            onChange={(next) => {
+              setOwner(next);
+              register.clearError('owner');
+            }}
             testId="create-default-owner"
-            {...(defaultErrors.owner ? { error: defaultErrors.owner } : {})}
+            {...(register.errors.owner ? { error: register.errors.owner } : {})}
           />
           <OwnerSelect
             value={reviewer}
-            onChange={setReviewer}
-            {...(defaultErrors.reviewer ? { error: defaultErrors.reviewer } : {})}
+            onChange={(next) => {
+              setReviewer(next);
+              register.clearError('reviewer');
+            }}
+            {...(register.errors.reviewer ? { error: register.errors.reviewer } : {})}
             testId="create-default-reviewer"
             reviewer
           />
@@ -456,7 +426,6 @@ function EditForm({
     ownerSelection(target, 'reviewer'),
   );
   const [error, setError] = useState<string | null>(null);
-  const [defaultErrors, setDefaultErrors] = useState<DefaultErrors>({});
 
   const dirty =
     !isArchived &&
@@ -468,8 +437,6 @@ function EditForm({
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
-
-  const [keyError, setKeyError] = useState<string | null>(null);
 
   const updateMutation = useMutation({
     mutationFn: async () => {
@@ -494,11 +461,16 @@ function EditForm({
       await onSaved();
     },
     onError: (err) => {
-      setDefaultErrors(defaultFieldErrors(err));
       const reservedKey = externalKeyFieldError(err);
-      setKeyError(reservedKey);
+      // Owner/reviewer and reserved-key rejections go on their fields, the first focused (#3173, #2574); anything else stays the dialog message.
+      edit.setServerErrors({ ...defaultFieldErrors(err), ...(reservedKey ? { externalKey: reservedKey } : {}) });
       setError(reservedKey ? null : envelopeMessage(err));
     },
+  });
+  // A blank name is caught on the field, focused, before the server's dialog-level rejection (#2574 variant a+c).
+  const edit = useValidatedSubmit<RegistryFormValues>({
+    validate: (values) => (values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
+    onValid: () => updateMutation.mutate(),
   });
 
   const archiveMutation = useMutation({
@@ -508,7 +480,7 @@ function EditForm({
       await onSaved();
     },
     onError: (err) => {
-      setDefaultErrors(defaultFieldErrors(err));
+      edit.setServerErrors(defaultFieldErrors(err));
       setError(envelopeMessage(err));
     },
   });
@@ -524,69 +496,63 @@ function EditForm({
       <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
         data-testid={`edit-managed-system-form-${target.slug}`}
         className="space-y-3"
+        noValidate
         onSubmit={(e) => {
-          e.preventDefault();
           setError(null);
-          setKeyError(null);
-          setDefaultErrors({});
-          updateMutation.mutate();
+          edit.handleSubmit({ name, externalKey, owner, reviewer })(e);
         }}
       >
-        <div className="space-y-1">
-          <FieldLabel htmlFor={`ms-edit-name-${target.slug}`} tone="secondary">
-            이름
-          </FieldLabel>
-          <Input
-            id={`ms-edit-name-${target.slug}`}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            readOnly={isArchived}
-            data-testid={`name-input-${target.slug}`}
-          />
-        </div>
+        <FormField id={`ms-edit-name-${target.slug}`} label="이름" required={!isArchived} requiredMark="text" error={edit.errors.name}>
+          {(control) => (
+            <Input
+              {...control}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                edit.clearError('name');
+              }}
+              readOnly={isArchived}
+              data-testid={`name-input-${target.slug}`}
+            />
+          )}
+        </FormField>
         <OwnerSelect
           value={owner}
-          onChange={setOwner}
+          onChange={(next) => {
+            setOwner(next);
+            edit.clearError('owner');
+          }}
           knownTeamId={target.default_owner_team_id ?? undefined}
           managedSystemId={target.id}
-          {...(defaultErrors.owner ? { error: defaultErrors.owner } : {})}
+          {...(edit.errors.owner ? { error: edit.errors.owner } : {})}
           testId={`edit-default-owner-${target.slug}`}
         />
         <OwnerSelect
           value={reviewer}
-          onChange={setReviewer}
+          onChange={(next) => {
+            setReviewer(next);
+            edit.clearError('reviewer');
+          }}
           knownTeamId={target.default_reviewer_team_id ?? undefined}
           managedSystemId={target.id}
-          {...(defaultErrors.reviewer ? { error: defaultErrors.reviewer } : {})}
+          {...(edit.errors.reviewer ? { error: edit.errors.reviewer } : {})}
           testId={`edit-default-reviewer-${target.slug}`}
           reviewer
         />
-        <div className="space-y-1">
-          <FieldLabel htmlFor={`ms-edit-key-${target.slug}`} tone="secondary">
-            외부 키
-          </FieldLabel>
-          <Input
-            id={`ms-edit-key-${target.slug}`}
-            value={externalKey}
-            onChange={(e) => {
-              setExternalKey(e.target.value);
-              setKeyError(null);
-            }}
-            readOnly={isArchived}
-            aria-invalid={Boolean(keyError)}
-            aria-describedby={keyError ? `ms-edit-key-${target.slug}-error` : undefined}
-            data-testid={`external-key-input-${target.slug}`}
-          />
-          {keyError && (
-            <p
-              id={`ms-edit-key-${target.slug}-error`}
-              className="text-sm text-accent-danger"
-              data-testid={`external-key-error-${target.slug}`}
-            >
-              {keyError}
-            </p>
+        <FormField id={`ms-edit-key-${target.slug}`} label="외부 키" error={edit.errors.externalKey}>
+          {(control) => (
+            <Input
+              {...control}
+              value={externalKey}
+              onChange={(e) => {
+                setExternalKey(e.target.value);
+                edit.clearError('externalKey');
+              }}
+              readOnly={isArchived}
+              data-testid={`external-key-input-${target.slug}`}
+            />
           )}
-        </div>
+        </FormField>
         {error && (
           <p data-testid={`row-error-${target.slug}`} className="text-sm text-accent-danger">
             {error}

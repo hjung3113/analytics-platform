@@ -189,6 +189,7 @@ function invalidPanelConnections(instances: z.infer<typeof panelInstanceSchema>[
     if (ids.has(instance.id)) return 'panels instance ids must be unique';
     ids.add(instance.id);
     for (const output of instance.outputs) {
+      // Same format as @ap/contracts `panelOutputRef`; production code here imports no platform package (ADR-0096).
       const ref = `${instance.id}.${output.key}`;
       if (outputs.has(ref)) return 'panels output keys must be unique per instance';
       outputs.set(ref, { id: instance.id, shape: output.shape });
@@ -271,6 +272,7 @@ export const savedViewDraftSchema = z.discriminatedUnion('kind', [
     name,
     menuId: id,
     menuSchemaVersion: version,
+    myMenu: z.literal(true).optional(),
     context: contextSchema,
     savedScopeId: savedScopeId.optional(),
     page: pageSchema,
@@ -285,6 +287,7 @@ export const savedViewPatchSchema = z.strictObject({
   target: customGroupTarget.optional(),
   name: z.string().optional(),
   menuSchemaVersion: version.optional(),
+  myMenu: z.boolean().optional(),
   context: contextSchema.optional(),
   /** `null` clears it. */
   savedScopeId: savedScopeId.nullable().optional(),
@@ -318,6 +321,7 @@ const importLocal = command('importLocal', {
 
 const commandUnion = z.union([
   command('list', { key }),
+  command('listMyMenus', {}),
   command('get', { id }),
   command('save', { draft: savedViewDraftSchema }),
   command('update', { id, patch: savedViewPatchSchema, ...expected }),
@@ -326,6 +330,7 @@ const commandUnion = z.union([
   command('getDefaultId', { key }),
   command('setVisibility', { id, visibility: viewVisibilitySchema, ...expected }),
   command('requestOfficial', { id, ...expected }),
+  command('withdraw', { id, ...expected }),
   command('decide', { id, decision: z.enum(['approve', 'reject']), note: z.string().optional(), ...expected }),
   command('revoke', { id, ...expected }),
   command('listApprovalRequests', { key }),
@@ -360,6 +365,7 @@ const record = {
   context: contextSchema,
   savedScopeId: savedScopeId.optional(),
 };
+const menuViewRecord = z.strictObject({ ...record, kind: z.literal('menu-view'), menuId: id, menuSchemaVersion: version, myMenu: z.literal(true).optional(), page: pageSchema, chartOptions: chartOptionsSchema, layout: layoutSchema, panels: menuViewPanelsSchema, panelsUnreadable: z.literal(true).optional(), tables: tablesSchema.optional() });
 export const savedViewSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     ...record, context: z.never().optional(), kind: z.literal('custom-group'), savedScopeId, target: customGroupTarget,
@@ -367,14 +373,19 @@ export const savedViewSchema = z.discriminatedUnion('kind', [
     approval: z.literal('none'),
   }).omit({ context: true }),
   z.strictObject({ ...record, kind: z.literal('condition-set') }),
-  z.strictObject({ ...record, kind: z.literal('menu-view'), menuId: id, menuSchemaVersion: version, page: pageSchema, chartOptions: chartOptionsSchema, layout: layoutSchema, panels: menuViewPanelsSchema, panelsUnreadable: z.literal(true).optional(), tables: tablesSchema.optional() }),
+  menuViewRecord,
 ]);
-const capabilities = z.strictObject({ canView: z.boolean(), canCopy: z.boolean(), canEdit: z.boolean(), canShare: z.boolean(), canApprove: z.boolean(), canRevoke: z.boolean(), reason: z.string().optional() });
+const capabilities = z.strictObject({ canView: z.boolean(), canCopy: z.boolean(), canEdit: z.boolean(), canShare: z.boolean(), canApprove: z.boolean(), canRevoke: z.boolean(), canWithdraw: z.boolean().optional(), reason: z.string().optional() });
 export const savedViewEntrySchema = z.strictObject({ denied: z.literal(false).optional(), view: savedViewSchema, capabilities });
+const myMenuEntrySchema = savedViewEntrySchema.extend({
+  view: menuViewRecord.required({ myMenu: true }),
+  capabilities: capabilities.extend({ canView: z.literal(true) }),
+});
 /** Out of permission: id and reason only, never a title, owner or content. */
 const deniedView = z.strictObject({ id, denied: z.literal(true), reason: z.string() });
 export const savedViewListItemSchema = z.union([savedViewEntrySchema, deniedView]);
-const approvalRequest = z.strictObject({ viewId: id, requestedBy: z.string(), requestedAt: z.number(), targetVersion: version, changes: strings, rejectReason: z.string().optional() });
+// The server may omit approvedCopy until it checks access to the approved copy independently (#3251).
+const approvalRequest = z.strictObject({ viewId: id, requestedBy: z.string(), requestedAt: z.number(), targetVersion: version, changes: strings, approverSpace: id.optional(), rejectReason: z.string().optional(), approvedCopy: menuViewRecord.optional() });
 const groupEntry = z.strictObject({
   group: z.strictObject({ id, kind: z.enum(['org-team', 'custom']), name: z.string(), memberCount: z.number().int(), managerIds: strings.optional() }),
   members: z.array(groupMemberSchema),
@@ -401,6 +412,7 @@ const nullResult = result(z.null());
 /** Response schema by `op`; `ack` carries no value. Read commands resolve to the plain value and reject on transport failure. */
 export const savedViewResponseSchemas = {
   list: z.array(savedViewListItemSchema),
+  listMyMenus: z.array(myMenuEntrySchema),
   get: savedViewListItemSchema.nullable(),
   save: entryResult,
   update: entryResult,
@@ -409,6 +421,7 @@ export const savedViewResponseSchemas = {
   getDefaultId: z.string().nullable(),
   setVisibility: entryResult,
   requestOfficial: entryResult,
+  withdraw: entryResult,
   decide: entryResult,
   revoke: entryResult,
   listApprovalRequests: z.array(approvalRequest),

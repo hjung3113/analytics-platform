@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import type { ActionResult } from '@ap/contracts';
 import { useI18n, useMenuAction, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
-import { Button, Callout, Input, RadioGroup, RadioGroupItem, Textarea } from '@ap/ui';
+import { Button, Callout, Input, RadioGroup, RadioGroupItem, Textarea, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { ITEM_LIMITS, ITEM_TYPE_CODES, ITEM_TYPE_LABEL, itemCreate, itemDerive, itemRevise, type ItemDetail, type ItemTypeCode, type ItemWriteResult } from '../../endpoints';
 import { EvidenceEditor, Field, OwnerPicker, useCloseGuard, useDirtyReport } from './ItemFormParts';
 import { useSpecWords } from '../spec/SpecControls';
@@ -11,8 +11,9 @@ import { ItemRelations } from './ItemRelations';
 import { relationInputs, relationRowsOf, validateRelations } from './itemRelationModel';
 import { picksOf, subjectsPayload, toSubjectInputs, subjectErrorText, type SubjectPick } from './subjectModel';
 import { itemNoLabel, ownerText } from './itemModel';
+import { withFieldsSummary } from '../fieldRejection';
 import {
-  createInput, deriveForm, deriveInput, deriveNotice, emptyForm, mapItemErrors, ownerLine, reviseForm, reviseInput, validateForm,
+  createInput, deriveForm, deriveInput, deriveNotice, emptyForm, itemErrorText, mapItemErrors, ownerLine, reviseForm, reviseInput, validateForm,
   type FormErrors, type WriteForm, type WriteMode,
 } from './itemWriteModel';
 
@@ -34,6 +35,23 @@ export type ItemWriteDraft = {
 };
 
 const EMPTY_DRAFT: ItemWriteDraft = { form: emptyForm(''), picks: [], relations: [], baseVersion: '' };
+/** The draft as `useValidatedSubmit` sees it: its errors are keyed by control, not by draft property. */
+type SubmittedDraft = ItemWriteDraft & Record<string, unknown>;
+
+/**
+ * Local error keys of a row list to drop for an edit. Row errors are keyed by index (`<prefix>.<i>` or `<prefix>.<i>.<field>`), so
+ * adding or removing a row (which shifts the keys) drops every error of the list; otherwise only the edited row or field loses its error.
+ */
+function changedRowKeys<Row extends object>(prefix: string, listKey: string, before: readonly Row[], after: readonly Row[], keys: readonly string[]): string[] {
+  const own = keys.filter(key => key === listKey || key.startsWith(`${prefix}.`));
+  if (before.length !== after.length) return own;
+  return own.filter(key => {
+    if (key === listKey) return false;
+    const [, index, field] = key.split('.');
+    const was = before[Number(index)], now = after[Number(index)];
+    return field === undefined ? JSON.stringify(was) !== JSON.stringify(now) : was?.[field as keyof Row] !== now?.[field as keyof Row];
+  });
+}
 
 function initialDraftOf(target: ItemWriteTarget): ItemWriteDraft {
   return {
@@ -66,6 +84,7 @@ type WriteDraftHandle = ReturnType<typeof useItemWriteDraft>;
 type Guard = ReturnType<typeof useCloseGuard>;
 function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWriteTarget; draftState: WriteDraftHandle; onReload: () => void; guard: Guard }) {
   const { setPage, navigate, linkTo, toast } = usePlatform();
+  const ime = useImeEnterGuard();
   const create = useMenuAction(itemCreate), revise = useMenuAction(itemRevise), derive = useMenuAction(itemDerive);
   const uid = useId(), w = useSpecWords();
   const mode: WriteMode = target.mode;
@@ -76,8 +95,12 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
     const nextForm = update(held.form);
     return nextForm.modelId !== held.form.modelId ? { ...held, form: nextForm, picks: [] } : { ...held, form: nextForm };
   });
-  const setPicks = (next: SubjectPick[]) => setDraft(held => ({ ...held, picks: next }));
-  const setRelations = (next: typeof initialDraft.relations) => setDraft(held => ({ ...held, relations: next }));
+  // Relation and subject edits drop their own local errors like `set` does (#2574 C6).
+  const setPicks = (next: SubjectPick[]) => { local.clearError('subjects'); setDraft(held => ({ ...held, picks: next })); };
+  const setRelations = (next: typeof initialDraft.relations) => {
+    for (const key of changedRowKeys('relations', 'relations', relations, next, Object.keys(local.errors))) local.clearError(key);
+    setDraft(held => ({ ...held, relations: next }));
+  };
   const [initialRelations] = useState(() => JSON.stringify(initialDraft.relations));
   const { t } = useI18n();
   const { setDiscard } = guard;
@@ -85,7 +108,7 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
   const ownerModelId = target.mode === 'revise' ? target.detail.item.owner.modelId : form.modelId;
   // Capture the detail snapshot when reload is requested so a restored v1 draft still waits for refetch before adopting v2+.
   const [reloadBaseDetail, setReloadBaseDetail] = useState<ItemDetail | null>(null);
-  const [errors, setErrors] = useState<FormErrors>({});
+  const [serverErrors, setServerErrors] = useState<FormErrors>({});
   const [banner, setBanner] = useState<Banner | null>(null);
   useLayoutEffect(() => {
     if (reloadBaseDetail !== null && target.mode === 'revise' && target.detail !== reloadBaseDetail && target.detail.item.version !== baseVersion) {
@@ -96,7 +119,18 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
   }, [reloadBaseDetail, target, baseVersion, setDraft]);
   useDirtyReport(draft, guard.markDirty, initialDraft);
   const busy = create.pending || revise.pending || derive.pending;
-  const set = (patch: Partial<WriteForm>) => { setForm(f => ({ ...f, ...patch })); };
+  const set = (patch: Partial<WriteForm>) => {
+    // #2574 C6: an edited field drops its own local error; evidence errors are keyed by row, so a row edit clears that row's
+    // changed fields and adding or removing a row (which shifts the keys) clears every evidence error.
+    for (const key of Object.keys(patch)) {
+      if (key === 'modelId' || key === 'softwareId' || key === 'ownerKind') local.clearError('owner');
+      else if (key !== 'evidence') local.clearError(key);
+    }
+    // «관찰 사실과 기대·기준 중 하나» sits on 관찰 사실 but is answered by either field.
+    if ('expected' in patch && local.errors['observation'] === itemErrorText('required_one')) local.clearError('observation');
+    if (patch.evidence) for (const key of changedRowKeys('evidence', 'evidenceList', form.evidence, patch.evidence, Object.keys(local.errors))) local.clearError(key);
+    setForm(f => ({ ...f, ...patch }));
+  };
   const err = (key: string) => errors[key];
   const describedBy = (key: string) => (err(key) ? `${uid}-${key}-error` : undefined);
 
@@ -105,7 +139,7 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
     else guard.force();
   };
   function settle<T>(res: ActionResult<T>, onOk: (data: T | null) => void) {
-    if (res.outcome === 'ok') { discard(); setBanner(null); setErrors({}); guard.release(() => onOk(res.data)); return; }
+    if (res.outcome === 'ok') { discard(); setBanner(null); setServerErrors({}); guard.release(() => onOk(res.data)); return; }
     if (res.outcome === 'conflict') { setBanner({ kind: 'conflict' }); return; }
     const subjectErrors = res.outcome === 'invalid' ? res.fieldErrors.filter(e => e.path[0] === 'subjects') : [];
     const mapped = res.outcome === 'invalid' ? mapItemErrors(res.fieldErrors.filter(e => e.path[0] !== 'subjects' && e.path[0] !== 'relations'), CONTENT_FIELDS, form.evidence.length) : {};
@@ -114,30 +148,42 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
       const key = e.path[1] !== undefined ? `relations.${e.path[1]}` : 'relations';
       mapped[key] = w('Event 관계 기록의 종류와 Event 키를 확인하세요.', 'Check the relation kind and Event keys.');
     }
-    setErrors(mapped);
+    // Like the spec drawers' problem line: one form-level alert when the server marks fields (`subjects` announces itself).
+    setServerErrors(withFieldsSummary(mapped, ['subjects']));
     if (res.outcome === 'invalid' && Object.keys(mapped).length > 0) { setBanner(null); return; }
     setBanner({ kind: 'failed', text: failureText(res.outcome), ...(res.retry ? { retry: () => { const retry = res.retry; if (retry) void retry().then(next => settle(next as ActionResult<T>, onOk)).catch(() => undefined); } } : {}) });
   }
-  const save = () => {
-    const found = { ...validateForm(form, mode), ...(mode !== 'derive' ? validateRelations(relations) : {}) };
-    const subjectPayload = target.mode === 'revise' ? subjectsPayload(ownerModelId, target.detail.subjects, picks) : null;
-    if (subjectPayload?.send && subjectPayload.blocked.length) found['subjects'] = w('대상 목록을 바꾸려면 사라진 대상을 먼저 빼 주세요.', 'Remove missing targets before changing the subject list.');
-    setErrors(found);
-    if (Object.keys(found).length > 0) { setBanner(null); return; }
+  const subjectPayloadOf = (held: SubjectPick[] = picks) => (target.mode === 'revise' ? subjectsPayload(ownerModelId, target.detail.subjects, held) : null);
+  // #2574: the SDK validator checks the submitted draft and focuses the first invalid control. Its errors are keyed by control
+  // (title, evidence rows…), not by draft property; server errors stay apart and clear on each submit.
+  const local = useValidatedSubmit<SubmittedDraft>({
+    validate: held => {
+      const found: FormErrors = { ...validateForm(held.form, mode), ...(mode !== 'derive' ? validateRelations(held.relations) : {}) };
+      const subjectPayload = subjectPayloadOf(held.picks);
+      if (subjectPayload?.send && subjectPayload.blocked.length) found['subjects'] = w('대상 목록을 바꾸려면 사라진 대상을 먼저 빼 주세요.', 'Remove missing targets before changing the subject list.');
+      return found;
+    },
+    onValid: () => send(),
+  });
+  const errors: FormErrors = { ...serverErrors };
+  for (const [key, message] of Object.entries(local.errors)) if (message) errors[key] = message;
+  const submitLocal = local.handleSubmit(draft);
+  const send = () => {
+    const subjectPayload = subjectPayloadOf();
     if (target.mode === 'create') {
-      void create.run({ ...createInput(form), subjects: toSubjectInputs(ownerModelId, picks), relations: relationInputs(relations) }).then(res => settle(res, data => { toast('기술 Item을 등록했습니다', 'info'); goToItem(data); })).catch(() => undefined);
+      void create.run({ ...createInput(form), subjects: toSubjectInputs(ownerModelId, picks), relations: relationInputs(relations) }).then(res => settle(res, data => { toast('기술 Item을 등록했습니다'); goToItem(data); })).catch(() => undefined);
     } else if (target.mode === 'revise') {
       const { detail } = target;
       void revise.run({ ...reviseInput(detail.item.id, form), ...(subjectPayload?.send ? { subjects: subjectPayload.subjects } : {}), ...(JSON.stringify(relations) !== initialRelations ? { relations: relationInputs(relations) } : {}) }, { expectedVersion: baseVersion })
-        .then(res => settle(res, () => { toast('새 리비전을 저장했습니다', 'info'); setPage({ drawer: null, rev: null }); })).catch(() => undefined);
+        .then(res => settle(res, () => { toast('새 리비전을 저장했습니다'); setPage({ drawer: null, rev: null }); })).catch(() => undefined);
     } else {
       const { detail } = target;
-      void derive.run(deriveInput(detail.item.id, detail.revision.revisionNo, form)).then(res => settle(res, data => { toast('관련 Item을 작성했습니다', 'info'); goToItem(data); })).catch(() => undefined);
+      void derive.run(deriveInput(detail.item.id, detail.revision.revisionNo, form)).then(res => settle(res, data => { toast('관련 Item을 작성했습니다'); goToItem(data); })).catch(() => undefined);
     }
   };
 
   const latest = target.mode === 'revise' ? target.detail.item.latestRevisionNo : 0;
-  return <form className="flex min-h-full flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); if (!busy && banner?.kind !== 'conflict') save(); }}>
+  return <form className="flex min-h-full flex-col gap-4" noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onSubmit={event => { if (busy || banner?.kind === 'conflict') { event.preventDefault(); return; } setServerErrors({}); setBanner(null); submitLocal(event); }}>
     {restored && <Callout tone="blue" title={t('sessionDraftRestoredTitle')}>{t('sessionDraftRestored')}</Callout>}
     {banner?.kind === 'conflict' && <Callout tone="amber" title="다른 사람이 먼저 고쳤습니다"
       action={<Button type="button" size="sm" variant="secondary" onClick={() => { if (target.mode === 'revise') setReloadBaseDetail(target.detail); onReload(); }}>최신 불러오기</Button>}>

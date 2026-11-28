@@ -37,9 +37,10 @@ export const ADMIN_PERMISSIONS_COPY = {
   revokeConfirmTitle: '권한 취소 확인',
   revokeConfirm: '권한 취소',
   cancel: '취소',
-  /** `system` is null for a grant that covers every system. Labeled parts avoid particle and suffix clashes with names. */
-  revokeImpact: (target: string, system: string | null, permission: string) =>
-    `대상 ${target} · 시스템 ${system ?? '전체'} · 권한 ${permission} — 취소하면 이 권한으로 하던 작업을 더 이상 할 수 없습니다.`,
+  revokeScopeAll: '시스템 전체',
+  /** `scope` is the formatted grant scope. Labeled parts avoid particle and suffix clashes with names. */
+  revokeImpact: (target: string, scope: string, permission: string) =>
+    `대상 ${target} · ${scope} · 권한 ${permission} — 취소하면 이 권한으로 하던 작업을 더 이상 할 수 없습니다.`,
   liftDeny: '차단 해제',
   reasonPlaceholder: '처리 사유를 입력하세요.',
   revokeSuccess: '권한을 취소했습니다.',
@@ -57,6 +58,9 @@ export const ADMIN_PERMISSIONS_COPY = {
     policyCitation: '정책 근거',
     peerReviewerAbsence: '동료 검토자 부재 사유',
     required: '— (필수)',
+    forbidden: '운영 정책에서 직접 승인을 금지합니다. 다른 관리자가 이 요청을 승인해야 합니다.',
+    /** Why «직접 승인 확정» is disabled while the two audit fields are short (#2574). */
+    incomplete: '정책 근거와 동료 검토자 부재 사유를 각각 8자 이상 입력하면 승인할 수 있습니다.',
   },
   riskReview: {
     findingRoleRequired: '승인해도 요청자는 Finding 목록·상세를 열 수 없습니다. Developer 이상 역할이 필요합니다.',
@@ -159,6 +163,16 @@ export const ADMIN_PERMISSIONS_COPY = {
     success: '권한을 부여했습니다.',
     error: '권한을 부여하지 못했습니다. 입력한 내용을 확인하고 다시 시도해 주세요.',
     sessionLoading: '세션 정보를 확인하는 중입니다.',
+    // Why «권한 부여» is disabled, named on the button (#2574). One reason at a time, in the order the form is filled.
+    blocked: {
+      select: '부여할 권한과 범위를 선택하세요.',
+      preflight: '진행 중인 권한 요청 검토나 차단 해제를 먼저 마쳐야 합니다.',
+      reason: '사유를 입력하세요.',
+      expiration: '만료일을 오늘 이후 날짜로 고치거나 비우세요.',
+      selfEnvelope: '정책 근거와 동료 검토자 부재 사유를 입력하세요.',
+      governance: '관리자 권한 부여 확인란을 선택하세요.',
+      pending: '권한을 부여하는 중입니다.',
+    },
   },
 } as const;
 

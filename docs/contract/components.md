@@ -7,6 +7,10 @@
 
 ## 13. Shared Component Layers
 
+| 컴포넌트 | 역할 |
+| --- | --- |
+| `ApprovalReviewPanel` (`@ap/components`, #2765) | 신청자·시간·공유 대상, 승인본과의 차이, 저장된 지표 버전, 시스템 승인 단계, 승인본 전환을 그린다. `ApprovalReviewFrame` (`@ap/shell`)은 검토 머리와 승인·반려·신청 거두기를 맡는다. [진입·복원 계약](kernel.md#21-saved-view-contract). |
+
 ### 페이지 조건 레이어 (Candidate, #2339)
 
 `PageConditionLayer`는 `PageConditionCategories`의 선언 순서·범주별 「지우기」·section 접기를 담는 비모달 편집 표면이다. 제목은 「페이지 조건」이며 전역 Context(기간·Scope·Condition·Selection 등)는 읽기 전용 요약과 「조회 조건에서 바꾸기」 진입으로만 제공한다. 전역 편집은 기존 Context 바에서 한다. body overlay의 위치·폭·쌓임은 [Layout §8](layout.md#8-shell-slots)이 소유한다. 적용 모드에서 층이 열려 있는 동안 조회 줄의 「적용」은 같은 자리에서 비활성이 되고(`QueryBarExtension.applyHint`, 툴팁·보조 설명) 층 바닥 「적용」이 하나뿐인 적용 동작으로 남는다(같은 draft·같은 `apply`). 층 머리의 전역 Context 요약은 적용 대기 중인 조회 조건 변경 건수를 함께 알린다. 둘 다 시안 단계의 Candidate이며 소유자 확인으로 되돌릴 수 있다.
@@ -207,7 +211,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 저장된 뷰 선택 조각은 `ViewSelector`로 공개돼 있다(`@ap/components`, §21 Decided, #1011). 기존 버튼 대신 다른 도구 동작에서 선택기를 열려면 `picker?: { open, onOpenChange, anchorRef, note? }`를 넘긴다(#2539). 선택기와 저장 메뉴는 그 앵커에 열리고 닫힐 때 포커스를 돌려준다. `note`는 선택기에 뷰의 상태와 함께 표시하는 선택 설명이다. `picker`를 생략하면 선택·저장 버튼을 기존 위치에 그린다. 저장소 구현과 실서버 검증 범위는 §21 및 `.planning/README.md`를 따른다.
 
-`FacetedSetDialog`의 `applyMode?: 'manual' | 'direct'`는 기본 `manual`이다. `direct`는 편집 후 표의 규칙 결과가 준비될 때까지 기본 버튼을 진행 중으로 표시한다. 준비되면 적용 버튼 한 번으로 선택을 제출한다. 규칙 모드의 `조건 적용 · N대`는 현재 규칙에 맞는 결과 수를, 고정 모드의 `고정 N대 적용`은 체크한 ID 수를 표시한다. 고정 모드의 수에는 현재 규칙 밖에 남겨 둔 체크 ID도 포함된다. 별도 조회 단계 없이 결과 표를 계속 표시한다. Escape는 마지막으로 연 분류를 먼저 닫고 대화창은 다음 Escape에서 닫는다. `initialFacet?: string`으로 기존 facet id를 넘기면 열 때 그 분류를 펼친다. 생략하거나 알 수 없는 id면 기존 선택에 따라 펼친다(#2539).
+`FacetedSetDialog`의 `applyMode?: 'manual' | 'direct'`는 기본 `manual`이다. `direct`는 편집 후 표의 규칙 결과가 준비될 때까지 기본 버튼을 진행 중으로 표시한다. 준비되면 적용 버튼 한 번으로 선택을 제출한다. 규칙 모드의 `조건 적용 · N대`는 현재 규칙에 맞는 결과 수를, 고정 모드의 `고정 N대 적용`은 체크한 ID 수를 표시한다. 고정 모드의 수에는 현재 규칙 밖에 남겨 둔 체크 ID도 포함된다. 별도 조회 단계 없이 결과 표를 계속 표시한다. Escape는 마지막으로 연 분류를 먼저 닫고 대화창은 다음 Escape에서 닫는다. `initialFacet?: string`으로 기존 facet id를 넘기면 열 때 그 분류를 펼친다. 생략하거나 알 수 없는 id면 기존 선택에 따라 펼친다(#2539). `selectAllResults?: boolean`(기본 `false`, `allowFixed`와 함께)을 켜면 결과 표 머리글에 3상태 체크박스 «조회된 {kind} {count} 전체 선택»과 «조회된 {kind} 선택 해제»가 생긴다. 둘은 그려진 행이 아니라 조회 결과 전체에 적용하고, 결과를 고정 ID로 담거나 결과 안 고정 ID만 뺀다. 조건 밖 고정 ID는 남는다. 결과가 낡았거나 불러오는 중이면 둘 다 막는다. 분류 축의 «전체»와 이름이 구별된다. 체크 없이 적용하면 지금처럼 규칙이다([ADR-0164](../adr/0164-target-picker-dialog-and-custom-groups.md), #3199).
 
 분류 버튼은 들여쓰기 없이 한 줄(넘치면 줄바꿈)로 놓고, 분류끼리는 AND다. 각 값의 개수는 다른 분류 조건을 모두 만족하는 항목 수이며, 0이 된 값은 숨기지 않고 흐리게 남긴다(#2600). 좁힌 분류 버튼에는 첫 값과 나머지 개수(«외 N»), 제한 없는 분류에는 후보 개수가 보인다. 선택적 `settingsSlot`은 편집 중인 값과 결과 준비 상태를 받아 적용 버튼 위에 설정을 렌더링하고, 설정값이 유효하지 않을 때 적용을 비활성화할 수 있다(#2586).
 
@@ -302,11 +306,11 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 ### PanelSettingsDrawer (Decided, #2762)
 
-`PanelWorkspacePanel.onOpenSettings`를 선언하면 패널 ⋯ 메뉴에 «패널 설정»이 생긴다. 단일 차트와 패널이 머리줄을 공유하면 차트의 «더보기»에 이 항목을 둔다. `PanelSettingsDrawer`는 패널 이름을 제목으로 쓰고, 공용 상세 슬롯에 `Inspector` 스택의 «연결» 구역을 연다. Escape로 닫으면 서랍을 연 ⋯ 또는 «더보기» 버튼으로 포커스가 돌아간다. 다른 상세가 열리면 설정 서랍을 닫는다. 소비자는 조회·Context 변경 시 서랍을 닫고, 검사를 통과한 `MenuViewPanels` 편집은 저장된 뷰 슬롯에 남긴다.
+`PanelWorkspacePanel.onOpenSettings`를 선언하면 패널 ⋯ 메뉴에 «패널 설정»이 생긴다. 단일 차트와 패널이 머리줄을 공유하면 차트의 «더보기»에 이 항목을 둔다. `PanelSettingsDrawer`는 패널 이름을 제목으로 쓰고, 공용 상세 슬롯에 `Inspector` 스택의 «연결» 구역을 연다. Escape로 닫으면 서랍을 연 ⋯ 또는 «더보기» 버튼으로 포커스가 돌아간다. 서랍을 여닫는 것만으로는 배치가 묶음을 다시 만들지 않는다(#3166). 서랍이 열린 동안 묶음 머리줄이 다시 그려졌으면 같은 묶음의 새 버튼으로 돌아간다(#3140). 서랍이 닫혀 작업 영역이 좁은 배치 폭을 넘어 배치가 묶음을 다시 만들어도, 사용자가 포커스나 포인터를 옮기기 전까지는 같은 묶음의 새 버튼에 남는다. 그 밖에 배치가 묶음을 다시 만들면서 포커스된 ⋯ 또는 «더보기»를 없애면 포커스는 그 묶음의 탭으로 간다(묶음 머리줄 안으로는 옮기지 않는다: 보드는 칸 머리의 포커스를 칸 선택으로 받는다). 다른 상세가 열리면 설정 서랍을 닫는다. 소비자는 조회·Context 변경 시 서랍을 닫고, 검사를 통과한 `MenuViewPanels` 편집은 저장된 뷰 슬롯에 남긴다.
 
-새 연결의 발신 출력은 소비자가 `sourceReference`로 지정한다(`<인스턴스 id>.<출력 키>`). 저장된 연결은 기존 `from`을 유지한다.
+새 연결의 발신 출력은 소비자가 `sourceReference`로 지정한다(`<인스턴스 id>.<출력 키>`, `@ap/contracts` `panelOutputRef`로 만든다). 저장된 연결은 기존 `from`을 유지한다.
 
-저장 슬롯이 후보 그래프를 따로 구성하면 소비자가 `projectCandidate`를 지정한다. 서랍은 편집한 패널을 이 함수에 넘기고 반환된 그래프를 검사한다. 검사를 통과한 그래프는 `onChange`로 전달한다. 기본 동작은 `value`에서 편집한 패널의 입력을 교체한다.
+저장 슬롯이 후보 그래프를 따로 구성하면 소비자가 `projectCandidate`를 지정한다. 서랍은 편집한 패널을 이 함수에 넘기고 반환된 그래프를 검사한다. 검사를 통과한 그래프는 `onChange`로 전달한다. 기본 동작은 `value`에서 편집한 패널의 입력을 교체한다. `onChange`의 둘째 인수 `{ section }`은 편집한 구역(`'mapping' | 'shape' | 'connections'`, 타입 `PanelSettingsSection`)을 알린다(#3124). 매핑·모양은 차트 원천만 바꾸고 연결은 패널이 받는 입력을 바꾼다. 매핑 초안이 거절된 채 남아 있으면 «연결» 저장이 그 초안도 함께 반영하므로, `connections`는 «원천이 그대로»를 뜻하지 않는다. 구역마다 저장 규칙이 다른 소비자는 그래프를 비교해 추정하지 않고 이 값을 읽는다.
 
 소비자는 `validateCandidate?: (candidate: MenuViewPanels) => Text | undefined`로 저장 후보에 적용할 검사를 추가할 수 있다(#3004). 서랍은 투영을 마친 그래프를 넘긴다. `Text`를 받으면 그 사유를 알리고 편집을 반영하지 않는다. 함수를 생략하거나 `undefined`를 받으면 SDK가 그래프를 검사하고 거르기 연결의 순환 등 기존 오류를 표시한다.
 
@@ -336,7 +340,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 폼 검증 조각은 모두 옵트인이고 기존 기본값은 바뀌지 않는다.
 
 - `FieldLabel`·`FormField`의 `requiredMark?: 'asterisk' | 'text'` 기본값은 `'asterisk'`다. `'text'`는 «· 필수»를 표시하고, `requiredText`로 소비자가 Kernel i18n의 `requiredMark` 번역을 넘길 수 있다. `FormField.showRequiredMark`는 입력의 `aria-required`를 유지하면서 외부 라벨에 이미 표시한 시각 표식을 숨길 때만 사용하며 기본값은 `true`다. `RequiredMark`는 두 표식 모양을 같은 방식으로 그린다. `FormField.errorRole="alert"`은 단일 서버 거절에만 사용하고 여러 필드의 입력 검증에는 사용하지 않는다. `@ap/kernel` 메시지 `requiredMark`는 ko/en을 제공한다.
-- `useValidatedSubmit({ validate, onValid })`는 제출 값을 검증하고 필드별 `errors`와 `handleSubmit(values)`를 돌려준다. 오류가 있으면 렌더 후 폼 안의 첫 `[aria-invalid="true"]` 컨트롤로 포커스를 옮긴다. 한 필드를 수정할 때는 `clearError(field)`로 그 오류만 지우고, `clearErrors()`는 닫기·초기화·모드 변경처럼 폼 전체가 리셋될 때 사용한다. `FormField`의 render-prop `control`을 실제 입력에 펼쳐야 한다.
+- `useValidatedSubmit({ validate, onValid })`는 제출 값을 검증하고 필드별 `errors`와 `handleSubmit(values)`를 돌려준다. 오류가 있으면 렌더 후 폼 안의 `[aria-invalid="true"]` 컨트롤 중 꺼지지 않은(`:disabled`가 아닌) 첫 컨트롤로 포커스를 옮긴다(꺼진 칸은 포커스를 받을 수 없다, #2574). 한 필드를 수정할 때는 `clearError(field)`로 그 오류만 지우고, `clearErrors()`는 닫기·초기화·모드 변경처럼 폼 전체가 리셋될 때 사용한다. 서버가 거절한 칸은 옵트인 `setServerErrors(errors)`로 같은 `errors`에 두면 같은 규칙으로 첫 칸에 포커스가 간다(`{}`로 지움, #3173). `FormField`의 render-prop `control`을 실제 입력에 펼쳐야 한다.
 - 선택 적용 가능한 의사결정 규칙 조각(`DecisionRuleKind`, `createDecisionUndoToastAction`, `DecisionReasonField`, `requiredDecisionReasonError`, `DecisionImpactConfirmDialog`)의 공개 API와 사용법은 [`@ap/ui` 문서](../../packages/sdk/ui/docs/decision-rules.md)를 따른다.
 - `Button.disabledReason?: ReactNode`는 버튼이 `disabled` 또는 `loading`일 때만 보이는 설명을 그려 `aria-describedby`로 연결한다. 이 prop을 전달하면 설명이 숨겨져 있는 동안에도 같은 wrapper를 유지해 버튼 노드와 ref가 바뀌지 않는다. 입력 오류 때문에 제출을 막는 방식 대신 제출 시 필드 오류를 보인다.
 - `validateLines(text, rule, { maxLines, maxLinesMessage? })`는 CRLF·LF·CR 줄을 1부터 검사하고 상한 다음 줄을 오류로 보고한다. 마지막 줄바꿈 하나로 생긴 빈 줄은 세지 않으며, 상한 뒤 내용을 조용히 버리지 않는다. `LineErrorList`는 선택적 `id`를 받고 처음 5개 오류와 «외 n건»을 표시하며 `messages`로 Kernel `lineError`·`lineErrorMore` 번역을 연결할 수 있다. 상한 메시지는 Kernel `lineLimitExceeded`를 넘긴다.

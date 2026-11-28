@@ -52,6 +52,24 @@
         },
         "op": {
           "type": "string",
+          "const": "listMyMenus"
+        }
+      },
+      "required": [
+        "version",
+        "op"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "op": {
+          "type": "string",
           "const": "get"
         },
         "id": {
@@ -332,6 +350,10 @@
                   "type": "integer",
                   "minimum": -9007199254740991,
                   "maximum": 9007199254740991
+                },
+                "myMenu": {
+                  "type": "boolean",
+                  "const": true
                 },
                 "context": {
                   "type": "object",
@@ -1063,6 +1085,9 @@
               "type": "integer",
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
+            },
+            "myMenu": {
+              "type": "boolean"
             },
             "context": {
               "type": "object",
@@ -1973,6 +1998,35 @@
         },
         "op": {
           "type": "string",
+          "const": "withdraw"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedVersion": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "id",
+        "expectedVersion"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "op": {
+          "type": "string",
           "const": "decide"
         },
         "id": {
@@ -2471,6 +2525,10 @@
                         "type": "integer",
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
+                      },
+                      "myMenu": {
+                        "type": "boolean",
+                        "const": true
                       },
                       "context": {
                         "type": "object",

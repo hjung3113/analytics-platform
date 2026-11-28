@@ -205,8 +205,12 @@ describe('부여 목록 — Site·공정 grants', () => {
 
     await waitFor(() => expect(screen.getAllByText('카탈로그에 없음')).toHaveLength(2));
     expect(screen.getAllByText('Site SITE-Z · 공정 RZ9')).toHaveLength(2);
-    await user.type(await screen.findByLabelText('사유 · 필수'), '카탈로그에서 빠진 공정 정리');
+    // #2574 variant b: the empty reason is named under the disabled button.
+    const reasonInput = await screen.findByLabelText('사유 · 필수');
+    expect(screen.getByTestId('permission-grants-submit')).toHaveAccessibleDescription('사유를 입력해 주세요.');
+    await user.type(reasonInput, '카탈로그에서 빠진 공정 정리');
     const revoke = screen.getByTestId('permission-grants-submit');
+    expect(revoke).not.toHaveAccessibleDescription('사유를 입력해 주세요.');
     expect(revoke).toHaveTextContent('권한 취소');
     await user.click(revoke);
     const confirmation = await screen.findByRole('alertdialog', { name: '권한 취소 확인' });
@@ -215,6 +219,48 @@ describe('부여 목록 — Site·공정 grants', () => {
 
     await waitFor(() =>
       expect(requests.some((r) => r.method === 'POST' && r.path === `/permissions/grants/${REMOVED_ID}/revoke`)).toBe(true),
+    );
+  });
+
+  it('distinguishes same-actor Space grants in the list, detail and revoke confirmation', async () => {
+    const user = userEvent.setup();
+    const items = [
+      { id: IN_CATALOG_ID, scope_space: 'analysis' },
+      { id: REMOVED_ID, scope_space: 'operations' },
+    ].map((space) =>
+      permissionGrantAdminItemSchema.parse({
+        ...space,
+        actor_id: SCOPE_ACTOR,
+        capability: 'saved_view.approve',
+        managed_system_id: null,
+        scope_kind: 'space',
+        in_catalog: true,
+        granted_by_actor_id: ADMIN_ID,
+        granted_at: SCOPE_AT,
+        expires_at: null,
+      }),
+    );
+    const respond = apiRequestMock.getMockImplementation();
+    apiRequestMock.mockImplementation((method, path, parser, options) =>
+      method === 'GET' && path === '/permissions/grants'
+        ? Promise.resolve({ data: parser.parse({ items }) })
+        : respond?.(method, path, parser, options),
+    );
+    renderScreen(`/admin/permissions/grants?selected=${REMOVED_ID}`);
+    expect(await screen.findAllByText('업무 시스템 operations')).toHaveLength(2);
+    expect(screen.getByText('업무 시스템 analysis')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('사유 · 필수'), '운영 권한 정리');
+    await user.click(screen.getByTestId('permission-grants-submit'));
+    const confirmation = await screen.findByRole('alertdialog', { name: '권한 취소 확인' });
+    expect(confirmation).toHaveTextContent('업무 시스템 operations');
+    expect(confirmation).not.toHaveTextContent('업무 시스템 analysis');
+    await user.click(within(confirmation).getByRole('button', { name: '권한 취소' }));
+    await waitFor(() =>
+      expect(requests).toContainEqual(expect.objectContaining({
+        method: 'POST',
+        path: `/permissions/grants/${REMOVED_ID}/revoke`,
+      })),
     );
   });
 
