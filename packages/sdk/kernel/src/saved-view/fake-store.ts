@@ -1,11 +1,11 @@
 // Test double for the Saved View port, exported through `@ap/kernel/testing` (ADR-0040). Capabilities are granted per object, like a real store.
 import type { ApprovalRequestInfo, GroupMember, Result, SavedView, SavedViewDraft, SavedViewEntry, SavedViewListItem, SavedViewStore, ViewCapabilities, ViewGroupEntry } from '@ap/contracts';
-import { validateSavedView } from '@ap/contracts';
+import { canTransition, validateSavedView } from '@ap/contracts';
 import { jsonEqual } from '../json-equal';
 
 const FAKE_WRITER_ID = 'u1';
 const canWithdraw = (view: SavedView, userId: string) =>
-  view.kind !== 'custom-group' && view.ownerId === userId && view.approval === 'pending';
+  view.kind !== 'custom-group' && view.ownerId === userId && canTransition(view.approval, 'withdraw');
 
 /** Capabilities the fake grants an object unless `caps` says otherwise: view, copy, edit and share; no approve or revoke. */
 export const testViewCapabilities: ViewCapabilities = { canView: true, canCopy: true, canEdit: true, canShare: true, canApprove: false, canRevoke: false };
