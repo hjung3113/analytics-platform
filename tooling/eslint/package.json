@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@ap/tsconfig": "workspace:*",
-    "@types/node": "^26.6.3",
+    "@types/node": "^22.20.7",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   }
