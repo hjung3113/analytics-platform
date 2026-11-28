@@ -924,6 +924,62 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
       return (await call(owner, 'requestOfficial', { id: view.id, expectedVersion: view.version })).value.view;
     }
 
+    describe('approved copy in the approval queue (#3251)', () => {
+      async function proposeEdit() {
+        const first = await request(alice, menuDraft('Published copy'));
+        const approved = await call(admin, 'decide', {
+          id: first.id, expectedVersion: first.version, decision: 'approve',
+        });
+        expect(approved).toMatchObject({ ok: true, value: { view: { approval: 'approved' } } });
+        const edited = await call(alice, 'update', {
+          id: first.id,
+          expectedVersion: approved.value.view.version,
+          patch: { name: 'Pending edit', layout: { changed: true } },
+        });
+        expect(edited).toMatchObject({ ok: true, value: { view: { approval: 'pending' } } });
+        return edited.value.view;
+      }
+
+      it('returns the approved get payload alongside an actionable edit', async () => {
+        const approver = await account('user');
+        expect((await grantApprover(approver)).statusCode).toBe(201);
+        const pending = await proposeEdit();
+        const { view: published } = await call(bob, 'get', { id: pending.id });
+        expect(published).toMatchObject({ name: 'Published copy', approval: 'approved', layout: null });
+        expect(await call(approver, 'get', { id: pending.id })).toMatchObject({
+          view: { name: 'Pending edit', approval: 'pending' }, capabilities: { canApprove: true },
+        });
+        const queue = await call(approver, 'listApprovalRequests', { key: KEY });
+        const row = queue.find((item: Any) => item.viewId === pending.id);
+        expect(row).toMatchObject({ targetVersion: pending.version });
+        expect(row.approvedCopy).toEqual(published);
+      });
+
+      it('keeps the actionable edit when object visibility denies the approved copy', async () => {
+        const approver = await account('user');
+        expect((await grantApprover(approver)).statusCode).toBe(201);
+        const pending = await proposeEdit();
+        // Official copies are normally public in the workspace. Narrow the stored visibility
+        // to isolate the proposal's approval access from the published copy's object ACL.
+        await q("update platform.saved_views set visibility_kind = 'private' where id = $1", [pending.id]);
+        expect(await call(bob, 'get', { id: pending.id })).toEqual({
+          id: pending.id, denied: true, reason: 'no-access',
+        });
+        const queue = await call(approver, 'listApprovalRequests', { key: KEY });
+        const row = queue.find((item: Any) => item.viewId === pending.id);
+        expect(row).toMatchObject({ targetVersion: pending.version });
+        expect(row).not.toHaveProperty('approvedCopy');
+      });
+
+      it('omits the approved copy on a first request', async () => {
+        const pending = await request(alice, menuDraft('First request'));
+        const queue = await call(admin, 'listApprovalRequests', { key: KEY });
+        const row = queue.find((item: Any) => item.viewId === pending.id);
+        expect(row).toMatchObject({ targetVersion: pending.version });
+        expect(row).not.toHaveProperty('approvedCopy');
+      });
+    });
+
     it('a space approver sees the queue and can reject, approve and revoke in that space', async () => {
       const approver = await account('user');
       expect((await grantApprover(approver)).statusCode).toBe(201);

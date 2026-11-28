@@ -279,6 +279,7 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
       const requests = await admin.listApprovalRequests({ userId: who.admin, menuId });
       const request = requests.find(r => r.viewId === id);
       if (!request) return 'the approver sees the pending application (ADR-0099 §2)';
+      if (request.approvedCopy !== undefined) return 'a first request has no previous approved copy';
       if (request.requestedBy !== who.user) return `requestedBy is the owner, got ${request.requestedBy}`;
       if (request.targetVersion !== pending.view.version) return 'targetVersion is the version the approval would publish';
       if (JSON.stringify(request.changes) !== JSON.stringify([`공식 등록 신청: "${saved.view.name}"`])) return `the change summary of a first request is one line naming the view, got ${JSON.stringify(request.changes)}`;
@@ -352,6 +353,10 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
       const approverSide = await admin.get(id);
       if (approverSide === null || approverSide.denied === true || approverSide.view.name !== proposed || approverSide.view.approval !== 'pending')
         return 'the owner and approvers see the pending proposal, not the approved copy';
+      const requests = await admin.listApprovalRequests({ userId: who.admin, menuId });
+      const approvedCopy = requests.find(r => r.viewId === id)?.approvedCopy;
+      if (!approvedCopy || !sameJson(approvedCopy, readerSide.view))
+        return 'the pending edit includes the readable approved copy in its approval request';
       const revoked = okOf(await admin.revoke(id, { expectedVersion: edited.view.version }), 'revoke');
       if (typeof revoked === 'string') return revoked;
       const lost = deniedEntry(await user.get(id), id, "revoke removed the ordinary reader's access — get is the denied entry again");
