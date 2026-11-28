@@ -1,8 +1,8 @@
 {
   "name": "@ap/menu-log-models",
   "private": true,
-  "version": "0.8.5",
-  "ap": { "sdk": ">=0.50.0 <0.51.0" },
+  "version": "0.8.6",
+  "ap": { "sdk": ">=0.51.0 <0.52.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

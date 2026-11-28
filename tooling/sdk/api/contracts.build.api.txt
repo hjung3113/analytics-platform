@@ -1,5 +1,5 @@
 MENU_DECLARATION_SNAPSHOT_FILE | const | const MENU_DECLARATION_SNAPSHOT_FILE: "menu-declarations.snapshot.json"
-MENU_DECLARATION_SNAPSHOT_VERSION | const | const MENU_DECLARATION_SNAPSHOT_VERSION: 1
+MENU_DECLARATION_SNAPSHOT_VERSION | const | const MENU_DECLARATION_SNAPSHOT_VERSION: 2
 MenuDeclarationSnapshot | type | type MenuDeclarationSnapshot = { actions: @ap/contracts/build#SnapshotAction[]; digest: string; endpoints: @ap/contracts/build#SnapshotEndpoint[]; menus: @ap/contracts/build#SnapshotMenu[]; permissions: string[]; schemaVersion: typeof @ap/contracts/build#MENU_DECLARATION_SNAPSHOT_VERSION; sdkVersion: string; }
 MenuDeclarationSnapshotError | class | class MenuDeclarationSnapshotError extends Error { readonly problems: readonly string[]; constructor(problems: readonly string[]); }
 MenuDeclarationSnapshotInput | type | type MenuDeclarationSnapshotInput = { actions?: readonly @ap/contracts#AnyActionSpec[]; endpoints: readonly @ap/contracts#AnyEndpointSpec[]; menus: readonly @ap/contracts/build#SnapshotMenuInput[]; permissions?: readonly string[]; sdkVersion: string; }
@@ -8,8 +8,8 @@ SnapshotAction | type | type SnapshotAction = { concurrency: 'none' | 'version';
 SnapshotContext | type | type SnapshotContext = Partial<Record<@ap/contracts#ContextKey, Exclude<@ap/contracts#Capability, 'unsupported'>>>
 SnapshotEmitContext | type | type SnapshotEmitContext = { emitFile(file: { fileName: string; source: string; type: 'asset'; }): string; }
 SnapshotEndpoint | type | type SnapshotEndpoint = { context: @ap/contracts/build#SnapshotContext; id: string; kinds: @ap/contracts#AssessmentKind[]; limits?: { maxHours?: number; maxRows?: number; }; menuId: string; mergeTimeDomain: boolean; paramKeys: string[]; permission: string; requiredContext?: @ap/contracts#ContextKey[]; requiresScope: boolean; }
-SnapshotMenu | type | type SnapshotMenu = { context: @ap/contracts/build#SnapshotContext; id: string; permission: string; requiresScope: boolean; }
-SnapshotMenuInput | type | type SnapshotMenuInput = { readonly context: Readonly<Partial<Record<@ap/contracts#ContextKey, @ap/contracts#Capability>>>; readonly id: string; readonly permission: string; readonly requiresScope: boolean; }
+SnapshotMenu | type | type SnapshotMenu = { context: @ap/contracts/build#SnapshotContext; id: string; permission: string; requiresScope: boolean; space: string; }
+SnapshotMenuInput | type | type SnapshotMenuInput = { readonly context: Readonly<Partial<Record<@ap/contracts#ContextKey, @ap/contracts#Capability>>>; readonly id: string; readonly permission: string; readonly requiresScope: boolean; readonly space: string; }
 canonicalJson | function | function canonicalJson(value: unknown): string
 collectDeclarations | function | function collectDeclarations(modules: readonly Readonly<Record<string, unknown>>[]): { actions: @ap/contracts#AnyActionSpec[]; endpoints: @ap/contracts#AnyEndpointSpec[]; }
 menuDeclarationSnapshot | function | function menuDeclarationSnapshot(input: @ap/contracts/build#MenuDeclarationSnapshotInput): @ap/contracts/build#MenuDeclarationSnapshot
