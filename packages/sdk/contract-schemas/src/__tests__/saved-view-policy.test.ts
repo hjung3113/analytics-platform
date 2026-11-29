@@ -14,8 +14,11 @@ import {
 import { isAppRelativePath } from '../../../contracts/src/links/app-relative-path.ts';
 import * as contracts from '@ap/contracts';
 
-const menuView = (): OfficialViewSummarySource => ({
-  kind: 'menu-view',
+// A full menu draft: the SDK entry takes drafts, the leaf takes any `OfficialViewSummarySource` (a draft is one).
+const menuView = () => ({
+  schemaVersion: 1 as const,
+  kind: 'menu-view' as const,
+  menuId: 'm',
   name: '적합성',
   context: { relativePeriod: { hours: 24 } },
   menuSchemaVersion: 2,
@@ -52,6 +55,11 @@ describe('saved-view policy leaf (#3294)', () => {
       null,
       { schemaVersion: 1, kind: 'menu-view', name: '적합성', menuId: 'm', menuSchemaVersion: 2, context: {}, page: {}, chartOptions: {}, layout: null, panels: null },
     )).toEqual(['공식 등록 신청: "적합성"']);
+    // A consumer deriving the draft type from the signature still reads draft fields (#3294 review round 2).
+    const schemaVersionOf = (draft: Parameters<typeof contracts.summarizeOfficialViewEdit>[1]) => draft.schemaVersion;
+    expect(schemaVersionOf(menuView())).toBe(1);
+    const leafSource: OfficialViewSummarySource = menuView();
+    expect(edited(leafSource, leafSource)).toEqual(['내용 변경 없이 재승인 요청']);
   });
 
   it('names the view for a first request and the changed fields for an edit of the approved copy', () => {

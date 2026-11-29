@@ -85,6 +85,22 @@
         "@ap/contract-schemas#build"
       ]
     },
+    "@ap/platform-api#lint": {
+      "dependsOn": [
+        "transit",
+        "@ap/contract-schemas#build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/components.json",
+        "$TURBO_ROOT$/apps/platform-web/src/style.css",
+        "$TURBO_ROOT$/tooling/eslint/src/**",
+        "$TURBO_ROOT$/packages/*/*/package.json",
+        "$TURBO_ROOT$/menus/*/*/package.json",
+        "$TURBO_ROOT$/platform/*/package.json"
+      ],
+      "outputs": []
+    },
     "@ap/platform-api#test": {
       "dependsOn": [
         "transit",

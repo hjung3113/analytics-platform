@@ -72,8 +72,8 @@ type ApprovalDraft = ConditionSetDraft | (Omit<MenuViewDraft, 'panels'> & { pane
 /** What the summary reads: a draft (the parameter the SDK entry always took), or a store's own record of one. */
 type ApprovalSummarySource = Exclude<ApprovalDraft, CustomGroupDraft> | OfficialViewSummarySource;
 
-/** Describe the fields that reapproving an official view would publish. */
-export function summarizeOfficialViewEdit(approved: ApprovalSummarySource, proposed: ApprovalDraft | OfficialViewSummarySource): string[] {
+/** Describe the fields that reapproving an official view would publish. The parameters stay the draft types (#3294 review: `Parameters<>` consumers read draft fields). */
+export function summarizeOfficialViewEdit(approved: Exclude<ApprovalDraft, CustomGroupDraft>, proposed: ApprovalDraft): string[] {
   return editSummary(approved, proposed);
 }
 
