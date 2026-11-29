@@ -215,16 +215,20 @@ export async function runLocalImport(deps: LocalImportDeps): Promise<ImportRepor
 
 /** Saved-view lists and the default wait (bounded) for the assembly's import, so imported views are visible even after a partial import. */
 export function afterImport(store: SavedViewStore, imported: Promise<unknown>, boundMs = 30_000): SavedViewStore {
+  let ready = false;
   const settled = new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, boundMs);
-    const done = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(done, boundMs);
+    function done() { clearTimeout(timer); ready = true; resolve(); }
     imported.then(done, done);
   });
+  // #3290: once the wait is over, hand back the adapter's own promise. The adapter checks the session generation
+  // right before it settles, and a forwarding `async` would add a turn in which a session change could slip in.
+  const after = <T>(read: () => Promise<T>): Promise<T> => (ready ? read() : settled.then(read));
   const listMyMenus = store.listMyMenus?.bind(store);
   return {
     ...store,
-    list: async (key) => { await settled; return store.list(key); },
-    ...(listMyMenus && { listMyMenus: async (userId) => { await settled; return listMyMenus(userId); } }),
-    getDefaultId: async (key) => { await settled; return store.getDefaultId(key); },
+    list: (key) => after(() => store.list(key)),
+    ...(listMyMenus && { listMyMenus: (userId) => after(() => listMyMenus(userId)) }),
+    getDefaultId: (key) => after(() => store.getDefaultId(key)),
   };
 }

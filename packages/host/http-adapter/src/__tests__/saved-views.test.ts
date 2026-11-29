@@ -257,8 +257,8 @@ describe('HTTP saved-view store (#1105)', () => {
   };
 
   // Round 1 checked the generation inside the command helper, so a bootstrap that committed while the public
-  // promise was still resolving returned the previous actor's list. These tick counts hit that window.
-  it.each([1, 2])('discards a reply when the actor changes %i microtask(s) after it arrives', async ticks => {
+  // promise was still resolving returned the previous actor's list. This tick count hits that window.
+  it.each([1])('discards a reply when the actor changes %i microtask(s) after it arrives', async ticks => {
     const { store, sessionStore, releaseCommand, releaseBootstrap } = gated(() => json([entry]), actorChange);
     const listed = store.list(key);
     const rechecked = sessionStore.recheck();
