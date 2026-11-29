@@ -626,10 +626,15 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       : read(session, async (tx, actor) => {
           const approverSpace = menuId === null ? undefined : deps.menuSpaces?.get(menuId) || undefined;
           const views = await repo.viewsOfMenu(tx, actor, menuId);
+          const standings = await repo.standingsOf(tx, actor);
           return views.flatMap((view) => {
             const proposal = view.pending ?? { approval: view.approval, note: view.approvalNote };
             const ownRejection = proposal.approval === 'rejected' && view.ownerId === actor.id;
-            if (!(proposal.approval === 'pending' && mayApproveView(view, actor)) && !ownRejection) return [];
+            const actionable = proposal.approval === 'pending' && mayApproveView(view, actor);
+            if (!actionable && !ownRejection) return [];
+            const published = actionable && view.kind === 'menu-view' && view.pending && view.approval === 'approved'
+              ? { ...view, pending: null }
+              : null;
             return [
               {
                 viewId: view.id,
@@ -637,6 +642,9 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
                 requestedAt: view.updatedAt,
                 targetVersion: view.version,
                 changes: proposalChanges(view),
+                ...(published && isReachable(published, actor, standings)
+                  ? { approvedCopy: savedViewOf(published, actor, standings) }
+                  : {}),
                 ...(approverSpace === undefined ? {} : { approverSpace }),
                 ...(ownRejection && proposal.note ? { rejectReason: proposal.note } : {}),
               },
