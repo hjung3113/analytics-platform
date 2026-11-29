@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { buildChartOption } from '../buildChartOption';
-import { baselineInput } from '../__fixtures__/baselineInput';
+import { baselineInput, legacyBaselineShape } from '../__fixtures__/baselineInput';
 import main from '../__fixtures__/buildChartOption.main.json';
 
 // `buildChartOption.main.json` is the option origin/main's builder (before node 580d) produced for `baselineInput()`. Functions are pinned below.
 describe('main-derived option (#580d, F9)', () => {
   const built = () => buildChartOption(baselineInput()) as unknown as { tooltip: { valueFormatter: (v: number | null) => string }; yAxis: { axisLabel: { formatter: (v: string) => string } } };
   it('equals what main built for an existing stacked chart while no value labels are asked for', () => {
-    expect(JSON.parse(JSON.stringify(built()))).toEqual(main);
+    expect(legacyBaselineShape(built())).toEqual(legacyBaselineShape(main));
   });
   it('keeps the callbacks: tooltip value with unit and the unknown label for null, and the bold active row label', () => {
     const o = built();
@@ -17,7 +17,7 @@ describe('main-derived option (#580d, F9)', () => {
     expect(o.yAxis.axisLabel.formatter('R1')).toBe('R1');
   });
   it('differs only by the new fields when new props are given but valueLabels is unset', () => {
-    expect(JSON.parse(JSON.stringify(buildChartOption(baselineInput({ totals: new Map([['R1', { value: 9, partial: false, missing: [] }]]), totalText: new Map([['R1', '9']]) }))))).toEqual(main);
+    expect(JSON.stringify(buildChartOption(baselineInput({ totals: new Map([['R1', { value: 9, partial: false, missing: [] }]]), totalText: new Map([['R1', '9']]) })))).toBe(JSON.stringify(built()));
   });
 });
 
@@ -56,5 +56,5 @@ describe('gentle emphasis preserves selection and Min/Max (#1141)', () => {
 // New optional reading aids must not change a legacy consumer's serialized option.
 it('keeps the main baseline with rowGroups and pointStatus absent or explicitly undefined (#2326)', () => {
   const option = buildChartOption(baselineInput({ rowGroups: undefined, pointStatus: undefined }));
-  expect(JSON.parse(JSON.stringify(option))).toEqual(main);
+  expect(legacyBaselineShape(option)).toEqual(legacyBaselineShape(main));
 });

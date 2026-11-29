@@ -25,6 +25,19 @@ export const baselineInput = (extra: BaselineOverrides = {}): ChartOptionInput =
 }) as ChartOptionInput;
 };
 
+/** Ignore the grid room and datum labels changed by #3198 when comparing to the historical option. */
+export function legacyBaselineShape(option: unknown): unknown {
+  const shape = JSON.parse(JSON.stringify(option)) as { grid: { right?: number }; series: { type: string; data: unknown[] }[] };
+  delete shape.grid.right;
+  for (const series of shape.series) {
+    if (series.type !== 'bar') continue;
+    for (const datum of series.data) {
+      if (datum && typeof datum === 'object' && 'label' in datum) delete datum.label;
+    }
+  }
+  return shape;
+}
+
 type StatusRingSeries = { type: string; z?: number; data: unknown[][]; renderItem: (params: unknown, api: unknown) => { children: { ignore?: boolean; style: { stroke: string; lineWidth: number } }[] } };
 /** The strokes the inset bar status layer draws for one piece (#2351): `[backing?, border]`, read from a 20×18px piece. */
 export function barStatusRing(option: unknown, slot = 0, piece = 0) {

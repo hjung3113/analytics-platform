@@ -225,10 +225,11 @@ describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
 
   it('outlines each series\' min and max segment thickly with a 최소/최대 label, and nothing else', async () => {
     await mount({ horizontal: { startAlign: align, minMax: true }, isPointSelectable: (point: ChartPoint) => point.x !== 'R4' });
-    expect(item('a', 'R2')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '최소' } });
-    expect(item('a', 'R1')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '최대' } });
-    expect(item('b', 'R1')).toMatchObject({ label: { formatter: '최소' } });
-    expect(item('b', 'R2')).toMatchObject({ label: { formatter: '최대' } });
+    expect(item('a', 'R2')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '2 최소' } });
+    expect(item('a', 'R1')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '4 최대' } });
+    // The mock has no rendered geometry; the SVG tests verify the measured fallback.
+    expect(item('b', 'R1')).toMatchObject({ label: { show: true, position: 'inside', formatter: '1 최소' } });
+    expect(item('b', 'R2')).toMatchObject({ label: { formatter: '3 최대' } });
     const min = (item('a', 'R2') as { itemStyle: { borderColor: string } }).itemStyle.borderColor;
     const max = (item('a', 'R1') as { itemStyle: { borderColor: string } }).itemStyle.borderColor;
     expect(min).not.toBe(max);
@@ -237,16 +238,14 @@ describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
     expect(realSeries().find(s => s.id === 'c')!.data).toEqual([2, 2, 2, 2]);
   });
 
-  it('puts each label on a chip (surface background, emphasis border) and places it by mode, reserving right room', async () => {
+  it('puts each extreme inside its segment and uses the normal right margin', async () => {
     await mount({ horizontal: { startAlign: align, minMax: true } });
     const label = (row: string) => (item('a', row) as { label: Record<string, unknown> }).label;
     for (const row of ['R2', 'R4']) {
-      expect(label(row)).toMatchObject({ backgroundColor: expect.any(String), borderWidth: 1, padding: expect.any(Array) });
+      expect(label(row)).toMatchObject({ position: 'inside', color: expect.any(String) });
+      expect(label(row)).not.toHaveProperty('backgroundColor');
     }
-    expect(label('R2').borderColor).not.toBe(label('R4').borderColor);
-    expect(label('R2').position).toBe('right');
-    expect(label('R4').position).toBe(align ? 'insideRight' : 'right');
-    expect(option().grid.right).toBeGreaterThan(20);
+    expect(option().grid.right).toBe(20);
   });
 
   it('keeps the normal right margin when min/max is off', async () => {

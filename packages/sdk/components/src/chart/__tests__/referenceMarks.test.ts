@@ -16,7 +16,7 @@ import { topNData } from '../topNBar';
 import { chartReferenceLineTheme, token } from '../EChart';
 import type { ChartReferenceMark } from '../referenceMarks';
 import { referenceBandData } from '../referenceMarks';
-import { baselineInput } from '../__fixtures__/baselineInput';
+import { baselineInput, legacyBaselineShape } from '../__fixtures__/baselineInput';
 import main from '../__fixtures__/buildChartOption.main.json';
 
 echarts.use([BarChart, BoxplotChart, CustomChart, LineChart, ScatterChart, BrushComponent, DataZoomComponent,
@@ -108,8 +108,8 @@ it.each(['Frame', 'category scatter'] as const)('keeps $0 bound strokes, fills a
   } finally { restyle.mockRestore(); }
 });
 
-it('keeps the serialized Frame option for legacy markLines byte-identical', () => {
-  expect(JSON.stringify(buildChartOption(baselineInput()))).toBe(JSON.stringify(main));
+it('keeps the serialized Frame option for legacy markLines', () => {
+  expect(legacyBaselineShape(buildChartOption(baselineInput()))).toEqual(legacyBaselineShape(main));
 });
 
 it('projects new scatter lines identically to legacy referenceLines on both axes', () => {

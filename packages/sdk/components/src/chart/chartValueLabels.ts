@@ -1,6 +1,7 @@
 import { formatNumber } from '@ap/contracts';
-import type { Lang } from '@ap/kernel';
+import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
+import { COMPONENTS_MESSAGES } from '../messages';
 import type { ChartSeries } from './AnalysisChartFrame';
 
 /** Which stacked-bar labels the Frame draws (horizontal + stacked only). */
@@ -45,12 +46,26 @@ export function shortNumber(v: number, lang: Lang): string {
 /** Average glyph advance of a bold total plus its padding; sizes the grid room for the widest total. */
 const GLYPH_PX = 6;
 const LABEL_PAD = 4;
-export function labelWidth(text: string): number { return text.length * GLYPH_PX + LABEL_PAD; }
+export function labelWidth(text: string): number {
+  return text.length * GLYPH_PX + LABEL_PAD;
+}
+
+export const EXTREME_OUTLINE_WIDTH = 3;
+export type ExtremeLabelStep = 'full' | 'mark' | 'outline';
+export function extremeName(mark: 'min' | 'max', lang: Lang) {
+  return formatText(mark === 'min' ? COMPONENTS_MESSAGES.chartMin : COMPONENTS_MESSAGES.chartMax, lang);
+}
+
+export function extremeLabelTexts(value: string, mark: 'min' | 'max', lang: Lang, glyph?: string): Record<ExtremeLabelStep, string> {
+  const name = extremeName(mark, lang).toLocaleLowerCase(lang);
+  const prefix = glyph ? `${glyph} ` : '';
+  return { full: `${prefix}${value} ${name}`, mark: `${prefix}${name}`, outline: glyph ?? '' };
+}
 
 export type LabelRect = { x: number; y: number; width: number; height: number };
 /** A segment label stays when ECharts' own resolved label box fits the resolved bar box in both directions (the padding keeps it off the edges). */
-export function labelFitsSegment(label: LabelRect, segment: LabelRect): boolean {
-  return label.width + LABEL_PAD <= segment.width && label.height <= segment.height;
+export function labelFitsSegment(label: LabelRect, segment: LabelRect, outlineWidth = 0): boolean {
+  return label.width + LABEL_PAD + outlineWidth <= Math.abs(segment.width) && label.height <= Math.abs(segment.height);
 }
 
 /**

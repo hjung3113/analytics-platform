@@ -22,7 +22,7 @@ import { helperSeriesId } from './helperSeriesId';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHART_MARKS, lineSymbolShown, rangeBandFill, selectionRing } from './chartMarks';
-import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
+import { EXTREME_OUTLINE_WIDTH, extremeLabelTexts, extremeName, insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type ExtremeLabelStep, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 
 /** The plot's horizontal margin (grid left 52 + right 20). */
@@ -31,10 +31,8 @@ export const PLOT_MARGIN = 72;
 const NOTE_LABEL_GAP = 2;
 /** Smallest pixel budget of a lane name: a zero-width lane would otherwise be truncated to nothing. */
 const MIN_LANE_LABEL_PX = 40;
-/** Right grid room reserved for a 최소/최대 label chip beyond the last segment (row-pitch mode keeps its own 20). */
+/** Right grid room reserved for the outside 최소/최대 chips on grouped bars. */
 const MIN_MAX_LABEL_ROOM = 44;
-/** A plain stacked bar's total label moves right by this much when a 최소/최대 chip may sit at the same bar end. */
-const CHIP_SHIFT = 32;
 /** Gap between a bar end (or the lane column) and its total label; the partial marker adds its own width. */
 const TOTAL_GAP = 4;
 /** Minimum spacing between time-axis and horizontal value-axis labels, in px. */
@@ -208,6 +206,8 @@ export type ChartOptionInput = {
   startAlign?: boolean;
   /** Horizontal only. Per series id, the rows to outline as minimum and maximum (see `seriesExtremes`). */
   extremes?: ReadonlyMap<string, SeriesExtremes>;
+  /** Inside extrema that need a shorter label, measured against the laid-out chart. */
+  extremeLabelSteps?: ReadonlyMap<string, ExtremeLabelStep>;
   /** Horizontal stacked only; absent = no value labels and the option is unchanged. */
   valueLabels?: ValueLabels;
   selectedPointKeys?: readonly string[];
@@ -384,26 +384,14 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const horizontalMin = markMin < 0 || valueReferences.length
     ? (extent: { min: number }) => Math.min(extent.min, markMin, ...valueReferences) : valueMin;
   const bounds = projectChartBounds(i);
-  const chips = !!i.extremes?.size && horizontal;
-  const segments = !chips && horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
+  const chips = horizontal && !i.stacked && !!i.extremes?.size;
+  const insideExtremes = horizontal && !!i.stacked && !!i.extremes?.size;
+  const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
-  // Room for the widest total (plus the partial marker); a plain stacked bar shifts it clear of a 최소/최대 chip, lanes keep one fixed column.
+  // Room for the widest total and its partial marker.
   const textOf = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
   const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => labelWidth(`≥ ${textOf(x, t)}`))) + TOTAL_GAP + PARTIAL_MARKER : 0;
   const gridRight = (chips ? MIN_MAX_LABEL_ROOM : 20) + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
-  // The chip sits on its own segment, so it is at the bar end when that segment ends where the row's stack ends (a zero-width tail after it does not move the end).
-  const chipAtEnd = (x: string) => {
-    const end = stackEnd(i.displayed, x);
-    let run = 0;
-    for (const s of i.displayed) {
-      const y = s.points.find(([label]) => label === x)?.[1];
-      if (typeof y !== 'number') continue;
-      if (y > 0) run += y;
-      const e = i.extremes?.get(s.id);
-      if ((e?.min.x === x || e?.max.x === x) && run === end) return true;
-    }
-    return false;
-  };
   const xValue = (x: string) => (xType === 'time' ? toMs(x) : x);
   const rowGutter = rowLabelGutter(i.rowLabelWidth, categories);
   // Pixels per axis unit from the plot width and the zoom window, so a label can be cut to its own area (#399 AC-2).
@@ -413,7 +401,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const pxPerUnit = units > 0 ? plotWidth / (units * zoomed) : 0;
   // A narrow plot (a 400px drawer) cannot hold five numeric ticks: fewer ticks, and any that still touch are dropped; a wide plot keeps ECharts' defaults instead of printing `1,0002,000`.
   // Without rowPitch the grid is `containLabel`, so the category labels also eat plot width; their real width is unknown here, so the longest category is estimated (capped) and taken off.
-  const categoryRoom = groupLayout?.gutter ?? (i.rowPitch !== undefined ? rowGutter : 52 + Math.min(MAX_CATEGORY_ROOM, Math.max(0, ...categories.map(labelWidth))));
+  const categoryRoom = groupLayout?.gutter ?? (i.rowPitch !== undefined ? rowGutter : 52 + Math.min(MAX_CATEGORY_ROOM, Math.max(0, ...categories.map(text => labelWidth(text)))));
   const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - categoryRoom - gridRight;
   const tickCount = Math.floor(gridPlotWidth / MIN_TICK_PITCH);
   const valueAxisTicks = tickCount < DEFAULT_TICKS ? { splitNumber: Math.max(1, tickCount), axisLabel: { hideOverlap: true } } : {};
@@ -425,7 +413,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     ...i.annotations.map((a, n) => [{ name: a.text, [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? i.noteSpans[n].from : categories[i.noteSpans[n].from], itemStyle: { color: palette.annotation, opacity: 0.14 }, label: { color: palette.annotationLabel, fontSize: markFontSize, offset: [0, i.noteLevels[n] * (markFontSize + NOTE_LABEL_GAP)], width: noteWidths[n], overflow: 'truncate', ellipsis: '…' } }, { [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? i.noteSpans[n].to : categories[i.noteSpans[n].to] }]),
   ];
   // A segment label is hidden (ECharts' label layout has no hide switch: a zero font size draws nothing) when ECharts' own resolved boxes say it does not fit (width and height).
-  // With `minMax` on there are no segment labels at all: a 최소/최대 chip and a number would compete for the same row, and the chip is the emphasis (D7).
   const segmentLayout = (p: { labelRect: LabelRect; rect: LabelRect }) => (labelFitsSegment(p.labelRect, p.rect) ? {} : YIELDED);
   // The totals ride on an invisible scatter series: lanes put them at the lane span (one fixed column), a plain bar at its own end.
   function totalSeries(totals: ReadonlyMap<string, RowTotal>) {
@@ -442,8 +429,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         const t = totals.get(x);
         if (!t) return [];
         const text = textOf(x, t);
-        // Only a row whose last stacked series carries the chip (its min or max) moves; the other rows keep the bar-end gap.
-        const offset = [TOTAL_GAP + (!lanes && chips && chipAtEnd(x) ? CHIP_SHIFT : 0) + (t.partial ? PARTIAL_MARKER : 0), 0];
+        const offset = [TOTAL_GAP + (t.partial ? PARTIAL_MARKER : 0), 0];
         return [{
           value: [lanes ? lanes.span : stackEnd(i.displayed, x), x],
           ...(t.partial ? {
@@ -544,6 +530,15 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           const mark = extreme?.min.x === x ? 'min' : extreme?.max.x === x ? 'max' : null;
           const key = chartPointKey({ seriesId: s.id, x });
           const status = kind === 'bar' ? statuses.get(key) : undefined;
+          const marker = status ? statusMarker(status) : undefined;
+          let extremeText = marker?.formatter ?? '';
+          if (insideExtremes && mark && y !== null) {
+            const step = i.extremeLabelSteps?.get(key) ?? 'full';
+            extremeText = extremeLabelTexts(formatSegment(y), mark, lang, marker?.formatter)[step];
+          }
+          const insideExtremeLabel = insideExtremes && mark ? {
+            ...marker, ...insideLabel(n), show: !!extremeText, position: 'inside', fontSize: markFontSize, formatter: extremeText,
+          } : undefined;
           const label = y !== null && selectedPoints.has(key)
             ? { show: true, position: horizontal ? 'insideRight' : 'top', ...(horizontal ? insideLabel(n) : {}), formatter: () => `${axis.valueFormat(y)} ${unit}`.trim() }
             : undefined;
@@ -561,20 +556,20 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             return { value: y, label, ...solidPoint, ...keep({ borderColor: palette.selection, borderWidth }) };
           }
           // Row focus keeps its series-coloured border; a min/max segment's thicker outline replaces it, so the active one adds a glow instead and both cues show.
-          if (status) {
-            // The status ring is drawn inside the piece by the status backing layer (#2351). The active label stays bold; Min/Max retains its glow and chip.
-            const marker = statusMarker(status);
-            const extremeChip = mark ? extremeLabel(mark, lanes !== null, palette, lang) : undefined;
+          if (marker) {
+            // The status backing layer draws the ring (#2351). A marked status keeps its glow and rich glyph.
+            const extremeChip = mark && !insideExtremes ? extremeLabel(mark, palette, lang) : undefined;
             return { value: y, itemStyle: { color: palette.series[n].fill, borderWidth: 0, ...(mark ? { shadowBlur: 6, shadowColor: palette.minMax[mark] } : {}) }, emphasis: { itemStyle: { borderWidth: 0 } },
-              label: { ...extremeChip, ...marker, position: extremeChip?.position ?? 'insideRight', formatter: `${marker.formatter}${mark ? ` ${extremeName(mark, lang)}` : ''}`, rich: marker.rich },
+              label: insideExtremeLabel ?? { ...extremeChip, ...marker, position: extremeChip?.position ?? 'insideRight', formatter: `${marker.formatter}${mark ? ` ${extremeName(mark, lang)}` : ''}`, rich: marker.rich },
             };
           }
-          const border = { borderColor: mark ? palette.minMax[mark] : palette.series[n].stroke, borderWidth: mark ? 3 : 2 };
+          const border = { borderColor: mark ? palette.minMax[mark] : palette.series[n].stroke, borderWidth: mark ? EXTREME_OUTLINE_WIDTH : 2 };
+          const pointLabel = insideExtremeLabel ?? (mark ? extremeLabel(mark, palette, lang) : label);
           if (highlightBar) highlightedBarBorders.set(key, border.borderWidth);
           return { value: y, itemStyle: {
             color: palette.series[n].fill, ...border,
             ...(mark && isActive ? { shadowBlur: 6, shadowColor: palette.series[n].stroke } : {}),
-          }, emphasis: { itemStyle: border }, ...(mark ? { label: extremeLabel(mark, lanes !== null, palette, lang) } : label ? { label } : {}) };
+          }, emphasis: { itemStyle: border }, ...(pointLabel ? { label: pointLabel } : {}) };
         };
         const real = {
           id: s.id, name: s.name, type: kind,
@@ -596,7 +591,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           ...(right || s.unit?.trim() ? { tooltip: { valueFormatter: (v: number | null) => (v === null || v === undefined ? unknownLabel(lang) : `${axis.valueFormat(v)} ${unit}`) } } : {}),
           ...(segments && kind === 'bar' ? {
             label: { show: true, position: 'inside', fontSize: markFontSize, ...insideLabel(n), formatter: (p: { value: unknown }) => (typeof p.value === 'number' ? formatSegment(p.value) : '') },
-            labelLayout: (p: { dataIndex: number; labelRect: LabelRect; rect: LabelRect }) => statuses.has(chartPointKey({ seriesId: s.id, x: s.points[p.dataIndex]?.[0] })) ? {} : segmentLayout(p),
+          } : {}),
+          ...((segments || insideExtremes) && kind === 'bar' ? {
+            // The rich glyph identifies the rendered status even when category zoom filters and renumbers the rows.
+            labelLayout: (p: { text: string; labelRect: LabelRect; rect: LabelRect }) => p.text.startsWith('{status|') ? {} : segmentLayout(p),
           } : {}),
           data: xType === 'time' ? s.points.map(([x, y]) => { const point = datum(x, y); return typeof point === 'object' && point !== null ? { ...point, value: [toMs(x), y] } : [toMs(x), y]; }) : s.points.map(([x, y]) => datum(x, y)),
         };
@@ -631,18 +629,14 @@ function rightValueAxis(right: { unit: string }) {
   return { type: 'value', min: 0, position: 'right', name: right.unit, nameTextStyle: { align: 'left' }, splitLine: { show: false } };
 }
 
-function extremeName(mark: 'min' | 'max', lang: Lang) {
-  return formatText(mark === 'min' ? COMPONENTS_MESSAGES.chartMin : COMPONENTS_MESSAGES.chartMax, lang);
-}
-
 /**
  * The 최소/최대 label chip: the surface colour behind the text and a border in the emphasis colour, so it reads on any fill.
- * In lane mode a max segment fills its whole lane, so its label sits inside the right end; every other label stays outside to the right.
+ * Grouped bars keep the chip on the right, outside the bar.
  */
-function extremeLabel(mark: 'min' | 'max', lanes: boolean, palette: ChartPalette, lang: Lang) {
+function extremeLabel(mark: 'min' | 'max', palette: ChartPalette, lang: Lang) {
   const name = extremeName(mark, lang);
   return {
-    show: true, position: lanes && mark === 'max' ? 'insideRight' : 'right', formatter: name, fontSize: chartMarkFontSize(), fontWeight: 'bold', color: palette.minMax[mark],
+    show: true, position: 'right', formatter: name, fontSize: chartMarkFontSize(), fontWeight: 'bold', color: palette.minMax[mark],
     backgroundColor: palette.labelSurface, borderColor: palette.minMax[mark], borderWidth: 1, borderRadius: 2, padding: [1, 3],
   };
 }
