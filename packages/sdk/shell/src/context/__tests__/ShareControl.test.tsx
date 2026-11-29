@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type MenuViewPanels, type PanelInstance, type ShareSnapshotStore } from '@ap/contracts';
+import { groupId, SHARE_SNAPSHOT_TTL_MS, spaceId, type MenuViewPanels, type PanelInstance, type ShareSnapshotStore } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
 import { createBasePathLocation, createRegistry, I18nProvider, PlatformProvider, useSavedViewPanels, useSavedViewSupport } from '@ap/kernel';
 import * as kernelHost from '@ap/kernel/host';
@@ -273,9 +273,12 @@ describe('short condition sharing (#1869)', () => {
   const START = '/mars/query?v=1&scopeId=MEM&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00&roomNames=PHOTO';
   const LONG = withSelection(START);
   const SNAPSHOT_ID = '0123456789AbCdEf';
+  const DAY_MS = 24 * 60 * 60 * 1_000;
   const shortUrl = () => `${window.location.origin}${BASE_PATH}/share/${SNAPSHOT_ID}`;
-  const SUCCESS = '조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, 30일 뒤 만료됩니다.';
+  const SUCCESS = '조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, 1일 뒤 만료됩니다.';
+  const SUCCESS_DEFAULT = '조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, 30일 뒤 만료됩니다.';
   const FAILED = '짧은 링크를 만들지 못했습니다. 조건 링크도 너무 길어 복사하지 않았습니다. 잠시 뒤 다시 시도하세요.';
+  const EXPIRED = '짧은 링크가 만료되었습니다. 현재 조건 공유를 다시 선택해 새 링크를 복사하세요.';
 
   function mountWithStore(issue: ShareSnapshotStore['issue'], path = LONG, liveRegistry?: typeof registry) {
     const location = createBasePathLocation(BASE_PATH);
@@ -303,8 +306,9 @@ describe('short condition sharing (#1869)', () => {
 
   function deferred<T>() {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>(done => { resolve = done; });
-    return { promise, resolve };
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
   }
 
   it('keeps copying v1 links that fit, even with a store', async () => {
@@ -346,6 +350,103 @@ describe('short condition sharing (#1869)', () => {
     writeText.mockResolvedValue(undefined);
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS}`));
+    expect(writeText.mock.calls).toEqual([[shortUrl()], [shortUrl()]]);
+    expect(issue).toHaveBeenCalledOnce();
+  });
+
+  it('warns when a short link expires during the clipboard write and directs the user to share again', async () => {
+    const at = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(at);
+    const copied = deferred<void>();
+    const writeText = clipboard(() => copied.promise);
+    mountWithStore(mockIssue());
+    fireEvent.click(main());
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(shortUrl()));
+    expect(toasts()).toBe('');
+
+    now.mockReturnValue(at + 60_000);
+    await act(async () => { copied.resolve(); });
+
+    expect(toasts()).toBe(`warning:${EXPIRED}`);
+    expect(screen.queryByRole('textbox', { name: '복사할 링크' })).toBeNull();
+  });
+
+  it('keeps the field when a short-link write is refused at expiry, and Retry copies a renewed link', async () => {
+    const at = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(at);
+    const renewedId = 'fedcba9876543210';
+    const issue = mockIssue().mockResolvedValueOnce({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: at + 60_000 } })
+      .mockResolvedValueOnce({ ok: true, value: { id: renewedId, expiresAt: at + SHARE_SNAPSHOT_TTL_MS } });
+    const refused = deferred<void>();
+    const writeText = clipboard(() => refused.promise);
+    mountWithStore(issue);
+    fireEvent.click(main());
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(shortUrl()));
+
+    now.mockReturnValue(at + 60_000);
+    await act(async () => { refused.reject(new DOMException('denied', 'NotAllowedError')); });
+
+    expect(toasts()).toBe('warning:짧은 링크를 복사하지 못했고, 그사이 링크가 만료되었습니다. 다시 시도를 누르면 새 링크를 복사합니다.');
+    expect(screen.getByRole('textbox', { name: '복사할 링크' })).toHaveValue(shortUrl());
+    writeText.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(writeText).toHaveBeenNthCalledWith(2, `${window.location.origin}${BASE_PATH}/share/${renewedId}`);
+  });
+
+  it('keeps the held-panel notice from the start of the short-link write and reports days left at completion', async () => {
+    const at = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(at);
+    let held = true;
+    vi.spyOn(kernelHost, 'useHoldsPanels').mockReturnValue(() => held);
+    const copied = deferred<void>();
+    const writeText = clipboard(() => copied.promise);
+    mountWithStore(async () => ({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: at + 3 * DAY_MS } }));
+    fireEvent.click(main());
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(shortUrl()));
+
+    held = false;
+    now.mockReturnValue(at + 30 * 60 * 60 * 1_000);
+    await act(async () => { copied.resolve(); });
+
+    expect(toasts()).toBe('info:조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, 2일 뒤 만료됩니다. 붙잡은 패널은 저장해야 전달됩니다.');
+  });
+
+  it('writes a new short URL when retrying an expired short link from the read-only field', async () => {
+    const at = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(at);
+    const renewedId = 'fedcba9876543210';
+    const issue = mockIssue().mockResolvedValueOnce({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: at + 60_000 } })
+      .mockResolvedValueOnce({ ok: true, value: { id: renewedId, expiresAt: at + SHARE_SNAPSHOT_TTL_MS } });
+    const writeText = clipboard(async () => {});
+    writeText.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'));
+    mountWithStore(issue);
+    fireEvent.click(main());
+    expect(await screen.findByRole('textbox', { name: '복사할 링크' })).toHaveValue(shortUrl());
+
+    now.mockReturnValue(at + 60_000);
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(writeText).toHaveBeenNthCalledWith(2, `${window.location.origin}${BASE_PATH}/share/${renewedId}`);
+    expect(issue).toHaveBeenNthCalledWith(2, { menuId: 'query', href: LONG });
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS_DEFAULT}`));
+  });
+
+  it('reports 30 days on a fresh default-TTL link and the remaining days when it is shared again', async () => {
+    const at = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(at);
+    const writeText = clipboard(async () => {});
+    const issue = mockIssue().mockResolvedValue({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: at + SHARE_SNAPSHOT_TTL_MS } });
+    mountWithStore(issue);
+    fireEvent.click(main());
+    await waitFor(() => expect(toasts()).toBe(`info:${SUCCESS_DEFAULT}`));
+
+    now.mockReturnValue(at + 4 * DAY_MS);
+    fireEvent.click(main());
+
+    await waitFor(() => expect(toasts()).toContain('26일 뒤 만료됩니다.'));
     expect(writeText.mock.calls).toEqual([[shortUrl()], [shortUrl()]]);
     expect(issue).toHaveBeenCalledOnce();
   });
