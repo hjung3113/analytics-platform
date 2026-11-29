@@ -18,7 +18,7 @@
   "dependencies": {
     "@ap/contracts": "workspace:*",
     "@ap/kernel": "workspace:*",
-    "lucide-react": "^1.80.0",
+    "lucide-react": "^1.81.0",
     "@ap/components": "workspace:*",
     "@ap/ui": "workspace:*",
     "@ap/feature-screens": "workspace:*",
