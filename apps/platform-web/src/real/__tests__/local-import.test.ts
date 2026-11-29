@@ -323,6 +323,18 @@ describe('reads wait for the one import (#1105)', () => {
     expect(wrapped.save).toBe(inner.save);
   });
 
+
+  it('hands back the store\'s own read promises once the import settled (#3290)', async () => {
+    const list = Promise.resolve([]);
+    const myMenus = Promise.resolve([]);
+    const defaultId = Promise.resolve(null);
+    const inner = { list: () => list, listMyMenus: () => myMenus, getDefaultId: () => defaultId };
+    const wrapped = afterImport(inner as never, Promise.resolve());
+    await wrapped.list({ userId: ACTOR, menuId: null });
+    expect(wrapped.list({ userId: ACTOR, menuId: null })).toBe(list);
+    expect(wrapped.listMyMenus?.(ACTOR)).toBe(myMenus);
+    expect(wrapped.getDefaultId({ userId: ACTOR, menuId: null })).toBe(defaultId);
+  });
   it('is bounded: a stuck import does not block the reads forever', async () => {
     vi.useFakeTimers();
     const inner = store() as { list: ReturnType<typeof vi.fn> };

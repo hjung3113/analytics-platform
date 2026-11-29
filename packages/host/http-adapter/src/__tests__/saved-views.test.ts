@@ -3,7 +3,11 @@ import { validateSavedView } from '@ap/contracts';
 import { savedViewCommandSchema, savedViewResponseSchemas } from '@ap/contract-schemas/source';
 import { lineChartConfig, rejectedChartConfigCases, storedPanelCases, unicodePanelCases } from '@ap/contracts/testing/saved-view-panels';
 import { TransportError } from '../calls/calls.js';
+import { createTransport } from '../calls/transport.js';
 import { isSavedViewCommand, responseGuards, withinDepth } from '../saved-views/guards.js';
+import { createHttpSavedViews } from '../saved-views/store.js';
+import { BOOTSTRAP_PATH, createSessionStore } from '../session/session.js';
+import { toBootstrap } from '../validate.js';
 import { bootstrapBody, json, server, type Handler } from './test-support.js';
 import { bootstrapHttpAdapter } from '../index.js';
 
@@ -174,7 +178,111 @@ describe('HTTP saved-view store (#1105)', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(r.adapter.session().user.id).toBe('u2');
     release();
-    expect(await saved).toEqual({ ok: false, reason: 'forbidden' });
+    expect(await saved).toEqual({ ok: false, reason: 'unavailable' });
+  });
+
+  it.each([
+    ['confirmed loss', () => new Response(null, { status: 401 })],
+    ['actor and revision change', () => {
+      const body = bootstrapBody('v2');
+      return json({ ...body, session: { ...body.session, user: { ...body.session.user, id: 'u2' } } });
+    }],
+    ['CSRF rotation', () => json(bootstrapBody('v1', 't2'))],
+  ] as const)('discards in-flight replies after %s', async (event, rebootstrap) => {
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const draft = { schemaVersion: 1, kind: 'condition-set', name: 'Set', context: {} } as const;
+    const command = { importToken: 't', rows: [{ legacyKey: 'k1', draft }], defaults: [] };
+    const responses = {
+      list: [entry],
+      save: ok(entry),
+      importLocal: ok({ results: [{ legacyKey: 'k1', status: 'imported', id: 'v1' }], defaults: [] }),
+    };
+    const remote = server(async call => {
+      if (call.path === BOOTSTRAP_PATH) return rebootstrap();
+      await gate;
+      const { op } = call.body as { op: keyof typeof responses };
+      return json(responses[op]);
+    });
+    const initial = toBootstrap(bootstrapBody());
+    if (!initial) throw new Error('invalid bootstrap fixture');
+    const timeoutMs = 30_000;
+    const pollMs = 300_000;
+    const transport = createTransport({ fetch: remote.fetch, base: '' });
+    const sessionStore = createSessionStore(initial, { transport, pollMs, timeoutMs });
+    const { store, importLocal } = createHttpSavedViews({ transport, store: sessionStore, timeoutMs, fireAndForgetTimeoutMs: timeoutMs });
+    const runCommands = () => Promise.allSettled([store.list(key), store.save(draft), importLocal(command)]);
+    const unavailable = { status: 'fulfilled', value: { ok: false, reason: 'unavailable' } };
+    const expiredReplies = [
+      { status: 'rejected', reason: expect.objectContaining({ code: 'session_expired' }) },
+      unavailable,
+      unavailable,
+    ];
+
+    const replies = runCommands();
+    expect(remote.sent()).toHaveLength(3);
+    await sessionStore.recheck();
+    release();
+    expect.soft(await replies).toEqual(expiredReplies);
+    expect(remote.sent()).toHaveLength(3);
+
+    if (event === 'confirmed loss') {
+      const sentBefore = remote.calls.length;
+      expect.soft(await runCommands()).toEqual(expiredReplies);
+      expect(remote.calls).toHaveLength(sentBefore);
+    }
+  });
+
+  /** A session store and saved-view store over gated command and bootstrap replies (#3290). */
+  function gated(command: () => Response, rebootstrap: () => Response) {
+    let releaseCommand = () => {};
+    const commandGate = new Promise<void>(resolve => { releaseCommand = resolve; });
+    let releaseBootstrap = () => {};
+    const bootstrapGate = new Promise<void>(resolve => { releaseBootstrap = resolve; });
+    const remote = server(async call => {
+      if (call.path === BOOTSTRAP_PATH) { await bootstrapGate; return rebootstrap(); }
+      await commandGate;
+      return command();
+    });
+    const initial = toBootstrap(bootstrapBody());
+    if (!initial) throw new Error('invalid bootstrap fixture');
+    const transport = createTransport({ fetch: remote.fetch, base: '' });
+    const sessionStore = createSessionStore(initial, { transport, pollMs: 300_000, timeoutMs: 30_000 });
+    const views = createHttpSavedViews({ transport, store: sessionStore, timeoutMs: 30_000, fireAndForgetTimeoutMs: 30_000 });
+    return { ...views, sessionStore, releaseCommand, releaseBootstrap };
+  }
+  const actorChange = () => {
+    const body = bootstrapBody('v2');
+    return json({ ...body, session: { ...body.session, user: { ...body.session.user, id: 'u2' } } });
+  };
+
+  // Round 1 checked the generation inside the command helper, so a bootstrap that committed while the public
+  // promise was still resolving returned the previous actor's list. This tick count hits that window.
+  it.each([1])('discards a reply when the actor changes %i microtask(s) after it arrives', async ticks => {
+    const { store, sessionStore, releaseCommand, releaseBootstrap } = gated(() => json([entry]), actorChange);
+    const listed = store.list(key);
+    const rechecked = sessionStore.recheck();
+    releaseCommand();
+    for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
+    releaseBootstrap();
+    await rechecked;
+    await expect(listed).rejects.toMatchObject({ code: 'session_expired' });
+  });
+
+  it('a 422 that crossed a CSRF rotation is unavailable, a current one stays invalid', async () => {
+    const malformed = () => json({ code: 'validation.malformed_request', message: 'm' }, { status: 422 });
+    const command = { importToken: 't', rows: [], defaults: [] };
+    const stale = gated(malformed, () => json(bootstrapBody('v1', 't2')));
+    const imported = stale.importLocal(command);
+    const rechecked = stale.sessionStore.recheck();
+    stale.releaseBootstrap();
+    await rechecked;
+    stale.releaseCommand();
+    expect(await imported).toEqual({ ok: false, reason: 'unavailable' });
+
+    const current = gated(malformed, () => json(bootstrapBody()));
+    current.releaseCommand();
+    expect(await current.importLocal(command)).toEqual({ ok: false, reason: 'invalid', detail: 'malformed' });
   });
 
   it.each<[string, Handler]>([
