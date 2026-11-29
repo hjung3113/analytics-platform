@@ -18,6 +18,7 @@ Each item is an independent, measured trap. Check this list before blaming a sel
 - `DropdownMenu` opens with neither `mouseDown` nor `pointerDown` in jsdom. Open it with `fireEvent.keyDown(trigger, { key: 'Enter' })`.
 - `ChipPicker`, `ManagedSystemPicker`, and `AnalyticsAreaPicker` are single-select `ToggleGroup`s: items are `role="radio"` inside a `radiogroup`, not `role="button"`.
 - TipTap/ProseMirror accepts no text in jsdom. When a test needs body text, replace `RichEditor` with a textarea stand-in in that file only (`vi.mock('@ap/ui', importOriginal)`; a `sonner` mock in the same file needs a `Toaster` entry because the spread reads every `@ap/ui` export).
+- A file that mounts the real `RichEditor` calls `useEditorTimerCleanup()` from `packages/feature/screens/src/test/realEditor.tsx`: the bubble menu's debounce timer outlives `editor.destroy()` and throws `document is not defined` after the file's jsdom is torn down.
 - jsdom has no `document.execCommand` (stub it) and no `Element.prototype.scrollIntoView` (polyfilled in `packages/feature/screens/src/test/setup.ts`; without it Radix Select crashes and unmounts the tree).
 - `userEvent.setup()` installs its own `navigator.clipboard`. Install a clipboard stub after calling it, via `Object.defineProperty(navigator, 'clipboard', { value, configurable: true })`, and delete it in `afterEach`. `vi.stubGlobal('navigator', …)` does not work in jsdom.
 - Tab accessible names include count badges (`Pending 1`); match by prefix (`/^Pending/`).
