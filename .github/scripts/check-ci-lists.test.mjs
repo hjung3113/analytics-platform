@@ -69,3 +69,18 @@ test('every turbo input outside the defaults matches a tracked file', () => {
   }
   assert.deepEqual(stale, [], 'an input that matches nothing hashes nothing: point it at the current path or remove it');
 });
+
+test('a root package#task override restates the generic task\'s outputs and dependsOn', () => {
+  // Turbo replaces, not merges, a `pkg#task` entry in the root turbo.json: an override that names only `inputs` caches
+  // no outputs, so a cache hit replays the log without `dist/` and every consumer fails to resolve the package.
+  const { tasks = {} } = JSON.parse(read('turbo.json'));
+  const missing = [];
+  for (const [id, config] of Object.entries(tasks)) {
+    const generic = id.includes('#') ? tasks[id.slice(id.indexOf('#') + 1)] : undefined;
+    if (!generic) continue;
+    for (const key of ['outputs', 'dependsOn']) {
+      for (const entry of generic[key] ?? []) if (!(config[key] ?? []).includes(entry)) missing.push(`${id} ${key}: ${entry}`);
+    }
+  }
+  assert.deepEqual(missing, [], 'add the generic entries to the override, or state why it differs');
+});
