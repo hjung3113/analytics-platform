@@ -62,9 +62,12 @@
       "persistent": true
     },
     "@ap/platform-api-ops#lint": {
+      "dependsOn": ["transit"],
       "cache": false
     },
     "@ap/contract-schemas#build": {
+      "dependsOn": ["transit", "^build"],
+      "outputs": ["dist/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/sdk/contracts/src/globals.d.ts",
