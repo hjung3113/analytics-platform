@@ -176,6 +176,7 @@ NoticeDraft | type | type NoticeDraft = { content: @ap/contracts#Text; scopeId: 
 NoticeListPage | type | type NoticeListPage = { items: readonly @ap/contracts#Notice[]; }
 NumberOp | type | type NumberOp = (typeof @ap/contracts#NUMBER_OPS)[number]
 OUTCOMES | const | const OUTCOMES: readonly [ "ok", "empty", "error", "forbidden", "too_large", "timeout" ]
+OfficialViewSummarySource | type | type OfficialViewSummarySource = { chartOptions?: unknown; context?: unknown; kind: @ap/contracts#SavedViewKind; layout?: unknown; menuSchemaVersion?: number; name: string; page?: unknown; panels?: unknown; tables?: unknown; }
 Outcome | type | type Outcome = (typeof @ap/contracts#OUTCOMES)[number]
 PANEL_INSTANCES_MAX | const | const PANEL_INSTANCES_MAX: 24
 PANEL_INSTANCE_INPUTS_MAX | const | const PANEL_INSTANCE_INPUTS_MAX: 16
@@ -396,12 +397,14 @@ sortAndPage | function | function sortAndPage<T>(rows: readonly T[], q: @ap/cont
 sortRows | function | function sortRows<T>(rows: readonly T[], sorting: @ap/contracts#PageSort[], accessor?: (row: T, id: string) => unknown): T[]
 spaceId | const | const spaceId: <const S extends string>(id: S) => S & @ap/contracts#SpaceId
 summarizeOfficialViewEdit | function | function summarizeOfficialViewEdit(approved: Exclude<ApprovalDraft, @ap/contracts#CustomGroupDraft>, proposed: ApprovalDraft): string[]
+summarizeOfficialViewRequest | function | function summarizeOfficialViewRequest(approved: ApprovalSummarySource | null, proposed: @ap/contracts#OfficialViewSummarySource | ApprovalDraft): string[]
 validateFilters | function | function validateFilters(filters: readonly @ap/contracts#ColumnFilter[], specs: Readonly<Record<string, @ap/contracts#ColumnFilterSpec>>): @ap/contracts#FilterValidation
 validateSavedView | function | function validateSavedView(input: unknown): @ap/contracts#Result<@ap/contracts#SavedViewDraft> ; function validateSavedView(input: unknown, options: { allowMalformedText?: boolean; }): @ap/contracts#Result<@ap/contracts#SavedViewDraft>
 wallClockEpochMs | function | function wallClockEpochMs(value: string): null | number
 withoutReturnTo | function | function withoutReturnTo(pairs: readonly @ap/contracts#Pair[]): @ap/contracts#Pair[]
 # reachable types
 ApprovalDraft | type | type ApprovalDraft = (Omit<@ap/contracts#MenuViewDraft, 'panels'> & { panels?: unknown; }) | @ap/contracts#ConditionSetDraft | @ap/contracts#CustomGroupDraft
+ApprovalSummarySource | type | type ApprovalSummarySource = @ap/contracts#OfficialViewSummarySource | Exclude<ApprovalDraft, @ap/contracts#CustomGroupDraft>
 Brand | type | type Brand<Name extends string> = string & { readonly [brand]: Name; }
 GroupPageOptions | type | type GroupPageOptions<T> = { accessor?: (row: T, id: string) => unknown; groupBy: string; page?: number; pageSize?: number; sorting: @ap/contracts#PageSort[]; subtotalColumns?: readonly string[]; }
 SpecBase | type | type SpecBase = { requires?: string[]; }

@@ -2,7 +2,7 @@
   "name": "@ap/menu-tasks",
   "private": true,
   "version": "0.2.1",
-  "ap": { "sdk": ">=0.52.0 <0.53.0" },
+  "ap": { "sdk": ">=0.53.0 <0.54.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
