@@ -421,6 +421,10 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // routes that need them. `/health`, `/health/live`, and `/health/ready`
   // are exempt via `allowList` — k8s probes must never see 429.
   const auditService = createAuditService();
+  const notificationDispatcher =
+    opts.notificationDispatcher ??
+    (boss ? createPgBossNotificationDispatcher(boss) : createNoopNotificationDispatcher());
+  const notify = createNotificationNotifier(notificationDispatcher);
   // ADR-0157 decision 7: one capability registry per server — the platform capabilities ∪ what the declaration bundle
   // declares. Only the bundle contribution carries a registry; the check, token and permission services and the bundle's
   // own endpoints all judge with this one object.
@@ -430,7 +434,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   const checkService = createCheckService({ db: dbHandle.db, capabilities });
   const scopeCatalog = opts.scopeCatalog;
   const departmentRuleService = createDepartmentRuleService({
-    db: dbHandle.db, checkService, auditService, scopeCatalog,
+    db: dbHandle.db, checkService, auditService, notify, scopeCatalog,
     warn: (message) => app.log.warn(message),
   });
   const sessionService = createSessionService({
@@ -614,10 +618,6 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // Registered AFTER auth so requireSession is available on its routes.
   const recoveryRecorder = createOwnerRecoveryRecorder();
   const idempotencyService = createIdempotencyService();
-  const notificationDispatcher =
-    opts.notificationDispatcher ??
-    (boss ? createPgBossNotificationDispatcher(boss) : createNoopNotificationDispatcher());
-  const notify = createNotificationNotifier(notificationDispatcher);
   const scopeResolver = opts.scopeResolver ?? (scopeCatalog
     ? createGrantTableScopeResolver({ db: dbHandle.db, catalog: scopeCatalog, capabilities })
     : undefined);

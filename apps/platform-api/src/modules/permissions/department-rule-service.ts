@@ -1,19 +1,21 @@
 import { ROLE_LEVEL_VALUES, type CapabilityName } from '@ap/feature-shared';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, ne, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
-import { departmentRules, permissionGroups } from '../../db/schema/permission.js';
+import { departmentRules, permissionGrants, permissionGroups } from '../../db/schema/permission.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { isDeadlock, isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import { lockWorkspaceActor } from '../auth/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { NotificationNotifier } from '../notifications/index.js';
 import { getResolvedWorkspaceSettingsForUpdate } from '../workspace-settings/index.js';
 import { capabilitiesOf, type ActorContext, type CheckService } from './check-service.js';
 import { departmentRuleCapabilityError } from './department-rule-policy.js';
 import { directGrantPreflight } from './direct-grant-preflight.js';
 import { writePermissionGrant } from './grant-command.js';
 import { permissionGroupMembers } from './group-service.js';
+import { revokePermissionGrant } from './revoke-command.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { grantScope, managedScope } from './site-scope-policy.js';
 import { validateSupportedScope } from './supported-scope-policy.js';
@@ -36,6 +38,7 @@ type Deps = {
   db: Db;
   checkService: CheckService;
   auditService: AuditService;
+  notify: NotificationNotifier;
   scopeCatalog?: ScopeCatalog | undefined;
   warn?: (message: string) => void;
 };
@@ -220,9 +223,74 @@ export function createDepartmentRuleService(deps: Deps) {
     });
   }
 
+  async function revokeRuleGrants(tx: DrizzleTx, login: Login, rule: Rule, candidates: string[]) {
+    const revokedIds: string[] = [];
+    for (const grantId of candidates) {
+      try {
+        const revoked = await revokePermissionGrant(tx, {
+          workspaceId: login.workspaceId, grantId, revokedByActorId: rule.createdByActorId,
+          reason: 'Recipient department changed', audit: deps.auditService, notify: deps.notify,
+        });
+        revokedIds.push(revoked.id);
+      } catch (error) {
+        // A grant can expire or be manually revoked between selection and the command's row lock.
+        if (!(error instanceof HttpError) || error.code !== 'conflict.permission_not_active') throw error;
+      }
+    }
+    if (!revokedIds.length) return;
+    await deps.auditService.record(tx, {
+      workspace_id: login.workspaceId, actor_id: rule.createdByActorId,
+      subject_type: 'permission_department_rule', subject_id: rule.id, event_type: 'rule_revoke',
+      summary: 'Department rule permissions revoked', detail: {
+        rule_id: rule.id, group_id: rule.groupId, department: rule.department,
+        current_department: login.department, grantee_actor_id: login.actorId, grant_ids: revokedIds,
+      },
+    });
+  }
+
+  async function runRuleAtLogin(
+    tx: DrizzleTx, operation: (savepoint: DrizzleTx) => Promise<void>, warning: string,
+  ) {
+    try {
+      await tx.transaction(operation);
+    } catch (error) {
+      // Auth can retry a rule-step deadlock only after rolling back the login transaction.
+      if (isDeadlock(error)) throw error;
+      // A failed rule otherwise leaves the remaining rules and session eligible to proceed.
+      deps.warn?.(warning);
+    }
+  }
+
+  async function revokeMismatchingRules(tx: DrizzleTx, login: Login) {
+    const rows = await tx.select({ rule: departmentRules, grantId: permissionGrants.id })
+      .from(permissionGrants)
+      .innerJoin(departmentRules, and(
+        eq(departmentRules.id, permissionGrants.departmentRuleId),
+        eq(departmentRules.workspaceId, permissionGrants.workspaceId),
+      ))
+      .where(and(
+        eq(permissionGrants.workspaceId, login.workspaceId), eq(permissionGrants.actorId, login.actorId),
+        ne(departmentRules.department, login.department),
+        isNull(permissionGrants.revokedAt), isNull(permissionGrants.supersededAt),
+        or(isNull(permissionGrants.expiresAt), gt(permissionGrants.expiresAt, new Date())),
+      ))
+      .orderBy(asc(departmentRules.id), asc(permissionGrants.id));
+    const batches = new Map<string, { rule: Rule; grantIds: string[] }>();
+    for (const { rule, grantId } of rows) {
+      const batch = batches.get(rule.id);
+      if (batch) batch.grantIds.push(grantId);
+      else batches.set(rule.id, { rule, grantIds: [grantId] });
+    }
+    for (const { rule, grantIds } of batches.values()) {
+      await runRuleAtLogin(tx, (savepoint) => revokeRuleGrants(savepoint, login, rule, grantIds),
+        'department rule revocation skipped during login');
+    }
+  }
+
   async function applyAtLogin(tx: DrizzleTx, login: Login) {
     const recipient = await lockWorkspaceActor(tx, login);
     if (recipient?.actor_type !== 'internal_member') return;
+    await revokeMismatchingRules(tx, login);
     const rows = await tx.select({ rule: departmentRules }).from(departmentRules)
       .innerJoin(permissionGroups, and(
         eq(departmentRules.groupId, permissionGroups.id), eq(departmentRules.workspaceId, permissionGroups.workspaceId),
@@ -233,15 +301,9 @@ export function createDepartmentRuleService(deps: Deps) {
       // Lock both joined tables. Drizzle's OF list emits schema-qualified names, which Postgres rejects.
       .for('share');
     for (const { rule } of rows) {
-      try {
-        // Use locked live rules and group membership. Roll back this rule if its audit or grant fails.
-        await tx.transaction((savepoint) => applyRule(savepoint, rule, login, recipient.role_level));
-      } catch (error) {
-        // Auth can retry a rule-step deadlock only after rolling back the login transaction.
-        if (isDeadlock(error)) throw error;
-        // A failed rule otherwise leaves the remaining rules and session eligible to proceed.
-        deps.warn?.('department rule skipped during login');
-      }
+      // Use locked live rules and group membership. Roll back this rule if its audit or grant fails.
+      await runRuleAtLogin(tx, (savepoint) => applyRule(savepoint, rule, login, recipient.role_level),
+        'department rule skipped during login');
     }
   }
 

@@ -33,6 +33,7 @@ describe('audit action map vs @ap/contracts AuditAction', () => {
     ['permission_department_rule_created', 'create'],
     ['permission_department_rule_deleted', 'delete'],
     ['rule_grant', 'update'],
+    ['rule_revoke', 'retire'],
     ['entity_link.created', 'create'],
     ['entity_link.detached', 'delete'],
     ['voc_cluster_member_removed', 'delete'],
