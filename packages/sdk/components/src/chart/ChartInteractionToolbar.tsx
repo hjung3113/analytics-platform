@@ -12,6 +12,8 @@ import { chartToolVariant } from './chartChrome';
 type Props = {
   heading: ReactNode;
   start?: ReactNode;
+  /** The start slot acts on a result that is no longer current. */
+  startInert?: boolean;
   zoom?: ReactNode;
   brush?: ReactNode;
   reset?: ReactNode;
@@ -56,7 +58,10 @@ export function ChartInteractionToolbar(p: Props) {
     p.toolsReveal === 'hover' && !p.secondaryOpen && 'opacity-0 group-hover/chart:opacity-100 group-focus-within/chart:opacity-100',
   )}>
     {p.heading}
-    {p.start != null && <div data-chart-toolbar-start data-reveal-x={docked ? '' : undefined} className={cn('flex items-center gap-1', p.compact ? 'min-w-0 flex-1' : 'flex-auto', docked && cn('overflow-x-auto [&>*]:shrink-0 [&>*]:flex-nowrap', CLIPPED_FOCUS))}>{p.start}</div>}
+    {/* Docked, the strip scrolls one max-content row: its controls keep their one-line width behind any layout-transparent wrapper (#3312). */}
+    {p.start != null && <div data-chart-toolbar-start data-reveal-x={docked ? '' : undefined} inert={p.startInert || undefined} className={cn('flex items-center gap-1', p.compact ? 'min-w-0 flex-1' : 'flex-auto', docked && cn('overflow-x-auto', CLIPPED_FOCUS))}>
+      {docked ? <div data-chart-toolbar-row className="flex w-max shrink-0 items-center gap-1">{p.start}</div> : p.start}
+    </div>}
     <div role="toolbar" aria-label={m('chartActions')} data-reveal-x={p.compact && !docked ? '' : undefined} className={cn(
       'ml-auto flex min-w-0 items-center gap-1 whitespace-nowrap',
       p.compact && !docked && 'overflow-x-auto',

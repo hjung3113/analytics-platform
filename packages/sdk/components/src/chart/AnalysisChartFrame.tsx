@@ -425,8 +425,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const queryPanel = useContext(QueryPanelContentContext);
   const declaredPanel = useContext(DeclaredQueryPanelContext);
   const priorResult = queryPanel === 'prior';
-  // The slot stays mounted (a keep-previous refresh must not redraw the frame) and turns inert on a prior result: its actions act on the result.
-  const toolbarStart = p.toolbarStart != null ? <div inert={priorResult || undefined} className="contents">{p.toolbarStart}</div> : undefined;
   const panel = useInWorkspacePanel();
   const zoomOnly = p.zoomOnly === true;
   const chrome = (zoomOnly ? 'standard' : p.chrome) ?? (panel ? 'standard' : 'full');
@@ -1540,7 +1538,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     dockMaximize={docked ? <div ref={setDockMaximize} className="flex empty:hidden" /> : undefined}
     toolsReveal={!docked && chrome === 'standard' && !p.toolbarStart && !p.headingInToolbar ? p.toolsReveal : undefined}
     heading={docked ? null : inlineHeading}
-    start={toolbarStart}
+    // The slot stays mounted (a keep-previous refresh must not redraw the frame) and turns inert on a prior result: its actions act on the result.
+    // The strip owns `inert`, so the slot's controls stay its direct flex items (#3312).
+    start={p.toolbarStart} startInert={priorResult}
     zoom={zoomOnly ? <>
       <InfoTip label={m('laneHowToInteract')}>{(docked ? undefined : p.description) ?? (rowPitch === undefined ? m('chartZoomTitle') : localStateNote)}</InfoTip>
       {rowPitch === undefined && <>
