@@ -525,6 +525,7 @@ describe.skipIf(!runIntegration)('declared capabilities (ADR-0157)', () => {
     const directPaths = ['single-direct', 'batch-direct'] as const;
     const approvalPaths = ['single-approval', 'batch-approval'] as const;
     const admin = 'reissue-admin';
+    const listed = 'reissue-listed';
     const reason = 'Approved sensitive access for incident investigation';
     let groupId: string | undefined;
     let ruleId: string | undefined;
@@ -559,7 +560,7 @@ describe.skipIf(!runIntegration)('declared capabilities (ADR-0157)', () => {
         });
         expect(rule.statusCode, rule.body).toBe(201);
         ruleId = rule.json<{ id: string }>().id;
-        for (const key of [...directPaths, ...approvalPaths]) {
+        for (const key of [...directPaths, ...approvalPaths, listed]) {
           const recipient = await person(key, 'developer');
           recipient.cookie = await loginAs(before, `${PREFIX}-${key}`);
         }
@@ -653,6 +654,27 @@ describe.skipIf(!runIntegration)('declared capabilities (ADR-0157)', () => {
       expect(await auditFor(requestId, 'permission_approved')).toEqual([{
         detail: expect.objectContaining({ previous_grant_id: previousId, grant_id: grantId }),
       }]);
+    });
+
+    // C1 server half: the active list says which rule-origin rows no longer authorize, so the console can offer the
+    // capability again; manual rows carry no flag. The same rule row authorizes under the bundle before reclassification.
+    it('marks a rule-origin grant the current policy excludes in the active grant list', async () => {
+      const ruleRow = defined((await grantsFor(listed))[0]).id;
+      const manualRow = defined((await grantsFor('both'))[0]).id;
+      const itemsOf = async (app: FastifyInstance) => {
+        const response = await call(app, 'GET', '/permissions/grants', admin);
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json<{ items: Record<string, unknown>[] }>().items;
+      };
+      const after = await itemsOf(reclassified);
+      expect(after.find((item) => item.id === ruleRow)).toMatchObject({ authorizes: false });
+      expect(after.find((item) => item.id === manualRow)).not.toHaveProperty('authorizes');
+      const { app: before } = await bootFor(BUNDLE_A, 'reissue-list-before');
+      try {
+        expect((await itemsOf(before)).find((item) => item.id === ruleRow)).toMatchObject({ authorizes: true });
+      } finally {
+        await before.close();
+      }
     });
 
     it('keeps the conflict for an eligible active manual grant of the reclassified capability', async () => {

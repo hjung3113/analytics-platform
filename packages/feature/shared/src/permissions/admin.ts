@@ -35,6 +35,11 @@ export const permissionGrantAdminItemSchema = z
     expires_at: z.string().datetime().nullable(),
     /** #2408: origin group, null when granted one by one. */
     permission_group: z.object({ id: z.string().uuid(), name: z.string() }).strict().nullable().optional(),
+    /**
+     * #2409: present on a department-rule row of the active list only. false when the current capability policy excludes
+     * it from authorization (it stays on record for inspection and revoke, and a direct grant or approval replaces it).
+     */
+    authorizes: z.boolean().optional(),
   })
   .strict();
 export type PermissionGrantAdminItem = z.infer<typeof permissionGrantAdminItemSchema>;
