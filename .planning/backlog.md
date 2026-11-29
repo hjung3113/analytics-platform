@@ -76,6 +76,7 @@
 | 구현 안 함 — 모듈 메뉴 opensObject/subjectLinks (#1930) | module contract 1을 넓혀야 함 | 첫 모듈이 객체 종류 목록을 요구할 때 |
 | 구현 안 함 — 다른 공간 목적지의 공간 둘째 줄 항상 표시 (#1930) | 겹치는 label만으로 현재 구분 가능 | 소유자가 공간 식별을 항상 요구할 때 |
 | 구현 안 함 — 출발 시험 vi.mock('@ap/kernel') 정리 (#1930) | 선언/목록 구현과 독립된 시험 구조 변경 | 출발 시험을 실제 Provider로 바꿀 범위를 잡을 때 |
+| 미구현 — 저장 뷰 읽기가 로컬 가져오기 대기 중일 때 세션 확인 뒤 남는 틈 ([#3290](https://github.com/hjung3113/analytics-platform/issues/3290)) | `apps/platform-web/src/real/local-import.ts` `afterImport()`는 가져오기가 끝난 뒤에는 어댑터 promise를 그대로 돌려주지만, 대기 중(`settled.then(read)`)에는 promise 채택에 몇 마이크로태스크가 남아 그 사이 세션 교체가 끼어들 수 있음. 열리는 창은 시작 직후 가져오기 대기(최대 30초)뿐이고 kernel은 세션 세대로 화면 반영을 거른다. v0.53 범위 밖(팀장 2026-11-29) | 저장 뷰 읽기에 세션 세대 확인을 다시 손볼 때, 또는 가져오기 대기 방식을 바꿀 때 |
 | 미구현 — 격자 활성화 prop 이름 하나로 (`TreeMatrix` `onActivate(node, column)`+`activateOn` / `PlatformDataTable` `onActivateCell(cell)`) ([#2549](https://github.com/hjung3113/analytics-platform/issues/2549)) | #2549는 키 표(`gridKeyTarget`)와 좌표 타입(`TableCell` = `MatrixCell`)만 하나로 함. 이름 변경은 소비자 이전이 필요한 공개 API 변경인데 사용자 동작 차이가 없어, deprecated 경로를 한 릴리스 더 두는 비용만 생김 | SDK breaking 릴리스([#2190](https://github.com/hjung3113/analytics-platform/issues/2190))를 묶을 때, 또는 세 번째 격자 조각이 활성화 prop을 새로 정할 때 |
 
 
