@@ -1,10 +1,12 @@
 import { ChevronDown, Link2 } from 'lucide-react';
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { SHARE_SNAPSHOT_ID_PATTERN, type ShareSnapshotIssued } from '@ap/contracts';
 import { useI18n } from '@ap/kernel';
 import { useHoldsPanels, useHostPlatform } from '@ap/kernel/host';
 import { useCopyLink } from '@ap/components';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { useLatestRef } from '../latestRef';
+import { MeasuringContext } from './ContextBarLayout';
 import { buildShareLink, type ShareLinkKind } from './shareLink';
 
 const TEXT = {
@@ -40,15 +42,30 @@ type CopyTarget =
 type IssuedLinks = Map<string, ShareSnapshotIssued>;
 type ShareOperation = { phase: 'idle' | 'busy'; issued: IssuedLinks } | { phase: 'released' };
 const ShareSession = createContext<{
-  issued: IssuedLinks;
   busy: boolean;
-  active: () => boolean;
-  run: (copy: () => Promise<void>) => Promise<void>;
+  fallback: CopyTarget | null;
+  share: (kind: ShareLinkKind) => Promise<void>;
+  close: () => void;
+  retry: () => Promise<void>;
 } | null>(null);
+
+function useShareControlSession() {
+  const session = useContext(ShareSession);
+  if (!session) throw new Error('ShareControl requires ShareControlSession');
+  return session;
+}
+
+function matchesCopyTarget(target: CopyTarget, inputs: Omit<Parameters<typeof buildShareLink>[0], 'kind'>) {
+  const current = buildShareLink({ ...inputs, kind: target.kind === 'menu' ? 'menu' : 'conditions' });
+  return target.kind === 'short'
+    ? !current.ok && current.reason === 'too-long' && current.appHref === target.source
+    : current.ok && current.href === target.link;
+}
 
 /** Owns issuance across the controls of one bar, including the folded menu and the live actions popover. */
 export function ShareControlSession({ children }: { children: ReactNode }) {
-  const { global: { scopeId }, route, isCurrentGeneration, shareSnapshotStore } = useHostPlatform();
+  const { global, route, page, absoluteUrl, toast, isCurrentGeneration, shareSnapshotStore } = useHostPlatform();
+  const { scopeId } = global;
   const menuId = route?.menu.id;
   const [owner, setOwner] = useState(() => ({ isCurrentGeneration, shareSnapshotStore, scopeId, menuId, issued: new Map<string, ShareSnapshotIssued>() }));
   if (owner.isCurrentGeneration !== isCurrentGeneration || owner.shareSnapshotStore !== shareSnapshotStore
@@ -77,29 +94,15 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
       }
     }
   };
-  return <ShareSession.Provider value={{ issued, busy: busyFor === issued, active, run }}>{children}</ShareSession.Provider>;
-}
-
-/**
- * Share split button (kernel.md §11): the main button always copies the link to the APPLIED conditions, the menu adds the
- * menu-only address. Long conditions can be issued as a short link by the injected snapshot store.
- * `compact` only drops the icon — the conditions label stays visible (the live bar measures this width), and `align` anchors the menu to the group.
- */
-export function ShareControl({ compact = false, align = 'end', overflowRef, renderOverflow }: {
-  compact?: boolean;
-  align?: 'start' | 'end';
-  overflowRef?: RefObject<HTMLButtonElement | null>;
-  renderOverflow?: (share: { label: string; description: string; busy: boolean; copy(): void }) => ReactNode;
-}) {
-  const { route, global, page, absoluteUrl, toast, shareSnapshotStore } = useHostPlatform();
   const { lang } = useI18n();
   const text = TEXT[lang];
-  const id = useId();
-  const session = useContext(ShareSession);
-  if (!session) throw new Error('ShareControl requires ShareControlSession');
-  const { issued, busy, active, run } = session;
+  const inputs = { route, global, page, absoluteUrl };
+  const latest = useLatestRef(inputs);
   const [field, setField] = useState<{ target: CopyTarget; issued: IssuedLinks } | null>(null);
-  const fallback = field?.issued === issued ? field.target : null;
+  // Retry must copy exactly what the field displays. An owner or applied address change retires the retained link.
+  const fallback = field?.issued === issued && matchesCopyTarget(field.target, inputs) ? field.target : null;
+  const stale = field !== null && fallback === null;
+  useEffect(() => { if (stale) setField(null); }, [stale]);
   const conditionsOptions = { absolute: true, failureText: text.conditionsFailed };
   const copyConditions = useCopyLink(text.conditionsDone, conditionsOptions);
   // Held panel values never reach the address (ADR-0176), so the conditions link says how to pass them on (#2862).
@@ -108,17 +111,6 @@ export function ShareControl({ compact = false, align = 'end', overflowRef, rend
   const copyShortHeld = useCopyLink(`${text.shortDone} ${text.held}`, conditionsOptions);
   const holdsPanels = useHoldsPanels();
   const copyMenu = useCopyLink(text.menuDone, { absolute: true, failureText: text.menuFailed });
-
-  const origin = useRef<'main' | 'chevron'>('main');
-  const mainRef = useRef<HTMLButtonElement>(null);
-  const chevronRef = useRef<HTMLButtonElement>(null);
-  const current = fallback ? buildShareLink({ kind: fallback.kind === 'menu' ? 'menu' : 'conditions', route, global, page, absoluteUrl }) : null;
-  // The field must always equal what Retry copies: once the applied state moves on, the retained link is obsolete and the fallback closes.
-  const matches = fallback?.kind === 'short'
-    ? current && !current.ok && current.reason === 'too-long' && current.appHref === fallback.source
-    : current?.ok && current.href === fallback?.link;
-  const stale = field !== null && !matches;
-  useEffect(() => { if (stale) setField(null); }, [stale]);
 
   const shortTarget = async (menuId: string, source: string): Promise<CopyTarget | null> => {
     if (!shareSnapshotStore) return null;
@@ -147,13 +139,12 @@ export function ShareControl({ compact = false, align = 'end', overflowRef, rend
       case 'conditions': copy = holdsPanels() ? copyConditionsHeld : copyConditions; break;
       case 'short': copy = holdsPanels() ? copyShortHeld : copyShort; break;
     }
-    if (!await copy(target.link) && active()) setField({ target, issued });
+    if (!await copy(target.link) && active() && matchesCopyTarget(target, latest.current)) setField({ target, issued });
   };
 
-  const share = (kind: ShareLinkKind, from: 'main' | 'chevron') => run(async () => {
-    origin.current = from;
+  const share = (kind: ShareLinkKind) => run(async () => {
     setField(null);
-    const built = buildShareLink({ kind, route, global, page, absoluteUrl });
+    const built = buildShareLink({ ...inputs, kind });
     if (built.ok) {
       await copyTarget({ kind, link: built.href });
     } else if (built.reason === 'too-long') {
@@ -169,54 +160,95 @@ export function ShareControl({ compact = false, align = 'end', overflowRef, rend
       toast(kind === 'conditions' ? text.serialize : text.menuUnavailable, { tone: 'warning' });
     }
   });
+  const retry = () => run(async () => {
+    if (!fallback) return;
+    setField(null);
+    await copyTarget(fallback);
+  });
+  return <ShareSession.Provider value={{ busy: busyFor === issued, fallback, share, close: () => setField(null), retry }}>{children}</ShareSession.Provider>;
+}
 
+/** The main button copies applied conditions (kernel.md §11). The menu adds the menu-only address. */
+export function ShareControl({ compact = false, align = 'end', overflowRef, renderOverflow, fallbackAtActions = false }: {
+  compact?: boolean;
+  align?: 'start' | 'end';
+  overflowRef?: RefObject<HTMLButtonElement | null>;
+  renderOverflow?: (share: { label: string; description: string; busy: boolean; copy(): void }) => ReactElement;
+  fallbackAtActions?: boolean;
+}) {
+  const { lang } = useI18n();
+  const text = TEXT[lang];
+  const id = useId();
+  const { busy, share } = useShareControlSession();
+  const measuring = useContext(MeasuringContext);
+  const origin = useRef<'main' | 'chevron'>('main');
+  const mainRef = useRef<HTMLButtonElement>(null);
+  const chevronRef = useRef<HTMLButtonElement>(null);
+  const copyFrom = (kind: ShareLinkKind, from: 'main' | 'chevron') => {
+    if (busy || measuring) return;
+    origin.current = from;
+    void share(kind);
+  };
   const conditionsHelpId = `${id}-conditions-help`;
   const menuHelpId = `${id}-menu-help`;
-  return <TooltipProvider>
-    <Popover open={fallback !== null && !stale} onOpenChange={open => { if (!open) setField(null); }}>
-      {renderOverflow && overflowRef ? <>
-        <PopoverAnchor virtualRef={overflowRef} />
-        {renderOverflow({ label: text.conditions, description: text.conditionsHelp, busy, copy: () => void share('conditions', 'main') })}
-      </> : <PopoverAnchor asChild>
-        <span role="group" aria-label={text.group} className="flex items-center">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button ref={mainRef} type="button" variant="secondary" size="toolbar" aria-describedby={conditionsHelpId} aria-disabled={busy || undefined} onClick={() => void share('conditions', 'main')}>
-                {!compact && <Link2 className="size-3.5" aria-hidden />}{text.conditions}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent size="sm">{text.conditionsHelp}</TooltipContent>
-          </Tooltip>
-          <span id={conditionsHelpId} className="sr-only">{text.conditionsHelp}</span>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button ref={chevronRef} type="button" variant="secondary" size="toolbar" aria-label={text.choose} aria-disabled={busy || undefined}><ChevronDown className="size-3.5" aria-hidden /></Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align={align} collisionPadding={8}>
-              <DropdownMenuItem aria-describedby={conditionsHelpId} onSelect={() => void share('conditions', 'chevron')}>
-                <span className="grid gap-0.5"><span>{text.conditions}</span><span aria-hidden className="text-xs text-text-secondary">{text.conditionsHelp}</span></span>
-              </DropdownMenuItem>
-              <DropdownMenuItem aria-describedby={menuHelpId} onSelect={() => void share('menu', 'chevron')}>
-                <span className="grid gap-0.5"><span>{text.menu}</span><span id={menuHelpId} aria-hidden className="text-xs text-text-secondary">{text.menuHelp}</span></span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </span>
-      </PopoverAnchor>}
-      {/* The menu returns focus to the chevron as it closes; that must not dismiss the fallback it just opened. */}
-      <PopoverContent align={align} collisionPadding={8} className="w-80" onFocusOutside={event => event.preventDefault()} onCloseAutoFocus={event => { event.preventDefault(); (overflowRef ?? (origin.current === 'main' ? mainRef : chevronRef)).current?.focus(); }} role="dialog" aria-label={fallback?.kind === 'menu' ? text.menuFailed : text.conditionsFailed}>
-        <div className="grid gap-2">
-        <p className="text-sm">{fallback?.kind === 'menu' ? text.menuFailed : text.conditionsFailed}</p>
+  const control = renderOverflow && overflowRef
+    ? renderOverflow({ label: text.conditions, description: text.conditionsHelp, busy, copy: () => copyFrom('conditions', 'main') })
+    : <span role="group" aria-label={text.group} className="flex items-center">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button ref={mainRef} type="button" variant="secondary" size="toolbar" aria-describedby={conditionsHelpId} aria-disabled={busy || undefined} onClick={() => copyFrom('conditions', 'main')}>
+            {!compact && <Link2 className="size-3.5" aria-hidden />}{text.conditions}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent size="sm">{text.conditionsHelp}</TooltipContent>
+      </Tooltip>
+      <span id={conditionsHelpId} className="sr-only">{text.conditionsHelp}</span>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button ref={chevronRef} type="button" variant="secondary" size="toolbar" aria-label={text.choose} aria-disabled={busy || undefined}><ChevronDown className="size-3.5" aria-hidden /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align={align} collisionPadding={8}>
+          <DropdownMenuItem aria-describedby={conditionsHelpId} onSelect={() => copyFrom('conditions', 'chevron')}>
+            <span className="grid gap-0.5"><span>{text.conditions}</span><span aria-hidden className="text-xs text-text-secondary">{text.conditionsHelp}</span></span>
+          </DropdownMenuItem>
+          <DropdownMenuItem aria-describedby={menuHelpId} onSelect={() => copyFrom('menu', 'chevron')}>
+            <span className="grid gap-0.5"><span>{text.menu}</span><span id={menuHelpId} aria-hidden className="text-xs text-text-secondary">{text.menuHelp}</span></span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>;
+  return <TooltipProvider>{measuring || fallbackAtActions ? control : <ShareFallback align={align} anchorRef={overflowRef}
+    restoreFocus={() => (origin.current === 'main' ? mainRef : chevronRef).current?.focus()}>{control}</ShareFallback>}</TooltipProvider>;
+}
+
+/** The sole visible field for the bar. Its anchor can remain mounted outside the live actions popover. */
+export function ShareFallback({ align = 'end', anchorRef, restoreFocus, children }: {
+  align?: 'start' | 'end';
+  anchorRef?: RefObject<HTMLButtonElement | null>;
+  restoreFocus?: () => void;
+  children: ReactElement;
+}) {
+  const { lang } = useI18n();
+  const text = TEXT[lang];
+  const { fallback, close, retry } = useShareControlSession();
+  const failureText = fallback?.kind === 'menu' ? text.menuFailed : text.conditionsFailed;
+  return <Popover open={fallback !== null} onOpenChange={open => { if (!open) close(); }}>
+    {anchorRef ? <><PopoverAnchor virtualRef={anchorRef} />{children}</> : <PopoverAnchor asChild>{children}</PopoverAnchor>}
+    {/* The menu returns focus to the chevron as it closes; that must not dismiss the fallback it just opened. */}
+    <PopoverContent align={align} collisionPadding={8} className="w-80" onFocusOutside={event => event.preventDefault()}
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        if (anchorRef) anchorRef.current?.focus();
+        else restoreFocus?.();
+      }} role="dialog" aria-label={failureText}>
+      <div className="grid gap-2">
+        <p className="text-sm">{failureText}</p>
         <Input readOnly aria-label={text.field} value={fallback?.link ?? ''} onFocus={event => event.currentTarget.select()} />
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" size="toolbar" onClick={() => setField(null)}>{text.close}</Button>
-          <Button type="button" size="toolbar" onClick={() => {
-            if (!fallback || stale) return;
-            void run(async () => { setField(null); await copyTarget(fallback); });
-          }}>{text.retry}</Button>
+          <Button type="button" variant="secondary" size="toolbar" onClick={close}>{text.close}</Button>
+          <Button type="button" size="toolbar" onClick={() => void retry()}>{text.retry}</Button>
         </div>
-        </div>
-      </PopoverContent>
-    </Popover>
-  </TooltipProvider>;
+      </div>
+    </PopoverContent>
+  </Popover>;
 }

@@ -1,7 +1,7 @@
 import { NextAnalysisBridge } from '../chart/NextAnalysisBridge';
 import { DeclaredPageConditions, PageConditionTriggerSlot, type PageConditionLayerOptions } from '../filters/DeclaredPageConditions';
 import { PageDensityProvider, pageInsetX, useCompactPageDensity } from '../pageDensity';
-import { carriesReturnTo, formatInstant, pageConditionKeys } from '@ap/contracts';
+import { carriesReturnTo, pageConditionKeys } from '@ap/contracts';
 import { formatQuerySummary, summaryPreset } from '../filters/querySummary';
 import { QueryBarExtensionContext, usePublishQueryBarExtension, type QueryBarExtension } from '../filters/QueryBarExtension';
 import { QueryBarStatusContext, type ContextEditorFocus, useQueryBarStatus, type QueryBarStatus } from '../filters/QueryBarStatus';
@@ -21,7 +21,7 @@ import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
 import { type HeaderYield, nextHeaderYield, openHeaderYield } from './headerYield';
 import { drillDestinationOf, focusPageFallback } from '../state/pageFocus';
 import { PageBoundContext, PageFlowContext } from '../pageFlow';
-import { stickyChromeHeight } from '../visibleArea';
+import { measureStickyChrome } from '../visibleArea';
 import { StateMessage } from '../StateView';
 import { ObjectLinkItems } from './ObjectLinkItems';
 
@@ -219,11 +219,16 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const yieldRef = useRef(openHeaderYield);
   const measureRef = useRef<() => void>(() => {});
   const [headerYield, setHeaderYield] = useState<HeaderYield>(openHeaderYield.yielded);
+  const shareArrival = arrivalNotice?.kind === 'share';
   useLayoutEffect(() => {
     const header = stickyHeader.current;
     if (!header) return;
     const measure = () => {
-      root.current?.style.setProperty('--page-sticky-offset', `${stickyChromeHeight(root.current)}px`);
+      const page = root.current;
+      const { headerHeight, height } = measureStickyChrome(page);
+      page?.style.setProperty('--page-sticky-offset', `${height}px`);
+      if (shareArrival && headerHeight > 0) page?.style.setProperty('--page-query-sticky-top', `${headerHeight}px`);
+      else page?.style.removeProperty('--page-query-sticky-top');
       const band = pageHeader.current;
       const width = band?.getBoundingClientRect().width ?? 0;
       if (!band || width <= 0) return;
@@ -248,7 +253,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     const inlineBar = root.current?.querySelector('[data-query-bar]');
     if (inlineBar) observer.observe(inlineBar);
     return () => observer.disconnect();
-  }, []);
+  }, [shareArrival]);
   useLayoutEffect(() => {
     if (!restoreDescriptionFocus.current) return;
     restoreDescriptionFocus.current = false;
@@ -260,7 +265,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   }, [headerYield.description]);
   // A closed stage changes the content width but not the header's: measure again so the next stage can close
   // before paint. Each pass closes one of three stages, so this ends.
-  useLayoutEffect(() => { measureRef.current(); }, [headerYield]);
+  useLayoutEffect(() => { measureRef.current(); }, [headerYield, shareArrival]);
   const arrivalTargetRef = useRef(arrivalTarget);
   useLayoutEffect(() => { arrivalTargetRef.current = arrivalTarget; });
   // A palette selection remains pending until Dialog's close autofocus completes; the hook reads it again then.
@@ -430,10 +435,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
           {!gate && primaryAction}
         </div>
       </header>
-      {arrivalNotice?.kind === 'share' && <div className="px-4 py-2">
+      {shareArrival && <div className="px-4 py-2">
         <Alert role="status">
           <Info className="size-4 shrink-0 text-accent-primary" aria-hidden />
-          <AlertDescription className="break-keep">{t('shareArrivalNotice', { issuedAt: formatInstant(arrivalNotice.issuedAt, lang) })}</AlertDescription>
+          <AlertDescription className="break-keep">{t('shareArrivalNotice', { issuedAt: formatSummaryTime(arrivalNotice.issuedAt, lang) })}</AlertDescription>
         </Alert>
       </div>}
       {menu.query?.mode !== 'apply' && <div className="contents" inert={covered || undefined}>{liveBar}</div>}

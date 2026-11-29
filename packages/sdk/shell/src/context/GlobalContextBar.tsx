@@ -9,7 +9,7 @@ import { CONTEXT_LABELS, labelledCondition, useEquipmentAxes, useI18n, useMessag
 import { useHostPlatform } from '@ap/kernel/host';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, formatPeriod, periodDates, periodFromDates, type GlobalContext } from '@ap/contracts';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
-import { ShareControl, ShareControlSession } from './ShareControl';
+import { ShareControl, ShareControlSession, ShareFallback } from './ShareControl';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { useSessionKey } from '../frame/sessionKey';
 import { WorkspaceQueryBarRow, querySummaryItems, presetOutsideAxes, summaryPreset, useRegisterContextEditorFocus, type QuerySummaryItem } from '@ap/components';
@@ -133,6 +133,7 @@ function LiveContextLine({ chips, controls, pinnedTarget, reset, recoveryKey }: 
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const handle = useRef<HTMLButtonElement>(null);
+  const actions = useRef<HTMLButtonElement>(null);
   const editorControls = useRef<HTMLDivElement>(null);
   const [openRequest, setOpenRequest] = useState(false);
   useEffect(() => {
@@ -155,9 +156,9 @@ function LiveContextLine({ chips, controls, pinnedTarget, reset, recoveryKey }: 
           {controls.map(control => <div key={control.key} data-context-key={control.key}>{control.node}</div>)}
         </div>,
       },
-      actions: <Popover>
+      actions: <ShareFallback anchorRef={actions}><Popover>
         <PopoverTrigger asChild>
-          <Button type="button" variant="ghost" size="toolbar" className="shrink-0" title={actionsLabel} aria-label={actionsLabel}>
+          <Button ref={actions} type="button" variant="ghost" size="toolbar" className="shrink-0" title={actionsLabel} aria-label={actionsLabel}>
             <Ellipsis className="size-4" aria-hidden />
           </Button>
         </PopoverTrigger>
@@ -166,11 +167,11 @@ function LiveContextLine({ chips, controls, pinnedTarget, reset, recoveryKey }: 
             if (event.target instanceof Element && event.target.closest('[data-radix-popper-content-wrapper], [role="dialog"]')) event.preventDefault();
           }}>
           <div className="flex items-center gap-2">
-            <ShareControl compact={false} align="end" />
+            <ShareControl fallbackAtActions />
             {reset}
           </div>
         </PopoverContent>
-      </Popover>,
+      </Popover></ShareFallback>,
     }} />
   </section>;
 }

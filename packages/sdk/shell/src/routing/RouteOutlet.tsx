@@ -102,7 +102,7 @@ function ShareArrivalScreen() {
   return <div className="grid min-h-full place-items-center p-5">
     {arrival.kind === 'unavailable'
       ? <StateMessage icon={icon} title={m('shareUnavailableTitle')} body={m('shareUnavailableBody')}
-          action={<Button asChild size="sm" variant="secondary"><PlatformLink href={home ?? '/'}>{t('goToHome')}</PlatformLink></Button>} />
+          action={home ? <Button asChild size="sm" variant="secondary"><PlatformLink href={home}>{t('goToHome')}</PlatformLink></Button> : undefined} />
       : <StateMessage icon={icon} tone="warning" title={m('shareErrorTitle')} body={m('shareErrorBody')}
           action={<Button type="button" size="sm" variant="secondary" onClick={event => {
             focusPageFallback(event.currentTarget);

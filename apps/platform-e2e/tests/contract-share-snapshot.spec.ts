@@ -7,7 +7,7 @@ const EQUIPMENT_PATH = '/mars/equipment-master';
 const UNKNOWN_SHARE = '/share/AAAAAAAAAAAAAAAA';
 const UNAVAILABLE = '이 공유 링크는 열 수 없습니다.';
 const SHORT_COPIED = '조건이 길어 짧은 링크로 복사했습니다.';
-const SYNTHETIC_SELECTION_SIZE = 380;
+const SYNTHETIC_SELECTION_SIZE = 130;
 
 test.describe('share snapshot', () => {
   test('copies a short link and restores the entire applied v1 state in another browser context', async ({ browser, context, page, baseURL }, testInfo) => {
@@ -15,8 +15,9 @@ test.describe('share snapshot', () => {
     const selection = Array.from({ length: SYNTHETIC_SELECTION_SIZE }, (_, index) => `SYNTH-EQP-${String(index).padStart(4, '0')}`);
     const applied = new URLSearchParams({
       v: '1', scopeId: 'MEM', from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00',
-      roomNames: 'PHOTO', selectedEquipmentIds: selection.join(','),
+      roomNames: 'PHOTO',
     });
+    for (const id of selection) applied.append('selectedEquipmentIds', id);
     const original = new URL(`${EQUIPMENT_PATH}?${applied}`, baseURL);
     expect(original.href.length).toBeGreaterThan(V1_SHARE_LIMIT);
     await signInAs(page, 'engineer');
@@ -31,7 +32,7 @@ test.describe('share snapshot', () => {
     expect(copied.origin).toBe(original.origin);
     expect(copied.pathname).toMatch(/^\/share\/[0-9A-Za-z]{16}$/);
     expect(copied.search).toBe('');
-    expect(new URL(page.url()).searchParams.get('selectedEquipmentIds')).toBe(selection.join(','));
+    expect(new URL(page.url()).searchParams.getAll('selectedEquipmentIds')).toEqual(selection);
     await evidence(page, testInfo, 'share-short-toast');
 
     // The mock store is origin-local browser storage. Carry it into a fresh context to model the same mock workspace.
@@ -43,11 +44,15 @@ test.describe('share snapshot', () => {
     try {
       const arrival = await recipient.newPage();
       await signInAs(arrival, 'admin');
+      await arrival.mouse.move(0, 0);
       await arrival.goto(copied.href);
       const title = mainHeading(arrival);
       await expect(title).toHaveText('설비 마스터');
+      await expect(title).toBeFocused();
+      await expect(arrival.getByRole('tooltip')).toHaveCount(0);
       const restored = new URL(arrival.url());
       expect(restored.pathname).toBe(EQUIPMENT_PATH);
+      expect(restored.searchParams.getAll('selectedEquipmentIds')).toEqual(selection);
       expect([...restored.searchParams].sort()).toEqual([...applied].sort());
       await expect(arrival.getByRole('main').getByText(/^공유된 조건입니다 · .+ 기준 · 내 권한으로 다시 조회했습니다\.$/)).toBeVisible();
       await evidence(arrival, testInfo, 'share-open-notice');

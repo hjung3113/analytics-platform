@@ -33,6 +33,14 @@ function Probe() {
 const SUCCESS_CONDITIONS = '현재 적용된 조건의 링크를 복사했습니다. 편집 중인 변경은 제외됩니다.';
 const SUCCESS_MENU = '조건 없는 메뉴 주소를 복사했습니다.';
 const toasts = () => screen.getByTestId('toasts').textContent ?? '';
+const selection = Array.from({ length: 130 }, (_, index) => `SYNTH-EQP-${String(index).padStart(4, '0')}`);
+
+function withSelection(href: string) {
+  const url = new URL(href, window.location.origin);
+  for (const id of selection) url.searchParams.append('selectedEquipmentIds', id);
+  expect(url.href.length).toBeGreaterThan(4_000);
+  return url.pathname + url.search;
+}
 
 function mount(path: string) {
   window.history.replaceState(null, '', path);
@@ -222,8 +230,7 @@ describe.each([
   it('an over-long conditions link is refused: message, no write, no link field, menu copy still works', async () => {
     const user = userEvent.setup();
     const writeText = clipboard(async () => {});
-    const ids = Array.from({ length: 700 }, (_, index) => `EQP-${String(index).padStart(5, '0')}`).join(',');
-        mount(`${path}?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&selectedEquipmentIds=${ids}`);
+    mount(withSelection(`${path}?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00`));
     fireEvent.click(main());
     await waitFor(() => expect(toasts()).toContain('warning:조건 링크가 너무 길어 복사하지 못했습니다. 조건을 줄인 뒤 다시 시도하세요.'));
     expect(writeText).not.toHaveBeenCalled();
@@ -264,14 +271,13 @@ describe('QueryBar sharing', () => {
 describe('short condition sharing (#1869)', () => {
   const BASE_PATH = '/platform';
   const START = '/mars/query?v=1&scopeId=MEM&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00&roomNames=PHOTO';
-  const selection = Array.from({ length: 380 }, (_, index) => `SYNTH-EQP-${String(index).padStart(4, '0')}`).join(',');
-  const LONG = `${START}&selectedEquipmentIds=${selection.replaceAll(',', '%2C')}`;
+  const LONG = withSelection(START);
   const SNAPSHOT_ID = '0123456789AbCdEf';
   const shortUrl = () => `${window.location.origin}${BASE_PATH}/share/${SNAPSHOT_ID}`;
   const SUCCESS = '조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, 30일 뒤 만료됩니다.';
   const FAILED = '짧은 링크를 만들지 못했습니다. 조건 링크도 너무 길어 복사하지 않았습니다. 잠시 뒤 다시 시도하세요.';
 
-  function mountWithStore(issue: ShareSnapshotStore['issue'], path = LONG) {
+  function mountWithStore(issue: ShareSnapshotStore['issue'], path = LONG, liveRegistry?: typeof registry) {
     const location = createBasePathLocation(BASE_PATH);
     window.history.replaceState(null, '', BASE_PATH + path);
     let notify: (() => void) | undefined;
@@ -282,7 +288,10 @@ describe('short condition sharing (#1869)', () => {
     const store: ShareSnapshotStore = {
       issue, open: async () => ({ ok: false, reason: 'unavailable' }), revoke: async () => ({ ok: false, reason: 'unavailable' }),
     };
-    render(<I18nProvider><PlatformProvider registry={registry} adapter={activeAdapter} location={location} shareSnapshots={store}><Probe /><GlobalContextBar /></PlatformProvider></I18nProvider>);
+    render(<I18nProvider><PlatformProvider registry={liveRegistry ?? registry} adapter={activeAdapter} location={location} shareSnapshots={store}
+      slots={liveRegistry ? { contextBar: <GlobalContextBar /> } : undefined}>
+      <Probe />{liveRegistry ? <PlatformPage><p>Live menu</p></PlatformPage> : <GlobalContextBar />}
+    </PlatformProvider></I18nProvider>);
     return () => act(() => notify?.());
   }
 
@@ -348,6 +357,54 @@ describe('short condition sharing (#1869)', () => {
     await screen.findByRole('textbox', { name: '복사할 링크' });
     act(() => { platform.navigate(LONG + '&grain=hour'); });
     await waitFor(() => expect(screen.queryByRole('textbox', { name: '복사할 링크' })).toBeNull());
+  });
+
+  it('offers the refused short link from the folded bar when the issue started in the expanded bar', async () => {
+    const issued = deferred<Awaited<ReturnType<ShareSnapshotStore['issue']>>>();
+    clipboard(async () => { throw new DOMException('denied', 'NotAllowedError'); });
+    mountWithStore(() => issued.promise);
+    fireEvent.click(main());
+    fireEvent.click(screen.getByRole('button', { name: '조회 조건 접기' }));
+    expect(screen.queryByRole('button', { name: '현재 조건 공유' })).toBeNull();
+
+    await act(async () => { issued.resolve({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: Date.now() + 60_000 } }); });
+    expect(await screen.findByRole('textbox', { name: '복사할 링크' })).toHaveValue(shortUrl());
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '조회 조건 동작' })).toHaveFocus());
+  });
+
+  it.each(['copied', 'refused'] as const)('issues from a live eqv:focus bar carrying an unused selection, with the clipboard %s', async outcome => {
+    const issued = deferred<Awaited<ReturnType<ShareSnapshotStore['issue']>>>();
+    const issue = vi.fn(() => issued.promise);
+    const writeText = clipboard(async () => {
+      if (outcome === 'refused') throw new DOMException('denied', 'NotAllowedError');
+    });
+    const liveMenuId = 'eqv:focus';
+    const livePath = '/tools/eqv-focus';
+    const liveRegistry = createRegistry({
+      spaces: registry.spaces,
+      groups: [...registry.groups, { id: groupId('tools'), label: { ko: '도구', en: 'Tools' }, icon: House, space: null }],
+      menus: [...registry.menus, { ...menu(liveMenuId, { context: { ...noContext, time: 'apply' }, query: { mode: 'live' } }), group: groupId('tools'), path: livePath, primary: true }],
+    });
+    const href = withSelection(`${livePath}?v=1&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00`);
+    mountWithStore(issue, href, liveRegistry);
+    const trigger = screen.getByRole('button', { name: '조회 조건 동작' });
+    fireEvent.click(trigger);
+    const actions = await screen.findByRole('dialog', { name: '조회 조건 동작' });
+    fireEvent.click(within(actions).getByRole('button', { name: '현재 조건 공유' }));
+    expect(issue).toHaveBeenCalledExactlyOnceWith({ menuId: liveMenuId, href });
+    fireEvent.keyDown(actions, { key: 'Escape' });
+    await waitFor(() => expect(actions).not.toBeInTheDocument());
+
+    await act(async () => { issued.resolve({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: Date.now() + 60_000 } }); });
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(shortUrl());
+    if (outcome === 'copied') {
+      expect(toasts()).toContain(`info:${SUCCESS}`);
+      return;
+    }
+    expect(await screen.findByRole('textbox', { name: '복사할 링크' })).toHaveValue(shortUrl());
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it('reuses a live snapshot when the same conditions are shared again from the folded menu', async () => {
