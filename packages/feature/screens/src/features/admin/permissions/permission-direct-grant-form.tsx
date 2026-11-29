@@ -495,14 +495,22 @@ function DirectGrantFields({
   const batch = scopeGrant === null && (selectedCandidates.length > 1 || originGroup !== undefined);
   const overLimit = selectedCandidateKeys.length > PERMISSION_BATCH_MAX_ITEMS;
   const rejectedCandidate = rejectedPermissionItem(batchMutation.error, submittedCandidates);
-  // Held = an active (non-expired) grant the screen already loaded for this recipient.
+  // Held = an active (non-expired) grant the screen already loaded for this recipient that still authorizes.
+  // A department-rule grant the rule policy excludes (`authorizes: false`, #2409) authorizes nothing: the tuple
+  // stays grantable, and the notice names that row separately.
+  const matchingGrants = (candidate: DirectGrantCandidate) => activeGrants.filter(
+    (item) =>
+      item.actor_id === options.recipient.id &&
+      (item.expires_at === null || Date.parse(item.expires_at) > Date.now()) &&
+      `${item.capability}|${item.managed_system_id ?? 'workspace'}` === candidateKey(candidate),
+  );
   const heldEntries = systemCandidates.flatMap((candidate) => {
-    const grant = activeGrants.find(
-      (item) =>
-        item.actor_id === options.recipient.id &&
-        (item.expires_at === null || Date.parse(item.expires_at) > Date.now()) &&
-        `${item.capability}|${item.managed_system_id ?? 'workspace'}` === candidateKey(candidate),
-    );
+    const grant = matchingGrants(candidate).find(item => item.authorizes !== false);
+    return grant ? [{ grant, candidate }] : [];
+  });
+  const excludedRuleEntries = systemCandidates.flatMap((candidate) => {
+    if (heldEntries.some(entry => entry.candidate === candidate)) return [];
+    const grant = matchingGrants(candidate).find(item => item.authorizes === false);
     return grant ? [{ grant, candidate }] : [];
   });
   const isSelfGrant = actorId !== null && options.recipient.id === actorId;
@@ -739,13 +747,17 @@ function DirectGrantFields({
             {DIRECT_GRANT_COPY.tokenOnlyHint}
           </p>
         ) : null}
-        {heldEntries.length > 0 ? (
+        {heldEntries.length > 0 || excludedRuleEntries.length > 0 ? (
           <div
             className="flex flex-col gap-1 text-sm text-text-secondary"
             data-testid="direct-grant-held"
           >
-            <p>{DIRECT_GRANT_COPY.alreadyGrantedNote}</p>
-            {heldEntries.map(({ grant, candidate }) => {
+            {heldEntries.length > 0 ? <p>{DIRECT_GRANT_COPY.alreadyGrantedNote}</p> : null}
+            {excludedRuleEntries.length > 0 ? <p>{DIRECT_GRANT_COPY.excludedRuleNote}</p> : null}
+            {[
+              ...heldEntries.map(entry => ({ ...entry, label: DIRECT_GRANT_COPY.alreadyGrantedLink })),
+              ...excludedRuleEntries.map(entry => ({ ...entry, label: DIRECT_GRANT_COPY.excludedRuleGrant })),
+            ].map(({ grant, candidate, label }) => {
               const to = `/admin/permissions/grants?selected=${grant.id}`;
               return canLink(to) ? (
                 <HostLink
@@ -754,8 +766,7 @@ function DirectGrantFields({
                   to={to}
                   onClick={onClose}
                 >
-                  {candidateLabel(candidate, managedSystemNames, declared)} ·{' '}
-                  {DIRECT_GRANT_COPY.alreadyGrantedLink}
+                  {candidateLabel(candidate, managedSystemNames, declared)} · {label}
                 </HostLink>
               ) : null;
             })}
