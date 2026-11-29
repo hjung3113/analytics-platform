@@ -192,26 +192,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('Saved View approval Spa
       expect(await recipientGrants()).toEqual([]);
       expect(await grantAudits()).toEqual([]);
     });
-
-    it('still lists Space rows already in the DB in the console schema and revokes them with audit (N-1 rollback check)', async () => {
-      // Rows written by a release with the switch on, then the stack rolled back to this release with the DB on its schema.
-      const written = await grant(SPACE);
-      const other = await grant(OTHER_SPACE);
-      // The whole, unfiltered list: the console validates it with this schema, so one row it cannot read fails every row.
-      const offList = async () => {
-        const response = await offApp.inject({ method: 'GET', url: GRANTS, headers: headers() });
-        expect(response.statusCode, response.body).toBe(200);
-        return listPermissionGrantsResponseSchema.parse(response.json()).items.filter(item => item.actor_id === recipient.id);
-      };
-      expect(await offList()).toEqual(expect.arrayContaining([
-        expect.objectContaining({ id: written.id, ...target(SPACE) }),
-        expect.objectContaining({ id: other.id, ...target(OTHER_SPACE) }),
-      ]));
-      const revoked = await offPost(`${GRANTS}/${written.id}/revoke`, { reason: 'Delegation ended' });
-      expect(revoked.statusCode, revoked.body).toBe(200);
-      expect(await audit(written.id, 'permission_revoked')).toMatchObject({ grant_id: written.id, ...target(SPACE) });
-      expect((await offList()).map(item => item.id)).toEqual([other.id]);
-    });
+    // The N-1 list/revoke check lives in src/__tests__/space-grant-rollback.integration.test.ts (runs in a rollback-tag checkout too).
   });
 
   it('lists a Space no longer in the snapshot and allows revoking it by ID', async () => {
