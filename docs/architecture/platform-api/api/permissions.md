@@ -767,10 +767,12 @@ declaration snapshot.
 
 Writing Space grants is behind the deploy switch `PERMISSION_SPACE_GRANTS`
 (`enabled` | `disabled`, default `disabled`; ADR-0177, #3252). While it is off,
-a direct grant or any batch item with `scope_kind: "space"` returns
+a new direct grant or batch with a `scope_kind: "space"` item returns
 `409 conflict.space_grants_disabled` (a batch names the row: `row N: …` and
-`detail.item_index`) and the batch writes nothing. Listing, checks and revoke
-of existing Space rows work with the switch in either state.
+`detail.item_index`) and the batch writes nothing. A retry with the
+`Idempotency-Key` of a request that already succeeded while the switch was on
+still returns its stored `201`, because nothing new is written. Listing, checks
+and revoke of existing Space rows work with the switch in either state.
 
 For `POST /permissions/grants/batch`, put the capability and both scope fields
 on each item. Share the recipient, reason and optional expiry at the batch
