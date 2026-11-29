@@ -90,7 +90,9 @@ function MyMenusRow({ view, owner, href, Icon, source, open, onOutcome }: Row) {
       event.preventDefault();
       const row = event.currentTarget;
       open(view.menuId, view.id, href, {
-        focusOrigin: () => {
+        focusOrigin: () => { if (row.isConnected && row.ownerDocument.activeElement === row) row.focus(); },
+        // Focus on the body is reclaimed only from the discard dialog this pick opened; any other body focus is the user's (#3249).
+        focusOriginAfterDialog: () => {
           const { activeElement, body } = row.ownerDocument;
           if (row.isConnected && (activeElement === row || activeElement === body)) row.focus();
         },
@@ -107,6 +109,10 @@ function MyMenusRow({ view, owner, href, Icon, source, open, onOutcome }: Row) {
 function MyMenusGroup({ label, count, children }: { label: string; count: number; children: React.ReactNode }) {
   const [open, setOpen] = useState(true);
   const Chevron = open ? ChevronDown : ChevronRight;
+  // Nothing to expand: the count stays visible as plain text, aligned with the toggles (#3263).
+  if (count === 0) return <p className="flex h-6 items-center gap-2 px-2 text-sm font-medium text-text-secondary">
+    <span className="size-3 shrink-0" aria-hidden />{label}<span className="ml-auto text-text-muted">{count}</span>
+  </p>;
   return <div role="group" aria-label={label}>
     <Button type="button" variant="navigation" size="toolbar" aria-expanded={open} onClick={() => setOpen(value => !value)}
       className="h-6 w-full justify-start whitespace-normal break-keep">

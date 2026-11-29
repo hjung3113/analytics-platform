@@ -132,6 +132,7 @@ export const SHELL_MESSAGES = {
   savedViewDeleted: { ko: '뷰를 삭제했습니다.', en: 'View deleted.' },
   savedViewVisibilityPrivate: { ko: '나만 보기', en: 'Only me' },
   savedViewVisibilityShare: { ko: '공유 대상 지정…', en: 'Choose who can see it…' },
+  savedViewVisibilityShareHint: { ko: '저장을 누르면 공유 대상을 고르는 창이 이어서 열립니다.', en: 'Save opens a second step to choose who can see it.' },
   savedViewDraftTitle: { ko: '적용하지 않은 변경이 있습니다', en: 'You have changes that are not applied' },
   savedViewDraftMessage: { ko: '저장에는 적용된 조건만 담깁니다. 적용하지 않은 변경은 이동하면 사라집니다. 담으려면 취소하고 먼저 조건을 적용하세요.', en: 'A save holds only the applied conditions. Changes you have not applied are lost when you move on. To keep them, cancel and apply the conditions first.' },
   savedViewDraftConfirm: { ko: '적용된 조건만 저장하고 이동', en: 'Save applied conditions and switch' },
