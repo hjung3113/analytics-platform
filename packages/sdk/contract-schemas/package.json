@@ -8,11 +8,15 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./share-snapshot-policy": {
+      "types": "./dist/share-snapshot-policy/links/share-snapshot.d.ts",
+      "default": "./dist/share-snapshot-policy/links/share-snapshot.js"
+    },
     "./source": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
-    "build": "rm -rf dist && tsc -p tsconfig.runtime.json",
+    "build": "rm -rf dist && tsc -p tsconfig.runtime.json && tsc -p tsconfig.share-snapshot-policy.json",
     "typecheck": "ap-tsc --noEmit",
     "gen:schemas": "node scripts/gen-schemas.mjs",
     "gen:endpoints": "UPDATE_ENDPOINTS=1 vitest run --config vitest.endpoints.config.mjs",

@@ -14,6 +14,7 @@ import {
   type AnyEndpointSpec,
   type PlatformAdapter,
   type SavedViewStore,
+  type ShareSnapshotStore,
   menuPermission,
   spaceId,
 } from '@ap/contracts';
@@ -40,6 +41,7 @@ import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { insertFindingRow } from '../../../test-support/findings-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
 import { grantCapability } from '../../../test-support/permissions-fixtures.js';
+import { seedSecondWorkspace } from '../../../test-support/seed-second-workspace.js';
 import { insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 import { hashToken } from '../../api-tokens/token-format.js';
 import type { MenuDispatchRegistry } from '../../menu-dispatch/registry.js';
@@ -322,7 +324,10 @@ type Account =
   | 'console'
   | 'otherAnnotator'
   | 'svUser'
-  | 'svAdmin';
+  | 'svAdmin'
+  | 'shareIssuer'
+  | 'shareOther'
+  | 'shareAdmin';
 
 /**
  * The menu reads of the production run (about 17 checks each) would spend far more than one actor's budget of 100 a
@@ -543,6 +548,8 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
   let dbHandle: DbHandle;
   let migrateHandle: DbHandle;
   let app: FastifyInstance;
+  let foreignApp: FastifyInstance;
+  let foreignShareSnapshots: ShareSnapshotStore;
   const actorIds: string[] = [];
   const storage = memoryStorage();
   let msId = '';
@@ -560,6 +567,12 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
   let menuAdmin: PlatformAdapter | null = null;
   /** The HTTP SavedViewStore of each signed-in account (ADR-0099; #1131 saved-view conformance sample). */
   const savedViewStores = new Map<Account, SavedViewStore>();
+  const shareSnapshotStores = new Map<Account, ShareSnapshotStore>();
+  const shareStoreOf = (account: Account) => {
+    const store = shareSnapshotStores.get(account);
+    if (!store) throw new Error(`no share snapshot store for ${account}`);
+    return store;
+  };
 
   // The kit plans its checks when this file is collected, before beforeAll: the destination sample
   // is this object, and its id is filled in once the fixture Finding exists.
@@ -580,7 +593,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     const jar = new Map([[SESSION_COOKIE_NAME, await loginAs(app, externalId)]]);
     const boot = await bootstrapHttpAdapter({ fetch: injectFetch(app, jar) });
     if (boot.kind !== 'ready') throw new Error(`bootstrap as ${label}: ${boot.kind}`);
-    return { id, jar, adapter: boot.adapter, store: boot.store };
+    return { id, jar, adapter: boot.adapter, store: boot.store, shareSnapshots: boot.shareSnapshots };
   }
 
   async function signIn(account: Account, roleLevel: Role): Promise<string> {
@@ -588,6 +601,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     jars.set(account, session.jar);
     adapters.set(account, session.adapter);
     savedViewStores.set(account, session.store);
+    shareSnapshotStores.set(account, session.shareSnapshots);
     return session.id;
   }
 
@@ -634,8 +648,16 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     // probes without a session, mock-logins), so it clears the table on the way in and out; left
     // behind, they push a later suite's mock-login over the 50/min limit (#681).
     await migrateHandle.pool.query('delete from core.rate_limits');
+    // Use the other workspace's own server so authentication succeeds and the snapshot workspace check runs.
+    const config = loadConfig();
+    const foreign = await seedSecondWorkspace(migrateHandle);
+    foreignApp = await buildServer({ config: { ...config, WORKSPACE_ID: foreign.workspaceId }, dbHandle, storage });
+    const foreignJar = new Map([[SESSION_COOKIE_NAME, await loginAs(foreignApp, 'mock-admin-2')]]);
+    const foreignBoot = await bootstrapHttpAdapter({ fetch: injectFetch(foreignApp, foreignJar) });
+    if (foreignBoot.kind !== 'ready') throw new Error(`bootstrap as foreign admin: ${foreignBoot.kind}`);
+    foreignShareSnapshots = foreignBoot.shareSnapshots;
     // Memory storage: the upload checks must pass where no S3 runs (the backend CI job starts PostgreSQL only).
-    app = await buildServer({ config: loadConfig(), dbHandle, storage, menuDispatch: [testActionPair] });
+    app = await buildServer({ config, dbHandle, storage, menuDispatch: [testActionPair] });
     await app.ready();
 
     msId = await insertMsDirectly(migrateHandle, WORKSPACE_ID, `${PREFIX}-ms`, 'Conformance MS');
@@ -656,6 +678,9 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     // accounts' global per-actor rate limit. svUser: developer → no console:access; svAdmin: admin → console:access.
     await signIn('svUser', 'developer');
     await signIn('svAdmin', 'admin');
+    await signIn('shareIssuer', 'user');
+    await signIn('shareOther', 'user');
+    await signIn('shareAdmin', 'admin');
     // noRead: a developer whose menu reads go out with an API token holding no scope. A token call holds a session-wide menu
     // permission (platform:view ...) only through `workspace.read` (ADR-0116), so this is the account without it.
     const noReadId = await signIn('noRead', 'developer');
@@ -738,6 +763,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
         ['platform.saved_view_group_members', 'actor_id'],
         ['platform.saved_view_people', 'actor_id'],
         ['platform.saved_views', 'owner_id'],
+        ['platform.share_snapshots', 'issuer_id'],
         ['platform.saved_view_groups', 'created_by'],
         ['platform.usage_events', 'actor_id'],
         ['platform.client_errors', 'actor_id'],
@@ -759,6 +785,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     if (msId) await q('delete from core.managed_systems where id = $1', [msId]);
     await migrateHandle?.pool.query('delete from core.rate_limits');
     await app?.close();
+    await foreignApp?.close();
     await dbHandle?.close();
     await migrateHandle?.close();
   });
@@ -899,6 +926,18 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       get visiblePersonId() {
         return grantedPersonId;
       },
+      shareSnapshots: {
+        input: { menuId: `${PREFIX}-menu`, href: '/conformance?v=1&scopeId=sample' },
+        get issuer() { return shareStoreOf('shareIssuer'); },
+        get other() { return shareStoreOf('shareOther'); },
+        get admin() { return shareStoreOf('shareAdmin'); },
+        // The planner checks for a foreign store before sign-in. Resolve the store when a command runs.
+        foreign: {
+          issue: (input) => foreignShareSnapshots.issue(input),
+          open: (id, signal) => foreignShareSnapshots.open(id, signal),
+          revoke: (id) => foreignShareSnapshots.revoke(id),
+        },
+      },
       // Getters: the kit plans before beforeAll signs the actors in and reads the stores at run time (#1131).
       get savedViews() {
         // Nested getters: the outer object exists at plan time (the kit reads the stores at run time only).
@@ -936,10 +975,13 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
   // other check is a skip (it ran, or was skipped, in the production run above); production readiness is unchanged.
   describeServerConformance('menuAction through @ap/http-adapter (test-only pair, #1193)', {
     ...harness,
-    // Saved-view checks key on the sample, not on `implemented`: without this they would run a second time on the same
-    // svUser/svAdmin pair within the minute and spend its global per-actor rate budget (#2492). Descriptors keep the
-    // other ports' getters lazy (they are read at run time, after beforeAll signs the actors in).
-    ports: Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(harness.ports), savedViews: { value: undefined, enumerable: true } }) as typeof harness.ports,
+    // Store checks run when the sample is present. Run them once against the production harness to preserve
+    // the accounts' per-actor rate budget (#2492). Descriptors keep the other ports' getters lazy.
+    ports: Object.defineProperties({}, {
+      ...Object.getOwnPropertyDescriptors(harness.ports),
+      savedViews: { value: undefined, enumerable: true },
+      shareSnapshots: { value: undefined, enumerable: true },
+    }) as typeof harness.ports,
     implemented: ['menuAction'],
     cases: [],
     actions: [

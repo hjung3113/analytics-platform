@@ -64,6 +64,12 @@
     "@ap/platform-api-ops#lint": {
       "cache": false
     },
+    "@ap/contract-schemas#build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/**"
+      ]
+    },
     "@ap/platform-api#typecheck": {
       "dependsOn": [
         "transit",

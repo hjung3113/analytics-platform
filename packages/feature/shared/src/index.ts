@@ -25,6 +25,7 @@ export * from './audit/voc-cluster.js';
 export * from './audit/voc-cluster-suggestion.js';
 export * from './audit/workspace-settings.js';
 export * from './audit/platform-saved-view.js';
+export * from './audit/platform-share-snapshot.js';
 export * from './audit/log-explorer.js';
 export * from './audit/eqv.js';
 export * from './entity-links.js';

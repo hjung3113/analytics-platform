@@ -9,6 +9,7 @@
 # Workspace closure of @ap/platform-api (Dockerfile build stage): manifests for the filtered install, sources for the
 # packages that are built or emitted.
 !packages/sdk/contracts/package.json
+!packages/sdk/contracts/src
 !packages/sdk/contract-schemas
 !packages/host/http-adapter/package.json
 !packages/host/server-conformance/package.json
