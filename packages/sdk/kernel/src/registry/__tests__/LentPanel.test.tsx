@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, defineEndpoint, emptyGlobal, groupId, menuPermission, type ApiResponse, type MenuQuery } from '@ap/contracts';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { HeldAnalysisSelections, type HeldAnalysisSelection } from '../../context/analysisSelection';
 import { I18nProvider } from '../../i18n';
 import { PlatformProvider, usePlatform } from '../../platform/platform';
+import { LentPanelQueryContext } from '../../query/lent-panel-context';
 import { useQueryDraft } from '../../query/query-draft';
 import { useMenuFetch, useMenuQuery, type MenuFetch } from '../../query/query';
 import { settleQueries, testAdapter, testMenu, testSession, testSpace } from '../../testing';
@@ -282,6 +283,77 @@ describe('LentPanel', () => {
     expect(screen.getByText('from source')).toBeTruthy();
     expect(received?.display?.labels).toEqual({ constructor: null, alias: 'A' });
     expect(menuQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a value-bound page record with a null constructor field mounted across a receiver rerender', async () => {
+    const level = { constructor: null, step: 'module' };
+    let received: LentPanelProps['inputs'] | undefined;
+    function PageRecord(props: LentPanelProps) {
+      useEffect(() => { received = props.inputs; }, [props.inputs]);
+      return <SourceSummary {...props} />;
+    }
+    registerLentPanel(source, PageRecord);
+    const { menuQuery, update } = mount({ ...values, mapped: { ...level } });
+    await screen.findByText('from source');
+    const first = received;
+    update({ ...values, mapped: { ...level } });
+    await settleQueries();
+    expect(screen.getByText('from source')).toBeTruthy();
+    expect(received).toBe(first);
+    expect(received?.page).toEqual({ level });
+    expect(menuQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a Date', new Date('2026-10-01T00:00:00Z'), new Date('2026-10-02T00:00:00Z')],
+    ['a record with a null constructor field', { constructor: null, step: 'module' }, { constructor: null, step: 'operation' }],
+  ])('passes a changed value-bound page input (%s) to the source and queries again', async (_name, before, after) => {
+    let received: LentPanelProps['inputs'] | undefined;
+    function PageValue(props: LentPanelProps) {
+      useEffect(() => { received = props.inputs; }, [props.inputs]);
+      return <SourceSummary {...props} />;
+    }
+    registerLentPanel(source, PageValue);
+    const { menuQuery, update } = mount({ ...values, mapped: before });
+    await screen.findByText('from source');
+    expect(received?.page).toEqual({ level: before });
+    update({ ...values, mapped: after });
+    await waitFor(() => expect(received?.page).toEqual({ level: after }));
+    await waitFor(() => expect(menuQuery).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps a cyclic value-bound page record mounted across an equal receiver rerender', async () => {
+    const cyclic = () => { const node: Record<string, unknown> = { step: 'module' }; node.self = node; return node; };
+    let received: LentPanelProps['inputs'] | undefined;
+    function PageRecord(props: LentPanelProps) {
+      useEffect(() => { received = props.inputs; }, [props.inputs]);
+      return <p>{String((props.inputs.page.level as { step: string }).step)}</p>;
+    }
+    registerLentPanel(source, PageRecord);
+    const { update } = mount({ ...values, mapped: cyclic() });
+    await screen.findByText('module');
+    const first = received;
+    update({ ...values, mapped: cyclic() });
+    await settleQueries();
+    expect(screen.getByText('module')).toBeTruthy();
+    expect(received).toBe(first);
+  });
+
+  it('starts a new query binding only when a value-bound page input changes, with the endpoint params fixed', async () => {
+    const instances: string[] = [];
+    function FixedQuery() {
+      const query = useContext(LentPanelQueryContext);
+      useEffect(() => { if (query) instances.push(query.instanceId); }, [query]);
+      return <p>fixed</p>;
+    }
+    registerLentPanel(source, FixedQuery);
+    const { update } = mount({ ...values, mapped: new Date('2026-10-01T00:00:00Z') });
+    await screen.findByText('fixed');
+    update({ ...values, mapped: new Date('2026-10-01T00:00:00Z') });
+    await settleQueries();
+    expect(new Set(instances).size).toBe(1);
+    update({ ...values, mapped: new Date('2026-10-02T00:00:00Z') });
+    await waitFor(() => expect(new Set(instances).size).toBe(2));
   });
 
   it.each([false, 0, '', [], null].map(value => ({ value })))('passes through the supplied display value $value', async ({ value }) => {

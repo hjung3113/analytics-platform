@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ContextType } from 'react';
-import { hashKey, useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { jsonHash } from '../json-hash';
 import type { QueryMissing } from './query-draft';
 import { bindQueryRecovery } from './recovery-evidence';
 import { narrowedGlobal } from './condition-preset';
@@ -141,8 +142,8 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   const isIdle = idle !== null;
   const [kind, ...rest] = parts;
   const queryKey = [kind, gen, ...rest, isIdle];
-  const hash = hashKey(queryKey);
-  const scopeHash = hashKey([kind, gen, ...(keepScope ?? []), isIdle]);
+  const hash = jsonHash(queryKey);
+  const scopeHash = jsonHash([kind, gen, ...(keepScope ?? []), isIdle]);
   const ready = enabled && !isIdle;
   const [cancelledKey, setCancelledKey] = useState<string | null>(null);
   const cancelled = ready && cancelledKey === hash;
@@ -170,7 +171,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     enabled: active,
   }, client);
   const openKey = [kind, gen, ...rest, false];
-  useDropOnIdle(client, openKey, hashKey(openKey), isIdle);
+  useDropOnIdle(client, openKey, jsonHash(openKey), isIdle);
 
   const [accepted, setAccepted] = useState<Accepted<T> | null>(null);
   const answer = query.data;
@@ -209,7 +210,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
 
   const extra = (result: Accepted<T> | null) => !options || !keepScope ? {} : {
     resultParams: result?.params,
-    showingPrevious: result !== null && hashKey([result.params]) !== hashKey([options.params]),
+    showingPrevious: result !== null && jsonHash([result.params]) !== jsonHash([options.params]),
   };
   if (idle !== null) return { status: 'idle', response: null, missing: idle, completedAt: null, refetch, ...extra(null) };
   const response = shown?.answer.response ?? null;
@@ -252,7 +253,7 @@ export function useEntityAudit(ref: EntityRef, enabled = true): { query: QuerySt
   // The read generation of the first page: bumped whenever a first-page read starts (the cache event of the key's fetch
   // action, which no batching can swallow), so the appended pages belong to one read even when the adapter answers a
   // refetch with the very same response object.
-  const hash = hashKey(['audit', gen, ref, false]);
+  const hash = jsonHash(['audit', gen, ref, false]);
   const [read, setRead] = useState({ hash, n: 0 });
   // A new identity (ref, session generation) is a new read too; the cache event covers the reads of the same identity.
   let current = read;
@@ -393,12 +394,12 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
     // Copy the request Context before transport so recovery cannot bind to adapter-mutated inputs.
     const submitted = structuredClone(context);
-    const projectedKey = hashKey([projected]);
+    const projectedKey = jsonHash([projected]);
     const response = await adapter.menuQuery({ endpoint: spec.id, context, params }, signal);
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
     const checked = checkMenuResponse(spec, submitted, response);
     return lent ? checked : bindQueryRecovery(checked, submitted, inputs,
-      host => hashKey([projectMenuContext(spec, host, options)]) === projectedKey, signal);
+      host => jsonHash([projectMenuContext(spec, host, options)]) === projectedKey, signal);
   };
   // Without a chosen custom group the adapter is called in the same tick as before; only expansion adds awaits.
   const read = (params: P, callerSignal?: AbortSignal): Promise<ReadResult<T>> => {
@@ -553,7 +554,7 @@ export function useAdapterRequest<T>(run: (signal: AbortSignal) => Promise<T>, k
     enabled,
   }, client);
   // Hides, then loads again: the reset drops the key's data before the refetch.
-  const retry = useCallback(() => { void client.resetQueries({ queryKey, exact: true }); }, [client, hashKey(queryKey)]); // eslint-disable-line react-hooks/exhaustive-deps -- the hash stands for `queryKey`
+  const retry = useCallback(() => { void client.resetQueries({ queryKey, exact: true }); }, [client, jsonHash(queryKey)]); // eslint-disable-line react-hooks/exhaustive-deps -- the hash stands for `queryKey`
   const { data } = query;
   if (data === undefined) return { status: 'loading', data: null, retry };
   return data.ok ? { status: 'done', data: data.data, retry } : { status: 'error', data: null, retry };
