@@ -49,6 +49,8 @@ Role Level order is Admin > Developer > User. Reporter is not a role; it is the 
 
 ## Department Rules
 
+Workspace admins list, add, and delete rules in 운영 콘솔 → 권한 → 부서 규칙.
+
 A workspace admin can link a department to an operator Permission Group and choose its Managed System or Site · room scope. A matching department at login grants eligible capability rows automatically, without approval. Groups with sensitive capabilities or `workspace.admin` are ineligible. A department change or rule deletion leaves previous grants active. Automatic revocation remains undecided (결정 안 됨) in [#2409](https://github.com/hjung3113/analytics-platform/issues/2409).
 
 ## Default User Can

@@ -59,6 +59,19 @@ describe('FeatureDetailDrawer', () => {
     expect(document.querySelector('[role="dialog"] h2')?.classList.contains('line-clamp-2')).toBe(true);
   });
 
+  it('adds the normal top inset only to drawers that request it', () => {
+    const { aside } = mount(vi.fn());
+    expect(aside.querySelector('.fo-detail-body')?.classList.contains('pt-3')).toBe(false);
+
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    roots.push(root);
+    act(() => root.render(<I18nProvider><DetailPanelSlotProvider>
+      <FeatureDetailDrawer parts={parts} onClose={vi.fn()} insetBodyTop />
+      <SlotHost />
+    </DetailPanelSlotProvider></I18nProvider>));
+    expect(document.querySelectorAll('.fo-detail-body')[1]?.classList.contains('pt-3')).toBe(true);
+  });
+
   it('places an optional footer outside the scroll region', () => {
     const root = createRoot(document.body.appendChild(document.createElement('div')));
     roots.push(root);

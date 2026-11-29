@@ -20,6 +20,7 @@ const bodies = {
   FeaturePermissionRequests: 'admin/permissions/permission-request-detail.tsx',
   FeaturePermissionGrants: 'admin/permissions/permission-grant-detail.tsx',
   FeaturePermissionGroups: 'admin/permissions/permission-groups-screen.tsx',
+  FeatureDepartmentRules: 'admin/permissions/department-rules-screen.tsx',
   ServiceTokens: 'api-tokens/TokenIssueDrawer.tsx',
   ApiTokens: 'api-tokens/TokenIssueDrawer.tsx',
   FeatureIntegration: 'integration/recovery/RecoveryPanel.tsx',

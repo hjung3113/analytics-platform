@@ -40,6 +40,12 @@ export const permissionGroupsRoute = operatorRoute({
 export const usePermissionGroupsSearch = routeSearch(permissionGroupsRoute);
 export const usePermissionGroupsHere = routeHere(permissionGroupsRoute);
 
+export const departmentRulesRoute = operatorRoute({
+  screenPath: '/admin/permissions/department-rules', screenFixed: {}, menuId: 'department-rules', keys: { selected: 'focus' },
+});
+export const useDepartmentRulesSearch = routeSearch(departmentRulesRoute);
+export const useDepartmentRulesHere = routeHere(departmentRulesRoute);
+
 /** `/admin/settings`; its `#coverage` section is the page key `section` (the only fragment the table accepts). */
 export const settingsRoute = operatorRoute({
   screenPath: '/admin/settings',
@@ -61,12 +67,13 @@ export const usePermissionGrantsHere = routeHere(permissionGrantsRoute);
 export const useSettingsSearch = routeSearch(settingsRoute);
 export const useSettingsHere = routeHere(settingsRoute);
 
-/** The five Admin targets for `operatorHostLinks` (spreads this). */
+/** Admin targets for `operatorHostLinks` (spreads this). */
 export const adminOperatorTargets: TargetOf[] = [
   managedSystemsRoute.target,
   analyticsAreasRoute.target,
   permissionRequestsRoute.target,
   permissionGrantsRoute.target,
   permissionGroupsRoute.target,
+  departmentRulesRoute.target,
   settingsRoute.target,
 ];

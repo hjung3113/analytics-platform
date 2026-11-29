@@ -81,7 +81,10 @@ export type GroupedSelectionListProps = GroupedSelectionCommonProps & (
     selectionSummary?: 'count' | 'chips';
     /** List every item a preset would add under it, with no ellipsis. Default off: the description stays in the tooltip. */
     presetPreview?: boolean }
-  | { mode: 'single'; value: string | null; onChange: (id: string) => void; presets?: never; selectionSummary?: never; presetPreview?: never }
+  | { mode: 'single'; value: string | null; onChange: (id: string) => void; presets?: never; selectionSummary?: never; presetPreview?: never;
+    /** `field`: a form field whose checked radio already shows the choice. No «선택: …» line and no sticky band; a lone
+     * group's heading sits above the search, so the order reads title → search → rows. Default `sticky`. */
+    header?: 'sticky' | 'field' }
 );
 export function GroupedSelectionList(props: GroupedSelectionListProps) {
   const copy: GroupedSelectionMessages & GroupedSelectionOptionMessages = { ...GROUPED_SELECTION_MESSAGES.ko, ...props.messages };
@@ -112,6 +115,8 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
   const statusText = props.mode === 'multiple'
     ? copy.selectedCount(props.value.length)
     : props.value ? copy.selectedItem(allItems.find(item => item.id === props.value)?.label ?? copy.none) : copy.none;
+  const fieldHeader = props.mode === 'single' && props.header === 'field';
+  const loneGroup = fieldHeader && props.groups.length === 1 ? props.groups[0] : undefined;
   const status = <p className="text-xs text-text-secondary" role={props.announceSelection === false ? undefined : 'status'}>{statusText}</p>;
   const searchField = <SearchInput size="toolbar" value={search} onValueChange={setSearch} placeholder={props.searchPlaceholder ?? copy.search} aria-label={props.searchPlaceholder ?? copy.search} clearLabel={copy.clearSearch} />;
   const clearButton = props.mode === 'multiple'
@@ -153,6 +158,11 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
           {props.presets.map(preset => presetButton(preset, `${prefix}-preset-${preset.id}`))}</TooltipProvider></div> : null}
       </div>
     </>;
+  } else if (fieldHeader) {
+    header = <div className="space-y-2">
+      {loneGroup ? <h3 id={`${prefix}-group-${loneGroup.id}`} className="border-b border-border-subtle pb-1 text-sm font-semibold">{loneGroup.label}</h3> : null}
+      {searchField}
+    </div>;
   } else {
     header = <div className="sticky top-0 z-10 space-y-2 bg-surface-card pb-3">
       {status}{searchField}
@@ -191,11 +201,11 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     const count = available.filter(id => selected.has(id)).length;
     const checked = count === 0 ? false : count === available.length ? true : 'indeterminate';
     return <section key={group.id} className={compact ? 'space-y-1' : 'space-y-2'} aria-labelledby={`${prefix}-group-${group.id}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-1">
+      {loneGroup ? null : <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-1">
         <div className="flex items-center gap-2">{props.mode === 'multiple' ? <Checkbox aria-label={`${group.label} ${copy.all}`} checked={checked} disabled={available.length === 0} onCheckedChange={value => toggle(available, value === true)} /> : null}
           <h3 id={`${prefix}-group-${group.id}`} className="text-sm font-semibold">{group.label}</h3></div>
         {props.mode === 'multiple' ? <span className="text-xs text-text-secondary">{count}/{available.length}</span> : null}
-      </div>
+      </div>}
       {group.items.map(renderItem)}
     </section>;
   });

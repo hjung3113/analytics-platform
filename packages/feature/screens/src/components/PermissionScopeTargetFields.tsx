@@ -104,13 +104,15 @@ export function PermissionScopeTargetFields({
   const rooms = draft.site === '' ? [] : scopeRoomsFor(candidates.data, draft.site, mode);
   const siteId = `${idPrefix}-site`;
   const roomId = `${idPrefix}-room`;
+  const noRooms = draft.site !== '' && rooms.length === 0;
 
   return (
     <>
-      {showSite && (
+      {/* No choice left: the notice alone, without a label, picker or "select" prompt (#2409). */}
+      {showSite && sites.length === 0 && <p className="text-sm text-text-muted">{COPY.noSites}</p>}
+      {showSite && sites.length > 0 && (
         <div className="flex flex-col gap-2">
           <Label htmlFor={siteId}>{COPY.site}</Label>
-          {sites.length === 0 && <p className="text-sm text-text-muted">{COPY.noSites}</p>}
           <Select
             value={draft.site}
             onValueChange={(site) => onChange({ ...draft, site, room: '' })}
@@ -142,12 +144,12 @@ export function PermissionScopeTargetFields({
           )}
         </div>
       )}
-      {draft.kind === 'site_room' && (
+      {draft.kind === 'site_room' && !(showSite && sites.length === 0) && noRooms && (
+        <p className="text-sm text-text-muted">{COPY.noRooms}</p>
+      )}
+      {draft.kind === 'site_room' && !(showSite && sites.length === 0) && !noRooms && (
         <div className="flex flex-col gap-2">
           <Label htmlFor={roomId}>{COPY.room}</Label>
-          {draft.site !== '' && rooms.length === 0 && (
-            <p className="text-sm text-text-muted">{COPY.noRooms}</p>
-          )}
           <Select
             value={draft.room}
             onValueChange={(room) => onChange({ ...draft, room })}

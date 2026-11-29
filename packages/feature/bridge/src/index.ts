@@ -31,6 +31,7 @@ export {
 } from './feature/integration-routes';
 export {
   permissionGroupsRoute, usePermissionGroupsSearch, usePermissionGroupsHere,
+  departmentRulesRoute, useDepartmentRulesSearch, useDepartmentRulesHere,
   analyticsAreasRoute, managedSystemsRoute, permissionGrantsRoute, permissionRequestsRoute, settingsRoute, useAnalyticsAreasHere, useAnalyticsAreasSearch, useManagedSystemsHere,
   useManagedSystemsSearch, usePermissionGrantsHere, usePermissionGrantsSearch, usePermissionRequestsHere, usePermissionRequestsSearch, useSettingsHere, useSettingsSearch,
 } from './feature/admin-routes';
