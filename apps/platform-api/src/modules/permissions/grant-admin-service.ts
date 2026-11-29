@@ -270,6 +270,7 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
       workspaceId: actor.workspace_id,
       actorId: input.actor_id,
       capability: input.capability,
+      capabilities,
       scope,
       managedSystemId,
       grantedByActorId: actor.actor_id,

@@ -277,9 +277,9 @@ Response is `200 { id, status: approved, grant_id, revision, updated_at,
 requested_managed_system_id, granted_managed_system_id, requested_expiration,
 granted_expiration }` (scope and expiry values nullable). The strict
 `permission_approved` audit records both requested/granted scope and expiry,
-previous/resulting revision, and previous_grant_id on expired reissue. It retains
+previous/resulting revision, and previous_grant_id on reissue. It retains
 its request subject and existing notification. Shared grant writer preserves
-expired predecessor history and inserts a new grant ID; active duplicates conflict.
+predecessor history and inserts a new grant ID on reissue. Eligible active duplicates conflict.
 The Admin gate, status and proposed revision/replay rules below apply to approve too.
 
 ### `POST /permissions/requests/:id/reject`, `/need-more-info`, `/deny`
@@ -611,7 +611,7 @@ Another-Actor envelope or missing/invalid allowed-self envelope is 422 validatio
 Sensitive tier (5/minute/Actor); optional UUIDv4 key. Gate workspace.admin inside
 transaction before replay, even if access was denied since the original submit.
 Unknown/cross-workspace recipient 404; invalid fields, scope, expiry, reason or
-self envelope 422; active duplicate `409 conflict.capability_already_granted`.
+self envelope 422; eligible active duplicate `409 conflict.capability_already_granted`.
 Matching open ask is `409 conflict.permission_request_duplicate` with proposed
 Admin-safe `{ request_id, review_route }`; overlapping active deny is
 `409 conflict.capability_already_denied` with proposed `{ deny_ids, lift_route }`.
@@ -624,6 +624,7 @@ Resolve/lock recipient through Auth seam; use recipient → request when relevan
 workspace policy → grant order and shared Permission grant command with approval.
 Request creation/edit/supplement serialize by recipient too. Expired exact-tuple
 reissue sets proposed superseded_at and inserts a fresh ID; no in-place renewal.
+A direct grant or approval also supersedes an exact-tuple department-rule grant that the current capability policy excludes from authorization.
 Return `201` actual `permissionGrantAdminItemSchema` item, parsed through shared
 schema (`packages/feature/shared/src/permissions/admin.ts`), not fabricated form input.
 New strict `permission_granted` grant-subject audit includes actual grant/recipient/

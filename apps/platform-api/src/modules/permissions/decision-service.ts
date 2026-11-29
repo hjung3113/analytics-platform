@@ -338,6 +338,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
               workspaceId: request.workspaceId,
               actorId: request.requesterActorId,
               capability,
+              capabilities,
               scope: grantedScope,
               managedSystemId: grantedManagedSystemId,
               grantedByActorId: actor.actor_id,

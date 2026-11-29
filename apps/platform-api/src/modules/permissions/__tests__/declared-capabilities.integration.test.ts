@@ -8,6 +8,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type {
+  CreatePermissionRequestBatchResult,
+  CreatePermissionRequestResult,
+  DecidePermissionRequestBatchResult,
+  PermissionGrantAdminItem,
+  PermissionGrantBatchResult,
+} from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -20,6 +27,7 @@ import { loadMenuDeclarationSetup } from '../../../menu-declarations.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { defined } from '../../../test-support/defined.js';
 import { uid } from '../../../test-support/ids.js';
 import { withMenuSnapshotFile } from '../../../test-support/menu-snapshot.js';
 import {
@@ -511,5 +519,153 @@ describe.skipIf(!runIntegration)('declared capabilities (ADR-0157)', () => {
       }
       if (groupId) await migrateHandle.pool.query('delete from permission.permission_groups where id = $1', [groupId]);
     }
+  });
+
+  describe('reissuing a reclassified department-rule grant', () => {
+    const directPaths = ['single-direct', 'batch-direct'] as const;
+    const approvalPaths = ['single-approval', 'batch-approval'] as const;
+    const admin = 'reissue-admin';
+    const reason = 'Approved sensitive access for incident investigation';
+    let groupId: string | undefined;
+    let ruleId: string | undefined;
+    let reclassified: FastifyInstance;
+
+    async function grantsFor(key: string) {
+      return (await migrateHandle.pool.query<{
+        id: string;
+        department_rule_id: string | null;
+        revoked_at: Date | null;
+        superseded_at: Date | null;
+      }>(
+        `select id, department_rule_id, revoked_at, superseded_at
+         from permission.permission_grants
+         where workspace_id = $1 and actor_id = $2 and capability = $3
+           and scope_kind = 'managed_system' and managed_system_id is null`,
+        [WORKSPACE_ID, who(key).id, VIEW],
+      )).rows;
+    }
+
+    beforeAll(async () => {
+      await person(admin, 'admin');
+      const { app: before } = await bootFor(BUNDLE_A, 'reissue-before');
+      try {
+        const group = await call(before, 'POST', '/permission-groups', admin, {
+          name: `${PREFIX}-reissue`, kind: 'operator', capabilities: [VIEW],
+        });
+        expect(group.statusCode, group.body).toBe(201);
+        groupId = group.json<{ id: string }>().id;
+        const rule = await call(before, 'POST', '/permissions/department-rules', admin, {
+          department: 'Mock Department', permission_group_id: groupId,
+        });
+        expect(rule.statusCode, rule.body).toBe(201);
+        ruleId = rule.json<{ id: string }>().id;
+        for (const key of [...directPaths, ...approvalPaths]) {
+          const recipient = await person(key, 'developer');
+          recipient.cookie = await loginAs(before, `${PREFIX}-${key}`);
+        }
+      } finally {
+        await before.close();
+      }
+      ({ app: reclassified } = await bootFor({
+        ...BUNDLE_A,
+        capabilities: BUNDLE_A.capabilities.map((row) => row.id === VIEW ? { ...row, sensitive: true } : row),
+      }, 'reissue-after'));
+    });
+
+    afterAll(async () => {
+      await reclassified?.close();
+      if (ruleId) {
+        await migrateHandle.pool.query('delete from permission.permission_grants where department_rule_id = $1', [ruleId]);
+        await migrateHandle.pool.query('delete from permission.department_rules where id = $1', [ruleId]);
+      }
+      if (groupId) await migrateHandle.pool.query('delete from permission.permission_groups where id = $1', [groupId]);
+    });
+
+    async function predecessorFor(key: string) {
+      const rows = await grantsFor(key);
+      expect(rows).toEqual([expect.objectContaining({
+        department_rule_id: defined(ruleId), revoked_at: null, superseded_at: null,
+      })]);
+      expect((await check(reclassified, key, VIEW)).json()).toMatchObject({ decision: { allow: false } });
+      return defined(rows[0]).id;
+    }
+
+    async function expectReissue(key: string, previousId: string, grantId: string) {
+      expect(grantId).not.toBe(previousId);
+      expect(await grantsFor(key)).toEqual(expect.arrayContaining([
+        { id: previousId, department_rule_id: ruleId, revoked_at: null, superseded_at: expect.any(Date) },
+        { id: grantId, department_rule_id: null, revoked_at: null, superseded_at: null },
+      ]));
+      expect((await check(reclassified, key, VIEW)).json()).toMatchObject({
+        decision: { allow: true, via: 'direct_grant' },
+      });
+    }
+
+    async function auditFor(subject: string, event: string) {
+      return (await migrateHandle.pool.query<{ detail: unknown }>(
+        'select detail from core.audit_log where subject_id = $1 and event_type = $2',
+        [subject, event],
+      )).rows;
+    }
+
+    it.each(directPaths)('%s grant supersedes the ineligible predecessor and audits the reissue', async (key) => {
+      const previousId = await predecessorFor(key);
+      const batch = key === 'batch-direct';
+      const target = { actor_id: who(key).id, reason };
+      const response = await call(reclassified, 'POST', batch ? '/permissions/grants/batch' : '/permissions/grants',
+        admin, batch ? { ...target, items: [{ capability: VIEW }] } : { ...target, capability: VIEW });
+      expect(response.statusCode, response.body).toBe(201);
+      const grant = batch ? defined(response.json<PermissionGrantBatchResult>().items[0]) : response.json<PermissionGrantAdminItem>();
+      await expectReissue(key, previousId, grant.id);
+      expect(await auditFor(grant.id, 'permission_granted')).toEqual([{
+        detail: expect.objectContaining({ mode: 'reissue', previous_grant_id: previousId, grant_id: grant.id }),
+      }]);
+    });
+
+    it.each(approvalPaths)('%s supersedes the ineligible predecessor and audits the reissue', async (key) => {
+      const previousId = await predecessorFor(key);
+      const batch = key === 'batch-approval';
+      const requestItem = { requested_capability: VIEW };
+      const request = await call(reclassified, 'POST', batch ? '/permission-requests/batch' : '/permission-requests',
+        key, batch ? { items: [requestItem], reason } : { ...requestItem, reason });
+      expect(request.statusCode, request.body).toBe(201);
+
+      let requestId: string;
+      let decision;
+      if (batch) {
+        const body = request.json<CreatePermissionRequestBatchResult>();
+        requestId = defined(body.items[0]).id;
+        decision = await call(reclassified, 'POST', `/permissions/requests/batch/${body.batch_id}/decide`, admin, {
+          action: 'approve', approve_ids: [requestId], expected_revisions: { [requestId]: 1 }, reason,
+        });
+      } else {
+        requestId = request.json<CreatePermissionRequestResult>().id;
+        decision = await call(reclassified, 'POST', `/permissions/requests/${requestId}/approve`, admin, {
+          expected_revision: 1, reason,
+        });
+      }
+      expect(decision.statusCode, decision.body).toBe(200);
+      const approved = batch ? defined(decision.json<DecidePermissionRequestBatchResult>().items[0]) :
+        decision.json<{ id: string; status: string; grant_id: string }>();
+      expect(approved).toMatchObject({ id: requestId, status: 'approved' });
+      const grantId = defined(approved.grant_id);
+      await expectReissue(key, previousId, grantId);
+      expect(await auditFor(requestId, 'permission_approved')).toEqual([{
+        detail: expect.objectContaining({ previous_grant_id: previousId, grant_id: grantId }),
+      }]);
+    });
+
+    it('keeps the conflict for an eligible active manual grant of the reclassified capability', async () => {
+      const payload = { actor_id: who('both').id, capability: VIEW, reason };
+      const before = await grantsFor('both');
+      expect(before).toEqual([expect.objectContaining({
+        department_rule_id: null, revoked_at: null, superseded_at: null,
+      })]);
+      expect((await check(reclassified, 'both', VIEW)).json()).toMatchObject({ decision: { allow: true } });
+      const response = await call(reclassified, 'POST', '/permissions/grants', admin, payload);
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'conflict.capability_already_granted' });
+      expect(await grantsFor('both')).toEqual(before);
+    });
   });
 });
