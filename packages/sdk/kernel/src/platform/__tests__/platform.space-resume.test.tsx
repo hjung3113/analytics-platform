@@ -83,6 +83,12 @@ describe('spaceResume (06 §9.1)', () => {
     expect(params.get('v')).toBe('1');
   });
 
+  it.each(['LOT%231', 'a%2F%2Fb', 'a%5Cb'])('resumes a stored v1 page value encoded as %s', (encodedPage) => {
+    sessionStorage.setItem('platform:space-last:u1', JSON.stringify({ mars: `/equipment?v=1&page=${encodedPage}` }));
+    mountAt('/notices?v=1', ADMIN);
+    expect(screen.getByTestId('ana').textContent).toBe(`equipment|/mars/equipment?v=1&page=${encodedPage}`);
+  });
+
   it('does not record a global menu and does not overwrite another space', () => {
     mountAt('/mars/equipment?v=1&scopeId=MEM&page=2', ADMIN);
     expect(JSON.parse(sessionStorage.getItem('platform:space-last:u1') ?? 'null')).toEqual({ mars: '/mars/equipment?v=1&scopeId=MEM&page=2' });
@@ -156,6 +162,7 @@ describe('spaceResume (06 §9.1)', () => {
     ['a script URL', 'javascript:alert(1)'],
     ['a raw fragment', '/equipment#x'],
     ['a fragment in the query', '/equipment?v=1&page=2#x'],
+    ['a raw backslash in the query', '/equipment?v=1&page=a\\b'],
     ['a control character', '/equipment?v=1&page=2\u0007'],
     ['an encoded protocol-relative path', '/%2Fevil.example'],
   ])('drops %s and switchSpace enters the space home instead', (_label, stored) => {

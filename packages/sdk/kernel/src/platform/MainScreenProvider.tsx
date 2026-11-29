@@ -354,9 +354,11 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // Read at call time. Stored globals are not restored. Entries start clean: they carry the current global but never the current carry-set page state, and only the target's own stored non-carry-set page values come back.
   const spaceResume = useCallback((spaceId: SpaceId): { menuId: string; href: string } | null => {
     const stored = readSpaceLast(userId, spaceIdMigrations)[spaceId];
-    if (typeof stored !== 'string' || !isAppRelativePath(stored)) return null;
+    // Raw-character checks cover the whole href; the path rules cover the path only, so an encoded `#`, `//` or `\` in a query value still resumes (#3286).
+    if (typeof stored !== 'string' || /[#\\\u0000-\u001F\u007F]/.test(stored)) return null;
     const q = stored.indexOf('?');
     const path = q === -1 ? stored : stored.slice(0, q);
+    if (!isAppRelativePath(path)) return null;
     const search = q === -1 ? '' : stored.slice(q);
     // A stored `..` (including `%2e%2e`) matches a param route, then the browser normalizes it to a different path.
     if (hasDotSegment(path)) return null;
