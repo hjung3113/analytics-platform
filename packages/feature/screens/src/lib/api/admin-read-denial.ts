@@ -21,13 +21,36 @@ type AdminReadDenial = { sequence: number };
 // Orders read starts against denials; `Date.now()` cannot tell apart two events in the same millisecond.
 let sequence = 0;
 
+type AdminListSession = {
+  /** Every admin list read in this client, with its empty value, so one denial can empty all of them. */
+  lists: Map<string, { queryKey: QueryKey; empty: unknown }>;
+  /** The latest denial, kept after recovery: a read that started before it never caches its result. */
+  lastDenial: number;
+};
+
+const sessions = new WeakMap<QueryClient, AdminListSession>();
+
+function sessionOf(client: QueryClient): AdminListSession {
+  let session = sessions.get(client);
+  if (!session) {
+    session = { lists: new Map(), lastDenial: 0 };
+    sessions.set(client, session);
+  }
+  return session;
+}
+
 function denialOf(client: QueryClient): AdminReadDenial | undefined {
   return client.getQueryData<AdminReadDenial | null>(ADMIN_READ_DENIAL_KEY) ?? undefined;
 }
 
 function recordDenial(client: QueryClient): void {
+  const session = sessionOf(client);
+  // Every admin list needs the same authority, so every cached snapshot from before the denial goes, not only the
+  // denied one: a later recovery on one list must not bring another list's old rows back.
+  for (const { queryKey, empty } of session.lists.values()) client.setQueryData(queryKey, empty);
   client.setQueryDefaults(ADMIN_READ_DENIAL_KEY, { gcTime: Infinity, staleTime: Infinity });
   sequence += 1;
+  session.lastDenial = sequence;
   client.setQueryData<AdminReadDenial | null>(ADMIN_READ_DENIAL_KEY, { sequence });
 }
 
@@ -50,8 +73,9 @@ export function useAdminReadDenied(): boolean {
 }
 
 /**
- * Runs an admin list read. A denial empties this list's cached rows before the error reaches the query (TanStack
- * Query keeps `data` on error), and records the shared denial so the other admin lists hide theirs too.
+ * Runs an admin list read. A denial empties every admin list's cached rows before the error reaches the query
+ * (TanStack Query keeps `data` on error) and records the shared denial. A read that started before a denial resolves
+ * to the empty value, so its late result cannot repopulate a list either.
  */
 export async function readAdminList<T>(
   client: QueryClient,
@@ -59,18 +83,17 @@ export async function readAdminList<T>(
   empty: T,
   read: () => Promise<T>,
 ): Promise<T> {
+  const session = sessionOf(client);
+  session.lists.set(JSON.stringify(queryKey), { queryKey, empty });
   sequence += 1;
   const startedAt = sequence;
   try {
     const result = await read();
-    const denial = denialOf(client);
-    if (denial && startedAt > denial.sequence) client.setQueryData(ADMIN_READ_DENIAL_KEY, null);
+    if (startedAt < session.lastDenial) return empty;
+    if (denialOf(client)) client.setQueryData(ADMIN_READ_DENIAL_KEY, null);
     return result;
   } catch (error) {
-    if (isPermissionDenied(error)) {
-      client.setQueryData<T>(queryKey, empty);
-      recordDenial(client);
-    }
+    if (isPermissionDenied(error)) recordDenial(client);
     throw error;
   }
 }

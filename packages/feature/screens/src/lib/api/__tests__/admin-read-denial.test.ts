@@ -45,6 +45,29 @@ describe('admin read denial (#3323)', () => {
     expect(isAdminReadDenied(client)).toBe(false);
   });
 
+  it('a denial empties every admin list read in this session, not only the denied one', async () => {
+    const client = new QueryClient();
+    await readAdminList(client, DENIES, [], () => Promise.resolve(['deny before']));
+    client.setQueryData(DENIES, ['deny before']);
+    await expect(readAdminList(client, GRANTS, [], () => Promise.reject(denial()))).rejects.toBeInstanceOf(ApiError);
+    expect(client.getQueryData(DENIES)).toEqual([]);
+
+    // Recovery on grants alone does not bring back the denies snapshot from before the denial.
+    await readAdminList(client, GRANTS, [], () => Promise.resolve(['grant after']));
+    expect(isAdminReadDenied(client)).toBe(false);
+    expect(client.getQueryData(DENIES)).toEqual([]);
+  });
+
+  it('a read that started before a denial resolves to the empty value', async () => {
+    const client = new QueryClient();
+    const early = deferred<string[]>();
+    const earlyRead = readAdminList(client, DENIES, [], () => early.promise);
+    await expect(readAdminList(client, GRANTS, [], () => Promise.reject(denial()))).rejects.toBeInstanceOf(ApiError);
+    await readAdminList(client, GRANTS, [], () => Promise.resolve([]));
+    early.resolve(['granted before the denial']);
+    await expect(earlyRead).resolves.toEqual([]);
+  });
+
   it('drops local list writes while reads are denied', async () => {
     const client = new QueryClient();
     await expect(readAdminList(client, GRANTS, [], () => Promise.reject(denial()))).rejects.toBeInstanceOf(ApiError);

@@ -864,6 +864,13 @@ describe('/admin/permissions/grants screen', () => {
     expect(within(list).queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '차단 해제' })).not.toBeInTheDocument();
     expect(screen.getByText(ADMIN_PERMISSIONS_COPY.denied)).toBeInTheDocument();
+
+    // Access returns and only grants is re-read: the denies rows from before the denial stay gone.
+    api.failList('grants', undefined);
+    await act(() => queryClient.refetchQueries({ queryKey: permissionGrantsListKey }));
+    await waitFor(() => expect(screen.queryByText(ADMIN_PERMISSIONS_COPY.denied)).not.toBeInTheDocument());
+    expect(within(list).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '차단 해제' })).not.toBeInTheDocument();
   });
 
   test('selecting a row writes selected to the URL', async () => {

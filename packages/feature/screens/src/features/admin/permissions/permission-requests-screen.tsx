@@ -55,7 +55,7 @@ export function PermissionRequestsScreen({
   // #706 — counts are unknown until the requests read succeeds (covers
   // pending, error, and refetch-after-error without data); unknown must never
   // render as 0 (ListTabs renders badgeCount only when set).
-  const countsKnown = !isPending && !isError;
+  const countsKnown = !isPending && !isError && !isDenied;
   const tabs: ListToolbarTab[] = permissionRequestTabs.map((tab) => ({
     value: tab.value,
     label: tab.label[lang],
