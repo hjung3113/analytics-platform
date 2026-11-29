@@ -70,7 +70,8 @@
   --color-text-inverse: rgb(var(--color-pitch-black));
 
   /* --- Border tokens --- */
-  --color-border-control: rgb(var(--border-control));
+  /* `--border-control` is a platform token (platform-tokens.css); the standalone recipe falls back to the same color (#3265). */
+  --color-border-control: rgb(var(--border-control, var(--color-storm-cloud)));
   --color-border-default: rgb(var(--border-default)); /* compat alias (semantic.css) */
   --color-border-subtle: rgb(var(--border-subtle));
   --color-border-strong: rgb(var(--border-strong));

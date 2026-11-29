@@ -229,3 +229,15 @@ it('resolves accent and focus utilities through the public semantic tokens (#202
   expect(css).toContain('--tw-ring-color: rgb(var(--focus-ring));');
   expect(css).toContain('--accent-primary: var(--color-neon-lime);');
 });
+
+it(
+  'documented imports give the control border a value without the platform tokens (#3265)',
+  async () => {
+    // Checkbox, RadioGroupItem, Input and Select draw their identifying border with `border-border-control`.
+    const css = await compileConsumerCss(['border-border-control']);
+
+    expect(css).toContain('--color-storm-cloud: 102 112 131;');
+    expect(css).toContain('.border-border-control { border-color: rgb(var(--border-control, var(--color-storm-cloud))); }');
+  },
+  COMPILE_TIMEOUT,
+);
