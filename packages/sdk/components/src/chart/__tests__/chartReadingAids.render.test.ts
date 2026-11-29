@@ -6,7 +6,6 @@ import { LabelLayout } from 'echarts/features';
 import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
-import { measureExtremeLabelSteps } from '../chartExtremeLabelGeometry';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 
 echarts.use([BarChart, CustomChart, LineChart, ScatterChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, LabelLayout, SVGRenderer]);
@@ -16,10 +15,6 @@ function draw(extra: BaselineOverrides, check?: (chart: ReturnType<typeof echart
   const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 800, height: 260 });
   try {
     chart.setOption({ ...buildChartOption(input), animation: false });
-    if (input.stacked && input.extremes?.size) {
-      const extremeLabelSteps = measureExtremeLabelSteps(chart, input);
-      if (extremeLabelSteps.size) chart.setOption({ ...buildChartOption({ ...input, extremeLabelSteps }), animation: false }, { notMerge: true });
-    }
     check?.(chart);
     return chart.renderToSVGString();
   } finally { chart.dispose(); }
@@ -103,19 +98,11 @@ describe('ECharts draws the reading aids (#2326)', () => {
     expect(drawn.filter(t => t === 'EQ1')).toHaveLength(1);
     expect(drawn.filter(t => t === 'EQ2')).toHaveLength(1);
   });
-  it('draws status markers alongside the maximum label, never on null pieces', () => {
+  it('draws status markers only on measured pieces', () => {
     const drawn = texts(draw({ pointStatus: () => ({ tone: 'warning', label: 'High' }) }));
     expect(drawn.filter(t => t === '◆')).toHaveLength(7);
     expect(drawn.some(t => t.includes('최소'))).toBe(false);
-    expect(drawn.some(t => t.includes('최대'))).toBe(true);
-  });
-  it('draws the status glyph with a stacked extreme and keeps it when the text does not fit (#3198)', () => {
-    const drawn = texts(draw({
-      chartWidth: 800, valueLabels: 'segment', pointStatus: ({ seriesId }) => seriesId === 'a' ? warning() : undefined,
-    }));
-    expect(drawn.map(text => text.trim())).toContain('800 최대');
-    expect(drawn).not.toContain('최소');
-    expect(drawn.filter(t => t === '◆')).toHaveLength(3);
+    expect(drawn.some(t => t.includes('최대'))).toBe(false);
   });
 });
 
@@ -136,7 +123,16 @@ it.each([false, true])('draws startAlign status glyphs only on real pieces, minM
   const drawn = texts(draw({ startAlign: true, extremes: minMax ? baselineInput().extremes : undefined, pointStatus: () => ({ tone: 'warning', label: 'High' }) }));
   expect(drawn.filter(t => t === '◆')).toHaveLength(7);
   expect(drawn.some(t => t.includes('최소'))).toBe(false);
-  expect(drawn.some(t => t.includes('최대'))).toBe(minMax);
+  expect(drawn.some(t => t.includes('최대'))).toBe(false);
+});
+
+it('keeps status glyphs and a dashed outline when the minimum has a status', () => {
+  const baseline = baselineInput();
+  const { minMax } = resolveChartPalette(baseline.displayed);
+  const svg = draw({ startAlign: true, pointStatus: warning });
+  expect(texts(svg).filter(text => text === '◆')).toHaveLength(7);
+  const paths = svg.match(/<path\b[^>]*>/g) ?? [];
+  expect(paths.some(path => path.includes(`stroke="${minMax.min}"`) && path.includes('stroke-width="3"') && path.includes('stroke-dasharray'))).toBe(true);
 });
 
 describe('empty category labels (#2700)', () => {

@@ -175,6 +175,7 @@ export const COMPONENTS_MESSAGES = {
   chartMissingTotal: { ko: '{items} 미측정', en: '{items} not measured' },
   chartMin: { ko: '최소', en: 'Min' },
   chartMax: { ko: '최대', en: 'Max' },
+  chartMinMaxLegend: { ko: '실선 최대 · 점선 최소', en: 'Solid max · Dashed min' },
   chartOtherGroup: { ko: '{label} ({count}개 범주 묶음)', en: '{label} (group of {count} categories)' },
   chartOther: { ko: '기타', en: 'Other' },
   chartUnclassified: { ko: '미분류', en: 'Unclassified' },

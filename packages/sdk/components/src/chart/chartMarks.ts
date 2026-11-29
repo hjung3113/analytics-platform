@@ -1,5 +1,9 @@
 import { readColorToken } from '@ap/ui/theme';
 
+export const MIN_MAX_TOKENS = { min: 'chart-status-good', max: 'chart-status-critical' } as const;
+export const MIN_MAX_OUTLINE_WIDTH = 3;
+export const MIN_MAX_DASH = [6, 3];
+
 const AXIS_FONT_FALLBACK = 12;
 const MARK_FONT_FALLBACK = 12;
 

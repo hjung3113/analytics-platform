@@ -223,13 +223,12 @@ describe('startAlign (#690o)', () => {
 describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
   const item = (id: string, row: string) => (realSeries().find(s => s.id === id)!.data![ROWS.indexOf(row)]) as { itemStyle?: { borderWidth: number; borderColor: string; shadowBlur?: number }; label?: { show: boolean; formatter: string } } | number | null;
 
-  it('outlines each series\' min and max segment thickly with a 최소/최대 label, and nothing else', async () => {
+  it('outlines eligible min and max segments for each series', async () => {
     await mount({ horizontal: { startAlign: align, minMax: true }, isPointSelectable: (point: ChartPoint) => point.x !== 'R4' });
-    expect(item('a', 'R2')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '2 최소' } });
-    expect(item('a', 'R1')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '4 최대' } });
-    // The mock has no rendered geometry; the SVG tests verify the measured fallback.
-    expect(item('b', 'R1')).toMatchObject({ label: { show: true, position: 'inside', formatter: '1 최소' } });
-    expect(item('b', 'R2')).toMatchObject({ label: { formatter: '3 최대' } });
+    for (const datum of [item('a', 'R2'), item('a', 'R1'), item('b', 'R1'), item('b', 'R2')]) {
+      expect(datum).toMatchObject({ itemStyle: { borderWidth: 3 } });
+      expect(datum).not.toHaveProperty('label');
+    }
     const min = (item('a', 'R2') as { itemStyle: { borderColor: string } }).itemStyle.borderColor;
     const max = (item('a', 'R1') as { itemStyle: { borderColor: string } }).itemStyle.borderColor;
     expect(min).not.toBe(max);
@@ -238,13 +237,8 @@ describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
     expect(realSeries().find(s => s.id === 'c')!.data).toEqual([2, 2, 2, 2]);
   });
 
-  it('puts each extreme inside its segment and uses the normal right margin', async () => {
+  it('keeps the normal right margin when min/max is on', async () => {
     await mount({ horizontal: { startAlign: align, minMax: true } });
-    const label = (row: string) => (item('a', row) as { label: Record<string, unknown> }).label;
-    for (const row of ['R2', 'R4']) {
-      expect(label(row)).toMatchObject({ position: 'inside', color: expect.any(String) });
-      expect(label(row)).not.toHaveProperty('backgroundColor');
-    }
     expect(option().grid.right).toBe(20);
   });
 
