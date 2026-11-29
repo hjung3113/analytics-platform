@@ -5,11 +5,13 @@ import {
   permissionGrantAdminItemSchema,
 } from '@ap/feature-shared';
 // Caller owns the transaction and recipient → request → policy locks.
-// Both approval and requestless grants retain expired provenance through reissue.
+// Reissue preserves the predecessor and its provenance.
 import { and, eq, isNull } from 'drizzle-orm';
 import { permissionGrants } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
+import type { CapabilityRegistry } from './capability-registry.js';
+import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
 import { permissionGroupOrigin } from './group-service.js';
 
 export async function writePermissionGrant(
@@ -19,6 +21,7 @@ export async function writePermissionGrant(
     workspaceId: string;
     actorId: string;
     capability: CapabilityName;
+    capabilities?: CapabilityRegistry;
     managedSystemId: string | null;
     grantedByActorId: string;
     expiresAt: Date | null;
@@ -52,7 +55,10 @@ export async function writePermissionGrant(
     .for('update');
   if (predecessor) {
     const now = new Date();
-    if (predecessor.expiresAt === null || predecessor.expiresAt > now) {
+    const expired = predecessor.expiresAt !== null && predecessor.expiresAt <= now;
+    const eligible = input.capabilities === undefined ||
+      isGrantEligibleForAuthorization(predecessor, input.capability, input.capabilities);
+    if (!expired && eligible) {
       throw new HttpError(
         'conflict.capability_already_granted',
         'actor already has an active capability grant',
