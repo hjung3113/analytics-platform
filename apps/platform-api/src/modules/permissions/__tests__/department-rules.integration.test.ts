@@ -305,6 +305,17 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
   });
 
   it('retries an unchanged-email rule deadlock victim and grants each rule exactly once', async () => {
+    const settingsBefore = await migrate.pool.query(
+      'select 1 from core.workspace_settings where workspace_id = $1', [workspace]);
+    const hadWorkspaceSettings = (settingsBefore.rowCount ?? 0) > 0;
+    const { rows: timeoutRows } = await db.pool.query<{ ms: number }>(
+      "select setting::int as ms from pg_settings where name = 'deadlock_timeout' and unit = 'ms'");
+    const deadlockTimeoutMs = defined(timeoutRows[0], 'deadlock_timeout setting').ms;
+    const DEADLOCK_CHECK_MARGIN_MS = 500;
+    const CROSS_RULE_STEP_INDEX = 2;
+    const aLockTimeoutMs = deadlockTimeoutMs * 4 + 2_000;
+    const bLockTimeoutMs = deadlockTimeoutMs * 3 + 1_000;
+
     const addAdmin = async (profile: 'old email' | 'current email') => {
       const sub = randomUUID();
       const department = randomUUID();
@@ -336,27 +347,68 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
     const bSelf = await addRule(b, b, selfGroup);
     const bCross = await addRule(b, a, crossGroup);
 
+    let aPid: number | undefined;
     let aAtRuleStep = false;
-    let bPid: number | undefined;
+    let bAttempted = false;
+    let bAtCrossRule = false;
+    let barrierError: unknown;
     const victims: string[] = [];
     const barrier = { timeout: 5_000, interval: 10 };
     const testApp = await oidcWithRuleStep((apply) => async (tx, login) => {
-      if (login.actorId === a.id && !aAtRuleStep) {
-        aAtRuleStep = true;
-        // A already holds its email-key lock. Let B enter its FK wait first, then A enters
-        // the policy wait on B. B's deadlock check is due first. Both waits use the login connections.
-        await expect.poll(async () => {
-          if (bPid === undefined) return false;
-          const { rows } = await tx.execute<{ waiting: boolean }>(
-            sql`select pg_backend_pid() = any(pg_blocking_pids(${bPid})) as waiting`);
-          return rows[0]?.waiting;
-        }, barrier).toBe(true);
-      } else if (login.actorId === b.id && bPid === undefined) {
+      let ruleTx = tx;
+      if (login.actorId === a.id && aPid === undefined) {
         const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
-        bPid = defined(rows[0], 'login backend').pid;
+        aPid = defined(rows[0], 'login backend').pid;
+        aAtRuleStep = true;
+        try {
+          // A already holds its email-key lock. Wait until B holds the policy lock and pauses
+          // before its cross-authored grant so A enters the policy wait on B first.
+          await expect.poll(() => bAtCrossRule, barrier).toBe(true);
+        } catch (error) {
+          barrierError ??= error;
+          throw error;
+        }
+        await tx.execute(sql`select set_config('lock_timeout', ${`${aLockTimeoutMs}ms`}, true)`);
+      } else if (login.actorId === b.id && !bAttempted) {
+        bAttempted = true;
+        await tx.execute(sql`select set_config('lock_timeout', ${`${bLockTimeoutMs}ms`}, true)`);
+        const isBlockingA = async () => {
+          if (aPid === undefined) return false;
+          const { rows } = await tx.execute<{ waiting: boolean }>(
+            sql`select pg_backend_pid() = any(pg_blocking_pids(${aPid})) as waiting`);
+          return rows[0]?.waiting === true;
+        };
+        const originalTransaction = tx.transaction.bind(tx);
+        let ruleStep = 0;
+        ruleTx = new Proxy(tx, {
+          get(target, prop) {
+            if (prop === 'transaction') {
+              return async (...args: Parameters<typeof tx.transaction>) => {
+                ruleStep += 1;
+                if (ruleStep === CROSS_RULE_STEP_INDEX) {
+                  bAtCrossRule = true;
+                  try {
+                    await expect.poll(isBlockingA, barrier).toBe(true);
+                    // deadlock_timeout is superuser-only in Postgres, so platform_app cannot SET LOCAL it.
+                    // Hold B past A's one-shot deadlock check while the graph is still acyclic so A disarms,
+                    // leaving B as the only backend that checks the completed cycle and receives 40P01.
+                    await new Promise((resolve) => setTimeout(resolve, deadlockTimeoutMs + DEADLOCK_CHECK_MARGIN_MS));
+                    expect(await isBlockingA()).toBe(true);
+                  } catch (error) {
+                    barrierError ??= error;
+                    throw error;
+                  }
+                }
+                return originalTransaction(...args);
+              };
+            }
+            const value: unknown = Reflect.get(target, prop, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
       }
       try {
-        await apply(tx, login);
+        await apply(ruleTx, login);
       } catch (error) {
         if (isDeadlock(error)) victims.push(login.actorId);
         throw error;
@@ -373,6 +425,7 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
         await expect.poll(() => aAtRuleStep, barrier).toBe(true);
         return login(b);
       })()]);
+      if (barrierError !== undefined) throw barrierError;
       expect(victims).toEqual([b.id]);
       for (const [recipient, result, rules] of [[a, aLogin, [aSelf]], [b, bLogin, [bSelf, bCross]]] as const) {
         if (result.status === 'rejected') throw result.reason;
@@ -392,9 +445,15 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
         }
       }
     } finally {
-      await testApp.close();
+      try {
+        await testApp.close();
+      } finally {
+        if (!hadWorkspaceSettings) {
+          await migrate.pool.query('delete from core.workspace_settings where workspace_id = $1', [workspace]);
+        }
+      }
     }
-  });
+  }, 15_000);
 
   it('commits the profile and session after a second rule deadlock and rolls back the rule batch', async () => {
     const department = randomUUID();
