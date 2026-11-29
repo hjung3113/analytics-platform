@@ -1,7 +1,8 @@
 // CI `PR guard` job (#2643): the mechanical caps. Rules: .agents/conductor/PROFILE.md §Size and path, «Mechanical caps».
 //
 //   size    more than MAX_LINES changed lines (additions + deletions) or MAX_FILES files, tests included, generated files (the
-//           contract-schemas JSON Schema artifacts, whose drift the package test catches), snapshots, lockfiles (EXCLUDED) and release
+//           contract-schemas JSON Schema artifacts, whose drift the package test catches, and drizzle-kit migration snapshots), snapshots,
+//           lockfiles (EXCLUDED) and release
 //           mechanical changes (isReleaseMechanical: package.json changing only its version or ap.sdk line, deleted SDK or menu change fragments)
 //           excluded → fails unless the PR body has a `Size: <who> — <reason>` line (the lead's judgment that the change is simple
 //           or low regression risk) or the PR carries the owner's `owner-ok:size` label.
@@ -32,7 +33,7 @@ export const MAX_FILES = 40;
 export const MAX_PUSHES = 3;
 export const SIZE_LABEL = 'owner-ok:size';
 export const SCOPE_LABEL = 'owner-ok:scope';
-export const EXCLUDED = /((^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|\/__snapshots__\/|\.snap$|^tooling\/sdk\/api\/|^packages\/sdk\/CHANGELOG\.md$|^packages\/sdk\/contract-schemas\/schemas\/[^/]+\.json$)/;
+export const EXCLUDED = /((^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|\/__snapshots__\/|\.snap$|^tooling\/sdk\/api\/|^packages\/sdk\/CHANGELOG\.md$|^packages\/sdk\/contract-schemas\/schemas\/[^/]+\.json$|^apps\/platform-api\/migrations\/meta\/\d+_snapshot\.json$)/;
 const ROUND_LINE = /^[ \t]*Round cap:[ \t]*(\S.*)$/m;
 // Fix commits name the review round they answer; round 2 is the last reviewed one (PROFILE §Review rounds).
 const LATE_FIX = /리뷰\s*(\d+)\s*회차|\breview round (\d+)\b/i;
@@ -236,7 +237,8 @@ function selfTest() {
   assert.equal(budgetVerdict(currentBudget, { ...extended, maxRunnerMinutes: 0 }, ['ci-budget-ok']).ok, false);
   const f = (filename, additions, deletions, previous_filename) => ({ filename, additions, deletions, previous_filename });
   // size
-  assert.deepEqual(sizeVerdict([f('a.ts', 10, 5), f('pnpm-lock.yaml', 900, 0), f('x/__snapshots__/a.snap', 50, 0), f('tooling/sdk/api/ui.md', 70, 0), f('packages/sdk/CHANGELOG.md', 20, 0), f('packages/sdk/contract-schemas/schemas/chartConfig.json', 130, 0)], []), { lines: 15, files: 1, excluded: 5, over: false, answer: null, waived: false, ok: true });
+  assert.deepEqual(sizeVerdict([f('a.ts', 10, 5), f('pnpm-lock.yaml', 900, 0), f('x/__snapshots__/a.snap', 50, 0), f('tooling/sdk/api/ui.md', 70, 0), f('packages/sdk/CHANGELOG.md', 20, 0), f('packages/sdk/contract-schemas/schemas/chartConfig.json', 130, 0), f('apps/platform-api/migrations/meta/0024_snapshot.json', 28729, 0)], []), { lines: 15, files: 1, excluded: 6, over: false, answer: null, waived: false, ok: true });
+  assert.equal(sizeVerdict([f('apps/platform-api/migrations/meta/_journal.json', 8, 0), f('apps/platform-api/migrations/0024_x.sql', 30, 0)], []).files, 2, 'the migration SQL and journal count');
   assert.equal(sizeVerdict([f('a.ts', 401, 0)], []).ok, false);
   assert.equal(sizeVerdict([f('a.ts', 400, 0)], []).ok, true);
   assert.equal(sizeVerdict([f('a.test.ts', 300, 101)], []).ok, false, 'tests count');
