@@ -63,6 +63,9 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
   const approverSpaceId = review?.request?.approverSpace;
   const approverSpace = registry.spaces.find(space => space.id === approverSpaceId);
   const metric = review?.proposal.view.chartOptions.metricVersion;
+  // A pending edit keeps the official visibility even when the approved copy cannot be opened.
+  const proposalMode = review?.proposal.view.visibility.kind === 'official' ? 'edit' : 'publication';
+  const reviewMode = review?.approved ? 'comparison' : proposalMode;
 
   // The board is a platform screen like the home and global utilities: no business-system sidebar (docs/16 §4).
   const globalScreen = platformScreen === 'board' || (route !== null && registry.spaceOf(route.menu) === null);
@@ -121,7 +124,7 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
     {showPlatformSidebar && !collapsed && <PlatformSidebar onToggle={toggle} />}
     {/* The column stays unpositioned: a `relative` column would become the containing block of every `absolute` element inside main (sr-only text, popovers) and let them overflow it unclipped. */}
     <div className={review ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>
-    {review && <ApprovalReviewFrame name={review.proposal.view.name} {...review.frame}
+    {review && <ApprovalReviewFrame name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
       activeCopy={copy && 'href' in copy ? (active?.approved ? 'approved' : 'proposal') : undefined} onClose={closeReview} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
@@ -151,7 +154,8 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
         detailShown ? cn(DOCKED_ASIDE_WIDTH, 'relative z-30 min-w-[360px] border-l shadow-xl') : 'w-0 min-w-0 border-l-0')} />
     {review && <aside aria-label={m('savedViewReview')} className={cn(DOCKED_ASIDE_WIDTH, 'shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-detail p-4')}>
       <ApprovalReviewPanel requester={review.requester} requestedAt={review.request?.requestedAt} audience={{ kind: 'official' }}
-        changes={review.request?.changes} metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
+        changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
+        metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
         approverSpaceName={approverSpace && tx(approverSpace.label)}
         approved={review.approved && { shown: active?.approved === true, toggle: () => setActive(current => current && { ...current, approved: !current.approved }) }} />
     </aside>}

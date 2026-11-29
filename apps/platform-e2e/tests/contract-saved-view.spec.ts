@@ -297,7 +297,9 @@ test.describe('06 §21 저장된 뷰', () => {
     const before = adminPage.url();
     const review = await openApprovalReview(adminPage, 'E2E 공식 신청');
     expect(adminPage.url()).toBe(before);
-    await expect(review).toContainText('승인본 → 신청본');
+    // A publication request has no approved copy, so the review names it as such instead of offering a comparison (#3262).
+    await expect(review).toContainText('공식 등록 신청');
+    await expect(review).not.toContainText('승인본 → 신청본');
     await expect(review.getByText('현재 화면: 신청본', { exact: true })).toBeVisible();
     const proposal = reviewScreen(adminPage);
     await expect(proposal.getByRole('button', { name: PHOTO_CHIP, exact: true })).toBeDisabled();
@@ -305,6 +307,8 @@ test.describe('06 §21 저장된 뷰', () => {
     await expect(metadata.getByText('승인 후 공개 대상', { exact: true })).toBeVisible();
     await expect(metadata.getByText('공식', { exact: true })).toBeVisible();
     await expect(adminPage.getByRole('button', { name: '승인본 화면 보기' })).toHaveCount(0);
+    await expect(metadata.getByRole('heading', { name: '신청 내용' })).toBeVisible();
+    await expect(metadata.getByRole('heading', { name: '이전 승인본과 차이' })).toHaveCount(0);
     await captureCycleCopy(adminPage, testInfo, '2765-after-first-request', proposal, '일');
     await review.getByRole('button', { name: '승인', exact: true }).click();
     await expect(review).toHaveCount(0);
@@ -347,6 +351,7 @@ test.describe('06 §21 저장된 뷰', () => {
     await expect(adminPage.getByRole('tab', { name: '사이클타임 추세', selected: true })).toBeVisible();
     const comparisonAddress = adminPage.url();
     const comparison = await openApprovalReview(adminPage, 'E2E 수정 후');
+    await expect(comparison).toContainText('승인본 → 신청본');
     await expect(comparison.getByText('현재 화면: 신청본', { exact: true })).toBeVisible();
     const toggle = adminPage.getByRole('button', { name: '승인본 화면 보기' });
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
