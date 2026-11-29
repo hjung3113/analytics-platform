@@ -2,7 +2,7 @@ import { z } from 'zod/v4';
 import { resultSchema } from './result.ts';
 
 const version = z.literal(1);
-// @ap/contracts is test-only here. The wire test pins the id pattern to the port.
+// @ap/contracts owns SHARE_SNAPSHOT_ID_PATTERN. The wire test checks the exact emitted pattern.
 const id = z.string().regex(/^[0-9A-Za-z]{16}$/);
 const instant = z.number().int().nonnegative();
 // The store validates the href shape and byte bound so malformed hrefs can return the domain's invalid result.

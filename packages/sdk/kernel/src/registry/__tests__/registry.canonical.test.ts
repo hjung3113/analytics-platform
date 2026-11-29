@@ -148,6 +148,15 @@ describe('canonical path validation', () => {
     expect(() => createRegistry({ ...base, menus: [catalog, menu('a', '/x', { aliases: ['/share'] })] })).toThrow(/reserved.*share/);
   });
 
+  it.each([
+    ['/:section/:id', '/share/0123456789AbCdEf', '/reports/42', { section: 'reports', id: '42' }],
+    ['/:section', '/board', '/reports', { section: 'reports' }],
+  ])('keeps menu pattern %s from matching platform path %s', (pattern, reserved, ordinary, params) => {
+    const registry = createRegistry({ spaces: [], groups: [globalGroup], menus: [menu('parameterized', pattern, { group: globalGroup.id, primary: true })] });
+    expect(registry.matchRoute(ordinary)).toMatchObject({ menu: { id: 'parameterized' }, params });
+    expect(registry.matchRoute(reserved)).toBeNull();
+  });
+
   it('judges parent and homeMenuId by the route params, as before', () => {
     const detail = menu('metricDetail', '/metrics/:metricId');
     expect(() => createRegistry({ ...base, menus: [catalog, detail, menu('child', '/metrics/:metricId/v', { parent: 'metricDetail' })] })).toThrow(/needs parameters/);

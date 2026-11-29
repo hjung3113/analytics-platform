@@ -388,9 +388,10 @@ range는 `min..max`로 쓴다. 한쪽 경계는 비울 수 있으나 둘 다 비
 manifest 경로가 정규 경로와 다르면 옛 별칭(`MenuMeta.aliases`)이 되고, `createRegistry`가 돌려주는 메뉴는 `path`가 정규 경로이며 `aliases`에 옛 경로가 있어 `pathFor`는 정규 경로만 만든다.
 `matchRoute`는 정규 경로와 별칭을 모두 맞추고(정적 세그먼트 우선) `RouteMatch.viaAlias`로 어느 쪽인지 알린다 — `params`는 늘 정규 경로의 파라미터 이름이다.
 `safeReturnTo`는 저장된 옛 문자열도 받고 원래 문자열을 돌려준다.
-Registry는 같은 공간 슬러그 중복, 정규 경로·별칭 전체의 경로 모양 충돌, 예약 루트인 공간 id(Kernel 고유 루트 `board`·`api`·`auth`와, 앱이 `createRegistry`의 `reservedRoots`로 선언한 루트 — 이 앱은 `home`·`survey`·`voc`·`notifications`·`notices`·`permission-requests`·`my-tasks`·`faq`·`tokens`(`apps/platform-web/src/menus.ts` `APP_RESERVED_ROOTS`).
+Registry는 같은 공간 슬러그 중복, 정규 경로·별칭 전체의 경로 모양 충돌, 예약 루트인 공간 id(Kernel 고유 루트 `board`·`share`·`api`·`auth`와, 앱이 `createRegistry`의 `reservedRoots`로 선언한 루트 — 이 앱은 `home`·`survey`·`voc`·`notifications`·`notices`·`permission-requests`·`my-tasks`·`faq`·`tokens`(`apps/platform-web/src/menus.ts` `APP_RESERVED_ROOTS`).
 Kernel은 앱 메뉴 루트를 알지 못하고, 선언하지 않으면 거부하지 않는다.
-항목이 id 모양이 아니면 `RegistryError`), 공간 id로 시작하는 공간 없는 경로·별칭, `/board` 이름공간 경로와 다른 메뉴의 정규 경로를 가로채는 패턴을 `RegistryError`로 거부한다.
+항목이 id 모양이 아니면 `RegistryError`), 공간 id로 시작하는 공간 없는 경로·별칭, `/board`·`/share` 이름공간 경로와 다른 메뉴의 정규 경로를 가로채는 패턴을 `RegistryError`로 거부한다.
+`matchRoute`는 `/board`·`/share` 플랫폼 화면 주소를 메뉴로 해석하지 않는다.
 허용되는 별칭 간 중첩은 정적 세그먼트가 우선한다.
 **별칭 리다이렉트:** 메인 화면이 별칭(`viaAlias`)으로 열리면 Context를 해석한 직후 주소를 정규 경로로 한 번 `replace`한다(history 항목을 더하지 않고, 검색 문자열은 알 수 없는 키·`focus`·`returnTo`·v1 쿼리까지 바이트 그대로, 주소 해시도 그대로).
 정규 주소로 열면 쓰지 않는다.

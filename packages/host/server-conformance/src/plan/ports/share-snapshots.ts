@@ -31,6 +31,7 @@ export function planShareSnapshotChecks(harness: ServerConformanceHarness): Conf
     return issued.ok ? check(issued.value) : `issue: expected a snapshot, got ${issued.reason}`;
   }
   const expectUnavailable = (result: unknown) => sameJson(result, unavailable) ? null : 'expected only the unavailable envelope';
+  const expectStillAvailable = async (id: string) => (await sample.issuer.open(id)).ok ? null : 'the denied revoke changed the snapshot';
   const checks: ConformanceCheck[] = [
     { id: name('same-workspace open returns conditions and epoch times'), mode: 'sequential', uses: ['issue', 'open'], run: () =>
       withSnapshot(async ({ id, expiresAt }) => {
@@ -46,11 +47,11 @@ export function planShareSnapshotChecks(harness: ServerConformanceHarness): Conf
       withSnapshot(async ({ id }) => {
         const foreign = sample.foreign;
         if (!foreign) return 'foreign workspace sample missing';
-        return expectUnavailable(await foreign.open(id)) ?? expectUnavailable(await foreign.revoke(id));
+        return expectUnavailable(await foreign.open(id)) ?? expectUnavailable(await foreign.revoke(id)) ?? expectStillAvailable(id);
       }) },
     { id: name('another user cannot revoke or distinguish the id'), mode: 'sequential', uses: ['issue', 'revoke', 'open'], run: () =>
       withSnapshot(async ({ id }) => expectUnavailable(await sample.other.revoke(id))
-        ?? ((await sample.issuer.open(id)).ok ? null : 'the denied revoke changed the snapshot')) },
+        ?? expectStillAvailable(id)) },
     ...(['issuer', 'admin'] as const).map((actor): ConformanceCheck =>
       ({ id: name(`${actor} can revoke; revoked id is unavailable`), mode: 'sequential', uses: ['issue', 'revoke', 'open'], run: () =>
         withSnapshot(async ({ id }) => {
@@ -61,6 +62,7 @@ export function planShareSnapshotChecks(harness: ServerConformanceHarness): Conf
     { id: name('invalid href is rejected'), mode: 'sequential', uses: ['issue'], run: async () => {
       const invalidHrefs = [
         'https://example.test/menu?v=1', '//example.test/menu?v=1', '/menu?v=2', '/menu?v=1&v=1', '/menu/%2e%2e/other?v=1',
+        '/menu?v=1&tag=raw#fragment', '/menu?v=1&tag=raw\tcontrol', '/menu/%5Cother?v=1',
         '/menu?v=1&tag=' + '한'.repeat(SHARE_SNAPSHOT_HREF_MAX_BYTES / 2),
       ];
       for (const href of invalidHrefs) {

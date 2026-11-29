@@ -11,6 +11,7 @@ import { ACTORS, createLocalSavedViewStore, createLocalShareSnapshotStore, creat
 import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
 import { stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
+import { buildShareLink } from '@ap/kernel/host';
 import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
 import { GROUPS, MENUS, PERMISSIONS, registry } from '../../menus';
 import { defineAction, emptyGlobal, menuPermission, menuPermissions, spaceId, type Permission } from '@ap/contracts';
@@ -274,7 +275,14 @@ const savedViewStoreOf = (role: 'engineer' | 'admin') => createLocalSavedViewSto
   menuPermissionsOf: menuId => { try { return menuPermissions(registry.menuById(menuId)); } catch { return undefined; } },
 });
 
-const shareInput = { menuId: 'productivity-overview', href: '/productivity/overview?v=1' };
+const shareMenu = registry.menuById('productivity-overview');
+const shareLink = buildShareLink({
+  kind: 'conditions', route: { menu: shareMenu, params: {} }, global: emptyGlobal,
+  page: [['drillEquipment', 'equipment#1//line\\module']], absoluteUrl: path => 'https://example.test/platform' + path,
+  maxLength: 5,
+});
+if (shareLink.ok || shareLink.reason !== 'too-long') throw new Error('Expected a serialized snapshot href');
+const shareInput = { menuId: shareMenu.id, href: shareLink.appHref };
 let shareNow = Date.now();
 const localShareStore = (userId: string, { workspaceId = 'mock', admin = false } = {}) => createLocalShareSnapshotStore({
   getStorage: () => savedViewStorage,

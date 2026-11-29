@@ -42,9 +42,12 @@ export function createLocalShareSnapshotStore({
   async function write<T>(change: (rows: Row[], actor: Actor) => Result<T>): Promise<Result<T>> {
     if (!locks) return unavailable;
     try {
-      const actor = getActor();
-      if (!actor) return unavailable;
+      const caller = getActor();
+      if (!caller) return unavailable;
+      const { userId, workspaceId } = caller;
       return await locks.request(KEY, () => {
+        const actor = getActor();
+        if (!actor || actor.userId !== userId || actor.workspaceId !== workspaceId) return unavailable;
         const storage = getStorage();
         const key = keyFor(actor);
         const rows = readRows(storage, key);

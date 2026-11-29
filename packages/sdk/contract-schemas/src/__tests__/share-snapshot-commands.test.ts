@@ -1,8 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { SHARE_SNAPSHOT_ID_PATTERN } from '@ap/contracts';
+import { toJsonSchema } from '../export.ts';
 import { shareSnapshotCommandSchema, shareSnapshotResponseSchemas } from '../index.ts';
 
 describe('share snapshot wire contract', () => {
+  it('emits the exact port ID pattern in open, revoke and successful issue', () => {
+    const id = { pattern: SHARE_SNAPSHOT_ID_PATTERN.source };
+    expect(toJsonSchema(shareSnapshotCommandSchema)).toMatchObject({
+      anyOf: expect.arrayContaining(['open', 'revoke'].map(op => expect.objectContaining({
+        properties: expect.objectContaining({ op: expect.objectContaining({ const: op }), id: expect.objectContaining(id) }),
+      }))),
+    });
+    expect(toJsonSchema(shareSnapshotResponseSchemas.issue)).toMatchObject({
+      anyOf: expect.arrayContaining([expect.objectContaining({
+        properties: expect.objectContaining({
+          ok: expect.objectContaining({ const: true }),
+          value: expect.objectContaining({ properties: expect.objectContaining({ id: expect.objectContaining(id) }) }),
+        }),
+      })]),
+    });
+  });
+
   it.each(['0123456789AbCdEf', '0123456789AbCdE', '/123456789AbCdEf', '0123456789AbCdEf\n'])('binds the wire id to the port pattern (%j)', id => {
     expect(shareSnapshotCommandSchema.safeParse({ version: 1, op: 'open', id }).success).toBe(SHARE_SNAPSHOT_ID_PATTERN.test(id));
   });

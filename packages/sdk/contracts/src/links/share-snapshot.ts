@@ -49,10 +49,12 @@ export type ShareSnapshotStore = {
 
 /** Shape only. The registry, permissions and interpretation of query keys belong to the kernel. */
 export function isShareSnapshotHref(href: unknown): href is string {
-  if (typeof href !== 'string' || href.length > SHARE_SNAPSHOT_HREF_MAX_BYTES || !isAppRelativePath(href)
+  if (typeof href !== 'string' || href.length > SHARE_SNAPSHOT_HREF_MAX_BYTES || /[#\u0000-\u001F\u007F]/.test(href)
     || new TextEncoder().encode(href).length > SHARE_SNAPSHOT_HREF_MAX_BYTES) return false;
   const queryStart = href.indexOf('?');
-  if (queryStart === -1 || new URL(href, 'http://app.invalid').pathname !== href.slice(0, queryStart)) return false;
+  if (queryStart === -1) return false;
+  const pathname = href.slice(0, queryStart);
+  if (!isAppRelativePath(pathname) || new URL(href, 'http://app.invalid').pathname !== pathname) return false;
   const versions = new URLSearchParams(href.slice(queryStart + 1)).getAll('v');
   return versions.length === 1 && versions[0] === '1';
 }

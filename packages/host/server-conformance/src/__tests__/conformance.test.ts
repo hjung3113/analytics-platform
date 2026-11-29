@@ -4,6 +4,7 @@ import { PANE_USAGE_VIAS, UPLOAD_FILE_MAX_BYTES, USAGE_VIAS, defineAction, defin
 import { describeServerConformance, planServerConformance, runServerConformance, type ActionCase, type ConformanceResult, type ConformanceCase, type PortSamples, type ServerConformanceHarness } from '../index';
 import { SAVED_VIEW_PORT_METHODS } from '../plan/ports/saved-views';
 import { SHARE_SNAPSHOT_PORT_METHODS } from '../plan/ports/share-snapshots';
+import type { ShareSnapshotStore } from '@ap/contracts';
 import { UNKNOWN_ENDPOINT } from '../helpers';
 
 const GRANT_WITHDRAWAL_ID = 'port · getEntity after grant withdrawal → forbidden';
@@ -742,6 +743,29 @@ function harness(breaks: ReadonlySet<string> = new Set(), cases: readonly Confor
   const state: RefState = { permissions: new Set<Permission>([menuPermission('analytics:view'), menuPermission('equipment:view')]), console: false };
   return { adapter: referenceAdapter(state, breaks), cases, context: CONTEXT, foreignScopeId: 'XIA', ports: PORTS, ...actors(state) };
 }
+
+it('reports a foreign revoke that removes the snapshot while returning unavailable', async () => {
+  const input = { menuId: 'fixture', href: '/fixture?v=1' };
+  const id = '0123456789AbCdEf';
+  const unavailable = { ok: false, reason: 'unavailable' } as const;
+  let revoked = false;
+  const issuer: ShareSnapshotStore = {
+    issue: async () => ({ ok: true, value: { id, expiresAt: 456 } }),
+    open: async () => revoked ? unavailable : { ok: true, value: { ...input, issuedAt: 123, expiresAt: 456 } },
+    revoke: async () => unavailable,
+  };
+  const foreign: ShareSnapshotStore = {
+    issue: async () => unavailable,
+    open: async () => unavailable,
+    revoke: async () => { revoked = true; return unavailable; },
+  };
+  const base = harness();
+  const checks = planServerConformance({
+    ...base, ports: { ...base.ports, shareSnapshots: { input, issuer, other: issuer, admin: issuer, foreign } },
+  });
+  const check = checks.find(check => check.id === 'port · shareSnapshots: another workspace cannot open or revoke');
+  expect(await check?.run()).toBe('the denied revoke changed the snapshot');
+});
 
 function actionHarness(breaks: ReadonlySet<string> = new Set(), over: Partial<ServerConformanceHarness> = {}): ServerConformanceHarness {
   const state: RefState = { permissions: new Set<Permission>([menuPermission('analytics:view'), menuPermission('equipment:view')]), console: false };

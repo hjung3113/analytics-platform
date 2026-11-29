@@ -1,7 +1,7 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { groupId, type Session, type ShareSnapshotStore } from '@ap/contracts';
+import { emptyGlobal, groupId, type Session, type ShareSnapshotStore } from '@ap/contracts';
 import { createBasePathLocation } from '../../context/location';
 import { I18nProvider } from '../../i18n';
 import { buildShareLink, useHostPlatform, useShareArrival } from '../../host';
@@ -10,7 +10,7 @@ import { noContext, testAdapter, testMenu, testSession, testSpace } from '../../
 import { PlatformProvider } from '../platform';
 
 const group = groupId('overview');
-const menu = testMenu({ id: 'report', path: '/report', context: noContext, pageKeys: ['tag'] });
+const menu = testMenu({ id: 'report', path: '/report', context: noContext, pageKeys: ['tag', 'filter'], hiddenPageKeys: ['filter'] });
 const space = testSpace({ homeMenuId: menu.id });
 const registry = createRegistry({
   spaces: [space],
@@ -20,10 +20,15 @@ const registry = createRegistry({
 const entry = '/share/0123456789AbCdEf';
 const href = '/mars/report?v=1&tag=private-conditions';
 const payload = { menuId: menu.id, href, issuedAt: 123, expiresAt: 456 };
+const hiddenPayload = { ...payload, href: href + '&filter=hidden-condition' };
+const historyStamp = { apIdx: 7, apSeg: 'share-entry' };
 
-function mount(options: { allowed?: boolean; opened?: typeof payload; open?: ShareSnapshotStore['open']; startAt?: string; withStore?: boolean } = {}) {
+function mount(options: {
+  allowed?: boolean; opened?: typeof payload; open?: ShareSnapshotStore['open']; startAt?: string;
+  startState?: unknown; withStore?: boolean; registry?: typeof registry;
+} = {}) {
   const location = createBasePathLocation('/platform/');
-  window.history.replaceState(null, '', '/platform' + (options.startAt ?? entry));
+  window.history.replaceState(options.startState ?? null, '', '/platform' + (options.startAt ?? entry));
   const replace = vi.spyOn(location, 'replace');
   let session = testSession(options.allowed === false ? [] : ['platform:view']);
   const listeners = new Set<() => void>();
@@ -42,7 +47,7 @@ function mount(options: { allowed?: boolean; opened?: typeof payload; open?: Sha
     state = useShareArrival();
     return null;
   }
-  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} location={location} shareSnapshots={options.withStore === false ? undefined : store}><Probe /></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider registry={options.registry ?? registry} adapter={adapter} location={location} shareSnapshots={options.withStore === false ? undefined : store}><Probe /></PlatformProvider></I18nProvider>);
   const changeSession = (next: Session) => {
     session = next;
     for (const listener of listeners) listener();
@@ -66,26 +71,61 @@ describe('short share arrival', () => {
       && frame.global.scopeId === null && !frame.appliedUrl.includes('private-conditions'))).toBe(true);
   });
 
+  it('refuses a share address as the destination of a snapshot', async () => {
+    const global = groupId('global');
+    const parameterized = testMenu({ id: 'parameterized', group: global, path: '/dynamic/:section/:id', aliases: ['/:section/:id'] });
+    const parameterizedRegistry = createRegistry({
+      spaces: [space],
+      groups: [...registry.groups, { id: global, label: { ko: '공통', en: 'Global' }, icon: House, space: null }],
+      menus: [menu, parameterized],
+    });
+    const { last, location, replace, status } = mount({
+      registry: parameterizedRegistry,
+      opened: { ...payload, menuId: parameterized.id, href: '/share/AbCdEf0123456789?v=1' },
+    });
+    await waitFor(() => expect(status().kind).toBe('unavailable'));
+    expect(location.read()).toBe(entry);
+    expect(replace).not.toHaveBeenCalled();
+    expect(last().route).toBeNull();
+    expect(last().arrivalNotice).toBeNull();
+  });
+
+  it('opens conditions with reserved characters from the share serializer', async () => {
+    const tag = 'LOT#1//device\\batch';
+    const link = buildShareLink({
+      kind: 'conditions', route: registry.matchRoute('/mars/report'), global: emptyGlobal,
+      page: [['tag', tag]], absoluteUrl: path => 'https://example.test/platform' + path, maxLength: 5,
+    });
+    if (link.ok || link.reason !== 'too-long') throw new Error('Expected a serialized snapshot href');
+    const { last, location, status } = mount({ opened: { ...payload, href: link.appHref } });
+    await waitFor(() => expect(status().kind).toBe('done'));
+    expect(location.read()).toBe(link.appHref);
+    expect(last().page).toEqual([['tag', tag]]);
+  });
+
   it('replaces under the base path and shows the notice only for the arrival visit', async () => {
-    const { last, location, status } = mount();
+    const { last, location, status } = mount({ opened: hiddenPayload, startState: historyStamp });
     await waitFor(() => expect(status().kind).toBe('done'));
     expect(window.location.pathname).toBe('/platform/mars/report');
     expect(location.read()).toBe(href);
-    expect(last().page).toEqual([['tag', 'private-conditions']]);
+    expect(last().page).toEqual([['tag', 'private-conditions'], ['filter', 'hidden-condition']]);
     expect(last().arrivalNotice).toEqual({ kind: 'share', issuedAt: 123 });
-    expect(location.readState?.()).toBeNull();
+    expect(location.readState?.()).toEqual({ ...historyStamp, apHidden: { v: 1, pairs: [['filter', 'hidden-condition']] } });
     act(() => { last().navigate('/mars/other'); });
     act(() => { last().navigate(href); });
     expect(last().arrivalNotice).toBeNull();
   });
 
   it('does not restore the notice when the destination is loaded afresh', async () => {
-    const { status } = mount();
+    const { location, status } = mount({ opened: hiddenPayload, startState: historyStamp });
     await waitFor(() => expect(status().kind).toBe('done'));
+    const startAt = location.read();
+    if (startAt === null) throw new Error('Expected an app-relative destination');
+    const startState = location.readState?.();
     cleanup();
-    const { last } = mount({ startAt: href });
+    const { last } = mount({ startAt, startState });
     expect(last().arrivalNotice).toBeNull();
-    expect(last().page).toEqual([['tag', 'private-conditions']]);
+    expect(last().page).toEqual([['tag', 'private-conditions'], ['filter', 'hidden-condition']]);
   });
 
   it.each([{ withStore: false }, { startAt: '/share/bad-id' }])('is unavailable without an eligible store request (%j)', options => {

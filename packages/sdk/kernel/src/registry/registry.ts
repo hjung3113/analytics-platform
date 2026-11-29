@@ -681,6 +681,7 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   });
 
   const matchRoute = (pathname: string): RouteMatch | null => {
+    if (isSharePath(pathname) || isBoardPath(pathname)) return null;
     // Empty segments are refused by the URL writer too; never mount a screen whose writes cannot commit.
     if (pathname.includes('//')) return null;
     const parts = segments(pathname.replace(/\/+$/, ''));
