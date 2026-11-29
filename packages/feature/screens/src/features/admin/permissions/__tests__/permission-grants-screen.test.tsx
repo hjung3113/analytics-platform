@@ -1867,6 +1867,50 @@ describe('/admin/permissions/grants screen', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  // #2409: a department-rule grant the rule policy now excludes (`authorizes: false`) authorizes nothing, so
+  // the same tuple stays grantable; the notice still names the row.
+  async function openHeldPayments(initialGrants: typeof GRANTS) {
+    installApi({
+      initialGrants,
+      grantOptionsByActor: {
+        [RECIPIENT_ID]: grantOptionsFor(RECIPIENT_ID, {
+          candidates: [
+            { capability: 'voc.triage', managed_system_id: MANAGED_SYSTEM_ID, governance_required: false, preflight: { state: 'available' } },
+            DEFAULT_GRANT_CANDIDATE,
+          ],
+        }),
+      },
+    });
+    renderScreen();
+    const dialog = await openDirectGrantDialog();
+    await chooseSelectOption('대상자', /^Actor One/);
+    await waitFor(() => expect(screen.getByTestId('direct-grant-recipient')).toHaveTextContent('Actor One'));
+    return dialog;
+  }
+
+  test('keeps a candidate grantable when its only matching grant is an excluded department-rule grant', async () => {
+    const dialog = await openHeldPayments([permissionGrantAdminItemSchema.parse({ ...GRANTS[0], authorizes: false }), ...GRANTS.slice(1)]);
+    const option = await within(dialog).findByRole('checkbox', { name: /VOC 분류.*Payments/ });
+    expect(option).toBeEnabled();
+    fireEvent.click(option);
+    expect(option).toBeChecked();
+    const held = within(dialog).getByTestId('direct-grant-held');
+    expect(held).toHaveTextContent('판정에서 빠진 규칙 부여에 해당하는 권한을 선택해 부여 조건을 확인하세요.');
+    expect(held).not.toHaveTextContent('이미 부여된 권한은 다시 선택할 수 없습니다.');
+    expect(within(held).getByRole('link', { name: /VOC 분류.*판정에서 빠진 규칙 부여/ }))
+      .toHaveAttribute('href', `/admin/permissions/grants?selected=${GRANT_ID}`);
+  });
+
+  test('still treats the tuple as held when a valid grant sits beside an excluded rule grant', async () => {
+    const valid = permissionGrantAdminItemSchema.parse({ ...GRANTS[0], id: '12121212-1212-4121-8121-121212121212' });
+    const dialog = await openHeldPayments([permissionGrantAdminItemSchema.parse({ ...GRANTS[0], authorizes: false }), valid, ...GRANTS.slice(1)]);
+    fireEvent.click(within(dialog).getByRole('button', { name: /이 대상에 부여할 수 없는 권한/ }));
+    expect(await screen.findByRole('checkbox', { name: /VOC 분류.*Payments/ })).toBeDisabled();
+    expect(within(dialog).getByRole('link', { name: /VOC 분류.*기존 권한 보기/ }))
+      .toHaveAttribute('href', `/admin/permissions/grants?selected=${valid.id}`);
+    expect(within(dialog).queryByRole('link', { name: /판정에서 빠진 규칙 부여/ })).not.toBeInTheDocument();
+  });
+
   test('filters the system actor from recipients and shows emails for same names', async () => {
     workspaceActorsMock.actors = [
       {
