@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import type { FastifyInstance, HTTPMethods } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
+import { defined } from '../../../test-support/defined.js';
 import { seedSecondWorkspace } from '../../../test-support/seed-second-workspace.js';
 import { FakeOidcIdp } from '../../auth/__tests__/fake-oidc-idp.js';
+import * as departmentRuleModule from '../department-rule-service.js';
 import { parseScopeCatalog } from '../scope-catalog.js';
 
 const workspace = process.env.WORKSPACE_ID ?? '';
@@ -83,6 +86,25 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
        join core.actors a on a.id = g.actor_id where a.workspace_id = $1 and a.external_id = $2
        order by g.capability`, [workspace, sub]);
     return result.rows;
+  }
+
+  type RuleStep = departmentRuleModule.DepartmentRuleService['applyAtLogin'];
+
+  async function oidcWithRuleStep(wrap: (apply: RuleStep) => RuleStep) {
+    const createRules = departmentRuleModule.createDepartmentRuleService;
+    const factory = vi.spyOn(departmentRuleModule, 'createDepartmentRuleService').mockImplementationOnce((deps) => {
+      const service = createRules(deps);
+      return { ...service, applyAtLogin: wrap(service.applyAtLogin) };
+    });
+    try {
+      return await buildServer({
+        config: { ...config(), AUTH_PROVIDER: 'oidc', OIDC_ISSUER_URL: idp.issuer, OIDC_CLIENT_ID: clientId,
+          OIDC_CLIENT_SECRET: clientSecret, OIDC_REDIRECT_URI: redirectUri, OIDC_DEPARTMENT_CLAIM: 'team_name' },
+        dbHandle: db, scopeCatalog,
+      });
+    } finally {
+      factory.mockRestore();
+    }
   }
 
   beforeAll(async () => {
@@ -279,6 +301,171 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
     expect(await grants(sub)).toEqual([
       expect.objectContaining({ capability: 'workspace.read', department_rule_id: linked.id }),
     ]);
+  });
+
+  it('retries a first-attempt rule deadlock for an unchanged-email login and keeps its grants', async () => {
+    const department = randomUUID();
+    const linked = await rule(department);
+    const sub = randomUUID();
+    const email = `${sub}@example.test`;
+    subjects.add(sub);
+    // Unchanged email: before #3318 only a changed-email login retried, so this login lost its grants.
+    const { id } = await insertActorRow(db, { workspaceId: workspace, externalId: sub, email, displayName: sub, roleLevel: 'user' });
+    let attempts = 0;
+    const testApp = await oidcWithRuleStep((apply) => async (tx, login) => {
+      attempts += 1;
+      await apply(tx, login);
+      // Inject a PostgreSQL deadlock in the real savepoint on the first attempt only.
+      if (attempts === 1) await tx.execute(sql`do $$ begin raise sqlstate '40P01' using message = 'test rule-step deadlock'; end $$`);
+    });
+    try {
+      idp.setProfile({ name: sub });
+      idp.nextIdToken({ departmentClaims: { team_name: department } });
+      const session = await oidcLogin(sub, idp, testApp);
+      const me = await request('GET', '/me', undefined, session, testApp);
+      expect(me.statusCode).toBe(200);
+      expect(attempts).toBe(2);
+      const stored = await grants(sub);
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({ department_rule_id: linked.id, revoked_at: null });
+      const audit = await migrate.pool.query(
+        "select detail from core.audit_log where event_type = 'rule_grant' and subject_id = $1", [linked.id]);
+      expect(audit.rows).toEqual([{ detail: expect.objectContaining({ grantee_actor_id: id, grant_ids: [defined(stored[0], 'grant').id] }) }]);
+      const sessions = await db.pool.query('select id from core.sessions where actor_id = $1', [id]);
+      expect(sessions.rows).toHaveLength(1);
+    } finally {
+      await testApp.close();
+    }
+  });
+
+  it('issues both sessions and each rule grant exactly once when cross-authored logins run concurrently', async (context) => {
+    const { rows: timeoutRows } = await db.pool.query<{ ms: number }>(
+      "select setting::int as ms from pg_settings where name = 'deadlock_timeout' and unit = 'ms'");
+    const deadlockTimeoutMs = defined(timeoutRows[0], 'deadlock_timeout setting').ms;
+    // A deadlock, if PostgreSQL forms one here, is detected within two deadlock_timeout periods
+    // plus one retry; that must fit the test budget with room for setup and teardown.
+    const TEST_BUDGET_MS = 15_000;
+    if (deadlockTimeoutMs * 2 + 5_000 > TEST_BUDGET_MS) {
+      context.skip(`deadlock_timeout ${deadlockTimeoutMs}ms is too long for the ${TEST_BUDGET_MS}ms test budget`);
+    }
+    const settingsBefore = await migrate.pool.query(
+      'select 1 from core.workspace_settings where workspace_id = $1', [workspace]);
+    const hadWorkspaceSettings = (settingsBefore.rowCount ?? 0) > 0;
+
+    const addAdmin = async (profile: 'old email' | 'current email') => {
+      const sub = randomUUID();
+      const department = randomUUID();
+      const email = `${sub}@example.test`;
+      subjects.add(sub);
+      const { id } = await insertActorRow(db, { workspaceId: workspace, externalId: sub, displayName: sub,
+        email: profile === 'old email' ? `old-${email}` : email, roleLevel: 'admin' });
+      const authorSession = await mockLogin(mock, sub);
+      return { id, sub, email, department, authorSession };
+    };
+    const a = await addAdmin('old email');
+    const b = await addAdmin('current email');
+    const selfGroup = { ...await group(['workspace.read']), capability: 'workspace.read', scope: {} };
+    const crossGroup = { ...await group(['scope.read']), capability: 'scope.read', scope: { scope_kind: 'site', scope_site: 'Pilot Site' } };
+    const addRule = async (recipient: typeof a, author: typeof a, permissionGroup: typeof selfGroup) => {
+      const res = await request('POST', endpoint, {
+        department: recipient.department, permission_group_id: permissionGroup.id, ...permissionGroup.scope,
+      }, author.authorSession);
+      expect(res.statusCode).toBe(201);
+      return { id: res.json<{ id: string }>().id, capability: permissionGroup.capability, authorId: author.id };
+    };
+    // Each admin authors a rule for the other, so the two logins reference each other's Actor row.
+    const aSelf = await addRule(a, a, selfGroup);
+    const aCross = await addRule(a, b, crossGroup);
+    const bSelf = await addRule(b, b, selfGroup);
+    const bCross = await addRule(b, a, crossGroup);
+
+    // The Fake IdP holds one pending profile, so B starts only after A's code exchange (A's rule step began).
+    // This orders the IdP calls, not the database locks.
+    let aExchanged = false;
+    const testApp = await oidcWithRuleStep((apply) => async (tx, login) => {
+      if (login.actorId === a.id) aExchanged = true;
+      return apply(tx, login);
+    });
+    const login = (recipient: typeof a) => {
+      idp.setProfile({ name: recipient.sub });
+      idp.nextIdToken({ departmentClaims: { team_name: recipient.department } });
+      return oidcLogin(recipient.sub, idp, testApp);
+    };
+    try {
+      // Which login PostgreSQL picks as a deadlock victim, if any, is not fixed; the outcome must hold either way.
+      const aLogin = login(a);
+      const bLogin = (async () => {
+        await expect.poll(() => aExchanged, { timeout: 5_000, interval: 10 }).toBe(true);
+        return login(b);
+      })();
+      const results = await Promise.allSettled([aLogin, bLogin]);
+      for (const [recipient, result, rules] of [[a, results[0], [aSelf, aCross]], [b, results[1], [bSelf, bCross]]] as const) {
+        if (result.status === 'rejected') throw result.reason;
+        const me = await request('GET', '/me', undefined, result.value, testApp);
+        expect(me.statusCode).toBe(200);
+        expect(me.json().actor).toMatchObject({ id: recipient.id, email: recipient.email });
+        const storedGrants = await grants(recipient.sub);
+        expect(storedGrants).toHaveLength(rules.length);
+        for (const linked of rules) {
+          const grant = defined(storedGrants.find((row) => row.department_rule_id === linked.id), linked.id);
+          expect(grant).toMatchObject({ capability: linked.capability, revoked_at: null });
+          const audit = await migrate.pool.query(
+            "select actor_id, detail from core.audit_log where event_type = 'rule_grant' and subject_id = $1", [linked.id]);
+          expect(audit.rows).toEqual([{ actor_id: linked.authorId, detail: expect.objectContaining({
+            grantee_actor_id: recipient.id, grant_ids: [grant.id],
+          }) }]);
+        }
+      }
+    } finally {
+      try {
+        await testApp.close();
+      } finally {
+        if (!hadWorkspaceSettings) {
+          await migrate.pool.query('delete from core.workspace_settings where workspace_id = $1', [workspace]);
+        }
+      }
+    }
+  }, 15_000);
+
+  it('commits the profile and session after a second rule deadlock and rolls back the rule batch', async () => {
+    const department = randomUUID();
+    const linked = await rule(department);
+    const sub = randomUUID();
+    const email = `${sub}@example.test`;
+    const displayName = 'Updated profile';
+    subjects.add(sub);
+    const { id } = await insertActorRow(db, {
+      workspaceId: workspace, externalId: sub, email: `old-${email}`, displayName: 'Old profile', roleLevel: 'user',
+    });
+    const tentativeGrants: number[] = [];
+    const testApp = await oidcWithRuleStep((apply) => async (tx, login) => {
+      await apply(tx, login);
+      const { rowCount } = await tx.execute(sql`
+        select id from permission.permission_grants where actor_id = ${id} and department_rule_id = ${linked.id}
+      `);
+      tentativeGrants.push(rowCount ?? 0);
+      // Inject a PostgreSQL error in the real savepoint after the grant and audit were written.
+      await tx.execute(sql`do $$ begin raise sqlstate '40P01' using message = 'test rule-step deadlock'; end $$`);
+    });
+    try {
+      idp.setProfile({ name: displayName });
+      idp.nextIdToken({ departmentClaims: { team_name: department } });
+      const session = await oidcLogin(sub, idp, testApp);
+      const me = await request('GET', '/me', undefined, session, testApp);
+      expect(me.statusCode).toBe(200);
+      expect(me.json().actor).toMatchObject({ id, email });
+      expect(tentativeGrants).toEqual([1, 1]);
+      expect(await grants(sub)).toEqual([]);
+      const audit = await migrate.pool.query(
+        "select id from core.audit_log where event_type = 'rule_grant' and subject_id = $1", [linked.id]);
+      expect(audit.rows).toEqual([]);
+      const actor = await db.pool.query('select email, display_name, department from core.actors where id = $1', [id]);
+      expect(actor.rows).toEqual([{ email, display_name: displayName, department }]);
+      const sessions = await db.pool.query('select id from core.sessions where actor_id = $1', [id]);
+      expect(sessions.rows).toHaveLength(1);
+    } finally {
+      await testApp.close();
+    }
   });
 
   it('uses UserInfo with the configured key and preserves the last known department during a failed lookup', async () => {

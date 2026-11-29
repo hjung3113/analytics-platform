@@ -955,6 +955,8 @@ other capabilities. Login revalidates each row for the recipient and keeps an
 existing active row for the same capability and scope. It records one
 `rule_grant` per rule that creates rows, with the rule, group, recipient and
 new grant IDs and the department. Each new row keeps both provenance IDs.
+A rule-step deadlock retries the login transaction once; a second rule-step
+deadlock discards the rule batch while still issuing the session.
 
 - `403 permission.denied` for a caller without `workspace.admin`.
 - `404 not_found.record` for a missing or archived group, a missing or

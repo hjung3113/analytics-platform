@@ -237,7 +237,7 @@ export function createDepartmentRuleService(deps: Deps) {
         // Use locked live rules and group membership. Roll back this rule if its audit or grant fails.
         await tx.transaction((savepoint) => applyRule(savepoint, rule, login, recipient.role_level));
       } catch (error) {
-        // Auth can retry a key-change deadlock only after rolling back the login transaction.
+        // Auth can retry a rule-step deadlock only after rolling back the login transaction.
         if (isDeadlock(error)) throw error;
         // A failed rule otherwise leaves the remaining rules and session eligible to proceed.
         deps.warn?.('department rule skipped during login');

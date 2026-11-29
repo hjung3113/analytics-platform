@@ -157,7 +157,7 @@ export function createSessionService(deps: SessionServiceDeps) {
     }> {
       const { claims } = input;
       const department = claims.department;
-      const issue = () => deps.db.transaction(async (tx) => {
+      const issue = (retry: boolean) => deps.db.transaction(async (tx) => {
         const findBySub = async () => {
           const [row] = await tx.select().from(actors)
             .where(and(eq(actors.workspaceId, deps.workspaceId), eq(actors.externalId, claims.sub)))
@@ -254,9 +254,11 @@ export function createSessionService(deps: SessionServiceDeps) {
               workspaceId: actor.workspaceId, actorId: actor.id, department,
             }));
           } catch (error) {
-            // Changing the unique email key can still block a rule author's FK reference.
-            if (emailChanged && isDeadlock(error)) throw error;
-            // Preserve provisioning and session issue if the optional grant step fails.
+            // A deadlock can come from any concurrent login or rule edit, whoever's email changed:
+            // the first attempt hands it to the outer retry so the whole login runs again.
+            if (!retry && isDeadlock(error)) throw error;
+            // Rules never fail a login: on the retry, or for any other error, the rule step's
+            // savepoint is rolled back and provisioning and the session still commit.
             deps.log?.warn('department rule application failed during login');
           }
         }
@@ -290,11 +292,11 @@ export function createSessionService(deps: SessionServiceDeps) {
         };
       });
       try {
-        return await issue();
+        return await issue(false);
       } catch (error) {
         if (!isDeadlock(error)) throw error;
         // Release Actor key locks before retrying the profile, rules, and session together.
-        return issue();
+        return issue(true);
       }
     },
 
