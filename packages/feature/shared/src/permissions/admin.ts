@@ -36,8 +36,9 @@ export const permissionGrantAdminItemSchema = z
     /** #2408: origin group, null when granted one by one. */
     permission_group: z.object({ id: z.string().uuid(), name: z.string() }).strict().nullable().optional(),
     /**
-     * #2409: present on a department-rule row of the active list only. false when the current capability policy excludes
-     * it from authorization (it stays on record for inspection and revoke, and a direct grant or approval replaces it).
+     * #2409: present on a department-rule row of the active list only. false when the department-rule policy now excludes
+     * it from authorization (it stays on record for inspection and revoke; a valid direct grant or approval of the same
+     * tuple replaces it). true only means it passes that policy, not a full access decision.
      */
     authorizes: z.boolean().optional(),
   })

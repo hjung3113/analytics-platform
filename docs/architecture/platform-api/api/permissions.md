@@ -367,9 +367,13 @@ pagination. Grant items contain `id`, `actor_id`, `capability`,
 `managed_system_id`, `granted_by_actor_id`, `granted_at`, and `expires_at`.
 Only rows with `revoked_at IS NULL`, proposed `superseded_at IS NULL`, and no
 expiry or a future expiry are returned. A department-rule row also carries
-`authorizes`: `false` when the current capability policy excludes it from
-authorization (it stays listed for inspection and revoke; a direct grant or
-approval of the same tuple replaces it), `true` otherwise. Other rows omit it.
+`authorizes`: `false` when the department-rule policy now excludes it from
+authorization (the capability became sensitive or is no longer registered), `true`
+when it still passes that policy. An excluded row stays listed for inspection and
+revoke; a valid direct grant or approval of the same tuple replaces it (a removed
+declaration is still refused as `validation.unknown_capability`). `true` is not a
+full access decision: scope, catalog, role, denies and token gates still apply.
+Other rows omit it.
 Deny items contain `id`, `actor_id`, `capability`,
 `managed_system_id`, `reason`, `created_by_actor_id`, and `created_at`; only
 rows with `revoked_at IS NULL` are returned.
