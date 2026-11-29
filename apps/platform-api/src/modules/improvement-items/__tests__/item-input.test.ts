@@ -48,6 +48,12 @@ describe('improvement item write input (DB-free)', () => {
     expect(codes('itemSetStatus', { itemId: ID, status: 'verified', effect: { result: 'effective', compareLink } })).toHaveLength(count);
   });
 
+  it('an empty compareLink is the clear value (`null`), taken before the app-relative rule judges it', () => {
+    const parsed = parseItemInput('itemSetStatus', { itemId: ID, status: 'verified', effect: { result: 'effective', compareLink: '' } });
+    expect(parsed).toMatchObject({ ok: true, value: { effect: { result: 'effective', note: null, compareLink: null } } });
+    expect(validateItemInput('itemSetStatus', { itemId: ID, status: 'verified', effect: { result: 'effective', compareLink: '' } })).toEqual([]);
+  });
+
   it.each([
     ['an app path with a query', '/analysis/compare?x=1', true],
     ['percent-encoded space', '/ok%20path?x=1', true],

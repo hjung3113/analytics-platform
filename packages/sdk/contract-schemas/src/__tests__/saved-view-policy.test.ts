@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
-// The compiled leaf the core server imports (#3294), and the SDK entry that re-exports the same definitions.
+// The canonical contracts sources the saved-view policy leaf compiles (#3294): the suite needs no built `dist`. The
+// compiled subpaths (`./saved-view-policy`, `./app-relative-path`) run where the build goes first, in the
+// `@ap/platform-api` suite. `@ap/contracts` is the SDK entry that re-exports the same definitions.
 import {
   type OfficialViewSummarySource,
   type ViewVisibility,
   projectSavedViewVisibility as projected,
   summarizeOfficialViewEdit as edited,
   summarizeOfficialViewRequest,
-} from '../../dist/saved-view-policy/links/saved-view-policy.js';
-import { isAppRelativePath } from '../../dist/saved-view-policy/links/app-relative-path.js';
+  // eslint-disable-next-line ap/no-relative-package-escape -- the leaf compiles these canonical sources; the test must not need the built dist
+} from '../../../contracts/src/links/saved-view-policy.ts';
+// eslint-disable-next-line ap/no-relative-package-escape -- same leaf source as above
+import { isAppRelativePath } from '../../../contracts/src/links/app-relative-path.ts';
 import * as contracts from '@ap/contracts';
 
 const menuView = (): OfficialViewSummarySource => ({
@@ -37,6 +41,19 @@ describe('saved-view policy leaf (#3294)', () => {
     expect(edited(approved, proposed)).toEqual(contracts.summarizeOfficialViewEdit(approved, proposed));
   });
 
+  // The SDK entry keeps the draft parameter it had: an inline literal with draft-only fields (`schemaVersion`, `menuId`)
+  // still typechecks, and typecheck of this file fails if it stops doing so.
+  it('accepts inline drafts at the SDK entry, draft-only fields included', () => {
+    expect(contracts.summarizeOfficialViewEdit(
+      { kind: 'condition-set', schemaVersion: 1, name: 'Before', context: {} },
+      { kind: 'condition-set', schemaVersion: 1, name: 'After', context: {} },
+    )).toEqual(['이름 "Before" → "After"']);
+    expect(contracts.summarizeOfficialViewRequest(
+      null,
+      { schemaVersion: 1, kind: 'menu-view', name: '적합성', menuId: 'm', menuSchemaVersion: 2, context: {}, page: {}, chartOptions: {}, layout: null, panels: null },
+    )).toEqual(['공식 등록 신청: "적합성"']);
+  });
+
   it('names the view for a first request and the changed fields for an edit of the approved copy', () => {
     const approved = menuView();
     expect(summarizeOfficialViewRequest(null, approved)).toEqual(['공식 등록 신청: "적합성"']);
@@ -57,6 +74,7 @@ describe('saved-view policy leaf (#3294)', () => {
   it('keeps the app-relative path rule', () => {
     expect(isAppRelativePath('/analysis/compare?x=1')).toBe(true);
     expect(isAppRelativePath('https://x.example/a')).toBe(false);
+    expect(isAppRelativePath('')).toBe(false);
     expect(isAppRelativePath('/\t/evil.example/x')).toBe(false);
   });
 });

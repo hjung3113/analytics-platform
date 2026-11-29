@@ -65,8 +65,27 @@ export type MenuViewDraft = Omit<MenuView, 'id' | 'ownerId' | 'version' | 'updat
 export type CustomGroupDraft = Omit<CustomGroupView, 'id' | 'ownerId' | 'version' | 'updatedAt'>;
 export type SavedViewDraft = ConditionSetDraft | MenuViewDraft | CustomGroupDraft;
 
-export { summarizeOfficialViewEdit, summarizeOfficialViewRequest } from './saved-view-policy.js';
-export type { OfficialViewSummarySource } from './saved-view-policy.js';
+import { summarizeOfficialViewEdit as editSummary, summarizeOfficialViewRequest as requestSummary, type OfficialViewSummarySource } from './saved-view-policy.js';
+
+// Stored menu drafts can carry unreadable legacy panel JSON. Summaries compare it without reinterpreting it.
+type ApprovalDraft = ConditionSetDraft | (Omit<MenuViewDraft, 'panels'> & { panels?: unknown }) | CustomGroupDraft;
+/** What the summary reads: a draft (the parameter the SDK entry always took), or a store's own record of one. */
+type ApprovalSummarySource = Exclude<ApprovalDraft, CustomGroupDraft> | OfficialViewSummarySource;
+
+/** Describe the fields that reapproving an official view would publish. */
+export function summarizeOfficialViewEdit(approved: ApprovalSummarySource, proposed: ApprovalDraft | OfficialViewSummarySource): string[] {
+  return editSummary(approved, proposed);
+}
+
+/**
+ * The change summary of an official application: `summarizeOfficialViewEdit` against the approved copy, or, for a first
+ * publication (`approved` is `null`: the view is not official now), one line naming the view.
+ */
+export function summarizeOfficialViewRequest(approved: ApprovalSummarySource | null, proposed: ApprovalDraft | OfficialViewSummarySource): string[] {
+  return requestSummary(approved, proposed);
+}
+
+export type { OfficialViewSummarySource };
 
 /** `menuSchemaVersion` is for menu views only: a migration that rewrote the content raises it in the same write. */
 /** `savedScopeId: null` clears the recorded Scope (an overwrite made with no current Scope). `myMenu: false` clears the nav entry. */

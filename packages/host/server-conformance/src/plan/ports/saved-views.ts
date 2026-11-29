@@ -304,20 +304,22 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
       if (typeof second === 'string') return second;
       const unjoined = okOf(await admin.createGroup({ name: '적합성 미가입 그룹', memberIds: [who.admin] }), 'create unjoined group');
       if (typeof unjoined === 'string') return unjoined;
-      const [a, b, hidden] = [first.group.id, second.group.id, unjoined.group.id];
+      const [lo, hi] = [first.group.id, second.group.id].sort();
+      const hidden = unjoined.group.id;
       const saved = okOf(await admin.save(draft()), 'save');
       if (typeof saved === 'string') return saved;
       const id = saved.view.id;
-      // Out of code-point order with a repeat. A store may normalize what it keeps, so the owner's audience is judged as a set.
-      const groupIds = [hidden, b, a, b];
+      // The joined IDs in descending order, whatever the store issued, with a repeat. A store may normalize what it keeps
+      // (both web test stores keep the repeats), so the owner's audience is judged as a set.
+      const groupIds = [hidden, hi, lo, hi];
       const shared = okOf(await admin.setVisibility(id, { kind: 'groups', groupIds }, { expectedVersion: saved.view.version }), 'setVisibility');
       if (typeof shared === 'string') return shared;
       const owner = await admin.get(id);
-      if (owner === null || owner.denied === true || owner.view.visibility.kind !== 'groups' || !sameJson([...owner.view.visibility.groupIds].sort(), [a, b, hidden].sort()))
+      if (owner === null || owner.denied === true || owner.view.visibility.kind !== 'groups' || !sameJson([...new Set(owner.view.visibility.groupIds)].sort(), [lo, hi, hidden].sort()))
         return `the owner and approver sees the whole audience, got ${JSON.stringify(owner)}`;
       const read = await user.get(id);
       if (read === null || read.denied === true) return 'a member of a shared group reads the view';
-      if (!sameJson(read.view.visibility, { kind: 'groups', groupIds: [a, b].sort() }))
+      if (!sameJson(read.view.visibility, { kind: 'groups', groupIds: [lo, hi] }))
         return `a plain reader sees their own groups once in code-point order, got ${JSON.stringify(read.view.visibility)}`;
       return null;
     },
