@@ -57,6 +57,7 @@ export function PermissionGrantsScreen({
     handleCreatedGrant,
     isPending,
     isError,
+    isDenied,
     grantCountKnown,
     denyCountKnown,
     handleTabChange,
@@ -77,6 +78,10 @@ export function PermissionGrantsScreen({
     navigationAttempted: boolean;
   } | null>(null);
   const directGrantTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  // A refused read hides the action; an open dialog stays closed after access returns.
+  React.useEffect(() => {
+    if (isDenied) setDirectGrantOpen(false);
+  }, [isDenied]);
   const selectionContext = `${activeTab}:${selectedId ?? ''}`;
   const currentSelectionContext = React.useRef(selectionContext);
   const screenMounted = React.useRef(false);
@@ -178,7 +183,7 @@ export function PermissionGrantsScreen({
               title: ADMIN_PERMISSIONS_COPY.activeTitle,
               subtitle: ADMIN_PERMISSIONS_COPY.listSubtitle,
             }),
-        actions: (
+        actions: isDenied ? null : (
           <>
             <HostPrimaryAction>
               <Button
@@ -225,7 +230,9 @@ export function PermissionGrantsScreen({
             <p className="p-6 text-sm text-text-muted">{ADMIN_PERMISSIONS_COPY.loading}</p>
           ) : null}
           {isError ? (
-            <p className="p-6 text-sm text-accent-danger">{ADMIN_PERMISSIONS_COPY.error}</p>
+            <p role="alert" className="p-6 text-sm text-accent-danger">
+              {isDenied ? ADMIN_PERMISSIONS_COPY.denied : ADMIN_PERMISSIONS_COPY.error}
+            </p>
           ) : null}
           {!isPending && !isError && visiblePermissions.length === 0 ? (
             <ListStateMessage variant="empty" title={ADMIN_PERMISSIONS_COPY.empty} />

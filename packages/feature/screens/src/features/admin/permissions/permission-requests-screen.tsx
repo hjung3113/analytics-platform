@@ -47,6 +47,7 @@ export function PermissionRequestsScreen({
     systemNamesRead,
     isPending,
     isError,
+    isDenied,
     handleTabChange,
     handleSelect,
     handleClose,
@@ -112,7 +113,9 @@ export function PermissionRequestsScreen({
             <p className="p-6 text-sm text-text-muted">{COPY.loading[lang]}</p>
           ) : null}
           {isError ? (
-            <p className="p-6 text-sm text-accent-danger">{COPY.error[lang]}</p>
+            <p role="alert" className="p-6 text-sm text-accent-danger">
+              {isDenied ? COPY.denied[lang] : COPY.error[lang]}
+            </p>
           ) : null}
           {!isPending && !isError && visibleRequests.length === 0 ? (
             <ListStateMessage variant="empty" title={COPY.empty[lang]} />

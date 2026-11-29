@@ -1,4 +1,6 @@
+import { readEmptyingOnDenial } from '../../../lib/api/denied-read';
 import { fetchPermissionDenies, fetchPermissionGrants } from '../../../lib/api/permission-admin';
+import { isPermissionDenied } from '../../../lib/api/types';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -37,6 +39,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   handleCreatedGrant: (id: string) => void;
   isPending: boolean;
   isError: boolean;
+  /** The active tab's latest read was refused; its rows and selection are already empty. */
+  isDenied: boolean;
   grantCountKnown: boolean;
   denyCountKnown: boolean;
   handleTabChange: (next: PermissionGrantTab) => void;
@@ -49,7 +53,9 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const grantsQuery = useQuery({
     queryKey: permissionGrantsListKey,
     queryFn: async ({ signal }) => {
-      const items = await fetchPermissionGrants(signal);
+      const items = await readEmptyingOnDenial(queryClient, permissionGrantsListKey, [], () =>
+        fetchPermissionGrants(signal),
+      );
       const missingReturnedItems = [...returnedGrantCarry.current.values()].filter(
         (item) =>
           !items.some((current) => current.id === item.id) &&
@@ -62,7 +68,10 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   });
   const deniesQuery = useQuery({
     queryKey: permissionDeniesListKey,
-    queryFn: ({ signal }) => fetchPermissionDenies(signal),
+    queryFn: ({ signal }) =>
+      readEmptyingOnDenial(queryClient, permissionDeniesListKey, [], () =>
+        fetchPermissionDenies(signal),
+      ),
     retry: false,
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
@@ -178,6 +187,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     handleCreatedGrant,
     isPending: activeQuery.isPending,
     isError: activeQuery.isError,
+    isDenied: isPermissionDenied(activeQuery.error),
     grantCountKnown: grantsQuery.isSuccess && !grantsQuery.isError,
     denyCountKnown: deniesQuery.isSuccess && !deniesQuery.isError,
     handleTabChange,

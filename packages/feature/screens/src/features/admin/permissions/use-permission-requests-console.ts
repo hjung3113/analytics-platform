@@ -1,10 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
+import { readEmptyingOnDenial } from '../../../lib/api/denied-read';
 import {
   type AdminPermissionRequestRow,
   fetchPermissionRequestsAllViaClient,
 } from '../../../lib/api/permission-reads';
+import { isPermissionDenied } from '../../../lib/api/types';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
@@ -38,14 +40,20 @@ export function usePermissionRequestsConsole({
   systemNamesRead: SystemNamesRead;
   isPending: boolean;
   isError: boolean;
+  /** The latest review read was refused; its rows and selection are already empty. */
+  isDenied: boolean;
   handleTabChange: (next: ReviewTab) => void;
   handleSelect: (id: string) => void;
   handleClose: () => void;
 } {
   const { search, write } = useHostSearchWriter(REQUESTS_PATH, validatePermissionRequestsSearch);
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: permissionRequestsReviewKey,
-    queryFn: ({ signal }) => fetchPermissionRequestsAllViaClient({ status: 'all', signal }),
+    queryFn: ({ signal }) =>
+      readEmptyingOnDenial(queryClient, permissionRequestsReviewKey, { requests: [], count: 0 }, () =>
+        fetchPermissionRequestsAllViaClient({ status: 'all', signal }),
+      ),
     retry: false,
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
@@ -154,6 +162,7 @@ export function usePermissionRequestsConsole({
     systemNamesRead: { isFetching: managedSystemsQuery.isFetching, retry: () => void managedSystemsQuery.refetch() },
     isPending: query.isPending,
     isError: query.isError,
+    isDenied: isPermissionDenied(query.error),
     handleTabChange,
     handleSelect,
     handleClose,
