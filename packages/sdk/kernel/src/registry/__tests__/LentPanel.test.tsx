@@ -332,6 +332,8 @@ describe('LentPanel', () => {
     registerLentPanel(source, PageRecord);
     const { update } = mount({ ...values, mapped: cyclic() });
     await screen.findByText('module');
+    // 'module' is drawn in the receiver's first render, but `received` is set by its passive effect, which can still be pending.
+    await waitFor(() => expect(received).toBeDefined());
     const first = received;
     update({ ...values, mapped: cyclic() });
     await settleQueries();
