@@ -1,3 +1,4 @@
+import { frameOverrides } from '../__fixtures__/frameOverrides';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import userEvent from '@testing-library/user-event';
@@ -23,7 +24,7 @@ const registry = createRegistry({
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
 function frame(props: Partial<AnalysisChartFrameProps> = {}) {
-  return <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><AnalysisChartFrame chartId="pieces" title="Pieces" series={series} xType="category" unit="s" {...props} /></PlatformProvider></I18nProvider>;
+  return <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><AnalysisChartFrame chartId="pieces" title="Pieces" series={series} xType="category" unit="s" {...frameOverrides(props)} /></PlatformProvider></I18nProvider>;
 }
 async function mount(props: Partial<AnalysisChartFrameProps> = {}) {
   window.history.replaceState(null, '', '/?v=1');

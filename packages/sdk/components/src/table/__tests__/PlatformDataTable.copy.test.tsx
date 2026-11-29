@@ -48,12 +48,13 @@ function ToastProbe() {
   return <div data-testid="toast-probe">{toasts.map(toast => <p key={toast.id}>{toast.text}</p>)}</div>;
 }
 
-function Harness(props: { exportRows?: PlatformDataTableProps<Row>['exportRows']; registry?: typeof exportRegistry; pageSize?: number; sorting?: PageSort[]; filterKey?: string }) {
+function Harness(props: { exportRows?: NonNullable<PlatformDataTableProps<Row>['export']>['rows'] | undefined; registry?: typeof exportRegistry; pageSize?: number; sorting?: PageSort[]; filterKey?: string }) {
+  const rows = 'exportRows' in props ? props.exportRows : serverSelected;
   return <I18nProvider><PlatformProvider adapter={adapter} registry={props.registry ?? exportRegistry}>
     <input aria-label="outside" />
     <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id}
       loadPage={loadPage} filterKey={props.filterKey ?? 'f'} preferenceKey="test-copy-table" pageSize={props.pageSize ?? 25} height={200}
-      exportRows={'exportRows' in props ? props.exportRows : serverSelected}
+      export={rows ? { rows } : undefined}
       urlState={props.sorting ? { page: null, sorting: props.sorting, onChange: () => {} } : undefined} />
     <ToastProbe />
   </PlatformProvider></I18nProvider>;

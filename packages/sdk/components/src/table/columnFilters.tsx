@@ -1,7 +1,7 @@
 /**
  * Column filters of PlatformDataTable (#556b, ADR-0104, ADR-0105, 06 §15). Internal module: the filter state and the words for a
  * condition (`describeFilter`, `filterInfoRows`). The editor, chips and filter line are `filterEditor.tsx` / `filterLine.tsx`.
- * The table never filters rows itself — it only sends `ColumnFilter[]` to the server (`loadPage`, `exportRows`).
+ * The table never filters rows itself — it only sends `ColumnFilter[]` to the server (`loadPage`, `export.rows`).
  */
 import { useCallback, useState } from 'react';
 import { encodeFilterParams, filterParamLimit, formatInstant, instantEpochMs, type ColumnFilter, type ColumnFilterSpec } from '@ap/contracts';

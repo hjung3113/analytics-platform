@@ -214,7 +214,7 @@ describe('selection column only with a consumer (ADR-0037)', () => {
   });
 
   it('keeps it for export (manifest + exportRows)', async () => {
-    render(<Page height={200} exportOn exportRows={async () => ({ outcome: 'ok', data: [], assessments: [], trust: null, correlationId: 'c' })} />);
+    render(<Page height={200} exportOn export={{ rows: async () => ({ outcome: 'ok', data: [], assessments: [], trust: null, correlationId: 'c' }) }} />);
     await screen.findByText('s0');
     expect(document.querySelector('[data-column="_select"]')).not.toBeNull();
   });

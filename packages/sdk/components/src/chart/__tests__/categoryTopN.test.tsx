@@ -1,3 +1,4 @@
+import { frameOverrides } from '../__fixtures__/frameOverrides';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Reaggregation } from '@ap/contracts';
@@ -31,7 +32,7 @@ const values = (index = 0) => option().series[index].data.map(d => typeof d === 
 const openTable = () => fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
 const mountKind = (spec: ChartSpec) => render(<I18nProvider><AnalysisChart chartId="topn" title="Top N" unit="ea" spec={spec} /></I18nProvider>);
 const mountFrame = (props: Partial<AnalysisChartFrameProps>) => render(<I18nProvider>
-  <AnalysisChartFrame chartId="bars" title="Bars" unit="ea" xType="category" series={[series]} {...props} />
+  <AnalysisChartFrame chartId="bars" title="Bars" unit="ea" xType="category" series={[series]} {...frameOverrides(props)} />
 </I18nProvider>);
 const kindSpec = (kind: 'donut' | 'pareto' | 'topNBar') => {
   if (kind === 'donut') return { kind, slices: items };
@@ -121,7 +122,7 @@ it.each(['topNBar', 'donut', 'pareto'] as const)('exposes the %s group name with
 it('does not send a synthetic Frame category to point selection or activation', async () => {
   const onActivate = vi.fn();
   const onActiveCategoryChange = vi.fn();
-  mountFrame({ orientation: 'horizontal', reaggregation: 'sum', categoryTopN: { count: 5 }, onActiveCategoryChange, pointActivation: { on: 'dblclick', onActivate } });
+  mountFrame({ orientation: 'horizontal', reaggregation: 'sum', categoryTopN: { count: 5 }, horizontal: { onActiveCategoryChange }, pointActivation: { on: 'dblclick', onActivate } });
   await screen.findByRole('img');
   const event = { componentType: 'series', seriesId: 'a', seriesIndex: 0, dataIndex: 5 };
   act(() => {

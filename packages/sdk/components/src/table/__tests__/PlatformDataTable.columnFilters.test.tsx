@@ -38,10 +38,10 @@ const pageOf = (total: number, rows = 3): ApiResponse<PageResult<Row>> => ({
 const makeLoad = (total = 3) => vi.fn(async (_q: TableQuery, _s: AbortSignal) => pageOf(total));
 const exportOk: ApiResponse<Row[]> = { outcome: 'ok', data: [{ id: 'r1', status: 'active', name: 'n1', n: 0, d: '2026-01-05' }], assessments: [], trust: null, correlationId: 'c' };
 
-function Harness(props: { columns: PlatformColumn<Row>[]; loadPage: (q: TableQuery, s: AbortSignal) => Promise<ApiResponse<PageResult<Row>>>; exportRows?: Parameters<typeof PlatformDataTable<Row>>[0]['exportRows']; filterKey?: string }) {
+function Harness(props: { columns: PlatformColumn<Row>[]; loadPage: (q: TableQuery, s: AbortSignal) => Promise<ApiResponse<PageResult<Row>>>; exportRows?: NonNullable<Parameters<typeof PlatformDataTable<Row>>[0]['export']>['rows']; filterKey?: string }) {
   return <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
     <PlatformDataTable<Row> title="T" ariaLabel="table" columns={props.columns} getRowId={r => r.id} loadPage={props.loadPage}
-      filterKey={props.filterKey ?? 'f'} preferenceKey="test-column-filters" pageSize={25} height={200} exportRows={props.exportRows} />
+      filterKey={props.filterKey ?? 'f'} preferenceKey="test-column-filters" pageSize={25} height={200} export={props.exportRows ? { rows: props.exportRows } : undefined} />
   </PlatformProvider></I18nProvider>;
 }
 

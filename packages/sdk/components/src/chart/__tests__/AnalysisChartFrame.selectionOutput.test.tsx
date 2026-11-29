@@ -1,3 +1,4 @@
+import { frameOverrides } from '../__fixtures__/frameOverrides';
 import { PlatformPage } from '../../archetypes/PlatformPage';
 import { PanelWorkspace } from '../../workspace/PanelWorkspace';
 import { AnalysisPanelAddContext, type AnalysisPanelAddition, type AnalysisPanelDraft, type PanelAddItem } from '../../workspace/PanelAdd';
@@ -29,7 +30,7 @@ const session = testSession(['platform:view', 'analytics:view']);
 const none = async () => ({ data: null, assessments: [], trust: null, correlationId: 'fixture', outcome: 'empty' as const });
 const adapter = testAdapter({ session: () => session, getEntity: none, listAnnotations: none, saveAnnotation: none });
 const tree = (props: Partial<AnalysisChartFrameProps>) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
-  <AnalysisChartFrame chartId="sel" title="Sel" series={[]} unit="s" {...props} /></PlatformProvider></I18nProvider>;
+  <AnalysisChartFrame chartId="sel" title="Sel" series={[]} unit="s" {...frameOverrides(props)} /></PlatformProvider></I18nProvider>;
 const summary = () => screen.getByRole('region', { name: '선택 요약' });
 const brush = (range: [number, number]) => act(() => plot.onEvents?.brushEnd?.({ areas: [{ coordRange: range }] }, { dispatchAction: () => {} } as never));
 const dataOf = (id: string) => (plot.option as unknown as { series: { id: string; data: unknown[] }[] }).series.find(s => s.id === id)!.data;
@@ -55,7 +56,7 @@ it('creates a URL range with the chart form, edits it through the chip, and clea
   const rowGroups = { header: 'Group', byCategory: new Map([['b', { group: 'B', label: 'Bravo' }]]) };
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
     <AnalysisSelectionChipZone />
-    <AnalysisChartFrame chartId="sel" title="Sel" series={series} unit="s" xType="category" orientation="horizontal" rowGroups={rowGroups} analysisSelectionOutput={output} />
+    <AnalysisChartFrame chartId="sel" title="Sel" series={series} unit="s" xType="category" orientation="horizontal" horizontal={{ rowGroups }} analysisSelectionOutput={output} />
   </PlatformProvider></I18nProvider>);
   await screen.findByRole('img');
   const search = () => new URLSearchParams(window.location.search);
@@ -322,7 +323,7 @@ it.each(['metaKey', 'ctrlKey'] as const)('undoes two pointer selections with %s 
     const { setPage } = usePlatform();
     return <AnalysisChartFrame chartId="set" title="Set" series={[A]} unit="s" xType="category" orientation="horizontal"
       analysisSelectionOutput={setOutput} nextAnalysis
-      onActiveCategoryChange={row => setPage({ row }, { replace: true, preserveSelectionUndo: true })} />;
+      horizontal={{ onActiveCategoryChange: row => setPage({ row }, { replace: true, preserveSelectionUndo: true }) }} />;
   }
   window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={rowRegistry}><Bars /></PlatformProvider></I18nProvider>);

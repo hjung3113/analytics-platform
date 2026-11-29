@@ -4,11 +4,13 @@ import { I18nProvider } from '@ap/kernel';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
 
+type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation?: 'vertical' }>>;
+
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 let plot: EChartProps;
 function FakePlot(props: EChartProps) { plot = props; return <div role="img" aria-label={props.ariaLabel} />; }
 const series: ChartSeries[] = [{ id: 'pressure', name: 'Pressure', color: 'chart-series-1', points: [['2026-11-01T00:00:00', 120], ['2026-11-02T00:00:00', null], ['2026-11-03T00:00:00', 135]] }];
-const frame = (props: Partial<AnalysisChartFrameProps> = {}) => <I18nProvider><AnalysisChartFrame chartId="step-fit" title="Pressure" unit="" series={series} {...props} /></I18nProvider>;
+const frame = (props: FrameOverrides = {}) => <I18nProvider><AnalysisChartFrame chartId="step-fit" title="Pressure" unit="" series={series} {...props} /></I18nProvider>;
 const option = () => plot.option as unknown as { yAxis: { min?: number; scale?: boolean }; series: { id: string; step?: string; connectNulls: boolean; data: unknown[] }[] };
 afterEach(cleanup);
 
@@ -25,10 +27,10 @@ describe('opt-in line step and Y fit', () => {
     expect(option().yAxis.min).toBe(0);
     expect(option().yAxis.scale).toBeUndefined();
     expect(option().series.find(s => s.id === 'pressure')!.step).toBeUndefined();
-    view.rerender(frame({ yFit: true }));
+    view.rerender(frame({ vertical: { yFit: true } }));
     expect(option().yAxis.scale).toBe(true);
     expect(option().yAxis.min).toBeUndefined();
-    view.rerender(frame({ yFit: false }));
+    view.rerender(frame({ vertical: { yFit: false } }));
     expect(option().yAxis.min).toBe(0);
     expect(option().yAxis.scale).toBeUndefined();
   });

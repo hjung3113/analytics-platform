@@ -1,13 +1,19 @@
 import { CHART_CONFIG_COLORS, canClientSum, formatNumber, wallClockEpochMs, type ChartConfig, type ChartValueFormat, type Reaggregation } from '@ap/contracts';
-import type { AnalysisChartFrameProps, ChartSeries } from './AnalysisChartFrame';
+import type { AnalysisChartFrameProps, AnalysisChartVerticalOptions, ChartSeries } from './AnalysisChartFrame';
 
 /** What the menu knows about one field of its rows: display name, unit and, for measures, how values may be recombined. */
 export type ChartFieldMeta = { label: string; unit?: string; reaggregation?: Reaggregation; metricVersion?: string };
 /** One row of the query answer the config maps. Missing or null values are unknown, never 0. */
 export type ChartConfigRow = Readonly<Record<string, string | number | null | undefined>>;
 
-/** The Chart Frame props a config decides. Identity, title, trust and callbacks stay with the menu. */
-export type ResolvedChartFrame = Pick<AnalysisChartFrameProps, 'series' | 'unit' | 'xType' | 'orientation' | 'stackMode' | 'areaFill' | 'reaggregation' | 'valueFormat' | 'rightAxis' | 'metricVersion'>;
+/**
+ * The Chart Frame props a config decides. Identity, title, trust and callbacks stay with the menu. A horizontal config
+ * sets no orientation options; a vertical one sets only `vertical.rightAxis`, when a measure is on the right axis.
+ */
+export type ResolvedChartFrame = Pick<AnalysisChartFrameProps, 'series' | 'unit' | 'xType' | 'stackMode' | 'areaFill' | 'reaggregation' | 'valueFormat' | 'metricVersion'> & (
+  | { orientation: 'horizontal'; vertical?: never }
+  | { orientation: 'vertical'; vertical?: Pick<AnalysisChartVerticalOptions, 'rightAxis'> }
+);
 
 /**
  * Why a valid config cannot be drawn from these rows and fields. The menu shows its own words; nothing is repaired.
@@ -149,12 +155,16 @@ export function resolveChartConfig(config: ChartConfig, rows: readonly ChartConf
       series,
       unit: unitOf(left[0]!.field),
       xType: config.x.type,
-      orientation: config.orientation ?? 'vertical',
+      ...(config.orientation === 'horizontal'
+        ? { orientation: 'horizontal' }
+        : {
+          orientation: 'vertical',
+          ...(right.length ? { vertical: { rightAxis: { unit: unitOf(right[0]!.field), ...(valueFormat ? { valueFormat } : {}) } } } : {}),
+        }),
       stackMode,
       ...(config.areaFill === undefined ? {} : { areaFill: config.areaFill }),
       ...(reaggregation ? { reaggregation } : {}),
       ...(valueFormat ? { valueFormat } : {}),
-      ...(right.length ? { rightAxis: { unit: unitOf(right[0]!.field), ...(valueFormat ? { valueFormat } : {}) } } : {}),
       ...(metricVersion ? { metricVersion } : {}),
     },
   };

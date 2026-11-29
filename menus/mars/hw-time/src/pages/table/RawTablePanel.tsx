@@ -6,7 +6,7 @@ import { panelDeclarations } from '../analysis/panelDeclaration';
  * HW Time raw table (ADR-0078): paging, export and a detail drawer over existing SDK pieces.
  * In the linked workspace, raw rows stay at the root grain and can be filtered by the declared analysis selection.
  * Standalone consumers follow the §12.7 drill level; entry is a visible `<값> 들어가기` button in a series cell.
- * Export belongs to the table (`exportRows` + note + summary). The drawer reuses the shared stack and trend panels with that one row.
+ * Export belongs to the table (`export` bundle). The drawer reuses the shared stack and trend panels with that one row.
  */
 import { ChevronRight, Inbox, PanelRight } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
@@ -203,13 +203,15 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query }, signal)}
         rowAction={(row, { compact }) => row.auxiliary ? null
           : <RowAction compact={compact} icon={PanelRight} label={m('tablePageView', { value: String(rowIdLabel(row.id)) })} text={m('tablePageView2')} onClick={() => setFocus(row.id)} />}
-        exportRows={panelDeclarations.table.csvExport ? async (request, signal) => {
-          const response = await exports.fetch(exportParams(queryDrill, request), signal);
-          return response.data && filter ? { ...response, data: response.data.map(row => filterRow(row, activeSeries)) } : response;
+        export={panelDeclarations.table.csvExport ? {
+          rows: async (request, signal) => {
+            const response = await exports.fetch(exportParams(queryDrill, request), signal);
+            return response.data && filter ? { ...response, data: response.data.map(row => filterRow(row, activeSeries)) } : response;
+          },
+          note: m('tablePageRowsOfTheCurrentLevelValuesNot'),
+          filterSummary: exportFilterSummary(module, motion, lang === 'ko'),
+          context: hwTime.exportRows.context,
         } : undefined}
-        exportNote={m('tablePageRowsOfTheCurrentLevelValuesNot')}
-        exportFilterSummary={exportFilterSummary(module, motion, lang === 'ko')}
-        exportContext={hwTime.exportRows.context}
       />;
 
   return <>
@@ -219,7 +221,6 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         {focus !== null && response !== null && !focusRow && <div role="status" className="text-sm"><p>{m('tablePageRowNotInThisLevel')}</p><Button variant="secondary" size="sm" onClick={closeDrawer}>{m('tablePageClearRowSelection')}</Button></div>}
         {table}
       </>}
-    
     {detailPending && <DetailDrawer key={focus} id={rowIdLabel(focus)} subtitle={m('tablePageRowDetailsSyntheticData')}
       onClose={closeDrawer}
       tabs={[{ id: 'summary', label: m('tablePageBreakdown'), content: <QueryView query={levelQ} widgetName={m('tablePageRowDetails')} compact>{() => null}</QueryView> }]} />}

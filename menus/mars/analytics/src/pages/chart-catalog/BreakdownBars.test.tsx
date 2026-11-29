@@ -42,18 +42,18 @@ describe('breakdown bar fixtures (#580h)', () => {
     await mount();
     const frame = last('chart-catalog-breakdown-stacked');
     expect(frame.stacked).toBe(true);
-    expect(frame.valueLabels).toBe('both');
+    expect(frame.horizontal?.valueLabels).toBe('both');
     expect(frame.reaggregation).toBe('sum');
-    expect(frame.minMax).toBe(false);
+    expect(frame.horizontal?.minMax).toBe(false);
     fireEvent.click(screen.getByRole('checkbox', { name: '최소·최대 표시' }));
-    expect(last('chart-catalog-breakdown-stacked').minMax).toBe(true);
+    expect(last('chart-catalog-breakdown-stacked').horizontal?.minMax).toBe(true);
   });
   it('draws a truly non-additive ratio: shift utilization grouped, server total = ratio of sums, one row without', async () => {
     await mount();
     const frame = last('chart-catalog-breakdown-ratio');
     expect(frame.stacked).toBeFalsy();
     expect(frame.reaggregation).toBe('ratioOfSums');
-    expect(frame.valueLabels).toBeUndefined();
+    expect(frame.horizontal?.valueLabels).toBeUndefined();
     expect(frame.unit).toBe('%');
     expect(frame.series.map(item => item.id)).toEqual(['day', 'swing', 'night']);
     const [first] = frame.series.map(item => item.points[0][1] as number);

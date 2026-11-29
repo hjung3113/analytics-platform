@@ -50,7 +50,7 @@ export type WorkbookExport = {
 
 /**
  * Menu-declared multi-sheet Excel export (#860): the menu builds `WorkbookSheet[]`, the SDK gates, guards re-entry, cancels,
- * checks, writes and downloads. Different from the table's own export (`PlatformDataTable` `exportRows`), which keeps its
+ * checks, writes and downloads. Different from the table's own export (`PlatformDataTable` `export.rows`), which keeps its
  * fixed 데이터 + 조회 정보 sheets.
  */
 export function useWorkbookExport(): WorkbookExport {

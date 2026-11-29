@@ -77,14 +77,21 @@ export function StackPanel({ showJudgement, chartId, title, block, visibleSeries
   const isPointSelectable = useCallback((point: ChartPoint) => byLabel.has(point.x), [byLabel]);
   return <div className="flex min-h-0 flex-1 flex-col gap-1">
     <AnalysisChartFrame emphasisFocus="none"
-      chartId={chartId} title={title} description={unmeasuredNote} xType="category" orientation="horizontal" stacked size="fill" fillMin={fillMin} rowPitch={rowPitch ?? undefined}
-      activeCategory={activeRowId === undefined ? undefined : activeRowId === null ? null : rowIdLabel(activeRowId)} revealActive={revealActive}
-      onActiveCategoryChange={onActiveRowChange && ((category, how) => {
-        if (category === null) { onActiveRowChange(null, how); return; }
-        const rowId = byLabel.get(category);
-        if (rowId) onActiveRowChange(rowId, how);
-      })}
-      legend={false} partialTotalNote={false} valueLabels="both" reaggregation="sum" isPointSelectable={isPointSelectable} startAlign={startAlign} minMax={minMax}
+      chartId={chartId} title={title} description={unmeasuredNote} xType="category" orientation="horizontal" stacked size="fill" fillMin={fillMin}
+      horizontal={{
+        rowPitch: rowPitch ?? undefined,
+        activeCategory: activeRowId === undefined ? undefined : activeRowId === null ? null : rowIdLabel(activeRowId),
+        revealActive,
+        onActiveCategoryChange: onActiveRowChange && ((category, how) => {
+          if (category === null) { onActiveRowChange(null, how); return; }
+          const rowId = byLabel.get(category);
+          if (rowId) onActiveRowChange(rowId, how);
+        }),
+        valueLabels: 'both',
+        startAlign,
+        minMax,
+      }}
+      legend={false} partialTotalNote={false} reaggregation="sum" isPointSelectable={isPointSelectable}
       series={series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} canApplyRange={false}
       visibleSeriesIds={visibleSeriesIds} onVisibleSeriesChange={onVisibleSeriesChange}
       pointActivation={onActivate ? { on: 'click', onActivate: point => { const rowId = rowOf(point); if (rowId) onActivate({ seriesId: point.seriesId, rowId }); } } : undefined}

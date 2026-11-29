@@ -50,17 +50,17 @@ vi.mock('@ap/components', async importOriginal => {
       chartRenders(p.chartId);
       return <section aria-label={p.chartId}>
       {p.title}{p.toolbarStart != null && <div data-chart-toolbar-start>{p.toolbarStart}</div>}{p.extraActions}
-      <pre data-testid={p.chartId}>{JSON.stringify({ series: p.series, activeCategory: p.activeCategory, revealActive: p.revealActive, rowPitch: p.rowPitch, startAlign: p.startAlign, minMax: p.minMax, legend: p.legend, activation: p.pointActivation?.on,
+      <pre data-testid={p.chartId}>{JSON.stringify({ series: p.series, activeCategory: p.horizontal?.activeCategory, revealActive: p.horizontal?.revealActive, rowPitch: p.horizontal?.rowPitch, startAlign: p.horizontal?.startAlign, minMax: p.horizontal?.minMax, legend: p.legend, activation: p.pointActivation?.on,
         highlightedValues: p.highlightedValues,
         optionKeys: ((p.toolbarStart ?? p.extraActions) as import('react').ReactElement<import('@ap/components').PanelOptionsProps> | undefined)?.props.options.filter(option => !option.hidden).map(option => option.id),
         actions: (typeof p.pointActions === 'function' && p.series[0]?.points[0] ? p.pointActions({ x: p.series[0].points[0][0], value: p.series[0].points[0][1], seriesId: p.series[0].id }) : []).map(action => action.label), emphasisFocus: p.emphasisFocus,
-        rowGroups: p.rowGroups && { header: p.rowGroups.header, byCategory: [...p.rowGroups.byCategory] },
-        bounds: p.bounds && [...p.bounds],
+        rowGroups: p.horizontal?.rowGroups && { header: p.horizontal.rowGroups.header, byCategory: [...p.horizontal.rowGroups.byCategory] },
+        bounds: p.vertical?.bounds && [...p.vertical.bounds],
         statuses: p.series.flatMap(s => s.points.flatMap(([x, value]) => { const st = p.pointStatus?.({ x, value, seriesId: s.id }); return st ? [`${s.id}@${x}:${st.tone}`] : []; })) })}</pre>
       {real ? <actual.AnalysisChartFrame {...p} /> : <>
       {p.series[0]?.points.map(([x, value]) => <span key={x}>
-        <button onClick={() => p.onActiveCategoryChange?.(x, 'pointer')}>{`select ${p.chartId} ${x}`}</button>
-        {p.chartId === 'hw-module-motions' && <button onClick={() => p.onActiveCategoryChange?.(x, 'keyboard')}>{`browse ${x}`}</button>}
+        <button onClick={() => p.horizontal?.onActiveCategoryChange?.(x, 'pointer')}>{`select ${p.chartId} ${x}`}</button>
+        {p.chartId === 'hw-module-motions' && <button onClick={() => p.horizontal?.onActiveCategoryChange?.(x, 'keyboard')}>{`browse ${x}`}</button>}
         <button onDoubleClick={() => p.pointActivation?.onActivate({ x, value, seriesId: p.series[0]!.id })}>{`activate ${p.chartId} ${x}`}</button>
       </span>)}
       {p.series[0]?.points[0] && (typeof p.pointActions === 'function' ? p.pointActions({ x: p.series[0].points[0][0], value: p.series[0].points[0][1], seriesId: p.series[0].id }) : []).map(action => <button key={action.id} disabled={action.disabled}
@@ -106,7 +106,6 @@ export const answer = (request: MenuQuery): ApiResponse<unknown> => {
 };
 
 export const registry = createRegistry({
-  
   permissions: [menuPermission('analytics:view')],
   spaces: [{ id: spaceId('mars'), label: { ko: '분석', en: 'Analytics' }, description: { ko: '목적', en: 'Purpose' }, permission: menuPermission('analytics:view'), homeMenuId: 'hw-time' }],
   groups: [{ id: groupId('hwTime'), label: { ko: '동작시간분석', en: 'Operation time' }, icon: LayoutDashboard, space: spaceId('mars') }],

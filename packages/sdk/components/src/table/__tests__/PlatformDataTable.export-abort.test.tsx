@@ -48,7 +48,7 @@ describe('PlatformDataTable export aborted while the XLSX chunk is building (#17
       const exportRows = vi.fn(async (): Promise<ApiResponse<Row[]>> => ({ outcome: 'ok', data: [{ id: 'r1', status: 'a' }], assessments: [], trust: null, correlationId: 'c' }));
       const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
         <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id}
-          loadPage={loadPage} filterKey="f" preferenceKey="test-export-abort" pageSize={25} height={200} exportRows={exportRows} />
+          loadPage={loadPage} filterKey="f" preferenceKey="test-export-abort" pageSize={25} height={200} export={{ rows: exportRows }} />
         <ToastProbe />
       </PlatformProvider></I18nProvider>);
       await screen.findByText(/1\/1/);
@@ -58,7 +58,7 @@ describe('PlatformDataTable export aborted while the XLSX chunk is building (#17
 
       view.rerender(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
         <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id}
-          loadPage={loadPage} filterKey="g" preferenceKey="test-export-abort" pageSize={25} height={200} exportRows={exportRows} />
+          loadPage={loadPage} filterKey="g" preferenceKey="test-export-abort" pageSize={25} height={200} export={{ rows: exportRows }} />
         <ToastProbe />
       </PlatformProvider></I18nProvider>);
 

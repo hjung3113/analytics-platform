@@ -11,6 +11,8 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import { GRID_BOTTOM, GRID_TOP, ROW_LABEL_GUTTER } from '../analysisChartGeometry';
 import type { EChartProps } from '../EChart';
 
+type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation: 'horizontal' }>>;
+
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 
 type PlottedSeries = { id?: string; markArea?: unknown; data?: unknown[] };
@@ -37,13 +39,13 @@ const rows: ChartSeries[] = [
   { id: 'a', name: 'A', color: 'chart-blue', points: [['R1', 3], ['R2', 5], ['R3', 7]] },
   { id: 'b', name: 'B', color: 'chart-teal', points: [['R1', 1], ['R2', 2], ['R3', 3]] },
 ];
-function mount(props: Partial<AnalysisChartFrameProps> = {}) {
+function mount(props: FrameOverrides = {}) {
   window.history.replaceState(null, '', '/?v=1');
-  const frame = (extra: Partial<AnalysisChartFrameProps>) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+  const frame = (extra: FrameOverrides) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
     <AnalysisChartFrame chartId="rf" title="Rows" series={rows} xType="category" orientation="horizontal" stacked unit="s" {...extra} />
   </PlatformProvider></I18nProvider>;
   const view = render(frame(props));
-  return { ...view, update: (extra: Partial<AnalysisChartFrameProps>) => view.rerender(frame({ ...props, ...extra })) };
+  return { ...view, update: (extra: FrameOverrides) => view.rerender(frame({ ...props, ...extra, horizontal: { ...props.horizontal, ...extra.horizontal } })) };
 }
 const bars = (category: string) => plotOption().series.filter(s => !s.markArea).map(s => s.data![['R1', 'R2', 'R3'].indexOf(category)]);
 const highlighted = () => ['R1', 'R2', 'R3'].filter(c => bars(c).every(d => typeof d === 'object' && d !== null));
@@ -55,11 +57,11 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 describe('controlled activeCategory (#690b)', () => {
   it('reports a bar click and keeps the highlight at the prop value until the parent updates it', async () => {
     const onChange = vi.fn();
-    const view = mount({ activeCategory: 'R1', onActiveCategoryChange: onChange });
+    const view = mount({ horizontal: { activeCategory: 'R1', onActiveCategoryChange: onChange } });
     fireEvent.click(await screen.findByRole('button', { name: 'bar-R3' }));
     expect(onChange).toHaveBeenCalledWith('R3', 'pointer');
     expect(highlighted()).toEqual(['R1']);
-    view.update({ activeCategory: 'R3' });
+    view.update({ horizontal: { activeCategory: 'R3' } });
     expect(highlighted()).toEqual(['R3']);
   });
 
@@ -71,7 +73,7 @@ describe('controlled activeCategory (#690b)', () => {
   });
 
   it('marks the active row by border and bold label, not colour alone, and names it in the selection summary', async () => {
-    mount({ activeCategory: 'R2' });
+    mount({ horizontal: { activeCategory: 'R2' } });
     await screen.findByRole('img');
     expect(bars('R2')).toEqual([expect.objectContaining({ itemStyle: expect.objectContaining({ borderWidth: 2 }) }), expect.objectContaining({ itemStyle: expect.objectContaining({ borderWidth: 2 }) })]);
     expect(plotOption().yAxis.axisLabel.formatter!('R2')).toBe('{active|R2}');
@@ -80,17 +82,17 @@ describe('controlled activeCategory (#690b)', () => {
   });
 
   it('does not name an active row the plot does not draw, and keeps the prop for when it arrives', async () => {
-    const view = mount({ activeCategory: 'R9' });
+    const view = mount({ horizontal: { activeCategory: 'R9' } });
     await screen.findByRole('img');
     expect(highlighted()).toEqual([]);
     expect(screen.queryByText(/활성 행/)).toBeNull();
-    view.update({ activeCategory: 'R2' });
+    view.update({ horizontal: { activeCategory: 'R2' } });
     expect(screen.getByRole('region', { name: '선택 요약' }).textContent).toContain('활성 행: R2');
   });
 
   it('calls the callback with keyboard from the point picker', async () => {
     const onChange = vi.fn();
-    mount({ activeCategory: null, onActiveCategoryChange: onChange, pointActivation: { on: 'click', onActivate: () => {} } });
+    mount({ horizontal: { activeCategory: null, onActiveCategoryChange: onChange }, pointActivation: { on: 'click', onActivate: () => {} } });
     const picker = await screen.findByRole('combobox', { name: '차트 지점 선택' });
     fireEvent.change(picker, { target: { value: JSON.stringify(['a', 'R3']) } });
     expect(onChange).toHaveBeenCalledWith('R3', 'keyboard');
@@ -98,7 +100,7 @@ describe('controlled activeCategory (#690b)', () => {
 
   it('keeps pointActivation as a separate path: a click focuses the row, then a double-click activates', async () => {
     const order: string[] = [];
-    mount({ activeCategory: 'R1', onActiveCategoryChange: c => order.push(`focus:${c}`), pointActivation: { on: 'click', onActivate: p => order.push(`activate:${p.x}`) } });
+    mount({ horizontal: { activeCategory: 'R1', onActiveCategoryChange: c => order.push(`focus:${c}`) }, pointActivation: { on: 'click', onActivate: p => order.push(`activate:${p.x}`) } });
     fireEvent.click(await screen.findByRole('button', { name: 'bar-R2' }));
     expect(order).toEqual(['focus:R2']);
     fireEvent.doubleClick(screen.getByRole('button', { name: 'bar-R2' }));
@@ -111,14 +113,14 @@ describe('controlled activeCategory (#690b)', () => {
 
 describe('rowPitch viewport (#690b)', () => {
   it('clamps a pitch below 24 to 24 and warns in development', async () => {
-    mount({ rowPitch: 10 });
+    mount({ horizontal: { rowPitch: 10 } });
     await screen.findByRole('img');
     expect(plotProps!.height).toBe(3 * 24 + GRID_TOP + GRID_BOTTOM);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('rowPitch 10'));
   });
 
   it('sizes the chart by rows × pitch and scrolls it inside the plot box', async () => {
-    mount({ rowPitch: 30, height: 100 });
+    mount({ horizontal: { rowPitch: 30 }, height: 100 });
     const plot = (await screen.findByRole('img')).parentElement!;
     expect(plotProps!.height).toBe(3 * 30 + GRID_TOP + GRID_BOTTOM);
     expect(plot.className).toContain('overflow-y-auto');
@@ -126,7 +128,7 @@ describe('rowPitch viewport (#690b)', () => {
   });
 
   it('draws a fixed grid so row i starts at gridTop + i × pitch and the band is rows × pitch', async () => {
-    mount({ rowPitch: 30 });
+    mount({ horizontal: { rowPitch: 30 } });
     await screen.findByRole('img');
     const grid = plotOption().grid;
     expect(grid.containLabel).toBe(false);
@@ -136,7 +138,7 @@ describe('rowPitch viewport (#690b)', () => {
   });
 
   it('turns category zoom off, hides the zoom button and keeps Brush', async () => {
-    mount({ rowPitch: 26 });
+    mount({ horizontal: { rowPitch: 26 } });
     await screen.findByRole('img');
     expect(plotOption().dataZoom).toEqual([]);
     expect(screen.queryByRole('button', { name: '확대' })).toBeNull();
@@ -154,11 +156,11 @@ describe('rowPitch viewport (#690b)', () => {
   it('scrolls a hidden active row to gridTop + index × pitch on an outside change, but not for its own click', async () => {
     // The owner accepts the request inside the click event, as a controlled parent does.
     const owner: { accept?: (c: string | null) => void } = {};
-    const view = mount({ rowPitch: 30, revealActive: true, activeCategory: 'R1', onActiveCategoryChange: c => owner.accept?.(c) });
-    owner.accept = c => view.update({ activeCategory: c });
+    const view = mount({ horizontal: { rowPitch: 30, revealActive: true, activeCategory: 'R1', onActiveCategoryChange: c => owner.accept?.(c) } });
+    owner.accept = c => view.update({ horizontal: { activeCategory: c } });
     const plot = (await screen.findByRole('img')).parentElement!;
     Object.defineProperty(plot, 'clientHeight', { configurable: true, value: 40 });
-    act(() => view.update({ activeCategory: 'R3' }));
+    act(() => view.update({ horizontal: { activeCategory: 'R3' } }));
     expect(plot.scrollTop).toBe(GRID_TOP + 2 * 30);
     plot.scrollTop = 0;
     fireEvent.click(screen.getByRole('button', { name: 'bar-R2' }));
@@ -168,23 +170,23 @@ describe('rowPitch viewport (#690b)', () => {
 
 describe('reveal after an ignored pointer request (#690b FIX1)', () => {
   it('still reveals when the parent later sets the category the ignored click asked for', async () => {
-    const view = mount({ rowPitch: 30, revealActive: true, activeCategory: 'R1', onActiveCategoryChange: () => {} });
+    const view = mount({ horizontal: { rowPitch: 30, revealActive: true, activeCategory: 'R1', onActiveCategoryChange: () => {} } });
     const plot = (await screen.findByRole('img')).parentElement!;
     Object.defineProperty(plot, 'clientHeight', { configurable: true, value: 40 });
     fireEvent.click(screen.getByRole('button', { name: 'bar-R3' }));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    act(() => view.update({ activeCategory: 'R3' }));
+    act(() => view.update({ horizontal: { activeCategory: 'R3' } }));
     expect(plot.scrollTop).toBe(GRID_TOP + 2 * 30);
   });
 
   it('reveals without any timer advancing', async () => {
-    const view = mount({ rowPitch: 30, revealActive: true, activeCategory: 'R1', onActiveCategoryChange: () => {} });
+    const view = mount({ horizontal: { rowPitch: 30, revealActive: true, activeCategory: 'R1', onActiveCategoryChange: () => {} } });
     const plot = (await screen.findByRole('img')).parentElement!;
     Object.defineProperty(plot, 'clientHeight', { configurable: true, value: 40 });
     vi.useFakeTimers();
     try {
       fireEvent.click(screen.getByRole('button', { name: 'bar-R3' }));
-      act(() => view.update({ activeCategory: 'R3' }));
+      act(() => view.update({ horizontal: { activeCategory: 'R3' } }));
       expect(plot.scrollTop).toBe(GRID_TOP + 2 * 30);
     } finally { vi.useRealTimers(); }
   });
@@ -195,16 +197,16 @@ describe('outside active row moves the selected point (#690i UX-2)', () => {
   const activation = { on: 'click' as const, onActivate: () => {} };
 
   it('moves the selection to the row, keeping the selected series, and leaves `null` alone', async () => {
-    const view = mount({ pointActivation: activation, activeCategory: null });
+    const view = mount({ pointActivation: activation, horizontal: { activeCategory: null } });
     await screen.findByRole('img');
     const select = screen.getByRole('combobox', { name: '차트 지점 선택' }) as HTMLSelectElement;
     fireEvent.change(select, { target: { value: [...select.options].find(o => o.textContent!.includes('R2') && o.textContent!.includes('B'))!.value } });
     expect(picked()).toContain('B');
-    act(() => view.update({ activeCategory: 'R3' }));
+    act(() => view.update({ horizontal: { activeCategory: 'R3' } }));
     expect(picked()).toContain('R3');
     expect(picked()).toContain('B');
     const moved = picked();
-    act(() => view.update({ activeCategory: null }));
+    act(() => view.update({ horizontal: { activeCategory: null } }));
     expect(picked()).toBe(moved);
   });
 
@@ -212,19 +214,19 @@ describe('outside active row moves the selected point (#690i UX-2)', () => {
     const view = mount({ pointActivation: activation });
     await screen.findByRole('img');
     const outside = document.createElement('button'); document.body.append(outside); outside.focus();
-    act(() => view.update({ activeCategory: 'R2' }));
+    act(() => view.update({ horizontal: { activeCategory: 'R2' } }));
     expect(document.activeElement).toBe(outside);
     outside.remove();
   });
 
   it('does not loop on its own change: a click selects the row, the echoed activeCategory keeps it', async () => {
     const owner: { accept?: (c: string | null) => void } = {};
-    const view = mount({ pointActivation: activation, activeCategory: null, onActiveCategoryChange: c => owner.accept?.(c) });
-    owner.accept = c => view.update({ activeCategory: c });
+    const view = mount({ pointActivation: activation, horizontal: { activeCategory: null, onActiveCategoryChange: c => owner.accept?.(c) } });
+    owner.accept = c => view.update({ horizontal: { activeCategory: c } });
     fireEvent.click(await screen.findByRole('button', { name: 'bar-R2' }));
     expect(picked()).toContain('R2');
     const settled = picked();
-    act(() => view.update({ activeCategory: 'R2' }));
+    act(() => view.update({ horizontal: { activeCategory: 'R2' } }));
     expect(picked()).toBe(settled);
   });
 
@@ -232,7 +234,7 @@ describe('outside active row moves the selected point (#690i UX-2)', () => {
     const view = mount({ pointActivation: activation, isPointSelectable: point => !(point.seriesId === 'a' && point.x === 'R3') });
     await screen.findByRole('img');
     expect(picked()).toContain('A');
-    act(() => view.update({ activeCategory: 'R3' }));
+    act(() => view.update({ horizontal: { activeCategory: 'R3' } }));
     expect(picked()).toContain('R3');
     expect(picked()).toContain('B');
   });
@@ -243,13 +245,13 @@ describe('active row that is already set moves the selected point (#690i UX-5)',
   const activation = { on: 'click' as const, onActivate: () => {} };
 
   it('selects the active row when it is set at mount', async () => {
-    mount({ pointActivation: activation, activeCategory: 'R3' });
+    mount({ pointActivation: activation, horizontal: { activeCategory: 'R3' } });
     await screen.findByRole('img');
     expect(picked()).toContain('R3');
   });
 
   it('selects the active row when the points arrive after the first render', async () => {
-    const view = mount({ pointActivation: activation, activeCategory: 'R3', series: [] });
+    const view = mount({ pointActivation: activation, horizontal: { activeCategory: 'R3' }, series: [] });
     view.update({ series: rows });
     await screen.findByRole('img');
     expect(picked()).toContain('R3');
@@ -262,34 +264,34 @@ describe('category labels without rowPitch (#690i UX-4)', () => {
     const view = mount();
     await screen.findByRole('img');
     expect(axisLabel().interval).toBe('auto');
-    view.update({ rowPitch: 30 });
+    view.update({ horizontal: { rowPitch: 30 } });
     expect(axisLabel().interval).toBe(0);
   });
 
   it('reveals the active row again when rowPitch appears while a row is active', async () => {
-    const view = mount({ revealActive: true, activeCategory: 'R3', onActiveCategoryChange: () => {} });
+    const view = mount({ horizontal: { revealActive: true, activeCategory: 'R3', onActiveCategoryChange: () => {} } });
     const plot = (await screen.findByRole('img')).parentElement!;
     Object.defineProperty(plot, 'clientHeight', { configurable: true, value: 40 });
-    act(() => view.update({ rowPitch: 30 }));
+    act(() => view.update({ horizontal: { rowPitch: 30 } }));
     expect(plot.scrollTop).toBe(GRID_TOP + 2 * 30);
   });
 });
 
-describe('props outside horizontal mode (#690b)', () => {
+describe('horizontal options on a time axis (#690b)', () => {
   it('ignores them and warns once in development', async () => {
     window.history.replaceState(null, '', '/?v=1');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
-      <AnalysisChartFrame chartId="v" title="V" series={[{ id: 's', name: 'S', color: 'chart-blue', points: [['2026-09-01T00:00:00', 1]] }]} unit="s" rowPitch={30} activeCategory="x" />
+      <AnalysisChartFrame chartId="v" title="V" series={[{ id: 's', name: 'S', color: 'chart-blue', points: [['2026-09-01T00:00:00', 1]] }]} unit="s" orientation="horizontal" horizontal={{ rowPitch: 30, activeCategory: '2026-09-01T00:00:00' }} />
     </PlatformProvider></I18nProvider>);
     await screen.findByRole('img');
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('only to orientation="horizontal"'));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('require a category x axis'));
     expect((plotProps!.option as unknown as { dataZoom: unknown[] }).dataZoom).toHaveLength(1);
   });
 });
 
 describe('gentle bar emphasis (#1141)', () => {
   it('forwards none for an arbitrary chart ID without changing active-row outlines or other series', async () => {
-    const view = mount({ series: rows.map(s => ({ ...s, kind: 'bar' })), emphasisFocus: 'none', activeCategory: 'R2' });
+    const view = mount({ series: rows.map(s => ({ ...s, kind: 'bar' })), emphasisFocus: 'none', horizontal: { activeCategory: 'R2' } });
     await screen.findByRole('img');
     const gentle = plotOption().series.filter(s => !s.markArea) as (PlottedSeries & { emphasis: { focus: string } })[];
     expect(gentle.map(s => s.emphasis.focus)).toEqual(['none', 'none']);

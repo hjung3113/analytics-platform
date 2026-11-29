@@ -58,11 +58,11 @@ const pageOf = (total: number, rows = 3): ApiResponse<PageResult<Row>> => ({
 });
 const makeLoad = (total = 54, rows = 3) => vi.fn(async (_q: TableQuery, _s: AbortSignal) => pageOf(total, rows));
 const exportOk: ApiResponse<Row[]> = { outcome: 'ok', data: [{ id: 'r1', status: 'active', name: 'n1', n: 0, d: '2026-01-05' }], assessments: [], trust: null, correlationId: 'c' };
-type Extra = { selectAllResults?: boolean; bulkActions?: boolean; seen?: TableSelection[]; exportRows?: Parameters<typeof PlatformDataTable<Row>>[0]['exportRows']; filterKey?: string };
+type Extra = { selectAllResults?: boolean; bulkActions?: boolean; seen?: TableSelection[]; exportRows?: NonNullable<Parameters<typeof PlatformDataTable<Row>>[0]['export']>['rows']; filterKey?: string };
 function Harness(props: { loadPage: (q: TableQuery, s: AbortSignal) => Promise<ApiResponse<PageResult<Row>>> } & Extra) {
   return <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
     <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={props.loadPage}
-      filterKey={props.filterKey ?? 'f'} preferenceKey="test-select-all" pageSize={25} height={200} exportRows={props.exportRows}
+      filterKey={props.filterKey ?? 'f'} preferenceKey="test-select-all" pageSize={25} height={200} export={props.exportRows ? { rows: props.exportRows } : undefined}
       selectAllResults={props.selectAllResults}
       bulkActions={props.bulkActions ? ids => <span data-testid="ids-action">{ids.length}</span> : undefined}
       bulkSelectionActions={props.seen ? sel => { props.seen!.push(sel); return <span data-testid="sel-action">{sel.kind}</span>; } : undefined} />

@@ -878,10 +878,10 @@ function ToastProbe() {
 
 function ExportHarness(props: {
   loadPage: TableLoadPage<Row>;
-  exportRows?: PlatformDataTableProps<Row>['exportRows'];
+  exportRows?: NonNullable<PlatformDataTableProps<Row>['export']>['rows'] | undefined;
   exportNote?: string;
-  exportFilterSummary?: PlatformDataTableProps<Row>['exportFilterSummary'];
-  exportContext?: PlatformDataTableProps<Row>['exportContext'];
+  exportFilterSummary?: NonNullable<PlatformDataTableProps<Row>['export']>['filterSummary'];
+  exportContext?: NonNullable<PlatformDataTableProps<Row>['export']>['context'];
   filterKey?: string;
   /** Controlled sort (§6.1): the export request must carry the table's active sorting (#173 UX P2-6). */
   sorting?: PageSort[];
@@ -894,8 +894,9 @@ function ExportHarness(props: {
     <PlatformDataTable<Row>
       title="T" ariaLabel="table" columns={props.columns ?? columns} getRowId={r => r.id}
       loadPage={props.loadPage} filterKey={props.filterKey ?? 'f'} preferenceKey="test-export-table"
-      pageSize={25} height={200} exportRows={props.exportRows} exportNote={props.exportNote}
-      exportFilterSummary={props.exportFilterSummary} exportContext={props.exportContext}
+      pageSize={25} height={200} export={props.exportRows ? {
+        rows: props.exportRows, note: props.exportNote, filterSummary: props.exportFilterSummary, context: props.exportContext,
+      } : undefined}
       urlState={props.sorting === undefined ? undefined : { page: null, sorting: props.sorting, onChange: () => {} }}
     />
     {props.probe}
@@ -971,7 +972,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     const { unmount } = render(<I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter} registry={registry}>
       <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id}
         loadPage={loadPage} filterKey="f" preferenceKey="test-export-table" pageSize={25} height={200}
-        exportRows={(_request, _signal) => Promise.resolve(ok([]))} />
+        export={{ rows: (_request, _signal) => Promise.resolve(ok([])) }} />
     </PlatformProvider></I18nProvider>);
     await screen.findByText(/1\/1/);
     expect(screen.queryByRole('button', { name: /내보내기/ })).toBeNull(); // features.export false in this registry

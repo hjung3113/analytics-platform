@@ -45,7 +45,7 @@ function DrillScreen({ children }: { children: ReactNode }) {
 const keys = ['motion', 'motionBasis'];
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
-type FrameProps = ComponentProps<typeof AnalysisChartFrame>;
+type FrameProps = Omit<ComponentProps<typeof AnalysisChartFrame>, 'orientation' | 'horizontal' | 'vertical'>;
 function DockedChart({ children }: { children: ReactNode }) {
   const { ref } = useDockChartSlot('current', 'toolbar');
   return <><div data-testid="dock-toolbar" ref={ref} /><DockChartPaneId.Provider value="current">{children}</DockChartPaneId.Provider></>;
@@ -77,7 +77,9 @@ function mount({ withBases = true, rowPitch, vertical, layout = false, withReset
   const onActivate = vi.fn();
   window.history.replaceState(null, '', withReset ? '/?v=1&row=r1' : '/?v=1');
   const page = (overrides?: Partial<FrameProps>, result: 'current' | 'prior' = 'current') => {
-    const frame = <AnalysisChartFrame chartId="basis" title="Motion" xType="category" orientation={vertical ? "vertical" : "horizontal"} rowPitch={rowPitch} unit="s"
+    const frame = <AnalysisChartFrame chartId="basis" title="Motion" xType="category" {...(vertical
+      ? { orientation: 'vertical' }
+      : { orientation: 'horizontal', horizontal: { rowPitch } })} unit="s"
       series={[{ id: 'duration', name: 'Duration', unit: 's', color: 'chart-blue', kind: vertical ? 'bar' : undefined, points: [['Pump', 3], ['Vent', 5]] }]}
       nextAnalysis pointActivation={{ on: 'dblclick', onActivate }} nextAnalysisPointDrill={{ level: 'motion', value: point => point.x }} {...frameProps} {...overrides} />;
     const chart = docked ? <DockChartHeadProvider><DockedChart>{frame}</DockedChart></DockChartHeadProvider> : frame;

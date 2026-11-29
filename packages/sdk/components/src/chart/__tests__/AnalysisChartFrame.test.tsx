@@ -1,4 +1,5 @@
-import { type ComponentProps, type ReactElement } from 'react';
+import { frameOverrides } from '../__fixtures__/frameOverrides';
+import { type ReactElement } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -114,14 +115,14 @@ function mount(
   adapter: PlatformAdapter,
   features: typeof off,
   url = '/?v=1&scopeId=MEM',
-  chart: { series?: ChartSeries[]; compareSeries?: ChartSeries[]; markLines?: { y: number; label: string }[]; size?: 'fill'; valueFormat?: (value: number) => string; frame?: Partial<ComponentProps<typeof AnalysisChartFrame>> } = {},
+  chart: { series?: ChartSeries[]; compareSeries?: ChartSeries[]; markLines?: { y: number; label: string }[]; size?: 'fill'; valueFormat?: (value: number) => string; frame?: Partial<AnalysisChartFrameProps> } = {},
 ) {
   window.history.replaceState(null, '', url);
   return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registryWith(features)}>
     <SwitchScope />
     <SwitchRooms />
     <ToastProbe />
-    <AnalysisChartFrame chartId="chart-1" title="Chart" series={chart.series ?? series} compareSeries={chart.compareSeries ?? compareSeries} markLines={chart.markLines} unit="ea" size={chart.size} valueFormat={chart.valueFormat} {...chart.frame} />
+    <AnalysisChartFrame chartId="chart-1" title="Chart" series={chart.series ?? series} compareSeries={chart.compareSeries ?? compareSeries} markLines={chart.markLines} unit="ea" size={chart.size} valueFormat={chart.valueFormat} {...frameOverrides(chart.frame ?? {})} />
   </PlatformProvider></I18nProvider>);
 }
 const brushAndOpenNote = async () => {
@@ -1076,7 +1077,7 @@ describe('author-only annotation delete (#399, ADR-0041)', () => {
   describe('horizontal value-axis ticks follow the measured width', () => {
     const bars: ChartSeries[] = [{ id: 'a', name: 'A', color: 'chart-blue', kind: 'bar', points: [['R1', 800], ['R2', 20]] }, { id: 'b', name: 'B', color: 'chart-green', kind: 'bar', points: [['R1', 100], ['R2', 200]] }];
     const mountBars = async () => {
-      mount(fixture().adapter, off, '/?v=1&scopeId=MEM', { series: bars, compareSeries: [], frame: { xType: 'category', orientation: 'horizontal', stacked: true, rowPitch: 26 } });
+      mount(fixture().adapter, off, '/?v=1&scopeId=MEM', { series: bars, compareSeries: [], frame: { xType: 'category', orientation: 'horizontal', stacked: true, horizontal: { rowPitch: 26 } } });
       await screen.findByRole('img');
     };
     const xAxis = () => (plotProps?.option as unknown as { xAxis: { splitNumber?: number; axisLabel?: { hideOverlap?: boolean } } }).xAxis;
@@ -1166,7 +1167,7 @@ const sizeSession = testSession(['platform:view', 'analytics:view']);
 const sizeAdapter = testAdapter({ session: () => sizeSession });
 function sizedFrame(props: Partial<AnalysisChartFrameProps> = {}, context: React.ContextType<typeof AnalysisSectionContext> = null) {
   return <I18nProvider><PlatformProvider adapter={sizeAdapter} registry={registryWith(on)}>
-    <AnalysisSectionContext.Provider value={context}><AnalysisChartFrame chartId="sized" title="Sized" unit="ea" series={series} compareSeries={compareSeries} {...props} /></AnalysisSectionContext.Provider>
+    <AnalysisSectionContext.Provider value={context}><AnalysisChartFrame chartId="sized" title="Sized" unit="ea" series={series} compareSeries={compareSeries} {...frameOverrides(props)} /></AnalysisSectionContext.Provider>
   </PlatformProvider></I18nProvider>;
 }
 it.each([[undefined, 260], ['regular', 260], ['compact', 200], ['hero', 360]] as const)('uses %s frame plot height %s', async (size, height) => {

@@ -38,12 +38,12 @@ const columns: PlatformColumn<Row>[] = [
 ];
 const controlled = (over: Partial<TableUrlState> = {}): TableUrlState => ({ page: 1, sorting: [], onChange: () => {}, ...over });
 
-type ExportRows = NonNullable<Parameters<typeof PlatformDataTable<Row>>[0]['exportRows']>;
+type ExportRows = NonNullable<Parameters<typeof PlatformDataTable<Row>>[0]['export']>['rows'];
 type Extra = { rowsLoading?: boolean; urlState?: TableUrlState; externalPagination?: { summary: string; controls: string }; columns?: PlatformColumn<Row>[]; pageSize?: number; filterKey?: string; exportRows?: ExportRows };
 function Harness({ rows, ...extra }: { rows: readonly Row[] } & Extra) {
   return <I18nProvider><PlatformProvider {...(extra.exportRows ? { equipmentAxes: axes } : {})} adapter={adapter} registry={extra.exportRows ? exportRegistry : registry}>
     <PlatformDataTable<Row> title="T" ariaLabel="table" columns={extra.columns ?? columns} getRowId={r => r.id} rows={rows} rowsLoading={extra.rowsLoading}
-      urlState={extra.urlState} externalPagination={extra.externalPagination} filterKey={extra.filterKey} exportRows={extra.exportRows} preferenceKey="rows-table" pageSize={extra.pageSize ?? 2} height={300}
+      urlState={extra.urlState} externalPagination={extra.externalPagination} filterKey={extra.filterKey} export={extra.exportRows ? { rows: extra.exportRows } : undefined} preferenceKey="rows-table" pageSize={extra.pageSize ?? 2} height={300}
       bulkActions={ids => <span data-testid="ids">{ids.join(',')}</span>} />
   </PlatformProvider></I18nProvider>;
 }

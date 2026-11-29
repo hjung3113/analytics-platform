@@ -49,8 +49,8 @@ it('declares the owner-picked chart chrome per panel with captions only on the b
   expect(frame('hw-current')).toMatchObject({ legend: false, legendPlacement: 'bottom', toolsReveal: 'always' });
   expect(frame('hw-previous')).toMatchObject({ legend: false, toolsReveal: 'always' });
   // #2416: the narrow previous-step panel sizes its row-name gutter to the names instead of the fixed 140 px.
-  expect(frame('hw-previous').rowLabelWidth).toBe('auto');
-  expect(frame('hw-current').rowLabelWidth).toBe('auto');
+  expect(frame('hw-previous').horizontal?.rowLabelWidth).toBe('auto');
+  expect(frame('hw-current').horizontal?.rowLabelWidth).toBe('auto');
   expect(kind('hw-overview-runs-scatter')).toMatchObject({ legendPlacement: 'bottom', toolsReveal: 'always' });
   expect(kind('hw-overview-runs-scatter').legendCaption).toMatch(/합성 데이터/);
   // The existing fixture has one date: #2426 intentionally replaces this chart with one empty-state line.

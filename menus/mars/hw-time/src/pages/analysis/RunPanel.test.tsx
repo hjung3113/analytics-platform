@@ -28,7 +28,7 @@ it('opts the daily trend into quiet selection summaries', () => {
 it('passes daily categories and stacked verdict bars, and omits empty bounds for multiple equipment', () => {
   mount();
   const line = frames.mock.calls.find(([p]) => p.chartId === 'hw-overview-runs-trend')![0] as AnalysisChartFrameProps;
-  expect(line.bounds).toBeUndefined();
+  expect(line.vertical?.bounds).toBeUndefined();
   expect(line.xType).toBe('category');
   expect(line.series[0]!.points).toEqual([['09-19', 3], ['09-20', null]]);
   const bars = frames.mock.calls.find(([p]) => p.chartId === 'hw-overview-runs-trend-verdicts')?.[0] as AnalysisChartFrameProps;

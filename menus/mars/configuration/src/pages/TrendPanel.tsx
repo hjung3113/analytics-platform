@@ -43,7 +43,7 @@ function NumericTrend({ history, itemId, period, reference, trust, m, hwDays }: 
   const highlighted = pointsOnDays(lines, hwDays, period);
   return <div className="flex min-h-0 flex-1 flex-col" data-configuration-numeric>
     <AnalysisChartFrame chartId={`configuration-trend-${itemId}`} title={m('values')} unit="" series={lines}
-      yFit xType="time" period={period} size="fill" fillMin={TREND_CHART_MIN} summary="quiet" zoomOnly
+      vertical={{ yFit: true }} xType="time" period={period} size="fill" fillMin={TREND_CHART_MIN} summary="quiet" zoomOnly
       legend={false} legendCaption={<TrendLegend entries={legend} m={m} />} visibleSeriesIds={lines.map(line => line.id)} trust={trust}
       highlightedValues={highlighted} />
   </div>;
