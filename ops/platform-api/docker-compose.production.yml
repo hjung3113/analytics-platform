@@ -243,6 +243,8 @@ services:
       OIDC_SCOPES: ${OIDC_SCOPES:-openid email profile}
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:?set TRUSTED_PROXY_HOPS (>=1) in .env.production}
       PUBLIC_ATTACHMENT_ORIGIN: ${PUBLIC_ATTACHMENT_ORIGIN:-'self'}
+      # #3252 deploy switch for Space approval grants; keep disabled until the rollback target release reads them (ADR-0177).
+      PERMISSION_SPACE_GRANTS: ${PERMISSION_SPACE_GRANTS:-disabled}
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
       DB_POOL_ACQUIRE_TIMEOUT_MS: ${DB_POOL_ACQUIRE_TIMEOUT_MS:-5000}
       DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-15000}

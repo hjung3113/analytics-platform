@@ -31,6 +31,8 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('Saved View approval Spa
   let db: DbHandle;
   let migrate: DbHandle;
   let app: FastifyInstance;
+  // The same release with the #3252 deploy switch off: what a rollback target (N-1) runs against a DB that already holds Space rows.
+  let offApp: FastifyInstance;
   let admin: { id: string; cookie: string };
   let recipient: { id: string; cookie: string };
   let systemId: string;
@@ -46,12 +48,11 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('Saved View approval Spa
   beforeAll(async () => {
     db = createDb(APP_URL);
     migrate = createDb(MIGRATE_URL);
-    app = await buildServer({
-      config: loadConfig(),
-      dbHandle: db,
-      menuSpaces: new Map([['test-menu', SPACE], ['other-menu', OTHER_SPACE]]),
-    });
+    const menuSpaces = new Map([['test-menu', SPACE], ['other-menu', OTHER_SPACE]]);
+    app = await buildServer({ config: { ...loadConfig(), PERMISSION_SPACE_GRANTS: 'enabled' }, dbHandle: db, menuSpaces });
     await app.ready();
+    offApp = await buildServer({ config: { ...loadConfig(), PERMISSION_SPACE_GRANTS: 'disabled' }, dbHandle: db, menuSpaces });
+    await offApp.ready();
     systemId = await insertMsDirectly(db, WORKSPACE, `${PREFIX}-system`, 'Space grant test system');
   });
 
@@ -79,6 +80,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('Saved View approval Spa
       }
     } finally {
       await app?.close();
+      await offApp?.close();
       await db?.close();
       await migrate?.close();
     }
@@ -166,6 +168,31 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('Saved View approval Spa
       [admin.id],
     );
     expect(result.rows).toEqual([]);
+  });
+
+  describe('deploy switch off (#3252, ADR-0177)', () => {
+    const offPost = (url: string, payload: Record<string, unknown>) =>
+      offApp.inject({ method: 'POST', url, headers: headers(), payload });
+    const recipientGrants = async () => (await migrate.pool.query(
+      'select scope_kind from permission.permission_grants where actor_id = $1', [recipient.id])).rows;
+    const grantAudits = async () => (await migrate.pool.query(
+      "select id from core.audit_log where actor_id = $1 and event_type = 'permission_granted'", [admin.id])).rows;
+
+    it('refuses a single and a batch Space grant with the switch error and writes no row or audit', async () => {
+      const single = await offPost(GRANTS, { actor_id: recipient.id, reason: 'Synthetic approval delegation', ...target(SPACE) });
+      expect(single.statusCode, single.body).toBe(409);
+      expect(single.json()).toMatchObject({ code: 'conflict.space_grants_disabled' });
+      // A batch whose first row is allowed still rolls back as a whole and names the Space row.
+      const batch = await offPost(`${GRANTS}/batch`, {
+        actor_id: recipient.id, reason: 'Synthetic batch delegation',
+        items: [{ capability: 'voc.read', managed_system_id: systemId }, target(OTHER_SPACE)],
+      });
+      expect(batch.statusCode, batch.body).toBe(409);
+      expect(batch.json()).toMatchObject({ code: 'conflict.space_grants_disabled', message: expect.stringMatching(/^row 2: /), detail: { item_index: 1 } });
+      expect(await recipientGrants()).toEqual([]);
+      expect(await grantAudits()).toEqual([]);
+    });
+    // The N-1 list/revoke check lives in src/__tests__/space-grant-rollback.integration.test.ts (runs in a rollback-tag checkout too).
   });
 
   it('lists a Space no longer in the snapshot and allows revoking it by ID', async () => {

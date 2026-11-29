@@ -78,6 +78,10 @@ const envSchema = z
     SMTP_PASSWORD: optionalEnvString,
     SMTP_FROM: optionalEnvString,
     VOC_SIMILARITY_PREVIEW: z.enum(['enabled', 'disabled']).default('enabled'),
+    // #3252 deploy switch: writing `saved_view.approve` Space grants (`scope_kind: 'space'`). Off until the rollback target release
+    // (N-1) lists and revokes Space rows (ADR-0177); while off, single and batch grants refuse them with conflict.space_grants_disabled.
+    // Existing rows are still read, checked and revoked.
+    PERMISSION_SPACE_GRANTS: z.enum(['enabled', 'disabled']).default('disabled'),
     EMBEDDING_PROVIDER: z.enum(EMBEDDING_PROVIDERS).default('disabled'),
     EMBEDDING_API_KEY: optionalEnvString,
     EMBEDDING_VERSION: z.coerce.number().int().positive().default(1),

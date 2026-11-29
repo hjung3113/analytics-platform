@@ -637,6 +637,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   const grantAdminService = createGrantAdminService({
     ...scopeDeps,
     grantSpaces: new Set(opts.menuSpaces?.values()),
+    spaceGrantWrites: config.PERMISSION_SPACE_GRANTS === 'enabled',
     db: dbHandle.db,
     checkService,
     auditService,
