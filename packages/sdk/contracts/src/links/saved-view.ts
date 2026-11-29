@@ -2,6 +2,7 @@ import { invalidMenuViewPanels, type MenuViewPanels } from './menu-view-panels.j
 import { CUSTOM_GROUP_FIXED_MAX } from './custom-group.js';
 import { forbiddenKey, isForbiddenSavedViewKey, malformedTextPath, nonSerializable } from './saved-view-json.js';
 import type { GlobalContext, Pair } from './url.js';
+import type { Result } from './result.js';
 import { isTableViewStates, type TableViewState } from './table-view-state.js';
 
 /** Anything JSON.stringify round-trips; saved payloads never hold functions, undefined or cycles. */
@@ -116,8 +117,7 @@ export type SavedViewEntry = { denied?: false; view: SavedView; capabilities: Vi
 export type SavedViewListItem = SavedViewEntry | DeniedSavedView;
 export type ViewGroupEntry = { group: ViewGroup; members: readonly GroupMember[]; capabilities: GroupCapabilities };
 
-/** A failed or conflicting call leaves the stored state unchanged. */
-export type Result<T> = { ok: true; value: T } | { ok: false; reason: 'conflict' | 'forbidden' | 'unavailable' | 'invalid'; detail?: string };
+export type { Result } from './result.js';
 
 /** The application behind an approval state. The store knows it; the view itself does not. */
 export type ApprovalRequestInfo = {

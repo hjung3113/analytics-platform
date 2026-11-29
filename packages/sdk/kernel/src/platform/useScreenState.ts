@@ -5,7 +5,7 @@ import { NAVIGATION_URL_MAX_LENGTH } from '../context/shareLink';
 import { menuAnalysisSelections, type LentSelectionWriter } from '../registry/analysis-selections';
 import { classifyMetricInit, sameMetricInit } from '../registry/metric-init';
 import { sameItems, useStable } from '../stable';
-import { isBoardPath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
+import { isBoardPath, isSharePath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
 import { useI18n, type Lang } from '../i18n';
 import { roundTrips } from './return-origin';
 import { readReturnHidden, rememberReturnHidden, type ReturnHiddenOwner } from '../context/returnHidden';
@@ -138,7 +138,12 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   const search = appliedUrl.includes('?') ? appliedUrl.slice(appliedUrl.indexOf('?')) : '';
   const outsideDeployment = url === '';
 
-  const platformScreen = mode === 'main' && !outsideDeployment && isBoardPath(pathname) ? 'board' : null;
+  let platformScreen: ScreenState['platformScreen'] = null;
+  if (mode === 'main' && !outsideDeployment) {
+    if (isBoardPath(pathname)) platformScreen = 'board';
+    else if (isSharePath(pathname)) platformScreen = 'share';
+  }
+  const arrivalNotice = source.arrivalNotice ?? null;
   const detailExpanded = mode === 'main' && platformScreen === null && hasDetailExpansion(url);
   const setDetailExpanded = useCallback((on: boolean) => {
     if (mode !== 'main' || platformScreen !== null) return;
@@ -724,8 +729,8 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     drillGap: badDrillFormat,
     ready: rejectedLevel < 0 && (routeMenu?.query?.mode !== 'apply' || scopeReady), ...(autoApplyingDefault ? { autoApplyingDefault } : {}) }, sameQueryPolicy);
   const screen = useMemo((): ScreenState => ({ queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry,
-    detailExpanded, setDetailExpanded, url: visibleUrl, appliedUrl, pathname, route, platformScreen, pageNavigation, contractError: routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin,
+    detailExpanded, setDetailExpanded, url: visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, contractError: routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin,
     currentSpace, scope: scopeView, scopeGeneration, scopeValidationId, retryScope, screenMode: mode, paneId, paneLabel, analysisSelectionAvailability, returnCarry: origin?.carried,
-  }), [queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry, detailExpanded, setDetailExpanded, visibleUrl, appliedUrl, pathname, route, platformScreen, pageNavigation, routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin, currentSpace, scopeView, scopeGeneration, scopeValidationId, retryScope, mode, paneId, paneLabel, analysisSelectionAvailability, origin]);
+  }), [queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry, detailExpanded, setDetailExpanded, visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin, currentSpace, scopeView, scopeGeneration, scopeValidationId, retryScope, mode, paneId, paneLabel, analysisSelectionAvailability, origin]);
   return { screen, sidebarSpace, resolveEntryLink, initialSavedView };
 }

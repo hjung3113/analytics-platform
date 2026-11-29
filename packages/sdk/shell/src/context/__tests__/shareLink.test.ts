@@ -50,7 +50,6 @@ describe('buildShareLink', () => {
     ['a missing route param', { route: { ...detail, params: {} } }, 'missing-param'],
     ['an empty route param', { route: { ...detail, params: { id: '' } } }, 'missing-param'],
     ['a serializer error', { absoluteUrl: () => { throw new Error('boom'); } }, 'serialize'],
-    ['an address over the bound', { maxLength: 20 }, 'too-long'],
   ] as const)('conditions with %s is not ok (%s), never a bare path', (_name, over, reason) => {
     expect(buildShareLink({ ...base, kind: 'conditions', ...over })).toEqual({ ok: false, reason });
   });
@@ -63,12 +62,14 @@ describe('buildShareLink', () => {
     expect(short.ok).toBe(true);
     const limit = short.ok ? short.href.length + 5 : 0;
     expect(buildShareLink({ ...base, kind: 'conditions', maxLength: limit }).ok).toBe(true);
-    expect(buildShareLink({ ...hidden, kind: 'conditions', maxLength: limit })).toEqual({ ok: false, reason: 'too-long' });
+    expect(buildShareLink({ ...hidden, kind: 'conditions', maxLength: limit })).toEqual({
+      ok: false, reason: 'too-long', appHref: '/mars/home?v=1&scopeId=MEM&from=2026-10-20T09%3A00%3A00&to=2026-10-23T18%3A00%3A00&lineNames=L1&selectedEquipmentIds=e1&selectedEquipmentIds=e2&q=x&filter=a%3A1%2C2&filter=b',
+    });
     expect(buildShareLink({ ...hidden, kind: 'menu' })).toEqual({ ok: true, href: 'https://app.test/base/mars/home' });
   });
 
   it('menu over the bound is also refused', () => {
-    expect(buildShareLink({ ...base, kind: 'menu', maxLength: 5 })).toEqual({ ok: false, reason: 'too-long' });
+    expect(buildShareLink({ ...base, kind: 'menu', maxLength: 5 })).toEqual({ ok: false, reason: 'too-long', appHref: '/mars/home' });
   });
 
   it.each([['Korean', '가'], ['tilde', '~'], ['percent', '%'], ['hash', '#'], ['slash', '/'], ['backslash', '\\'], ['punctuation', "!'()*"]])(

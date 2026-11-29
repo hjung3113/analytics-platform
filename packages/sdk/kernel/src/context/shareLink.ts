@@ -3,9 +3,10 @@ import { pathFor, routeParamNames, type RouteMatch } from '../registry/registry'
 
 export type ShareLinkKind = 'menu' | 'conditions';
 export type ShareLinkFailure = 'no-route' | 'missing-param' | 'serialize' | 'too-long';
-export type ShareLinkResult = { ok: true; href: string } | { ok: false; reason: ShareLinkFailure };
+export type ShareLinkResult = { ok: true; href: string } | { ok: false; reason: Exclude<ShareLinkFailure, 'too-long'> }
+  | { ok: false; reason: 'too-long'; appHref: string };
 
-/** Default bound on the copied address; longer addresses are refused, never truncated (06 §6.4 / kernel.md §11). */
+/** Default bound on the copied address; longer addresses return the app href for snapshot issuance (06 §6.4 / kernel.md §11). */
 export const SHARE_LINK_MAX_LENGTH = 4000;
 export const NAVIGATION_URL_MAX_LENGTH = 8000;
 
@@ -28,15 +29,17 @@ export function buildShareLink({ kind, route, global, page, pageOverride, absolu
   if (route === null) return { ok: false, reason: 'no-route' };
   if (routeParamNames(route.menu.path).some(name => !route.params[name])) return { ok: false, reason: 'missing-param' };
   let href: string;
+  let appHref: string;
   try {
     const applied = pageOverride === undefined ? [...page] : [
       ...page.filter(([key]) => !Object.hasOwn(pageOverride, key)),
       ...Object.entries(pageOverride).flatMap(([key, value]): Pair[] =>
         value && route.menu.pageKeys?.includes(key) ? [[key, value]] : []),
     ];
-    href = absoluteUrl(pathFor(route.menu, route.params) + (kind === 'conditions' ? buildQuery(global, withoutReturnTo(applied)) : ''));
+    appHref = pathFor(route.menu, route.params) + (kind === 'conditions' ? buildQuery(global, withoutReturnTo(applied)) : '');
+    href = absoluteUrl(appHref);
   } catch {
     return { ok: false, reason: 'serialize' };
   }
-  return href.length > maxLength ? { ok: false, reason: 'too-long' } : { ok: true, href };
+  return href.length > maxLength ? { ok: false, reason: 'too-long', appHref } : { ok: true, href };
 }

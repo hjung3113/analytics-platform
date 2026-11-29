@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { resultSchema as result } from './result.ts';
 import { groupMemberSchema, jsonBytes } from './service-ports.ts';
 import type { JsonValue } from './service-ports.ts';
 
@@ -391,10 +392,6 @@ const groupEntry = z.strictObject({
   members: z.array(groupMemberSchema),
   capabilities: z.strictObject({ canView: z.boolean(), canEditMembers: z.boolean(), canRename: z.boolean(), canDelete: z.boolean() }),
 });
-
-/** `Result<T>` of the port. Domain failures are 200 entries; auth and transport failures are HTTP statuses the adapter maps to `unavailable`. */
-const result = <T extends z.ZodType>(value: T) =>
-  z.union([z.strictObject({ ok: z.literal(true), value }), z.strictObject({ ok: z.literal(false), reason: z.enum(['conflict', 'forbidden', 'unavailable', 'invalid']), detail: z.string().optional() })]);
 
 /** Per-row outcome of an import, matched by `legacyKey`. Only rows with an `id` are committed: the client acknowledges exactly those. Local originals are never removed, acknowledged or not (ADR-0099 section 4). */
 const importRowResult = z.union([
