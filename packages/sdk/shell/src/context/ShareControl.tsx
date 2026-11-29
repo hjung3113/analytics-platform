@@ -1,5 +1,6 @@
-import { ChevronDown, Link2 } from 'lucide-react';
+import { ChevronDown, Link2, Loader2 } from 'lucide-react';
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { SHARE_SNAPSHOT_ID_PATTERN, type ShareSnapshotIssued } from '@ap/contracts';
 import { useI18n } from '@ap/kernel';
 import { useHoldsPanels, useHostPlatform } from '@ap/kernel/host';
@@ -20,6 +21,7 @@ const TEXT = {
     shortFailed: '짧은 링크를 만들지 못했습니다. 조건 링크도 너무 길어 복사하지 않았습니다. 잠시 뒤 다시 시도하세요.',
     serialize: '조건 링크를 만들지 못했습니다. 적용된 조건을 확인한 뒤 다시 시도하세요.',
     menuUnavailable: '메뉴 주소를 만들지 못했습니다. 화면 주소의 필수 값을 확인한 뒤 다시 시도하세요.',
+    issuing: '짧은 링크를 만드는 중입니다…',
     field: '복사할 링크', retry: '다시 시도', close: '닫기',
   },
   en: {
@@ -32,6 +34,7 @@ const TEXT = {
     shortFailed: 'Could not create a short link. The conditions link was too long to copy. Try again shortly.',
     serialize: 'Could not build the conditions link. Check the applied conditions and try again.',
     menuUnavailable: 'Could not build the menu address. Check the required values of this screen and try again.',
+    issuing: 'Creating a short link…',
     field: 'Link to copy', retry: 'Retry', close: 'Close',
   },
 } as const;
@@ -43,6 +46,8 @@ type IssuedLinks = Map<string, ShareSnapshotIssued>;
 type ShareOperation = { phase: 'idle' | 'busy'; issued: IssuedLinks } | { phase: 'released' };
 const ShareSession = createContext<{
   busy: boolean;
+  /** True only while the snapshot port is issuing; the trigger that started it may already be gone. */
+  issuing: boolean;
   fallback: CopyTarget | null;
   share: (kind: ShareLinkKind) => Promise<void>;
   close: () => void;
@@ -75,6 +80,7 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
   const { issued } = owner;
   const operation = useRef<ShareOperation>({ phase: 'released' });
   const [busyFor, setBusyFor] = useState<IssuedLinks | null>(null);
+  const [issuingFor, setIssuingFor] = useState<IssuedLinks | null>(null);
   useLayoutEffect(() => {
     operation.current = { phase: 'idle', issued };
     return () => { operation.current = { phase: 'released' }; issued.clear(); };
@@ -118,6 +124,7 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
     if (cached && cached.expiresAt > Date.now()) return { kind: 'short', link: absoluteUrl(`/share/${cached.id}`), source };
 
     issued.delete(source);
+    setIssuingFor(issued);
     try {
       const result = await shareSnapshotStore.issue({ menuId, href: source });
       if (!active() || !result.ok) return null;
@@ -129,6 +136,8 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
     } catch {
       // A host port can reject; the caller surfaces the same issuance warning as a returned failure.
       return null;
+    } finally {
+      setIssuingFor(current => current === issued ? null : current);
     }
   };
 
@@ -165,7 +174,25 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
     setField(null);
     await copyTarget(fallback);
   });
-  return <ShareSession.Provider value={{ busy: busyFor === issued, fallback, share, close: () => setField(null), retry }}>{children}</ShareSession.Provider>;
+  const issuing = issuingFor === issued;
+  return <ShareSession.Provider value={{ busy: busyFor === issued, issuing, fallback, share, close: () => setField(null), retry }}>
+    {children}
+    {/* Stays mounted outside the folded menu and the actions popover, which close on the click that starts issuing.
+        Portalled to the body like the QueryBar status region, so a modal's hideOthers never mutes it or reshapes what it hides. */}
+    {typeof document !== 'undefined' && createPortal(<span aria-live="polite" data-share-issuing-status className="sr-only">{issuing ? text.issuing : ''}</span>, document.body)}
+  </ShareSession.Provider>;
+}
+
+/** Whether this bar's share session is issuing a short link; false outside a session. */
+export function useShareIssuing() {
+  return useContext(ShareSession)?.issuing ?? false;
+}
+
+/** Swaps a share trigger's icon for a spinner of the same size while a short link is issued. */
+export function ShareIssuingIcon({ className = 'size-4', children }: { className?: string; children: ReactElement }) {
+  return useShareIssuing()
+    ? <Loader2 className={`${className} animate-spin motion-reduce:animate-none`} aria-hidden />
+    : children;
 }
 
 /** The main button copies applied conditions (kernel.md §11). The menu adds the menu-only address. */
@@ -173,13 +200,13 @@ export function ShareControl({ compact = false, align = 'end', overflowRef, rend
   compact?: boolean;
   align?: 'start' | 'end';
   overflowRef?: RefObject<HTMLButtonElement | null>;
-  renderOverflow?: (share: { label: string; description: string; busy: boolean; copy(): void }) => ReactElement;
+  renderOverflow?: (share: { label: string; description: string; busy: boolean; issuing: boolean; copy(): void }) => ReactElement;
   fallbackAtActions?: boolean;
 }) {
   const { lang } = useI18n();
   const text = TEXT[lang];
   const id = useId();
-  const { busy, share } = useShareControlSession();
+  const { busy, issuing, share } = useShareControlSession();
   const measuring = useContext(MeasuringContext);
   const origin = useRef<'main' | 'chevron'>('main');
   const mainRef = useRef<HTMLButtonElement>(null);
@@ -192,12 +219,18 @@ export function ShareControl({ compact = false, align = 'end', overflowRef, rend
   const conditionsHelpId = `${id}-conditions-help`;
   const menuHelpId = `${id}-menu-help`;
   const control = renderOverflow && overflowRef
-    ? renderOverflow({ label: text.conditions, description: text.conditionsHelp, busy, copy: () => copyFrom('conditions', 'main') })
+    ? renderOverflow({ label: text.conditions, description: text.conditionsHelp, busy, issuing, copy: () => copyFrom('conditions', 'main') })
     : <span role="group" aria-label={text.group} className="flex items-center">
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button ref={mainRef} type="button" variant="secondary" size="toolbar" aria-describedby={conditionsHelpId} aria-disabled={busy || undefined} onClick={() => copyFrom('conditions', 'main')}>
-            {!compact && <Link2 className="size-3.5" aria-hidden />}{text.conditions}
+          <Button ref={mainRef} type="button" variant="secondary" size="toolbar" className={compact ? 'relative' : undefined} aria-describedby={conditionsHelpId}
+            aria-disabled={busy || undefined} aria-busy={issuing || undefined} onClick={() => copyFrom('conditions', 'main')}>
+            {/* The label keeps its width while issuing: the full button swaps the link icon, the compact one overlays the spinner. */}
+            {!compact && <ShareIssuingIcon className="size-3.5"><Link2 className="size-3.5" aria-hidden /></ShareIssuingIcon>}
+            <span className={compact && issuing ? 'opacity-0' : undefined}>{text.conditions}</span>
+            {compact && issuing && <span aria-hidden className="absolute inset-0 grid place-items-center">
+              <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+            </span>}
           </Button>
         </TooltipTrigger>
         <TooltipContent size="sm">{text.conditionsHelp}</TooltipContent>

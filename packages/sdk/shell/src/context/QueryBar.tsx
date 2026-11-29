@@ -13,7 +13,7 @@ import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent,
 import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { useSessionKey } from '../frame/sessionKey';
 import { SHELL_MESSAGES } from '../messages';
-import { ShareControl, ShareControlSession } from './ShareControl';
+import { ShareControl, ShareControlSession, ShareIssuingIcon } from './ShareControl';
 import { QueryHistoryControl } from './QueryHistoryControl';
 import { SavedViewControl } from '../saved-view/SavedViewControl';
 import { QueryBarTools, type QueryBarTool } from './queryBarTools';
@@ -274,9 +274,9 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {(!workspace || !expanded && builtInHistory) && stableHistory.present && <span ref={stableHistory.adopt} className={workspace ? 'hidden' : 'contents'} />}
     {(!workspace || !expanded && builtInView) && stableView.present && <span ref={stableView.adopt} className={workspace ? 'hidden' : 'contents'} />}
     {editing && (!workspace || !expanded) && applyAction}
-    <ShareControl overflowRef={overflow} align="end" renderOverflow={({ label: shareLabel, description: shareDescription, busy, copy }) => <DropdownMenu modal={false}>
+    <ShareControl overflowRef={overflow} align="end" renderOverflow={({ label: shareLabel, description: shareDescription, busy, issuing, copy }) => <DropdownMenu modal={false}>
       <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
-        <DropdownMenuTrigger asChild><Button ref={overflow} type="button" variant="ghost" size="icon-sm" aria-label={m('queryActionsLabel')} title={m('queryActionsLabel')}><MoreHorizontal className="size-4" aria-hidden /></Button></DropdownMenuTrigger>
+        <DropdownMenuTrigger asChild><Button ref={overflow} type="button" variant="ghost" size="icon-sm" aria-label={m('queryActionsLabel')} title={m('queryActionsLabel')} aria-busy={issuing || undefined}><ShareIssuingIcon><MoreHorizontal className="size-4" aria-hidden /></ShareIssuingIcon></Button></DropdownMenuTrigger>
       </TooltipTrigger><TooltipContent>{m('queryActionsLabel')}</TooltipContent></Tooltip></TooltipProvider>
       <DropdownMenuContent align="end" onCloseAutoFocus={event => {
         if (nextTool.current === null) return;
