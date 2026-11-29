@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
 import {
   type ArchivePermissionGroup, type CreatePermissionGroup, type ListPermissionGroupsQuery,
@@ -16,6 +16,7 @@ import type { IdempotencyService } from '../core/idempotency/idempotency-service
 import { type ActorContext, type CheckService, capabilitiesOf } from './check-service.js';
 
 import { assertLinkedGroupChange } from './department-rule-policy.js';
+import { activeGrantPredicate } from './grant-predicates.js';
 
 type Group = typeof permissionGroups.$inferSelect;
 export type GroupService = ReturnType<typeof createGroupService>;
@@ -96,8 +97,7 @@ export function createGroupService(deps: { db: Db; checkService: CheckService; a
       .sort((a, b) => a.display_name.localeCompare(b.display_name) || a.actor_id.localeCompare(b.actor_id));
     const [count] = admin ? await tx.select({ count: sql<number>`count(*)::int` }).from(permissionGrants).where(and(
       eq(permissionGrants.workspaceId, actor.workspace_id), eq(permissionGrants.permissionGroupId, group.id),
-      isNull(permissionGrants.revokedAt), isNull(permissionGrants.supersededAt),
-      or(isNull(permissionGrants.expiresAt), gt(permissionGrants.expiresAt, new Date())),
+      activeGrantPredicate(new Date()),
     )) : [];
     return permissionGroupItemSchema.parse({
       id: group.id, name: group.name, description: group.description, kind: group.kind, owner,

@@ -1,10 +1,11 @@
 import type { CapabilityName, PermissionScopeCatalogCandidate } from '@ap/feature-shared';
-import { and, eq, gt, isNull, or } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { permissionGrants } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import type { CapabilityRegistry } from './capability-registry.js';
 import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
+import { activeGrantPredicate } from './grant-predicates.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 
 export interface GrantScope {
@@ -86,8 +87,7 @@ export async function activeSiteGrants(tx: Tx, workspaceId: string, actorId: str
     eq(permissionGrants.workspaceId, workspaceId), eq(permissionGrants.actorId, actorId),
     eq(permissionGrants.capability, 'scope.read'),
     or(eq(permissionGrants.scopeKind, 'site'), eq(permissionGrants.scopeKind, 'site_room')),
-    isNull(permissionGrants.revokedAt), isNull(permissionGrants.supersededAt),
-    or(isNull(permissionGrants.expiresAt), gt(permissionGrants.expiresAt, new Date())),
+    activeGrantPredicate(new Date()),
   ));
   return rows.filter((row) => isGrantEligibleForAuthorization(row, row.capability, capabilities));
 }

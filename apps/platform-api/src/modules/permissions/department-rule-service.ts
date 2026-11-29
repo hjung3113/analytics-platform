@@ -1,5 +1,5 @@
 import { ROLE_LEVEL_VALUES, type CapabilityName } from '@ap/feature-shared';
-import { and, asc, eq, gt, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { departmentRules, permissionGrants, permissionGroups } from '../../db/schema/permission.js';
@@ -14,6 +14,7 @@ import { capabilitiesOf, type ActorContext, type CheckService } from './check-se
 import { departmentRuleCapabilityError } from './department-rule-policy.js';
 import { directGrantPreflight } from './direct-grant-preflight.js';
 import { writePermissionGrant } from './grant-command.js';
+import { activeGrantPredicate } from './grant-predicates.js';
 import { permissionGroupMembers } from './group-service.js';
 import { revokePermissionGrant } from './revoke-command.js';
 import type { ScopeCatalog } from './scope-catalog.js';
@@ -271,8 +272,7 @@ export function createDepartmentRuleService(deps: Deps) {
       .where(and(
         eq(permissionGrants.workspaceId, login.workspaceId), eq(permissionGrants.actorId, login.actorId),
         ne(departmentRules.department, login.department),
-        isNull(permissionGrants.revokedAt), isNull(permissionGrants.supersededAt),
-        or(isNull(permissionGrants.expiresAt), gt(permissionGrants.expiresAt, new Date())),
+        activeGrantPredicate(new Date()),
       ))
       .orderBy(asc(departmentRules.id), asc(permissionGrants.id));
     const batches = new Map<string, { rule: Rule; grantIds: string[] }>();
