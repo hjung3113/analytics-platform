@@ -587,9 +587,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
         const { headerState, clear } = table.options.meta as SelectionMeta;
         return <Checkbox aria-label={headerState ? m('tableSelectAllClear') : m('tableSelectAllPage')}
           checked={headerState ? (headerState === 'all' ? true : 'indeterminate') : table.getIsAllPageRowsSelected() ? true : table.getIsSomePageRowsSelected() ? 'indeterminate' : false}
-          onCheckedChange={v => headerState ? clear() : table.toggleAllPageRowsSelected(v === true)} className="size-3.5 border-border-control" />;
+          onCheckedChange={v => headerState ? clear() : table.toggleAllPageRowsSelected(v === true)} className="size-3.5" />;
       },
-      cell: ({ row }) => <Checkbox aria-label={m('tableSelectRow', { id: row.id })} checked={row.getIsSelected()} onCheckedChange={v => row.toggleSelected(v === true)} className="size-3.5 border-border-control" />,
+      cell: ({ row }) => <Checkbox aria-label={m('tableSelectRow', { id: row.id })} checked={row.getIsSelected()} onCheckedChange={v => row.toggleSelected(v === true)} className="size-3.5" />,
     } as ColumnDef<T>] : []),
     // 크게 widens the DEFAULT widths by the font ratio; a width the user dragged is stored in `preferences.sizing` and wins over it.
     ...toGroupedColumnDefs(treeOrder ? treeOrder.flatMap(id => p.columns.filter(c => c.id === id)) : p.columns, p.columnGroups, c => leafDefs.get(c.id)!),
@@ -909,7 +909,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     const name = nameOf(c);
     return <li key={c.id} data-column-pref-row className={cn('flex items-center gap-2', dragOver?.id === c.id && 'opacity-60', dragOver && dragOver.id !== c.id && dragOver.index === at && group.some(g => g.id === dragOver.id) && 'border-t border-t-border-control')}>
       <span role="presentation" aria-hidden className="shrink-0 cursor-grab touch-none text-text-muted" onPointerDown={e => startDrag(e, c, group)}><GripVertical className="size-3.5" /></span>
-      {!isGroup && c.getCanHide() ? <Checkbox id={`${columnPrefsId}-${c.id}-visible`} checked={c.getIsVisible()} onCheckedChange={v => c.toggleVisibility(v === true)} className="size-3.5 border-border-control" /> : <span className="size-3.5 shrink-0" aria-hidden />}
+      {!isGroup && c.getCanHide() ? <Checkbox id={`${columnPrefsId}-${c.id}-visible`} checked={c.getIsVisible()} onCheckedChange={v => c.toggleVisibility(v === true)} className="size-3.5" /> : <span className="size-3.5 shrink-0" aria-hidden />}
       <div className="min-w-0 flex-1">{editable && groupEditor.draft.kind === 'rename' && groupEditor.draft.id === c.id
         ? <ColumnGroupRename name={groupEditor.draft.name} onName={groupEditor.setName} onSave={saveGroupName} onCancel={() => closeGroupEditor()} />
         : !isGroup && c.getCanHide() ? <Label htmlFor={`${columnPrefsId}-${c.id}-visible`}>{name}</Label> : <span className="block truncate text-sm" title={name}>{name}</span>}</div>
