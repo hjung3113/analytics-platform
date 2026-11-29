@@ -61,6 +61,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it('wraps visible Korean toast text at word boundaries', () => {
+  render(tree(sessionAdapter(testSession(['platform:view'])).adapter));
+  const message = '짧은 링크를 만들지 못했습니다.';
+  act(() => { host.toast(message, { tone: 'warning' }); });
+  const visible = screen.getAllByText(message).find(element => element.closest('[data-toast-item]'));
+  expect(visible).toHaveClass('break-keep');
+});
+
 describe('shell toasts belong to one session generation (#2075)', () => {
   it.each([
     ['another user', testSession(['platform:view'], { user: { id: 'u2', name: 'u2' } })],

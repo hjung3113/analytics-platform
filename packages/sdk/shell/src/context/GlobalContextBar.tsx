@@ -9,7 +9,7 @@ import { CONTEXT_LABELS, labelledCondition, useEquipmentAxes, useI18n, useMessag
 import { useHostPlatform } from '@ap/kernel/host';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, formatPeriod, periodDates, periodFromDates, type GlobalContext } from '@ap/contracts';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
-import { ShareControl } from './ShareControl';
+import { ShareControl, ShareControlSession } from './ShareControl';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { useSessionKey } from '../frame/sessionKey';
 import { WorkspaceQueryBarRow, querySummaryItems, presetOutsideAxes, summaryPreset, useRegisterContextEditorFocus, type QuerySummaryItem } from '@ap/components';
@@ -42,8 +42,10 @@ export function GlobalContextBar({ label, whenEmpty = null }: {
 } = {}) {
   const { route, screenMode } = useHostPlatform();
   const hideViewSlot = screenMode === 'pane' && route?.menu.query?.mode === 'apply' && route.menu.query.autoApplyDefault === true;
-  return route?.menu.query?.mode === 'apply' ? <QueryBar label={label} historySlot={<QueryHistoryControl />} viewSlot={hideViewSlot ? null : <SavedViewControl />} /> : <WorkspaceQueryBarRow render={(_active, _pinText, live) =>
-    <LiveContextBar label={label} whenEmpty={whenEmpty} line={screenMode === 'main' ? live : undefined} />} />;
+  return route?.menu.query?.mode === 'apply' ? <QueryBar label={label} historySlot={<QueryHistoryControl />} viewSlot={hideViewSlot ? null : <SavedViewControl />} /> : <ShareControlSession>
+    <WorkspaceQueryBarRow render={(_active, _pinText, live) =>
+      <LiveContextBar label={label} whenEmpty={whenEmpty} line={screenMode === 'main' ? live : undefined} />} />
+  </ShareControlSession>;
 }
 
 function LiveContextBar({ label, whenEmpty, line }: {

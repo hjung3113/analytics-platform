@@ -1,7 +1,7 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
 import { lazy, Suspense, useRef } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type AccessRequestState } from '@ap/kernel';
-import { isImplementedMenu, ScreenContentLoading, useArrivalFocus, useHostPlatform } from '@ap/kernel/host';
+import { isImplementedMenu, ScreenContentLoading, useArrivalFocus, useHostPlatform, useShareArrival } from '@ap/kernel/host';
 import { LoadingBlock, Panel, PlatformPage, PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import { menuPermissions, type Permission } from '@ap/contracts';
@@ -15,6 +15,7 @@ import { useSessionKey } from '../frame/sessionKey';
 
 // The board is a lazy chunk: only `/board` needs it, and the start-up chunk stays without it (#821, `pnpm check:lazy-chunks`).
 const BoardHost = lazy(() => import('../board/BoardHost').then(module => ({ default: module.BoardHost })));
+const screenLoading = <div className="p-5"><LoadingBlock rows={6} height={320} /></div>;
 
 /**
  * The main screen's outlet: `ScreenOutlet` for the URL-bound screen, and the analysis board (a platform screen, docs/16) beside it. The board is mounted
@@ -27,11 +28,10 @@ export function RouteOutlet() {
   const { mounted, maximized, floating } = useBoardPresentationSync();
   // Own boundaries, so the outlet works without the shell's (tests, other hosts); the fallback matches the shell's page fallback. The ordinary screen
   // has its own: a lazy screen that suspends under a shared boundary makes React hide the mounted board sibling and re-run its layout effects (ECharts disposed).
-  const fallback = <div className="p-5"><LoadingBlock rows={6} height={320} /></div>;
   return <>
-    {!maximized && <Suspense fallback={<>{fallback}<ScreenContentLoading /></>}><ScreenOutlet /></Suspense>}
+    {!maximized && <Suspense fallback={<>{screenLoading}<ScreenContentLoading /></>}><ScreenOutlet /></Suspense>}
     {/* A stale board chunk (or a board render throw) shows a retry in place of the open or windowed board; only a really minimized board draws nothing. The rail and the screen stay (#1876). */}
-    {mounted && <ShellBoundary fallback={maximized || floating ? undefined : null}><Suspense fallback={maximized ? fallback : null}><BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} /></Suspense></ShellBoundary>}
+    {mounted && <ShellBoundary fallback={maximized || floating ? undefined : null}><Suspense fallback={maximized ? screenLoading : null}><BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} /></Suspense></ShellBoundary>}
   </>;
 }
 
@@ -41,10 +41,11 @@ export function RouteOutlet() {
  * chain for that pane's menu, so a denied pane shows its own permission state.
  */
 export function ScreenOutlet() {
-  const { route, contractError, can, url, global, metricInit, setGlobal, currentSpace, reportError } = useHostPlatform();
+  const { route, platformScreen, contractError, can, url, global, metricInit, setGlobal, currentSpace, reportError } = useHostPlatform();
   const sessionKey = useSessionKey();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
+  if (platformScreen === 'share') return <ShareArrivalScreen />;
   if (!route) return <KernelMessage heading={t('notFoundTitle')} icon={<FileQuestion className="size-4" aria-hidden />} title={t('notFound')} body={<span className="t-mono">{url}</span>} extra={<OpenPaletteButton />} />;
   // An alias address is replaced by the canonical one right after this render (ADR-0093): the screen waits, so nothing queries on the legacy path.
   if (route.viaAlias) return null;
@@ -87,6 +88,27 @@ export function ScreenOutlet() {
       {screen}
     </PlatformPageBodyBoundary.Provider>
   </RouteErrorBoundary>;
+}
+
+function ShareArrivalScreen() {
+  const arrival = useShareArrival();
+  const home = useHomeHref();
+  const { t } = useI18n();
+  const m = useMessages(SHELL_MESSAGES);
+  if (arrival.kind === 'loading') return screenLoading;
+  if (arrival.kind === 'done') return null;
+
+  const icon = <Link2Off className="size-4" aria-hidden />;
+  return <div className="grid min-h-full place-items-center p-5">
+    {arrival.kind === 'unavailable'
+      ? <StateMessage icon={icon} title={m('shareUnavailableTitle')} body={m('shareUnavailableBody')}
+          action={<Button asChild size="sm" variant="secondary"><PlatformLink href={home ?? '/'}>{t('goToHome')}</PlatformLink></Button>} />
+      : <StateMessage icon={icon} tone="warning" title={m('shareErrorTitle')} body={m('shareErrorBody')}
+          action={<Button type="button" size="sm" variant="secondary" onClick={event => {
+            focusPageFallback(event.currentTarget);
+            arrival.retry();
+          }}>{t('retry')}</Button>} />}
+  </div>;
 }
 
 /** No menu chrome or Scope/query slots: these screens can have no route or no permission to mount menu content. */

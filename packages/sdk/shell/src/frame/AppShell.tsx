@@ -67,8 +67,8 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
   const proposalMode = review?.proposal.view.visibility.kind === 'official' ? 'edit' : 'publication';
   const reviewMode = review?.approved ? 'comparison' : proposalMode;
 
-  // The board is a platform screen like the home and global utilities: no business-system sidebar (docs/16 §4).
-  const globalScreen = platformScreen === 'board' || (route !== null && registry.spaceOf(route.menu) === null);
+  // Platform screens and the global utilities have no business-system sidebar (docs/16 §4).
+  const globalScreen = platformScreen !== null || (route !== null && registry.spaceOf(route.menu) === null);
   const showSidebar = sidebarSpace !== null && !globalScreen;
   // Registry screens outside every space (home, 내 활동, 공지) draw the platform sidebar; the board and unmatched paths do not (ADR-0070).
   const showPlatformSidebar = route !== null && registry.spaceOf(route.menu) === null;
@@ -268,7 +268,7 @@ function ToastItem({ toast: tst }: { toast: Toast }) {
     className={cn('pointer-events-auto flex items-start gap-2 rounded-md border bg-surface-card px-3 py-2.5 text-xs shadow-lg',
       tst.tone === 'danger' ? 'border-accent-danger' : tst.tone === 'warning' ? 'border-accent-warn' : 'border-border-strong')}>
     <Icon className={cn('mt-0.5 size-4 shrink-0', tst.tone === 'danger' ? 'text-accent-danger' : tst.tone === 'warning' ? 'text-accent-warn' : 'text-accent-primary')} aria-hidden />
-    <span className="flex-1">{tst.text}
+    <span className="flex-1 break-keep">{tst.text}
       {/* Same named detail as StateMessage's server detail (#304 F2): the original stays visible, outside the body. */}
       {tst.detail && <span role="note" aria-label={t('serverDetail')} className="mt-0.5 block max-w-full break-all text-tiny">{tst.detail}</span>}
     </span>

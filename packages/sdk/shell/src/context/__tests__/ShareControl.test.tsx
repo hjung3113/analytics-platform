@@ -2,9 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type MenuViewPanels, type PanelInstance } from '@ap/contracts';
+import { groupId, spaceId, type MenuViewPanels, type PanelInstance, type ShareSnapshotStore } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
-import { createRegistry, I18nProvider, PlatformProvider, useSavedViewPanels, useSavedViewSupport } from '@ap/kernel';
+import { createBasePathLocation, createRegistry, I18nProvider, PlatformProvider, useSavedViewPanels, useSavedViewSupport } from '@ap/kernel';
 import * as kernelHost from '@ap/kernel/host';
 import { useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace, useToastsForTest } from '@ap/kernel/testing';
@@ -260,6 +260,186 @@ describe('QueryBar sharing', () => {
   });
 });
 
+
+describe('short condition sharing (#1869)', () => {
+  const BASE_PATH = '/platform';
+  const START = '/mars/query?v=1&scopeId=MEM&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00&roomNames=PHOTO';
+  const selection = Array.from({ length: 380 }, (_, index) => `SYNTH-EQP-${String(index).padStart(4, '0')}`).join(',');
+  const LONG = `${START}&selectedEquipmentIds=${selection.replaceAll(',', '%2C')}`;
+  const SNAPSHOT_ID = '0123456789AbCdEf';
+  const shortUrl = () => `${window.location.origin}${BASE_PATH}/share/${SNAPSHOT_ID}`;
+  const SUCCESS = '조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, 30일 뒤 만료됩니다.';
+  const FAILED = '짧은 링크를 만들지 못했습니다. 조건 링크도 너무 길어 복사하지 않았습니다. 잠시 뒤 다시 시도하세요.';
+
+  function mountWithStore(issue: ShareSnapshotStore['issue'], path = LONG) {
+    const location = createBasePathLocation(BASE_PATH);
+    window.history.replaceState(null, '', BASE_PATH + path);
+    let notify: (() => void) | undefined;
+    const activeAdapter = testAdapter({
+      session: () => session, validateScope: adapter.validateScope,
+      subscribe: listener => { notify = listener; return () => { notify = undefined; }; },
+    });
+    const store: ShareSnapshotStore = {
+      issue, open: async () => ({ ok: false, reason: 'unavailable' }), revoke: async () => ({ ok: false, reason: 'unavailable' }),
+    };
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={activeAdapter} location={location} shareSnapshots={store}><Probe /><GlobalContextBar /></PlatformProvider></I18nProvider>);
+    return () => act(() => notify?.());
+  }
+
+  function mockIssue() {
+    return vi.fn<ShareSnapshotStore['issue']>().mockImplementation(async () => ({
+      ok: true, value: { id: SNAPSHOT_ID, expiresAt: Date.now() + 60_000 },
+    }));
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  it('keeps copying v1 links that fit, even with a store', async () => {
+    const writeText = clipboard(async () => {});
+    const issue = mockIssue();
+    mountWithStore(issue, START);
+    fireEvent.click(main());
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS_CONDITIONS}`));
+    expect(writeText).toHaveBeenCalledWith(window.location.origin + BASE_PATH + START);
+    expect(issue).not.toHaveBeenCalled();
+  });
+
+  it('issues from the app-relative applied link and copies the short link under the deployment base path', async () => {
+    const writeText = clipboard(async () => {});
+    const issue = mockIssue();
+    mountWithStore(issue, LONG + '&returnTo=%2Forigin&variant=b');
+    fireEvent.click(main());
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS}`));
+    expect(issue).toHaveBeenCalledExactlyOnceWith({ menuId: 'query', href: LONG });
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(shortUrl());
+  });
+
+  it.each(['unavailable', 'conflict', 'invalid', 'forbidden'] as const)('warns without copying or opening a fallback on %s', async reason => {
+    const writeText = clipboard(async () => {});
+    mountWithStore(vi.fn<ShareSnapshotStore['issue']>().mockResolvedValue({ ok: false, reason, detail: 'private issue detail' }));
+    fireEvent.click(main());
+    await waitFor(() => expect(toasts()).toBe(`warning:${FAILED}`));
+    expect(writeText).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox', { name: '복사할 링크' })).toBeNull();
+  });
+
+  it('keeps the refused short link available and retries copying the exact link', async () => {
+    const issue = mockIssue();
+    const writeText = clipboard(async () => { throw new DOMException('denied', 'NotAllowedError'); });
+    mountWithStore(issue);
+    fireEvent.click(main());
+    expect(await screen.findByRole('textbox', { name: '복사할 링크' })).toHaveValue(shortUrl());
+    expect(screen.getByRole('textbox', { name: '복사할 링크' })).toHaveAttribute('readonly');
+    writeText.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS}`));
+    expect(writeText.mock.calls).toEqual([[shortUrl()], [shortUrl()]]);
+    expect(issue).toHaveBeenCalledOnce();
+  });
+
+  it('closes the short fallback when the applied conditions change', async () => {
+    clipboard(async () => { throw new DOMException('denied', 'NotAllowedError'); });
+    mountWithStore(mockIssue());
+    fireEvent.click(main());
+    await screen.findByRole('textbox', { name: '복사할 링크' });
+    act(() => { platform.navigate(LONG + '&grain=hour'); });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '복사할 링크' })).toBeNull());
+  });
+
+  it('reuses a live snapshot when the same conditions are shared again from the folded menu', async () => {
+    const user = userEvent.setup();
+    const writeText = clipboard(async () => {});
+    const issue = mockIssue();
+    mountWithStore(issue);
+    fireEvent.click(main());
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS}`));
+    await user.click(screen.getByRole('button', { name: '조회 조건 접기' }));
+    await user.click(screen.getByRole('button', { name: '조회 조건 동작' }));
+    await user.click(screen.getByRole('menuitem', { name: '현재 조건 공유' }));
+    await waitFor(() => expect(writeText.mock.calls).toEqual([[shortUrl()], [shortUrl()]]));
+    expect(issue).toHaveBeenCalledOnce();
+  });
+
+  it('issues a fresh snapshot after the memoized snapshot expires', async () => {
+    const writeText = clipboard(async () => {});
+    const issue = mockIssue();
+    const now = vi.spyOn(Date, 'now');
+    const at = Date.now();
+    now.mockReturnValue(at);
+    mountWithStore(issue);
+    fireEvent.click(main());
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS}`));
+    now.mockReturnValue(at + 60_001);
+    fireEvent.click(main());
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(issue).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears the memo after a same-user session change', async () => {
+    const writeText = clipboard(async () => {});
+    const issue = mockIssue();
+    const changeSession = mountWithStore(issue);
+    fireEvent.click(main());
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS}`));
+    changeSession();
+    fireEvent.click(main());
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(issue).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['Scope', LONG.replace('scopeId=MEM', 'scopeId=FDRY')],
+    ['menu', LONG.replace('/mars/query', '/mars/live')],
+  ])('clears the memo after leaving and returning to the same %s', async (_boundary, away) => {
+    const writeText = clipboard(async () => {});
+    const issue = mockIssue();
+    mountWithStore(issue);
+    fireEvent.click(main());
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    act(() => { platform.navigate(away); });
+    act(() => { platform.navigate(LONG); });
+    fireEvent.click(main());
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(issue).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a pending issue response after a session change', async () => {
+    const writeText = clipboard(async () => {});
+    const issued = deferred<Awaited<ReturnType<ShareSnapshotStore['issue']>>>();
+    const changeSession = mountWithStore(() => issued.promise);
+    fireEvent.click(main());
+    changeSession();
+    await act(async () => { issued.resolve({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: Date.now() + 60_000 } }); });
+    expect(writeText).not.toHaveBeenCalled();
+    expect(toasts()).toBe('');
+  });
+
+  it('stays busy across issuance and clipboard writing and blocks duplicate clicks', async () => {
+    const issued = deferred<Awaited<ReturnType<ShareSnapshotStore['issue']>>>();
+    const copied = deferred<void>();
+    const writeText = clipboard(() => copied.promise);
+    const issue = vi.fn(() => issued.promise);
+    mountWithStore(issue);
+    fireEvent.click(main());
+    expect(main()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(main());
+    expect(issue).toHaveBeenCalledOnce();
+    expect(writeText).not.toHaveBeenCalled();
+    await act(async () => { issued.resolve({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: Date.now() + 60_000 } }); });
+    expect(writeText).toHaveBeenCalledOnce();
+    expect(main()).toHaveAttribute('aria-disabled', 'true');
+    expect(toasts()).toBe('');
+    fireEvent.click(main());
+    expect(writeText).toHaveBeenCalledOnce();
+    await act(async () => { copied.resolve(); });
+    expect(main()).not.toHaveAttribute('aria-disabled');
+    expect(toasts()).toContain(`info:${SUCCESS}`);
+  });
+});
 
 it('copies applied conditions directly from the folded overflow without a second trigger', async () => {
   const user = userEvent.setup();
