@@ -1,4 +1,4 @@
-// #2040: the pg SQLSTATE/constraint behind a driver or drizzle wrapper, shared by modules that map a named unique index.
+// #2040: the pg SQLSTATE/constraint behind a driver or Drizzle wrapper.
 /** The pg error behind a driver or drizzle wrapper. */
 function pgError(error: unknown): { code?: string; constraint?: string } | null {
   let current: unknown = error;
@@ -15,5 +15,9 @@ function pgError(error: unknown): { code?: string; constraint?: string } | null 
 export function isUniqueViolation(error: unknown, constraint: string): boolean {
   const pg = pgError(error);
   return pg?.code === '23505' && pg.constraint === constraint;
+}
+
+export function isDeadlock(error: unknown): boolean {
+  return pgError(error)?.code === '40P01';
 }
 

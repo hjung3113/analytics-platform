@@ -104,6 +104,7 @@ export const actors = coreSchema.table(
     // external_id: provider sub claim (FO ADR-0006); for seed actors we use a
     // stable handle like 'mock-admin-1' / 'system'.
     externalId: text('external_id').notNull(),
+    department: text('department'),
     email: text('email').notNull(),
     displayName: text('display_name').notNull(),
     roleLevel: text('role_level').notNull(),

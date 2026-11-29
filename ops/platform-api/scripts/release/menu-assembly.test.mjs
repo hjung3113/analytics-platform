@@ -202,6 +202,27 @@ test('production compose: backend passes MENU_* with empty defaults and mounts b
 
 const dockerCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' });
 test(
+  'release and production backend config forwards custom and blank OIDC department claims and preserves unset',
+  { skip: dockerCompose.status === 0 ? false : 'docker compose CLI is not installed' },
+  () => {
+    const env = { ...process.env, OIDC_DEPARTMENT_CLAIM: undefined };
+    for (const compose of [path('../../docker-compose.release.yml'), COMPOSE]) {
+      for (const claim of ['team_name', '', undefined]) {
+        const file = envFile({ ...BASE, OIDC_DEPARTMENT_CLAIM: claim });
+        const r = spawnSync(
+          'docker',
+          ['compose', '--env-file', file, '-f', compose, 'config', '--format', 'json'],
+          { encoding: 'utf8', env },
+        );
+        assert.equal(r.status, 0, r.stderr.replace(/(PASSWORD|SECRET)[^\n]*/g, '$1=…'));
+        const backend = JSON.parse(r.stdout).services.backend;
+        assert.equal(backend.environment.OIDC_DEPARTMENT_CLAIM ?? undefined, claim, compose);
+      }
+    }
+  },
+);
+
+test(
   'docker compose config shows the MENU_* variables and read-only mounts for a synthetic bundle',
   { skip: dockerCompose.status === 0 ? false : 'docker compose CLI is not installed' },
   () => {

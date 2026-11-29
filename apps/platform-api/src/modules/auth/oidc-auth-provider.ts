@@ -33,6 +33,7 @@ import {
   customFetch,
   discovery,
   enableNonRepudiationChecks,
+  fetchUserInfo,
   randomNonce,
   randomPKCECodeVerifier,
   randomState,
@@ -40,6 +41,7 @@ import {
   type DiscoveryRequestOptions,
 } from 'openid-client';
 
+import { DEFAULT_OIDC_DEPARTMENT_CLAIM } from '../../config.js';
 import { HttpError } from '../../lib/errors.js';
 import type {
   CompleteLoginInput,
@@ -83,6 +85,7 @@ export interface OidcProviderConfig {
   clientSecret: string;
   redirectUri: string;
   scopes: string;
+  departmentClaim?: string | undefined;
 }
 
 export interface OidcAuthProviderDeps {
@@ -90,6 +93,7 @@ export interface OidcAuthProviderDeps {
   nodeEnv: 'development' | 'test' | 'production';
   /** Test seam: overrides the global fetch used for discovery/token requests. */
   fetch?: typeof fetch;
+  warn?: (message: string) => void;
 }
 
 /** Returns a reason the discovered metadata cannot serve this provider, or
@@ -125,7 +129,8 @@ function discoveryMetadataProblem(
 }
 
 export async function createOidcAuthProvider(deps: OidcAuthProviderDeps): Promise<AuthProvider> {
-  const { issuerUrl, clientId, clientSecret, redirectUri, scopes } = deps.oidc;
+  const { issuerUrl, clientId, clientSecret, redirectUri, scopes,
+    departmentClaim = DEFAULT_OIDC_DEPARTMENT_CLAIM } = deps.oidc;
 
   // loadConfig() normally guarantees presence via superRefine; this curated
   // guard also covers config objects assembled programmatically (tests).
@@ -272,6 +277,7 @@ export async function createOidcAuthProvider(deps: OidcAuthProviderDeps): Promis
       currentUrl.search = search.toString();
 
       let idClaims: Record<string, unknown>;
+      let accessToken: string;
       try {
         const tokens = await authorizationCodeGrant(clientConfig, currentUrl, {
           pkceCodeVerifier: tx.verifier,
@@ -282,6 +288,7 @@ export async function createOidcAuthProvider(deps: OidcAuthProviderDeps): Promis
         const claims = tokens.claims();
         if (claims === undefined) return loginFailed();
         idClaims = claims as unknown as Record<string, unknown>;
+        accessToken = tokens.access_token;
       } catch {
         // The openid-client error chains carry IdP response bodies and token
         // material. Swallow entirely; the generic message below is all a
@@ -307,6 +314,19 @@ export async function createOidcAuthProvider(deps: OidcAuthProviderDeps): Promis
             ? preferredUsername
             : (email.split('@')[0] ?? email);
 
+      let departmentValue: unknown = idClaims[departmentClaim];
+      if (!Object.hasOwn(idClaims, departmentClaim)) {
+        try {
+          // The shared Configuration applies the same request timeout and TLS rules as token exchange.
+          const userInfo = await fetchUserInfo(clientConfig, accessToken, sub);
+          departmentValue = Object.hasOwn(userInfo, departmentClaim) ? userInfo[departmentClaim] : undefined;
+        } catch {
+          // A failed lookup leaves this login's department unknown. The error can contain IdP data.
+          deps.warn?.('OIDC UserInfo department lookup failed');
+        }
+      }
+      const department = typeof departmentValue === 'string' ? departmentValue.trim() : '';
+
       const raw_claims: Record<string, unknown> = {};
       for (const key of RAW_CLAIM_ALLOWLIST) {
         const value = idClaims[key];
@@ -318,6 +338,7 @@ export async function createOidcAuthProvider(deps: OidcAuthProviderDeps): Promis
         email,
         display_name: displayName,
         raw_claims,
+        ...(department && !department.includes('\u0000') ? { department } : {}),
         returnTo: sanitizeReturnTo(tx.returnTo),
         clearCookies: [{ name: OIDC_TX_COOKIE_NAME, path: '/auth' }],
       };

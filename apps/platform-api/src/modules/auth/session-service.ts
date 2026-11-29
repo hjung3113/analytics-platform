@@ -13,9 +13,10 @@ import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { actors, sessions } from '../../db/schema/core.js';
 import { HttpError } from '../../lib/errors.js';
-import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
+import { isDeadlock, isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import type { RoleLevel } from '@ap/feature-shared';
 import { hashToken } from '../../lib/token-hash.js';
+import type { DrizzleTx } from '../../db/tx.js';
 import type { AuthClaims } from './auth-provider.js';
 
 /** Role vocab — matches `core.actors.role_level` CHECK constraint. */
@@ -107,6 +108,7 @@ export interface SessionServiceDeps {
   db: Db;
   workspaceId: string;
   now?: () => Date;
+  applyDepartmentRules?: (tx: DrizzleTx, input: { workspaceId: string; actorId: string; department: string }) => Promise<void>;
   /** Optional structured logger; refused interactive logins log identifiers only. */
   log?: { warn: (msg: string, meta?: Record<string, unknown>) => void };
 }
@@ -154,10 +156,12 @@ export function createSessionService(deps: SessionServiceDeps) {
       cookieValue: string;
     }> {
       const { claims } = input;
-      return deps.db.transaction(async (tx) => {
+      const department = claims.department;
+      const issue = () => deps.db.transaction(async (tx) => {
         const findBySub = async () => {
           const [row] = await tx.select().from(actors)
             .where(and(eq(actors.workspaceId, deps.workspaceId), eq(actors.externalId, claims.sub)))
+            .for('no key update')
             .limit(1);
           return row;
         };
@@ -190,6 +194,7 @@ export function createSessionService(deps: SessionServiceDeps) {
                 externalId: claims.sub,
                 email: claims.email,
                 displayName: claims.display_name,
+                department,
                 roleLevel: 'user', // FO ADR-0006:48
                 actorType: 'internal_member',
               })
@@ -213,13 +218,17 @@ export function createSessionService(deps: SessionServiceDeps) {
           deps.log?.warn('interactive login refused for system actor', { externalId: claims.sub });
           throw new HttpError('permission.denied', 'login is not permitted');
         }
-        if (row.email !== claims.email || row.displayName !== claims.display_name) {
+        const emailChanged = row.email !== claims.email;
+        const displayNameChanged = row.displayName !== claims.display_name;
+        const departmentChanged = department !== undefined && row.department !== department;
+        if (emailChanged || displayNameChanged || departmentChanged) {
           try {
             await tx.transaction((savepoint) => savepoint
               .update(actors)
               .set({
-                email: claims.email,
-                displayName: claims.display_name,
+                email: emailChanged ? claims.email : undefined,
+                displayName: displayNameChanged ? claims.display_name : undefined,
+                department: departmentChanged ? department : undefined,
                 updatedAt: now(),
               })
               .where(eq(actors.id, row.id)));
@@ -237,6 +246,20 @@ export function createSessionService(deps: SessionServiceDeps) {
           roleLevel: row.roleLevel,
           actorType: row.actorType,
         };
+
+        if (department !== undefined && deps.applyDepartmentRules) {
+          try {
+            const applyRules = deps.applyDepartmentRules;
+            await tx.transaction((savepoint) => applyRules(savepoint, {
+              workspaceId: actor.workspaceId, actorId: actor.id, department,
+            }));
+          } catch (error) {
+            // Changing the unique email key can still block a rule author's FK reference.
+            if (emailChanged && isDeadlock(error)) throw error;
+            // Preserve provisioning and session issue if the optional grant step fails.
+            deps.log?.warn('department rule application failed during login');
+          }
+        }
 
         const createdAt = now();
         const expiresAt = new Date(createdAt.getTime() + SESSION_TTL_MS);
@@ -266,6 +289,13 @@ export function createSessionService(deps: SessionServiceDeps) {
           cookieValue: sessionId,
         };
       });
+      try {
+        return await issue();
+      } catch (error) {
+        if (!isDeadlock(error)) throw error;
+        // Release Actor key locks before retrying the profile, rules, and session together.
+        return issue();
+      }
     },
 
     /**

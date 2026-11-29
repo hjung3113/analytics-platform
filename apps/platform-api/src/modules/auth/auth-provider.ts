@@ -9,6 +9,8 @@ export interface AuthClaims {
   sub: string;
   email: string;
   display_name: string;
+  /** Only populated when this login supplied a usable department. */
+  department?: string;
   /** Raw provider payload for audit; opaque to the rest of the app. */
   raw_claims: Record<string, unknown>;
 }

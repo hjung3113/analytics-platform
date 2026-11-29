@@ -167,6 +167,8 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env.release}
       OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:?Set the retained platform host /auth/callback URL}
       OIDC_SCOPES: openid email profile
+      # Pass through from the Compose environment so the app defaults only when unset.
+      OIDC_DEPARTMENT_CLAIM:
       TRUSTED_PROXY_HOPS: "1"
       PUBLIC_ATTACHMENT_ORIGIN: "'self'"
       STORAGE_S3_ENDPOINT: http://minio:9000

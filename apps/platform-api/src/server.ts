@@ -1,5 +1,6 @@
 import { createGrantTableScopeResolver, countOutOfCatalogScopeGrants } from './modules/permissions/grant-table-scope-resolver.js';
 import type { ScopeCatalog } from './modules/permissions/scope-catalog.js';
+import { createDepartmentRuleService } from './modules/permissions/department-rule-service.js';
 import { createGroupService } from './modules/permissions/group-service.js';
 import type { NotificationSubjectReference } from '@ap/feature-shared';
 import { resolveCorrelationId } from './lib/correlation-id.js';
@@ -419,9 +420,23 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // mutation and sensitive tiers are registered as named groups on the
   // routes that need them. `/health`, `/health/live`, and `/health/ready`
   // are exempt via `allowList` — k8s probes must never see 429.
+  const auditService = createAuditService();
+  // ADR-0157 decision 7: one capability registry per server — the platform capabilities ∪ what the declaration bundle
+  // declares. Only the bundle contribution carries a registry; the check, token and permission services and the bundle's
+  // own endpoints all judge with this one object.
+  const bundleRegistries = [...new Set((opts.menuDispatch ?? []).flatMap((c) => (c.capabilities ? [c.capabilities] : [])))];
+  if (bundleRegistries.length > 1) throw new Error('only one menu contribution may carry declared capabilities');
+  const capabilities = bundleRegistries[0] ?? PLATFORM_CAPABILITY_REGISTRY;
+  const checkService = createCheckService({ db: dbHandle.db, capabilities });
+  const scopeCatalog = opts.scopeCatalog;
+  const departmentRuleService = createDepartmentRuleService({
+    db: dbHandle.db, checkService, auditService, scopeCatalog,
+    warn: (message) => app.log.warn(message),
+  });
   const sessionService = createSessionService({
     db: dbHandle.db,
     workspaceId,
+    applyDepartmentRules: departmentRuleService.applyAtLogin,
     log: { warn: (msg, meta) => app.log.warn(meta ?? {}, msg) },
   });
 
@@ -433,13 +448,6 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // inline before bucket selection so the per-actor bucket is the
   // workspace+actor identity when a valid session cookie is present, and
   // `req.ip` only for unauthenticated traffic.
-  const auditService = createAuditService();
-  // ADR-0157 decision 7: one capability registry per server — the platform capabilities ∪ what the declaration bundle
-  // declares. Only the bundle contribution carries a registry; the check, token and permission services and the bundle's
-  // own endpoints all judge with this one object.
-  const bundleRegistries = [...new Set((opts.menuDispatch ?? []).flatMap((c) => (c.capabilities ? [c.capabilities] : [])))];
-  if (bundleRegistries.length > 1) throw new Error('only one menu contribution may carry declared capabilities');
-  const capabilities = bundleRegistries[0] ?? PLATFORM_CAPABILITY_REGISTRY;
   const apiTokenService = createApiTokenService({
     db: dbHandle.db,
     auditService,
@@ -575,8 +583,10 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
           clientSecret: config.OIDC_CLIENT_SECRET ?? '',
           redirectUri: config.OIDC_REDIRECT_URI ?? '',
           scopes: config.OIDC_SCOPES,
+          departmentClaim: config.OIDC_DEPARTMENT_CLAIM,
         },
         nodeEnv: config.NODE_ENV,
+        warn: (message) => app.log.warn(message),
       });
       break;
     default:
@@ -603,14 +613,14 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // ── Permissions module — slice 1 issue #4 ───────────────────────────────
   // Registered AFTER auth so requireSession is available on its routes.
   const recoveryRecorder = createOwnerRecoveryRecorder();
-  const checkService = createCheckService({ db: dbHandle.db, capabilities });
   const idempotencyService = createIdempotencyService();
   const notificationDispatcher =
     opts.notificationDispatcher ??
     (boss ? createPgBossNotificationDispatcher(boss) : createNoopNotificationDispatcher());
   const notify = createNotificationNotifier(notificationDispatcher);
-  const scopeCatalog = opts.scopeCatalog;
-  const scopeResolver = opts.scopeResolver ?? (scopeCatalog ? createGrantTableScopeResolver({ db: dbHandle.db, catalog: scopeCatalog }) : undefined);
+  const scopeResolver = opts.scopeResolver ?? (scopeCatalog
+    ? createGrantTableScopeResolver({ db: dbHandle.db, catalog: scopeCatalog, capabilities })
+    : undefined);
   const scopeDeps = { ...(scopeCatalog ? { scopeCatalog } : {}), ...(scopeResolver ? { scopeResolver } : {}) };
   if (scopeCatalog) {
     const count = await countOutOfCatalogScopeGrants(dbHandle.db, scopeCatalog);
@@ -653,6 +663,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     decisionService,
     grantAdminService,
     groupService: createGroupService({ db: dbHandle.db, checkService, auditService, idempotencyService }),
+    departmentRuleService,
     workspaceId,
     rateLimitConfig: {
       mutation: app.rateLimitConfig.mutation,

@@ -60,7 +60,7 @@ export async function findWorkspaceActorIds(
   return new Set(rows.map((row) => row.id));
 }
 
-/** Workspace-filtered recipient lock. Call before request/policy/grant locks. */
+/** Serializes recipient writes before request/policy/grant locks while allowing Actor FK references. */
 export async function lockWorkspaceActor(
   tx: Tx,
   input: { workspaceId: string; actorId: string },
@@ -69,7 +69,7 @@ export async function lockWorkspaceActor(
     .select({ id: actors.id, role_level: actors.roleLevel, actor_type: actors.actorType })
     .from(actors)
     .where(and(eq(actors.workspaceId, input.workspaceId), eq(actors.id, input.actorId)))
-    .for('update');
+    .for('no key update');
   const row = rows[0];
   if (!row) return null;
   if (row.role_level !== 'admin' && row.role_level !== 'developer' && row.role_level !== 'user') {

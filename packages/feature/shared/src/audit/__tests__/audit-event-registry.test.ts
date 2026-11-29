@@ -19,6 +19,9 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'permission_group_updated',
   'permission_group_archived',
   'permission_group_shared',
+  'permission_department_rule_created',
+  'permission_department_rule_deleted',
+  'rule_grant',
   'permission_requested',
   'permission_approved',
   'permission_rejected',
@@ -238,7 +241,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
 describe('audit event registry', () => {
   it('locks event-type order, uniqueness, and detail-map key coverage', () => {
     expect([...AUDIT_EVENT_TYPES]).toEqual([...EXPECTED_AUDIT_EVENT_TYPES]);
-    expect(new Set(AUDIT_EVENT_TYPES).size).toBe(218);
+    expect(new Set(AUDIT_EVENT_TYPES).size).toBe(221);
     expect(Object.keys(AUDIT_EVENT_DETAIL_SCHEMAS)).toEqual([...EXPECTED_AUDIT_EVENT_TYPES]);
   });
 });

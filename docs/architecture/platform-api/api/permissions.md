@@ -916,3 +916,60 @@ The requester answers once for the whole batch:
 `{ note, expected_revisions }`; every row in `needs_more_info` returns to
 `pending` with the same note, following the single route's rules.
 `200 { batch_id, items: [{ id, status, revision }] }`.
+
+## Department rules
+
+```text
+GET    /permissions/department-rules
+POST   /permissions/department-rules
+DELETE /permissions/department-rules/:id
+```
+
+All three endpoints require a workspace session with `workspace.admin`. List
+returns `200 { items }`, ordered by department, group name and rule ID. Create
+returns `201` with the rule. Delete returns `204`.
+
+```ts
+// POST body
+{
+  department: string;
+  permission_group_id: uuid;
+  scope_kind?: 'managed_system' | 'site' | 'site_room'; // default managed_system
+  managed_system_id?: uuid | null;
+  scope_site?: string | null;
+  scope_room?: string | null;
+}
+```
+
+Rule items include `id`, `group_name`, `created_by_actor_id`, ISO 8601
+`created_at`, and the POST fields with a resolved scope kind and nulls for
+absent scope values. `includes_managed_system` indicates whether the rule
+carries a Managed System scope. When true, a null `managed_system_id` selects
+workspace-wide scope for capabilities that support it.
+
+Department names are trimmed and matched exactly, including case. A group
+with `scope.read` requires a catalog Site or Site · room. A mixed group uses
+that scope for `scope.read` and the selected Managed System scope for its
+other capabilities. Login revalidates each row for the recipient and keeps an
+existing active row for the same capability and scope. It records one
+`rule_grant` per rule that creates rows, with the rule, group, recipient and
+new grant IDs and the department. Each new row keeps both provenance IDs.
+
+- `403 permission.denied` for a caller without `workspace.admin`.
+- `404 not_found.record` for a missing or archived group, a missing or
+  deleted rule, or an ID belonging to another workspace.
+- `422 validation.failed` for an empty department, a duplicate live rule,
+  a personal group, a group with a sensitive capability or `workspace.admin`,
+  or a scope the group cannot use. Editing a linked group to add either
+  restricted capability or archiving a group with live rules also returns
+  this code.
+
+Creation and deletion write `permission_department_rule_created` and
+`permission_department_rule_deleted`. Deleting a rule stops future grants
+from it. Existing grant rows retain the deleted rule ID.
+
+At authorization time, a grant with department-rule provenance is eligible
+only while its capability is registered, non-sensitive, and different from
+`workspace.admin`. Reclassification affects existing sessions on their next
+permission check and preserves the stored grant row. Manually granted rows
+continue to follow the ordinary permission checks.

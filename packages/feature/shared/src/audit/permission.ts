@@ -13,6 +13,9 @@ export const PERMISSION_AUDIT_EVENT_TYPES = [
   'permission_group_updated',
   'permission_group_archived',
   'permission_group_shared',
+  'permission_department_rule_created',
+  'permission_department_rule_deleted',
+  'rule_grant',
   'permission_requested',
   'permission_approved',
   'permission_rejected',
@@ -243,11 +246,25 @@ const permissionGroupDetailSchema = z.object({
   actor_ids: z.array(z.string().uuid()).optional(),
 }).strict();
 
+const departmentRuleDetailSchema = z.object({
+  rule_id: z.string().uuid(),
+  group_id: z.string().uuid(),
+  department: z.string().min(1),
+}).strict();
+
+const ruleGrantDetailSchema = departmentRuleDetailSchema.extend({
+  grantee_actor_id: z.string().uuid(),
+  grant_ids: z.array(z.string().uuid()).min(1),
+});
+
 export const PERMISSION_AUDIT_EVENT_DETAIL_SCHEMAS = {
   permission_group_created: permissionGroupDetailSchema,
   permission_group_updated: permissionGroupDetailSchema,
   permission_group_archived: permissionGroupDetailSchema,
   permission_group_shared: permissionGroupDetailSchema,
+  permission_department_rule_created: departmentRuleDetailSchema,
+  permission_department_rule_deleted: departmentRuleDetailSchema,
+  rule_grant: ruleGrantDetailSchema,
   permission_requested: permissionRequestedDetailSchema,
   permission_approved: permissionApprovedDetailSchema,
   permission_rejected: permissionRejectedDetailSchema,

@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { overlappingDenies } from './deny-overlap.js';
+import { directGrantPreflight } from './direct-grant-preflight.js';
 import type { ScopeCatalog } from './scope-catalog.js';
-import { grantScope, managedScope, grantScopeFields, inScopeCatalog, type GrantScope } from './site-scope-policy.js';
-import { and, asc, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm';
+import { grantScope, grantScopeFields, inScopeCatalog } from './site-scope-policy.js';
+import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 
 import {
   type AuditEventType,
-  type CapabilityName,
   type DirectPermissionGrant,
   type DirectPermissionGrantBatch,
   type PermissionGrantBatchResult,
@@ -14,7 +13,6 @@ import {
   type PermissionDenyAdminItem,
   type PermissionGrantAdminItem,
   type PermissionGrantOptions,
-  type PermissionGrantPreflight,
   type PermissionGrantListQuery,
   type RevokePermissionBody,
   type RevokePermissionResult,
@@ -27,7 +25,6 @@ import type { Db } from '../../db/client.js';
 import {
   permissionDenies,
   permissionGrants,
-  permissionRequests,
 } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError, batchItemDetail } from '../../lib/errors.js';
@@ -104,52 +101,6 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
     }
   }
 
-  async function preflight(
-    tx: Tx,
-    workspaceId: string,
-    actorId: string,
-    capability: CapabilityName,
-    managedSystemId: string | null,
-    scope: GrantScope = managedScope,
-  ): Promise<PermissionGrantPreflight> {
-    const [request] = scope.kind === 'space' ? [] : await tx
-      .select({ id: permissionRequests.id })
-      .from(permissionRequests)
-      .where(
-        and(
-          eq(permissionRequests.requestedScopeKind, scope.kind),
-          scope.site === null ? isNull(permissionRequests.requestedScopeSite) : eq(permissionRequests.requestedScopeSite, scope.site),
-          scope.room === null ? isNull(permissionRequests.requestedScopeRoom) : eq(permissionRequests.requestedScopeRoom, scope.room),
-          eq(permissionRequests.workspaceId, workspaceId),
-          eq(permissionRequests.requesterActorId, actorId),
-          eq(permissionRequests.requestedCapability, capability),
-          managedSystemId === null
-            ? isNull(permissionRequests.requestedManagedSystemId)
-            : eq(permissionRequests.requestedManagedSystemId, managedSystemId),
-          isNull(permissionRequests.requestedObjectType),
-          isNull(permissionRequests.requestedObjectId),
-          inArray(permissionRequests.status, ['pending', 'needs_more_info']),
-        ),
-      )
-      .orderBy(asc(permissionRequests.createdAt), asc(permissionRequests.id))
-      .limit(1);
-    if (request)
-      return {
-        state: 'request_review',
-        request_id: request.id,
-        review_route: `/admin/permissions/requests?selected=${request.id}`,
-      };
-    if (scope.kind === 'site' || scope.kind === 'site_room') return { state: 'available' };
-    const denies = await overlappingDenies(tx, workspaceId, actorId, capability, managedSystemId);
-    if (denies.length > 0)
-      return {
-        state: 'deny_lift',
-        deny_ids: denies.map((deny) => deny.id),
-        lift_route: `/admin/permissions/grants?tab=denies&selected=${denies[0]?.id}`,
-      };
-    return { state: 'available' };
-  }
-
   async function grantOptions(
     actor: ActorContext,
     actorId: string,
@@ -209,7 +160,7 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
               capability,
               ...scope,
               governance_required: capability === 'workspace.admin',
-              preflight: await preflight(
+              preflight: await directGrantPreflight(
                 tx,
                 actor.workspace_id,
                 actorId,
@@ -280,7 +231,7 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
     );
     const expiresAt = input.expires_at ? new Date(input.expires_at) : null;
     validateRequestExpiration(expiresAt, 'expires_at');
-    const state = await preflight(
+    const state = await directGrantPreflight(
       tx,
       actor.workspace_id,
       input.actor_id,
