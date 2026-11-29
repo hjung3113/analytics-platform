@@ -306,8 +306,9 @@ describe('short condition sharing (#1869)', () => {
 
   function deferred<T>() {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>(done => { resolve = done; });
-    return { promise, resolve };
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
   }
 
   it('keeps copying v1 links that fit, even with a store', async () => {
@@ -368,6 +369,30 @@ describe('short condition sharing (#1869)', () => {
 
     expect(toasts()).toBe(`warning:${EXPIRED}`);
     expect(screen.queryByRole('textbox', { name: '복사할 링크' })).toBeNull();
+  });
+
+  it('keeps the field when a short-link write is refused at expiry, and Retry copies a renewed link', async () => {
+    const at = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(at);
+    const renewedId = 'fedcba9876543210';
+    const issue = mockIssue().mockResolvedValueOnce({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: at + 60_000 } })
+      .mockResolvedValueOnce({ ok: true, value: { id: renewedId, expiresAt: at + SHARE_SNAPSHOT_TTL_MS } });
+    const refused = deferred<void>();
+    const writeText = clipboard(() => refused.promise);
+    mountWithStore(issue);
+    fireEvent.click(main());
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(shortUrl()));
+
+    now.mockReturnValue(at + 60_000);
+    await act(async () => { refused.reject(new DOMException('denied', 'NotAllowedError')); });
+
+    expect(toasts()).toBe('warning:짧은 링크를 복사하지 못했고, 그사이 링크가 만료되었습니다. 다시 시도를 누르면 새 링크를 복사합니다.');
+    expect(screen.getByRole('textbox', { name: '복사할 링크' })).toHaveValue(shortUrl());
+    writeText.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(writeText).toHaveBeenNthCalledWith(2, `${window.location.origin}${BASE_PATH}/share/${renewedId}`);
   });
 
   it('keeps the held-panel notice from the start of the short-link write and reports days left at completion', async () => {

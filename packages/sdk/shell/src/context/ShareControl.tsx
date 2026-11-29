@@ -19,6 +19,7 @@ const TEXT = {
     tooLong: '조건 링크가 너무 길어 복사하지 못했습니다. 조건을 줄인 뒤 다시 시도하세요.',
     shortDone: (days: number) => `조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, ${days}일 뒤 만료됩니다.`,
     shortExpired: '짧은 링크가 만료되었습니다. 현재 조건 공유를 다시 선택해 새 링크를 복사하세요.',
+    shortExpiredFailed: '짧은 링크를 복사하지 못했고, 그사이 링크가 만료되었습니다. 다시 시도를 누르면 새 링크를 복사합니다.',
     shortFailed: '짧은 링크를 만들지 못했습니다. 조건 링크도 너무 길어 복사하지 않았습니다. 잠시 뒤 다시 시도하세요.',
     serialize: '조건 링크를 만들지 못했습니다. 적용된 조건을 확인한 뒤 다시 시도하세요.',
     menuUnavailable: '메뉴 주소를 만들지 못했습니다. 화면 주소의 필수 값을 확인한 뒤 다시 시도하세요.',
@@ -33,6 +34,7 @@ const TEXT = {
     tooLong: 'The conditions link is too long to copy. Reduce the conditions and try again.',
     shortDone: (days: number) => `The conditions were long, so a short link was copied. It keeps the conditions as shared and expires in ${days} ${days === 1 ? 'day' : 'days'}.`,
     shortExpired: 'The short link has expired. Choose Share current conditions again to copy a new link.',
+    shortExpiredFailed: 'Could not copy the short link, and it has expired since. Choose Retry to copy a new link.',
     shortFailed: 'Could not create a short link. The conditions link was too long to copy. Try again shortly.',
     serialize: 'Could not build the conditions link. Check the applied conditions and try again.',
     menuUnavailable: 'Could not build the menu address. Check the required values of this screen and try again.',
@@ -154,14 +156,15 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
       const copied = await copyText(target.link);
       if (!active()) return;
       const remainingMs = target.expiresAt - Date.now();
-      if (remainingMs <= 0) {
+      if (!copied) {
+        // A refused write keeps the field and its Retry (kernel.md §11); Retry renews a link that expired meanwhile.
+        toast(remainingMs <= 0 ? text.shortExpiredFailed : text.conditionsFailed, { tone: 'warning' });
+        retainForRetry(target);
+      } else if (remainingMs <= 0) {
         toast(text.shortExpired, { tone: 'warning' });
-      } else if (copied) {
+      } else {
         const done = text.shortDone(Math.max(1, Math.round(remainingMs / DAY_MS)));
         toast(held ? `${done} ${text.held}` : done);
-      } else {
-        toast(text.conditionsFailed, { tone: 'warning' });
-        retainForRetry(target);
       }
       return;
     }
