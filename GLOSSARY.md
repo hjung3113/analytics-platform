@@ -705,6 +705,9 @@ _Avoid_: 공식(숫자 등급) — 숫자 등급은 «공식 지표»/«탐색 �
 **시스템 승인자** (`saved_view.approve`):
 해당 공간(업무 시스템)의 활성 `saved_view.approve` 부여를 받아, 그 공간 메뉴에 속한 저장된 뷰의 공식 신청을 승인하거나 반려하는 사람이다. 자기 신청은 승인하거나 반려할 수 없다. Workspace 관리자(`console:access`)는 공간 부여 없이 공식 신청을 처리한다. [ADR-0176](docs/adr/0176-user-analysis-menu-one-definition-two-homes.md), [Kernel §21.4](docs/contract/kernel.md#214-서버-몫-정책-decided-adr-0099).
 
+**공식 등록 신청** · **공식 뷰 변경 신청**:
+공식 등록 신청은 현재 공식이 아닌 뷰를 공식 단계에 올리기 위한 신청이다. 공식 뷰 변경 신청은 기존 공식 승인본을 공개한 상태에서 변경 내용의 승인을 구하는 신청이다. [Kernel §21](docs/contract/kernel.md#21-saved-view-contract).
+
 **공식 지표** / **탐색 값** (숫자 등급 배지):
 숫자의 출처 등급. 지표 버전을 단 공식 지표의 값은 «공식 지표», 데이터셋 측정과 사용자 계산은 «탐색 값» 배지를 제목 줄에 달고 이미지 복사와 내보내기에도 찍는다(소유자 2026-11-25 «1 ok», #2760 O1, [ADR-0176](docs/adr/0176-user-analysis-menu-one-definition-two-homes.md)).
 _Avoid_: 탐색(단독) — 로그 탐색 메뉴와 섞인다.

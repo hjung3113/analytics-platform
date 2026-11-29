@@ -24,7 +24,7 @@ Usage:
   verify-db.sh up
   verify-db.sh create <name> [--migrate-from <checkout>]
   verify-db.sh drop <name>
-  verify-db.sh down
+  verify-db.sh down [--force]
   verify-db.sh reset-rate-limits <name>
   verify-db.sh has-preview-fixtures <name>
 
@@ -33,6 +33,7 @@ then db:migrate; idempotent). create clones `platform`, writes $WAVE_STATE/env.v
 from <checkout> (default: this script's checkout). drop removes the env file after the DB drops.
 drop/reset-rate-limits/has-preview-fixtures use platform_<name>; has-preview-fixtures reports whether the
 [preview] fixture cluster exists (one JSON line with a "fixtures" bool).
+down removes the shared container; it refuses while any platform_<name> database exists unless --force.
 The development database on port 5434 is never used.
 EOF
 }
@@ -351,6 +352,19 @@ has_preview_fixtures() {
   ) || fail "could not check preview fixtures for $DB_NAME" "$?"
 }
 
+# The container is shared by every lane and preview on this host; `down` while another session's platform_<name>
+# database exists kills that session's server mid-check. Lanes drop their own database; down runs only when none is left.
+refuse_down_while_in_use() {
+  local in_use
+  in_use=$(PGPASSWORD=postgres psql -X "$ADMIN_URL" -v ON_ERROR_STOP=1 -tA \
+    -c "SELECT string_agg(datname, ' ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'platform\\_%'" 2>/dev/null) ||
+    fail "could not list databases in $CONTAINER; rerun with --force only if no other session uses it" 1
+  in_use=${in_use//[[:space:]]/ }
+  in_use=${in_use# }
+  [[ -z "${in_use// /}" ]] ||
+    fail "refusing down: $CONTAINER still holds $in_use (other sessions may be using them); drop your own with 'verify-db.sh drop <name>', or pass --force once every listed database is known to be unused" 2
+}
+
 main() {
   if (( $# == 0 )) || [[ "$1" == --help || "$1" == -h ]]; then
     MODE=help
@@ -378,9 +392,14 @@ main() {
       esac
       ;;
     down)
-      (( $# == 0 )) || fail 'usage: verify-db.sh down' 2
+      local force=0
+      if (( $# == 1 )) && [[ "$1" == --force ]]; then force=1; shift; fi
+      (( $# == 0 )) || fail 'usage: verify-db.sh down [--force]' 2
       check_port
-      if docker inspect "$CONTAINER" >/dev/null 2>&1; then assert_container_port; fi
+      if docker inspect "$CONTAINER" >/dev/null 2>&1; then
+        assert_container_port
+        (( force )) || refuse_down_while_in_use
+      fi
       docker rm -f "$CONTAINER" || fail "could not remove $CONTAINER" 1
       printf 'Stopped and removed %s.\n' "$CONTAINER"
       finish true 0
