@@ -38,6 +38,7 @@ import {
   sharePermissionGroupSchema,
   decidePermissionRequestBatchSchema,
   submitMoreInfoPermissionRequestBatchSchema,
+  createDepartmentRuleSchema,
 } from '@ap/feature-shared';
 import { HttpError, fieldsFromZodIssues, sendError } from '../../lib/errors.js';
 import { optionalIdempotencyKey } from '../../lib/http-headers.js';
@@ -46,7 +47,7 @@ import { requireWorkspace } from '../../middleware/require-workspace.js';
 import type { SessionService } from '../auth/session-service.js';
 import { capabilitiesOf } from './check-service.js';
 import type { ActorContext, CheckService } from './check-service.js';
-import { createDepartmentRuleSchema, type DepartmentRuleService } from './department-rule-service.js';
+import type { DepartmentRuleService } from './department-rule-service.js';
 import type { DecisionService } from './decision-service.js';
 import type { GrantAdminService } from './grant-admin-service.js';
 import type { GroupService } from './group-service.js';
