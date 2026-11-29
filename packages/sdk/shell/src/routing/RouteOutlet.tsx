@@ -2,10 +2,11 @@ import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
 import { lazy, Suspense, useRef } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type AccessRequestState } from '@ap/kernel';
 import { isImplementedMenu, ScreenContentLoading, useArrivalFocus, useHostPlatform, useShareArrival } from '@ap/kernel/host';
-import { LoadingBlock, Panel, PlatformPage, PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
+import { Panel, PlatformPage, PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import { menuPermissions, type Permission } from '@ap/contracts';
 import { HomeLink, useHomeHref } from '../frame/HomeLink';
+import { ScreenLoading } from '../frame/ScreenLoading';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { ModuleScreen } from './ModuleScreen';
@@ -15,7 +16,6 @@ import { useSessionKey } from '../frame/sessionKey';
 
 // The board is a lazy chunk: only `/board` needs it, and the start-up chunk stays without it (#821, `pnpm check:lazy-chunks`).
 const BoardHost = lazy(() => import('../board/BoardHost').then(module => ({ default: module.BoardHost })));
-const screenLoading = <div className="p-5"><LoadingBlock rows={6} height={320} /></div>;
 
 /**
  * The main screen's outlet: `ScreenOutlet` for the URL-bound screen, and the analysis board (a platform screen, docs/16) beside it. The board is mounted
@@ -29,9 +29,9 @@ export function RouteOutlet() {
   // Own boundaries, so the outlet works without the shell's (tests, other hosts); the fallback matches the shell's page fallback. The ordinary screen
   // has its own: a lazy screen that suspends under a shared boundary makes React hide the mounted board sibling and re-run its layout effects (ECharts disposed).
   return <>
-    {!maximized && <Suspense fallback={<>{screenLoading}<ScreenContentLoading /></>}><ScreenOutlet /></Suspense>}
+    {!maximized && <Suspense fallback={<><ScreenLoading /><ScreenContentLoading /></>}><ScreenOutlet /></Suspense>}
     {/* A stale board chunk (or a board render throw) shows a retry in place of the open or windowed board; only a really minimized board draws nothing. The rail and the screen stay (#1876). */}
-    {mounted && <ShellBoundary fallback={maximized || floating ? undefined : null}><Suspense fallback={maximized ? screenLoading : null}><BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} /></Suspense></ShellBoundary>}
+    {mounted && <ShellBoundary fallback={maximized || floating ? undefined : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} /></Suspense></ShellBoundary>}
   </>;
 }
 
@@ -95,7 +95,7 @@ function ShareArrivalScreen() {
   const home = useHomeHref();
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  if (arrival.kind === 'loading') return screenLoading;
+  if (arrival.kind === 'loading') return <ScreenLoading />;
   if (arrival.kind === 'done') return null;
 
   const icon = <Link2Off className="size-4" aria-hidden />;
