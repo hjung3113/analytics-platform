@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Outlet,
   RouterProvider,
@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { readAdminList } from '../../../../lib/api/admin-read-denial';
 import { ApiError } from '../../../../lib/api/types';
 import { HeadTargetHost } from '../../../../test/primary-action-host';
+import { permissionGrantsListQuery } from '../useRevokePermission';
 import {
   directPermissionGrantSchema,
   directPermissionGrantBatchSchema,
@@ -510,6 +511,7 @@ function readGrantCandidate(
 function renderScreen(
   initialPath = '/admin/permissions/grants',
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  sibling: React.ReactNode = null,
 ) {
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
   const route = createRoute({
@@ -525,6 +527,7 @@ function renderScreen(
   const view = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
+      {sibling}
     </QueryClientProvider>,
   );
   return { router, queryClient, unmount: view.unmount };
@@ -1713,6 +1716,44 @@ describe('/admin/permissions/grants screen', () => {
       );
     },
   );
+
+  test('keeps the returned grant through a stale refetch while another screen reads the same grants list (#3305 Q6)', async () => {
+    const api = installApi({ initialGrants: [], deferGrantRefetch: true });
+    function SharedGrantsReader() {
+      const client = useQueryClient();
+      const grants = useQuery(permissionGrantsListQuery(client));
+      return <output aria-label="shared grants">{grants.data?.length ?? '-'}</output>;
+    }
+    const { router, queryClient } = renderScreen(
+      `/admin/permissions/grants?tab=denies&selected=${DENY_ID}`,
+      undefined,
+      <SharedGrantsReader />,
+    );
+    const dialog = await openDirectGrantDialog();
+    await selectDirectGrantTargetAndScope();
+    fireEvent.change(within(dialog).getByLabelText('사유 · 필수'), {
+      target: { value: 'Payments Finding 운영을 맡깁니다.' },
+    });
+    fireEvent.click(within(dialog).getByTestId('direct-grant-submit'));
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({ selected: CREATED_GRANT_ID }),
+    );
+    await act(async () => api.releaseGrantRefetch());
+    await waitFor(() =>
+      expect(
+        api.requests.filter(
+          (request) => request.method === 'GET' && request.path === '/permissions/grants',
+        ).length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['permission-grants', 'admin'] })).toBe(0));
+    expect(
+      queryClient
+        .getQueryData<typeof GRANTS>(['permission-grants', 'admin'])
+        ?.some((grant) => grant.id === CREATED_GRANT_ID),
+    ).toBe(true);
+    expect(screen.getByTestId('permission-grants-detail-panel')).toHaveTextContent('Actor One · Finding 관리');
+  });
 
   test('keeps the current selection when a delayed grant completes after changing tabs', async () => {
     const api = installApi({ deferDirectGrant: true });

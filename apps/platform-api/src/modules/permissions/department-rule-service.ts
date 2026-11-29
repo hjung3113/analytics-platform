@@ -192,7 +192,7 @@ export function createDepartmentRuleService(deps: Deps) {
         const state = await directGrantPreflight(tx, login.workspaceId, login.actorId, capability, managedSystemId, scope);
         if (state.state !== 'available') continue;
         const result = await writePermissionGrant(tx, {
-          workspaceId: login.workspaceId, actorId: login.actorId, capability, scope,
+          workspaceId: login.workspaceId, actorId: login.actorId, capability, capabilities: registry, scope,
           managedSystemId, grantedByActorId: rule.createdByActorId,
           expiresAt: null, reason: null, permissionGroupId: rule.groupId, departmentRuleId: rule.id,
         });

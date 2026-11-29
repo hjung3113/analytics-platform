@@ -10,7 +10,7 @@ import { isPermissionDenied } from './types';
 
 /**
  * One workspace-admin read denial per feature session, shared by every list that needs the same admin authority
- * (permission grants, denies and request review). A 403 on any of them records it; only a read of one of them that
+ * (permission grants, denies, request review and department rules). A 403 on any of them records it; only a read of one of them that
  * started after the denial and succeeded clears it. The marker lives in the query cache, so a session reset clears
  * it with everything else.
  */
