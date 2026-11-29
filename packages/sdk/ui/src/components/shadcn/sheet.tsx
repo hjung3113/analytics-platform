@@ -24,7 +24,7 @@ export const SheetOverlay = React.forwardRef<
 ));
 SheetOverlay.displayName = SheetPrimitive.Overlay.displayName;
 
-const sheetVariants = cva('fixed z-50 gap-4 bg-surface-card p-6 shadow-xl', {
+const sheetVariants = cva('fixed z-50 gap-4 bg-surface-card p-6 shadow-xl ap-query-loading-clear', {
   variants: {
     side: {
       top: 'inset-x-0 top-0 border-b border-border-subtle',

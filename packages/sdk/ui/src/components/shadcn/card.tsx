@@ -10,7 +10,7 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(
     <div
       ref={ref}
       className={cn(
-        'rounded-lg border border-border-subtle bg-surface-card text-text-primary elevation-panel',
+        'rounded-lg border border-border-subtle bg-surface-card text-text-primary elevation-panel ap-query-loading-clear',
         padding === 'compact' && 'p-3.5',
         className,
       )}

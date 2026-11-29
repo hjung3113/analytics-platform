@@ -63,7 +63,7 @@ export const PopoverContent = React.forwardRef<
       align={align}
       sideOffset={sideOffset}
       className={cn(
-        'z-50 w-72 rounded-md border border-border-subtle bg-surface-popover text-text-primary shadow-md outline-hidden',
+        'z-50 w-72 rounded-md border border-border-subtle bg-surface-popover text-text-primary shadow-md outline-hidden ap-query-loading-clear',
         POPPER_CONTENT_MOTION,
         POPOVER_CONTENT_PADDING_CLASSES[padding],
         className,

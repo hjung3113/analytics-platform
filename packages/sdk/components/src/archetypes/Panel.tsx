@@ -14,7 +14,7 @@ export function Panel({ title, subtitle, actions, badge, footer, children, class
   const regionName = hasBadgeSlot && typeof title === 'string' ? title : undefined;
   const heading = title && <h2 id={id} title={hasBadgeSlot && typeof title === 'string' ? title : undefined}
     className={cn('t-card-title', hasBadgeSlot && 'min-w-16 truncate', inPanel && 'sr-only')}>{title}</h2>;
-  return <section {...section} aria-label={regionName} aria-labelledby={!regionName && title && id ? id : undefined} className={cn('rounded-lg border border-border-subtle bg-surface-card', inPanel ? 'elevation-flat' : 'elevation-panel', className)}>
+  return <section {...section} aria-label={regionName} aria-labelledby={!regionName && title && id ? id : undefined} className={cn('rounded-lg border border-border-subtle bg-surface-card ap-query-loading-clear', inPanel ? 'elevation-flat' : 'elevation-panel', className)}>
     {(title || actions) && <header className={cn('flex justify-between gap-2 px-4', hasBadgeSlot ? ['flex-nowrap items-center', subtitle ? 'h-16' : 'h-12'] : 'flex-wrap items-start pb-2 pt-3')}>
       <div className={hasBadgeSlot ? 'min-w-0 flex-1' : undefined}>
         {hasBadgeSlot ? <div className="flex min-w-0 items-center gap-2">{heading}{badge}</div> : heading}

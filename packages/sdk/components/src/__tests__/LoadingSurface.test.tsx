@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider, type QueryState } from '@ap/kernel';
 import { Card } from '@ap/ui';
 import { QueryView } from '../StateView';
+import { Panel } from '../archetypes/Panel';
 import { DockLayout } from '../dock/DockLayout';
 
 vi.mock('../dock/DockEngine', () => new Promise(() => {}));
@@ -47,13 +48,17 @@ function surfaceBehind(skeleton: Element) {
   const painted = ancestors.find(element => surfaceClass(element)) ?? document.body;
   const surface = surfaceClass(painted);
   const fallback = loadingSelector && ancestors.find(element => element.matches(loadingSelector));
-  const frameRole = ancestors.flatMap(element => [...element.classList])
-    .map(name => surfaceRoles.get(name))
+  const frameRole = ancestors.map(element => {
+    const surface = surfaceClass(element);
+    const role = surface ? surfaceRoles.get(surface) : undefined;
+    return role ?? (element.classList.contains('ap-query-loading-clear') ? 'clear' : undefined);
+  })
     .find(role => role === 'frame' || (role === 'clear' && clearIsTransparent));
   if (fallback && frameToken && (frameRole === 'frame' || (frameRole === undefined && bodyHasFrame))) {
     return { element: fallback, rgb: tokenRgb(frameToken) };
   }
-  return { element: painted, rgb: tokenRgb(surface ? `--${surface.slice(3)}` : '--surface-canvas') };
+  const surfaceToken = surface?.split('/')[0];
+  return { element: painted, rgb: tokenRgb(surfaceToken ? `--${surfaceToken.slice(3)}` : '--surface-canvas') };
 }
 
 function loadingSurfaces() {
@@ -84,6 +89,13 @@ it('paints a contrasting surface for a first query on the page canvas', () => {
 it.each([undefined, 'bg-surface-raised'])('adds no frame inside a card with class override %s', className => {
   render(<I18nProvider><Card className={className} data-testid="existing-card">{query}</Card></I18nProvider>);
   for (const { element } of loadingSurfaces()) expect(element).toBe(screen.getByTestId('existing-card'));
+});
+
+it.each([['Card', Card], ['Panel', Panel]] as const)('adds no frame inside a translucent %s', (_name, Surface) => {
+  render(<I18nProvider><Surface className="bg-surface-card/80">{query}</Surface></I18nProvider>);
+  const surface = screen.getByRole('status').closest('[class~="bg-surface-card/80"]');
+  expect(surface).toBeInTheDocument();
+  for (const { element } of loadingSurfaces()) expect(element).toBe(surface);
 });
 
 it('uses the closer explicit canvas when a card contains a canvas region', () => {

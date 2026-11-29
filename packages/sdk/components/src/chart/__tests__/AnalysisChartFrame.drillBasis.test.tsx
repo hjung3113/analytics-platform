@@ -9,6 +9,7 @@ import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import { DrillLayout } from '../../archetypes/DrillLayout';
 import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
 import { NextAnalysisBridge } from '../NextAnalysisBridge';
+import { PanelOptions } from '../../workspace/PanelOptions';
 import { QueryPanelContentContext } from '../../workspace/panelContext';
 import type { ComponentProps, ReactNode } from 'react';
 import type { EChartProps } from '../EChart';
@@ -171,6 +172,28 @@ it('opens the basis list from the docked chart tools and returns focus to the pl
   await waitFor(() => expect(chart()).toHaveFocus());
   expect(screen.queryByRole('menu')).toBeNull();
   expect(window.location.search).toBe('?v=1');
+});
+
+it.each([
+  ['direct', (options: ReactNode) => options],
+  // A consumer's layout-transparent wrappers (#3312 R2): the options are no longer the strip's direct children.
+  ['behind nested display: contents wrappers', (options: ReactNode) => <div className="contents"><div style={{ display: 'contents' }}>{options}</div></div>],
+])('keeps inline panel options on one row in the docked toolbar start, %s', (_, wrap) => {
+  mount({ docked: true, frameProps: { chrome: 'standard', toolbarStart: wrap(<PanelOptions
+    options={[
+      { id: 'align', kind: 'toggle', pageKey: 'align', label: { ko: '시작 맞춤', en: 'Align starts' }, on: { ko: '켬', en: 'On' }, off: { ko: '끔', en: 'Off' } },
+      { id: 'minmax', kind: 'toggle', pageKey: 'barsMinMax', label: { ko: '최소·최대', en: 'Min/Max' }, on: { ko: '켬', en: 'On' }, off: { ko: '끔', en: 'Off' } },
+    ]}
+    values={{}} onChange={() => {}} collapsed={false}
+  />) } });
+  const strip = screen.getByTestId('dock-toolbar').querySelector('[data-chart-toolbar-start]');
+  const options = screen.getByRole('button', { name: '시작 맞춤: 끔' }).closest('[data-panel-options="inline"]');
+  // The strip scrolls a max-content row, so any wrapper depth lays the options out at their one-line width.
+  const row = strip?.querySelector(':scope > [data-chart-toolbar-row]');
+  expect(strip).toHaveClass('overflow-x-auto');
+  expect(row).toHaveClass('flex', 'w-max', 'shrink-0');
+  expect(row).toContainElement(options as HTMLElement);
+  expect(row).toContainElement(screen.getByRole('button', { name: '최소·최대: 끔' }));
 });
 
 it('also offers available bases from the next-analysis drill action', async () => {
