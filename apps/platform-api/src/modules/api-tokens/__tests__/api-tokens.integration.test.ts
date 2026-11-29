@@ -547,7 +547,7 @@ describe.skipIf(!runIntegration)('API tokens: issue, revoke, auth hook, scope âˆ
       const reader = await newPerson('admin');
       const res = await app.inject({ method: 'GET', url: `/api-tokens/service?kind=${kind}`, headers: cookieHeader(reader.cookie) });
       expect(res.statusCode).toBe(422);
-      expect(res.json()).toMatchObject({ code: 'validation.failed', detail: { fields: [{ path: [] }] } });
+      expect(res.json()).toMatchObject({ code: 'validation.failed', detail: { fields: [{ path: ['kind'] }] } });
     });
 
     it('the admin list keeps noExpiry across pages; limit and cursor are validated', async () => {

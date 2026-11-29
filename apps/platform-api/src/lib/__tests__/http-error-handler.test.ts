@@ -1,7 +1,9 @@
 import { Writable } from 'node:stream';
 
 import Fastify from 'fastify';
+import { validatorCompiler } from 'fastify-type-provider-zod';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { HttpError } from '../errors.js';
 import { registerHttpErrorHandler } from '../http-error-handler.js';
@@ -134,6 +136,47 @@ describe('registerHttpErrorHandler', () => {
         message: 'internal server error',
       });
       expect(errorLogLines()).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('maps each Zod body issue from the type provider to its field path and code', async () => {
+    // #3330: the provider wraps every Zod issue as `{ instancePath, params: { issue } }`,
+    // so mapping the wrapper itself collapsed every failure into one `{ path: [], code: 'invalid' }`.
+    const app = Fastify();
+    app.setValidatorCompiler(validatorCompiler);
+    registerHttpErrorHandler(app);
+    app.post(
+      '/items',
+      {
+        schema: {
+          body: z.object({
+            name: z.string(),
+            limits: z.object({ count: z.number().int().min(1) }),
+          }),
+        },
+      },
+      async () => ({ accepted: true }),
+    );
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/items',
+        payload: { name: 7, limits: { count: 0 } },
+      });
+
+      expect(response.statusCode).toBe(422);
+      expect(response.json()).toMatchObject({
+        code: 'validation.failed',
+        detail: {
+          fields: [
+            { path: ['name'], code: 'invalid_type' },
+            { path: ['limits', 'count'], code: 'too_small' },
+          ],
+        },
+      });
     } finally {
       await app.close();
     }
