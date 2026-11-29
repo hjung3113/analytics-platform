@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   APPROVAL_TRANSITIONS,
   canTransition,
+  projectSavedViewVisibility,
   validateSavedView,
   type ApprovalAction,
   type DeniedSavedView,
@@ -42,6 +43,10 @@ describe('validateSavedView (21.1 두 저장 단위)', () => {
 
   it.each(['page', 'chartOptions', 'layout', 'panels'])('조건 세트에 %s가 있으면 거부', key => {
     expect(validateSavedView({ ...conditionSet, [key]: {} })).toMatchObject({ ok: false, reason: 'invalid' });
+  });
+
+  it.each([['menuId', 'cycle-time'], ['menuSchemaVersion', 2]])('조건 세트에 메뉴 전용 %s가 있으면 거부 (#3259)', (key, value) => {
+    expect(validateSavedView({ ...conditionSet, [key]: value })).toMatchObject({ ok: false, reason: 'invalid', detail: `a condition set has no ${key}` });
   });
 
   it.each(['menuId', 'menuSchemaVersion', 'page', 'chartOptions', 'layout', 'panels'])('메뉴 뷰에 %s가 없으면 거부', key => {
@@ -95,6 +100,19 @@ describe('validateSavedView (21.1 두 저장 단위)', () => {
 
   it.each([['문자열', 'x'], ['배열', [1, [2]]], ['옛 불투명 객체', { rows: [1], hover: 2 }]])('panels 옛 형식 %s는 저장 거부 (#2760)', (_n, panels) => {
     expect(validateSavedView({ ...menuView, panels }).ok).toBe(false);
+  });
+});
+
+describe('projectSavedViewVisibility (#3259)', () => {
+  const base = { ownerId: 'owner', viewerId: 'reader', workspaceAdmin: false };
+  it('gives an ordinary group reader each of their groups once, in a stable order', () => {
+    const groupStandings = new Map([['g2', { manager: false }], ['g1', { manager: false }]]);
+    expect(projectSavedViewVisibility({ kind: 'groups', groupIds: ['g2', 'gx', 'g1', 'g2'] }, { ...base, groupStandings }))
+      .toEqual({ kind: 'groups', groupIds: ['g1', 'g2'] });
+  });
+  it('gives an ordinary people reader only their own id once', () => {
+    expect(projectSavedViewVisibility({ kind: 'people', userIds: ['reader', 'other', 'reader'] }, { ...base, groupStandings: new Map() }))
+      .toEqual({ kind: 'people', userIds: ['reader'] });
   });
 });
 

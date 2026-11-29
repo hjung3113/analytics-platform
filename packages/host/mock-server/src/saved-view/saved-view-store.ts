@@ -1,5 +1,5 @@
 import {
-  canTransition, readMenuViewPanels, validateSavedView,
+  canTransition, projectSavedViewVisibility, readMenuViewPanels, summarizeOfficialViewEdit, validateSavedView,
   type ApprovalRequestInfo, type GroupCapabilities, type GroupMember, type Result, type SavedView, type SavedViewDraft, type SavedViewEntry, type SavedViewKey,
   type SavedViewListItem, type SavedViewPatch, type SavedViewStore, type ViewCapabilities, type ViewGroupEntry, type ViewVisibility,
 } from '@ap/contracts';
@@ -42,7 +42,7 @@ function sameContent(left: unknown, right: unknown): boolean {
 
 type Read<T> = { future: boolean; value: T | null };
 /** `value: null` = never written (the seed applies); a malformed envelope reads as empty and is replaced on the next write. */
-function readEnvelope<T>(storage: StoragePort, name: string, field: string, item: (v: unknown) => boolean): Read<T[]> {
+function readEnvelope<T>(storage: StoragePort, name: string, field: string, item: (v: unknown) => boolean, decode: (v: unknown) => unknown = v => v): Read<T[]> {
   const raw = storage.getItem(name);
   if (raw === null) return { future: false, value: null };
   let parsed: unknown;
@@ -51,7 +51,7 @@ function readEnvelope<T>(storage: StoragePort, name: string, field: string, item
   if (typeof parsed.schemaVersion === 'number' && parsed.schemaVersion > 1) return { future: true, value: [] };
   const list = parsed[field];
   if (parsed.schemaVersion !== 1 || !Array.isArray(list)) return { future: false, value: [] };
-  return { future: false, value: list.filter(item) as T[] };
+  return { future: false, value: list.map(decode).filter(item) as T[] };
 }
 const finiteJson = (v: unknown): boolean => typeof v === 'number' ? Number.isFinite(v) : typeof v === 'object' && v !== null ? Object.values(v).every(finiteJson) : true;
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string');
@@ -72,6 +72,15 @@ const viewShape = (v: unknown, ownerId: string, menuId: string | null): v is Rec
   // A row stored before the shared text rule (#2991) is still read and kept, so an unrelated write never drops it; saving and editing check the text.
   if (!validateSavedView(readable, { allowMalformedText: true }).ok) return false;
   return viewMenuId(content as { kind: string; menuId?: string }) === menuId;
+};
+/**
+ * Rows written before condition-set drafts refused the menu-only `menuId` and `menuSchemaVersion` (#3259) drop those two
+ * fields on read, in the row and its pending copy, so the strict check that guards writes never discards an old row.
+ */
+const withoutConditionSetMenuFields = (v: unknown): unknown => {
+  if (!isObject(v) || v.kind !== 'condition-set') return v;
+  const { menuId: _menuId, menuSchemaVersion: _version, ...rest } = v; void _menuId; void _version;
+  return isObject(rest.pending) ? { ...rest, pending: withoutConditionSetMenuFields(rest.pending) } : rest;
 };
 const storedView = (ownerId: string, menuId: string | null) => (v: unknown) => viewShape(v, ownerId, menuId) && (v.pending === undefined || viewShape(v.pending, ownerId, menuId));
 const storedGroup = (v: unknown) => isObject(v) && typeof v.id === 'string' && (v.kind === 'org-team' || v.kind === 'custom') && typeof v.name === 'string' && isStrings(v.memberIds) && isStrings(v.managerIds);
@@ -142,15 +151,6 @@ const personallyReachable = (v: Stored, a: Actor, groups: readonly GroupRecord[]
   || (v.visibility.kind === 'people' && v.visibility.userIds.includes(a.userId))
   || sharedGroups(v, groups).some(g => isMember(g, a) || isManager(g, a));
 
-/** The server's audience rule (ADR-0099 §6): the owner, a shared-group manager and a workspace administrator see every target; others only their own. */
-function audienceFor(v: Stored, a: Actor, groups: readonly GroupRecord[]): ViewVisibility {
-  const vis = v.visibility;
-  if (v.ownerId === a.userId || a.admin || sharedGroups(v, groups).some(g => isManager(g, a))) return vis;
-  if (vis.kind === 'people') return { kind: 'people', userIds: vis.userIds.filter(id => id === a.userId) };
-  if (vis.kind === 'groups') return { kind: 'groups', groupIds: sharedGroups(v, groups).filter(g => isMember(g, a)).map(g => g.id) };
-  return vis;
-}
-
 // A mutation can return its result even if the new state removes the caller's object access.
 function evaluate(stored: Stored, a: Actor, groups: readonly GroupRecord[], approval: { decide: boolean; revoke: boolean }, forced: boolean, dataPermissions?: MenuPermissionsOf): SavedViewListItem | null {
   const v = stored;
@@ -160,7 +160,8 @@ function evaluate(stored: Stored, a: Actor, groups: readonly GroupRecord[], appr
   const shown = shownTo(v, owner || approval.decide);
   const reason = dataPermissions && denial(shown, a, dataPermissions);
   if (reason) return { id: v.id, denied: true, reason };
-  const manager = v.kind !== 'custom-group' && sharedGroups(v, groups).some(g => isManager(g, a));
+  const shared = sharedGroups(v, groups);
+  const manager = v.kind !== 'custom-group' && shared.some(g => isManager(g, a));
   const published = isOfficial(shown) && shown.approval === 'approved';
   const canEdit = (owner || manager) && !published;
   const capabilities: ViewCapabilities = {
@@ -171,7 +172,10 @@ function evaluate(stored: Stored, a: Actor, groups: readonly GroupRecord[], appr
     canRevoke: v.kind !== 'custom-group' && approval.revoke && isOfficial(v) && canTransition(v.approval, 'revoke'),
     ...(canEdit ? {} : { reason: published ? '공식 등록본은 직접 편집할 수 없습니다. 변경하면 재승인을 요청합니다.' : '다른 사람의 뷰입니다. 복제해서 편집하세요.' }),
   };
-  const visibility = audienceFor(v, a, groups);
+  const visibility = projectSavedViewVisibility(v.visibility, {
+    ownerId: v.ownerId, viewerId: a.userId, workspaceAdmin: a.admin,
+    groupStandings: new Map(shared.filter(g => isMember(g, a) || isManager(g, a)).map(g => [g.id, { manager: isManager(g, a) }])),
+  });
   if (shown.kind !== 'menu-view') return { view: { ...shown, visibility }, capabilities };
   const read = readMenuViewPanels(shown.panels);
   const unreadable = read.status !== 'ok' && shown.panels !== null;
@@ -182,26 +186,6 @@ function evaluate(stored: Stored, a: Actor, groups: readonly GroupRecord[], appr
     ...(unreadable ? { panelsUnreadable: true } : {}),
   };
   return { view, capabilities };
-}
-
-/** Plain lines for what an approval would publish: the fields a pending edit changes, or the plain request for a first publication. */
-function proposalChanges(stored: Stored): string[] {
-  if (stored.kind === 'custom-group') return [];
-  const { pending, ...published } = stored;
-  if (!pending) return [`공식 등록 신청: "${published.name}"`];
-  const lines: string[] = [];
-  const differs = (x: unknown, y: unknown) => JSON.stringify(x) !== JSON.stringify(y);
-  if (pending.name !== published.name) lines.push(`이름 "${published.name}" → "${pending.name}"`);
-  if (pending.kind !== 'custom-group' && differs(pending.context, published.context)) lines.push('조회 조건 변경');
-  if (pending.kind === 'menu-view' && published.kind === 'menu-view') {
-    if (pending.menuSchemaVersion !== published.menuSchemaVersion) lines.push(`메뉴 화면 버전 ${published.menuSchemaVersion} → ${pending.menuSchemaVersion}`);
-    if (differs(pending.page, published.page)) lines.push('화면 키 변경');
-    if (differs(pending.chartOptions, published.chartOptions)) lines.push('차트 옵션 변경');
-    if (differs(pending.layout, published.layout)) lines.push('레이아웃 변경');
-    if (differs(pending.panels, published.panels)) lines.push('패널 변경');
-    if (differs(pending.tables, published.tables)) lines.push('열 묶음');
-  }
-  return lines.length > 0 ? lines : ['내용 변경 없이 재승인 요청'];
 }
 
 type Tx = { buckets: Map<string, { ownerId: string; menuId: string | null; views: Stored[] }>; groups: GroupRecord[] | null; defaults: Map<string, string | null> };
@@ -228,7 +212,7 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
   /** The permission vocabulary is the real session's (what the Kernel judges menus by); the mock role fills it in before a session exists. */
   const actorNow = (): Actor => { const a = (getActor ?? (() => storedActor(getStorage(), seed.actors, fallbackRole)))(); const p = sessionPermissions?.(); return p ? { ...a, permissions: p } : a; };
   const readBucket = (storage: StoragePort, ownerId: string, menuId: string | null) => {
-    const r = readEnvelope<Stored>(storage, savedViewsStorageKey(ownerId, menuId), 'views', storedView(ownerId, menuId));
+    const r = readEnvelope<Stored>(storage, savedViewsStorageKey(ownerId, menuId), 'views', storedView(ownerId, menuId), withoutConditionSetMenuFields);
     return { future: r.future, views: r.value ?? seed.views(ownerId, menuId) };
   };
   const readGroups = (storage: StoragePort) => {
@@ -492,9 +476,10 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
         const { pending, ...published } = stored;
         // The previous approved copy rides along only when the actor could open it on its own.
         const approved = actionable && pending && published.approval === 'approved' ? ev(published, a, groups) : null;
+        const changes = pending ? summarizeOfficialViewEdit(published, pending) : [`공식 등록 신청: "${published.name}"`];
         return [{
           ...(approved && !approved.denied && approved.view.kind === 'menu-view' ? { approvedCopy: approved.view } : {}),
-          viewId: stored.id, requestedBy: stored.ownerId, requestedAt: proposal.updatedAt, targetVersion: proposal.version, changes: proposalChanges(stored),
+          viewId: stored.id, requestedBy: stored.ownerId, requestedAt: proposal.updatedAt, targetVersion: proposal.version, changes,
           ...(approverSpace === undefined ? {} : { approverSpace }),
           ...(ownRejection && proposal.approvalNote ? { rejectReason: proposal.approvalNote } : {}),
         }];

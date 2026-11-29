@@ -740,7 +740,7 @@ export const featureBridgePreset = [
 
 // App: all package entries allowed, deep subpaths, mock-server and ./dev banned (#153). src/main.tsx keeps only
 // the feature-bridge slot subpaths; src/dev/** sees mock-server and the menu `/mock`
-// subpaths; the conformance test sees mock-server and ../../dev/mock-assembly only; published-metrics.test.ts sees
+// subpaths; the conformance test sees mock-server, ../../dev/mock-assembly and the Kernel testing entry; published-metrics.test.ts sees
 // mock-server only. src/menus.ts alone may configure menu-home/launcher (#1109). Both import rules use the same restriction.
 // No ignores for **/*.test.*.
 const appOverride = (files, restriction) => ({
@@ -760,7 +760,7 @@ export const app = [
   appOverride(['src/main.tsx'], APP_MAIN_RESTRICTION),
   // The build script that emits the menu declaration snapshot (ADR-0156) is the one app file that imports the contracts build entry.
   appOverride(['scripts/menu-declaration-snapshot.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'contracts/build'] }),
-  appOverride([APP_CONFORMANCE_FILE], APP_CONFORMANCE_RESTRICTION),
+  testEntryOverride(APP_CONFORMANCE_RESTRICTION, [TEST_ENTRY_SUBPATH], [APP_CONFORMANCE_FILE]),
   appOverride([APP_PUBLISHED_METRICS_FILE], APP_PUBLISHED_METRICS_RESTRICTION),
   appOverride([APP_SAVED_VIEW_ASSEMBLY_FILE], { ...APP_PUBLISHED_METRICS_RESTRICTION, allowSubpaths: [...APP_PUBLISHED_METRICS_RESTRICTION.allowSubpaths, ...ABOVE_COMPONENTS_TEST_ENTRIES] }),
   appOverride([APP_DEV_FILES], APP_DEV_RESTRICTION),
