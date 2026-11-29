@@ -231,6 +231,35 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
     },
   });
 
+  checks.push({
+    id: 'port · savedViews: a plain reader sees only their own group in a multi-group share',
+    uses: ['createGroup', 'save', 'setVisibility', 'get'],
+    mode: 'sequential',
+    nonEnvelope: true,
+    run: async () => {
+      const { user, admin } = sample;
+      const who = await actors(user, admin);
+      if (typeof who === 'string') return who;
+      const joined = okOf(await admin.createGroup({ name: '적합성 열람 그룹', memberIds: [who.user] }), 'create joined group');
+      if (typeof joined === 'string') return joined;
+      const other = okOf(await admin.createGroup({ name: '적합성 다른 그룹', memberIds: [who.admin] }), 'create other group');
+      if (typeof other === 'string') return other;
+      const saved = okOf(await admin.save(draft()), 'save');
+      if (typeof saved === 'string') return saved;
+      const id = saved.view.id;
+      const groupIds = [joined.group.id, other.group.id];
+      const shared = okOf(await admin.setVisibility(id, { kind: 'groups', groupIds }, { expectedVersion: saved.view.version }), 'setVisibility');
+      if (typeof shared === 'string') return shared;
+      const read = await user.get(id);
+      if (read === null || read.denied === true || !sameJson(read.view.visibility, { kind: 'groups', groupIds: [joined.group.id] }))
+        return `a plain reader sees only their own group, got ${JSON.stringify(read)}`;
+      const owner = await admin.get(id);
+      if (owner === null || owner.denied === true || owner.view.visibility.kind !== 'groups' || !sameJson([...owner.view.visibility.groupIds].sort(), [...groupIds].sort()))
+        return 'the owner still sees both groups';
+      return null;
+    },
+  });
+
   // ADR-0099 §6: a share target the actor cannot see is "unknown" like one that does not exist — the answer
   // never reveals which.
   checks.push({
@@ -354,9 +383,13 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
       if (approverSide === null || approverSide.denied === true || approverSide.view.name !== proposed || approverSide.view.approval !== 'pending')
         return 'the owner and approvers see the pending proposal, not the approved copy';
       const requests = await admin.listApprovalRequests({ userId: who.admin, menuId });
-      const approvedCopy = requests.find(r => r.viewId === id)?.approvedCopy;
+      const request = requests.find(r => r.viewId === id);
+      const approvedCopy = request?.approvedCopy;
       if (!approvedCopy || !sameJson(approvedCopy, readerSide.view))
         return 'the pending edit includes the readable approved copy in its approval request';
+      const changes = request?.changes;
+      if (!sameJson(changes, [`이름 "${approved.view.name}" → "${proposed}"`]))
+        return `a name-only edit lists just the name change, got ${JSON.stringify(changes)}`;
       const revoked = okOf(await admin.revoke(id, { expectedVersion: edited.view.version }), 'revoke');
       if (typeof revoked === 'string') return revoked;
       const lost = deniedEntry(await user.get(id), id, "revoke removed the ordinary reader's access — get is the denied entry again");

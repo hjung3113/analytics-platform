@@ -14,7 +14,7 @@ it.each<[string, ViewVisibility]>([
 ])('denies a My Menus flag patch from a %s with read-only access', async (_actor, visibility) => {
   const view = markedView(visibility);
   const store = createFakeSavedViewStore([view]);
-  await store.createGroup({ name: 'Readers', memberIds: ['u1'] });
+  await store.forActor({ userId: 'u2' }).createGroup({ name: 'Readers', memberIds: ['u1'] });
   expect(await store.listMyMenus?.('u1')).toMatchObject([{ view, capabilities: { canView: true, canEdit: false } }]);
   expect(await store.update(view.id, { myMenu: false }, { expectedVersion: view.version })).toEqual({ ok: false, reason: 'forbidden' });
   expect(await store.get(view.id)).toMatchObject({ view: { myMenu: true, version: view.version } });
@@ -61,6 +61,40 @@ it('withdraws a pending edit back to the approved content', async () => {
 const officialMenu = () => testSavedView({
   id: 'official-menu', kind: 'menu-view', approval: 'approved', visibility: { kind: 'official' },
   menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null,
+});
+
+it.each<[string, ViewVisibility, ViewVisibility]>([
+  ['people', { kind: 'people', userIds: ['u1', 'u3'] }, { kind: 'people', userIds: ['u1'] }],
+  ['groups', { kind: 'groups', groupIds: ['g2', 'g1'] }, groupShare],
+])('projects %s visibility for a plain reader across saved-view reads', async (_kind, visibility, projected) => {
+  const view = markedView(visibility);
+  const store = createFakeSavedViewStore([view]);
+  const reader = store.forActor({ userId: 'u1' });
+  const owner = store.forActor({ userId: view.ownerId });
+  await owner.createGroup({ name: 'Readers', memberIds: ['u1'] });
+  await owner.createGroup({ name: 'Other readers', memberIds: ['u3'] });
+
+  const entry = { view: { ...view, visibility: projected } };
+  expect(await reader.get(view.id)).toMatchObject(entry);
+  expect(await reader.list({ userId: 'u1', menuId: 'home' })).toMatchObject([entry]);
+  expect(await reader.listMyMenus?.('u1')).toMatchObject([entry]);
+  expect(await owner.get(view.id)).toMatchObject({ view });
+});
+
+it.each(['private', 'official'] as const)('rejects a blank name without changing the %s view', async kind => {
+  const view = {
+    ...officialMenu(),
+    ...(kind === 'private' ? { visibility: { kind }, approval: 'none' } as const : {}),
+    panelsUnreadable: true as const,
+  };
+  const owner = createFakeSavedViewStore([view]).forActor({ userId: view.ownerId });
+  const opts = { expectedVersion: view.version };
+
+  expect(await owner.update(view.id, { name: '  ' }, opts)).toMatchObject({ ok: false, reason: 'invalid' });
+  expect(await owner.get(view.id)).toMatchObject({ view });
+  expect(await owner.update(view.id, { name: 'Renamed' }, opts)).toMatchObject({
+    ok: true, value: { view: { name: 'Renamed', panels: null, panelsUnreadable: true } },
+  });
 });
 
 it('keeps an official view approved when the owner tries a My Menus-only update', async () => {
@@ -119,6 +153,14 @@ it('refuses withdrawal of a reachable non-owned custom group and a missing view'
   for (const id of [view.id, 'missing']) {
     expect(await store.withdraw?.(id, { expectedVersion: view.version })).toEqual({ ok: false, reason: 'forbidden' });
   }
+});
+
+it('refuses a menu-only field on a condition set update like mock and server (#3259)', async () => {
+  const view = testSavedView({ id: 'set' });
+  const owner = createFakeSavedViewStore([view]).forActor({ userId: view.ownerId });
+  const patch = { menuSchemaVersion: 2 } as unknown as Parameters<typeof owner.update>[1];
+  expect(await owner.update(view.id, patch, { expectedVersion: view.version })).toMatchObject({ ok: false, reason: 'invalid' });
+  expect(await owner.get(view.id)).toMatchObject({ view });
 });
 
 it.each([undefined, '', ' \t '])('refuses a blank reject reason (%j)', async (note) => {

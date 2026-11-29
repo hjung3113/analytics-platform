@@ -8,9 +8,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACTORS, createLocalSavedViewStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
-import { describeServerConformance, type ConformanceCase } from '@ap/server-conformance';
+import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
 import { stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
+import { createFakeSavedViewStore } from '@ap/kernel/testing';
 import { GROUPS, MENUS, PERMISSIONS, registry } from '../../menus';
 import { defineAction, emptyGlobal, menuPermission, menuPermissions, spaceId, type Permission } from '@ap/contracts';
 
@@ -285,7 +286,7 @@ const conformanceAdapter = Object.assign(Object.create(adapter), {
     req.action.startsWith('logKnowledge.') || req.action.startsWith('improvement.') || req.action.startsWith('logExplorer.') || req.action.startsWith('logLifecycle.') ? asRole('admin', () => adapter.menuAction(req)) : adapter.menuAction(req),
 }) as typeof adapter;
 
-describeServerConformance('server boundary conformance — mock adapter', {
+const harness: ServerConformanceHarness = {
   adapter: conformanceAdapter,
   cases,
   actions: [{ spec: fixtureSave, input: { text: 'sample' }, currentVersion: async () => String(fixtureVersion) }, ...actionCases],
@@ -354,6 +355,22 @@ describeServerConformance('server boundary conformance — mock adapter', {
     setRole(CONSOLE);
     try { return await fn(); } finally { setRole(previous); }
   },
+};
+
+describeServerConformance('server boundary conformance — mock adapter', harness);
+
+describe('SavedViewStore conformance — SDK fake', () => {
+  const fake = createFakeSavedViewStore();
+  const user = fake.forActor({ userId: 'owner' });
+  const admin = fake.forActor({ userId: 'approver', approver: true });
+  const savedViews = { user, admin, menuId: 'productivity-overview' };
+  const checks = planServerConformance({ ...harness, ports: { ...harness.ports, savedViews } })
+    .filter(check => check.id.startsWith('port · savedViews:'));
+
+  it.each(checks)('$id', async check => {
+    expect(check.mode).not.toBe('skipped');
+    expect(await check.run()).toBeNull();
+  });
 });
 
 describe('hidden Scope presentation (#1251)', () => {

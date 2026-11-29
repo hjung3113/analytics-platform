@@ -51,6 +51,21 @@ export type MenuView = SavedViewBase & {
 };
 
 export type ViewVisibility = { kind: 'private' } | { kind: 'people'; userIds: string[] } | { kind: 'groups'; groupIds: string[] } | { kind: 'official' };
+
+/** Project an already authorized view's audience. Group standings contain only the viewer's memberships and management roles. */
+export function projectSavedViewVisibility(visibility: ViewVisibility, {
+  ownerId, viewerId, workspaceAdmin, groupStandings,
+}: { ownerId: string; viewerId: string; workspaceAdmin: boolean; groupStandings: ReadonlyMap<string, { manager: boolean }> }): ViewVisibility {
+  if (ownerId === viewerId || workspaceAdmin) return visibility;
+  // A reader's own targets, each once and sorted, so repeats in the stored list cannot inflate the audience they see.
+  const own = (ids: readonly string[], keep: (id: string) => boolean) => [...new Set(ids.filter(keep))].sort();
+  if (visibility.kind === 'people') return { kind: 'people', userIds: own(visibility.userIds, id => id === viewerId) };
+  if (visibility.kind === 'groups' && !visibility.groupIds.some(id => groupStandings.get(id)?.manager)) {
+    return { kind: 'groups', groupIds: own(visibility.groupIds, id => groupStandings.has(id)) };
+  }
+  return visibility;
+}
+
 export type ViewApproval = 'none' | 'pending' | 'approved' | 'rejected';
 /** Visibility and approval are separate fields; a personal default is a user setting (`getDefaultId`), not a view field. */
 export type ViewSharing = { visibility: ViewVisibility; approval: ViewApproval; approvalNote?: string };
@@ -61,6 +76,27 @@ export type ConditionSetDraft = { schemaVersion: 1; kind: 'condition-set'; name:
 export type MenuViewDraft = Omit<MenuView, 'id' | 'ownerId' | 'version' | 'updatedAt' | 'panelsUnreadable'>;
 export type CustomGroupDraft = Omit<CustomGroupView, 'id' | 'ownerId' | 'version' | 'updatedAt'>;
 export type SavedViewDraft = ConditionSetDraft | MenuViewDraft | CustomGroupDraft;
+
+// Stored menu drafts can carry unreadable legacy panel JSON. Summaries compare it without reinterpreting it.
+type ApprovalDraft = ConditionSetDraft | (Omit<MenuViewDraft, 'panels'> & { panels?: unknown }) | CustomGroupDraft;
+
+/** Describe the fields that reapproving an official view would publish. */
+export function summarizeOfficialViewEdit(approved: Exclude<ApprovalDraft, CustomGroupDraft>, proposed: ApprovalDraft): string[] {
+  const lines: string[] = [];
+  const differs = (left: unknown, right: unknown) => JSON.stringify(left) !== JSON.stringify(right);
+  if (proposed.name !== approved.name) lines.push(`이름 "${approved.name}" → "${proposed.name}"`);
+  if (proposed.kind !== 'custom-group' && differs(proposed.context, approved.context)) lines.push('조회 조건 변경');
+  if (proposed.kind === 'menu-view' && approved.kind === 'menu-view') {
+    if (proposed.menuSchemaVersion !== approved.menuSchemaVersion) lines.push(`메뉴 화면 버전 ${approved.menuSchemaVersion} → ${proposed.menuSchemaVersion}`);
+    if (differs(proposed.page, approved.page)) lines.push('화면 키 변경');
+    if (differs(proposed.chartOptions, approved.chartOptions)) lines.push('차트 옵션 변경');
+    if (differs(proposed.layout, approved.layout)) lines.push('레이아웃 변경');
+    if (differs(proposed.panels, approved.panels)) lines.push('패널 변경');
+    if (differs(proposed.tables, approved.tables)) lines.push('열 묶음');
+  }
+  return lines.length > 0 ? lines : ['내용 변경 없이 재승인 요청'];
+}
+
 /** `menuSchemaVersion` is for menu views only: a migration that rewrote the content raises it in the same write. */
 /** `savedScopeId: null` clears the recorded Scope (an overwrite made with no current Scope). `myMenu: false` clears the nav entry. */
 export type SavedViewPatch = { name?: string; myMenu?: boolean; target?: CustomGroupTarget; menuSchemaVersion?: number; context?: SavedViewContext; savedScopeId?: string | null; page?: MenuView['page']; chartOptions?: MenuView['chartOptions']; layout?: JsonValue; panels?: MenuView['panels']; tables?: MenuView['tables'] };
@@ -240,7 +276,7 @@ export function validateSavedView(input: unknown, options?: unknown): Result<Sav
       if (!isObject(target.rule) || !Object.entries(target.rule).every(([axis, values]) => nonEmpty(axis) && axis !== CUSTOM_GROUP_AXIS && Array.isArray(values) && values.length > 0 && values.every(nonEmpty))) return invalid('invalid rule axes');
     } else return invalid('target must contain rule or fixed');
   } else if (input.kind === 'condition-set') {
-    const extra = menuOnly.find(k => k in input);
+    const extra = [...menuOnly, 'menuId', 'menuSchemaVersion'].find(k => k in input);
     if (extra) return invalid(`a condition set has no ${extra}`);
   } else if (input.kind === 'menu-view') {
     if ('myMenu' in input && input.myMenu !== true) return invalid('myMenu must be true');

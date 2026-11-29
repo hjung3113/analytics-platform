@@ -903,3 +903,21 @@ it('keeps a row stored before the text rule readable, and an unrelated save neve
   expect(storage.getItem(name)).toContain(old.view.id);
   expect(await s.get(old.view.id)).toMatchObject({ view: { name: 'o\u0000ld' } });
 });
+
+it('keeps a condition set stored with menu-only fields readable and in storage across the next save (#3259)', async () => {
+  const s = store();
+  const set = ok(await s.save({ schemaVersion: 1, kind: 'condition-set', name: '예전 조건', context: { roomNames: ['PHOTO'] } })).view;
+  const bucket = savedViewsStorageKey(ENG, null);
+  const raw = JSON.parse(storage.getItem(bucket)!);
+  // Written before the condition-set draft rule refused these menu fields.
+  raw.views = raw.views.map((row: { id: string }) => row.id === set.id ? { ...row, menuId: MENU, menuSchemaVersion: 2 } : row);
+  storage.setItem(bucket, JSON.stringify(raw));
+
+  const read = await s.get(set.id);
+  expect(read).toMatchObject({ view: { id: set.id, version: set.version, context: { roomNames: ['PHOTO'] } } });
+  expect(read && 'view' in read ? read.view : null).not.toHaveProperty('menuId');
+  expect(read && 'view' in read ? read.view : null).not.toHaveProperty('menuSchemaVersion');
+  ok(await s.save({ schemaVersion: 1, kind: 'condition-set', name: '새 조건', context: {} }));
+  expect(byName(await s.list(key(ENG, null)), '예전 조건').view).toMatchObject({ id: set.id, version: set.version });
+  expect(await s.update(set.id, { menuSchemaVersion: 2 } as unknown as SavedViewPatch, { expectedVersion: set.version })).toMatchObject({ ok: false, reason: 'invalid' });
+});
