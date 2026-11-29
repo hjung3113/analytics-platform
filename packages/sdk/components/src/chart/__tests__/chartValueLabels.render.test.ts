@@ -7,7 +7,6 @@ import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette, type ChartOptionInput } from '../buildChartOption';
 import { resolveRowTotals } from '../chartValueLabels';
-import { measureExtremeLabelSteps } from '../chartExtremeLabelGeometry';
 import { seriesExtremes } from '../chartLanes';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { baselineInput } from '../__fixtures__/baselineInput';
@@ -15,9 +14,9 @@ import { baselineInput } from '../__fixtures__/baselineInput';
 echarts.use([LineChart, BarChart, ScatterChart, DataZoomComponent, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, SVGRenderer]);
 
 // What ECharts really draws: the built option rendered by its server-side SVG renderer. A jsdom test with a mocked chart cannot see a label that is never
-// created (F1), a label wider than the segment ECharts resolved (F4) or an extreme label that replaces other values (#3198).
+// created (F1), a label wider than the segment ECharts resolved (F4) or a min/max cue that replaces a segment value (#3325).
 const bar = (id: string, color: ChartSeries['color'], categories: string[], values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), color, kind: 'bar', points: categories.map((x, n) => [x, values[n]]) });
-type Drawn = { segment: string[]; total: string[]; chip: string[] };
+type Drawn = { segment: string[]; total: string[] };
 function markTexts(svg: string) {
   // The theme-less SVG renderer draws axis names and ticks at the same size, in its default axis fill.
   return [...svg.matchAll(/<text\b([^>]*)>([^<]+)<\/text>/g)]
@@ -32,22 +31,47 @@ function draw(displayed: ChartSeries[], categories: string[], size: { width: num
   };
   const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: size.width, height: size.height });
   chart.setOption({ ...buildChartOption(input), animation: false });
-  if (input.stacked && input.extremes?.size) {
-    const extremeLabelSteps = measureExtremeLabelSteps(chart, input);
-    if (extremeLabelSteps.size) chart.setOption({ ...buildChartOption({ ...input, extremeLabelSteps }), animation: false }, { notMerge: true });
-  }
   const svg = chart.renderToSVGString();
   chart.dispose();
-  const out: Drawn = { segment: [], total: [], chip: [] };
+  const out: Drawn = { segment: [], total: [] };
   for (const [, attributes, text] of markTexts(svg)) {
-    if ((text === '최소' || text === '최대') && attributes.includes('bold')) out.chip.push(text);
-    else if (attributes.includes('bold') || attributes.includes('italic')) out.total.push(text);
+    if (attributes.includes('bold') || attributes.includes('italic')) out.total.push(text);
     else out.segment.push(text);
   }
   return out;
 }
 const R = ['R1', 'R2', 'R3'];
 const wide = { width: 600, height: 150 };
+
+describe('minMax uses outlines on the bars (#3325)', () => {
+  const displayed = [bar('a', 'chart-blue', R, [800, 300, 100]), bar('b', 'chart-series-1', R, [100, 100, 100])];
+  const extremes = seriesExtremes(displayed);
+  it.each([
+    { stacked: false, startAlign: false, lang: 'ko' },
+    { stacked: true, startAlign: false, lang: 'ko' },
+    { stacked: true, startAlign: true, lang: 'en' },
+  ] as const)('draws no min/max text with stacked=$stacked, startAlign=$startAlign and lang=$lang', ({ stacked, startAlign, lang }) => {
+    const { segment, total } = draw(displayed, R, { ...wide, width: 800 }, { stacked, startAlign, lang, extremes });
+    expect([...segment, ...total].filter(text => /최소|최대|\bmin\b|\bmax\b/i.test(text))).toEqual([]);
+  });
+  it('keeps plain stacked segment values and totals', () => {
+    const { segment, total } = draw(displayed, R, { ...wide, width: 800 }, { extremes });
+    expect(segment).toEqual(expect.arrayContaining(['800', '300', '100']));
+    expect(total).toEqual(['900', '400', '200']);
+  });
+  it.each([false, true])('renders different line styles and colours with stacked=%s', stacked => {
+    const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 800, height: wide.height });
+    const palette = resolveChartPalette(displayed);
+    try {
+      chart.setOption({ ...buildChartOption(baselineInput({ displayed, categories: R, palette, stacked, extremes })), animation: false });
+      const paths = chart.renderToSVGString().match(/<path\b[^>]*stroke-width="3"[^>]*>/g) ?? [];
+      expect(palette.minMax.min).not.toBe(palette.minMax.max);
+      expect(paths.find(path => path.includes(`stroke="${palette.minMax.max}"`))).toBeDefined();
+      expect(paths.find(path => path.includes(`stroke="${palette.minMax.max}"`))).not.toContain('stroke-dasharray');
+      expect(paths.find(path => path.includes(`stroke="${palette.minMax.min}"`))).toContain('stroke-dasharray');
+    } finally { chart.dispose(); }
+  });
+});
 
 it('draws the visible value mark at its independent coordinate after reorder and zoom', () => {
   const categories = ['R3', 'R2', 'R1'];
@@ -128,36 +152,9 @@ describe('a segment label that does not fit is not drawn (F4)', () => {
   });
 });
 
-describe('minMax keeps stacked segment labels and totals (#3198)', () => {
+it('keeps the segment numbers when minMax is off (control)', () => {
   const displayed = [bar('a', 'chart-blue', R, [800, 300, 100]), bar('b', 'chart-series-1', R, [100, 100, 100])];
-  const extremes = seriesExtremes(displayed);
-  it.each([
-    { startAlign: false, lang: 'ko', maximum: '800 최대' },
-    { startAlign: true, lang: 'en', maximum: '800 max' },
-  ] as const)('draws the value and max together with startAlign=$startAlign and lang=$lang', ({ startAlign, lang, maximum }) => {
-    const drawn = draw(displayed, R, { ...wide, width: 800 }, { valueLabels: 'both', extremes, startAlign, lang });
-    expect(drawn.segment).toEqual(expect.arrayContaining([maximum, '300', '100']));
-    expect(drawn.total).toEqual(['900', '400', '200']);
-  });
-  it('keeps the segment numbers when minMax is off (control)', () => {
-    expect(draw(displayed, R, wide, { valueLabels: 'segment' }).segment).toContain('800');
-  });
-  it.each([
-    { width: 800, minimum: ['100 최소'] },
-    { width: 490, minimum: ['최소'] },
-    { width: 260, minimum: [] },
-  ])('draws the minimum label that fits at $width px', ({ width, minimum }) => {
-    const drawn = draw(displayed, R, { ...wide, width }, { valueLabels: 'segment', extremes });
-    expect(drawn.segment.filter(text => text.endsWith('최소'))).toEqual(minimum);
-    expect(drawn.chip).toEqual([]);
-  });
-  it('keeps the outside chip on grouped bars', () => {
-    const input = baselineInput({ displayed, categories: R, stacked: false, extremes });
-    const option = buildChartOption(input) as { series: { id: string; data: unknown[] }[] };
-    const [max, , min] = option.series.find(({ id }) => id === 'a')!.data;
-    expect(max).toMatchObject({ label: { position: 'right', formatter: '최대', borderWidth: 1 } });
-    expect(min).toMatchObject({ label: { position: 'right', formatter: '최소', borderWidth: 1 } });
-  });
+  expect(draw(displayed, R, wide, { valueLabels: 'segment' }).segment).toContain('800');
 });
 
 // A category dataZoom (no rowPitch) filters rows out and ECharts renumbers the rest; the fit decision follows the resolved segment box, not that index (G1).
@@ -168,28 +165,6 @@ describe('a zoom window that excludes leading rows (G1)', () => {
     const drawn = draw(displayed, C, { width: 600, height: 200 }, { valueLabels: 'segment', rowPitch: undefined, zoom: [25, 100] }).segment;
     expect(drawn).not.toContain('12');
     expect(drawn.filter(t => t === '600')).toHaveLength(1);
-  });
-});
-
-describe('stacked extrema follow the rendered geometry (#3198)', () => {
-  const categories = ['iiiiiiiiiiiiiiiiiiii', 'iiiiiiiiiiiiiiiiiiiii', 'iiiiiiiiiiiiiiiiiiiiii'];
-  const displayed = [bar('a', 'chart-blue', categories, [800, 90, 300]), bar('b', 'chart-series-1', categories, [100, 100, 100])];
-  it.each([
-    { width: 700, text: ['90 최소'] },
-    { width: 675, text: ['최소'] }, // The full text and ordinary padding fit, but the outline takes 3 more pixels.
-    { width: 510, text: ['최소'] },
-    { width: 220, text: [] },
-  ])('fits the longest minimum label at $width px', ({ width, text }) => {
-    const drawn = draw(displayed, categories, { width, height: 200 }, { extremes: seriesExtremes(displayed), valueLabels: 'segment', rowPitch: undefined });
-    expect(drawn.segment.filter(label => label.endsWith('최소'))).toEqual(text);
-  });
-
-  it('draws the full minimum when zoom excludes the row setting the signed value extent', () => {
-    const series = [bar('a', 'chart-blue', R, [19_000, 60, 100]), bar('b', 'chart-series-1', R, [-5000, -200, -200])];
-    const options = { extremes: seriesExtremes(series), negativeShares: true, valueLabels: 'segment', rowPitch: undefined } as const;
-    const size = { width: 600, height: 200 };
-    expect(draw(series, R, size, options).segment).not.toContain('60 최소');
-    expect(draw(series, R, size, { ...options, zoom: [33, 100] }).segment).toContain('60 최소');
   });
 });
 

@@ -21,8 +21,8 @@ import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories
 import { helperSeriesId } from './helperSeriesId';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
-import { axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHART_MARKS, lineSymbolShown, rangeBandFill, selectionRing } from './chartMarks';
-import { EXTREME_OUTLINE_WIDTH, extremeLabelTexts, extremeName, insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type ExtremeLabelStep, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
+import { axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
+import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 
 /** The plot's horizontal margin (grid left 52 + right 20). */
@@ -31,8 +31,6 @@ export const PLOT_MARGIN = 72;
 const NOTE_LABEL_GAP = 2;
 /** Smallest pixel budget of a lane name: a zero-width lane would otherwise be truncated to nothing. */
 const MIN_LANE_LABEL_PX = 40;
-/** Right grid room reserved for the outside 최소/최대 chips on grouped bars. */
-const MIN_MAX_LABEL_ROOM = 44;
 /** Gap between a bar end (or the lane column) and its total label; the partial marker adds its own width. */
 const TOTAL_GAP = 4;
 /** Minimum spacing between time-axis and horizontal value-axis labels, in px. */
@@ -122,8 +120,8 @@ export type ChartPalette = {
   brushFill: string;
   brushBorder: string;
   /** Outline colours of the per-series minimum and maximum segments (Show Min/Max). */
-  minMax: { min: string; max: string };
-  /** Background of the 최소/최대 label chip, so the text reads on any series fill. */
+  minMax: { min: string; max: string; neutral: string };
+  /** Surface behind labels that need a chip to read on the plot. */
   labelSurface: string;
   /** Index-aligned with the displayed series: the line stroke and the fill. */
   series: { stroke: string; fill: string }[];
@@ -143,8 +141,9 @@ export function resolveChartPalette(displayed: readonly { color: ThemeColorToken
     // Fill derives rgba from the resolved token (#297): a literal rgba would copy the token's values.
     brushFill: rangeBandFill(token('chart-selection-outline')),
     brushBorder: token('chart-selection-outline'),
-    // Two status hues no series fill uses (series are slate, violet and teal tones); the 최소/최대 label carries the meaning, so colour is never the only cue.
-    minMax: { min: token('chart-status-good'), max: token('chart-status-critical') },
+    // `neutral` outlines a piece whose fill is the outline's own token, so the outline cannot vanish into it.
+    // eslint-disable-next-line shadcn/no-raw-colors -- CSS variable name for token(), not a class
+    minMax: { min: token(MIN_MAX_TOKENS.min), max: token(MIN_MAX_TOKENS.max), neutral: token('text-primary') },
     labelSurface: token('surface-card'),
     series: displayed.map(s => ({ stroke: token(strokeToken(s.color)), fill: token(s.color) })),
     segmentText: displayed.map(s => { const l = segmentLabelStyle(s.color); return { color: token(l.text), chip: l.chip }; }),
@@ -206,8 +205,6 @@ export type ChartOptionInput = {
   startAlign?: boolean;
   /** Horizontal only. Per series id, the rows to outline as minimum and maximum (see `seriesExtremes`). */
   extremes?: ReadonlyMap<string, SeriesExtremes>;
-  /** Inside extrema that need a shorter label, measured against the laid-out chart. */
-  extremeLabelSteps?: ReadonlyMap<string, ExtremeLabelStep>;
   /** Horizontal stacked only; absent = no value labels and the option is unchanged. */
   valueLabels?: ValueLabels;
   selectedPointKeys?: readonly string[];
@@ -371,7 +368,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const valueReferences = referenceValues(marks, valueAxisDirection, { bandExtent: 'required' });
   const selectedPoints = new Set(i.selectedPointKeys);
   const highlightedValues = new Set(i.highlightedValues);
-  const highlightedBarBorders = new Map<string, number>();
+  const nativeBarBorders = new Map<string, number>();
   const statuses = i.statuses ?? new Map<string, ChartStatus>();
   const categoryMarks = i.categoryValueMarks;
   const emptyLabels = i.percent ? i.emptyLabels : emptyCategoryLabels(i);
@@ -384,14 +381,12 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const horizontalMin = markMin < 0 || valueReferences.length
     ? (extent: { min: number }) => Math.min(extent.min, markMin, ...valueReferences) : valueMin;
   const bounds = projectChartBounds(i);
-  const chips = horizontal && !i.stacked && !!i.extremes?.size;
-  const insideExtremes = horizontal && !!i.stacked && !!i.extremes?.size;
   const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
   // Room for the widest total and its partial marker.
   const textOf = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
   const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => labelWidth(`≥ ${textOf(x, t)}`))) + TOTAL_GAP + PARTIAL_MARKER : 0;
-  const gridRight = (chips ? MIN_MAX_LABEL_ROOM : 20) + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
+  const gridRight = 20 + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
   const xValue = (x: string) => (xType === 'time' ? toMs(x) : x);
   const rowGutter = rowLabelGutter(i.rowLabelWidth, categories);
   // Pixels per axis unit from the plot width and the zoom window, so a label can be cut to its own area (#399 AC-2).
@@ -466,7 +461,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const text = `${name} · ${s.name}: ${value}`;
       const status = statuses.get(chartPointKey({ seriesId: s.id, x }));
       const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, i.valueFormat)}` : '';
-      return [escapeHtml(`${text}${status ? ` · ${statusText(status)}` : ''}${bound}`)];
+      // The min/max outlines carry no text, so the tooltip names them (#3325).
+      const e = y === null ? undefined : i.extremes?.get(s.id);
+      const extreme = e?.min.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMin, lang)}` : e?.max.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMax, lang)}` : '';
+      return [escapeHtml(`${text}${extreme}${status ? ` · ${statusText(status)}` : ''}${bound}`)];
     });
     const mark = category === undefined ? undefined : categoryMarks?.byCategory.get(category);
     if (categoryMarks && mark !== undefined) rows.push(escapeHtml(`${categoryMarks.label}: ${i.valueFormat(mark)} ${i.unit}`));
@@ -493,7 +491,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: GRID_TOP, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface })] } : {}),
     tooltip: {
       trigger: 'axis', confine: true, textStyle: { fontSize: chartAxisFontSize() },
-      ...(groups || statuses.size || bounds || categoryMarks || emptyLabels?.size || other ? { formatter: rowTooltip } : {}),
+      ...(groups || statuses.size || bounds || categoryMarks || emptyLabels?.size || other || i.extremes?.size ? { formatter: rowTooltip } : {}),
       valueFormatter: (v: number | null) => (v === null || v === undefined ? unknownLabel(lang) : `${i.valueFormat(v)} ${i.unit}`),
     },
     // Lane mode: ticks sit at scale intervals and cannot mark lane starts, so the numbers and the unit go; lane names are drawn by the overlay's markLine.
@@ -531,14 +529,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           const key = chartPointKey({ seriesId: s.id, x });
           const status = kind === 'bar' ? statuses.get(key) : undefined;
           const marker = status ? statusMarker(status) : undefined;
-          let extremeText = marker?.formatter ?? '';
-          if (insideExtremes && mark && y !== null) {
-            const step = i.extremeLabelSteps?.get(key) ?? 'full';
-            extremeText = extremeLabelTexts(formatSegment(y), mark, lang, marker?.formatter)[step];
-          }
-          const insideExtremeLabel = insideExtremes && mark ? {
-            ...marker, ...insideLabel(n), show: !!extremeText, position: 'inside', fontSize: markFontSize, formatter: extremeText,
-          } : undefined;
           const label = y !== null && selectedPoints.has(key)
             ? { show: true, position: horizontal ? 'insideRight' : 'top', ...(horizontal ? insideLabel(n) : {}), formatter: () => `${axis.valueFormat(y)} ${unit}`.trim() }
             : undefined;
@@ -552,20 +542,17 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           if (!isActive && !mark && !status) {
             if (!label) return y;
             const borderWidth = selectionRing(true);
-            if (highlightBar) highlightedBarBorders.set(key, borderWidth);
+            if (highlightBar) nativeBarBorders.set(key, borderWidth);
             return { value: y, label, ...solidPoint, ...keep({ borderColor: palette.selection, borderWidth }) };
           }
-          // Row focus keeps its series-coloured border; a min/max segment's thicker outline replaces it, so the active one adds a glow instead and both cues show.
-          if (marker) {
-            // The status backing layer draws the ring (#2351). A marked status keeps its glow and rich glyph.
-            const extremeChip = mark && !insideExtremes ? extremeLabel(mark, palette, lang) : undefined;
-            return { value: y, itemStyle: { color: palette.series[n].fill, borderWidth: 0, ...(mark ? { shadowBlur: 6, shadowColor: palette.minMax[mark] } : {}) }, emphasis: { itemStyle: { borderWidth: 0 } },
-              label: insideExtremeLabel ?? { ...extremeChip, ...marker, position: extremeChip?.position ?? 'insideRight', formatter: `${marker.formatter}${mark ? ` ${extremeName(mark, lang)}` : ''}`, rich: marker.rich },
-            };
-          }
-          const border = { borderColor: mark ? palette.minMax[mark] : palette.series[n].stroke, borderWidth: mark ? EXTREME_OUTLINE_WIDTH : 2 };
-          const pointLabel = insideExtremeLabel ?? (mark ? extremeLabel(mark, palette, lang) : label);
-          if (highlightBar) highlightedBarBorders.set(key, border.borderWidth);
+          const ordinaryBorder = marker ? { borderWidth: 0 } : { borderColor: palette.series[n].stroke, borderWidth: 2 };
+          const border = mark
+            ? { borderColor: s.color === MIN_MAX_TOKENS[mark] ? palette.minMax.neutral : palette.minMax[mark], borderWidth: MIN_MAX_OUTLINE_WIDTH, borderType: mark === 'min' ? MIN_MAX_DASH : 'solid' }
+            : ordinaryBorder;
+          const pointLabel = marker ? { ...marker, position: 'insideRight' } : label;
+          // Leave room for the status ring and highlight inside the native border.
+          if (highlightBar || (marker && mark)) nativeBarBorders.set(key, border.borderWidth);
+          // The active row keeps a series-coloured glow where a min/max outline takes its place.
           return { value: y, itemStyle: {
             color: palette.series[n].fill, ...border,
             ...(mark && isActive ? { shadowBlur: 6, shadowColor: palette.series[n].stroke } : {}),
@@ -592,7 +579,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           ...(segments && kind === 'bar' ? {
             label: { show: true, position: 'inside', fontSize: markFontSize, ...insideLabel(n), formatter: (p: { value: unknown }) => (typeof p.value === 'number' ? formatSegment(p.value) : '') },
           } : {}),
-          ...((segments || insideExtremes) && kind === 'bar' ? {
+          ...(segments && kind === 'bar' ? {
             // The rich glyph identifies the rendered status even when category zoom filters and renumbers the rows.
             labelLayout: (p: { text: string; labelRect: LabelRect; rect: LabelRect }) => p.text.startsWith('{status|') ? {} : segmentLayout(p),
           } : {}),
@@ -605,7 +592,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         }] : [];
         return [...spacer, real];
       }),
-      ...barStatusBackingSeries(i, statuses, lanes, highlightedValues, highlightedBarBorders, takenSeriesIds),
+      ...barStatusBackingSeries(i, statuses, lanes, highlightedValues, nativeBarBorders, takenSeriesIds),
       ...lineStatusSeries(i, statuses, highlightedValues, takenSeriesIds),
       ...(bounds ? boundSeries(bounds, takenSeriesIds) : []),
       ...(totalTexts ? [totalSeries(totalTexts)] : []),
@@ -627,18 +614,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
 /** The right value axis: its own scale from 0, no grid lines (the left axis owns them), its unit above the labels. */
 function rightValueAxis(right: { unit: string }) {
   return { type: 'value', min: 0, position: 'right', name: right.unit, nameTextStyle: { align: 'left' }, splitLine: { show: false } };
-}
-
-/**
- * The 최소/최대 label chip: the surface colour behind the text and a border in the emphasis colour, so it reads on any fill.
- * Grouped bars keep the chip on the right, outside the bar.
- */
-function extremeLabel(mark: 'min' | 'max', palette: ChartPalette, lang: Lang) {
-  const name = extremeName(mark, lang);
-  return {
-    show: true, position: 'right', formatter: name, fontSize: chartMarkFontSize(), fontWeight: 'bold', color: palette.minMax[mark],
-    backgroundColor: palette.labelSurface, borderColor: palette.minMax[mark], borderWidth: 1, borderRadius: 2, padding: [1, 3],
-  };
 }
 
 /** A separator at every lane start with the series name under the plot, cut to its lane's pixel width. Reference markLines are ignored in lane mode: x is no longer one value scale. */

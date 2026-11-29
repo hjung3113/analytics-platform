@@ -135,12 +135,6 @@ describe('segment labels (#580d, UX-6/12/13)', () => {
     await mount({ horizontal: { valueLabels: 'segment' }, series: [bar('a', 'chart-heat-div-0', [800, 20, null, 600]), bar('b', 'chart-series-1', [100, 0, 200, 400])] });
     expect(bySeries('a').label).toMatchObject({ color: readColorToken('text-primary'), backgroundColor: readColorToken('surface-card') });
   });
-  it('adds the extreme mark after the value inside its segment', async () => {
-    await mount({ horizontal: { valueLabels: 'segment', minMax: true } });
-    const a = bySeries('a').data!;
-    expect(a[0]).toMatchObject({ label: { show: true, position: 'inside', formatter: '800 최대' } });
-    expect(a[0]).not.toMatchObject({ label: { show: false } });
-  });
   it('draws no segment label for exactly one shown series, with startAlign too (the totals stay)', async () => {
     await mount({ horizontal: { valueLabels: 'segment', startAlign: true }, visibleSeriesIds: ['a'] });
     expect(bySeries('a').label).toBeUndefined();
@@ -157,6 +151,26 @@ describe('segment labels (#580d, UX-6/12/13)', () => {
     expect(bySeries('a').label).toMatchObject({ show: true, position: 'inside' });
     expect(bySeries('b').label).toMatchObject({ show: true, position: 'inside' });
   });
+});
+
+it.each(['full', 'standard'] as const)('shows a single min/max key when outlines are drawn in %s chrome', async chrome => {
+  const key = '실선 최대 · 점선 최소';
+  const view = await mount({ chrome });
+  expect(screen.queryByText(key)).toBeNull();
+  view.update({ horizontal: { minMax: true } });
+  const label = screen.getByText(key);
+  expect(label).toBeVisible();
+  const [max, min] = label.parentElement!.querySelectorAll('path');
+  expect(max).toHaveAttribute('stroke', readColorToken('chart-status-critical'));
+  expect(max).not.toHaveAttribute('stroke-dasharray');
+  expect(min).toHaveAttribute('stroke', readColorToken('chart-status-good'));
+  expect(min).toHaveAttribute('stroke-dasharray');
+  view.update({ horizontal: { minMax: true }, legend: false, visibleSeriesIds: ['a'] });
+  expect(screen.getByText(key)).toBeVisible();
+  view.update({ horizontal: { minMax: true }, stackMode: 'percent', reaggregation: 'sum' });
+  expect(screen.queryByText(key)).toBeNull();
+  view.update({ horizontal: { minMax: true }, visibleSeriesIds: [] });
+  expect(screen.queryByText(key)).toBeNull();
 });
 
 describe('totals (#580d, UX-7/8)', () => {

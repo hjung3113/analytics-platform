@@ -1,7 +1,6 @@
 import { formatNumber } from '@ap/contracts';
-import { formatText, type Lang } from '@ap/kernel';
+import type { Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
 import type { ChartSeries } from './AnalysisChartFrame';
 
 /** Which stacked-bar labels the Frame draws (horizontal + stacked only). */
@@ -13,7 +12,7 @@ export type RowTotal = { value: number; partial: boolean; missing: string[] };
 /**
  * The fills a segment label colour is guaranteed for: every bar fill the chart palette offers (`ChartSeries.color`), each with the text
  * token that reads on it at 4.5:1 or more against the real token values (`chartValueLabels.test.ts` reads the token CSS and pins every pair).
- * A fill outside this set (any other `ThemeColorToken` is accepted by the type) gets `text-primary` on a surface-colour chip, like the 최소/최대 chips.
+ * A fill outside this set (any other `ThemeColorToken` is accepted by the type) gets `text-primary` on a surface-colour chip.
  */
 /* eslint-disable shadcn/no-raw-colors -- CSS variable names for token(), not classes */
 // #2724 (v3 palette): orange (cat-amber, chart-series-3) takes dark text (4.63:1; white is 3.83:1).
@@ -50,22 +49,10 @@ export function labelWidth(text: string): number {
   return text.length * GLYPH_PX + LABEL_PAD;
 }
 
-export const EXTREME_OUTLINE_WIDTH = 3;
-export type ExtremeLabelStep = 'full' | 'mark' | 'outline';
-export function extremeName(mark: 'min' | 'max', lang: Lang) {
-  return formatText(mark === 'min' ? COMPONENTS_MESSAGES.chartMin : COMPONENTS_MESSAGES.chartMax, lang);
-}
-
-export function extremeLabelTexts(value: string, mark: 'min' | 'max', lang: Lang, glyph?: string): Record<ExtremeLabelStep, string> {
-  const name = extremeName(mark, lang).toLocaleLowerCase(lang);
-  const prefix = glyph ? `${glyph} ` : '';
-  return { full: `${prefix}${value} ${name}`, mark: `${prefix}${name}`, outline: glyph ?? '' };
-}
-
 export type LabelRect = { x: number; y: number; width: number; height: number };
 /** A segment label stays when ECharts' own resolved label box fits the resolved bar box in both directions (the padding keeps it off the edges). */
-export function labelFitsSegment(label: LabelRect, segment: LabelRect, outlineWidth = 0): boolean {
-  return label.width + LABEL_PAD + outlineWidth <= Math.abs(segment.width) && label.height <= Math.abs(segment.height);
+export function labelFitsSegment(label: LabelRect, segment: LabelRect): boolean {
+  return label.width + LABEL_PAD <= Math.abs(segment.width) && label.height <= Math.abs(segment.height);
 }
 
 /**

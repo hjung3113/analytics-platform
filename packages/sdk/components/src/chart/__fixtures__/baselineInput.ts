@@ -15,7 +15,7 @@ export const baselineInput = (extra: BaselineOverrides = {}): ChartOptionInput =
   chartWidth: 600, markLines: [{ y: 300, label: '목표' }], unit: 's', lang: 'ko', stacked: true, valueFormat: v => `${v}`, rowPitch: 26, activeCategory: 'R2', extremes: seriesExtremes(displayed),
   palette: {
     theme: { axisLine: { lineStyle: { color: 'axisLine' } }, separator: 'separator', splitLine: { lineStyle: { color: 'splitLine' } }, axisLabel: { color: 'axisLabel' }, tooltip: { backgroundColor: 'b', borderColor: 'c', textStyle: { color: 't' } }, referenceLine: { silent: true, symbol: 'none', lineStyle: { color: 'ref', type: 'dashed' }, label: { formatter: '{b}', fontSize: 12, color: 'ref', position: 'insideEndTop' } } },
-    selection: 'sel', annotation: 'ann', annotationLabel: 'annL', brushFill: 'bf', brushBorder: 'bb', minMax: { min: 'min', max: 'max' }, labelSurface: 'surface',
+    selection: 'sel', annotation: 'ann', annotationLabel: 'annL', brushFill: 'bf', brushBorder: 'bb', minMax: { min: 'min', max: 'max', neutral: 'neutral' }, labelSurface: 'surface',
     series: [{ stroke: 'aStroke', fill: 'aFill' }, { stroke: 'bStroke', fill: 'bFill' }],
     // fields of this branch, absent from main's palette and unused while valueLabels is unset
     segmentText: [{ color: 'x', chip: false }, { color: 'y', chip: false }], totalText: 'tt',
@@ -25,14 +25,19 @@ export const baselineInput = (extra: BaselineOverrides = {}): ChartOptionInput =
 }) as ChartOptionInput;
 };
 
-/** Ignore the grid room and datum labels changed by #3198 when comparing to the historical option. */
+/** Ignore the historical min/max chip room, labels and outline pattern when comparing to the baseline. */
 export function legacyBaselineShape(option: unknown): unknown {
   const shape = JSON.parse(JSON.stringify(option)) as { grid: { right?: number }; series: { type: string; data: unknown[] }[] };
   delete shape.grid.right;
   for (const series of shape.series) {
     if (series.type !== 'bar') continue;
     for (const datum of series.data) {
-      if (datum && typeof datum === 'object' && 'label' in datum) delete datum.label;
+      if (!datum || typeof datum !== 'object') continue;
+      type BarDatum = { label?: unknown; itemStyle?: { borderType?: unknown }; emphasis?: { itemStyle?: { borderType?: unknown } } };
+      const { itemStyle, emphasis } = datum as BarDatum;
+      delete (datum as BarDatum).label;
+      if (itemStyle) delete itemStyle.borderType;
+      if (emphasis?.itemStyle) delete emphasis.itemStyle.borderType;
     }
   }
   return shape;

@@ -4,7 +4,7 @@ import { chartPointKey } from '../chartStatus';
 import { barStatusRing, baselineInput } from '../__fixtures__/baselineInput';
 
 const status = { tone: 'danger' as const, label: '<상한 초과>', reason: 'Recipe <script> & "unknown"' };
-type Datum = { value: number; itemStyle: { color: string; borderColor: string; borderWidth: number; borderType?: string; shadowColor?: string }; label: { formatter: string; rich: object } };
+type Datum = { value: number; itemStyle: { color: string; borderColor: string; borderWidth: number; borderType?: string | number[]; shadowColor?: string }; label: { formatter: string; rich: object } };
 type Option = { series: { id: string; type?: string; data: (number | null | Datum)[] }[]; tooltip: { formatter: (params: { seriesId: string; name: string; value: number }[]) => string } };
 
 describe('consumer bar statuses (#2326)', () => {
@@ -14,12 +14,12 @@ describe('consumer bar statuses (#2326)', () => {
     const a = option.series.find(s => s.id === 'a')!;
     const first = a.data[0] as Datum; const active = a.data[1] as Datum;
     expect(first.itemStyle.color).toBe('aFill');
-    // The status border is drawn inside the piece by the custom layer, not by the native bar (#2351).
-    expect(first.itemStyle.borderWidth).toBe(0);
+    // The status border is drawn inside the piece by the custom layer (#2351); the native bar keeps only the Min/Max outline (#3325).
+    expect(first.itemStyle).toMatchObject({ borderColor: 'max', borderWidth: 3, borderType: 'solid' });
+    expect(first.itemStyle.shadowColor).toBeUndefined();
     expect(barStatusRing(option)!.at(-1)).toMatchObject({ stroke: expect.stringContaining('rgb'), lineWidth: 2 });
     expect(first.label.formatter).toContain('■');
-    expect(first.itemStyle.shadowColor).toBe('max');
-    expect(active.itemStyle).toMatchObject({ borderWidth: 0, shadowColor: 'min' });
+    expect(active.itemStyle).toMatchObject({ borderColor: 'min', borderWidth: 3, borderType: [6, 3], shadowColor: 'aStroke' });
     expect(a.data[2]).toBeNull();
     const tip = option.tooltip.formatter([{ seriesId: 'a', name: 'R1', value: 800 }]);
     expect(tip).toContain('&lt;상한 초과&gt;');
@@ -55,7 +55,7 @@ it('keeps a bar option identical when the callback returns no statuses', () => {
 });
 
 it('keeps status styling fixed when the active row changes, including startAlign spacers', () => {
-  const make = (activeCategory: string | null) => buildChartOption(baselineInput({ startAlign: true, activeCategory, pointStatus: () => status })) as unknown as Option;
+  const make = (activeCategory: string | null) => buildChartOption(baselineInput({ startAlign: true, activeCategory, extremes: undefined, pointStatus: () => status })) as unknown as Option;
   const active = make('R2'); const inactive = make(null);
   expect((active.series.find(s => s.id === 'a')!.data[1] as Datum).itemStyle).toEqual((inactive.series.find(s => s.id === 'a')!.data[1] as Datum).itemStyle);
   const spacer = active.series.find(s => s.id === '__spacer-1')!;
