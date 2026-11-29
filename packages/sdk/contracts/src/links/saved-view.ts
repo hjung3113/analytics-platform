@@ -1,3 +1,4 @@
+import type { SavedViewKind, ViewVisibility } from './saved-view-policy.js';
 import { invalidMenuViewPanels, type MenuViewPanels } from './menu-view-panels.js';
 import { CUSTOM_GROUP_FIXED_MAX } from './custom-group.js';
 import { forbiddenKey, isForbiddenSavedViewKey, malformedTextPath, nonSerializable } from './saved-view-json.js';
@@ -8,7 +9,6 @@ import { isTableViewStates, type TableViewState } from './table-view-state.js';
 /** Anything JSON.stringify round-trips; saved payloads never hold functions, undefined or cycles. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
-export type SavedViewKind = 'condition-set' | 'menu-view' | 'custom-group';
 export const CUSTOM_GROUP_AXIS = 'customGroup';
 export { CUSTOM_GROUP_FIXED_MAX } from './custom-group.js';
 export type CustomGroupTarget = { rule: Readonly<Record<string, readonly string[]>> } | { fixed: readonly string[] };
@@ -51,21 +51,8 @@ export type MenuView = SavedViewBase & {
   tables?: Record<string, TableViewState>;
 };
 
-export type ViewVisibility = { kind: 'private' } | { kind: 'people'; userIds: string[] } | { kind: 'groups'; groupIds: string[] } | { kind: 'official' };
-
-/** Project an already authorized view's audience. Group standings contain only the viewer's memberships and management roles. */
-export function projectSavedViewVisibility(visibility: ViewVisibility, {
-  ownerId, viewerId, workspaceAdmin, groupStandings,
-}: { ownerId: string; viewerId: string; workspaceAdmin: boolean; groupStandings: ReadonlyMap<string, { manager: boolean }> }): ViewVisibility {
-  if (ownerId === viewerId || workspaceAdmin) return visibility;
-  // A reader's own targets, each once and sorted, so repeats in the stored list cannot inflate the audience they see.
-  const own = (ids: readonly string[], keep: (id: string) => boolean) => [...new Set(ids.filter(keep))].sort();
-  if (visibility.kind === 'people') return { kind: 'people', userIds: own(visibility.userIds, id => id === viewerId) };
-  if (visibility.kind === 'groups' && !visibility.groupIds.some(id => groupStandings.get(id)?.manager)) {
-    return { kind: 'groups', groupIds: own(visibility.groupIds, id => groupStandings.has(id)) };
-  }
-  return visibility;
-}
+export type { SavedViewKind, ViewVisibility } from './saved-view-policy.js';
+export { projectSavedViewVisibility } from './saved-view-policy.js';
 
 export type ViewApproval = 'none' | 'pending' | 'approved' | 'rejected';
 /** Visibility and approval are separate fields; a personal default is a user setting (`getDefaultId`), not a view field. */
@@ -78,25 +65,27 @@ export type MenuViewDraft = Omit<MenuView, 'id' | 'ownerId' | 'version' | 'updat
 export type CustomGroupDraft = Omit<CustomGroupView, 'id' | 'ownerId' | 'version' | 'updatedAt'>;
 export type SavedViewDraft = ConditionSetDraft | MenuViewDraft | CustomGroupDraft;
 
+import { summarizeOfficialViewEdit as editSummary, summarizeOfficialViewRequest as requestSummary, type OfficialViewSummarySource } from './saved-view-policy.js';
+
 // Stored menu drafts can carry unreadable legacy panel JSON. Summaries compare it without reinterpreting it.
 type ApprovalDraft = ConditionSetDraft | (Omit<MenuViewDraft, 'panels'> & { panels?: unknown }) | CustomGroupDraft;
+/** What the summary reads: a draft (the parameter the SDK entry always took), or a store's own record of one. */
+type ApprovalSummarySource = Exclude<ApprovalDraft, CustomGroupDraft> | OfficialViewSummarySource;
 
-/** Describe the fields that reapproving an official view would publish. */
+/** Describe the fields that reapproving an official view would publish. The parameters stay the draft types (#3294 review: `Parameters<>` consumers read draft fields). */
 export function summarizeOfficialViewEdit(approved: Exclude<ApprovalDraft, CustomGroupDraft>, proposed: ApprovalDraft): string[] {
-  const lines: string[] = [];
-  const differs = (left: unknown, right: unknown) => JSON.stringify(left) !== JSON.stringify(right);
-  if (proposed.name !== approved.name) lines.push(`이름 "${approved.name}" → "${proposed.name}"`);
-  if (proposed.kind !== 'custom-group' && differs(proposed.context, approved.context)) lines.push('조회 조건 변경');
-  if (proposed.kind === 'menu-view' && approved.kind === 'menu-view') {
-    if (proposed.menuSchemaVersion !== approved.menuSchemaVersion) lines.push(`메뉴 화면 버전 ${approved.menuSchemaVersion} → ${proposed.menuSchemaVersion}`);
-    if (differs(proposed.page, approved.page)) lines.push('화면 키 변경');
-    if (differs(proposed.chartOptions, approved.chartOptions)) lines.push('차트 옵션 변경');
-    if (differs(proposed.layout, approved.layout)) lines.push('레이아웃 변경');
-    if (differs(proposed.panels, approved.panels)) lines.push('패널 변경');
-    if (differs(proposed.tables, approved.tables)) lines.push('열 묶음');
-  }
-  return lines.length > 0 ? lines : ['내용 변경 없이 재승인 요청'];
+  return editSummary(approved, proposed);
 }
+
+/**
+ * The change summary of an official application: `summarizeOfficialViewEdit` against the approved copy, or, for a first
+ * publication (`approved` is `null`: the view is not official now), one line naming the view.
+ */
+export function summarizeOfficialViewRequest(approved: ApprovalSummarySource | null, proposed: ApprovalDraft | OfficialViewSummarySource): string[] {
+  return requestSummary(approved, proposed);
+}
+
+export type { OfficialViewSummarySource };
 
 /** `menuSchemaVersion` is for menu views only: a migration that rewrote the content raises it in the same write. */
 /** `savedScopeId: null` clears the recorded Scope (an overwrite made with no current Scope). `myMenu: false` clears the nav entry. */

@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-// Imports the `@ap/contracts` TS barrel, so this file is type-checked by the relaxed
-// tsconfig.platform-tests.json (like transition-drift.test.ts), not by the strict source project.
-import { isAppRelativePath } from '@ap/contracts';
-
-import { ITEM_INPUT_KEYS, ORIGIN_CONTEXT_MAX_DEPTH, appRelativePath, parseItemInput, validateItemInput } from '../domain/item-input.js';
+import { ITEM_INPUT_KEYS, ORIGIN_CONTEXT_MAX_DEPTH, parseItemInput, validateItemInput } from '../domain/item-input.js';
 
 const ID = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
 const codes = (op: Parameters<typeof validateItemInput>[0], input: Record<string, unknown>) =>
@@ -52,30 +48,33 @@ describe('improvement item write input (DB-free)', () => {
     expect(codes('itemSetStatus', { itemId: ID, status: 'verified', effect: { result: 'effective', compareLink } })).toHaveLength(count);
   });
 
-  it('the compare-link rule mirrors the SDK isAppRelativePath on both sides of every case', () => {
-    const cases = [
-      ['app path with query', '/analysis/compare?x=1', true],
-      ['percent-encoded space', '/ok%20path?x=1', true],
-      ['colon in the path', '/note:x', false],
-      ['fragment', '/a#frag', false],
-      ['inner double slash', '/a//b', false],
-      ['backslash', '/\\evil', false],
-      ['protocol-relative', '//evil.example/x', false],
-      ['absolute URL', 'https://x.example/a', false],
-      ['bare word', 'compare', false],
-      ['empty', '', false],
-      ['percent-encoded protocol-relative', '/%2F%2Fevil.example/x', false],
-      ['broken percent escape', '/bad%escape', false],
-      ['TAB after the slash', '/\t/evil.example/x', false],
-      ['CR after the slash', '/\r/evil.example/x', false],
-      ['LF after the slash', '/\n/evil.example/x', false],
-      ['NUL', '/a\u0000b', false],
-      ['DEL', '/a\u007Fb', false],
-    ] as const;
-    for (const [name, value, expected] of cases) {
-      expect(appRelativePath(value), name).toBe(expected);
-      expect(isAppRelativePath(value), name).toBe(expected);
-    }
+  it('an empty compareLink is the clear value (`null`), taken before the app-relative rule judges it', () => {
+    const parsed = parseItemInput('itemSetStatus', { itemId: ID, status: 'verified', effect: { result: 'effective', compareLink: '' } });
+    expect(parsed).toMatchObject({ ok: true, value: { effect: { result: 'effective', note: null, compareLink: null } } });
+    expect(validateItemInput('itemSetStatus', { itemId: ID, status: 'verified', effect: { result: 'effective', compareLink: '' } })).toEqual([]);
+  });
+
+  it.each([
+    ['an app path with a query', '/analysis/compare?x=1', true],
+    ['percent-encoded space', '/ok%20path?x=1', true],
+    ['colon in the path', '/note:x', false],
+    ['fragment', '/a#frag', false],
+    ['inner double slash', '/a//b', false],
+    ['backslash', '/\\evil', false],
+    ['protocol-relative', '//evil.example/x', false],
+    ['absolute URL', 'https://x.example/a', false],
+    ['bare word', 'compare', false],
+    ['percent-encoded protocol-relative', '/%2F%2Fevil.example/x', false],
+    ['broken percent escape', '/bad%escape', false],
+    ['TAB after the slash', '/\t/evil.example/x', false],
+    ['CR after the slash', '/\r/evil.example/x', false],
+    ['LF after the slash', '/\n/evil.example/x', false],
+    ['NUL', '/a\u0000b', false],
+    ['DEL', '/a\u007Fb', false],
+  ] as const)('the compare-link rule judges an app-relative path: %s', (name, value, expected) => {
+    const effect = { result: 'effective', compareLink: value };
+    const refused = codes('itemSetStatus', { itemId: ID, status: 'verified', effect }).length > 0;
+    expect(refused, name).toBe(!expected);
   });
 
   it.each(['itemCreate', 'itemUpdate'] as const)('%s validates every key and string inside origin.context recursively', (op) => {

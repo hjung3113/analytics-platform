@@ -24,8 +24,9 @@ export const SAVED_VIEW_PORT_METHODS: readonly SavedViewPortMethod[] = [
 ];
 
 // The decision values this suite exists to pin (#1131): the mock (@ap/mock-server saved-view/saved-view-store.ts) and
-// the server (apps/platform-api/src/modules/platform-saved-views) implement the ACL, messages and change summary
-// separately, so the shared literals live here once — the side that drifts fails its check.
+// the server (apps/platform-api/src/modules/platform-saved-views) implement the ACL and messages separately, so the
+// shared literals live here once — the side that drifts fails its check. The change summary and audience projection share
+// one contract definition (#3294); the literals below stay an independent oracle for it.
 const NO_ACCESS = 'no-access';
 const OTHERS_VIEW = '다른 사람의 뷰입니다. 복제해서 편집하세요.';
 const OFFICIAL_NO_EDIT = '공식 등록본은 직접 편집할 수 없습니다. 변경하면 재승인을 요청합니다.';
@@ -283,6 +284,43 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
         const r = await user.setVisibility(saved.view.id, { kind: 'groups', groupIds }, { expectedVersion: saved.view.version });
         if (r.ok || r.reason !== 'invalid' || r.detail !== 'unknown group') return `${what}: expected invalid 'unknown group' — existence is not revealed (ADR-0099 §6), got ${JSON.stringify(r)}`;
       }
+      return null;
+    },
+  });
+  // #3259·#3294: a plain member of several shared groups sees their own groups only, each once and sorted, whatever the
+  // audience they were given. A share with one group cannot tell order and duplicate handling apart.
+  checks.push({
+    id: 'port · savedViews: a plain reader of a multi-group share sees their own groups once, sorted, whatever the stored order and repeats (#3294)',
+    uses: ['createGroup', 'save', 'setVisibility', 'get'],
+    mode: 'sequential',
+    nonEnvelope: true,
+    run: async () => {
+      const { user, admin } = sample;
+      const who = await actors(user, admin);
+      if (typeof who === 'string') return who;
+      const first = okOf(await admin.createGroup({ name: '적합성 열람 그룹 A', memberIds: [who.user] }), 'create first joined group');
+      if (typeof first === 'string') return first;
+      const second = okOf(await admin.createGroup({ name: '적합성 열람 그룹 B', memberIds: [who.user] }), 'create second joined group');
+      if (typeof second === 'string') return second;
+      const unjoined = okOf(await admin.createGroup({ name: '적합성 미가입 그룹', memberIds: [who.admin] }), 'create unjoined group');
+      if (typeof unjoined === 'string') return unjoined;
+      const [lo, hi] = [first.group.id, second.group.id].sort();
+      const hidden = unjoined.group.id;
+      const saved = okOf(await admin.save(draft()), 'save');
+      if (typeof saved === 'string') return saved;
+      const id = saved.view.id;
+      // The joined IDs in descending order, whatever the store issued, with a repeat. A store may normalize what it keeps
+      // (both web test stores keep the repeats), so the owner's audience is judged as a set.
+      const groupIds = [hidden, hi, lo, hi];
+      const shared = okOf(await admin.setVisibility(id, { kind: 'groups', groupIds }, { expectedVersion: saved.view.version }), 'setVisibility');
+      if (typeof shared === 'string') return shared;
+      const owner = await admin.get(id);
+      if (owner === null || owner.denied === true || owner.view.visibility.kind !== 'groups' || !sameJson([...new Set(owner.view.visibility.groupIds)].sort(), [lo, hi, hidden].sort()))
+        return `the owner and approver sees the whole audience, got ${JSON.stringify(owner)}`;
+      const read = await user.get(id);
+      if (read === null || read.denied === true) return 'a member of a shared group reads the view';
+      if (!sameJson(read.view.visibility, { kind: 'groups', groupIds: [lo, hi] }))
+        return `a plain reader sees their own groups once in code-point order, got ${JSON.stringify(read.view.visibility)}`;
       return null;
     },
   });

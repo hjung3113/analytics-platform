@@ -5,6 +5,8 @@
 // handler's. Codes: `required` (a missing value or a wrong type, #1411), `too_long`, `malformed`, `too_many`,
 // `duplicate`, `not_applicable`. An optional key that is ABSENT leaves the field alone; `null` (or a blank text) clears it.
 
+import { isAppRelativePath } from '@ap/contract-schemas/app-relative-path';
+
 import { z } from 'zod';
 
 import { bounded, clearableText, requiredText, uuid } from '../../../lib/input/fields.js';
@@ -18,38 +20,6 @@ export const SHORT_TEXT_MAX = 200;
 export const TARGETS_MAX = 50;
 export const ORIGIN_CONTEXT_MAX_BYTES = 8 * 1024;
 export const EFFECT_RESULTS = ['effective', 'ineffective', 'inconclusive'] as const;
-/** Backend mirror of `isAppRelativePath` (`@ap/contracts` `src/links/url.ts`; exported so the unit test can pin the
- * mirror to the SDK original): an app-relative, same-origin path. The SDK stays test-only for the backend
- * (ADR-0073, boundary rule 11), so the rule is mirrored here. A browser URL parser strips TAB, CR and LF, so
- * without the control-character check `"/\t/evil.example/x"` would normalise into the protocol-relative
- * `//evil.example/x`. The DB CHECK `improvement_item_effect_compare_link_check` (0093, control characters added in 0099) is the
- * looser backstop: leading `/`, no `//` or backslash start, no control characters. */
-export const appRelativePath = (value: string): boolean => {
-  if (!value.startsWith('/') || value.startsWith('//')) return false;
-  if (value.includes('#') || value.includes('\\') || value.includes('//')) return false;
-  if (
-    // eslint-disable-next-line no-control-regex -- the guard rejects C0 controls and DEL on purpose (URL parsers strip them)
-    /[\u0000-\u001F\u007F]/.test(value)
-  ) {
-    return false;
-  }
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(value);
-  } catch {
-    return false;
-  }
-  if (!decoded.startsWith('/') || decoded.startsWith('//')) return false;
-  if (decoded.includes('#') || decoded.includes('\\') || decoded.includes('//')) return false;
-  if (
-    // eslint-disable-next-line no-control-regex -- same check after percent-decoding, e.g. "/%0A" decodes to LF
-    /[\u0000-\u001F\u007F]/.test(decoded)
-  ) {
-    return false;
-  }
-  const path = decoded.split('?')[0] ?? '';
-  return !path.includes(':');
-};
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 function isCalendarDay(value: string): boolean {
@@ -114,7 +84,7 @@ const effectSchema = z
       .nullable()
       .optional()
       .transform((v) => (v === undefined || v === null || v.trim() === '' ? null : v.trim()))
-      .refine((v) => v === null || appRelativePath(v), { message: 'malformed' }),
+      .refine((v) => v === null || isAppRelativePath(v), { message: 'malformed' }),
   })
   .strict({ message: 'malformed' })
   .transform((v) => ({ result: v.result, note: v.note ?? null, compareLink: v.compareLink }));
