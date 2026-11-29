@@ -78,7 +78,7 @@ function RccComparison() {
   };
 
   if (scope.status === 'validating' || facts.status === 'loading') {
-    return <div role="status" aria-label={m('targetLoading')}><SkeletonRows count={5} size="regular" /></div>;
+    return <div role="status" aria-label={m('targetLoading')} className="canvas-loading"><SkeletonRows count={5} size="regular" /></div>;
   }
   if (facts.status === 'error') {
     return <EmptyState title={m('targetError')} action={<Button variant="secondary" size="toolbar" onClick={facts.retry}>{m('retry')}</Button>} />;

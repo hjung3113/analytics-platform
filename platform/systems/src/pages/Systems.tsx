@@ -30,7 +30,7 @@ function SystemsTable() {
   const { lang, tx } = useI18n();
   const { registry } = usePlatform();
   const { status, data, refetch } = useSystemsOverview();
-  if (status === 'pending') return <LoadingBlock rows={4} />;
+  if (status === 'pending') return <div className="canvas-loading"><LoadingBlock rows={4} /></div>;
   if (status === 'error' || data === undefined) {
     return <StateMessage tone="danger" icon={<RotateCw className="size-4" aria-hidden />} title={m('systemsCouldNotLoadTheSystems')}
       body={m('systemsTheLinkListCouldNotBeRead')}

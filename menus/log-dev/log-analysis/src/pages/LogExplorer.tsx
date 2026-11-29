@@ -31,7 +31,7 @@ function ExportEntry({ set, summary }: { set: SampleSet; summary: string }) {
   return <HeaderOverflowItem label="현재 범위 내보내기…" onSelect={() => show?.(control => <ExportDialog open onOpenChange={open => { if (!open) control.close(); }} onCloseAutoFocus={control.onCloseAutoFocus} set={set} querySummary={summary} />)} />;
 }
 function Loading({ onCancel }: { onCancel?: () => void }) {
-  return <div aria-busy="true" className="flex flex-col gap-3"><p role="status" className="text-sm text-text-secondary">불러오는 중</p><Skeleton className="h-20" />{onCancel && <Button variant="secondary" size="toolbar" onClick={onCancel}>조회 취소</Button>}</div>;
+  return <div aria-busy="true" className="canvas-loading flex flex-col gap-3"><p role="status" className="text-sm text-text-secondary">불러오는 중</p><Skeleton className="h-20" />{onCancel && <Button variant="secondary" size="toolbar" onClick={onCancel}>조회 취소</Button>}</div>;
 }
 export default function LogExplorer({ params }: PageProps) {
   const { navigate, linkTo } = usePlatform();
