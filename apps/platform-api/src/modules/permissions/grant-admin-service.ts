@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
 import { directGrantPreflight } from './direct-grant-preflight.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { grantScope, grantScopeFields, inScopeCatalog } from './site-scope-policy.js';
@@ -414,6 +415,7 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
         grantedByActorId: permissionGrants.grantedByActorId,
         grantedAt: permissionGrants.grantedAt,
         expiresAt: permissionGrants.expiresAt,
+        departmentRuleId: permissionGrants.departmentRuleId,
       })
       .from(permissionGrants)
       .where(
@@ -427,6 +429,7 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
       )
       .orderBy(desc(permissionGrants.grantedAt));
 
+    const capabilities = capabilitiesOf(deps.checkService);
     return {
       items: await Promise.all(rows.map(async (row) => ({
         permission_group: await permissionGroupOrigin(deps.db, actor.workspace_id, row.permissionGroupId),
@@ -434,6 +437,9 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
         ...(row.scopeKind === 'space' ? { in_catalog: row.scopeSpace !== null && deps.grantSpaces?.has(row.scopeSpace) === true } : {}),
         ...(row.scopeKind === 'site' || row.scopeKind === 'site_room' ? { in_catalog: inScopeCatalog(grantScope(row), deps.scopeCatalog) } : {}),
         ...declarationMark(row.capability),
+        ...(row.departmentRuleId === null
+          ? {}
+          : { authorizes: isGrantEligibleForAuthorization(row, row.capability, capabilities) }),
         id: row.id,
         actor_id: row.actorId,
         capability: row.capability,
