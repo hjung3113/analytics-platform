@@ -15,6 +15,8 @@ import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import { type ActorContext, type CheckService, capabilitiesOf } from './check-service.js';
 
+import { assertLinkedGroupChange } from './department-rule-policy.js';
+
 type Group = typeof permissionGroups.$inferSelect;
 export type GroupService = ReturnType<typeof createGroupService>;
 
@@ -46,8 +48,7 @@ export async function validateGroupBatch(
   if (input.purpose === 'grant' && group.kind !== 'operator') {
     throw new HttpError('validation.failed', 'direct grants require an operator group', { fields: [{ path: ['permission_group_id'], code: 'custom' }] });
   }
-  const members = await tx.select().from(permissionGroupCapabilities).where(eq(permissionGroupCapabilities.groupId, group.id));
-  const allowed = new Set(members.map((row) => row.capability));
+  const allowed = new Set(await permissionGroupMembers(tx, group.id));
   input.capabilities.forEach((capability, index) => {
     if (!allowed.has(capability)) throw new HttpError('validation.failed', `row ${index + 1}: capability is outside the permission group`, {
       fields: [{ path: ['items', index, input.purpose === 'grant' ? 'capability' : 'requested_capability'], code: 'custom' }], item_index: index,
@@ -63,6 +64,12 @@ export async function permissionGroupOrigin(tx: Tx, workspaceId: string, id: str
   return row ?? null;
 }
 
+export async function permissionGroupMembers(tx: Tx, id: string) {
+  const rows = await tx.select({ capability: permissionGroupCapabilities.capability }).from(permissionGroupCapabilities)
+    .where(eq(permissionGroupCapabilities.groupId, id));
+  return rows.map((row) => row.capability);
+}
+
 export function createGroupService(deps: { db: Db; checkService: CheckService; auditService: AuditService; idempotencyService: IdempotencyService }) {
   const registry = capabilitiesOf(deps.checkService);
   function validateCapabilities(kind: string, capabilities: string[]) {
@@ -75,9 +82,6 @@ export function createGroupService(deps: { db: Db; checkService: CheckService; a
       seen.add(capability);
     });
   }
-  async function members(tx: Tx, id: string) {
-    return (await tx.select().from(permissionGroupCapabilities).where(eq(permissionGroupCapabilities.groupId, id))).map((x) => x.capability);
-  }
   async function item(tx: Tx, actor: ActorContext, group: Group, admin: boolean): Promise<PermissionGroupItem> {
     async function actorRef(id: string) {
       const identity = await findWorkspaceActorDisplay(tx, { workspaceId: actor.workspace_id, actorId: id });
@@ -85,7 +89,7 @@ export function createGroupService(deps: { db: Db; checkService: CheckService; a
       return { actor_id: identity.id, display_name: identity.display_name };
     }
     const owner = await actorRef(group.ownerActorId);
-    const capabilities = new Set(await members(tx, group.id));
+    const capabilities = new Set(await permissionGroupMembers(tx, group.id));
     const shares = admin || group.ownerActorId === actor.actor_id
       ? await tx.select().from(permissionGroupShares).where(eq(permissionGroupShares.groupId, group.id)) : [];
     const shared_with = (await Promise.all(shares.map((share) => actorRef(share.actorId))))
@@ -145,8 +149,14 @@ export function createGroupService(deps: { db: Db; checkService: CheckService; a
           if (group && 'expected_updated_at' in body && group.updatedAt.getTime() !== new Date(body.expected_updated_at).getTime()) {
             throw new HttpError('conflict.stale_write', 'permission group changed', { current_updated_at: group.updatedAt.toISOString() });
           }
-          const before = group ? await members(tx, group.id) : [];
+          const before = group ? await permissionGroupMembers(tx, group.id) : [];
           if ('capabilities' in body && body.capabilities) validateCapabilities(group?.kind ?? (body as CreatePermissionGroup).kind, body.capabilities);
+          if (group?.kind === 'operator' && (action === 'update' || action === 'archive')) {
+            await assertLinkedGroupChange(tx, {
+              workspaceId: actor.workspace_id, groupId: group.id, action,
+              capabilities: (body as UpdatePermissionGroup).capabilities,
+            }, registry);
+          }
           // Always advance the millisecond revision even when two writes share one clock tick.
           const now = new Date(Math.max(Date.now(), (group?.updatedAt.getTime() ?? 0) + 1));
           if (action === 'create') {
@@ -180,7 +190,7 @@ export function createGroupService(deps: { db: Db; checkService: CheckService; a
           const event = { create: 'permission_group_created', update: 'permission_group_updated', archive: 'permission_group_archived', share: 'permission_group_shared' } as const;
           await deps.auditService.record(tx, { workspace_id: actor.workspace_id, actor_id: actor.actor_id,
             subject_type: 'permission_group', subject_id: group.id, event_type: event[action], summary: `Permission group ${action}`,
-            detail: { group_id: group.id, kind: group.kind, before_capabilities: before, after_capabilities: await members(tx, group.id),
+            detail: { group_id: group.id, kind: group.kind, before_capabilities: before, after_capabilities: await permissionGroupMembers(tx, group.id),
               ...(action === 'share' ? { actor_ids: (body as SharePermissionGroup).actor_ids } : {}) },
           });
           const result = action === 'archive' ? { id: group.id, archived_at: now.toISOString() } : await item(tx, actor, group, admin);

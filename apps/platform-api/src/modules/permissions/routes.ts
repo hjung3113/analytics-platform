@@ -46,6 +46,7 @@ import { requireWorkspace } from '../../middleware/require-workspace.js';
 import type { SessionService } from '../auth/session-service.js';
 import { capabilitiesOf } from './check-service.js';
 import type { ActorContext, CheckService } from './check-service.js';
+import { createDepartmentRuleSchema, type DepartmentRuleService } from './department-rule-service.js';
 import type { DecisionService } from './decision-service.js';
 import type { GrantAdminService } from './grant-admin-service.js';
 import type { GroupService } from './group-service.js';
@@ -64,6 +65,7 @@ export interface PermissionsRoutesOptions {
   decisionService: DecisionService;
   grantAdminService: GrantAdminService;
   groupService: GroupService;
+  departmentRuleService: DepartmentRuleService;
   workspaceId: string;
   rateLimitConfig?: {
     mutation: Record<string, unknown>;
@@ -83,6 +85,7 @@ export const permissionsRoutes: FastifyPluginAsync<PermissionsRoutesOptions> = a
     decisionService,
     grantAdminService,
     groupService,
+    departmentRuleService,
     workspaceId,
     rateLimitConfig,
   } = opts;
@@ -126,6 +129,36 @@ export const permissionsRoutes: FastifyPluginAsync<PermissionsRoutesOptions> = a
       const id = route.action === 'create' ? null : (req.params as { id: string }).id;
       const result = await groupService.write(sess, id, route.action, route.schema.parse(req.body), key);
       return reply.code(result.status).send(result.body);
+    },
+  });
+  const departmentRulePath = '/permissions/department-rules';
+  const departmentRulePreHandlers = [requireSession(sessionService), requireWorkspace(workspaceId)];
+  const departmentRuleMutation = rateLimitConfig ? { config: { rateLimit: rateLimitConfig.mutation as never } } : {};
+  app.route({
+    method: 'GET', url: departmentRulePath, preHandler: departmentRulePreHandlers,
+    handler: async (req) => {
+      if (!req.session) throw new HttpError('internal.unexpected', 'session missing after middleware');
+      return departmentRuleService.list(req.session);
+    },
+  });
+  app.route({
+    method: 'POST', url: departmentRulePath, preHandler: departmentRulePreHandlers,
+    ...departmentRuleMutation,
+    schema: { body: createDepartmentRuleSchema },
+    handler: async (req, reply) => {
+      if (!req.session) throw new HttpError('internal.unexpected', 'session missing after middleware');
+      const item = await departmentRuleService.create(req.session, createDepartmentRuleSchema.parse(req.body));
+      return reply.code(201).send(item);
+    },
+  });
+  app.route({
+    method: 'DELETE', url: `${departmentRulePath}/:id`, preHandler: departmentRulePreHandlers,
+    ...departmentRuleMutation,
+    schema: { params: z.object({ id: z.string().uuid() }) },
+    handler: async (req, reply) => {
+      if (!req.session) throw new HttpError('internal.unexpected', 'session missing after middleware');
+      await departmentRuleService.remove(req.session, (req.params as { id: string }).id);
+      return reply.code(204).send();
     },
   });
   app.route({

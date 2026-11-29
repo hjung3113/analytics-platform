@@ -1,3 +1,4 @@
+import { createDepartmentRuleService } from './department-rule-service.js';
 import { createDecisionService, type DecisionServiceDeps } from './decision-service.js';
 import { createGrantAdminService } from './grant-admin-service.js';
 import { createGroupService } from './group-service.js';
@@ -11,6 +12,7 @@ export function createPermissionServices(deps: DecisionServiceDeps) {
     decisionService: createDecisionService(deps),
     grantAdminService: createGrantAdminService(deps),
     groupService: createGroupService(deps),
+    departmentRuleService: createDepartmentRuleService(deps),
     selectedReadService: createSelectedReadService(deps),
   };
 }

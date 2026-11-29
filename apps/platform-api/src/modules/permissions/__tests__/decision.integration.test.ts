@@ -861,7 +861,22 @@ describe.skipIf(!runIntegration)('permission request decisions', () => {
     expect(await isPendingInMine(request, self.cookie)).toBe(true);
   });
 
-  it('forbids self-approval by policy but lets a separate admin approve without an envelope', async () => {
+  it('forbids self-approval by policy but lets a separate admin approve without an envelope', async ({ onTestFinished }) => {
+    const { rows: [previous] } = await migrateDb.pool.query<{
+      permission_self_approval: string;
+      updated_at: Date;
+    }>('select permission_self_approval, updated_at from core.workspace_settings where workspace_id = $1', [WORKSPACE_ID]);
+    onTestFinished(async () => {
+      // The workspace is shared with suites that exercise the default self-grant policy.
+      if (previous) {
+        await migrateDb.pool.query(
+          'update core.workspace_settings set permission_self_approval = $2, updated_at = $3 where workspace_id = $1',
+          [WORKSPACE_ID, previous.permission_self_approval, previous.updated_at],
+        );
+      } else {
+        await migrateDb.pool.query('delete from core.workspace_settings where workspace_id = $1', [WORKSPACE_ID]);
+      }
+    });
     expect(
       (await patchWorkspaceSettings({ permission_self_approval: 'forbidden' })).statusCode,
     ).toBe(200);

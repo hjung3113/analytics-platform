@@ -24,6 +24,8 @@ export const EMBEDDING_PROVIDER_REACH: Readonly<Record<(typeof EMBEDDING_PROVIDE
   disabled: 'local',
 };
 
+export const DEFAULT_OIDC_DEPARTMENT_CLAIM = 'deptname';
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -48,6 +50,7 @@ const envSchema = z
     OIDC_CLIENT_SECRET: z.string().optional(),
     OIDC_REDIRECT_URI: z.string().optional(),
     OIDC_SCOPES: z.string().default('openid email profile'),
+    OIDC_DEPARTMENT_CLAIM: z.string().trim().default(DEFAULT_OIDC_DEPARTMENT_CLAIM),
     WORKSPACE_ID: z.string().uuid().optional(),
     WORKSPACE_NAME: z.string().default('Platform'),
     // #1289 node i: committed apps/platform-web/platform-systems.json (business systems that declare feedbackTracking).
@@ -143,6 +146,7 @@ const envSchema = z
       clientSecret: config.OIDC_CLIENT_SECRET,
       redirectUri: config.OIDC_REDIRECT_URI,
       scopes: config.OIDC_SCOPES,
+      departmentClaim: config.OIDC_DEPARTMENT_CLAIM,
     }) ?? []) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -225,8 +229,13 @@ const envSchema = z
     }
   });
 
-export type AppConfig = z.infer<typeof envSchema>;
+type LoadedConfig = z.infer<typeof envSchema>;
 
-export function loadConfig(): AppConfig {
+// Callers assembling a config directly may omit the provider's default claim key.
+export type AppConfig = Omit<LoadedConfig, 'OIDC_DEPARTMENT_CLAIM'> & {
+  OIDC_DEPARTMENT_CLAIM?: string;
+};
+
+export function loadConfig(): LoadedConfig {
   return envSchema.parse(process.env);
 }

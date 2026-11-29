@@ -21,6 +21,7 @@ export interface OidcEnvInput {
   clientSecret: string | undefined;
   redirectUri: string | undefined;
   scopes: string | undefined;
+  departmentClaim: string;
 }
 
 export interface OidcConfigIssue {
@@ -133,6 +134,13 @@ export function validateOidcConfig(input: OidcEnvInput): OidcConfigIssue[] | nul
       path: 'OIDC_SCOPES',
       message:
         'OIDC_SCOPES must be single-space-separated scope tokens (no control characters) and include openid, e.g. "openid email profile"',
+    });
+  }
+
+  if (!/^\S+$/u.test(input.departmentClaim)) {
+    issues.push({
+      path: 'OIDC_DEPARTMENT_CLAIM',
+      message: 'OIDC_DEPARTMENT_CLAIM must be a non-empty claim name without whitespace',
     });
   }
 

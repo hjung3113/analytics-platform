@@ -98,6 +98,7 @@ ${cards}
         sub: actor.externalId,
         email: actor.email,
         display_name: actor.displayName,
+        department: 'Mock Department',
         raw_claims: { provider: 'mock', external_id: actor.externalId },
       };
       return claims;

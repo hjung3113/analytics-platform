@@ -16,7 +16,7 @@
 //   rows and expiry is enforced at write time in the permission service.
 
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 // NOTE: Drizzle-kit's CJS loader cannot resolve the `.js` re-write that
 // NodeNext requires at runtime for cross-file `.ts` imports, so we declare
@@ -54,6 +54,41 @@ export const permissionGroupShares = permissionSchema.table('permission_group_sh
   actorId: uuid('actor_id').notNull(),
 }, (t) => ({ pk: primaryKey({ columns: [t.groupId, t.actorId] }) }));
 
+// ECMAScript trim characters, independent of the database locale.
+const departmentTrimCharacters = sql.raw(String.raw`U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'`);
+
+export const departmentRules = permissionSchema.table('department_rules', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull(),
+  department: text('department').notNull(),
+  groupId: uuid('group_id').notNull().references(() => permissionGroups.id),
+  includesManagedSystem: boolean('includes_managed_system').notNull(),
+  managedSystemId: uuid('managed_system_id'),
+  scopeKind: text('scope_kind').$type<'managed_system' | 'site' | 'site_room'>().notNull(),
+  scopeSite: text('scope_site'),
+  scopeRoom: text('scope_room'),
+  createdByActorId: uuid('created_by_actor_id').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+}, (t) => ({
+  departmentCheck: check('department_rules_department_check', sql`
+    ${t.department} <> '' AND ${t.department} = btrim(${t.department}, ${departmentTrimCharacters})
+  `),
+  scopeCheck: check('department_rules_scope_check', sql`(
+    (${t.includesManagedSystem} OR ${t.managedSystemId} IS NULL) AND (
+      (${t.scopeKind} = 'managed_system' AND ${t.includesManagedSystem} AND ${t.scopeSite} IS NULL AND ${t.scopeRoom} IS NULL)
+      OR (${t.scopeKind} = 'site' AND ${t.scopeSite} IS NOT NULL AND btrim(${t.scopeSite}) <> '' AND ${t.scopeRoom} IS NULL)
+      OR (${t.scopeKind} = 'site_room' AND ${t.scopeSite} IS NOT NULL AND btrim(${t.scopeSite}) <> ''
+        AND ${t.scopeRoom} IS NOT NULL AND btrim(${t.scopeRoom}) <> '')
+    )
+  )`),
+  liveUniq: uniqueIndex('department_rules_live_uq').on(
+    t.workspaceId, t.department, t.groupId, t.includesManagedSystem, t.scopeKind,
+    sql`coalesce(${t.managedSystemId}::text, '')`, sql`coalesce(${t.scopeSite}, '')`, sql`coalesce(${t.scopeRoom}, '')`,
+  ).where(sql`${t.deletedAt} IS NULL`),
+  liveGroupIdx: index('department_rules_live_group_idx').on(t.workspaceId, t.groupId).where(sql`${t.deletedAt} IS NULL`),
+}));
+
 // ─────────────────────────────────────────────────────────────────────────
 // permission.permission_grants — explicit grant of a Capability to an Actor.
 // ─────────────────────────────────────────────────────────────────────────
@@ -67,6 +102,7 @@ export const permissionGrants = permissionSchema.table(
     actorId: uuid('actor_id').notNull(),
     capability: text('capability').notNull(),
     permissionGroupId: uuid('permission_group_id').references(() => permissionGroups.id),
+    departmentRuleId: uuid('department_rule_id').references(() => departmentRules.id),
     // ADR-0154: site/room rows never participate in Managed System judgments.
     scopeKind: text('scope_kind').notNull().default('managed_system'),
     scopeSite: text('scope_site'),

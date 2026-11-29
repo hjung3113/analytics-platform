@@ -24,6 +24,7 @@ export async function writePermissionGrant(
     expiresAt: Date | null;
     reason: string | null;
     permissionGroupId?: string | null | undefined;
+    departmentRuleId?: string;
   },
 ): Promise<{ item: PermissionGrantAdminItem; previousGrantId?: string }> {
   const scope = input.scope ?? managedScope;
@@ -77,6 +78,7 @@ export async function writePermissionGrant(
       expiresAt: input.expiresAt,
       sensitiveReason: input.reason,
       permissionGroupId: input.permissionGroupId ?? null,
+      departmentRuleId: input.departmentRuleId ?? null,
     })
     .returning();
   if (!grant) throw new HttpError('internal.unexpected', 'permission grant insert returned no row');

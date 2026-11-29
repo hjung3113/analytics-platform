@@ -49,6 +49,7 @@ export interface FakeIdTokenOverride {
   omitEmail?: boolean;
   /** Adds an explicit `email_verified` claim. */
   emailVerified?: boolean;
+  departmentClaims?: Record<string, string>;
 }
 
 interface IssuedCode {
@@ -77,6 +78,12 @@ export class FakeOidcIdp {
   };
   private nextTokenOverride: FakeIdTokenOverride | null = null;
   private nextTokenFails = false;
+  private nextUserInfo: Record<string, string> | 'error' | undefined;
+  private readonly userInfoByToken = new Map<string, { sub: string; claims: Record<string, string> | 'error' }>();
+
+  respondWithUserInfo(claims: Record<string, string> | 'error'): void {
+    this.nextUserInfo = claims;
+  }
   private readonly discoveryShape: NonNullable<FakeOidcIdpOptions['discovery']>;
 
   private constructor(server: Server, port: number, opts: FakeOidcIdpOptions) {
@@ -184,6 +191,7 @@ export class FakeOidcIdp {
           issuer: this.issuer,
           authorization_endpoint: `${this.issuer}/authorize`,
           token_endpoint: `${this.issuer}/token`,
+          userinfo_endpoint: `${this.issuer}/userinfo`,
           jwks_uri: `${this.issuer}/jwks`,
           response_types_supported: ['code'],
           id_token_signing_alg_values_supported: ['RS256'],
@@ -200,6 +208,15 @@ export class FakeOidcIdp {
       if (url.pathname === '/jwks') {
         const jwk = await exportJWK((await this.keyPair).publicKey);
         this.json(res, 200, { keys: [{ ...jwk, kid: this.kid, alg: 'RS256', use: 'sig' }] });
+        return;
+      }
+      if (url.pathname === '/userinfo') {
+        const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? '';
+        const response = this.userInfoByToken.get(token);
+        this.userInfoByToken.delete(token);
+        if (response?.claims === 'error') this.json(res, 500, { error: 'server_error' });
+        else if (response) this.json(res, 200, { ...response.claims, sub: response.sub });
+        else this.json(res, 401, { error: 'invalid_token' });
         return;
       }
       if (url.pathname === '/token' && req.method === 'POST') {
@@ -275,6 +292,7 @@ export class FakeOidcIdp {
     this.nextTokenOverride = null;
     const now = Math.floor(Date.now() / 1000);
     const payload: Record<string, unknown> = {
+      ...override.departmentClaims,
       sub: this.profile.sub,
       nonce: override.nonce ?? issued.nonce,
       name: this.profile.name,
@@ -290,8 +308,11 @@ export class FakeOidcIdp {
       .setAudience(override.aud ?? this.clientId)
       .sign((await signingPair).privateKey);
 
+    const accessToken = randomBytes(16).toString('base64url');
+    this.userInfoByToken.set(accessToken, { sub: this.profile.sub, claims: this.nextUserInfo ?? {} });
+    this.nextUserInfo = undefined;
     this.json(res, 200, {
-      access_token: randomBytes(16).toString('base64url'),
+      access_token: accessToken,
       token_type: 'Bearer',
       expires_in: 60,
       id_token: idToken,
