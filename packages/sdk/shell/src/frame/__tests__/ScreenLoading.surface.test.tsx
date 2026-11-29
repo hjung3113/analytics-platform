@@ -12,18 +12,24 @@ import { RouteOutlet } from '../../routing/RouteOutlet';
 
 // The skeleton's colour is `surface-blocked`, which equals the page canvas (#3297): a whole-screen loading placeholder must put the
 // skeleton on a surface of another colour, or the screen looks blank while it loads. The light tokens are the shipped values.
-const tokens = readFileSync(resolve(process.cwd(), '../ui/src/styles/tokens.css'), 'utf8');
+// Tests run with the package as cwd; the repo root anchors the read so the turbo cross-read check sees it.
+const REPO_ROOT = resolve(process.cwd(), '../../..');
+const tokens = readFileSync(resolve(REPO_ROOT, 'packages/sdk/ui/src/styles/tokens.css'), 'utf8');
 const rootBlock = tokens.slice(tokens.indexOf(':root'), tokens.indexOf('}', tokens.indexOf(':root')));
-function tokenRgb(name: string): string {
+/** A token's RGB channels as numbers, following `var(--x)` references, so formatting differences never decide the comparison. */
+function tokenRgb(name: string): [number, number, number] {
   const match = new RegExp(`${name}:\\s*([^;]+);`).exec(rootBlock);
   if (!match) throw new Error(`token ${name} not found`);
-  const value = match[1].trim();
+  const value = match[1].replace(/\/\*.*?\*\//g, '').trim();
   const ref = /^var\((--[\w-]+)\)$/.exec(value);
-  return ref ? tokenRgb(ref[1]) : value;
+  if (ref) return tokenRgb(ref[1]);
+  const channels = value.split(/\s+/).map(Number);
+  if (channels.length !== 3 || channels.some(Number.isNaN)) throw new Error(`token ${name} is not an RGB triple: ${value}`);
+  return channels as [number, number, number];
 }
 
 /** The colour behind the skeleton: the nearest ancestor that paints a `bg-surface-*` background, else the body's canvas. */
-function surfaceBehind(skeleton: Element): string {
+function surfaceBehind(skeleton: Element): [number, number, number] {
   for (let node = skeleton.parentElement; node; node = node.parentElement) {
     const surface = /(?:^|\s)bg-surface-([\w-]+)/.exec(node.className)?.[1];
     if (surface) return tokenRgb(`--surface-${surface}`);
@@ -34,7 +40,7 @@ function surfaceBehind(skeleton: Element): string {
 function expectVisibleSkeleton(status: HTMLElement) {
   const bars = status.querySelectorAll('.bg-surface-blocked');
   expect(bars.length).toBeGreaterThan(0);
-  bars.forEach(bar => expect(surfaceBehind(bar)).not.toBe(tokenRgb('--surface-blocked')));
+  bars.forEach(bar => expect(surfaceBehind(bar)).not.toEqual(tokenRgb('--surface-blocked')));
 }
 
 const group = groupId('overview');
