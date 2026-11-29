@@ -11,8 +11,9 @@ const nullableScopes = {
 export const createDepartmentRuleSchema = z.object({
   department: departmentName,
   permission_group_id: z.string().uuid(),
-  scope_kind: permissionScopeKindSchema.default('managed_system'),
+  // Key order sets the order of validation messages in a 422; keep the API's original order.
   managed_system_id: nullableScopes.managed_system_id.optional(),
+  scope_kind: permissionScopeKindSchema.default('managed_system'),
   scope_site: nullableScopes.scope_site.optional(),
   scope_room: nullableScopes.scope_room.optional(),
 }).strict();

@@ -1,6 +1,6 @@
-import { ROLE_LEVEL_VALUES, type CapabilityName } from '@ap/feature-shared';
+import { ROLE_LEVEL_VALUES, type CapabilityName, type createDepartmentRuleSchema } from '@ap/feature-shared';
 import { and, asc, eq, isNull, ne } from 'drizzle-orm';
-import { z } from 'zod';
+import type { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { departmentRules, permissionGrants, permissionGroups } from '../../db/schema/permission.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';
@@ -21,17 +21,8 @@ import type { ScopeCatalog } from './scope-catalog.js';
 import { grantScope, managedScope } from './site-scope-policy.js';
 import { validateSupportedScope } from './supported-scope-policy.js';
 
-const departmentName = z.string().trim().min(1).refine((value) => !value.includes('\u0000'));
-export const createDepartmentRuleSchema = z.object({
-  department: departmentName,
-  permission_group_id: z.string().uuid(),
-  managed_system_id: z.string().uuid().nullable().optional(),
-  scope_kind: z.enum(['managed_system', 'site', 'site_room']).default('managed_system'),
-  scope_site: z.string().nullable().optional(),
-  scope_room: z.string().nullable().optional(),
-}).strict();
-
-type CreateRule = z.infer<typeof createDepartmentRuleSchema>;
+// Request contract: @ap/feature-shared createDepartmentRuleSchema (one wire contract for server and screen).
+type CreateRule = z.output<typeof createDepartmentRuleSchema>;
 type Rule = typeof departmentRules.$inferSelect;
 type RuleScope = Pick<Rule, 'includesManagedSystem' | 'managedSystemId' | 'scopeKind' | 'scopeSite' | 'scopeRoom'>;
 type Login = { workspaceId: string; actorId: string; department: string };
