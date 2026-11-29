@@ -49,11 +49,7 @@ Role Level order is Admin > Developer > User. Reporter is not a role; it is the 
 
 ## Department Rules
 
-Workspace admins list, add, and delete rules in 운영 콘솔 → 권한 → 부서 규칙.
-
-A workspace admin can link a department to an operator Permission Group and choose its Managed System or Site · room scope. A matching department at login grants eligible capability rows automatically, without approval. Groups with sensitive capabilities or `workspace.admin` are ineligible.
-
-At the next login with a known department, the platform revokes active grants from rules for other departments, including deleted rules, before applying the current department's live rules. Grants from current-department rules, direct grants, and grants from approved requests stay in place. An unknown department leaves grants unchanged. Deleting a rule stops future grants from it and leaves existing grants in place until a login reports a different department. [Department rules API](../../architecture/platform-api/api/permissions.md#department-rules)
+Workspace admins list, add, and delete rules in 운영 콘솔 → 권한 → 부서 규칙. A rule links a department to an operator Permission Group and its Managed System or Site · room scope; a matching department at login then grants the group's capabilities automatically, without approval. When access is granted, revoked or excluded: [department rule policy](../../architecture/platform-api/05-permission-policy.md#department-rule-policy). Requests and responses: [Department rules API](../../architecture/platform-api/api/permissions.md#department-rules).
 
 ## Default User Can
 

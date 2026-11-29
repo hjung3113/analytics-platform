@@ -940,12 +940,16 @@ An **Actor**'s ask for capability access within supported workspace or **Managed
 _Avoid_: Access ticket, permission grant, role change request
 
 **Permission Grant**:
-Capability authority granted to an **Actor** for a supported scope, optionally expiring. It can follow an approved **Permission Request** or a governed direct grant; it does not change **Role Level**.
+Capability authority granted to an **Actor** for a supported scope, optionally expiring. It can come from a governed direct grant, an approved **Permission Request**, or a **Department Rule**; it does not change **Role Level**.
 _Avoid_: Promotion, request approval record
 
 **Permission Group** (권한 그룹):
-A named set of capabilities (no managed-system or site scope; the scope is picked when requesting or granting) that expands into per-capability **Permission Grant** rows when granted or approved; the grant row keeps only a `permission_group_id` origin column. Editing a group never changes grants already given. A personal group is a request template only; granting is an operator (`workspace.admin`) action, and a department rule auto-grants operator groups only. It does not add a **Role Level**. Not a share group (the people a saved view is shared with, 공유 그룹) and not a custom query group (a bundle of query targets, 커스텀 조회 그룹); those two never carry capabilities.
+A named set of capabilities (no managed-system or site scope; the scope is picked when requesting or granting) that expands into per-capability **Permission Grant** rows when granted or approved; each grant keeps its group of origin. Editing a group never changes grants already given. A personal group is a request template only; granting is an operator (`workspace.admin`) action, and a department rule auto-grants operator groups only. It does not add a **Role Level**. Not a share group (the people a saved view is shared with, 공유 그룹) and not a custom query group (a bundle of query targets, 커스텀 조회 그룹); those two never carry capabilities.
 _Avoid_: Role, 그룹 (alone), role tier
+
+**Department Rule** (부서 규칙):
+A workspace rule that links a department to an operator **Permission Group** and a grant scope; a login reporting that department receives the group's capabilities as **Permission Grant** rows without approval, and loses them when a later login reports another department. Managed in 운영 콘솔 → 권한 → 부서 규칙. Rules: [department rule policy](docs/architecture/platform-api/05-permission-policy.md#department-rule-policy).
+_Avoid_: 부서 권한, auto role
 
 **Request Withdrawal**:
 The requester closes an open **Permission Request** as `cancelled`, retaining history. It neither revokes a **Permission Grant** nor denies access (FO ADR-0066).

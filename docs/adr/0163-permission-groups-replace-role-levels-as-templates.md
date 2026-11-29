@@ -33,6 +33,7 @@
 - 부서 규칙은 운영자 그룹만 연결한다. 일치하는 사람에게 승인 없이 부여한다.
 - 민감·관리자 capability가 든 그룹은 연결할 수 없다. 감사 사건은 `rule_grant`다.
 - 이유: 승인 없는 부여는 민감 권한에 열려서는 안 되므로 연결 시점에 막는다.
+- 현재 동작(일치·회수·판정 제외·감사): [부서 규칙 정책](../architecture/platform-api/05-permission-policy.md#department-rule-policy).
 
 ### 5. 용어
 
