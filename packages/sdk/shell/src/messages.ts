@@ -54,6 +54,12 @@ export const SHELL_MESSAGES = {
   requestedScopeLabel: { ko: '요청 Scope (단일 선택, 서버 재검증)', en: 'Requested scope (single, server re-validated)' },
   scopeBoundaryNote: { ko: '권한 축은 Site 안의 공정입니다. Scope를 바꾸면 Site 경계를 넘는 공정·설비 조건/선택은 초기화됩니다.', en: 'Grants are Process within a Site. Changing scope clears site-bound Process/equipment context.' },
 
+  // Share arrival screen
+  shareUnavailableTitle: { ko: '이 공유 링크는 열 수 없습니다.', en: 'This share link cannot be opened.' },
+  shareUnavailableBody: { ko: '만료되었거나 폐기되었거나 권한이 없습니다.', en: 'The link expired, was revoked, or you do not have access.' },
+  shareErrorTitle: { ko: '공유 링크를 불러오지 못했습니다.', en: 'Could not load the share link.' },
+  shareErrorBody: { ko: '잠시 뒤 다시 시도하세요.', en: 'Try again shortly.' },
+
   // Query bar
   queryInvalidEdit: { ko: '이 조건은 적용할 수 없습니다. 기간·지표 쌍·소속 기준을 확인하세요.', en: 'Check the period, metric pair and membership basis.' },
   customGroupCurrentOnly: { ko: '커스텀 조회 그룹은 지금 소속 기준에서만 조회할 수 있습니다.', en: 'Custom query groups can only be queried using current membership.' },
@@ -211,4 +217,5 @@ export const SHELL_MESSAGES = {
   primaryNav: { ko: '주 메뉴', en: 'Primary' },
   featuresLabel: { ko: '기능', en: 'Features' },
   documentTitleBoard: { ko: '분석 보드', en: 'Analysis board' },
+  documentTitleShare: { ko: '공유 링크', en: 'Share link' },
 } satisfies Record<string, Text>;

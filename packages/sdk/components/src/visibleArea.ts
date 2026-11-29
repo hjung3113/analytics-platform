@@ -4,6 +4,13 @@ function isScrollable(element: Element): boolean {
   return /(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY);
 }
 
+function stickyChrome(page: Element | null) {
+  return {
+    header: page?.querySelector<HTMLElement>('[data-page-sticky-header]'),
+    queryBar: page?.querySelector<HTMLElement>('[data-query-bar][data-query-bar-collapsed]'),
+  };
+}
+
 /** Nearest scrollable ancestor; null = the window (document scrolls). */
 export function scrollContainerOf(element: HTMLElement): HTMLElement | null {
   for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
@@ -17,14 +24,20 @@ export function scrollContainerOf(element: HTMLElement): HTMLElement | null {
  * it is collapsed (a separate sticky element under the head). A board pane's page has neither: the pane's own head sits outside the pane body.
  */
 export function stickyChromeOf(page: Element | null): HTMLElement[] {
-  if (!page) return [];
-  return [page.querySelector<HTMLElement>('[data-page-sticky-header]'), page.querySelector<HTMLElement>('[data-query-bar][data-query-bar-collapsed]')]
-    .filter((chrome): chrome is HTMLElement => chrome !== null);
+  const { header, queryBar } = stickyChrome(page);
+  return [header, queryBar].filter((chrome): chrome is HTMLElement => chrome != null);
 }
 
-/** Summed height of `stickyChromeOf(page)`: the one formula for what the page keeps over its scroll container (also `--page-sticky-offset`). Reads layout. */
+/** The title band height places a sticky query bar, and the combined height insets the visible content. Reads layout. */
+export function measureStickyChrome(page: Element | null) {
+  const { header, queryBar } = stickyChrome(page);
+  const headerHeight = header?.getBoundingClientRect().height ?? 0;
+  return { headerHeight, height: headerHeight + (queryBar?.getBoundingClientRect().height ?? 0) };
+}
+
+/** The one formula for what the page keeps over its scroll container (also `--page-sticky-offset`). Reads layout. */
 export function stickyChromeHeight(page: Element | null): number {
-  return stickyChromeOf(page).reduce((total, chrome) => total + chrome.getBoundingClientRect().height, 0);
+  return measureStickyChrome(page).height;
 }
 
 /**

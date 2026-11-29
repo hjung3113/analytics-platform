@@ -9,16 +9,15 @@ import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQuer
 import { useHostPlatform } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
 import { AnalysisSelectionChipZone } from '@ap/components';
-import { Alert, AlertDescription, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { useSessionKey } from '../frame/sessionKey';
 import { SHELL_MESSAGES } from '../messages';
-import { ShareControl } from './ShareControl';
+import { ShareControl, ShareControlSession } from './ShareControl';
 import { QueryHistoryControl } from './QueryHistoryControl';
 import { SavedViewControl } from '../saved-view/SavedViewControl';
 import { QueryBarTools, type QueryBarTool } from './queryBarTools';
 import { CONDITION_CHIP } from './contextChip';
-
 
 export type QueryBarProps = {
   label?: { visible: string; region: string };
@@ -48,7 +47,7 @@ export function QueryBar(props: QueryBarProps) {
     setAnnounced(pending ? applyingText : '');
   }, [pending, applyingText, screenKey]);
   return <>
-    <WorkspaceQueryBarRow render={(workspace, pinText) => <QueryBarSession key={JSON.stringify([identity.generation, revision, global.scopeId, paneId, route?.menu.id, route?.params])} {...props} workspace={workspace} pinText={pinText} />} />
+    <ShareControlSession><WorkspaceQueryBarRow render={(workspace, pinText) => <QueryBarSession key={JSON.stringify([identity.generation, revision, global.scopeId, paneId, route?.menu.id, route?.params])} {...props} workspace={workspace} pinText={pinText} />} /></ShareControlSession>
     {/* Persistent polite region: mounts empty before pending status arrives, stays mounted across remounts, and portals outside the root so modal hideOthers does not hide sibling test probes directly. */}
     {typeof document !== 'undefined' && createPortal(<div aria-live="polite" aria-atomic="false" className="sr-only">{announced}</div>, document.body)}
   </>;
@@ -72,6 +71,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const builtInHistory = isValidElement(historySlot) && historySlot.type === QueryHistoryControl;
   const platform = useHostPlatform();
   const { route, global, scope, screenMode, equipmentAxes, session } = platform;
+  const shareStickyTop = platform.arrivalNotice?.kind === 'share' ? 'top-[var(--page-query-sticky-top,50px)]' : undefined;
   const query = useQueryDraft();
   const { draft, dirty, missing, canApply, applying, setDraftGlobal, apply, revert, reset } = query;
   const extension = useQueryBarExtension();
@@ -364,7 +364,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     </>;
     return <>
       <section role="region" aria-label={region} data-query-bar data-query-bar-collapsed data-canvas-band
-        className="sticky top-12.5 z-20 min-w-0 bg-surface-band">
+        className={cn('sticky z-20 min-w-0 bg-surface-band', shareStickyTop ?? 'top-12.5')}>
         <Popover open={expanded && !pinned} onOpenChange={open => { if (!open) toggle(false); }}>
           <WorkspaceQueryBarRow line={{
             query: chips, queryOpen: expanded, queryEditorId: editorId, chip: CONDITION_CHIP,
@@ -420,7 +420,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     </>;
   }
   const foldedText = `${editing ? m('queryEditing') : m('queryAppliedConditions')} · ${foldedSummary}`;
-  return <><section role="region" aria-label={label?.region ?? m('queryConditionsTitle')} data-query-bar data-canvas-band data-query-bar-collapsed={!board && !expanded ? '' : undefined} className={!board && !expanded ? 'sticky top-[50px] z-20 min-w-0 border-b border-border-chrome bg-surface-band' : 'min-w-0 border-b border-border-chrome bg-surface-band'}>
+  const sticky = !board && !expanded;
+  return <><section role="region" aria-label={label?.region ?? m('queryConditionsTitle')} data-query-bar data-canvas-band data-query-bar-collapsed={sticky ? '' : undefined} className={cn('min-w-0 border-b border-border-chrome bg-surface-band', sticky && ['sticky z-20', shareStickyTop ?? 'top-[50px]'])}>
     <div className={board ? `flex h-12 min-w-0 items-center gap-2 overflow-x-auto ${inset}` : `flex min-h-12 min-w-0 items-center gap-2 ${expanded ? 'flex-wrap' : ''} ${inset}`}>
       {board ? <Popover open={expanded} onOpenChange={toggle}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" side="bottom" className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto" onOpenAutoFocus={event => { event.preventDefault(); focusEditor(focusOnOpen.current ?? 'first'); }} onCloseAutoFocus={event => { event.preventDefault(); disclosure.current?.focus(); }}>{content}</PopoverContent></Popover> : trigger}
       {!expanded && <div ref={setFoldedLane} className="relative flex min-w-0 flex-1 items-center">
