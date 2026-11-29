@@ -47,6 +47,7 @@ export function PermissionRequestsScreen({
     systemNamesRead,
     isPending,
     isError,
+    isDenied,
     handleTabChange,
     handleSelect,
     handleClose,
@@ -54,7 +55,7 @@ export function PermissionRequestsScreen({
   // #706 — counts are unknown until the requests read succeeds (covers
   // pending, error, and refetch-after-error without data); unknown must never
   // render as 0 (ListTabs renders badgeCount only when set).
-  const countsKnown = !isPending && !isError;
+  const countsKnown = !isPending && !isError && !isDenied;
   const tabs: ListToolbarTab[] = permissionRequestTabs.map((tab) => ({
     value: tab.value,
     label: tab.label[lang],
@@ -111,10 +112,12 @@ export function PermissionRequestsScreen({
           {isPending ? (
             <p className="p-6 text-sm text-text-muted">{COPY.loading[lang]}</p>
           ) : null}
-          {isError ? (
-            <p className="p-6 text-sm text-accent-danger">{COPY.error[lang]}</p>
+          {isDenied || isError ? (
+            <p role="alert" className="p-6 text-sm text-accent-danger">
+              {isDenied ? COPY.denied[lang] : COPY.error[lang]}
+            </p>
           ) : null}
-          {!isPending && !isError && visibleRequests.length === 0 ? (
+          {!isPending && !isError && !isDenied && visibleRequests.length === 0 ? (
             <ListStateMessage variant="empty" title={COPY.empty[lang]} />
           ) : null}
           {visibleRequests.map((request) => (
