@@ -6,7 +6,7 @@ import { vocDescriptionToolbar } from '../../../voc/components/create/VocDescrip
 import { InternalCommentToolbar } from '../../../voc/components/detail/rich-toolbars/InternalCommentToolbar';
 import { PublicUpdateToolbar } from '../../../voc/components/detail/rich-toolbars/PublicUpdateToolbar';
 import { ReporterReplyToolbar } from '../../../voc/components/detail/rich-toolbars/ReporterReplyToolbar';
-import { HELLO_WORLD_DOC, RealEditorHarness, useJsdomRangeGeometry } from '../../../../test/realEditor';
+import { HELLO_WORLD_DOC, RealEditorHarness, useEditorTimerCleanup, useJsdomRangeGeometry } from '../../../../test/realEditor';
 import type { TipTapEditor } from '../../../../ui/index';
 import type { RichEditorSurface } from '@ap/ui';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -66,6 +66,7 @@ function nextFrame(): Promise<void> {
 
 describe('composer toolbar activation (real TipTap editor)', () => {
   useJsdomRangeGeometry();
+  useEditorTimerCleanup();
 
   it.each(CASES)(
     '%s: %s bolds only the selected text and refocuses the editor',

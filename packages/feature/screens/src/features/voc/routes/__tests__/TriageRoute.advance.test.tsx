@@ -12,7 +12,7 @@ import {
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useJsdomRangeGeometry } from '../../../../test/realEditor';
+import { useEditorTimerCleanup, useJsdomRangeGeometry } from '../../../../test/realEditor';
 
 const rows: VocListItem[] = [1, 2, 3, 4].map((n) => ({
   id: `00000000-0000-4000-8000-00000000000${n}`,
@@ -254,6 +254,7 @@ it('settled undo restores the server row without changing selection, history or 
 describe('received-row editor', () => {
   // This case mounts the real Public Update editor, whose delayed focus scrolls the selection into view (#3043).
   useJsdomRangeGeometry();
+  useEditorTimerCleanup();
 
   it('keeps next-row selection and focus through Escape and undo from the received-row editor', async () => {
     toast.dismiss();

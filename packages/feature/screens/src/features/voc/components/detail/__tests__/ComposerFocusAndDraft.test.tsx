@@ -13,7 +13,7 @@ vi.mock('sonner', () => ({
 
 import * as attachmentsApi from '../../../../../lib/api/attachments';
 import type { MeResponse } from '../../../../../lib/auth/useMe';
-import { useJsdomRangeGeometry } from '../../../../../test/realEditor';
+import { useEditorTimerCleanup, useJsdomRangeGeometry } from '../../../../../test/realEditor';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import type { TipTapEditor } from '../../../../../ui/index';
 import { toast } from 'sonner';
@@ -185,6 +185,7 @@ function nextFrame(): Promise<void> {
 
 describe.each(CASES)('$name submit outcomes (real editor)', (c) => {
   useJsdomRangeGeometry();
+  useEditorTimerCleanup();
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -245,6 +246,7 @@ describe.each(CASES)('$name submit outcomes (real editor)', (c) => {
 
 describe('ReporterReplyComposer success toast', () => {
   useJsdomRangeGeometry();
+  useEditorTimerCleanup();
 
   it('tells the Reporter the reply was registered, not that it was sent to themselves', async () => {
     installFetch('ok');
