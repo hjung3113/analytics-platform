@@ -5,7 +5,7 @@ import { SHARE_SNAPSHOT_ID_PATTERN, type ShareSnapshotIssued } from '@ap/contrac
 import { useI18n } from '@ap/kernel';
 import { useHoldsPanels, useHostPlatform } from '@ap/kernel/host';
 import { useCopyLink } from '@ap/components';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Button, copyText, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { useLatestRef } from '../latestRef';
 import { MeasuringContext } from './ContextBarLayout';
 import { buildShareLink, type ShareLinkKind } from './shareLink';
@@ -17,7 +17,8 @@ const TEXT = {
     conditionsDone: '현재 적용된 조건의 링크를 복사했습니다. 편집 중인 변경은 제외됩니다.', held: '붙잡은 패널은 저장해야 전달됩니다.', menuDone: '조건 없는 메뉴 주소를 복사했습니다.',
     conditionsFailed: '현재 조건 링크를 복사하지 못했습니다.', menuFailed: '메뉴 주소를 복사하지 못했습니다.',
     tooLong: '조건 링크가 너무 길어 복사하지 못했습니다. 조건을 줄인 뒤 다시 시도하세요.',
-    shortDone: '조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, 30일 뒤 만료됩니다.',
+    shortDone: (days: number) => `조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, ${days}일 뒤 만료됩니다.`,
+    shortExpired: '짧은 링크가 만료되었습니다. 현재 조건 공유를 다시 선택해 새 링크를 복사하세요.',
     shortFailed: '짧은 링크를 만들지 못했습니다. 조건 링크도 너무 길어 복사하지 않았습니다. 잠시 뒤 다시 시도하세요.',
     serialize: '조건 링크를 만들지 못했습니다. 적용된 조건을 확인한 뒤 다시 시도하세요.',
     menuUnavailable: '메뉴 주소를 만들지 못했습니다. 화면 주소의 필수 값을 확인한 뒤 다시 시도하세요.',
@@ -30,7 +31,8 @@ const TEXT = {
     conditionsDone: 'Copied a link to the currently applied conditions. Changes being edited are excluded.', held: 'Held panels travel only in a saved view.', menuDone: 'Copied the menu address without conditions.',
     conditionsFailed: 'Could not copy the current conditions link.', menuFailed: 'Could not copy the menu address.',
     tooLong: 'The conditions link is too long to copy. Reduce the conditions and try again.',
-    shortDone: 'The conditions were long, so a short link was copied. It keeps the conditions as shared and expires in 30 days.',
+    shortDone: (days: number) => `The conditions were long, so a short link was copied. It keeps the conditions as shared and expires in ${days} ${days === 1 ? 'day' : 'days'}.`,
+    shortExpired: 'The short link has expired. Choose Share current conditions again to copy a new link.',
     shortFailed: 'Could not create a short link. The conditions link was too long to copy. Try again shortly.',
     serialize: 'Could not build the conditions link. Check the applied conditions and try again.',
     menuUnavailable: 'Could not build the menu address. Check the required values of this screen and try again.',
@@ -39,9 +41,11 @@ const TEXT = {
   },
 } as const;
 
+const DAY_MS = 24 * 60 * 60 * 1_000;
+type ShortCopyTarget = { kind: 'short'; link: string; source: string; expiresAt: number };
 type CopyTarget =
   | { kind: ShareLinkKind; link: string }
-  | { kind: 'short'; link: string; source: string };
+  | ShortCopyTarget;
 type IssuedLinks = Map<string, ShareSnapshotIssued>;
 type ShareOperation = { phase: 'idle' | 'busy'; issued: IssuedLinks } | { phase: 'released' };
 const ShareSession = createContext<{
@@ -105,7 +109,7 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
   const inputs = { route, global, page, absoluteUrl };
   const latest = useLatestRef(inputs);
   const [field, setField] = useState<{ target: CopyTarget; issued: IssuedLinks } | null>(null);
-  // Retry must copy exactly what the field displays. An owner or applied address change retires the retained link.
+  // Retry copies the displayed link while valid. An owner or applied address change retires the retained link.
   const fallback = field?.issued === issued && matchesCopyTarget(field.target, inputs) ? field.target : null;
   const stale = field !== null && fallback === null;
   useEffect(() => { if (stale) setField(null); }, [stale]);
@@ -113,15 +117,15 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
   const copyConditions = useCopyLink(text.conditionsDone, conditionsOptions);
   // Held panel values never reach the address (ADR-0176), so the conditions link says how to pass them on (#2862).
   const copyConditionsHeld = useCopyLink(`${text.conditionsDone} ${text.held}`, conditionsOptions);
-  const copyShort = useCopyLink(text.shortDone, conditionsOptions);
-  const copyShortHeld = useCopyLink(`${text.shortDone} ${text.held}`, conditionsOptions);
   const holdsPanels = useHoldsPanels();
   const copyMenu = useCopyLink(text.menuDone, { absolute: true, failureText: text.menuFailed });
 
-  const shortTarget = async (menuId: string, source: string): Promise<CopyTarget | null> => {
+  const shortTarget = async (menuId: string, source: string): Promise<ShortCopyTarget | null> => {
     if (!shareSnapshotStore) return null;
+    const targetFor = ({ id, expiresAt }: ShareSnapshotIssued): ShortCopyTarget =>
+      ({ kind: 'short', link: absoluteUrl(`/share/${id}`), source, expiresAt });
     const cached = issued.get(source);
-    if (cached && cached.expiresAt > Date.now()) return { kind: 'short', link: absoluteUrl(`/share/${cached.id}`), source };
+    if (cached && cached.expiresAt > Date.now()) return targetFor(cached);
 
     issued.delete(source);
     setIssuingFor(issued);
@@ -129,10 +133,10 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
       const result = await shareSnapshotStore.issue({ menuId, href: source });
       if (!active() || !result.ok) return null;
       const { id, expiresAt } = result.value;
-      if (typeof id !== 'string' || !SHARE_SNAPSHOT_ID_PATTERN.test(id) || !Number.isSafeInteger(expiresAt)) return null;
-      const link = absoluteUrl(`/share/${id}`);
+      if (typeof id !== 'string' || !SHARE_SNAPSHOT_ID_PATTERN.test(id) || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return null;
+      const target = targetFor({ id, expiresAt });
       issued.set(source, { id, expiresAt });
-      return { kind: 'short', link, source };
+      return target;
     } catch {
       // A host port can reject; the caller surfaces the same issuance warning as a returned failure.
       return null;
@@ -141,14 +145,36 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
     }
   };
 
+  const retainForRetry = (target: CopyTarget) => {
+    if (active() && matchesCopyTarget(target, latest.current)) setField({ target, issued });
+  };
   const copyTarget = async (target: CopyTarget) => {
-    let copy;
-    switch (target.kind) {
-      case 'menu': copy = copyMenu; break;
-      case 'conditions': copy = holdsPanels() ? copyConditionsHeld : copyConditions; break;
-      case 'short': copy = holdsPanels() ? copyShortHeld : copyShort; break;
+    if (target.kind === 'short') {
+      const held = holdsPanels();
+      const copied = await copyText(target.link);
+      if (!active()) return;
+      const remainingMs = target.expiresAt - Date.now();
+      if (remainingMs <= 0) {
+        toast(text.shortExpired, { tone: 'warning' });
+      } else if (copied) {
+        const done = text.shortDone(Math.max(1, Math.round(remainingMs / DAY_MS)));
+        toast(held ? `${done} ${text.held}` : done);
+      } else {
+        toast(text.conditionsFailed, { tone: 'warning' });
+        retainForRetry(target);
+      }
+      return;
     }
-    if (!await copy(target.link) && active() && matchesCopyTarget(target, latest.current)) setField({ target, issued });
+    const held = target.kind === 'conditions' && holdsPanels();
+    const copyConditionsLink = held ? copyConditionsHeld : copyConditions;
+    const copy = target.kind === 'menu' ? copyMenu : copyConditionsLink;
+    if (!await copy(target.link)) retainForRetry(target);
+  };
+  const shareShort = async (menuId: string, source: string) => {
+    const target = await shortTarget(menuId, source);
+    if (!active()) return;
+    if (target) await copyTarget(target);
+    else toast(text.shortFailed, { tone: 'warning' });
   };
 
   const share = (kind: ShareLinkKind) => run(async () => {
@@ -161,10 +187,7 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
         toast(text.tooLong, { tone: 'warning' });
         return;
       }
-      const target = await shortTarget(route.menu.id, built.appHref);
-      if (!active()) return;
-      if (target) await copyTarget(target);
-      else toast(text.shortFailed, { tone: 'warning' });
+      await shareShort(route.menu.id, built.appHref);
     } else {
       toast(kind === 'conditions' ? text.serialize : text.menuUnavailable, { tone: 'warning' });
     }
@@ -172,6 +195,10 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
   const retry = () => run(async () => {
     if (!fallback) return;
     setField(null);
+    if (fallback.kind === 'short' && fallback.expiresAt <= Date.now()) {
+      if (route) await shareShort(route.menu.id, fallback.source);
+      return;
+    }
     await copyTarget(fallback);
   });
   const issuing = issuingFor === issued;
