@@ -967,3 +967,9 @@ new grant IDs and the department. Each new row keeps both provenance IDs.
 Creation and deletion write `permission_department_rule_created` and
 `permission_department_rule_deleted`. Deleting a rule stops future grants
 from it. Existing grant rows retain the deleted rule ID.
+
+At authorization time, a grant with department-rule provenance is eligible
+only while its capability is registered, non-sensitive, and different from
+`workspace.admin`. Reclassification affects existing sessions on their next
+permission check and preserves the stored grant row. Manually granted rows
+continue to follow the ordinary permission checks.

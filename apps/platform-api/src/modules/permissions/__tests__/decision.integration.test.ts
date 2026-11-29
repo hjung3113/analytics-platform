@@ -1670,7 +1670,7 @@ describe.skipIf(!runIntegration)('permission request decisions', () => {
               count: number;
             }>(`select count(*)::int as count
           from pg_stat_activity where datname = current_database() and usename = 'platform_app'
-          and wait_event_type = 'Lock' and query like '%"core"."actors"%' and query like '%for update%'`);
+          and wait_event_type = 'Lock' and query like '%"core"."actors"%' and query like '%for no key update%'`);
             expect(result.rows[0]?.count).toBe(count);
           },
           { timeout: 5000, interval: 10 },

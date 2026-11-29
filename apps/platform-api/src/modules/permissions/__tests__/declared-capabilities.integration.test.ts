@@ -19,6 +19,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { loadMenuDeclarationSetup } from '../../../menu-declarations.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
+import { loginAs } from '../../../test-support/auth.js';
 import { uid } from '../../../test-support/ids.js';
 import { withMenuSnapshotFile } from '../../../test-support/menu-snapshot.js';
 import {
@@ -437,6 +438,78 @@ describe.skipIf(!runIntegration)('declared capabilities (ADR-0157)', () => {
       expect(Number(warning?.grants)).toBeGreaterThanOrEqual(4);
     } finally {
       await app.close();
+    }
+  });
+
+  it('stops authorizing a department-rule grant when its declared capability becomes sensitive', async () => {
+    const recipient = await person('rule-recipient', 'developer');
+    const manual = await person('manual-recipient', 'developer');
+    const ruleRows = async (ruleId: string) => (await migrateHandle.pool.query(
+      'select * from permission.permission_grants where department_rule_id = $1',
+      [ruleId],
+    )).rows;
+    const checkView = async (app: FastifyInstance, key: string) => {
+      const res = await check(app, key, VIEW);
+      expect(res.statusCode).toBe(200);
+      return res.json<{ decision: { allow: boolean } }>().decision;
+    };
+
+    const { app: before } = await bootFor(BUNDLE_A, 'rule-before');
+    let groupId: string | undefined;
+    let ruleId: string | undefined;
+    let originalRows: Awaited<ReturnType<typeof ruleRows>>;
+    let after: FastifyInstance | undefined;
+    try {
+      try {
+        const group = await call(before, 'POST', '/permission-groups', 'admin', {
+          name: `${PREFIX}-rule`, kind: 'operator', capabilities: [VIEW],
+        });
+        expect(group.statusCode).toBe(201);
+        groupId = group.json<{ id: string }>().id;
+        const rule = await call(before, 'POST', '/permissions/department-rules', 'admin', {
+          department: 'Mock Department', permission_group_id: groupId,
+        });
+        expect(rule.statusCode).toBe(201);
+        ruleId = rule.json<{ id: string }>().id;
+
+        recipient.cookie = await loginAs(before, `${PREFIX}-rule-recipient`);
+        originalRows = await ruleRows(ruleId);
+        expect(originalRows).toEqual([expect.objectContaining({
+          actor_id: recipient.id, capability: VIEW, permission_group_id: groupId, revoked_at: null, superseded_at: null,
+        })]);
+        expect(await checkView(before, 'rule-recipient')).toMatchObject({ allow: true, via: 'direct_grant' });
+        expect(await held(before, 'rule-recipient')).toContain(P_VIEW);
+      } finally {
+        await before.close();
+      }
+
+      ({ app: after } = await bootFor({
+        ...BUNDLE_A,
+        capabilities: BUNDLE_A.capabilities.map((row) => row.id === VIEW ? { ...row, sensitive: true } : row),
+      }, 'rule-after'));
+      expect.soft(await checkView(after, 'rule-recipient'), 'existing session check').toMatchObject({ allow: false });
+      expect.soft(await held(after, 'rule-recipient'), 'existing session snapshot').not.toContain(P_VIEW);
+
+      const existingCookie = recipient.cookie;
+      recipient.cookie = await loginAs(after, `${PREFIX}-rule-recipient`);
+      expect(recipient.cookie).not.toBe(existingCookie);
+      expect.soft(await checkView(after, 'rule-recipient'), 'fresh session check').toMatchObject({ allow: false });
+      expect.soft(await held(after, 'rule-recipient'), 'fresh session snapshot').not.toContain(P_VIEW);
+      expect(await ruleRows(ruleId)).toEqual(originalRows);
+
+      const direct = await call(after, 'POST', '/permissions/grants', 'admin', {
+        actor_id: manual.id, capability: VIEW, reason: 'Approved sensitive access for incident investigation',
+      });
+      expect(direct.statusCode).toBe(201);
+      expect(await checkView(after, 'manual-recipient')).toMatchObject({ allow: true, via: 'direct_grant' });
+      expect(await held(after, 'manual-recipient')).toContain(P_VIEW);
+    } finally {
+      await after?.close();
+      if (ruleId) {
+        await migrateHandle.pool.query('delete from permission.permission_grants where department_rule_id = $1', [ruleId]);
+        await migrateHandle.pool.query('delete from permission.department_rules where id = $1', [ruleId]);
+      }
+      if (groupId) await migrateHandle.pool.query('delete from permission.permission_groups where id = $1', [groupId]);
     }
   });
 });

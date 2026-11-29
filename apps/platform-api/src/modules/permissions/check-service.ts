@@ -35,6 +35,7 @@ import type { Tx } from '../../db/tx.js';
 import { currentAuthContext, noteSessionOnlyDenial } from '../../lib/auth-context.js';
 import { allManagedSystemIds } from '../managed-systems/read-projections.js';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY } from './capability-registry.js';
+import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
 
 // The capability registry (ADR-0157) is part of the approved permission check surface: other modules reach it here.
 export {
@@ -403,6 +404,7 @@ const grantColumns = {
   managedSystemId: permissionGrants.managedSystemId,
   revokedAt: permissionGrants.revokedAt,
   expiresAt: permissionGrants.expiresAt,
+  departmentRuleId: permissionGrants.departmentRuleId,
 };
 
 /** The actor's active denies and unsuperseded grants for one capability: one pair of queries, whatever the scope. */
@@ -438,7 +440,8 @@ export async function loadDenyAndGrantRows(
         ),
       ),
   ]);
-  return withRoleExclusion(actor, capability, { denyRows, grantRows }, capabilities);
+  const eligibleGrants = grantRows.filter((row) => isGrantEligibleForAuthorization(row, capability, capabilities));
+  return withRoleExclusion(actor, capability, { denyRows, grantRows: eligibleGrants }, capabilities);
 }
 
 /**
@@ -505,7 +508,9 @@ export async function loadDenyAndGrantRowsBatch(
     slot(workspaceId, actorId, capability).denyRows.push(row);
   }
   for (const { actorId, workspaceId, capability, ...row } of grantRows) {
-    slot(workspaceId, actorId, capability).grantRows.push(row);
+    if (isGrantEligibleForAuthorization(row, capability, capabilities)) {
+      slot(workspaceId, actorId, capability).grantRows.push(row);
+    }
   }
   for (const actor of actors) {
     for (const capability of names) {

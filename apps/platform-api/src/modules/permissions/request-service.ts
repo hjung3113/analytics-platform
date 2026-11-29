@@ -158,7 +158,7 @@ export function createRequestService(deps: RequestServiceDeps) {
     // concurrent admin commit may have just made visible (and reads the
     // same snapshot the subsequent insert will).
     const decision = scope.kind !== 'managed_system'
-      ? { allow: Boolean(await findCoveringSiteGrant(tx, actor.workspace_id, actor.actor_id, scope)) }
+      ? { allow: Boolean(await findCoveringSiteGrant(tx, actor.workspace_id, actor.actor_id, scope, capabilities)) }
       : await checkService.checkCapability(
       actor,
       capability,
@@ -488,7 +488,7 @@ export function createRequestService(deps: RequestServiceDeps) {
           requestedObjectId !== request.requestedObjectId;
         if (scopeChanged) {
           const decision = scope.kind !== 'managed_system'
-            ? { allow: Boolean(await findCoveringSiteGrant(tx, actor.workspace_id, actor.actor_id, scope)) }
+            ? { allow: Boolean(await findCoveringSiteGrant(tx, actor.workspace_id, actor.actor_id, scope, capabilities)) }
             : await checkService.checkCapability(
             actor,
             capability,
@@ -919,7 +919,8 @@ export function createRequestService(deps: RequestServiceDeps) {
   }
 
   return {
-    scopeCandidates: (actor: ActorContext) => scopeCatalogCandidates(db, actor.workspace_id, actor.actor_id, deps.scopeCatalog),
+    scopeCandidates: (actor: ActorContext) =>
+      scopeCatalogCandidates(db, actor.workspace_id, actor.actor_id, capabilitiesOf(checkService), deps.scopeCatalog),
     checkRequestTarget: (actor: ActorContext, capability: CapabilityName, scope: CheckScope) =>
       checkPermissionRequestTarget(db, checkService, actor, capability, scope),
     createRequest,

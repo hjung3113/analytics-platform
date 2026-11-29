@@ -5,7 +5,7 @@ import type { Db } from '../../db/client.js';
 import { departmentRules, permissionGroups } from '../../db/schema/permission.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
-import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
+import { isDeadlock, isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import { lockWorkspaceActor } from '../auth/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import { getResolvedWorkspaceSettingsForUpdate } from '../workspace-settings/index.js';
@@ -236,8 +236,10 @@ export function createDepartmentRuleService(deps: Deps) {
       try {
         // Use locked live rules and group membership. Roll back this rule if its audit or grant fails.
         await tx.transaction((savepoint) => applyRule(savepoint, rule, login, recipient.role_level));
-      } catch {
-        // One failed rule can never block another rule or the session.
+      } catch (error) {
+        // Auth can retry a key-change deadlock only after rolling back the login transaction.
+        if (isDeadlock(error)) throw error;
+        // A failed rule otherwise leaves the remaining rules and session eligible to proceed.
         deps.warn?.('department rule skipped during login');
       }
     }

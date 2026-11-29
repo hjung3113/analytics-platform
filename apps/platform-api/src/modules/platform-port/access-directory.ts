@@ -8,7 +8,7 @@
 
 import type { Db } from '../../db/client.js';
 import { listWorkspaceInternalMembers } from '../auth/index.js';
-import type { CheckService } from '../permissions/check-service.js';
+import { type CheckService, capabilitiesOf } from '../permissions/check-service.js';
 import { type ScopeCatalog, grantedRoomsBySite, readActiveSiteScopeGrants } from '../permissions/index.js';
 import type { AuditJudgement } from './audit-service.js';
 import {
@@ -164,7 +164,7 @@ export function createAccessDirectoryService(deps: AccessDirectoryDeps) {
     const catalog = deps.scopeCatalog;
     // One read for every member's site grants, like the permissions above.
     const grantRows = catalog
-      ? await readActiveSiteScopeGrants(deps.db, actor.workspace_id, members.map((m) => m.id))
+      ? await readActiveSiteScopeGrants(deps.db, actor.workspace_id, members.map((m) => m.id), capabilitiesOf(deps.checkService))
       : [];
     const grantsByMember = new Map<string, typeof grantRows>();
     for (const row of grantRows) {

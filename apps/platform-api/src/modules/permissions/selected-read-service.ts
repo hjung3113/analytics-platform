@@ -220,7 +220,7 @@ export function createSelectedReadService(deps: { db: Db; checkService: CheckSer
         if (row.requestedScopeKind !== 'managed_system') {
           const target = requestScope(row);
           const known = inScopeCatalog(target, deps.scopeCatalog);
-          const covering = known ? await findCoveringSiteGrant(tx, actor.workspace_id, requester.id, target) : undefined;
+          const covering = known ? await findCoveringSiteGrant(tx, actor.workspace_id, requester.id, target, capabilities) : undefined;
           const policy = await getResolvedWorkspaceSettings(tx, actor.workspace_id);
           const is_requester = actor.actor_id === requester.id;
           const open = row.status === 'pending' || row.status === 'needs_more_info';

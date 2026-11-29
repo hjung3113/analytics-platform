@@ -11,6 +11,15 @@ export function departmentRuleCapabilityError(capability: string, registry: Capa
   return undefined;
 }
 
+/** Rule-origin rows stay on record and must still satisfy the current capability policy to authorize. */
+export function isGrantEligibleForAuthorization(
+  row: { departmentRuleId: string | null },
+  capability: string,
+  registry: CapabilityRegistry,
+): boolean {
+  return row.departmentRuleId === null || departmentRuleCapabilityError(capability, registry) === undefined;
+}
+
 /** The caller holds the same group lock used by rule creation. */
 export async function assertLinkedGroupChange(
   tx: Tx, input: { workspaceId: string; groupId: string; action: 'archive' | 'update'; capabilities?: string[] | undefined },

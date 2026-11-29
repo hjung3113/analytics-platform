@@ -618,7 +618,9 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     opts.notificationDispatcher ??
     (boss ? createPgBossNotificationDispatcher(boss) : createNoopNotificationDispatcher());
   const notify = createNotificationNotifier(notificationDispatcher);
-  const scopeResolver = opts.scopeResolver ?? (scopeCatalog ? createGrantTableScopeResolver({ db: dbHandle.db, catalog: scopeCatalog }) : undefined);
+  const scopeResolver = opts.scopeResolver ?? (scopeCatalog
+    ? createGrantTableScopeResolver({ db: dbHandle.db, catalog: scopeCatalog, capabilities })
+    : undefined);
   const scopeDeps = { ...(scopeCatalog ? { scopeCatalog } : {}), ...(scopeResolver ? { scopeResolver } : {}) };
   if (scopeCatalog) {
     const count = await countOutOfCatalogScopeGrants(dbHandle.db, scopeCatalog);

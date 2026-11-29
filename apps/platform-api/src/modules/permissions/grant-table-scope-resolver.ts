@@ -2,14 +2,24 @@ import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { permissionGrants } from '../../db/schema/permission.js';
 import type { ScopeResolver } from '../menu-dispatch/index.js';
+import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY } from './capability-registry.js';
+import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 
 export interface SiteScopeGrantRow { actorId: string; kind: string; site: string | null; room: string | null }
 
-/** Every active `scope.read` site/room grant of the given actors in one read: not revoked, not superseded, not expired. */
-export async function readActiveSiteScopeGrants(db: Db, workspaceId: string, actorIds: readonly string[]): Promise<SiteScopeGrantRow[]> {
+/** The given actors' eligible and active `scope.read` site/room grants in one read. */
+export async function readActiveSiteScopeGrants(
+  db: Db, workspaceId: string, actorIds: readonly string[], capabilities: CapabilityRegistry,
+): Promise<SiteScopeGrantRow[]> {
   if (actorIds.length === 0) return [];
-  return db.select({ actorId: permissionGrants.actorId, kind: permissionGrants.scopeKind, site: permissionGrants.scopeSite, room: permissionGrants.scopeRoom })
+  const rows = await db.select({
+    actorId: permissionGrants.actorId,
+    kind: permissionGrants.scopeKind,
+    site: permissionGrants.scopeSite,
+    room: permissionGrants.scopeRoom,
+    departmentRuleId: permissionGrants.departmentRuleId,
+  })
     .from(permissionGrants)
     .where(and(
       eq(permissionGrants.workspaceId, workspaceId),
@@ -20,6 +30,7 @@ export async function readActiveSiteScopeGrants(db: Db, workspaceId: string, act
       isNull(permissionGrants.supersededAt),
       or(isNull(permissionGrants.expiresAt), gt(permissionGrants.expiresAt, sql`now()`)),
     ));
+  return rows.filter((row) => isGrantEligibleForAuthorization(row, 'scope.read', capabilities));
 }
 
 /**
@@ -43,11 +54,13 @@ export function grantedRoomsBySite(catalog: ScopeCatalog, rows: readonly Omit<Si
 }
 
 /** One uncached read per call (the API-token `scope.read` rule is judged before any resolver, `resolveRequestScopes`); DB failures propagate to the dispatch boundary's forbidden outcome. */
-export function createGrantTableScopeResolver({ db, catalog }: { db: Db; catalog: ScopeCatalog }): ScopeResolver {
+export function createGrantTableScopeResolver({
+  db, catalog, capabilities = PLATFORM_CAPABILITY_REGISTRY,
+}: { db: Db; catalog: ScopeCatalog; capabilities?: CapabilityRegistry | undefined }): ScopeResolver {
   return {
     async resolve(actor, signal) {
       signal?.throwIfAborted();
-      const rows = await readActiveSiteScopeGrants(db, actor.workspace_id, [actor.actor_id]);
+      const rows = await readActiveSiteScopeGrants(db, actor.workspace_id, [actor.actor_id], capabilities);
       signal?.throwIfAborted();
       return [...grantedRoomsBySite(catalog, rows)].flatMap(([site, rooms]) => rooms.length ? [{ site, rooms }] : []);
     },

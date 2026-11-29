@@ -3,6 +3,8 @@ import { and, eq, gt, isNull, or } from 'drizzle-orm';
 import { permissionGrants } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
+import type { CapabilityRegistry } from './capability-registry.js';
+import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 
 export interface GrantScope {
@@ -79,23 +81,28 @@ export function inScopeCatalog(scope: GrantScope, catalog?: ScopeCatalog): boole
 }
 
 /** Recipient/workspace isolation is shared by coverage checks and candidate annotations. */
-export async function activeSiteGrants(tx: Tx, workspaceId: string, actorId: string) {
-  return tx.select().from(permissionGrants).where(and(
+export async function activeSiteGrants(tx: Tx, workspaceId: string, actorId: string, capabilities: CapabilityRegistry) {
+  const rows = await tx.select().from(permissionGrants).where(and(
     eq(permissionGrants.workspaceId, workspaceId), eq(permissionGrants.actorId, actorId),
     eq(permissionGrants.capability, 'scope.read'),
     or(eq(permissionGrants.scopeKind, 'site'), eq(permissionGrants.scopeKind, 'site_room')),
     isNull(permissionGrants.revokedAt), isNull(permissionGrants.supersededAt),
     or(isNull(permissionGrants.expiresAt), gt(permissionGrants.expiresAt, new Date())),
   ));
+  return rows.filter((row) => isGrantEligibleForAuthorization(row, row.capability, capabilities));
 }
-export async function findCoveringSiteGrant(tx: Tx, workspaceId: string, actorId: string, scope: GrantScope) {
-  const rows = await activeSiteGrants(tx, workspaceId, actorId);
+export async function findCoveringSiteGrant(
+  tx: Tx, workspaceId: string, actorId: string, scope: GrantScope, capabilities: CapabilityRegistry,
+) {
+  const rows = await activeSiteGrants(tx, workspaceId, actorId, capabilities);
   return rows.find(row => row.scopeSite === scope.site && (row.scopeKind === 'site' ||
     (scope.kind === 'site_room' && row.scopeKind === 'site_room' && row.scopeRoom === scope.room)));
 }
-export async function scopeCatalogCandidates(tx: Tx, workspaceId: string, actorId: string, catalog?: ScopeCatalog): Promise<PermissionScopeCatalogCandidate[]> {
+export async function scopeCatalogCandidates(
+  tx: Tx, workspaceId: string, actorId: string, capabilities: CapabilityRegistry, catalog?: ScopeCatalog,
+): Promise<PermissionScopeCatalogCandidate[]> {
   if (!catalog) return [];
-  const grants = await activeSiteGrants(tx, workspaceId, actorId);
+  const grants = await activeSiteGrants(tx, workspaceId, actorId, capabilities);
   return catalog.sites.map(entry => {
     const siteGranted = grants.some(row => row.scopeKind === 'site' && row.scopeSite === entry.site);
     return { site: entry.site, label: entry.label, siteGranted, rooms: entry.rooms.map(room => ({

@@ -5,7 +5,7 @@ import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
-import { insertDevActor } from '../../../test-support/actor-fixtures.js';
+import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
 import { seedSecondWorkspace } from '../../../test-support/seed-second-workspace.js';
 import { FakeOidcIdp } from '../../auth/__tests__/fake-oidc-idp.js';
 import { parseScopeCatalog } from '../scope-catalog.js';
@@ -63,22 +63,23 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
     return { group: g, id: res.json<{ id: string }>().id };
   }
 
-  async function oidcLogin(sub: string) {
+  async function oidcLogin(sub: string, provider = idp, app = oidc) {
     subjects.add(sub);
-    idp.setProfile({ sub, email: `${sub}@example.test` });
-    const start = await oidc.inject('/auth/login');
-    const callback = new URL(idp.authorize(String(start.headers.location)));
-    const result = await oidc.inject({ url: `/auth/callback${callback.search}`, headers: {
+    provider.setProfile({ sub, email: `${sub}@example.test` });
+    const start = await app.inject('/auth/login');
+    const callback = new URL(provider.authorize(String(start.headers.location)));
+    const result = await app.inject({ url: `/auth/callback${callback.search}`, headers: {
       cookie: cookie(start, 'platform_oidc_tx'),
     } });
     expect(result.statusCode).toBe(302);
-    cookie(result, SESSION_COOKIE_NAME);
+    return cookie(result, SESSION_COOKIE_NAME);
   }
 
   async function grants(sub: string) {
     const result = await db.pool.query(
       `select g.id, g.capability, g.permission_group_id, g.department_rule_id, g.scope_kind,
-        g.scope_site, g.scope_room, g.managed_system_id from permission.permission_grants g
+        g.scope_site, g.scope_room, g.managed_system_id, g.revoked_at, g.superseded_at,
+        (g.expires_at is null or g.expires_at > now()) as unexpired from permission.permission_grants g
        join core.actors a on a.id = g.actor_id where a.workspace_id = $1 and a.external_id = $2
        order by g.capability`, [workspace, sub]);
     return result.rows;
@@ -163,14 +164,111 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
     }) }]);
   });
 
-  it.each([['different case', 'pilot department'], ['missing', undefined], ['blank', ' \t ']])(
-    'grants nothing for a %s claim', async (_name, value) => {
+  it.each(['different case', 'missing', 'blank'])(
+    'grants nothing for a %s claim', async (kind) => {
+      const department = `Pilot Department ${randomUUID()}`;
+      const linked = await rule(department);
       const sub = randomUUID();
-      if (value !== undefined) idp.nextIdToken({ departmentClaims: { team_name: value } });
+      if (kind !== 'missing') {
+        const value = kind === 'different case' ? department.toLowerCase() : ' \t ';
+        idp.nextIdToken({ departmentClaims: { team_name: value } });
+      }
       await oidcLogin(sub);
       expect(await grants(sub)).toEqual([]);
+      const matchingSub = randomUUID();
+      idp.nextIdToken({ departmentClaims: { team_name: department } });
+      await oidcLogin(matchingSub);
+      expect(await grants(matchingSub)).toEqual([
+        expect.objectContaining({ capability: 'workspace.read', department_rule_id: linked.id }),
+      ]);
     },
   );
+
+  it.each(['unchanged emails', 'changed emails'])('grants both concurrent admin logins with %s', async (profiles) => {
+    const otherIdp = await FakeOidcIdp.start({ clientId, clientSecret, redirectUri });
+    let otherOidc: FastifyInstance | undefined;
+    try {
+      otherOidc = await buildServer({
+        config: { ...config(), AUTH_PROVIDER: 'oidc', OIDC_ISSUER_URL: otherIdp.issuer, OIDC_CLIENT_ID: clientId,
+          OIDC_CLIENT_SECRET: clientSecret, OIDC_REDIRECT_URI: redirectUri, OIDC_DEPARTMENT_CLAIM: 'team_name' },
+        dbHandle: db, scopeCatalog,
+      });
+
+      const permissionGroup = await group(['workspace.read']);
+      const initialUpdatedAt = new Date('2020-01-01T00:00:00Z');
+      const profilesChanged = profiles === 'changed emails';
+      const addAdmin = async (provider: FakeOidcIdp) => {
+        const sub = randomUUID();
+        const department = randomUUID();
+        const email = `${sub}@example.test`;
+        subjects.add(sub);
+        const { id } = await insertActorRow(db, { workspaceId: workspace, externalId: sub,
+          email: profilesChanged ? `old-${email}` : email, displayName: sub, roleLevel: 'admin' });
+        const session = await mockLogin(mock, sub);
+        await db.pool.query('update core.actors set department = $1, updated_at = $2 where id = $3',
+          [department, initialUpdatedAt, id]);
+        provider.setProfile({ name: sub });
+        provider.nextIdToken({ departmentClaims: { team_name: department } });
+        return { id, department, session, sub, email };
+      };
+      const first = await addAdmin(idp);
+      const second = await addAdmin(otherIdp);
+      const addRule = async (department: string, authorSession: string) => {
+        const res = await request('POST', endpoint, { department, permission_group_id: permissionGroup.id }, authorSession);
+        expect(res.statusCode).toBe(201);
+        return res.json<{ id: string }>().id;
+      };
+      const firstRule = await addRule(first.department, second.session);
+      const secondRule = await addRule(second.department, first.session);
+      const blocker = await db.pool.connect();
+      const startLogins = () => Promise.allSettled([oidcLogin(first.sub), oidcLogin(second.sub, otherIdp, otherOidc)]);
+      let logins: ReturnType<typeof startLogins> | undefined;
+      try {
+        const blockerIdentity = await blocker.query<{ pid: number }>('select pg_backend_pid() as pid');
+        await blocker.query('begin');
+        await blocker.query('select id from permission.department_rules where id = any($1::uuid[]) for update',
+          [[firstRule, secondRule]]);
+
+        logins = startLogins();
+        // Read each lock snapshot outside the holding transaction so newly opened connections are visible.
+        await expect.poll(async () => {
+          const { rows } = await db.pool.query<{ waiting: number }>(`select count(*)::int as waiting
+            from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))`, [blockerIdentity.rows[0]?.pid]);
+          return rows[0]?.waiting;
+        }, { timeout: 5_000 }).toBe(2);
+      } finally {
+        try {
+          await blocker.query('rollback');
+        } finally {
+          blocker.release();
+        }
+        await logins;
+      }
+
+      const [firstLogin, secondLogin] = await logins;
+      for (const [recipient, ruleId, login, creatorId] of [
+        [first, firstRule, firstLogin, second.id], [second, secondRule, secondLogin, first.id],
+      ] as const) {
+        if (login.status === 'rejected') throw login.reason;
+        const me = await request('GET', '/me', undefined, login.value, oidc);
+        expect(me.statusCode).toBe(200);
+        expect(me.json().actor).toMatchObject({ id: recipient.id, email: recipient.email });
+        expect(await grants(recipient.sub)).toEqual([
+          expect.objectContaining({ capability: 'workspace.read', department_rule_id: ruleId }),
+        ]);
+        const audit = await migrate.pool.query(
+          "select actor_id from core.audit_log where event_type = 'rule_grant' and subject_id = $1", [ruleId]);
+        expect(audit.rows).toEqual([{ actor_id: creatorId }]);
+        if (!profilesChanged) {
+          const actor = await db.pool.query('select updated_at from core.actors where id = $1', [recipient.id]);
+          expect(actor.rows).toEqual([{ updated_at: initialUpdatedAt }]);
+        }
+      }
+    } finally {
+      await otherOidc?.close();
+      await otherIdp.close();
+    }
+  }, 15_000);
 
   it('skips a row the recipient’s Role Level cannot hold and grants the remaining row', async () => {
     const department = 'Role Test Department';
@@ -252,12 +350,16 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
     await mockLogin(mock, first.externalId);
     await mockLogin(mock, 'mock-admin-1');
     expect(await grants('mock-admin-1')).toContainEqual(expect.objectContaining({ department_rule_id: linked.id }));
+    const activeGrant = expect.objectContaining({ department_rule_id: linked.id, revoked_at: null,
+      superseded_at: null, unexpired: true });
+    const retained = await grants(first.externalId);
+    expect(retained).toEqual([activeGrant]);
     expect((await request('DELETE', `${endpoint}/${linked.id}`)).statusCode).toBe(204);
     const second = await insertDevActor(db, workspace, `rule-second-${randomUUID()}`);
     subjects.add(second.externalId);
     await mockLogin(mock, second.externalId);
     expect(await grants(second.externalId)).toEqual([]);
-    expect(await grants(first.externalId)).toContainEqual(expect.objectContaining({ department_rule_id: linked.id }));
+    expect(await grants(first.externalId)).toEqual(retained);
     const audit = await migrate.pool.query(
       'select event_type from core.audit_log where subject_id = $1 and event_type = any($2::text[])',
       [linked.id, ['permission_department_rule_created', 'permission_department_rule_deleted']]);

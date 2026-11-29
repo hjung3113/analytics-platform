@@ -92,25 +92,29 @@ export async function loadMenuDeclarationSetup(
   const problems = routedBootProblems(bundle, connectorFactories, scopeCatalog ? Object.fromEntries(scopeCatalog.sites.map(entry => [entry.site, entry.rooms])) : deps.scopeCatalog);
   if (problems.length) throw new DeclarationBundleError(problems);
   const routedDeps = { connectorFactories, timeoutMs: config.MENU_UPSTREAM_TIMEOUT_MS, ...(targetSecrets ? { targetSecrets } : {}), log: deps.log ?? ((entry: RoutingLog) => { console.info(JSON.stringify(entry)); }) };
-  const scopeResolver = scopeCatalog && deps.db
-    ? createGrantTableScopeResolver({ db: deps.db, catalog: scopeCatalog })
-    : config.MENU_SCOPE_GRANT_SERVICE_URL === undefined
-    ? undefined
-    : createHttpScopeResolver({
-      baseUrl: config.MENU_SCOPE_GRANT_SERVICE_URL,
-      timeoutMs: config.MENU_RESOLVER_TIMEOUT_MS,
-      ...(deps.fetch ? { fetch: deps.fetch } : {}),
-    });
   const timeDomainAssertions = bundle.timeDomainAssertions?.length ? bundle.timeDomainAssertions : undefined;
-  if (!envelope) return {
-    menuDispatch: [declaredContribution({ bundle, snapshot, checkService: deps.checkService, ...routedDeps })],
-    menuSpaces,
-    menuRequirements: snapshot.menus.map(({ id, permission }) => ({ id, permission })),
-    ...(scopeResolver ? { scopeResolver } : {}),
-    ...(scopeCatalog ? { scopeCatalog } : {}),
-    ...(timeDomainAssertions ? { timeDomainAssertions } : {}),
-    ...(targetSecrets === undefined ? {} : { targetSecrets }),
-  };
+  function setupFor(contribution: MenuDispatchContribution): MenuDeclarationSetup {
+    let scopeResolver: ScopeResolver | undefined;
+    if (scopeCatalog && deps.db) {
+      scopeResolver = createGrantTableScopeResolver({ db: deps.db, catalog: scopeCatalog, capabilities: contribution.capabilities });
+    } else if (config.MENU_SCOPE_GRANT_SERVICE_URL !== undefined) {
+      scopeResolver = createHttpScopeResolver({
+        baseUrl: config.MENU_SCOPE_GRANT_SERVICE_URL,
+        timeoutMs: config.MENU_RESOLVER_TIMEOUT_MS,
+        ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      });
+    }
+    return {
+      menuDispatch: [contribution],
+      menuSpaces,
+      menuRequirements: snapshot.menus.map(({ id, permission }) => ({ id, permission })),
+      ...(scopeResolver ? { scopeResolver } : {}),
+      ...(scopeCatalog ? { scopeCatalog } : {}),
+      ...(timeDomainAssertions ? { timeDomainAssertions } : {}),
+      ...(targetSecrets === undefined ? {} : { targetSecrets }),
+    };
+  }
+  if (!envelope) return setupFor(declaredContribution({ bundle, snapshot, checkService: deps.checkService, ...routedDeps }));
   const keyId = config.MENU_IDENTITY_KEY_ID;
   const keyFile = config.MENU_IDENTITY_KEY_FILE;
   const upstreamBaseUrl = config.MENU_UPSTREAM_BASE_URL;
@@ -141,13 +145,5 @@ export async function loadMenuDeclarationSetup(
     signer,
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
   });
-  return {
-    ...(targetSecrets === undefined ? {} : { targetSecrets }),
-    menuDispatch: [declaredContribution({ bundle, snapshot, forwarder, checkService: deps.checkService, ...routedDeps })],
-    menuSpaces,
-    menuRequirements: snapshot.menus.map(({ id, permission }) => ({ id, permission })),
-    ...(scopeResolver ? { scopeResolver } : {}),
-    ...(scopeCatalog ? { scopeCatalog } : {}),
-    ...(timeDomainAssertions ? { timeDomainAssertions } : {}),
-  };
+  return setupFor(declaredContribution({ bundle, snapshot, forwarder, checkService: deps.checkService, ...routedDeps }));
 }
