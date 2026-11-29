@@ -3,7 +3,11 @@ import { validateSavedView } from '@ap/contracts';
 import { savedViewCommandSchema, savedViewResponseSchemas } from '@ap/contract-schemas/source';
 import { lineChartConfig, rejectedChartConfigCases, storedPanelCases, unicodePanelCases } from '@ap/contracts/testing/saved-view-panels';
 import { TransportError } from '../calls/calls.js';
+import { createTransport } from '../calls/transport.js';
 import { isSavedViewCommand, responseGuards, withinDepth } from '../saved-views/guards.js';
+import { createHttpSavedViews } from '../saved-views/store.js';
+import { BOOTSTRAP_PATH, createSessionStore } from '../session/session.js';
+import { toBootstrap } from '../validate.js';
 import { bootstrapBody, json, server, type Handler } from './test-support.js';
 import { bootstrapHttpAdapter } from '../index.js';
 
@@ -174,7 +178,59 @@ describe('HTTP saved-view store (#1105)', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(r.adapter.session().user.id).toBe('u2');
     release();
-    expect(await saved).toEqual({ ok: false, reason: 'forbidden' });
+    expect(await saved).toEqual({ ok: false, reason: 'unavailable' });
+  });
+
+  it.each([
+    ['confirmed loss', () => new Response(null, { status: 401 })],
+    ['actor and revision change', () => {
+      const body = bootstrapBody('v2');
+      return json({ ...body, session: { ...body.session, user: { ...body.session.user, id: 'u2' } } });
+    }],
+    ['CSRF rotation', () => json(bootstrapBody('v1', 't2'))],
+  ] as const)('discards in-flight replies after %s', async (event, rebootstrap) => {
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const draft = { schemaVersion: 1, kind: 'condition-set', name: 'Set', context: {} } as const;
+    const command = { importToken: 't', rows: [{ legacyKey: 'k1', draft }], defaults: [] };
+    const responses = {
+      list: [entry],
+      save: ok(entry),
+      importLocal: ok({ results: [{ legacyKey: 'k1', status: 'imported', id: 'v1' }], defaults: [] }),
+    };
+    const remote = server(async call => {
+      if (call.path === BOOTSTRAP_PATH) return rebootstrap();
+      await gate;
+      const { op } = call.body as { op: keyof typeof responses };
+      return json(responses[op]);
+    });
+    const initial = toBootstrap(bootstrapBody());
+    if (!initial) throw new Error('invalid bootstrap fixture');
+    const timeoutMs = 30_000;
+    const pollMs = 300_000;
+    const transport = createTransport({ fetch: remote.fetch, base: '' });
+    const sessionStore = createSessionStore(initial, { transport, pollMs, timeoutMs });
+    const { store, importLocal } = createHttpSavedViews({ transport, store: sessionStore, timeoutMs, fireAndForgetTimeoutMs: timeoutMs });
+    const runCommands = () => Promise.allSettled([store.list(key), store.save(draft), importLocal(command)]);
+    const unavailable = { status: 'fulfilled', value: { ok: false, reason: 'unavailable' } };
+    const expiredReplies = [
+      { status: 'rejected', reason: expect.objectContaining({ code: 'session_expired' }) },
+      unavailable,
+      unavailable,
+    ];
+
+    const replies = runCommands();
+    expect(remote.sent()).toHaveLength(3);
+    await sessionStore.recheck();
+    release();
+    expect.soft(await replies).toEqual(expiredReplies);
+    expect(remote.sent()).toHaveLength(3);
+
+    if (event === 'confirmed loss') {
+      const sentBefore = remote.calls.length;
+      expect.soft(await runCommands()).toEqual(expiredReplies);
+      expect(remote.calls).toHaveLength(sentBefore);
+    }
   });
 
   it.each<[string, Handler]>([

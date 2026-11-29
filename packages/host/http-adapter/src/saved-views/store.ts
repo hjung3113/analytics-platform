@@ -1,5 +1,6 @@
 import type { GroupMember, Result, SavedViewDraft, SavedViewKey, SavedViewStore } from '@ap/contracts';
 import { plainCall, TransportError, type CallContext } from '../calls/calls.js';
+import { newRequestId } from '../calls/correlation.js';
 import { isSavedViewCommand, responseGuards, withinCommandBounds, type SavedViewOp } from './guards.js';
 
 /** ADR-0099 section 3: one strict command endpoint; the actor is the cookie session and is never on the wire. */
@@ -28,28 +29,27 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
 
   /** Sends one command with the current CSRF token (reads included); never resent. Returns the guarded value or throws a TransportError. */
   async function post(op: SavedViewOp, fields: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    const generation = context.store.generation();
+    if (generation === null) throw new TransportError('session_expired', newRequestId());
     const body = { version: 1, op, ...fields };
     if (!isSavedViewCommand(body)) throw new TransportError(withinCommandBounds(body) ? 'invalid_command' : 'command_too_large', '');
     const reply = await plainCall(context, { method: 'POST', path: SAVED_VIEW_COMMANDS_PATH, body }, { csrf: true, signal });
+    if (context.store.generation() !== generation) throw new TransportError('session_expired', reply.correlationId);
     if (!responseGuards[op](reply.value)) throw new TransportError('invalid_response', reply.correlationId);
     return reply.value;
   }
 
   /** Reads reject a sanitized TransportError; a request for another actor's key never leaves the browser. */
   async function read<T>(key: Pick<SavedViewKey, 'userId'> | null, op: SavedViewOp, fields: Record<string, unknown>, empty: T, signal?: AbortSignal): Promise<T> {
-    const who = actor();
-    if (key && key.userId !== who) return empty;
-    const value = (await post(op, fields, signal)) as T;
-    return actor() === who ? value : empty;
+    if (key && key.userId !== actor()) return empty;
+    return (await post(op, fields, signal)) as T;
   }
 
   /** Mutations never reject. 422 (the server refused the body) is `invalid`; every other failure leaves the effect unknown: `unavailable`. */
   async function write<T>(op: SavedViewOp, fields: Record<string, unknown>, key: SavedViewKey | null = null): Promise<Result<T>> {
-    const who = actor();
-    if (key && key.userId !== who) return { ok: false, reason: 'forbidden' };
+    if (key && key.userId !== actor()) return { ok: false, reason: 'forbidden' };
     try {
-      const value = (await post(op, fields)) as Result<T>;
-      return actor() === who ? value : { ok: false, reason: 'forbidden' };
+      return (await post(op, fields)) as Result<T>;
     } catch (error) {
       if (error instanceof TransportError) {
         if (error.code === MALFORMED) return { ok: false, reason: 'invalid', detail: 'malformed' };
