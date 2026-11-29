@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event';
 import type React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { readAdminList } from '../../../../lib/api/admin-read-denial';
 import { ApiError } from '../../../../lib/api/types';
 import { HeadTargetHost } from '../../../../test/primary-action-host';
 import {
@@ -447,8 +448,9 @@ function installApi(
 
   return {
     requests,
-    failList(kind: 'grants' | 'denies', error: Error) {
-      listFailures[kind] = error;
+    failList(kind: 'grants' | 'denies', error: Error | undefined) {
+      if (error) listFailures[kind] = error;
+      else delete listFailures[kind];
     },
     releaseLists() {
       resolveGrants?.();
@@ -505,7 +507,10 @@ function readGrantCandidate(
   };
 }
 
-function renderScreen(initialPath = '/admin/permissions/grants') {
+function renderScreen(
+  initialPath = '/admin/permissions/grants',
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
   const route = createRoute({
     getParentRoute: () => rootRoute,
@@ -517,7 +522,6 @@ function renderScreen(initialPath = '/admin/permissions/grants') {
     routeTree: rootRoute.addChildren([route]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -758,7 +762,7 @@ describe('/admin/permissions/grants screen', () => {
     renderScreen();
 
     const grantsTab = await screen.findByRole('tab', { name: '권한' });
-    const deniesTab = screen.getByRole('tab', { name: '차단' });
+    const deniesTab = screen.getByRole('tab', { name: /^차단/ });
     expect(grantsTab).not.toHaveTextContent('0');
     expect(deniesTab).not.toHaveTextContent('0');
 
@@ -780,7 +784,7 @@ describe('/admin/permissions/grants screen', () => {
     { tab: 'grants', id: SECOND_GRANT_ID, row: /Actor Two · 관리자 권한/, action: '권한 취소' },
     { tab: 'denies', id: DENY_ID, row: /Actor Two/, action: '차단 해제' },
   ] as const)(
-    'a 403 refresh of $tab empties the rows, the detail and the action, and a later failure keeps them empty (#3323)',
+    'a 403 refresh of $tab hides rows, detail and the grant action until an authorized read succeeds (#3323)',
     async ({ tab, id, row, action }) => {
       const api = installApi();
       const key = tab === 'grants' ? permissionGrantsListKey : permissionDeniesListKey;
@@ -790,6 +794,8 @@ describe('/admin/permissions/grants screen', () => {
       const list = await screen.findByTestId('permission-grants-list');
       await within(list).findByRole('button', { name: row });
       expect(await screen.findByRole('button', { name: action })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: ADMIN_PERMISSIONS_COPY.directGrant.action }));
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
 
       api.failList(tab, new ApiError(403, { code: 'permission.denied', message: 'denied' }));
       await act(() => queryClient.refetchQueries({ queryKey: key }));
@@ -800,15 +806,65 @@ describe('/admin/permissions/grants screen', () => {
       expect(screen.getByText(ADMIN_PERMISSIONS_COPY.denied)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: ADMIN_PERMISSIONS_COPY.directGrant.action })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
+      // An ordinary failure afterwards keeps the denial: rows, detail and the action stay hidden.
       api.failList(tab, new Error('list unavailable'));
       await act(() => queryClient.refetchQueries({ queryKey: key }));
 
-      expect(await screen.findByText(ADMIN_PERMISSIONS_COPY.error)).toBeInTheDocument();
+      expect(queryClient.getQueryState(key)?.error?.message).toBe('list unavailable');
+      expect(screen.getByText(ADMIN_PERMISSIONS_COPY.denied)).toBeInTheDocument();
       expect(within(list).queryByRole('button', { name: row })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: ADMIN_PERMISSIONS_COPY.directGrant.action })).not.toBeInTheDocument();
+
+      // An authorized read restores the list and the action; the closed dialog stays closed.
+      api.failList(tab, undefined);
+      await act(() => queryClient.refetchQueries({ queryKey: key }));
+
+      expect(await within(list).findByRole('button', { name: row })).toBeInTheDocument();
+      expect(screen.queryByText(ADMIN_PERMISSIONS_COPY.denied)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: ADMIN_PERMISSIONS_COPY.directGrant.action })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     },
   );
+
+  test('a denial recorded by another grants reader hides cached rows when the console mounts with its read pending (#3323)', async () => {
+    installApi({ deferLists: true });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(permissionGrantsListKey, GRANTS);
+    queryClient.setQueryData(permissionDeniesListKey, DENIES);
+    await expect(
+      readAdminList(queryClient, ['permission-requests', 'review'], { requests: [], count: 0 }, () =>
+        Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
+      ),
+    ).rejects.toBeInstanceOf(ApiError);
+
+    renderScreen(`/admin/permissions/grants?selected=${SECOND_GRANT_ID}`, queryClient);
+
+    const list = await screen.findByTestId('permission-grants-list');
+    expect(screen.getByText(ADMIN_PERMISSIONS_COPY.denied)).toBeInTheDocument();
+    expect(within(list).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '권한 취소' })).not.toBeInTheDocument();
+  });
+
+  test('a grants 403 also hides the loaded denies list when its own refresh fails ordinarily (#3323)', async () => {
+    const api = installApi();
+    const { queryClient } = renderScreen();
+    const list = await screen.findByTestId('permission-grants-list');
+    await within(list).findByRole('button', { name: /Actor Two · 관리자 권한/ });
+    await waitFor(() => expect(queryClient.getQueryState(permissionDeniesListKey)?.status).toBe('success'));
+
+    api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+    api.failList('denies', new Error('deny list unavailable'));
+    await act(() => queryClient.refetchQueries());
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^차단/ }));
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^차단/ })).toHaveAttribute('aria-selected', 'true'));
+    expect(within(list).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '차단 해제' })).not.toBeInTheDocument();
+    expect(screen.getByText(ADMIN_PERMISSIONS_COPY.denied)).toBeInTheDocument();
+  });
 
   test('selecting a row writes selected to the URL', async () => {
     installApi();

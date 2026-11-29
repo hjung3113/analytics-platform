@@ -229,12 +229,12 @@ export function PermissionGrantsScreen({
           {isPending ? (
             <p className="p-6 text-sm text-text-muted">{ADMIN_PERMISSIONS_COPY.loading}</p>
           ) : null}
-          {isError ? (
+          {isDenied || isError ? (
             <p role="alert" className="p-6 text-sm text-accent-danger">
               {isDenied ? ADMIN_PERMISSIONS_COPY.denied : ADMIN_PERMISSIONS_COPY.error}
             </p>
           ) : null}
-          {!isPending && !isError && visiblePermissions.length === 0 ? (
+          {!isPending && !isError && !isDenied && visiblePermissions.length === 0 ? (
             <ListStateMessage variant="empty" title={ADMIN_PERMISSIONS_COPY.empty} />
           ) : null}
           {visiblePermissions.map((permission) => (

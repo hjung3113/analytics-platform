@@ -1,6 +1,10 @@
-import { readEmptyingOnDenial } from '../../../lib/api/denied-read';
+import {
+  isAdminReadDenied,
+  readAdminList,
+  useAdminReadDenied,
+  writeAdminList,
+} from '../../../lib/api/admin-read-denial';
 import { fetchPermissionDenies, fetchPermissionGrants } from '../../../lib/api/permission-admin';
-import { isPermissionDenied } from '../../../lib/api/types';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -39,7 +43,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   handleCreatedGrant: (id: string) => void;
   isPending: boolean;
   isError: boolean;
-  /** The active tab's latest read was refused; its rows and selection are already empty. */
+  /** An admin list read was refused and no authorized read has succeeded since; rows and selection are empty. */
   isDenied: boolean;
   grantCountKnown: boolean;
   denyCountKnown: boolean;
@@ -53,7 +57,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const grantsQuery = useQuery({
     queryKey: permissionGrantsListKey,
     queryFn: async ({ signal }) => {
-      const items = await readEmptyingOnDenial(queryClient, permissionGrantsListKey, [], () =>
+      const items = await readAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, [], () =>
         fetchPermissionGrants(signal),
       );
       const missingReturnedItems = [...returnedGrantCarry.current.values()].filter(
@@ -69,7 +73,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const deniesQuery = useQuery({
     queryKey: permissionDeniesListKey,
     queryFn: ({ signal }) =>
-      readEmptyingOnDenial(queryClient, permissionDeniesListKey, [], () =>
+      readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, [], () =>
         fetchPermissionDenies(signal),
       ),
     retry: false,
@@ -86,11 +90,14 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     ]),
   );
 
+  // Grants, denies and request review need the same workspace-admin authority: a denial on any of them hides all
+  // three lists, their selection and the direct grant action until an authorized read succeeds (#3323).
+  const denied = useAdminReadDenied();
   const activeTab: PermissionGrantTab = search.tab ?? 'grants';
   const selectedId = search.selected ?? null;
   const activeQuery = activeTab === 'grants' ? grantsQuery : deniesQuery;
-  const grants = grantsQuery.data ?? [];
-  const denies = deniesQuery.data ?? [];
+  const grants = denied ? [] : (grantsQuery.data ?? []);
+  const denies = denied ? [] : (deniesQuery.data ?? []);
   const visiblePermissions: ActivePermission[] =
     activeTab === 'grants'
       ? grants.map((item) => ({ kind: 'grants', item }))
@@ -98,9 +105,15 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const selected = visiblePermissions.find(({ item }) => item.id === selectedId) ?? null;
   const initializedTabs = React.useRef(new Set<PermissionGrantTab>());
 
+  React.useEffect(() => {
+    if (denied) returnedGrantCarry.current.clear();
+  }, [denied]);
+
   function cacheReturnedGrant(item: PermissionGrantAdminItem): void {
+    // A grant that settles after a denied read must not repopulate the list before an authorized read.
+    if (isAdminReadDenied(queryClient)) return;
     returnedGrantCarry.current.set(item.id, item);
-    queryClient.setQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey, (current) => [
+    writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) => [
       item,
       ...(current ?? []).filter((grant) => grant.id !== item.id),
     ]);
@@ -108,7 +121,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
 
   function discardReturnedGrant(id: string): void {
     returnedGrantCarry.current.delete(id);
-    queryClient.setQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey, (current) =>
+    writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) =>
       current?.filter((grant) => grant.id !== id),
     );
   }
@@ -149,7 +162,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   }
 
   React.useEffect(() => {
-    if (!activeQuery.isSuccess) return;
+    if (!activeQuery.isSuccess || denied) return;
 
     const isFirstTabReconcile = !initializedTabs.current.has(activeTab);
     if (selectedId !== null && !visiblePermissions.some(({ item }) => item.id === selectedId)) {
@@ -171,7 +184,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
         write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
       }
     }
-  }, [activeQuery.isSuccess, activeTab, autoSelect, selectedId, visiblePermissions, write]);
+  }, [activeQuery.isSuccess, activeTab, autoSelect, denied, selectedId, visiblePermissions, write]);
 
   return {
     grants,
@@ -187,9 +200,9 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     handleCreatedGrant,
     isPending: activeQuery.isPending,
     isError: activeQuery.isError,
-    isDenied: isPermissionDenied(activeQuery.error),
-    grantCountKnown: grantsQuery.isSuccess && !grantsQuery.isError,
-    denyCountKnown: deniesQuery.isSuccess && !deniesQuery.isError,
+    isDenied: denied,
+    grantCountKnown: grantsQuery.isSuccess && !grantsQuery.isError && !denied,
+    denyCountKnown: deniesQuery.isSuccess && !deniesQuery.isError && !denied,
     handleTabChange,
     handleSelect,
     handleClose,

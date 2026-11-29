@@ -112,12 +112,12 @@ export function PermissionRequestsScreen({
           {isPending ? (
             <p className="p-6 text-sm text-text-muted">{COPY.loading[lang]}</p>
           ) : null}
-          {isError ? (
+          {isDenied || isError ? (
             <p role="alert" className="p-6 text-sm text-accent-danger">
               {isDenied ? COPY.denied[lang] : COPY.error[lang]}
             </p>
           ) : null}
-          {!isPending && !isError && visibleRequests.length === 0 ? (
+          {!isPending && !isError && !isDenied && visibleRequests.length === 0 ? (
             <ListStateMessage variant="empty" title={COPY.empty[lang]} />
           ) : null}
           {visibleRequests.map((request) => (

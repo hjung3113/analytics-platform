@@ -31,7 +31,7 @@ afterEach(() => { state.failure = null; vi.clearAllMocks(); });
 const batchId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const row = adminDetailFixture({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa0', requester_actor_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', requested_capability: 'workspace.read', requested_managed_system_id: null, status: 'pending', revision: 1, requested_expiration: null, reason: '업무 조회', created_at: '2026-11-17T00:00:00.000Z', batch_id: batchId, permission_group: { id: batchId, name: '업무 조회' } });
 
-it('a 403 refresh empties the review list and the selected detail, and a later failure keeps them empty (#3323)', async () => {
+it('a 403 refresh hides the review list and the selected detail until an authorized read succeeds (#3323)', async () => {
   state.rows = [row];
   state.focus = row.id;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -50,7 +50,13 @@ it('a 403 refresh empties the review list and the selected detail, and a later f
   state.failure = new Error('review list unavailable');
   await act(() => client.refetchQueries({ queryKey: permissionRequestsReviewKey }));
 
-  expect(await within(list).findByText(PERMISSION_REVIEW_TEXT.error.ko)).toBeInTheDocument();
+  expect(within(list).getByText(PERMISSION_REVIEW_TEXT.denied.ko)).toBeInTheDocument();
   expect(within(list).queryByText(/권한 그룹 «업무 조회»/)).not.toBeInTheDocument();
   expect(screen.queryByTestId('batch-detail')).not.toBeInTheDocument();
+
+  state.failure = null;
+  await act(() => client.refetchQueries({ queryKey: permissionRequestsReviewKey }));
+
+  expect(await screen.findByTestId('batch-detail')).toHaveAttribute('data-batch', batchId);
+  expect(within(list).queryByText(PERMISSION_REVIEW_TEXT.denied.ko)).not.toBeInTheDocument();
 });

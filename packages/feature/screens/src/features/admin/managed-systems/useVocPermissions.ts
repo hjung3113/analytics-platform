@@ -4,14 +4,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
-import { fetchPermissionGrants } from '../../../lib/api/permission-admin';
+import { writeAdminList } from '../../../lib/api/admin-read-denial';
 import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../lib/api/voc-create-targets';
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { updateManagedSystem } from '../../../lib/api/registry-writes';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import { envelopeMessage } from '../lib/envelopeMessage';
 import { useDirectPermissionGrant } from '../permissions/useDirectPermissionGrant';
-import { permissionGrantsListKey, useRevokePermission } from '../permissions/useRevokePermission';
+import { permissionGrantsListKey, permissionGrantsListQuery, useRevokePermission } from '../permissions/useRevokePermission';
 
 export type VocMode = 'open' | 'restricted';
 export type VocSetting = { mode: VocMode; people: string[] };
@@ -33,7 +33,7 @@ async function fetchSystems(signal: AbortSignal): Promise<ManagedSystemDto[]> {
 export function useVocPermissions() {
   const client = useQueryClient();
   const systems = useQuery({ queryKey: systemsKey, queryFn: ({ signal }) => fetchSystems(signal), retry: false });
-  const grants = useQuery({ queryKey: permissionGrantsListKey, queryFn: ({ signal }) => fetchPermissionGrants(signal), retry: false });
+  const grants = useQuery(permissionGrantsListQuery(client));
   const actors = useWorkspaceActors({ retry: false });
   const [drafts, setDrafts] = useState<Record<string, VocSetting>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -52,9 +52,9 @@ export function useVocPermissions() {
     if (!key) { key = mintIdempotencyKey(); intents.current.set(intent, key); }
     return key;
   };
-  const cacheGrant = (item: PermissionGrantAdminItem) => client.setQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey, current => [...(current ?? []).filter(g => g.id !== item.id), item]);
+  const cacheGrant = (item: PermissionGrantAdminItem) => writeAdminList<PermissionGrantAdminItem[]>(client, permissionGrantsListKey, current => [...(current ?? []).filter(g => g.id !== item.id), item]);
   const add = useDirectPermissionGrant(cacheGrant);
-  const remove = useRevokePermission(id => client.setQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey, current => (current ?? []).filter(g => g.id !== id)));
+  const remove = useRevokePermission(id => writeAdminList<PermissionGrantAdminItem[]>(client, permissionGrantsListKey, current => (current ?? []).filter(g => g.id !== id)));
   const activeGrants = (grants.data ?? []).filter(g => g.capability === 'voc.create' && (g.expires_at === null || Date.parse(g.expires_at) > Date.now()));
   const scopedGrants = (id: string) => activeGrants.filter(g => g.managed_system_id === id);
   const saved = (id: string, platform = false): VocSetting => ({

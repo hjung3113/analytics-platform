@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CAPABILITIES,
   type ActorListItem,
@@ -8,9 +8,8 @@ import {
 
 import { getCapabilityDisplayLabel } from '../../lib/copy/capabilities';
 import { API_TOKEN_COPY as COPY } from '../../lib/copy/api-tokens';
-import { fetchPermissionGrants } from '../../lib/api/permission-admin';
 import { HostLink, useHostSeam } from '../../lib/host/host-seam';
-import { permissionGrantsListKey } from '../admin/permissions/useRevokePermission.js';
+import { permissionGrantsListQuery } from '../admin/permissions/useRevokePermission.js';
 
 /** #1806: token-only capabilities are usable only when the Actor holds the grant
  * AND a live service token carries the scope. The two states are shown
@@ -33,9 +32,9 @@ export function SystemActorGrantStatus({
   tokensError: boolean;
 }) {
   const { canLink } = useHostSeam();
+  const client = useQueryClient();
   const grants = useQuery({
-    queryKey: permissionGrantsListKey,
-    queryFn: ({ signal }) => fetchPermissionGrants(signal),
+    ...permissionGrantsListQuery(client),
     enabled: TOKEN_ONLY_CAPABILITIES.length > 0 && actors.length > 0,
     retry: false,
   });
