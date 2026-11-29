@@ -6,14 +6,20 @@ import { LabelLayout } from 'echarts/features';
 import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
+import { measureExtremeLabelSteps } from '../chartExtremeLabelGeometry';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 
 echarts.use([BarChart, CustomChart, LineChart, ScatterChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, LabelLayout, SVGRenderer]);
 function draw(extra: BaselineOverrides, check?: (chart: ReturnType<typeof echarts.init>) => void) {
-  const input = baselineInput(extra);
+  const baseline = baselineInput(extra);
+  const input = { ...baseline, palette: resolveChartPalette(baseline.displayed) };
   const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 800, height: 260 });
   try {
-    chart.setOption({ ...buildChartOption({ ...input, palette: resolveChartPalette(input.displayed) }), animation: false });
+    chart.setOption({ ...buildChartOption(input), animation: false });
+    if (input.stacked && input.extremes?.size) {
+      const extremeLabelSteps = measureExtremeLabelSteps(chart, input);
+      if (extremeLabelSteps.size) chart.setOption({ ...buildChartOption({ ...input, extremeLabelSteps }), animation: false }, { notMerge: true });
+    }
     check?.(chart);
     return chart.renderToSVGString();
   } finally { chart.dispose(); }
@@ -71,6 +77,20 @@ it.each(verticalCollisions)('renders a vertical consumer series with ID %s and i
   expect(svg).toContain(marker);
 });
 describe('ECharts draws the reading aids (#2326)', () => {
+  it('keeps a narrow status glyph centered after zoom filters out the leading row', () => {
+    const svg = draw({
+      rowPitch: undefined, zoom: [25, 100], valueLabels: 'segment',
+      pointStatus: ({ seriesId, x }) => seriesId === 'a' && x === 'R2' ? warning() : undefined,
+    });
+    const glyph = svg.match(/<text\b([^>]*)>◆<\/text>/)?.[1];
+    const glyphY = Number(glyph?.match(/\by="([^"]+)"/)?.[1] ?? 0)
+      + Number(glyph?.match(/transform="translate\([^ ]+ ([^)]+)\)"/)?.[1] ?? 0);
+    const categoryY = svg.match(/<text[^>]*transform="translate\([^ ]+ ([^)]+)\)"[^>]*>R2<\/text>/)?.[1];
+    expect(categoryY).toBeDefined();
+    expect(glyph).toBeDefined();
+    expect(glyphY).toBeCloseTo(Number(categoryY));
+  });
+
   it.each([26, undefined])('draws one group label per run and short labels, rowPitch=%s', rowPitch => {
     const drawn = texts(draw({ rowGroups, rowPitch }));
     expect(drawn.filter(t => t === 'EQ1')).toHaveLength(2);

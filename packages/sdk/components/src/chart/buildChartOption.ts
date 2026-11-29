@@ -13,7 +13,7 @@ import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import type { ChartRow } from './analysisChartData';
 import { chartDiagnostic } from './analysisChartData';
 import type { ChartSeries } from './AnalysisChartFrame';
-import { chartPointKey, statusBorderColor, statusColor, statusGlyph, statusKey, statusMarker, statusText, type ChartStatus } from './chartStatus';
+import { chartPointKey, statusBorderColor, statusColor, statusKey, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { escapeHtml } from './chartText';
 import { barStatusBackingSeries } from './chartStatusBacking';
 import { rowGroupLayout, rowGroupSeries, rowLabel, type ChartRowGroups } from './chartRowGroups';
@@ -22,7 +22,7 @@ import { helperSeriesId } from './helperSeriesId';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHART_MARKS, lineSymbolShown, rangeBandFill, selectionRing } from './chartMarks';
-import { insideLabelStyle, labelFitsSegment, labelWidth, roundedValueSpan, segmentLabelStyle, shortNumber, stackEnd, stackValueExtent, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
+import { EXTREME_OUTLINE_WIDTH, extremeLabelTexts, extremeName, insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type ExtremeLabelStep, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 
 /** The plot's horizontal margin (grid left 52 + right 20). */
@@ -33,7 +33,6 @@ const NOTE_LABEL_GAP = 2;
 const MIN_LANE_LABEL_PX = 40;
 /** Right grid room reserved for the outside 최소/최대 chips on grouped bars. */
 const MIN_MAX_LABEL_ROOM = 44;
-const EXTREME_OUTLINE_WIDTH = 3;
 /** Gap between a bar end (or the lane column) and its total label; the partial marker adds its own width. */
 const TOTAL_GAP = 4;
 /** Minimum spacing between time-axis and horizontal value-axis labels, in px. */
@@ -207,6 +206,8 @@ export type ChartOptionInput = {
   startAlign?: boolean;
   /** Horizontal only. Per series id, the rows to outline as minimum and maximum (see `seriesExtremes`). */
   extremes?: ReadonlyMap<string, SeriesExtremes>;
+  /** Inside extrema that need a shorter label, measured against the laid-out chart. */
+  extremeLabelSteps?: ReadonlyMap<string, ExtremeLabelStep>;
   /** Horizontal stacked only; absent = no value labels and the option is unchanged. */
   valueLabels?: ValueLabels;
   selectedPointKeys?: readonly string[];
@@ -404,17 +405,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - categoryRoom - gridRight;
   const tickCount = Math.floor(gridPlotWidth / MIN_TICK_PITCH);
   const valueAxisTicks = tickCount < DEFAULT_TICKS ? { splitNumber: Math.max(1, tickCount), axisLabel: { hideOverlap: true } } : {};
-  let segmentPxPerUnit = 0;
-  if (insideExtremes) {
-    let span = lanes?.span ?? 0;
-    if (!lanes) {
-      const extent = stackValueExtent(i.displayed, [...valueReferences, ...(categoryMarks?.byCategory.values() ?? [])]);
-      const min = horizontalMin === 0 ? 0 : extent.min;
-      span = valueReferences.length ? extent.max - min
-        : roundedValueSpan(min, extent.max, valueAxisTicks.splitNumber ?? DEFAULT_TICKS, { fixedMin: horizontalMin !== undefined });
-    }
-    if (span > 0) segmentPxPerUnit = Math.max(0, i.chartWidth - categoryRoom - gridRight) / span;
-  }
   const noteWidths = noteLabelWidths(i.noteSpans, pxPerUnit, plotWidth);
   const areas = [
     // Notes keep the default top label; the selection labels its bottom so a note saved over it never collides (#320).
@@ -541,21 +531,13 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           const key = chartPointKey({ seriesId: s.id, x });
           const status = kind === 'bar' ? statuses.get(key) : undefined;
           const marker = status ? statusMarker(status) : undefined;
-          let extremeText = '';
+          let extremeText = marker?.formatter ?? '';
           if (insideExtremes && mark && y !== null) {
-            const name = extremeName(mark, lang).toLocaleLowerCase(lang);
-            const full = `${formatSegment(y)} ${name}`;
-            // ECharts' labelLayout can hide a label but cannot replace its text. Choose the text here, then check the rendered box.
-            const metrics = { fontSize: markFontSize };
-            const statusRoom = status && marker ? labelWidth(` ${statusGlyph(status)}`, metrics) + 2 * marker.rich.status.borderWidth : 0;
-            const available = Math.abs(y) * segmentPxPerUnit - EXTREME_OUTLINE_WIDTH - statusRoom;
-            extremeText = [full, name].find(text => labelWidth(text, metrics) <= available) ?? '';
+            const step = i.extremeLabelSteps?.get(key) ?? 'full';
+            extremeText = extremeLabelTexts(formatSegment(y), mark, lang, marker?.formatter)[step];
           }
           const insideExtremeLabel = insideExtremes && mark ? {
-            ...marker, ...insideLabel(n), show: !!(extremeText || marker), position: 'inside', fontSize: markFontSize,
-            formatter: marker ? [marker.formatter, extremeText].filter(Boolean).join(' ') : extremeText,
-            // An ECharts bar stroke straddles its edge. Its full width budgets the two inward halves.
-            padding: [0, EXTREME_OUTLINE_WIDTH / 2],
+            ...marker, ...insideLabel(n), show: !!extremeText, position: 'inside', fontSize: markFontSize, formatter: extremeText,
           } : undefined;
           const label = y !== null && selectedPoints.has(key)
             ? { show: true, position: horizontal ? 'insideRight' : 'top', ...(horizontal ? insideLabel(n) : {}), formatter: () => `${axis.valueFormat(y)} ${unit}`.trim() }
@@ -611,7 +593,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             label: { show: true, position: 'inside', fontSize: markFontSize, ...insideLabel(n), formatter: (p: { value: unknown }) => (typeof p.value === 'number' ? formatSegment(p.value) : '') },
           } : {}),
           ...((segments || insideExtremes) && kind === 'bar' ? {
-            labelLayout: (p: { dataIndex: number; labelRect: LabelRect; rect: LabelRect }) => statuses.has(chartPointKey({ seriesId: s.id, x: s.points[p.dataIndex]?.[0] })) ? {} : segmentLayout(p),
+            // The rich glyph identifies the rendered status even when category zoom filters and renumbers the rows.
+            labelLayout: (p: { text: string; labelRect: LabelRect; rect: LabelRect }) => p.text.startsWith('{status|') ? {} : segmentLayout(p),
           } : {}),
           data: xType === 'time' ? s.points.map(([x, y]) => { const point = datum(x, y); return typeof point === 'object' && point !== null ? { ...point, value: [toMs(x), y] } : [toMs(x), y]; }) : s.points.map(([x, y]) => datum(x, y)),
         };
@@ -644,10 +627,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
 /** The right value axis: its own scale from 0, no grid lines (the left axis owns them), its unit above the labels. */
 function rightValueAxis(right: { unit: string }) {
   return { type: 'value', min: 0, position: 'right', name: right.unit, nameTextStyle: { align: 'left' }, splitLine: { show: false } };
-}
-
-function extremeName(mark: 'min' | 'max', lang: Lang) {
-  return formatText(mark === 'min' ? COMPONENTS_MESSAGES.chartMin : COMPONENTS_MESSAGES.chartMax, lang);
 }
 
 /**

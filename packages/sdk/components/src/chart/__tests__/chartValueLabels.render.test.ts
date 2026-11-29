@@ -7,6 +7,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette, type ChartOptionInput } from '../buildChartOption';
 import { resolveRowTotals } from '../chartValueLabels';
+import { measureExtremeLabelSteps } from '../chartExtremeLabelGeometry';
 import { seriesExtremes } from '../chartLanes';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { baselineInput } from '../__fixtures__/baselineInput';
@@ -31,6 +32,10 @@ function draw(displayed: ChartSeries[], categories: string[], size: { width: num
   };
   const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: size.width, height: size.height });
   chart.setOption({ ...buildChartOption(input), animation: false });
+  if (input.stacked && input.extremes?.size) {
+    const extremeLabelSteps = measureExtremeLabelSteps(chart, input);
+    if (extremeLabelSteps.size) chart.setOption({ ...buildChartOption({ ...input, extremeLabelSteps }), animation: false }, { notMerge: true });
+  }
   const svg = chart.renderToSVGString();
   chart.dispose();
   const out: Drawn = { segment: [], total: [], chip: [] };
@@ -163,6 +168,28 @@ describe('a zoom window that excludes leading rows (G1)', () => {
     const drawn = draw(displayed, C, { width: 600, height: 200 }, { valueLabels: 'segment', rowPitch: undefined, zoom: [25, 100] }).segment;
     expect(drawn).not.toContain('12');
     expect(drawn.filter(t => t === '600')).toHaveLength(1);
+  });
+});
+
+describe('stacked extrema follow the rendered geometry (#3198)', () => {
+  const categories = ['iiiiiiiiiiiiiiiiiiii', 'iiiiiiiiiiiiiiiiiiiii', 'iiiiiiiiiiiiiiiiiiiiii'];
+  const displayed = [bar('a', 'chart-blue', categories, [800, 90, 300]), bar('b', 'chart-series-1', categories, [100, 100, 100])];
+  it.each([
+    { width: 700, text: ['90 최소'] },
+    { width: 675, text: ['최소'] }, // The full text and ordinary padding fit, but the outline takes 3 more pixels.
+    { width: 510, text: ['최소'] },
+    { width: 220, text: [] },
+  ])('fits the longest minimum label at $width px', ({ width, text }) => {
+    const drawn = draw(displayed, categories, { width, height: 200 }, { extremes: seriesExtremes(displayed), valueLabels: 'segment', rowPitch: undefined });
+    expect(drawn.segment.filter(label => label.endsWith('최소'))).toEqual(text);
+  });
+
+  it('draws the full minimum when zoom excludes the row setting the signed value extent', () => {
+    const series = [bar('a', 'chart-blue', R, [19_000, 60, 100]), bar('b', 'chart-series-1', R, [-5000, -200, -200])];
+    const options = { extremes: seriesExtremes(series), negativeShares: true, valueLabels: 'segment', rowPitch: undefined } as const;
+    const size = { width: 600, height: 200 };
+    expect(draw(series, R, size, options).segment).not.toContain('60 최소');
+    expect(draw(series, R, size, { ...options, zoom: [33, 100] }).segment).toContain('60 최소');
   });
 });
 

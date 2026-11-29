@@ -227,7 +227,8 @@ describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
     await mount({ horizontal: { startAlign: align, minMax: true }, isPointSelectable: (point: ChartPoint) => point.x !== 'R4' });
     expect(item('a', 'R2')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '2 최소' } });
     expect(item('a', 'R1')).toMatchObject({ itemStyle: { borderWidth: 3 }, label: { show: true, formatter: '4 최대' } });
-    expect(item('b', 'R1')).toMatchObject({ label: { show: true, position: 'inside', formatter: '최소' } });
+    // The mock has no rendered geometry; the SVG tests verify the measured fallback.
+    expect(item('b', 'R1')).toMatchObject({ label: { show: true, position: 'inside', formatter: '1 최소' } });
     expect(item('b', 'R2')).toMatchObject({ label: { formatter: '3 최대' } });
     const min = (item('a', 'R2') as { itemStyle: { borderColor: string } }).itemStyle.borderColor;
     const max = (item('a', 'R1') as { itemStyle: { borderColor: string } }).itemStyle.borderColor;
