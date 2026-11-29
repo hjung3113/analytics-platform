@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { directGrantPreflight } from './direct-grant-preflight.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { grantScope, grantScopeFields, inScopeCatalog } from './site-scope-policy.js';
-import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 
 import {
   type AuditEventType,
@@ -40,6 +40,7 @@ import {
 import { capabilitiesOf, resolveCapabilityScope } from './check-service.js';
 import type { ActorContext, CapabilityScope, CheckService } from './check-service.js';
 import { writePermissionGrant } from './grant-command.js';
+import { activeGrantPredicate } from './grant-predicates.js';
 import { permissionGroupOrigin, validateGroupBatch } from './group-service.js';
 import { revokePermissionGrant } from './revoke-command.js';
 import {
@@ -421,9 +422,7 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
           filters.scope_space ? eq(permissionGrants.scopeSpace, filters.scope_space) : undefined,
           filters.scope_site ? eq(permissionGrants.scopeSite, filters.scope_site) : undefined,
           eq(permissionGrants.workspaceId, actor.workspace_id),
-          isNull(permissionGrants.revokedAt),
-          isNull(permissionGrants.supersededAt),
-          or(isNull(permissionGrants.expiresAt), gt(permissionGrants.expiresAt, now)),
+          activeGrantPredicate(now),
         ),
       )
       .orderBy(desc(permissionGrants.grantedAt));
@@ -491,10 +490,10 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
       await assertAdmin(actor, tx);
       const reason = requireReason(body.reason);
       const requestHash = hashRequestBody({ grant_id: grantId, reason });
-      // Site writes serialize with request/approve/direct grant by recipient before the grant lock.
-      const [target] = await tx.select({ actorId: permissionGrants.actorId, kind: permissionGrants.scopeKind })
+      // Serialize with login reconciliation and other recipient writes before taking the grant lock.
+      const [target] = await tx.select({ actorId: permissionGrants.actorId })
         .from(permissionGrants).where(and(eq(permissionGrants.id, grantId), eq(permissionGrants.workspaceId, actor.workspace_id)));
-      if (target && target.kind !== 'managed_system') {
+      if (target) {
         await lockWorkspaceActor(tx, { workspaceId: actor.workspace_id, actorId: target.actorId });
       }
 

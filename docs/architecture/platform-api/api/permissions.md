@@ -958,6 +958,20 @@ new grant IDs and the department. Each new row keeps both provenance IDs.
 A rule-step deadlock retries the login transaction once; a second rule-step
 deadlock discards the rule batch while still issuing the session.
 
+When login supplies a known department from the ID Token or UserInfo, it first
+revokes the recipient's active rule-origin grants for other departments, including
+grants from deleted rules. Grants from the current department and grants without
+rule provenance stay active. Missing or blank claims and failed UserInfo lookups
+leave grants unchanged when the department is unknown. Login then applies matching
+live rules, so returning to a department can grant access again. Other open
+sessions lose the revoked access on their next request.
+
+Each rule batch that revokes grants writes one `rule_revoke` event with
+`rule_id`, `group_id`, `department` (the rule's department),
+`current_department`, `grantee_actor_id`, and `grant_ids`. The rule creator
+is the revoking actor. The standard per-grant revocation audit and notification
+also apply.
+
 - `403 permission.denied` for a caller without `workspace.admin`.
 - `404 not_found.record` for a missing or archived group, a missing or
   deleted rule, or an ID belonging to another workspace.
@@ -969,7 +983,8 @@ deadlock discards the rule batch while still issuing the session.
 
 Creation and deletion write `permission_department_rule_created` and
 `permission_department_rule_deleted`. Deleting a rule stops future grants
-from it. Existing grant rows retain the deleted rule ID.
+from it and leaves existing grants in place. The grant rows retain the deleted
+rule ID for later login reconciliation.
 
 At authorization time, a grant with department-rule provenance is eligible
 only while its capability is registered, non-sensitive, and different from

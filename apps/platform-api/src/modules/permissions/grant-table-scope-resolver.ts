@@ -1,9 +1,10 @@
-import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { permissionGrants } from '../../db/schema/permission.js';
 import type { ScopeResolver } from '../menu-dispatch/index.js';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY } from './capability-registry.js';
 import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
+import { activeGrantPredicate } from './grant-predicates.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 
 export interface SiteScopeGrantRow { actorId: string; kind: string; site: string | null; room: string | null }
@@ -26,9 +27,7 @@ export async function readActiveSiteScopeGrants(
       inArray(permissionGrants.actorId, [...actorIds]),
       eq(permissionGrants.capability, 'scope.read'),
       inArray(permissionGrants.scopeKind, ['site', 'site_room']),
-      isNull(permissionGrants.revokedAt),
-      isNull(permissionGrants.supersededAt),
-      or(isNull(permissionGrants.expiresAt), gt(permissionGrants.expiresAt, sql`now()`)),
+      activeGrantPredicate(sql`now()`),
     ));
   return rows.filter((row) => isGrantEligibleForAuthorization(row, 'scope.read', capabilities));
 }
@@ -73,8 +72,7 @@ export async function countOutOfCatalogScopeGrants(db: Db, catalog: ScopeCatalog
     .from(permissionGrants).where(and(
       eq(permissionGrants.capability, 'scope.read'),
       inArray(permissionGrants.scopeKind, ['site', 'site_room']),
-      isNull(permissionGrants.revokedAt), isNull(permissionGrants.supersededAt),
-      or(isNull(permissionGrants.expiresAt), gt(permissionGrants.expiresAt, sql`now()`)),
+      activeGrantPredicate(sql`now()`),
     ));
   return rows.filter(row => row.site === null || !catalog.hasSite(row.site) ||
     (row.kind === 'site_room' && (row.room === null || !catalog.hasRoom(row.site, row.room)))).length;
