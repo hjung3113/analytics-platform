@@ -14,7 +14,8 @@ export function measureExtremeLabelSteps(instance: ECharts, input: GeometryInput
   if (!input.extremes?.size || instance.isDisposed?.()) return steps;
   // The runtime model is available on the instance but private in ECharts' TS declarations.
   const model = (instance as unknown as { getModel?: () => RuntimeModel }).getModel?.();
-  if (!model) return steps;
+  // Test engines and partial runtimes may expose a model without series access: keep the full text then.
+  if (typeof model?.getSeries !== 'function') return steps;
   const series = new Map(model.getSeries().map(s => [s.id, s]));
   const font = model.get('textStyle');
   for (const plot of input.displayed) {
