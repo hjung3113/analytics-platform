@@ -62,7 +62,7 @@ export const RadioGroupItem = React.forwardRef<
       className={cn(
         appearance === 'segmented'
           ? RADIO_GROUP_ITEM_APPEARANCE_CLASSES[appearance]
-          : 'aspect-square h-4 w-4 rounded-full border border-border-strong text-accent-primary',
+          : 'aspect-square h-4 w-4 rounded-full border border-border-control text-accent-primary data-[state=checked]:border-accent-primary',
         appearance === 'default' &&
           'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2',
         appearance === 'default' && 'disabled:cursor-not-allowed disabled:opacity-50',

@@ -18,11 +18,11 @@ export const Checkbox = React.forwardRef<
       onCheckedChange?.(next);
     }}
     className={cn(
-      'peer h-4 w-4 shrink-0 rounded-sm border border-border-strong',
+      'peer h-4 w-4 shrink-0 rounded-sm border border-border-control',
       'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2',
       'disabled:cursor-not-allowed disabled:opacity-50',
-      'data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent',
-      'data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent',
+      'data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent',
+      'data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent',
       className,
     )}
     {...props}

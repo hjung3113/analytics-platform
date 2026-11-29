@@ -37,7 +37,7 @@ export function MatrixLevelOrder({ levels, value, defaultValue, onChange, label,
         const included = at >= 0;
         const id = `${prefix}-${level.id}`;
         return <li key={level.id} className="flex min-h-6 items-center gap-2">
-          <Checkbox id={id} checked={included} disabled={included && value.length === 1} className="size-3.5 border-border-control"
+          <Checkbox id={id} checked={included} disabled={included && value.length === 1} className="size-3.5"
             onCheckedChange={checked => onChange(checked === true ? [...value, level.id] : value.filter(key => key !== level.id))} />
           <div className="min-w-0 flex-1"><Label htmlFor={id}><span className="block truncate">{level.label}</span></Label></div>
           <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" disabled={!included || at === 0} aria-label={m('up', { name: level.label })} onClick={() => move(at, at - 1)}><ArrowUp className="size-3.5" aria-hidden /></Button>

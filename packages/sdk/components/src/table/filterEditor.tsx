@@ -207,7 +207,7 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
             return <li key={o.value} className="flex min-h-7 items-center gap-2">
               {single
                 ? <input id={id} type="radio" name={`${baseId}-one`} className="size-3.5 accent-accent-primary" checked={checked} onChange={() => patch(choices ? { a: o.value } : { picked: [o.value] })} />
-                : <Checkbox id={id} className="size-3.5 border-border-control" checked={checked}
+                : <Checkbox id={id} className="size-3.5" checked={checked}
                     onCheckedChange={v => patch({ picked: v === true ? [...draft.picked, o.value] : draft.picked.filter(x => x !== o.value) })} />}
               <Label htmlFor={id}>{o.label}</Label>
             </li>;

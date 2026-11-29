@@ -304,7 +304,7 @@ export function LegendTree(props: LegendTreeProps) {
           <ChevronRight aria-hidden className={isOpen ? 'size-3 rotate-90' : 'size-3'} />
         </Button> : <span aria-hidden className="inline-block w-7 shrink-0" />}
         {drillOnly ? <span aria-hidden className="inline-block size-4 shrink-0" /> : <Checkbox type="button" checked={checked(entry) === 'mixed' ? 'indeterminate' : checked(entry) === true}
-          className="border-border-control" tabIndex={-1}
+          tabIndex={-1}
           aria-label={name}
           onMouseDown={event => event.preventDefault()}
           onCheckedChange={() => { focus(entry); toggle(entry); }} />}
