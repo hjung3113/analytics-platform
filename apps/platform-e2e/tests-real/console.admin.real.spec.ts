@@ -1,5 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { evidence, expect, mainHeading, test, usageVisits, waitForAuditSearch } from './support';
+import { evidence, expect, expectLoadedOrEmpty, mainHeading, test, usageVisits, waitForAuditSearch, waitForFoRead } from './support';
+
+test.describe('부서 규칙 운영 콘솔 (#2409)', () => {
+  test('admin이 권한 메뉴에서 부서 규칙을 열고 목록을 읽는다', async ({ page }) => {
+    await page.goto('/operations/permission-groups');
+    const sidebar = page.getByRole('navigation', { name: '주 메뉴' });
+    const read = waitForFoRead(page, '/permissions/department-rules');
+    await sidebar.getByRole('link', { name: '부서 규칙', exact: true }).click();
+    expect((await read).status()).toBe(200);
+    await expect(mainHeading(page)).toHaveText('부서 규칙');
+    const list = page.getByRole('region', { name: '부서 규칙', exact: true });
+    await expectLoadedOrEmpty(list.locator('[data-list-row]'), list.getByText('표시할 부서 규칙이 없습니다.'));
+  });
+});
 
 test.describe('운영 콘솔 실서버 (06 §4·§9.1·§17)', () => {
   test('두 콘솔 메뉴 진입 뒤 서버 활용률 집계가 각각 +1 된다', async ({ page }, testInfo) => {

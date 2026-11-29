@@ -46,7 +46,6 @@ import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { SCOPE_SELECTOR_COPY } from '../../../lib/copy/managed-system-scope';
 import {
   PERMISSION_SCOPE_COPY,
-  type PermissionScopeTargetKind,
   formatPermissionScopeTarget,
 } from '../../../lib/copy/permission-scope';
 import {
@@ -58,6 +57,7 @@ import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
 
 import { useDirectPermissionGrant, useDirectPermissionGrantBatch } from './useDirectPermissionGrant.js';
+import { PermissionGrantScopeSelect, type GrantScopeKind } from './permission-grant-scope-selects';
 
 type DirectGrantCandidate = PermissionGrantOptions['candidates'][number];
 
@@ -77,9 +77,6 @@ export type DirectGrantReadFollowUp = {
 };
 
 const DIRECT_GRANT_COPY = ADMIN_PERMISSIONS_COPY.directGrant;
-
-// 시스템 = today's capability list (`managed_system` kind); the Site·공정 kinds grant `scope.read` (ADR-0154 decision 6).
-type GrantScopeKind = 'managed_system' | PermissionScopeTargetKind;
 
 function candidateKey(candidate: DirectGrantCandidate): string {
   return `${candidate.capability}|${candidate.managed_system_id ?? 'workspace'}`;
@@ -478,7 +475,6 @@ function DirectGrantFields({
   const governanceId = React.useId();
   const policyCitationId = React.useId();
   const peerReviewerAbsenceId = React.useId();
-  const scopeKindId = React.useId();
   const mutation = useDirectPermissionGrant(cacheReturnedGrant);
   const batchMutation = useDirectPermissionGrantBatch(cacheReturnedGrant);
   const pending = mutation.isPending || batchMutation.isPending;
@@ -646,36 +642,25 @@ function DirectGrantFields({
           </p>
         ) : null}
         {scopeCandidate ? (
-          <label className="flex flex-col gap-2 text-sm text-text-secondary" htmlFor={scopeKindId}>
-            {PERMISSION_SCOPE_COPY.kind}
-            <Select
-              value={grantScopeKind}
-              onValueChange={(next) =>
-                clearErrorAndUpdate(() => {
-                  const kind = next as GrantScopeKind;
-                  setGrantScopeKind(kind);
-                  setScopeSite('');
-                  setScopeRoom('');
-                  setSelectedCandidateKeys(kind === 'managed_system' ? [] : [candidateKey(scopeCandidate)]);
-                  setGovernanceConfirmed(false);
-                  setPolicyCitation('');
-                  setPeerReviewerAbsence('');
-                })
-              }
-              disabled={pending}
-            >
-              <SelectTrigger id={scopeKindId} aria-label={PERMISSION_SCOPE_COPY.kind}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="managed_system">{PERMISSION_SCOPE_COPY.kindSystem}</SelectItem>
-                  <SelectItem value="site">{PERMISSION_SCOPE_COPY.kindSite}</SelectItem>
-                  <SelectItem value="site_room">{PERMISSION_SCOPE_COPY.kindSiteRoom}</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </label>
+          <PermissionGrantScopeSelect<GrantScopeKind>
+            label={PERMISSION_SCOPE_COPY.kind}
+            value={grantScopeKind}
+            choices={[
+              { value: 'managed_system', label: PERMISSION_SCOPE_COPY.kindSystem },
+              { value: 'site', label: PERMISSION_SCOPE_COPY.kindSite },
+              { value: 'site_room', label: PERMISSION_SCOPE_COPY.kindSiteRoom },
+            ]}
+            onChange={kind => clearErrorAndUpdate(() => {
+              setGrantScopeKind(kind);
+              setScopeSite('');
+              setScopeRoom('');
+              setSelectedCandidateKeys(kind === 'managed_system' ? [] : [candidateKey(scopeCandidate)]);
+              setGovernanceConfirmed(false);
+              setPolicyCitation('');
+              setPeerReviewerAbsence('');
+            })}
+            disabled={pending}
+          />
         ) : null}
         {scopeDraft !== null ? (
           <PermissionScopeTargetFields
@@ -693,13 +678,23 @@ function DirectGrantFields({
         ) : (
         <div className="flex flex-col gap-3">
         {groups.isError ? <p role="status">{PERMISSION_GROUP_COPY.error}</p> : null}
-        {presetOrigin ? <label className="flex flex-col gap-2 text-sm" htmlFor="grant-preset-system">{PERMISSION_GROUP_COPY.grantSystem}<Select value={presetSystem} onValueChange={system => {
-          setPresetSystem(system);
-          const group = groups.data?.find(item => item.id === presetOrigin);
-          if (!group) return;
-          const keys = presetScopeCandidates(systemCandidates, group.capabilities, system).filter(candidate => !heldEntries.some(entry => entry.candidate === candidate)).map(candidateKey);
-          setSelectedCandidateKeys(previous => [...new Set([...previous.filter(key => !group.capabilities.some(capability => key.startsWith(`${capability}|`))), ...keys])]);
-        }} disabled={pending}><SelectTrigger id="grant-preset-system"><SelectValue placeholder={PERMISSION_GROUP_COPY.selectSystem} /></SelectTrigger><SelectContent><SelectGroup>{[...new Set(systemCandidates.map(candidate => candidate.managed_system_id ?? 'workspace'))].map(id => <SelectItem key={id} value={id}>{id === 'workspace' ? SCOPE_SELECTOR_COPY.workspaceAll : managedSystemNames[id] ?? PERMISSION_GROUP_COPY.system}</SelectItem>)}</SelectGroup></SelectContent></Select></label> : null}
+        {presetOrigin ? <PermissionGrantScopeSelect
+          label={PERMISSION_GROUP_COPY.grantSystem}
+          value={presetSystem}
+          choices={[...new Set(systemCandidates.map(candidate => candidate.managed_system_id ?? 'workspace'))].map(id => ({
+            value: id,
+            label: id === 'workspace' ? SCOPE_SELECTOR_COPY.workspaceAll : managedSystemNames[id] ?? PERMISSION_GROUP_COPY.system,
+          }))}
+          onChange={system => {
+            setPresetSystem(system);
+            const group = groups.data?.find(item => item.id === presetOrigin);
+            if (!group) return;
+            const keys = presetScopeCandidates(systemCandidates, group.capabilities, system).filter(candidate => !heldEntries.some(entry => entry.candidate === candidate)).map(candidateKey);
+            setSelectedCandidateKeys(previous => [...new Set([...previous.filter(key => !group.capabilities.some(capability => key.startsWith(`${capability}|`))), ...keys])]);
+          }}
+          disabled={pending}
+          placeholder={PERMISSION_GROUP_COPY.selectSystem}
+        /> : null}
         <GroupedSelectionList mode="multiple" density="compact" hideDisabled selectionSummary="chips"
           presets={(groups.data ?? []).map(group => {
             const candidates = presetScopeCandidates(systemCandidates, group.capabilities, presetSystem);

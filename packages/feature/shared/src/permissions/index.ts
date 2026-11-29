@@ -50,3 +50,4 @@ export * from './mine.js';
 
 export * from './scope-kinds.js';
 export * from './groups.js';
+export * from './department-rules.js';

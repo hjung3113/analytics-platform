@@ -109,3 +109,27 @@ describe('GroupedSelectionList opt-in options (#2405)', () => {
     expect(screen.getByRole('radio', { name: 'Delta' })).toBeDisabled();
   });
 });
+
+describe('GroupedSelectionList single field header (#2409)', () => {
+  const lone = [{ id: 'g', label: 'Group', items: [{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta', disabledReason: 'Restricted' }] }];
+  it('drops the selection line and puts a lone group heading above the search', () => {
+    render(<GroupedSelectionList mode="single" header="field" groups={lone} value="a" onChange={() => {}} aria-label="Choice" />);
+    expect(screen.queryByText(/^선택:/)).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    const heading = screen.getByRole('heading', { name: 'Group' });
+    const search = screen.getByRole('searchbox');
+    expect(heading.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole('heading', { name: 'Group' })).toHaveLength(1);
+    expect(screen.getByRole('radio', { name: 'Alpha' })).toBeChecked();
+  });
+  it('keeps the heading while a search filters every row out', async () => {
+    render(<GroupedSelectionList mode="single" header="field" groups={lone} value={null} onChange={() => {}} aria-label="Choice" />);
+    await userEvent.type(screen.getByRole('searchbox'), 'zzz');
+    expect(screen.getByRole('heading', { name: 'Group' })).toBeInTheDocument();
+    expect(screen.getByText('검색 결과 없음')).toBeInTheDocument();
+  });
+  it('leaves the default header unchanged', () => {
+    render(<GroupedSelectionList mode="single" groups={lone} value="a" onChange={() => {}} aria-label="Choice" />);
+    expect(screen.getByRole('status')).toHaveTextContent('선택: Alpha');
+  });
+});

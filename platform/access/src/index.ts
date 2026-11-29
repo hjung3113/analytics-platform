@@ -1,12 +1,12 @@
 /**
- * @ap/menu-access — access group manifests (운영 콘솔 space 권한: 권한 요청 검토, 부여 목록, 서비스 토큰; ADR-0081, #764 p2, ADR-0110).
- * The feature admin screens through the bridge; the page keys equal the route tables in `@ap/feature-bridge` (`permissionRequestsRoute`, `permissionGrantsRoute`; pinned by the manifests test)
+ * @ap/menu-access — access group manifests (운영 콘솔 space 권한: 권한 요청 검토, 부여 목록, 권한 그룹, 부서 규칙, 서비스 토큰; ADR-0081, #764 p2, ADR-0110).
+ * The feature admin screens through the bridge; the page keys equal the route tables in `@ap/feature-bridge` (pinned by the manifests test)
  * plus the two carry-set keys (`managedSystem`, `returnTo`; #1099b). The group `access` is not list-scoped, so the screens ignore the carried `managedSystem`. `focus` is the selected row (06 §13).
  * `console:access` (the `workspace-admin` rule) AND `features:access` (declared redundantly while the feature space still gates it; it stays when the space goes) keep the section out of reach for non-admins; the screens' own `PermissionGate` stays a display hint (the backend decides).
  * 권한 요청 검토 is the group's one primary menu. The paths stay under `/operations/` (the 운영 콘솔 space) and never alias `/admin/*`.
  */
 import { lazy } from 'react';
-import { KeyRound, FileCheck2, KeySquare, Layers } from 'lucide-react';
+import { KeyRound, FileCheck2, KeySquare, Layers, ListTree } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, carrySetId, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
 
@@ -39,6 +39,14 @@ export const manifests: MenuEntry[] = [
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['tab', 'focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
     component: lazy(() => import('./pages/FeaturePermissionGroups')),
+  },
+  {
+    id: 'department-rules', group: GROUP, label: { ko: '부서 규칙', en: 'Department rules' },
+    description: { ko: '부서별 자동 권한 부여 규칙 관리', en: 'Manage automatic permission grants by department' },
+    path: '/operations/department-rules', icon: ListTree, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
+    context: contextCapabilities(), features: NO_FEATURES,
+    pageKeys: ['focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    component: lazy(() => import('./pages/FeatureDepartmentRules')),
   },
   {
     id: 'service-tokens', group: GROUP, label: { ko: '서비스 토큰', en: 'Service tokens' },

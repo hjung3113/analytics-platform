@@ -10,7 +10,7 @@ import { PRODUCTIVITY } from './contract-helpers';
  */
 const ROW = '99999999-9999-4999-8999-999999999999';
 const SETTINGS_MENUS = ['시스템', '분석 영역', '흐름 정책'];
-const ACCESS_MENUS = ['권한 요청 검토', '부여 목록'];
+const ACCESS_MENUS = ['권한 요청 검토', '부여 목록', '권한 그룹', '부서 규칙', '서비스 토큰'];
 
 const sidebar = (page: Page) => page.getByRole('navigation', { name: '주 메뉴' });
 const sections = (page: Page) => page.getByRole('navigation', { name: '시스템 레일' }).getByRole('group', { name: '시스템 섹션' });
@@ -23,7 +23,7 @@ test.describe('업무 흐름 설정·운영 콘솔 권한 그룹(#764 p2, #1099c
     await expect.poll(async () => (await sidebar(page).getByRole('link').allInnerTexts()).map(text => text.trim()).filter(text => SETTINGS_MENUS.includes(text))).toEqual(SETTINGS_MENUS);
   });
 
-  test('admin의 운영 콘솔 레일 권한 섹션은 두 메뉴를 순서대로 보인다', async ({ page }) => {
+  test('admin의 운영 콘솔 레일 권한 섹션은 다섯 메뉴를 순서대로 보인다', async ({ page }) => {
     await signInAs(page, 'admin');
     await page.goto('/operations/admin-roles');
     await sections(page).getByRole('button', { name: '권한', exact: true }).click();
@@ -47,6 +47,7 @@ test.describe('업무 흐름 설정·운영 콘솔 권한 그룹(#764 p2, #1099c
       ['분석 영역', '/flow/analytics-areas'],
       ['권한 요청 검토', '/operations/permission-request-review'],
       ['부여 목록', '/operations/permission-grants'],
+      ['부서 규칙', '/operations/department-rules'],
       ['흐름 정책', '/flow/settings'],
     ] as const) {
       test(name, async ({ page }) => {
@@ -84,6 +85,7 @@ test.describe('업무 흐름 설정·운영 콘솔 권한 그룹(#764 p2, #1099c
       ['/flow/analytics-areas', 'focus', 'not-a-uuid'],
       ['/operations/permission-request-review', 'tab', 'bogus'],
       ['/operations/permission-grants', 'tab', 'bogus'],
+      ['/operations/department-rules', 'focus', 'not-a-uuid'],
       ['/flow/settings', 'section', 'other'],
     ] as const) {
       test(`${path} ${key}=${value}`, async ({ page }) => {
