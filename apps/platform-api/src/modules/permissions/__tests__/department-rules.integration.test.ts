@@ -498,6 +498,18 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
     expect(res.json().code).toBe('validation.failed');
   });
 
+  it('rejects an invalid body with messages in the API field order', async () => {
+    // The request contract is @ap/feature-shared createDepartmentRuleSchema; its key order sets the 422 message order.
+    const res = await request('POST', endpoint, {
+      department: randomUUID(), permission_group_id: randomUUID(), managed_system_id: 'bad', scope_kind: 'space',
+    });
+    expect(res.statusCode).toBe(422);
+    const body = res.json<{ code: string; message: string }>();
+    expect(body.code).toBe('validation.failed');
+    expect(body.message.indexOf('body/managed_system_id')).toBeGreaterThanOrEqual(0);
+    expect(body.message.indexOf('body/managed_system_id')).toBeLessThan(body.message.indexOf('body/scope_kind'));
+  });
+
   it('requires workspace.admin and keeps another workspace’s rule invisible', async () => {
     const linked = await rule(randomUUID());
     expect((await request('GET', endpoint, undefined, user)).json().code).toBe('permission.denied');
