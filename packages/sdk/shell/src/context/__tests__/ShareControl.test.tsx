@@ -496,6 +496,88 @@ describe('short condition sharing (#1869)', () => {
     expect(main()).not.toHaveAttribute('aria-disabled');
     expect(toasts()).toContain(`info:${SUCCESS}`);
   });
+
+  // Slice check I-01: the folded menu and the live actions popover can close while the issue is pending, so the pending issue must stay visible and announced.
+  const ISSUING = '짧은 링크를 만드는 중입니다…';
+  const issuingStatus = () => document.querySelector('[data-share-issuing-status]');
+  const spinner = (button: HTMLElement) => button.querySelector('svg.animate-spin');
+  const resolveIssued = (issued: ReturnType<typeof deferred<Awaited<ReturnType<ShareSnapshotStore['issue']>>>>) =>
+    act(async () => { issued.resolve({ ok: true, value: { id: SNAPSHOT_ID, expiresAt: Date.now() + 60_000 } }); });
+
+  it('marks the expanded main button busy in place and announces the pending issue', async () => {
+    clipboard(async () => {});
+    const issued = deferred<Awaited<ReturnType<ShareSnapshotStore['issue']>>>();
+    mountWithStore(() => issued.promise);
+    const region = issuingStatus();
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toHaveTextContent('');
+    expect(spinner(main())).toBeNull();
+    fireEvent.click(main());
+    expect(main()).toHaveAttribute('aria-busy', 'true');
+    expect(main()).toHaveAccessibleName('현재 조건 공유');
+    expect(spinner(main())).not.toBeNull();
+    expect(issuingStatus()).toBe(region);
+    expect(region).toHaveTextContent(ISSUING);
+    await resolveIssued(issued);
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS}`));
+    expect(main()).not.toHaveAttribute('aria-busy');
+    expect(spinner(main())).toBeNull();
+    expect(issuingStatus()).toBe(region);
+    expect(region).toHaveTextContent('');
+  });
+
+  it('keeps the pending issue on the folded overflow trigger after its menu closes, and issues once', async () => {
+    clipboard(async () => {});
+    const issued = deferred<Awaited<ReturnType<ShareSnapshotStore['issue']>>>();
+    const issue = vi.fn(() => issued.promise);
+    mountWithStore(issue);
+    fireEvent.click(screen.getByRole('button', { name: '조회 조건 접기' }));
+    const user = userEvent.setup();
+    const overflow = screen.getByRole('button', { name: '조회 조건 동작' });
+    const region = issuingStatus();
+    expect(spinner(overflow)).toBeNull();
+    await user.click(overflow);
+    await user.click(screen.getByRole('menuitem', { name: '현재 조건 공유' }));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(overflow).toHaveAttribute('aria-busy', 'true');
+    expect(spinner(overflow)).not.toBeNull();
+    expect(issuingStatus()).toBe(region);
+    expect(region).toHaveTextContent(ISSUING);
+    await user.click(overflow);
+    expect(screen.getByRole('menuitem', { name: '현재 조건 공유' })).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Escape}');
+    expect(issue).toHaveBeenCalledOnce();
+    await resolveIssued(issued);
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS}`));
+    expect(overflow).not.toHaveAttribute('aria-busy');
+    expect(spinner(overflow)).toBeNull();
+    expect(issuingStatus()).toBe(region);
+    expect(region).toHaveTextContent('');
+  });
+
+  it('keeps the pending issue on the live actions trigger after its popover closes', async () => {
+    clipboard(async () => {});
+    const issued = deferred<Awaited<ReturnType<ShareSnapshotStore['issue']>>>();
+    mountWithStore(() => issued.promise, withSelection('/mars/live?v=1&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00'), registry);
+    const trigger = screen.getByRole('button', { name: '조회 조건 동작' });
+    const region = issuingStatus();
+    expect(spinner(trigger)).toBeNull();
+    fireEvent.click(trigger);
+    const actions = await screen.findByRole('dialog', { name: '조회 조건 동작' });
+    fireEvent.click(within(actions).getByRole('button', { name: '현재 조건 공유' }));
+    fireEvent.keyDown(actions, { key: 'Escape' });
+    await waitFor(() => expect(actions).not.toBeInTheDocument());
+    expect(trigger).toHaveAttribute('aria-busy', 'true');
+    expect(spinner(trigger)).not.toBeNull();
+    expect(issuingStatus()).toBe(region);
+    expect(region).toHaveTextContent(ISSUING);
+    await resolveIssued(issued);
+    await waitFor(() => expect(toasts()).toContain(`info:${SUCCESS}`));
+    expect(trigger).not.toHaveAttribute('aria-busy');
+    expect(spinner(trigger)).toBeNull();
+    expect(issuingStatus()).toBe(region);
+    expect(region).toHaveTextContent('');
+  });
 });
 
 it('copies applied conditions directly from the folded overflow without a second trigger', async () => {

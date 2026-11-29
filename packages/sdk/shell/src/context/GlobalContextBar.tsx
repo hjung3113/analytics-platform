@@ -9,7 +9,7 @@ import { CONTEXT_LABELS, labelledCondition, useEquipmentAxes, useI18n, useMessag
 import { useHostPlatform } from '@ap/kernel/host';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, formatPeriod, periodDates, periodFromDates, type GlobalContext } from '@ap/contracts';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
-import { ShareControl, ShareControlSession, ShareFallback } from './ShareControl';
+import { ShareControl, ShareControlSession, ShareFallback, ShareIssuingIcon, useShareIssuing } from './ShareControl';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { useSessionKey } from '../frame/sessionKey';
 import { WorkspaceQueryBarRow, querySummaryItems, presetOutsideAxes, summaryPreset, useRegisterContextEditorFocus, type QuerySummaryItem } from '@ap/components';
@@ -143,6 +143,7 @@ function LiveContextLine({ chips, controls, pinnedTarget, reset, recoveryKey }: 
   }, [openRequest, recoveryKey]);
   const label = t('globalContext');
   const actionsLabel = m('queryActionsLabel');
+  const issuing = useShareIssuing();
   return <section role="region" aria-label={label} data-live-context-line data-canvas-band className="min-w-0 bg-surface-band">
     {recoveryKey && <LiveRecoveryRegistration open={() => {
       if (handle.current?.getAttribute('aria-expanded') === 'false') handle.current.click();
@@ -158,8 +159,8 @@ function LiveContextLine({ chips, controls, pinnedTarget, reset, recoveryKey }: 
       },
       actions: <ShareFallback anchorRef={actions}><Popover>
         <PopoverTrigger asChild>
-          <Button ref={actions} type="button" variant="ghost" size="toolbar" className="shrink-0" title={actionsLabel} aria-label={actionsLabel}>
-            <Ellipsis className="size-4" aria-hidden />
+          <Button ref={actions} type="button" variant="ghost" size="toolbar" className="shrink-0" title={actionsLabel} aria-label={actionsLabel} aria-busy={issuing || undefined}>
+            <ShareIssuingIcon><Ellipsis className="size-4" aria-hidden /></ShareIssuingIcon>
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" aria-label={actionsLabel} className="w-max"

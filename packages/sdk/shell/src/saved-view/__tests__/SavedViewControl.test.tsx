@@ -283,9 +283,11 @@ describe('SavedViewControl in the query tool row', () => {
       });
       let regionAtMount: Element | null = null;
       let textAtMount: string | null = null;
+      // The share session owns its own polite region for short-link issuing; this test pins the query status region.
+      const queryRegion = () => document.querySelector('[aria-live="polite"]:not([data-share-issuing-status])');
       function MountProbe() {
         useLayoutEffect(() => {
-          regionAtMount = document.querySelector('[aria-live="polite"]');
+          regionAtMount = queryRegion();
           textAtMount = regionAtMount?.textContent ?? null;
         }, []);
         return null;
@@ -295,11 +297,11 @@ describe('SavedViewControl in the query tool row', () => {
       expect(regionAtMount).not.toBeNull();
       expect(textAtMount).toBe('');
       await act(async () => {});
-      const region = document.querySelector('[aria-live="polite"]');
+      const region = queryRegion();
       expect(region).toBe(regionAtMount);
       expect(region).toHaveTextContent('조건을 적용하고 있습니다.');
       await act(async () => release());
-      expect(document.querySelector('[aria-live="polite"]')).toBe(regionAtMount);
+      expect(queryRegion()).toBe(regionAtMount);
       expect(region).toHaveTextContent('');
     } finally {
       vi.useRealTimers();
