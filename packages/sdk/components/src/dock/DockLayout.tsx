@@ -2,8 +2,9 @@ import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
-import { Button, Skeleton } from '@ap/ui';
-import { StateMessage } from '../StateView';
+import { Button } from '@ap/ui';
+import { LoadingBlock, StateMessage } from '../StateView';
+import { Panel } from '../archetypes/Panel';
 import { ChunkLoadBoundary, lazyChunk, useLazyChunk } from '../lazyChunk';
 import { activatePanel, groupOf, panelOrder } from './commands';
 import { stackedTree, visiblePanelIds } from './displayModel';
@@ -418,7 +419,7 @@ export function DockLayoutBase(props: DockLayoutProps & { rows?: DockRows; revea
       if (tab?.dataset.tabPanelId) activate(tab.dataset.tabPanelId);
     }}>
     <ChunkLoadBoundary key={attempt} onError={onError}>
-      <Suspense fallback={<div role="status" aria-busy className="h-full w-full"><Skeleton className="h-full w-full" /></div>}>
+      <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
           onLayoutChange={onLayoutChange} onActivate={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
           containerRef={container} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} />

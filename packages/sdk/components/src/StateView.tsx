@@ -153,7 +153,7 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
     return <OutcomeContent {...notice} response={response} onRetry={query.refetch} emptyAction={emptyAction} compact>{data => children(data, response, { stale: false })}</OutcomeContent>;
   }}>{children}</QueryPanel>;
   if (query.status === 'idle') return idle;
-  if (!query.response) return <LoadingBlock rows={skeletonRows} height={skeletonHeight} className={chart ? 'row-span-2 pr-12' : undefined} />;
+  if (!query.response) return <LoadingBlock rows={skeletonRows} height={skeletonHeight} className={cn('ap-query-view-loading', chart && 'row-span-2 pr-12')} />;
   const response = query.response;
   // A kept result of other params is not "the same context": say so (ADR-0114).
   const refreshingLabel = t(query.showingPrevious ? 'refreshingPrevious' : 'refreshing');

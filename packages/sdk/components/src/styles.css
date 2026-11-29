@@ -1,6 +1,17 @@
 /* Tailwind scans this package's components (they live outside the consuming app's root). Import after @ap/ui/styles.css. */
 @source "./";
 
+/* QueryView inherits its frame from the nearest painted surface. Chart spacing utilities take precedence. */
+@layer components {
+  .ap-query-view-loading {
+    background-color: var(--ap-query-loading-background, transparent);
+    border: var(--ap-query-loading-border, 0);
+    border-radius: var(--ap-query-loading-radius, 0);
+    box-shadow: var(--ap-query-loading-shadow, none);
+    padding: var(--ap-query-loading-inset, 0);
+  }
+}
+
 @utility stat-card-selected {
   box-shadow: inset 0 0 0 1.5px var(--color-accent-primary);
 }

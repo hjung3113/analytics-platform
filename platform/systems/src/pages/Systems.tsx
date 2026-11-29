@@ -1,7 +1,7 @@
 import { formatText, useMessages, useI18n, usePlatform } from '@ap/kernel';
 import { SYSTEMS_MESSAGES } from '../messages';
 import { RotateCw } from 'lucide-react';
-import { PlatformPage, LoadingBlock, StateMessage, DetailDrawer } from '@ap/components';
+import { PlatformPage, LoadingBlock, Panel, StateMessage, DetailDrawer } from '@ap/components';
 import { FeatureBridge, useSystemsOverview } from '@ap/feature-bridge';
 import { Button, StatusBadge } from '@ap/ui';
 import { SystemVocPermissions, type SystemPermissionRow } from '@ap/feature-screens/operator-screens/managed-systems';
@@ -30,7 +30,7 @@ function SystemsTable() {
   const { lang, tx } = useI18n();
   const { registry } = usePlatform();
   const { status, data, refetch } = useSystemsOverview();
-  if (status === 'pending') return <LoadingBlock rows={4} />;
+  if (status === 'pending') return <Panel><LoadingBlock rows={4} /></Panel>;
   if (status === 'error' || data === undefined) {
     return <StateMessage tone="danger" icon={<RotateCw className="size-4" aria-hidden />} title={m('systemsCouldNotLoadTheSystems')}
       body={m('systemsTheLinkListCouldNotBeRead')}

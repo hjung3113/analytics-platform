@@ -47,6 +47,7 @@
 @layer base {
   html, body, #root { height: 100%; }
   body {
+    @apply ap-query-loading-frame;
     background-color: rgb(var(--surface-canvas));
     font-family: var(--font-sans);
     line-height: var(--leading-normal);

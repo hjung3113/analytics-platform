@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { CalendarClock, CalendarX2, Cpu, Inbox, ServerCrash, ShieldAlert } from 'lucide-react';
 import type { Trust } from '@ap/contracts';
-import { DataTrustIndicator, LoadingBlock, StateMessage } from '@ap/components';
+import { DataTrustIndicator, LoadingBlock, Panel, StateMessage } from '@ap/components';
 import { Button } from '@ap/ui';
 import type { HostProps } from '../host-props.js';
 import type { Trusted } from '../replay-load.js';
@@ -37,7 +37,7 @@ export function stateFor(props: HostProps, load: ReplayLoad | null, screen: 'top
     return <StateMessage icon={icon(CalendarClock)} title="시간 구간을 고르세요" body="컨텍스트 바에서 시작·끝 시각을 적용하세요. 기본 구간을 대신 쓰지 않습니다." />;
   }
   if (time.kind === 'invalid') return <StateMessage tone="danger" icon={icon(CalendarX2)} title="시간 구간이 올바르지 않습니다" body={time.problem} />;
-  if (load === null || load.kind === 'loading') return <LoadingBlock />;
+  if (load === null || load.kind === 'loading') return <Panel><LoadingBlock /></Panel>;
   switch (load.kind) {
     case 'ready': return null;
     case 'empty':
