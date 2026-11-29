@@ -35,8 +35,10 @@ export function measureExtremeLabelSteps(instance: ECharts, input: GeometryInput
       const texts = extremeLabelTexts(shortNumber(value, input.lang), mark, input.lang, status && statusMarker(status).formatter);
       // A fresh submodel pointing at the datum's styles. Supply the chart font fallback as the renderer does for labels.
       const label = (data.getItemModel(index) as Model<{ label: BarLabel }>).getModel('label');
+      // Rich tokens (the status glyph) inherit it too; copies, so measuring never writes into the datum's option.
       const { fontFamily, fontWeight, fontStyle } = font ?? {};
-      label.option = { fontFamily, fontWeight, fontStyle, ...label.option };
+      const rich = label.option?.rich && Object.fromEntries(Object.entries(label.option.rich).map(([name, token]) => [name, { fontFamily, fontWeight, fontStyle, ...token }]));
+      label.option = { fontFamily, fontWeight, fontStyle, ...label.option, ...(rich ? { rich } : {}) };
       const fits = (text: string) => labelFitsSegment(label.getTextRect(text), size, EXTREME_OUTLINE_WIDTH);
       if (!fits(texts.full)) steps.set(key, fits(texts.mark) ? 'mark' : 'outline');
     }
