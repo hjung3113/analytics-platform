@@ -1,6 +1,6 @@
 import { CUSTOM_GROUP_AXIS } from '@ap/contracts';
 import {
-  DrillLayout, FacetedSetDialog, PageKeyWarning, PlatformPage, SegmentedRadio, usePageKeyRules,
+  DrillLayout, FacetedSetDialog, PageKeyWarning, Panel, PlatformPage, SegmentedRadio, usePageKeyRules,
   type FacetedSetValue,
 } from '@ap/components';
 import { useDrill, useEquipmentFacts, useI18n, useMessages, usePlatform, useQueryContext } from '@ap/kernel';
@@ -78,7 +78,7 @@ function RccComparison() {
   };
 
   if (scope.status === 'validating' || facts.status === 'loading') {
-    return <div role="status" aria-label={m('targetLoading')} className="canvas-loading"><SkeletonRows count={5} size="regular" /></div>;
+    return <Panel><div role="status" aria-label={m('targetLoading')}><SkeletonRows count={5} size="regular" /></div></Panel>;
   }
   if (facts.status === 'error') {
     return <EmptyState title={m('targetError')} action={<Button variant="secondary" size="toolbar" onClick={facts.retry}>{m('retry')}</Button>} />;

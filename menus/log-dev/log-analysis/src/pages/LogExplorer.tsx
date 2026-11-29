@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Info, PanelRight } from 'lucide-react';
 import type { ApiResponse, PageResult } from '@ap/contracts';
 import { useMenuAction, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
-import { HeaderOverflowItem, OrderedIntervalTrack, PageKeyWarning, PlatformDataTable, PlatformPage, RowAction, StateMessage, useHeaderOverflowDialog, usePageKeyRules, type PlatformColumn } from '@ap/components';
+import { HeaderOverflowItem, OrderedIntervalTrack, PageKeyWarning, Panel, PlatformDataTable, PlatformPage, RowAction, StateMessage, useHeaderOverflowDialog, usePageKeyRules, type PlatformColumn } from '@ap/components';
 import { Button, Input, Label, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, SearchInput, Skeleton, StatusBadge, Tabs, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
 import { investigationsEndpoint, investigationDetailEndpoint, investigationUpdate, isUuid, periodsEndpoint, recordsEndpoint, type Investigation, type InvestigationFilters, type SampleSet, type SourceRow } from '../endpoints';
 import { BasketDrawer, ExportDialog, RecordDrawer, RoundStartButton, SampleDialog, SourceNotice, useRoundInvestigationStart } from './ExplorerPanels';
@@ -31,7 +31,7 @@ function ExportEntry({ set, summary }: { set: SampleSet; summary: string }) {
   return <HeaderOverflowItem label="현재 범위 내보내기…" onSelect={() => show?.(control => <ExportDialog open onOpenChange={open => { if (!open) control.close(); }} onCloseAutoFocus={control.onCloseAutoFocus} set={set} querySummary={summary} />)} />;
 }
 function Loading({ onCancel }: { onCancel?: () => void }) {
-  return <div aria-busy="true" className="canvas-loading flex flex-col gap-3"><p role="status" className="text-sm text-text-secondary">불러오는 중</p><Skeleton className="h-20" />{onCancel && <Button variant="secondary" size="toolbar" onClick={onCancel}>조회 취소</Button>}</div>;
+  return <Panel><div aria-busy="true" className="flex flex-col gap-3"><p role="status" className="text-sm text-text-secondary">불러오는 중</p><Skeleton className="h-20" />{onCancel && <Button variant="secondary" size="toolbar" onClick={onCancel}>조회 취소</Button>}</div></Panel>;
 }
 export default function LogExplorer({ params }: PageProps) {
   const { navigate, linkTo } = usePlatform();

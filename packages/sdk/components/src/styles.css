@@ -1,12 +1,14 @@
 /* Tailwind scans this package's components (they live outside the consuming app's root). Import after @ap/ui/styles.css. */
 @source "./";
 
-/* Match Panel's frame on the canvas. A card, dock group or overlay already supplies a contrasting surface. */
+/* QueryView inherits its frame from the nearest painted surface. Chart spacing utilities take precedence. */
 @layer components {
-  @scope (body, .bg-surface-canvas, .bg-surface-list, .dv-dockview) to (.bg-surface-card, .bg-surface-card-elevated, .bg-surface-detail, .bg-surface-popover, .bg-surface-band, .bg-surface-sunken, .bg-surface-sidebar, .dv-groupview) {
-    .canvas-loading {
-      @apply rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4;
-    }
+  .ap-query-view-loading {
+    background-color: var(--ap-query-loading-background, transparent);
+    border: var(--ap-query-loading-border, 0);
+    border-radius: var(--ap-query-loading-radius, 0);
+    box-shadow: var(--ap-query-loading-shadow, none);
+    padding: var(--ap-query-loading-inset, 0);
   }
 }
 

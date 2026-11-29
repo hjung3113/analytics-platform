@@ -34,6 +34,12 @@
 
 .ap-dock .dv-dockview {
   background-color: var(--color-surface-canvas);
+  /* The Dock engine loads its own stylesheet. Match the canvas Panel frame in @ap/ui. */
+  --ap-query-loading-background: rgb(var(--surface-card));
+  --ap-query-loading-border: 1px solid rgb(var(--border-card));
+  --ap-query-loading-radius: var(--radius-card);
+  --ap-query-loading-shadow: var(--shadow-sm);
+  --ap-query-loading-inset: calc(var(--spacing) * 4);
 }
 
 /* dockview puts a `.visible` class on shown split views; it equals Tailwind's `.visible` utility, which re-shows views inside a hidden pane, so inherit instead. */
@@ -42,6 +48,11 @@
 }
 
 .ap-dock .dv-groupview {
+  --ap-query-loading-background: transparent;
+  --ap-query-loading-border: 0;
+  --ap-query-loading-radius: 0;
+  --ap-query-loading-shadow: none;
+  --ap-query-loading-inset: 0;
   --surface-sunken: var(--surface-sunken-in-card); /* in-card sub-panel, as elevation-panel (#2722) */
   border: 1px solid rgb(var(--border-card));
   border-radius: var(--radius-card);
