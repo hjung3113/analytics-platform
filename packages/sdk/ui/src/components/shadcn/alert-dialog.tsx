@@ -39,7 +39,7 @@ export const AlertDialogContent = React.forwardRef<
       ref={ref}
       role="alertdialog"
       className={cn(
-        'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border-subtle bg-surface-card p-6 shadow-lg',
+        'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border-subtle bg-surface-card p-6 shadow-lg ap-query-loading-clear',
         DIALOG_CONTENT_MOTION,
         'sm:rounded-lg',
         above && 'z-70',
