@@ -1,5 +1,6 @@
 import { errorCodeSchema } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
+import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
 
 import { replyIfDbTimeout } from './db-timeout.js';
 import { type ZodIssueShape, fieldsFromZodIssues, statusForCode } from './errors.js';
@@ -47,13 +48,15 @@ export function registerHttpErrorHandler(app: FastifyInstance): void {
     const timedOut = replyIfDbTimeout(err, req, reply);
     if (timedOut) return timedOut;
     // Zod validation errors surface via fastify-type-provider-zod with
-    // statusCode 400; remap to FO ADR-0012 envelope. Review HTTP-M-1:
-    // fastify-type-provider-zod returns the raw ZodIssue array in
-    // `err.validation`. Slim each entry to `{path, code}` so internal
-    // field paths and discriminator codes are not exposed (CWE-209).
+    // statusCode 400; remap to FO ADR-0012 envelope. The provider wraps each
+    // Zod issue as `{ instancePath, params: { issue } }` (#3330), so unwrap
+    // `params.issue` before slimming each entry to `{path, code}` so internal
+    // messages and discriminator details are not exposed (review HTTP-M-1, CWE-209).
     const validation = (err as { validation?: unknown }).validation;
     if (validation) {
-      const issues = Array.isArray(validation) ? (validation as ZodIssueShape[]) : [];
+      const issues: ZodIssueShape[] = hasZodFastifySchemaValidationErrors(err)
+        ? err.validation.map((entry) => entry.params.issue)
+        : [];
       return reply.code(422).send({
         code: 'validation.failed',
         message: err.message,
