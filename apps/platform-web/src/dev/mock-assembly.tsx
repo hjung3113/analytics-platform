@@ -34,7 +34,7 @@ import { setSampleWindowImport } from '@ap/menu-topview-studio/mock';
 import { buildInventory, checkSampleWindowImport, eqvMockContext, eqvMockEquipmentOptions, eqvMockEvents } from '@ap/menu-topview/mock-data';
 import type { CreateAssembly } from '#platform-assembly';
 import { menuPermissions, type AuditEvent } from '@ap/contracts';
-import { createMockAdapter, createLocalSavedViewStore, seedUsageNext, storedUsage, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
+import { createMockAdapter, createLocalSavedViewStore, createLocalShareSnapshotStore, seedUsageNext, storedUsage, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
 import { DevTools } from './DevTools';
 import { MockNotice } from './MockNotice';
 import { MOCK_SPACE_SYSTEMS } from './mock-space-systems';
@@ -156,6 +156,12 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
     topBarTools: <DevTools />,
     sidebarNotice: <MockNotice />,
     savedViews,
+    shareSnapshots: createLocalShareSnapshotStore({
+      getActor: () => {
+        const { id: userId, permissions } = adapter.session().user;
+        return { userId, permissions, workspaceId: 'mock' };
+      },
+    }),
     spaceSystems: async () => MOCK_SPACE_SYSTEMS,
   };
 };

@@ -1,15 +1,18 @@
 import type {
-  ActionResponse, AnyActionSpec, AnyEndpointSpec, ClientErrorReport, EntityRef, GlobalContext, Permission, PlatformAdapter, SavedViewStore, UsageEvent,
+  ActionResponse, AnyActionSpec, AnyEndpointSpec, ClientErrorReport, EntityRef, GlobalContext, Permission, PlatformAdapter, SavedViewStore, ShareSnapshotStore, UsageEvent,
 } from '@ap/contracts';
 import type { OptionPortSamples } from './plan/ports/selection-ports';
 import type { SavedViewPortSamples } from './plan/ports/saved-views';
+import type { ShareSnapshotPortSamples } from './plan/ports/share-snapshots';
 export type { OptionPortSamples } from './plan/ports/selection-ports';
 export type { SavedViewPortSamples } from './plan/ports/saved-views';
+export type { ShareSnapshotPortSamples } from './plan/ports/share-snapshots';
 
 /** One `SavedViewStore` member — the saved-view port is not a `PlatformAdapter` method (ADR-0099, #1131). */
 export type SavedViewPortMethod = keyof SavedViewStore;
-/** A method a check may call: a `PlatformAdapter` member (gated by `implemented`) or a `SavedViewStore` member (gated by the saved-view sample). */
-export type ConformanceUse = PortMethod | SavedViewPortMethod;
+export type ShareSnapshotPortMethod = keyof ShareSnapshotStore;
+/** Adapter members are gated by `implemented`; injected store members are gated by their samples. */
+export type ConformanceUse = PortMethod | SavedViewPortMethod | ShareSnapshotPortMethod;
 
 export type ConformanceCase = {
   spec: AnyEndpointSpec;
@@ -75,6 +78,7 @@ export type PortSamples = {
    * `admin`, the approver (`console:access`). Absent → every saved-view check stays a visible skip (#1131).
    */
   savedViews?: SavedViewPortSamples;
+  shareSnapshots?: ShareSnapshotPortSamples;
 };
 
 /** One `PlatformAdapter` member — the unit a server declares as implemented (#674). */
@@ -176,7 +180,7 @@ export type ConformanceCheck = {
   nonEnvelope?: boolean;
   /** Own deadline for this check (ms), beside the suite's: a check that builds or sends a large body names it. A check still running at the deadline fails by name. */
   timeoutMs?: number;
-  /** The port methods `run` calls — `PlatformAdapter` members are gated by `harness.implemented`, `SavedViewStore` members by the saved-view sample's presence; a missing method turns the check into a skipped one. */
+  /** The port methods `run` calls — `PlatformAdapter` members are gated by `harness.implemented`, store members by their sample's presence; a missing method turns the check into a skipped one. */
   uses?: readonly ConformanceUse[];
   /** The check needs a granted site; `harness.siteGrants: false` turns it into a skipped one. */
   needsSites?: boolean;

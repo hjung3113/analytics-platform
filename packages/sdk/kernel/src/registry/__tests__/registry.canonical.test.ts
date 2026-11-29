@@ -142,6 +142,12 @@ describe('canonical path validation', () => {
     expect(() => createRegistry({ ...base, menus: [catalog, menu('a', '/x', { aliases: ['/board'] })] })).toThrow(/reserved for the analysis board/);
   });
 
+  it('reserves share as a space id and a menu path root', () => {
+    expect(() => createRegistry({ ...base, menus: [catalog], spaces: [{ ...mars, id: spaceId('share') }] })).toThrow(/reserved platform root/);
+    expect(() => createRegistry({ ...base, menus: [catalog, menu('a', '/share/x')] })).toThrow(/reserved.*share/);
+    expect(() => createRegistry({ ...base, menus: [catalog, menu('a', '/x', { aliases: ['/share'] })] })).toThrow(/reserved.*share/);
+  });
+
   it('judges parent and homeMenuId by the route params, as before', () => {
     const detail = menu('metricDetail', '/metrics/:metricId');
     expect(() => createRegistry({ ...base, menus: [catalog, detail, menu('child', '/metrics/:metricId/v', { parent: 'metricDetail' })] })).toThrow(/needs parameters/);

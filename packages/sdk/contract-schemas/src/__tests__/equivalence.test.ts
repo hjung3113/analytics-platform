@@ -25,12 +25,14 @@ import {
   preferencesPatchSchema,
   preferencesSnapshotSchema,
   saveNoticeInputSchema,
+  shareSnapshotCommandSchema,
+  shareSnapshotResponseSchemas,
   updateNoticeInputSchema,
   uploadedFileSchema,
 } from '../index.ts';
 import { contextCapabilitySchema } from '../menu-query.ts';
 import { APPLIED_CAPABILITIES } from '../vocab.ts';
-import type { ChartConfig, MenuView, MenuViewDraft, MenuViewPanels, SavedViewPatch, TableViewState } from '@ap/contracts';
+import type { ChartConfig, MenuView, MenuViewDraft, MenuViewPanels, SavedViewPatch, ShareSnapshotStore, TableViewState } from '@ap/contracts';
 import { chartConfigSchema, menuViewPanelsSchema, savedViewDraftSchema, savedViewPatchSchema, savedViewSchema, tableViewStateSchema } from '../saved-view-commands.ts';
 
 it('table state schema equals its contracts type', () => {
@@ -45,6 +47,18 @@ type Wire<T> = T extends readonly (infer U)[] ? (number extends T['length'] ? Wi
 type EndpointDeclaration = Omit<AnyEndpointSpec, '_types' | 'paramKeys' | 'permission'> & { paramKeys: string[]; permission: string };
 
 describe('schemas and @ap/contracts types are the same type', () => {
+  it('share snapshot commands and results match the port', () => {
+    type Commands = {
+      issue: { version: 1; op: 'issue'; input: Parameters<ShareSnapshotStore['issue']>[0] };
+      open: { version: 1; op: 'open'; id: Parameters<ShareSnapshotStore['open']>[0] };
+      revoke: { version: 1; op: 'revoke'; id: Parameters<ShareSnapshotStore['revoke']>[0] };
+    };
+    type Responses = { [Op in keyof ShareSnapshotStore]: Awaited<ReturnType<ShareSnapshotStore[Op]>> };
+    type WireResponses = { -readonly [Op in keyof typeof shareSnapshotResponseSchemas]: z.infer<(typeof shareSnapshotResponseSchemas)[Op]> };
+    expectTypeOf<z.infer<typeof shareSnapshotCommandSchema>>().toEqualTypeOf<Commands[keyof Commands]>();
+    expectTypeOf<Wire<WireResponses>>().toEqualTypeOf<Wire<Responses>>();
+  });
+
   it('menu-view panel configuration in drafts, patches and stored views', () => {
     expectTypeOf<Wire<z.infer<typeof chartConfigSchema>>>().toEqualTypeOf<Wire<ChartConfig>>();
     expectTypeOf<Wire<z.infer<typeof menuViewPanelsSchema>>>().toEqualTypeOf<Wire<MenuViewPanels | null>>();

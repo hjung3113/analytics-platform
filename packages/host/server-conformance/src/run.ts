@@ -3,6 +3,7 @@ import type { PlatformAdapter } from '@ap/contracts';
 import type { ConformanceCheck, ConformanceResult, PortMethod, ServerConformanceHarness } from './types';
 import { planServerConformance } from './plan/endpoints';
 import { SAVED_VIEW_PORT_METHODS } from './plan/ports/saved-views';
+import { SHARE_SNAPSHOT_PORT_METHODS } from './plan/ports/share-snapshots';
 import { ConformanceCallTimeout } from './call-timeout';
 
 // Twice the core server's 30 s request budget (apps/platform-api/src/config.ts) and equal to the upload check's 60 s deadline.
@@ -92,6 +93,24 @@ export async function runServerConformance(harness: ServerConformanceHarness): P
         get clientError() { return original.clientError; },
         get otherGrantedScopeId() { return original.otherGrantedScopeId; },
         get visiblePersonId() { return original.visiblePersonId; },
+        get shareSnapshots() {
+          const sample = original.shareSnapshots;
+          if (!sample) return undefined;
+          const forwardStore = (store: typeof sample.issuer) => Object.fromEntries(
+            SHARE_SNAPSHOT_PORT_METHODS.map(method => [method, forwardMethod(store, method)]),
+          ) as typeof store;
+          return {
+            get input() { return sample.input; },
+            get issuer() { return forwardStore(sample.issuer); },
+            get other() { return forwardStore(sample.other); },
+            get admin() { return forwardStore(sample.admin); },
+            get foreign() {
+              const foreign = sample.foreign;
+              return foreign ? forwardStore(foreign) : undefined;
+            },
+            expire: sample.expire?.bind(sample),
+          };
+        },
         get savedViews() {
           const sample = original.savedViews;
           if (!sample) return undefined;

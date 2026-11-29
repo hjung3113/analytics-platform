@@ -5,6 +5,7 @@ import { apiResponseSchema, assessmentKindSchema, assessmentSchema, outcomeSchem
 import { endpointDeclarationSchema, menuQueryContextSchema, menuQuerySchema } from './menu-query.ts';
 import { columnFilterSchema, columnFilterSpecSchema } from './column-filter.ts';
 import * as ports from './service-ports.ts';
+import { shareSnapshotCommandSchema, shareSnapshotResponseSchemas } from './share-snapshot-commands.ts';
 import * as views from './saved-view-commands.ts';
 import * as tokens from './api-token.ts';
 import * as source from './source-read.ts';
@@ -211,7 +212,14 @@ export {
   knowledgeSearchSuggestResponseSchema,
   knowledgeSearchSuggestionSchema,
 } from './knowledge-search.ts';
+export { shareSnapshotCommandSchema, shareSnapshotResponseSchemas } from './share-snapshot-commands.ts';
+export type { ShareSnapshotCommand, ShareSnapshotOp } from './share-snapshot-commands.ts';
+
 export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
+  shareSnapshotCommand: shareSnapshotCommandSchema,
+  shareSnapshotIssueResponse: shareSnapshotResponseSchemas.issue,
+  shareSnapshotOpenResponse: shareSnapshotResponseSchemas.open,
+  shareSnapshotRevokeResponse: shareSnapshotResponseSchemas.revoke,
   pageConditionOptionsResponse: pageConditionOptionsResponseSchema,
   pageConditionGroupedOptionsResponse: pageConditionGroupedOptionsResponseSchema,
   outcome: outcomeSchema,

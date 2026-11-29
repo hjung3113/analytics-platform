@@ -13,6 +13,7 @@ export { useModuleHost, type ModuleShellPorts } from './registry/module-host';
 export { BOARD_PATH, isImplementedMenu } from './registry/registry';
 export { hasDotSegment } from './context/location';
 export { drillHistorySummary } from './context/drillValueLabel';
+export { useShareArrival, type ShareArrivalState } from './platform/useShareArrival';
 export { buildShareLink, NAVIGATION_URL_MAX_LENGTH, SHARE_LINK_MAX_LENGTH, type ShareLinkFailure, type ShareLinkKind, type ShareLinkResult } from './context/shareLink';
 export { paneHref, withPaneContext } from './context/paneContext';
 export { useQueryHistory, type QueryHistory, type QueryHistoryRow } from './query/query-history';

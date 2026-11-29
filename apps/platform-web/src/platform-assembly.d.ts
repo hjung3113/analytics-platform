@@ -15,8 +15,8 @@ declare module '#platform-assembly' {
   /**
    * What a build injects: the Host's `HostAssembly` — the server adapter and its top-bar tools (DevTools in mock
    * builds; production writes `null`), `savedViews` (the browser-local ACL simulation in mock builds and the
-   * server-backed HTTP store in real builds, ADR-0099), `serverPreferences: true` (the Kernel keeps the user's
-   * preferences on the server through the adapter's preference ports, ADR-0098; absent keeps browser storage) and
+   * server-backed HTTP store in real builds, ADR-0099), optional `shareSnapshots` (short condition links),
+   * `serverPreferences: true` (the Kernel keeps the user's preferences on the server through the adapter's preference ports, ADR-0098; absent keeps browser storage) and
    * `invalidation` (real assemblies): where the app declares which of its endpoint ids a write through the adapter
    * port affects (#1106); the Host mounts one bridge that refreshes exactly those — plus the two fields only this
    * app reads. `featureApi` (real assemblies only; absent in mock) is where the feature bridge screens call and what

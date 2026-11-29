@@ -3,16 +3,19 @@ import { hasDotSegment, isAppPath } from '../context/location';
 import { readHiddenState, sameHidden, splitHidden, validateHidden, withHiddenState } from '../context/hiddenState';
 import { stripDetailExpansion } from '../links/detail-expansion';
 import { isImplementedMenu, routeParamNames, withPagePreset } from '../registry/registry';
-import { incompleteMetricPair, menuPermissions, isAppRelativePath, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, type SpaceId } from '@ap/contracts';
+import { incompleteMetricPair, menuPermissions, isAppRelativePath, isShareSnapshotHref, type ShareSnapshotOpened, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, sameParams, writeSpaceLast } from './preferences';
 import { MainBoundContext, ScreenContext, type AppValue, type CommitOptions, type MainBound, type ScreenSource } from './contexts';
 import { useScreenState } from './useScreenState';
+import { ShareArrivalContext } from './useShareArrival';
+import type { HostPlatform } from './types';
 import { MyMenuPickContext, useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
 import { ScreenSavedViews } from '../saved-view/useSavedViews';
 import { createOriginHistory, originPosition, recordOrigin, type OriginRecord } from './return-origin';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx } from './navigationGuard';
 
-type MainCommitOptions = CommitOptions & { myMenuPick?: MyMenuPick };
+type ShareNotice = { value: NonNullable<HostPlatform['arrivalNotice']>; pathname: string; gen: string };
+type MainCommitOptions = CommitOptions & { myMenuPick?: MyMenuPick; shareNotice?: ShareNotice };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
 const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not([data-state="closed"]), [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
@@ -32,8 +35,10 @@ function isAnalysisUndo(event: KeyboardEvent) {
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
   const { location, registry, can, canOpen, accessibleSpaces, menusInSpace, user, isCurrentGeneration } = app.pub;
-  const { enters, mainNavigation: pageNavigation, guard, usageNav, initialUrl, recordVisit, rememberScope, spaceIdMigrations } = app.internal;
+  const { enters, mainNavigation: pageNavigation, guard, usageNav, initialUrl, recordVisit, rememberScope, spaceIdMigrations, queryEngine } = app.internal;
   const { matchRoute } = registry;
+  const store = app.pub.shareSnapshotStore;
+  const { gen } = queryEngine;
   const userId = user.id;
   // Hidden page keys (ADR-0105): `url` is the visible address; the hidden pairs ride in the history entry's state and are mirrored here.
   const menuFor = useCallback((href: string) => {
@@ -51,7 +56,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [hiddenKeysFor]);
   const originHistory = useMemo(() => createOriginHistory(registry, isCurrentGeneration), [registry, isCurrentGeneration]);
   const [{ arrival, url, hidden }, setView] = useState(() => {
-    const arrival: ReturnType<typeof arrive> & { generation: symbol; origin?: { history: typeof originHistory; record: OriginRecord } }
+    const arrival: ReturnType<typeof arrive> & { generation: symbol; shareNotice?: ShareNotice; origin?: { history: typeof originHistory; record: OriginRecord } }
       = { ...arrive(initialUrl, readHiddenState(location.readState?.())), generation: Symbol() };
     return { arrival, url: arrival.url, hidden: arrival.hidden };
   });
@@ -187,7 +192,15 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       else originHistory.entries.delete(position);
     }
     if (keepStep) selectionSteps.current.set(here, writtenUrl);
-    const committed = { url: writtenUrl, hidden: nextHidden, rewrite: false, generation: Symbol(), origin: record ? { history: originHistory, record } : undefined };
+    const [pathname = ''] = writtenUrl.split('?');
+    let shareNotice = options.shareNotice;
+    // A default write or alias rewrite settles the same visit. Ordinary navigation and history create a fresh visit.
+    const previousNotice = accepted.shareNotice;
+    if (!shareNotice && previousNotice?.gen === gen && (options.redirect || options.materialize)
+      && previousNotice.pathname === departure.split('?')[0]) {
+      shareNotice = { ...previousNotice, pathname };
+    }
+    const committed = { shareNotice: shareNotice?.pathname === pathname ? shareNotice : undefined, url: writtenUrl, hidden: nextHidden, rewrite: false, generation: Symbol(), origin: record ? { history: originHistory, record } : undefined };
     latestArrival.current = committed;
     const presentationOnly = how === 'replace' && sameHidden(nextHidden, previousHidden)
       && stripDetailExpansion(departure) === stripDetailExpansion(writtenUrl);
@@ -195,7 +208,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     setView({ arrival: committed, url: writtenUrl, hidden: nextHidden });
     if (how === 'push') document.getElementById('platform-main')?.scrollTo({ top: 0 });
     return true;
-  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, registry, originHistory, admitsPick, settlePick]);
+  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, registry, originHistory, gen, admitsPick, settlePick]);
   useLayoutEffect(() => { commitRef.current = commit; }, [commit]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
@@ -204,9 +217,27 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const origin = arrival.origin?.history === originHistory ? arrival.origin.record : undefined;
   const mintCarry = useCallback<NonNullable<ScreenSource['mintCarry']>>((href, carried, scopeId) =>
     originHistory.mintCarry({ href, departure: arrival.url, scopeId, generation: arrival.generation }, carried), [originHistory, arrival]);
-  const source: ScreenSource = { origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
+  const shareNotice = arrival.shareNotice;
+  const arrivalNotice = shareNotice?.gen === gen ? shareNotice.value : null;
+  const source: ScreenSource = { arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
   const { screen, sidebarSpace, resolveEntryLink, initialSavedView } = useScreenState(app, source);
   const { pathname, route, contractError, navigate, currentSpace } = screen;
+  const shareArrival = useMemo(() => {
+    if (screen.platformScreen !== 'share') return null;
+    return {
+      pathname, store,
+      accept({ menuId, href, issuedAt }: ShareSnapshotOpened) {
+        if (!isCurrentGeneration() || latestArrival.current !== arrival || location.read() !== arrival.url
+          || !isShareSnapshotHref(href)) return false;
+        const [target = ''] = href.split('?');
+        if (matchRoute(target)?.menu.id !== menuId || !canOpen(menuId)) return false;
+        return commit(href, 'replace', {
+          focus: 'page',
+          shareNotice: { value: { kind: 'share', issuedAt }, pathname: target, gen },
+        });
+      },
+    };
+  }, [screen.platformScreen, pathname, store, gen, isCurrentGeneration, arrival, location, matchRoute, canOpen, commit]);
   const openMyMenu = useCallback<OpenMyMenu>((...pickArgs) => openPick(route, commit, ...pickArgs), [openPick, route, commit]);
   const myMenus = useMemo(() => ({ pick, open: openMyMenu }), [pick, openMyMenu]);
   useLayoutEffect(() => {
@@ -378,6 +409,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // Stable while the five members are: an unrelated main Scope update must not re-render every pane consumer.
   const mainBound = useMemo<MainBound>(() => ({ visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace }), [visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace]);
   return <MainBoundContext.Provider value={mainBound}><ScreenContext.Provider value={screen}>
-    <MyMenuPickContext.Provider value={myMenus}><ScreenSavedViews initial={initialSavedView}>{children}</ScreenSavedViews></MyMenuPickContext.Provider>
+    <ShareArrivalContext.Provider value={shareArrival}>
+      <MyMenuPickContext.Provider value={myMenus}><ScreenSavedViews initial={initialSavedView}>{children}</ScreenSavedViews></MyMenuPickContext.Provider>
+    </ShareArrivalContext.Provider>
   </ScreenContext.Provider></MainBoundContext.Provider>;
 });

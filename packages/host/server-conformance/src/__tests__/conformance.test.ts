@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PANE_USAGE_VIAS, UPLOAD_FILE_MAX_BYTES, USAGE_VIAS, defineAction, defineEndpoint, emptyGlobal, projectContext, type ActionResponse, type ApiResponse, type Assessment, type AuditEvent, type ChartAnnotation, type EntityAuditPage, type GroupMember, type JsonValue, type Notice, type PreferencesSnapshot, type UploadedFile, type ClientErrorReport, type GlobalContext, type MenuAction, type MenuQuery, type Permission, type PlatformAdapter, type SavedView, type SavedViewListItem, type SavedViewStore, type Session, type Trust, type UsageEvent, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type ViewCapabilities, menuPermission, spaceId } from '@ap/contracts';
 import { describeServerConformance, planServerConformance, runServerConformance, type ActionCase, type ConformanceResult, type ConformanceCase, type PortSamples, type ServerConformanceHarness } from '../index';
 import { SAVED_VIEW_PORT_METHODS } from '../plan/ports/saved-views';
+import { SHARE_SNAPSHOT_PORT_METHODS } from '../plan/ports/share-snapshots';
 import { UNKNOWN_ENDPOINT } from '../helpers';
 
 const GRANT_WITHDRAWAL_ID = 'port · getEntity after grant withdrawal → forbidden';
@@ -1191,6 +1192,7 @@ describe('server conformance kit (#145)', () => {
       'port · uploadFile refuses a file over the size limit as invalid, and stores nothing',
       'port · uploadFile refuses an unsupported or empty type and an unusable name as invalid',
       'savedViews: no sample',
+      'shareSnapshots: no sample',
       'actions: no sample',
       'condition: no sample',
       ...SELECTION_PORT_SKIP_IDS,
@@ -1558,6 +1560,7 @@ describe('server conformance kit (#145)', () => {
       'port · entityAudit of a destination in an ungranted room → forbidden',
       'port · entityAudit with an issued cursor in an ungranted room → forbidden',
       'savedViews: no sample',
+      'shareSnapshots: no sample',
       'actions: no sample',
       'condition: no sample',
       ...SELECTION_PORT_SKIP_IDS,
@@ -1638,7 +1641,7 @@ describe('declared maxRows oversize check (#175)', () => {
     const cases = [{ spec: exportSpec, params: { tail: 'p95' } }];
     const h = { ...oversizeHarness('too_large'), cases };
     expect(planServerConformance(h).filter(c => c.mode === 'skipped').map(c => c.id))
-      .toEqual([`${exportSpec.id} · declares maxRows but has no oversizeParams sample — oversize check not run`, 'savedViews: no sample', 'actions: no sample', 'condition: no sample', ...SELECTION_PORT_SKIP_IDS, GRANT_WITHDRAWAL_SKIP_ID]);
+      .toEqual([`${exportSpec.id} · declares maxRows but has no oversizeParams sample — oversize check not run`, 'savedViews: no sample', 'shareSnapshots: no sample', 'actions: no sample', 'condition: no sample', ...SELECTION_PORT_SKIP_IDS, GRANT_WITHDRAWAL_SKIP_ID]);
     const skipped = (await runServerConformance(h)).find(r => r.id === `${exportSpec.id} · declares maxRows but has no oversizeParams sample — oversize check not run`);
     // #175 follow-up P2-A: a check that did not run is reported as skipped, never as a pass.
     expect(skipped).toEqual({ id: `${exportSpec.id} · declares maxRows but has no oversizeParams sample — oversize check not run`, status: 'skipped', failure: null });
@@ -1660,7 +1663,7 @@ describe('declared maxRows oversize check (#175)', () => {
   });
 
   it('plans no skipped check when the case provides oversizeParams', () => {
-    expect(planServerConformance(oversizeHarness('too_large')).filter(c => c.mode === 'skipped').map(c => c.id)).toEqual(['savedViews: no sample', 'actions: no sample', 'condition: no sample', ...SELECTION_PORT_SKIP_IDS, GRANT_WITHDRAWAL_SKIP_ID]);
+    expect(planServerConformance(oversizeHarness('too_large')).filter(c => c.mode === 'skipped').map(c => c.id)).toEqual(['savedViews: no sample', 'shareSnapshots: no sample', 'actions: no sample', 'condition: no sample', ...SELECTION_PORT_SKIP_IDS, GRANT_WITHDRAWAL_SKIP_ID]);
   });
 
   it('passes on a server that answers too_large with no data', async () => {
@@ -1737,7 +1740,7 @@ describe('menuAction conformance (#501)', () => {
     const h = actionHarness();
     const noVersion = { ...h, actions: [{ spec: actionSpec, input: { text: 'hello' } }] };
     expect(planServerConformance(noVersion).filter(c => c.mode === 'skipped').map(c => c.id))
-      .toEqual(['savedViews: no sample', 'fixture.save · declares version concurrency but has no currentVersion sample — action checks not run', 'condition: no sample', ...SELECTION_PORT_SKIP_IDS, GRANT_WITHDRAWAL_SKIP_ID]);
+      .toEqual(['savedViews: no sample', 'shareSnapshots: no sample', 'fixture.save · declares version concurrency but has no currentVersion sample — action checks not run', 'condition: no sample', ...SELECTION_PORT_SKIP_IDS, GRANT_WITHDRAWAL_SKIP_ID]);
   });
 
   it('passes the reference adapter', async () => {
@@ -2021,11 +2024,11 @@ describe('declared gaps: implemented ports, site grants, siteless destinations (
   const fresh = () => ({ ...harness(), ports: { ...PORTS, condition: undefined } });
   const ALL_METHODS = Object.keys(referenceAdapter({ permissions: new Set(), console: false })) as (keyof PlatformAdapter)[];
 
-  it('tags every planned check with the port methods it calls — adapter members, or SavedViewStore members on the saved-view checks', () => {
+  it('tags every planned check with the port methods it calls — adapter members, or injected store members', () => {
     const h = { ...actionHarness(), cases: [{ spec, params: { page: 0 } }], ports: { ...PORTS, options: optionSamples } };
     for (const check of planServerConformance(h)) {
       expect(check.uses?.length, check.id).toBeGreaterThan(0);
-      for (const method of check.uses!) expect([...ALL_METHODS, ...SAVED_VIEW_PORT_METHODS] as string[], check.id).toContain(method);
+      for (const method of check.uses!) expect([...ALL_METHODS, ...SAVED_VIEW_PORT_METHODS, ...SHARE_SNAPSHOT_PORT_METHODS] as string[], check.id).toContain(method);
     }
   });
 

@@ -175,8 +175,11 @@ const KERNEL_NAMESPACES = new Set<string>(KERNEL_PERMISSIONS.map(namespaceOf));
 /** True when `id` is the namespace of a kernel permission; a module id may not take one. `createRegistry` also reserves the namespaces of the app's declared permissions. */
 export const isKernelNamespace = (id: string) => KERNEL_NAMESPACES.has(id);
 
+const BOARD_ROOT = 'board';
+const SHARE_ROOT = 'share';
+const RESERVED_MENU_ROOTS = new Set([BOARD_ROOT, SHARE_ROOT]);
 /** Roots the platform itself serves; a space id may not take one (ADR-0093). The app adds its own menu roots through `createRegistry`'s `reservedRoots`. */
-const RESERVED_PLATFORM_ROOTS: readonly string[] = ['board', 'api', 'auth'];
+const RESERVED_PLATFORM_ROOTS = new Set([...RESERVED_MENU_ROOTS, 'api', 'auth']);
 /** Path segment derived from a menu id: `:` → `-`, camelCase → kebab-case, lower-case. */
 export const menuSlug = (id: string) => id.replace(/:/g, '-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 
@@ -184,15 +187,19 @@ const segments = (path: string) => path.split('/').filter(Boolean);
 const isParam = (seg: string) => seg.startsWith(':');
 
 /** The analysis board's reserved path (docs/16 §7). A platform screen, not a Registry route; no menu may take it or live under it. */
-export const BOARD_PATH = '/board';
+export const BOARD_PATH = `/${BOARD_ROOT}` as const;
 /** True for `/board` itself, with or without a trailing slash. Deeper paths are not the board. */
 export const isBoardPath = (pathname: string) => pathname.replace(/\/+$/, '') === BOARD_PATH;
+
+export const SHARE_PATH = `/${SHARE_ROOT}` as const;
+/** The reserved namespace includes malformed share routes so they can answer the same unavailable screen. */
+export const isSharePath = (pathname: string) => pathname === SHARE_PATH || pathname.startsWith(SHARE_PATH + '/');
 
 /**
  * Validates the declared IA once and returns the lookup functions the kernel and shell use
  * (docs/integration/platform-packages.md §5). Throws RegistryError on any violation.
  */
-export function createRegistry({ spaces, groups, menus: menusIn, permissions: declared = [], carrySets = [], platformHomeMenuId, reservedRoots = [], linkTargetCheck = 'enforce', endpoints = [], retiredMenus = [] }: { /** Endpoint ownership declarations used by pageConditions sources; no lookup or permission grant. */ endpoints?: readonly { id: string; menuId: string }[]; spaces: readonly SpaceDef[]; groups: readonly GroupDef[]; menus: readonly MenuEntry[]; /** The app's menu permissions. Omit when the menus use only kernel permissions. */ permissions?: readonly MenuPermission[]; /** The app's carry sets. Omit when no page key follows the user between menus. */ carrySets?: readonly CarrySetDef[]; /** Id of the menu at the platform home path. Required when a space-less menu declares `/`. */ platformHomeMenuId?: string; /** Roots the app serves outside the Registry (its menu roots, e.g. `voc`); a space id may not take one. Added to the platform's own `board`, `api` and `auth`. */ reservedRoots?: readonly string[]; /** `'report'` lists unregistered `linkTargets.required` in `missingLinkTargets` instead of rejecting them — only for a Registry that holds just its own menus (package tests, a start kit before other menus are added). A deployed assembly omits it (06 §22, ADR-0158). */ linkTargetCheck?: 'enforce' | 'report'; /** Menu ids this assembly no longer registers and the menu that opens in their place (#2330). Omit when no menu was retired. */ retiredMenus?: readonly RetiredMenu[] }): Registry {
+export function createRegistry({ spaces, groups, menus: menusIn, permissions: declared = [], carrySets = [], platformHomeMenuId, reservedRoots = [], linkTargetCheck = 'enforce', endpoints = [], retiredMenus = [] }: { /** Endpoint ownership declarations used by pageConditions sources; no lookup or permission grant. */ endpoints?: readonly { id: string; menuId: string }[]; spaces: readonly SpaceDef[]; groups: readonly GroupDef[]; menus: readonly MenuEntry[]; /** The app's menu permissions. Omit when the menus use only kernel permissions. */ permissions?: readonly MenuPermission[]; /** The app's carry sets. Omit when no page key follows the user between menus. */ carrySets?: readonly CarrySetDef[]; /** Id of the menu at the platform home path. Required when a space-less menu declares `/`. */ platformHomeMenuId?: string; /** Roots the app serves outside the Registry (its menu roots, e.g. `voc`); a space id may not take one. Added to the platform's own `board`, `share`, `api` and `auth`. */ reservedRoots?: readonly string[]; /** `'report'` lists unregistered `linkTargets.required` in `missingLinkTargets` instead of rejecting them — only for a Registry that holds just its own menus (package tests, a start kit before other menus are added). A deployed assembly omits it (06 §22, ADR-0158). */ linkTargetCheck?: 'enforce' | 'report'; /** Menu ids this assembly no longer registers and the menu that opens in their place (#2330). Omit when no menu was retired. */ retiredMenus?: readonly RetiredMenu[] }): Registry {
   const fail = (message: string): never => { throw new RegistryError(message); };
   // Runtime config can hold non-strings the brand does not stop: check the shape before the namespace is taken.
   if (linkTargetCheck !== 'enforce' && linkTargetCheck !== 'report') fail(`linkTargetCheck must be "enforce" or "report"`);
@@ -225,7 +232,7 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   const spaceByIdMap = new Map<SpaceId, SpaceDef>();
   for (const s of spaces) {
     if (!isIdShape(s.id)) fail(`Space id "${String(s.id)}" must be non-empty without whitespace or ? # & /`);
-    if (RESERVED_PLATFORM_ROOTS.includes(s.id) || reservedRoots.includes(s.id)) fail(`Space id "${s.id}" is a reserved platform root`);
+    if (RESERVED_PLATFORM_ROOTS.has(s.id) || reservedRoots.includes(s.id)) fail(`Space id "${s.id}" is a reserved platform root`);
     if (s.permission !== undefined && !isPlatformPermission(s.permission)) fail(`Space "${s.id}" permission "${s.permission}" is not a platform permission (kernel or declared)`);
     if (spaceByIdMap.has(s.id)) fail(`Duplicate space id "${s.id}"`);
     spaceByIdMap.set(s.id, s);
@@ -295,7 +302,13 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
     });
     const declaredAliases = [...(m.aliases ?? []), ...oldPaths];
     const own = [m.path, ...declaredAliases];
-    for (const path of own) if (segments(path)[0] === BOARD_PATH.slice(1)) fail(`Menu "${m.id}" path "${path}" is reserved for the analysis board (${BOARD_PATH})`);
+    for (const path of own) {
+      const root = segments(path)[0];
+      if (root !== undefined && RESERVED_MENU_ROOTS.has(root)) {
+        const owner = root === BOARD_ROOT ? `the analysis board (${BOARD_PATH})` : `share links (${SHARE_PATH})`;
+        fail(`Menu "${m.id}" path "${path}" is reserved for ${owner}`);
+      }
+    }
     for (const path of declaredAliases) if (segments(path).filter(isParam).length !== params.length) fail(`Menu "${m.id}" alias "${path}" must have the same parameters as its path`);
     if (space === null) {
       const clash = own.find(path => spaceByIdMap.has(segments(path)[0] as SpaceId));

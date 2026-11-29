@@ -5,16 +5,23 @@
  */
 declare class URLSearchParams {
   constructor(init?: string | [string, string][]);
+  getAll(name: string): string[];
   entries(): IterableIterator<[string, string]>;
   toString(): string;
 }
 
-/** WHATWG URL — used only by `platform-inbound-link.ts` (origin canonicalization); exists in browsers and Node. */
+/** Standard UTF-8 encoder, available in browsers and Node. */
+declare class TextEncoder {
+  encode(input: string): Uint8Array;
+}
+
+/** WHATWG URL, available in browsers and Node. */
 declare class URL {
-  constructor(url: string);
+  constructor(url: string, base?: string);
   readonly origin: string;
   readonly protocol: string;
   readonly hostname: string;
+  readonly pathname: string;
 }
 
 /** Passed through adapter signatures only; contracts never inspect it. */
@@ -29,7 +36,7 @@ interface Blob {
 }
 
 /**
- * Web Crypto — used only by `correlation.ts` and `uuid.ts`; exists in browsers and Node. `randomUUID` is absent outside a secure
+ * Web Crypto — used to generate opaque ids; exists in browsers and Node. `randomUUID` is absent outside a secure
  * context (plain HTTP), so it is optional here.
  */
 declare var crypto: {

@@ -7,11 +7,11 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ACTORS, createLocalSavedViewStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
+import { ACTORS, createLocalSavedViewStore, createLocalShareSnapshotStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
 import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
 import { stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
-import { createFakeSavedViewStore } from '@ap/kernel/testing';
+import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
 import { GROUPS, MENUS, PERMISSIONS, registry } from '../../menus';
 import { defineAction, emptyGlobal, menuPermission, menuPermissions, spaceId, type Permission } from '@ap/contracts';
 
@@ -274,6 +274,15 @@ const savedViewStoreOf = (role: 'engineer' | 'admin') => createLocalSavedViewSto
   menuPermissionsOf: menuId => { try { return menuPermissions(registry.menuById(menuId)); } catch { return undefined; } },
 });
 
+const shareInput = { menuId: 'productivity-overview', href: '/productivity/overview?v=1' };
+let shareNow = Date.now();
+const localShareStore = (userId: string, { workspaceId = 'mock', admin = false } = {}) => createLocalShareSnapshotStore({
+  getStorage: () => savedViewStorage,
+  locks: savedViewLocks,
+  getActor: () => ({ userId, workspaceId, permissions: admin ? ['console:access'] : [] }),
+  now: () => shareNow,
+});
+
 const conformanceAdapter = Object.assign(Object.create(adapter), {
   menuQuery: (req: Parameters<typeof adapter.menuQuery>[0]) => {
     if (req.endpoint !== 'logKnowledge.specDraft') return adapter.menuQuery(req);
@@ -325,6 +334,14 @@ const harness: ServerConformanceHarness = {
     clientError: { correlationId: 'client-conformance', menuId: 'equipment', spaceId: spaceId('mars'), path: '/equipment', name: 'TypeError' },
     otherGrantedScopeId: 'FDRY',
     visiblePersonId: GRANTED,
+    shareSnapshots: {
+      input: shareInput,
+      issuer: localShareStore('issuer'),
+      other: localShareStore('other'),
+      admin: localShareStore('admin', { admin: true }),
+      foreign: localShareStore('issuer', { workspaceId: 'foreign', admin: true }),
+      expire: expiresAt => { shareNow = expiresAt; },
+    },
     savedViews: { user: savedViewStoreOf('engineer'), admin: savedViewStoreOf('admin'), menuId: 'productivity-overview' },
   },
   asGranted: async fn => {
@@ -401,5 +418,27 @@ describe('usage menu-id pattern (#605)', () => {
     const menu: MenuEntry = { ...template, id, path: '/downstream-menu', aliases: undefined, primary: true };
     expect(() => createRegistry({ spaces: [], groups: [group], menus: [menu], permissions: PERMISSIONS })).not.toThrow();
     expect(MENU_ID_PATTERN.test(id)).toBe(true);
+  });
+});
+
+
+describe('ShareSnapshotStore conformance — SDK fake', () => {
+  let now = Date.now();
+  const fake = createFakeShareSnapshotStore({ now: () => now });
+  const shareSnapshots = {
+    input: shareInput,
+    issuer: fake.forActor({ userId: 'issuer' }),
+    other: fake.forActor({ userId: 'other' }),
+    admin: fake.forActor({ userId: 'admin', permissions: ['console:access'] }),
+    foreign: fake.forActor({ userId: 'issuer', workspaceId: 'foreign', permissions: ['console:access'] }),
+    expire: (expiresAt: number) => { now = expiresAt; },
+  };
+  const checks = planServerConformance({ ...harness, ports: { ...harness.ports, shareSnapshots } })
+    .filter(check => check.id.startsWith('port · shareSnapshots:'));
+
+  expect(checks.length).toBeGreaterThan(0);
+  it.each(checks)('$id', async check => {
+    expect(check.mode).not.toBe('skipped');
+    expect(await check.run()).toBeNull();
   });
 });

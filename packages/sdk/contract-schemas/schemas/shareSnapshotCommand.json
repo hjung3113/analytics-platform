@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "op": {
+          "type": "string",
+          "const": "issue"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "menuId": {
+              "type": "string"
+            },
+            "href": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "menuId",
+            "href"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "op": {
+          "type": "string",
+          "const": "open"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z]{16}$"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "op": {
+          "type": "string",
+          "const": "revoke"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z]{16}$"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

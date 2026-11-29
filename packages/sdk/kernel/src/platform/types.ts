@@ -9,7 +9,7 @@ import type { QueryHistory } from '../query/query-history';
 import type { QueryDraft, QueryMissing } from '../query/query-draft';
 import type { RefreshEpochs } from '../query/refresh-epochs';
 import type { ScopeSelectorRequest } from '../scope/scopeSelectorRequest';
-import type { ContextKey, PageType, ContractError, EquipmentAxisDescriptor, GlobalContext, ModuleScopedId, Pair, Permission, PermissionRequestTarget, PlatformAdapter, QueryHistoryStore, SavedViewStore, Session, SessionUser, SpaceDef, SpaceId, Text, MainUsageVia } from '@ap/contracts';
+import type { ContextKey, PageType, ContractError, EquipmentAxisDescriptor, GlobalContext, ModuleScopedId, Pair, Permission, PermissionRequestTarget, PlatformAdapter, QueryHistoryStore, SavedViewStore, ShareSnapshotStore, Session, SessionUser, SpaceDef, SpaceId, Text, MainUsageVia } from '@ap/contracts';
 
 export type ScopeState = { scopeId: string | null; status: 'none' | 'validating' | 'valid' | 'forbidden' | 'unknown_scope' | 'error'; validatedFor: Session | null; grantedRooms: string[] };
 export type Recent = { menuId: string; url: string; at: number };
@@ -212,6 +212,8 @@ export type HostPlatform = {
   queryHistoryStore?: QueryHistoryStore;
   /** Host-only (never on `MenuPlatform`, ADR-0076). Not the feature-bridge `savedViewsSlot`, which is a sidebar slot. */
   savedViewStore?: SavedViewStore;
+  /** Host-only share-snapshot port, when the assembly provides one. */
+  shareSnapshotStore?: ShareSnapshotStore;
   /** `drillGap`: a later drill step has a value while an earlier one is empty (06 §6.4 format error); menu queries stay closed.
    * `autoApplyingDefault`: an opted-in first entry is still waiting for its applied address. */
   queryPolicy: { ready: boolean; idle: boolean; drillGap: boolean; missing: readonly QueryMissing[]; autoApplyingDefault?: boolean };
@@ -226,15 +228,17 @@ export type HostPlatform = {
   appliedUrl: string;
   /** Host-only presentation state for the main screen; board and pane expansion stays in the shell's memory. */
   detailExpanded: boolean;
-  /** Same-entry replace, never held by the unsaved guard. No-op on board/pane screens. */
+  /** Same-entry replace, never held by the unsaved guard. No-op on platform screens and panes. */
   setDetailExpanded: (on: boolean) => void;
   pathname: string;
   route: RouteMatch | null;
   /**
-   * The platform-owned screen the main screen shows instead of a Registry route (`'board'` on `/board`, docs/16 §7), else null.
+   * The platform-owned screen the main screen shows instead of a Registry route (`'board'` on `/board` or `'share'` under `/share`), else null.
    * On it `route` and `contractError` are null, the main Context is empty, and nothing is recorded as a visit, a resume URL or a menu usage event. Read-only; always null in a pane.
    */
-  platformScreen: 'board' | null;
+  platformScreen: 'board' | 'share' | null;
+  /** Ephemeral notice for the main screen's current share arrival. */
+  arrivalNotice: { kind: 'share'; issuedAt: number } | null;
   contractError: ContractError | null;
   metricInit: MetricInit;
   global: GlobalContext;
