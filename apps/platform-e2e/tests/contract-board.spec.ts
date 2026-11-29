@@ -904,10 +904,11 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
       compact: tab.hasAttribute('data-dock-tab-compact'), active: tab.classList.contains('dv-active-tab'),
     })));
     const compactCount = async () => (await marks()).filter(tab => tab.compact).length;
-    // Step the viewport down in 8px steps; the counts must never decrease while narrowing, .
+    // Step the viewport down in 40px steps; the counts must never decrease while narrowing. Each step waits for the count to settle, and the
+    // former 8px walk (41 steps) took ~23s of CI's 30s test budget (#3291); this fixture's count does not change inside the range anyway (below).
     const seen: number[] = [];
     const log: string[] = [];
-    for (let width = 680; width >= 360; width -= 8) {
+    for (let width = 680; width >= 360; width -= 40) {
       await page.setViewportSize({ width, height: 900 });
       await expect(groups(page)).toHaveCount(1);
       await settleOn(compactCount, `compact tab count settles at ${width}px`);
