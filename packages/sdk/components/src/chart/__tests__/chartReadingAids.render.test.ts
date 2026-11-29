@@ -83,11 +83,19 @@ describe('ECharts draws the reading aids (#2326)', () => {
     expect(drawn.filter(t => t === 'EQ1')).toHaveLength(1);
     expect(drawn.filter(t => t === 'EQ2')).toHaveLength(1);
   });
-  it('draws status markers alongside minimum and maximum chips, never on null pieces', () => {
+  it('draws status markers alongside the maximum label, never on null pieces', () => {
     const drawn = texts(draw({ pointStatus: () => ({ tone: 'warning', label: 'High' }) }));
     expect(drawn.filter(t => t === '◆')).toHaveLength(7);
-    expect(drawn.some(t => t.includes('최소'))).toBe(true);
+    expect(drawn.some(t => t.includes('최소'))).toBe(false);
     expect(drawn.some(t => t.includes('최대'))).toBe(true);
+  });
+  it('draws the status glyph with a stacked extreme and keeps it when the text does not fit (#3198)', () => {
+    const drawn = texts(draw({
+      chartWidth: 800, valueLabels: 'segment', pointStatus: ({ seriesId }) => seriesId === 'a' ? warning() : undefined,
+    }));
+    expect(drawn.map(text => text.trim())).toContain('800 최대');
+    expect(drawn).not.toContain('최소');
+    expect(drawn.filter(t => t === '◆')).toHaveLength(3);
   });
 });
 
@@ -107,7 +115,7 @@ it.each([26, undefined])('draws aligned run labels and separators in startAlign,
 it.each([false, true])('draws startAlign status glyphs only on real pieces, minMax=%s', minMax => {
   const drawn = texts(draw({ startAlign: true, extremes: minMax ? baselineInput().extremes : undefined, pointStatus: () => ({ tone: 'warning', label: 'High' }) }));
   expect(drawn.filter(t => t === '◆')).toHaveLength(7);
-  expect(drawn.some(t => t.includes('최소'))).toBe(minMax);
+  expect(drawn.some(t => t.includes('최소'))).toBe(false);
   expect(drawn.some(t => t.includes('최대'))).toBe(minMax);
 });
 

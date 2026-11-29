@@ -190,7 +190,11 @@ export type AnalysisChartHorizontalOptions = {
   rowLabelWidth?: 'auto' | number;
   /** Requires a stacked category chart; otherwise ignored with a dev warning. Visual only: each series gets a lane as wide as its largest value and every row's piece starts at its lane's left edge; values, totals, table and export are unchanged. The value axis shows lane names instead of numbers, and Brush is off (x is no longer one value scale). */
   startAlign?: boolean;
-  /** Category axes only. Per series (category), outlines the segment with its smallest and the one with its largest value and labels them 최소/최대. `null`, points `isPointSelectable` rejects, hidden series and series with fewer than 2 measured rows are left out. */
+  /**
+   * Category axes only. Outlines each series' smallest and largest segments. Stacked bars keep segment values and use the segment text token for
+   * `<value> min/max`, then `min/max` alone, then outline only as width decreases. Grouped bars use outside chips.
+   * `null`, points `isPointSelectable` rejects, hidden series and series with fewer than 2 measured rows are left out.
+   */
   minMax?: boolean;
   /** Requires a stacked category chart; otherwise ignored with a dev warning. `segment`: the short value inside each segment that fits; `total`: one total per row; `both`. Absent = no labels. */
   valueLabels?: ValueLabels;
@@ -986,10 +990,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   // A reference line in another unit or metric version would sit on the wrong scale: it is not drawn and the Frame names it. No lines are drawn with startAlign, so no note either.
   const mismatchedLines = useMemo(() => (startAlign ? [] : (rawReferences ?? []).filter(mark => mark.type === 'line' && ((mark.unit !== undefined && mark.unit !== p.unit) || (mark.metricVersion !== undefined && mark.metricVersion !== p.metricVersion)))), [startAlign, rawReferences, p.unit, p.metricVersion]);
   const referenceMarks = useMemo(() => (mismatchedLines.length ? rawReferences?.filter(mark => !mismatchedLines.includes(mark)) : rawReferences), [rawReferences, mismatchedLines]);
-  // Note labels and start-aligned lanes need the measured width. Time-axis ticks take it in 64px steps, so a resize inside one step keeps
-  // the option; any other chart keeps its option (and skips a full setOption) on resize (#822, #2579).
-  const optionWidth = noteSpans.length > 0 || (horizontal && startAlign && !!stacked) ? chartWidth
-    : xType === 'time' ? Math.max(TICK_ROOM_STEP, Math.floor(chartWidth / TICK_ROOM_STEP) * TICK_ROOM_STEP) : NOTE_FALLBACK_WIDTH;
+  // Note labels, start-aligned lanes and stacked min/max labels need the measured width. Time-axis ticks take it in 64px steps (#822, #2579).
+  const needsMeasuredWidth = noteSpans.length > 0 || (horizontal && !!stacked && (startAlign || !!extremes?.size));
+  let optionWidth = NOTE_FALLBACK_WIDTH;
+  if (needsMeasuredWidth) optionWidth = chartWidth;
+  else if (xType === 'time') optionWidth = Math.max(TICK_ROOM_STEP, Math.floor(chartWidth / TICK_ROOM_STEP) * TICK_ROOM_STEP);
   // A horizontal value axis budgets its ticks from the measured width, in 64px steps capped where five ticks always fit, so a resize inside one step keeps the option.
   const tickRoom = horizontal && !startAlign ? Math.min(TICK_ROOM_CAP, Math.floor(chartWidth / TICK_ROOM_STEP) * TICK_ROOM_STEP) : undefined;
   // A fitted line axis that stops short of 0 carries a break mark (#2725). ECharts picks the nice range, so it is read from the drawn axis.

@@ -135,10 +135,10 @@ describe('segment labels (#580d, UX-6/12/13)', () => {
     await mount({ horizontal: { valueLabels: 'segment' }, series: [bar('a', 'chart-heat-div-0', [800, 20, null, 600]), bar('b', 'chart-series-1', [100, 0, 200, 400])] });
     expect(bySeries('a').label).toMatchObject({ color: readColorToken('text-primary'), backgroundColor: readColorToken('surface-card') });
   });
-  it('lets a 최소/최대 chip replace the label of its own segment', async () => {
+  it('adds the extreme mark after the value inside its segment', async () => {
     await mount({ horizontal: { valueLabels: 'segment', minMax: true } });
     const a = bySeries('a').data!;
-    expect(a[0]).toMatchObject({ label: { show: true, formatter: '최대' } });
+    expect(a[0]).toMatchObject({ label: { show: true, position: 'inside', formatter: '800 최대' } });
     expect(a[0]).not.toMatchObject({ label: { show: false } });
   });
   it('draws no segment label for exactly one shown series, with startAlign too (the totals stay)', async () => {
@@ -225,17 +225,17 @@ describe('totals (#580d, UX-7/8)', () => {
     // values are unchanged by startAlign
     expect((await tableText())[1]).toContain('900');
   });
-  it('shifts a plain bar total clear of the 최소/최대 chip', async () => {
+  it('keeps plain stacked totals at the normal gap with minMax on', async () => {
     await mount({ horizontal: { valueLabels: 'total' }, reaggregation: 'sum' });
     const plain = (total().data as { label: { offset: number[] } }[])[0].label.offset[0];
     cleanup();
     await mount({ horizontal: { valueLabels: 'total', minMax: true }, reaggregation: 'sum' });
     const rows = total().data as { label: { offset: number[] } }[];
-    // R1: series b is the stack end and is no extreme there; R4 is b's max, so its chip sits at the bar end.
+    // R1 ends with an ordinary segment. R4 ends with b's maximum.
     expect(rows[0].label.offset[0]).toBe(plain);
-    expect(rows[3].label.offset[0]).toBeGreaterThan(plain);
+    expect(rows[3].label.offset[0]).toBe(plain);
   });
-  it('still shifts a total whose chip segment ends at the stack end when a measured-zero series follows it', async () => {
+  it('keeps the total gap when a measured-zero series follows the extreme', async () => {
     const zeroTail = [bar('a', 'chart-blue', [800, 300, 100, 50]), bar('b', 'chart-series-1', [0, 0, 0, 0])];
     await mount({ series: zeroTail, horizontal: { valueLabels: 'total' }, reaggregation: 'sum' });
     const plain = (total().data as { label: { offset: number[] } }[])[0].label.offset[0];
@@ -243,9 +243,8 @@ describe('totals (#580d, UX-7/8)', () => {
     await mount({ series: zeroTail, horizontal: { valueLabels: 'total', minMax: true }, reaggregation: 'sum' });
     const rows = total().data as { label: { offset: number[] } }[];
     // a is max on R1 and min on R4; b (all zeros) is no extreme. The zero tail leaves a's end as the stack end.
-    expect(rows[0].label.offset[0]).toBeGreaterThan(plain);
-    expect(rows[3].label.offset[0]).toBeGreaterThan(plain);
-    // R2/R3 carry no chip.
+    expect(rows[0].label.offset[0]).toBe(plain);
+    expect(rows[3].label.offset[0]).toBe(plain);
     expect(rows[1].label.offset[0]).toBe(plain);
     expect(rows[2].label.offset[0]).toBe(plain);
   });

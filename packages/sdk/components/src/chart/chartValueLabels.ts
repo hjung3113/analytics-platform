@@ -45,7 +45,49 @@ export function shortNumber(v: number, lang: Lang): string {
 /** Average glyph advance of a bold total plus its padding; sizes the grid room for the widest total. */
 const GLYPH_PX = 6;
 const LABEL_PAD = 4;
-export function labelWidth(text: string): number { return text.length * GLYPH_PX + LABEL_PAD; }
+export function labelWidth(text: string, options?: { fontSize: number }): number {
+  if (!options) return text.length * GLYPH_PX + LABEL_PAD;
+  // Segment text scales with its mark font. Budget one full em for Hangul and other wide glyphs.
+  const { fontSize } = options;
+  const glyphs = [...text].reduce((width, glyph) => width + (/[^\x00-\x7f]/.test(glyph) ? fontSize : fontSize / 2), 0);
+  return glyphs + LABEL_PAD;
+}
+
+/** Raw value extent of a stack: ECharts builds positive and negative stacks independently. */
+export function stackValueExtent(displayed: readonly ChartSeries[], extraValues: readonly number[]): { min: number; max: number } {
+  const rows = new Map<string, { min: number; max: number }>();
+  for (const series of displayed) {
+    for (const [x, y] of series.points) {
+      if (y === null || !Number.isFinite(y)) continue;
+      const extent = rows.get(x) ?? { min: 0, max: 0 };
+      if (y < 0) extent.min += y;
+      else extent.max += y;
+      rows.set(x, extent);
+    }
+  }
+  let min = Math.min(0, ...extraValues);
+  let max = Math.max(0, ...extraValues);
+  for (const row of rows.values()) {
+    min = Math.min(min, row.min);
+    max = Math.max(max, row.max);
+  }
+  return { min, max };
+}
+
+// ECharts 6's value axis rounds an automatic bound outward to a tick. Estimate its step without loading the chart engine eagerly.
+const TICK_STEP_COEFFICIENTS = [1, 2, 3, 5, 10];
+const TICK_STEP_MIDPOINTS = [1.5, 2.5, 4, 7];
+export function roundedValueSpan(min: number, max: number, splitNumber: number, options: { fixedMin: boolean }): number {
+  const step = (max - min) / splitNumber;
+  if (!(step > 0) || !Number.isFinite(step)) return 0;
+  const magnitude = 10 ** Math.floor(Math.log10(step));
+  if (magnitude === 0) return max - min;
+  const coefficient = step / magnitude;
+  const index = TICK_STEP_MIDPOINTS.findIndex(midpoint => coefficient < midpoint);
+  const tick = (index === -1 ? 10 : TICK_STEP_COEFFICIENTS[index]) * magnitude;
+  const roundedMin = options.fixedMin ? min : Math.floor(min / tick) * tick;
+  return Math.ceil(max / tick) * tick - roundedMin;
+}
 
 export type LabelRect = { x: number; y: number; width: number; height: number };
 /** A segment label stays when ECharts' own resolved label box fits the resolved bar box in both directions (the padding keeps it off the edges). */

@@ -14,7 +14,7 @@ import { baselineInput } from '../__fixtures__/baselineInput';
 echarts.use([LineChart, BarChart, ScatterChart, DataZoomComponent, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, SVGRenderer]);
 
 // What ECharts really draws: the built option rendered by its server-side SVG renderer. A jsdom test with a mocked chart cannot see a label that is never
-// created (F1), a label wider than the segment ECharts resolved (F4) or one under a Min/Max chip (F6). Hidden labels are not in the SVG at all.
+// created (F1), a label wider than the segment ECharts resolved (F4) or an extreme label that replaces other values (#3198).
 const bar = (id: string, color: ChartSeries['color'], categories: string[], values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), color, kind: 'bar', points: categories.map((x, n) => [x, values[n]]) });
 type Drawn = { segment: string[]; total: string[]; chip: string[] };
 function markTexts(svg: string) {
@@ -35,7 +35,7 @@ function draw(displayed: ChartSeries[], categories: string[], size: { width: num
   chart.dispose();
   const out: Drawn = { segment: [], total: [], chip: [] };
   for (const [, attributes, text] of markTexts(svg)) {
-    if (text === '최소' || text === '최대') out.chip.push(text);
+    if ((text === '최소' || text === '최대') && attributes.includes('bold')) out.chip.push(text);
     else if (attributes.includes('bold') || attributes.includes('italic')) out.total.push(text);
     else out.segment.push(text);
   }
@@ -123,22 +123,35 @@ describe('a segment label that does not fit is not drawn (F4)', () => {
   });
 });
 
-describe('minMax on draws no segment labels, totals stay (D7)', () => {
+describe('minMax keeps stacked segment labels and totals (#3198)', () => {
   const displayed = [bar('a', 'chart-blue', R, [800, 300, 100]), bar('b', 'chart-series-1', R, [100, 100, 100])];
   const extremes = seriesExtremes(displayed);
-  it('draws the chips and the totals but no segment number', () => {
-    const drawn = draw(displayed, R, wide, { valueLabels: 'both', extremes });
-    expect(drawn.chip).toEqual(expect.arrayContaining(['최대', '최소']));
-    expect(drawn.segment).toEqual([]);
+  it.each([
+    { startAlign: false, lang: 'ko', maximum: '800 최대' },
+    { startAlign: true, lang: 'en', maximum: '800 max' },
+  ] as const)('draws the value and max together with startAlign=$startAlign and lang=$lang', ({ startAlign, lang, maximum }) => {
+    const drawn = draw(displayed, R, { ...wide, width: 800 }, { valueLabels: 'both', extremes, startAlign, lang });
+    expect(drawn.segment).toEqual(expect.arrayContaining([maximum, '300', '100']));
     expect(drawn.total).toEqual(['900', '400', '200']);
   });
   it('keeps the segment numbers when minMax is off (control)', () => {
     expect(draw(displayed, R, wide, { valueLabels: 'segment' }).segment).toContain('800');
   });
-  it('draws no segment number in lanes either, and the chips stay', () => {
-    const drawn = draw(displayed, R, wide, { valueLabels: 'segment', extremes, startAlign: true });
-    expect(drawn.segment.filter(t => /\d/.test(t))).toEqual([]); // the lane names (A, B) share the mark label role
-    expect(drawn.chip).toContain('최대');
+  it.each([
+    { width: 800, minimum: ['100 최소'] },
+    { width: 490, minimum: ['최소'] },
+    { width: 260, minimum: [] },
+  ])('draws the minimum label that fits at $width px', ({ width, minimum }) => {
+    const drawn = draw(displayed, R, { ...wide, width }, { valueLabels: 'segment', extremes });
+    expect(drawn.segment.filter(text => text.endsWith('최소'))).toEqual(minimum);
+    expect(drawn.chip).toEqual([]);
+  });
+  it('keeps the outside chip on grouped bars', () => {
+    const input = baselineInput({ displayed, categories: R, stacked: false, extremes });
+    const option = buildChartOption(input) as { series: { id: string; data: unknown[] }[] };
+    const [max, , min] = option.series.find(({ id }) => id === 'a')!.data;
+    expect(max).toMatchObject({ label: { position: 'right', formatter: '최대', borderWidth: 1 } });
+    expect(min).toMatchObject({ label: { position: 'right', formatter: '최소', borderWidth: 1 } });
   });
 });
 
