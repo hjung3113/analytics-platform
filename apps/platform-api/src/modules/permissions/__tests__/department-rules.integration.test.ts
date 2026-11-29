@@ -4,7 +4,6 @@ import type { FastifyInstance, HTTPMethods } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
-import { isDeadlock } from '../../../lib/pg-unique-violation.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
@@ -304,17 +303,54 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
     ]);
   });
 
-  it('retries an unchanged-email rule deadlock victim and grants each rule exactly once', async () => {
-    const settingsBefore = await migrate.pool.query(
-      'select 1 from core.workspace_settings where workspace_id = $1', [workspace]);
-    const hadWorkspaceSettings = (settingsBefore.rowCount ?? 0) > 0;
+  it('retries a first-attempt rule deadlock for an unchanged-email login and keeps its grants', async () => {
+    const department = randomUUID();
+    const linked = await rule(department);
+    const sub = randomUUID();
+    const email = `${sub}@example.test`;
+    subjects.add(sub);
+    // Unchanged email: before #3318 only a changed-email login retried, so this login lost its grants.
+    const { id } = await insertActorRow(db, { workspaceId: workspace, externalId: sub, email, displayName: sub, roleLevel: 'user' });
+    let attempts = 0;
+    const testApp = await oidcWithRuleStep((apply) => async (tx, login) => {
+      attempts += 1;
+      await apply(tx, login);
+      // Inject a PostgreSQL deadlock in the real savepoint on the first attempt only.
+      if (attempts === 1) await tx.execute(sql`do $$ begin raise sqlstate '40P01' using message = 'test rule-step deadlock'; end $$`);
+    });
+    try {
+      idp.setProfile({ name: sub });
+      idp.nextIdToken({ departmentClaims: { team_name: department } });
+      const session = await oidcLogin(sub, idp, testApp);
+      const me = await request('GET', '/me', undefined, session, testApp);
+      expect(me.statusCode).toBe(200);
+      expect(attempts).toBe(2);
+      const stored = await grants(sub);
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({ department_rule_id: linked.id, revoked_at: null });
+      const audit = await migrate.pool.query(
+        "select detail from core.audit_log where event_type = 'rule_grant' and subject_id = $1", [linked.id]);
+      expect(audit.rows).toEqual([{ detail: expect.objectContaining({ grantee_actor_id: id, grant_ids: [defined(stored[0], 'grant').id] }) }]);
+      const sessions = await db.pool.query('select id from core.sessions where actor_id = $1', [id]);
+      expect(sessions.rows).toHaveLength(1);
+    } finally {
+      await testApp.close();
+    }
+  });
+
+  it('issues both sessions and each rule grant exactly once when cross-authored logins run concurrently', async (context) => {
     const { rows: timeoutRows } = await db.pool.query<{ ms: number }>(
       "select setting::int as ms from pg_settings where name = 'deadlock_timeout' and unit = 'ms'");
     const deadlockTimeoutMs = defined(timeoutRows[0], 'deadlock_timeout setting').ms;
-    const DEADLOCK_CHECK_MARGIN_MS = 500;
-    const CROSS_RULE_STEP_INDEX = 2;
-    const aLockTimeoutMs = deadlockTimeoutMs * 4 + 2_000;
-    const bLockTimeoutMs = deadlockTimeoutMs * 3 + 1_000;
+    // A deadlock, if PostgreSQL forms one here, is detected within two deadlock_timeout periods
+    // plus one retry; that must fit the test budget with room for setup and teardown.
+    const TEST_BUDGET_MS = 15_000;
+    if (deadlockTimeoutMs * 2 + 5_000 > TEST_BUDGET_MS) {
+      context.skip(`deadlock_timeout ${deadlockTimeoutMs}ms is too long for the ${TEST_BUDGET_MS}ms test budget`);
+    }
+    const settingsBefore = await migrate.pool.query(
+      'select 1 from core.workspace_settings where workspace_id = $1', [workspace]);
+    const hadWorkspaceSettings = (settingsBefore.rowCount ?? 0) > 0;
 
     const addAdmin = async (profile: 'old email' | 'current email') => {
       const sub = randomUUID();
@@ -328,14 +364,8 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
     };
     const a = await addAdmin('old email');
     const b = await addAdmin('current email');
-    const groups = [
-      { ...await group(['workspace.read']), capability: 'workspace.read', scope: {} },
-      { ...await group(['scope.read']), capability: 'scope.read', scope: { scope_kind: 'site', scope_site: 'Pilot Site' } },
-    ];
-    // Login applies rules in group ID order. B must take the self-approval lock before referencing A.
-    const [first, second] = groups.sort((left, right) => left.id.localeCompare(right.id));
-    const selfGroup = defined(first, 'first group');
-    const crossGroup = defined(second, 'second group');
+    const selfGroup = { ...await group(['workspace.read']), capability: 'workspace.read', scope: {} };
+    const crossGroup = { ...await group(['scope.read']), capability: 'scope.read', scope: { scope_kind: 'site', scope_site: 'Pilot Site' } };
     const addRule = async (recipient: typeof a, author: typeof a, permissionGroup: typeof selfGroup) => {
       const res = await request('POST', endpoint, {
         department: recipient.department, permission_group_id: permissionGroup.id, ...permissionGroup.scope,
@@ -343,76 +373,18 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
       expect(res.statusCode).toBe(201);
       return { id: res.json<{ id: string }>().id, capability: permissionGroup.capability, authorId: author.id };
     };
+    // Each admin authors a rule for the other, so the two logins reference each other's Actor row.
     const aSelf = await addRule(a, a, selfGroup);
+    const aCross = await addRule(a, b, crossGroup);
     const bSelf = await addRule(b, b, selfGroup);
     const bCross = await addRule(b, a, crossGroup);
 
-    let aPid: number | undefined;
-    let aAtRuleStep = false;
-    let bAttempted = false;
-    let bAtCrossRule = false;
-    let barrierError: unknown;
-    const victims: string[] = [];
-    const barrier = { timeout: 5_000, interval: 10 };
+    // The Fake IdP holds one pending profile, so B starts only after A's code exchange (A's rule step began).
+    // This orders the IdP calls, not the database locks.
+    let aExchanged = false;
     const testApp = await oidcWithRuleStep((apply) => async (tx, login) => {
-      let ruleTx = tx;
-      if (login.actorId === a.id && aPid === undefined) {
-        const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
-        aPid = defined(rows[0], 'login backend').pid;
-        aAtRuleStep = true;
-        try {
-          // A already holds its email-key lock. Wait until B holds the policy lock and pauses
-          // before its cross-authored grant so A enters the policy wait on B first.
-          await expect.poll(() => bAtCrossRule, barrier).toBe(true);
-        } catch (error) {
-          barrierError ??= error;
-          throw error;
-        }
-        await tx.execute(sql`select set_config('lock_timeout', ${`${aLockTimeoutMs}ms`}, true)`);
-      } else if (login.actorId === b.id && !bAttempted) {
-        bAttempted = true;
-        await tx.execute(sql`select set_config('lock_timeout', ${`${bLockTimeoutMs}ms`}, true)`);
-        const isBlockingA = async () => {
-          if (aPid === undefined) return false;
-          const { rows } = await tx.execute<{ waiting: boolean }>(
-            sql`select pg_backend_pid() = any(pg_blocking_pids(${aPid})) as waiting`);
-          return rows[0]?.waiting === true;
-        };
-        const originalTransaction = tx.transaction.bind(tx);
-        let ruleStep = 0;
-        ruleTx = new Proxy(tx, {
-          get(target, prop) {
-            if (prop === 'transaction') {
-              return async (...args: Parameters<typeof tx.transaction>) => {
-                ruleStep += 1;
-                if (ruleStep === CROSS_RULE_STEP_INDEX) {
-                  bAtCrossRule = true;
-                  try {
-                    await expect.poll(isBlockingA, barrier).toBe(true);
-                    // deadlock_timeout is superuser-only in Postgres, so platform_app cannot SET LOCAL it.
-                    // Hold B past A's one-shot deadlock check while the graph is still acyclic so A disarms,
-                    // leaving B as the only backend that checks the completed cycle and receives 40P01.
-                    await new Promise((resolve) => setTimeout(resolve, deadlockTimeoutMs + DEADLOCK_CHECK_MARGIN_MS));
-                    expect(await isBlockingA()).toBe(true);
-                  } catch (error) {
-                    barrierError ??= error;
-                    throw error;
-                  }
-                }
-                return originalTransaction(...args);
-              };
-            }
-            const value: unknown = Reflect.get(target, prop, target);
-            return typeof value === 'function' ? value.bind(target) : value;
-          },
-        });
-      }
-      try {
-        await apply(ruleTx, login);
-      } catch (error) {
-        if (isDeadlock(error)) victims.push(login.actorId);
-        throw error;
-      }
+      if (login.actorId === a.id) aExchanged = true;
+      return apply(tx, login);
     });
     const login = (recipient: typeof a) => {
       idp.setProfile({ name: recipient.sub });
@@ -420,14 +392,14 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
       return oidcLogin(recipient.sub, idp, testApp);
     };
     try {
-      const [aLogin, bLogin] = await Promise.allSettled([login(a), (async () => {
-        // A has already exchanged its code by this point, so B can reuse the Fake IdP.
-        await expect.poll(() => aAtRuleStep, barrier).toBe(true);
+      // Which login PostgreSQL picks as a deadlock victim, if any, is not fixed; the outcome must hold either way.
+      const aLogin = login(a);
+      const bLogin = (async () => {
+        await expect.poll(() => aExchanged, { timeout: 5_000, interval: 10 }).toBe(true);
         return login(b);
-      })()]);
-      if (barrierError !== undefined) throw barrierError;
-      expect(victims).toEqual([b.id]);
-      for (const [recipient, result, rules] of [[a, aLogin, [aSelf]], [b, bLogin, [bSelf, bCross]]] as const) {
+      })();
+      const results = await Promise.allSettled([aLogin, bLogin]);
+      for (const [recipient, result, rules] of [[a, results[0], [aSelf, aCross]], [b, results[1], [bSelf, bCross]]] as const) {
         if (result.status === 'rejected') throw result.reason;
         const me = await request('GET', '/me', undefined, result.value, testApp);
         expect(me.statusCode).toBe(200);
