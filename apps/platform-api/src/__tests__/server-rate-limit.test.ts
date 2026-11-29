@@ -42,6 +42,7 @@ function config(): AppConfig {
     TRUSTED_PROXY_HOPS: 0,
     NOTIFICATION_EMAIL_CHANNEL: 'mock',
     VOC_SIMILARITY_PREVIEW: 'enabled',
+    PERMISSION_SPACE_GRANTS: 'disabled',
     EMBEDDING_PROVIDER: 'disabled',
     EMBEDDING_VERSION: 1,
     OIDC_SCOPES: 'openid email profile',

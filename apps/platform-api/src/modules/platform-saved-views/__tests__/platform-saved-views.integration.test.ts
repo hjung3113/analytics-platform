@@ -138,7 +138,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     dbHandle = createDb(APP_URL);
     migrate = createDb(MIGRATE_URL);
     await migrate.pool.query('delete from core.rate_limits');
-    app = await buildServer({ config: loadConfig(), dbHandle, menuSpaces: new Map([[MENU, APPROVAL_SPACE], [OTHER_MENU, OTHER_SPACE]]) });
+    app = await buildServer({ config: { ...loadConfig(), PERMISSION_SPACE_GRANTS: 'enabled' }, dbHandle, menuSpaces: new Map([[MENU, APPROVAL_SPACE], [OTHER_MENU, OTHER_SPACE]]) });
     await app.ready();
     alice = await account('user', `${PREFIX} Alice Kim`);
     bob = await account('user', `${PREFIX} Bob Lee`);

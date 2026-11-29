@@ -54,6 +54,8 @@ import {
 export interface GrantAdminServiceDeps {
   scopeCatalog?: ScopeCatalog | undefined;
   grantSpaces?: ReadonlySet<string> | undefined;
+  /** #3252 deploy switch (`PERMISSION_SPACE_GRANTS`): whether new Space grants may be written. Absent = off. */
+  spaceGrantWrites?: boolean | undefined;
   db: Db;
   checkService: CheckService;
   auditService: AuditService;
@@ -254,6 +256,11 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
     batchId?: string,
   ): Promise<PermissionGrantAdminItem> {
     const scope = { kind: input.scope_kind ?? 'managed_system', site: input.scope_site ?? null, room: input.scope_room ?? null, space: input.scope_space ?? null };
+    // #3252: a Space row breaks the N-1 console's grant list and revoke (ADR-0177), so it is written only once the switch is on.
+    // The one path for single and batch grants, checked before anything else so the refusal names the switch.
+    if (scope.kind === 'space' && deps.spaceGrantWrites !== true) {
+      throw new HttpError('conflict.space_grants_disabled', 'Space grants are turned off on this server (PERMISSION_SPACE_GRANTS=disabled)');
+    }
     const managedSystemId = input.managed_system_id ?? null;
     await validateSupportedScope(
       tx,

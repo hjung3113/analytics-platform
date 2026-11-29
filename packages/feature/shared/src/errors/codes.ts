@@ -36,6 +36,8 @@ export const ERROR_CODES = [
   'conflict.capability_already_denied',
   'conflict.permission_not_active',
   'conflict.permission_request_duplicate',
+  // conflict.* → 409 (#3252 — Space grant writes are behind the PERMISSION_SPACE_GRANTS deploy switch)
+  'conflict.space_grants_disabled',
   // validation.* → 422 (continued)
   'validation.malformed_idempotency_key',
   'validation.sensitive_reason_required',
