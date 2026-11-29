@@ -1,7 +1,11 @@
-import { SHARE_SNAPSHOT_TTL_MS } from '@ap/contracts';
+import { RESULT_FAILURE_REASONS, SHARE_SNAPSHOT_TTL_MS } from '@ap/contracts';
 import { shareSnapshotCommandSchema, shareSnapshotResponseSchemas } from '@ap/contract-schemas/source';
 import { describe, expect, it } from 'vitest';
+import { createTransport } from '../calls/transport.js';
 import { bootstrapHttpAdapter } from '../index.js';
+import { createSessionStore } from '../session/session.js';
+import { createHttpShareSnapshots } from '../share-snapshots/store.js';
+import { toBootstrap } from '../validate.js';
 import { bootstrapBody, hang, json, server, type Handler } from './test-support.js';
 
 const path = '/api/v1/platform/share-snapshots/commands';
@@ -70,5 +74,54 @@ describe('HTTP share snapshot store', () => {
     });
     await expect(snapshots.open(id, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(sent()[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it.each([
+    ['confirmed loss', () => new Response(null, { status: 401 }), true],
+    ['actor and revision change', () => {
+      const body = bootstrapBody('v2');
+      return json({ ...body, session: { ...body.session, user: { ...body.session.user, id: 'u2' } } });
+    }, false],
+    ['CSRF rotation', () => json(bootstrapBody('v1', 't2')), false],
+  ] as const)('discards in-flight replies after %s', async (_event, rebootstrap, lost) => {
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const values = { issue: { id, expiresAt }, open: { ...input, issuedAt, expiresAt }, revoke: null };
+    const remote = server(async call => {
+      if (call.path.endsWith('/bootstrap')) return rebootstrap();
+      await gate;
+      const { op } = call.body as { op: keyof typeof values };
+      return json({ ok: true, value: values[op] });
+    });
+    const initial = toBootstrap(bootstrapBody());
+    if (!initial) throw new Error('invalid bootstrap fixture');
+    const transport = createTransport({ fetch: remote.fetch, base: '' });
+    const store = createSessionStore(initial, { transport, pollMs: 300_000, timeoutMs: 30_000 });
+    const snapshots = createHttpShareSnapshots({ transport, store, timeoutMs: 30_000, fireAndForgetTimeoutMs: 10_000 });
+    const replies = Promise.allSettled([snapshots.open(id), snapshots.issue(input), snapshots.revoke(id)]);
+    expect(remote.sent()).toHaveLength(3);
+    await store.recheck();
+    release();
+    expect(await replies).toEqual([
+      { status: 'rejected', reason: expect.objectContaining({ message: 'session_expired' }) },
+      { status: 'fulfilled', value: unavailable },
+      { status: 'fulfilled', value: unavailable },
+    ]);
+
+    if (lost) {
+      await expect(snapshots.open(id)).rejects.toMatchObject({ message: 'session_expired' });
+      await expect(snapshots.issue(input)).resolves.toEqual(unavailable);
+      await expect(snapshots.revoke(id)).resolves.toEqual(unavailable);
+      expect(remote.sent()).toHaveLength(3);
+    } else {
+      await expect(snapshots.open(id)).resolves.toEqual({ ok: true, value: values.open });
+    }
+  });
+
+  it.each(RESULT_FAILURE_REASONS)('preserves the write refusal %s', async reason => {
+    const failure = { ok: false, reason, detail: 'fixture' };
+    const { snapshots } = await connect(() => json(failure));
+    await expect(snapshots.issue(input)).resolves.toEqual(failure);
+    await expect(snapshots.revoke(id)).resolves.toEqual(failure);
   });
 });

@@ -4,6 +4,7 @@
  * and the metric pair are applied globals here instead of opaque preserved values.
  */
 import { codepoint } from '../guards.js';
+export { isAppRelativePath } from './app-relative-path.js';
 export class ContractError extends Error {
   /** `field` (the URL key) and `raw` (its value as written) are set only when one key's one value is at fault; `message` stays the English diagnostic. */
   constructor(public code: string, message: string, public field?: string, public raw?: string) { super(message); this.name = 'ContractError'; }
@@ -243,19 +244,4 @@ export function incompleteMetricPair(
   if (metricId === null || metricVersion !== null) return null;
   if (menu?.initializesMetric) return null;
   return new ContractError('metric_pair_incomplete', `metricId=${metricId} requires metricVersion on this route`);
-}
-
-/** Syntactic same-origin path. Detail routes still pass. Open redirects do not. */
-export function isAppRelativePath(value: string): boolean {
-  if (!value.startsWith('/') || value.startsWith('//')) return false;
-  if (value.includes('#') || value.includes('\\') || value.includes('//')) return false;
-  if (/[\u0000-\u001F\u007F]/.test(value)) return false;
-  let decoded: string;
-  try { decoded = decodeURIComponent(value); } catch { return false; }
-  if (!decoded.startsWith('/') || decoded.startsWith('//')) return false;
-  if (decoded.includes('#') || decoded.includes('\\') || decoded.includes('//')) return false;
-  if (/[\u0000-\u001F\u007F]/.test(decoded)) return false;
-  const [path = ''] = decoded.split('?');
-  if (path.includes(':')) return false;
-  return true;
 }

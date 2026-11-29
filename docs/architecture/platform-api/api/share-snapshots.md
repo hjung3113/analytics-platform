@@ -12,6 +12,8 @@ Send `POST /api/v1/platform/share-snapshots/commands` with the session cookie, `
 
 Success is `{ "ok": true, "value": … }`. A refusal is `{ "ok": false, "reason": … }`. All unavailable results use exactly `{ "ok": false, "reason": "unavailable" }` and status 200. An invalid command body gets 422 `validation.malformed_request`. A command that is otherwise valid and carries a string ID of the wrong shape gets the unavailable result. A missing session cookie gets 401, a workspace mismatch for the session itself gets 403, and a missing or wrong CSRF token gets 403 `csrf.invalid`. The HTTP adapter rejects open on a transport or response validation failure. Issue and revoke resolve to `unavailable` on those failures, with no write retry.
 
+The HTTP store stops sending commands after confirmed session loss. It discards pending replies when it observes a session revision change, CSRF rotation, or confirmed loss. An affected open rejects with `session_expired`, while issue and revoke resolve to `unavailable`.
+
 ## Lifetime and storage
 
 IDs are random 16-character base62 strings. On issue, the server accepts a non-empty menu ID and an app-relative href with exactly one `v=1` and a maximum of 64 KiB in UTF-8. The Kernel checks menu registration, path, and the recipient's menu access before navigating. Data requests judge Scope and data access for the recipient.

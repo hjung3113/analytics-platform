@@ -5,12 +5,12 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "types": "./dist/contract-schemas/src/index.d.ts",
+      "default": "./dist/contract-schemas/src/index.js"
     },
     "./share-snapshot-policy": {
-      "types": "./dist/share-snapshot-policy/links/share-snapshot.d.ts",
-      "default": "./dist/share-snapshot-policy/links/share-snapshot.js"
+      "types": "./dist/share-snapshot-policy/links/share-snapshot-policy.d.ts",
+      "default": "./dist/share-snapshot-policy/links/share-snapshot-policy.js"
     },
     "./source": "./src/index.ts"
   },

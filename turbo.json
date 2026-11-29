@@ -67,7 +67,12 @@
     "@ap/contract-schemas#build": {
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/sdk/contracts/src/**"
+        "$TURBO_ROOT$/packages/sdk/contracts/src/globals.d.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/guards.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/well-formed-text.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/app-relative-path.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/result.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/share-snapshot-policy.ts"
       ]
     },
     "@ap/platform-api#typecheck": {

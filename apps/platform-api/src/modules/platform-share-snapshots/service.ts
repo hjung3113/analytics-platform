@@ -1,13 +1,13 @@
+import type { shareSnapshotResponseSchemas } from '@ap/contract-schemas';
 import {
-  isShareSnapshotHref,
+  isShareSnapshotInput,
   randomShareSnapshotId,
   SHARE_SNAPSHOT_ID_PATTERN,
   SHARE_SNAPSHOT_LIVE_LIMIT,
   SHARE_SNAPSHOT_TTL_MS,
   type ShareSnapshotInput,
-  type ShareSnapshotStore,
 } from '@ap/contract-schemas/share-snapshot-policy';
-import { toUSVString } from 'node:util';
+import type { output } from 'zod/v4';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
@@ -16,7 +16,7 @@ import type { CheckService } from '../permissions/check-service.js';
 import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import * as repository from './repository.js';
 
-type Reply<Op extends keyof ShareSnapshotStore> = ReturnType<ShareSnapshotStore[Op]>;
+type Reply<Op extends keyof typeof shareSnapshotResponseSchemas> = Promise<output<(typeof shareSnapshotResponseSchemas)[Op]>>;
 
 export const unavailable = { ok: false, reason: 'unavailable' } as const;
 
@@ -47,12 +47,9 @@ export function createShareSnapshotService({ db, checkService, now = Date.now }:
     });
   }
 
-  async function issue(actor: PlatformActor, { menuId, href }: ShareSnapshotInput): Reply<'issue'> {
-    if (!menuId.trim() || menuId.includes('\u0000') || toUSVString(menuId) !== menuId
-        || !isShareSnapshotHref(href) || toUSVString(href) !== href) {
-      return { ok: false, reason: 'invalid' };
-    }
-
+  async function issue(actor: PlatformActor, input: ShareSnapshotInput): Reply<'issue'> {
+    if (!isShareSnapshotInput(input)) return { ok: false, reason: 'invalid' };
+    const { menuId, href } = input;
     const workspaceId = actor.workspace_id;
     return db.transaction(async (tx) => {
       await repository.lockIssuance(tx, workspaceId);
@@ -76,13 +73,10 @@ export function createShareSnapshotService({ db, checkService, now = Date.now }:
     if (!SHARE_SNAPSHOT_ID_PATTERN.test(id)) return unavailable;
     const workspaceId = actor.workspace_id;
     return db.transaction(async (tx) => {
-      const row = await repository.lockSnapshot(tx, workspaceId, id);
+      const cutoff = new Date(now());
+      await repository.deleteExpiredById(tx, workspaceId, id, cutoff);
+      const row = await repository.findLive(tx, workspaceId, id, cutoff);
       if (!row) return unavailable;
-      if (row.expiresAt.getTime() <= now()) {
-        await repository.remove(tx, workspaceId, id);
-        return unavailable;
-      }
-      if (row.revokedAt !== null) return unavailable;
       const { menuId, href, issuedAt, expiresAt } = row;
       return { ok: true, value: { menuId, href, issuedAt: issuedAt.getTime(), expiresAt: expiresAt.getTime() } };
     });
@@ -92,16 +86,12 @@ export function createShareSnapshotService({ db, checkService, now = Date.now }:
     if (!SHARE_SNAPSHOT_ID_PATTERN.test(id)) return unavailable;
     const workspaceId = actor.workspace_id;
     return db.transaction(async (tx) => {
-      const row = await repository.lockSnapshot(tx, workspaceId, id);
-      if (!row || row.revokedAt !== null || row.expiresAt.getTime() <= now()) return unavailable;
-      if (row.issuerId !== actor.actor_id &&
-          !(await holdsPlatformPermission(checkService, actor, 'console:access', { tx }))) {
-        return unavailable;
-      }
-      const revokedAt = now();
-      if (row.expiresAt.getTime() <= revokedAt) return unavailable;
-      await repository.revoke(tx, workspaceId, id, new Date(revokedAt));
-      await record(tx, actor, 'revoked', id, row.menuId);
+      const isAdmin = await holdsPlatformPermission(checkService, actor, 'console:access', { tx });
+      const updated = await repository.revoke(tx, {
+        workspaceId, id, actorId: actor.actor_id, isAdmin, cutoff: new Date(now()),
+      });
+      if (!updated) return unavailable;
+      await record(tx, actor, 'revoked', id, updated.menuId);
       return { ok: true, value: null };
     });
   }

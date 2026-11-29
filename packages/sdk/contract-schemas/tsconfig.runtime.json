@@ -1,6 +1,6 @@
 {
-  // Emitted JavaScript + declarations of src/ for Node consumers (the core server, ADR-0097). The sources keep their `.ts`
-  // specifiers; `rewriteRelativeImportExtensions` turns them into `.js` in the output, so no source edit and no second copy.
+  // Emit the schema sources and their shared result vocabulary for Node consumers (ADR-0097).
+  // The SDK directory layout keeps the relative source import valid in both generation and runtime.
   "extends": "@ap/tsconfig/base.json",
   "compilerOptions": {
     "lib": ["ES2022"],
@@ -11,7 +11,7 @@
     "declaration": true,
     "rewriteRelativeImportExtensions": true,
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": ".."
   },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"]

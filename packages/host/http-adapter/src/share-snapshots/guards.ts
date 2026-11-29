@@ -1,5 +1,5 @@
 import {
-  isRecord, isShareSnapshotHref, isWellFormedText, SHARE_SNAPSHOT_ID_PATTERN,
+  isRecord, isShareSnapshotInput, RESULT_FAILURE_REASONS, SHARE_SNAPSHOT_ID_PATTERN,
   type Result, type ShareSnapshotIssued, type ShareSnapshotOpened, type ShareSnapshotOpenResult,
 } from '@ap/contracts';
 
@@ -13,9 +13,8 @@ function isIssued(value: unknown): value is ShareSnapshotIssued {
 
 function isOpened(value: unknown): value is ShareSnapshotOpened {
   return isRecord(value) && Object.keys(value).length === 4
-    && typeof value.menuId === 'string' && value.menuId.trim().length > 0 && isWellFormedText(value.menuId)
-    && isShareSnapshotHref(value.href) && isWellFormedText(value.href)
-    && epochMs(value.issuedAt) && epochMs(value.expiresAt) && value.expiresAt > value.issuedAt;
+    && epochMs(value.issuedAt) && epochMs(value.expiresAt) && value.expiresAt > value.issuedAt
+    && isShareSnapshotInput(value);
 }
 
 function isSuccess<T>(value: unknown, isValue: (value: unknown) => value is T): value is { ok: true; value: T } {
@@ -23,9 +22,7 @@ function isSuccess<T>(value: unknown, isValue: (value: unknown) => value is T): 
 }
 
 type Failure = Extract<Result<never>, { ok: false }>;
-const resultReasons: ReadonlySet<unknown> = new Set<Failure['reason']>(
-  ['conflict', 'forbidden', 'invalid', 'unavailable'],
-);
+const resultReasons: ReadonlySet<unknown> = new Set(RESULT_FAILURE_REASONS);
 function isFailure(value: unknown): value is Failure {
   return isRecord(value) && value.ok === false && resultReasons.has(value.reason)
     && (Object.keys(value).length === 2 || (Object.keys(value).length === 3 && typeof value.detail === 'string'));

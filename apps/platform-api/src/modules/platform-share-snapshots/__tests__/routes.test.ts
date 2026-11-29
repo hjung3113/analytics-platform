@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import type { SessionService } from '../../auth/session-service.js';
-import type { CheckService } from '../../permissions/check-service.js';
+import { createCheckService } from '../../permissions/check-service.js';
 import { PLATFORM_PORT_PREFIX } from '../../platform-port/index.js';
 import { platformShareSnapshotRoutes } from '../index.js';
 
@@ -21,13 +21,18 @@ describe('platform share snapshot commands', () => {
   beforeEach(async () => {
     transaction.mockReset();
     const tx = {
+      delete: () => ({ where: async () => [] }),
       select: () => ({
         from: () => ({
-          where: () => ({ for: async () => [] }),
+          where: async () => [],
         }),
       }),
+      update: () => ({ set: () => ({ where: () => ({ returning: async () => [] }) }) }),
     };
     transaction.mockImplementation(async (use: (value: typeof tx) => unknown) => use(tx));
+    const db = { transaction } as unknown as Db;
+    const checkService = createCheckService({ db });
+    vi.spyOn(checkService, 'checkCapability').mockResolvedValue({ allow: false, reason: 'no_grant', requestable: null });
     const sessionService = {
       getCsrfToken: async () => 'token',
       loadAndTouch: async () => ({
@@ -41,8 +46,8 @@ describe('platform share snapshot commands', () => {
       prefix: PLATFORM_PORT_PREFIX,
       workspaceId,
       sessionService,
-      checkService: {} as CheckService,
-      db: { transaction } as unknown as Db,
+      checkService,
+      db,
     });
   });
 
