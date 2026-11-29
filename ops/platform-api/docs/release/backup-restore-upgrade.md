@@ -170,6 +170,8 @@ already loaded, run `bash scripts/release/rollback-round-trip-check.sh --prev-ta
 `ops/platform-api`. Use a disposable Docker host with the same tools as the offline check and free
 `platform-release-{backend,migrate,web}:local` tags. The rehearsal reserves those tags until cleanup.
 
+**Before enabling Space grant writes.** Keep `PERMISSION_SPACE_GRANTS=disabled` until the selected rollback release can list and revoke existing Space grants on the new schema. In the rollback tag checkout, install dependencies, run `build:schemas` for `@ap/platform-api`, and copy `apps/platform-api/src/__tests__/space-grant-rollback.integration.test.ts` from the new release into the same path. Run that integration test against a disposable database migrated by the new release. It must read the unfiltered grant list and revoke a Space grant with a `permission_revoked` audit entry. The image readiness rehearsal alone does not cover these operations.
+
 **Declaration-backed release inputs.** Keep each release's web-built `menu-declarations.snapshot.json` with its
 backend, migrate and web image tags. Stage the previous v1 and target v2 snapshots at separate paths under
 `MENU_ASSEMBLY_DIR`, for example `/menu-assembly/<previous-tag>/menu-declarations.snapshot.json` and

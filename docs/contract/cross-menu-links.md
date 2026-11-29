@@ -82,4 +82,4 @@ Registry는 조립 시 `RegistryError`로 다음을 거부한다: 종류가 `sub
 
 ## 공유 링크와 VOC 재현 링크 (Decided, #961 노드 961f, #1869)
 
-Context 바의 `현재 조건 공유`·`메뉴 주소 복사`와 VOC 재현 링크는 같은 직렬화기(Kernel `buildShareLink`)를 쓴다. 입력은 호스트의 적용된 Context·page 쌍뿐이고 `returnTo`와 등록되지 않은 extras는 앱 밖으로 나가지 않는다. VOC는 칩을 지운 뒤 남은 상태를 넘기고(칩 제거 의미 유지), VOC 재현 링크에는 길이 상한을 두지 않는다. `현재 조건 공유`에서 4,000자를 넘으면 공유 스냅샷이 가리키는 짧은 링크를 복사한다. 저장소가 없으면 길이 초과를 알린다. 발급·열기와 도착 안내는 [kernel.md §11](kernel.md#11-global-context-bar)을 따른다.
+Context 바의 `현재 조건 공유`·`메뉴 주소 복사`와 VOC 재현 링크는 같은 직렬화기(Kernel `buildShareLink`)를 쓴다. 입력은 호스트의 적용된 Context·page 쌍뿐이고 `returnTo`와 등록되지 않은 extras는 앱 밖으로 나가지 않는다. VOC는 칩을 지운 뒤 남은 상태를 넘기고(칩 제거 의미 유지), VOC 재현 링크에는 길이 상한을 두지 않는다. 현재 조건 공유의 길이 제한·발급·열기는 [Kernel §11](kernel.md#11-global-context-bar)을 따른다.

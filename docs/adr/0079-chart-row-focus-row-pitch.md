@@ -10,8 +10,8 @@ HW Time 같은 메뉴는 가로 누적 막대 Frame 둘이 같은 행을 보여 
 
 ## 결정
 
-- 행 강조의 소유자는 메뉴 하나다. `AnalysisChartFrame`은 제어형 `activeCategory`와 `onActiveCategoryChange(category, 'pointer' | 'keyboard')`로 행을 강조·보고하고, prop이 없으면 기존 동작 그대로다. 행 포커스와 `pointActivation`(드릴 진입)은 별개다.
-- `rowPitch`(≥24px, WCAG 2.2 2.5.8)는 차트 높이를 `행 수 × pitch + 축 여백`으로 만들고 플롯 상자를 창으로 삼아 안에서 스크롤한다. **이 모드에서 범주 `dataZoom`은 끄고 Brush는 둔다.** `revealActive`는 밖에서 바뀐 행을 창 안으로 스크롤한다.
+- 행 강조의 소유자는 메뉴 하나다. `AnalysisChartFrame`은 가로 옵션 묶음 `horizontal`([chart.md §16](../contract/chart.md#16-analysis-chart-contract))의 제어형 `activeCategory`와 `onActiveCategoryChange(category, 'pointer' | 'keyboard')`로 행을 강조·보고하고, prop이 없으면 기존 동작 그대로다. 행 포커스와 `pointActivation`(드릴 진입)은 별개다.
+- `horizontal.rowPitch`(≥24px, WCAG 2.2 2.5.8)는 차트 높이를 `행 수 × pitch + 축 여백`으로 만들고 플롯 상자를 창으로 삼아 안에서 스크롤한다. **이 모드에서 범주 `dataZoom`은 끄고 Brush는 둔다.** `horizontal.revealActive`는 밖에서 바뀐 행을 창 안으로 스크롤한다.
 - 프레임에 새 행 수 상한은 없다. 메뉴가 엔드포인트의 `limits.maxRows`로 자른다.
 - 세부 규칙(콜백 순서, 스크롤 계산, 라벨 솎기, 가로가 아닌 차트의 경고)은 [chart.md §16](../contract/chart.md) 「가로 막대의 행 포커스와 `rowPitch`」가 소유한다.
 
@@ -26,5 +26,5 @@ HW Time 같은 메뉴는 가로 누적 막대 Frame 둘이 같은 행을 보여 
 
 - `rowPitch`에서는 모든 행이 그려지고 확대가 꺼지므로 값 축은 보이는 시리즈 전체 범위를 그대로 쓴다(보이는 창 기준 autoscale 없음). 안쪽 스크롤 위치는 소비자 쪽 DOM 상태이고 기간 변경 때 따로 초기화하지 않는다. #541 F의 나머지 정책(autoscale·숨김 시리즈·reset)은 이 결정 범위 밖이다.
 
-- 계약은 06 §16 "가로 막대의 행 포커스와 `rowPitch`"다. 기존 가로 소비자는 `rowPitch`를 주지 않으면 줌을 유지한다.
+- 계약은 06 §16 "가로 막대의 행 포커스와 `rowPitch`"다. 기존 가로 소비자는 `horizontal.rowPitch`를 주지 않으면 줌을 유지한다.
 - 격자 위·아래 여백(16·44px)은 옵션과 높이 계산이 `analysisChartGeometry.ts`의 상수 하나를 쓴다. x축 눈금 라벨이 아래 여백 안에서 격자를 줄이므로 행 간격은 pitch에 근접한 값이다(실측은 E2E, 690m).
