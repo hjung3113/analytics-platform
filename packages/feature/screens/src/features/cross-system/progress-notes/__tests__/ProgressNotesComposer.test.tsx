@@ -1,7 +1,7 @@
 // ProgressNotesComposer on a real TipTap editor (#1182 Do 7): a rejected submit keeps the note
 // text; a successful one clears it and puts DOM focus back in the editable.
 
-import { useJsdomRangeGeometry } from '../../../../test/realEditor';
+import { useEditorTimerCleanup, useJsdomRangeGeometry } from '../../../../test/realEditor';
 import type { TipTapEditor } from '../../../../ui/index';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -36,6 +36,7 @@ function nextFrame(): Promise<void> {
 
 describe('<ProgressNotesComposer> submit outcomes (real editor)', () => {
   useJsdomRangeGeometry();
+  useEditorTimerCleanup();
 
   beforeEach(() => {
     vi.clearAllMocks();
