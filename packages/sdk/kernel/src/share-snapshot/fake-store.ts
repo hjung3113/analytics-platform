@@ -1,5 +1,5 @@
 import {
-  isShareSnapshotHref, randomShareSnapshotId, SHARE_SNAPSHOT_ID_PATTERN, SHARE_SNAPSHOT_LIVE_LIMIT, SHARE_SNAPSHOT_TTL_MS,
+  isShareSnapshotInput, randomShareSnapshotId, SHARE_SNAPSHOT_ID_PATTERN, SHARE_SNAPSHOT_LIVE_LIMIT, SHARE_SNAPSHOT_TTL_MS,
   type ShareSnapshotOpened, type ShareSnapshotStore,
 } from '@ap/contracts';
 
@@ -25,9 +25,10 @@ export function createFakeShareSnapshotStore({ now = Date.now }: { now?: () => n
       return row;
     };
     return {
-      async issue({ menuId, href }) {
+      async issue(input) {
         if (!actor) return unavailable;
-        if (typeof menuId !== 'string' || !menuId.trim() || !isShareSnapshotHref(href)) return { ok: false, reason: 'invalid' };
+        if (!isShareSnapshotInput(input)) return { ok: false, reason: 'invalid' };
+        const { menuId, href } = input;
         const issuedAt = now();
         let own = 0;
         const expired: string[] = [];

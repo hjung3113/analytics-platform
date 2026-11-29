@@ -71,6 +71,18 @@ export function planShareSnapshotChecks(harness: ServerConformanceHarness): Conf
       }
       return null;
     } },
+    { id: name('text storage cannot round-trip is rejected'), mode: 'sequential', uses: ['issue'], run: async () => {
+      const inputs = [
+        { ...sample.input, menuId: sample.input.menuId + '\uD800' },
+        { ...sample.input, menuId: sample.input.menuId + '\u0000' },
+        { ...sample.input, href: sample.input.href + '&tag=\uDC00' },
+      ];
+      for (const input of inputs) {
+        const result = await sample.issuer.issue(input);
+        if (result.ok || result.reason !== 'invalid') return 'issue accepted a menu id or href with unpaired surrogates or NUL';
+      }
+      return null;
+    } },
     { id: name('expired id is unavailable'), mode: sample.expire ? 'sequential' : 'skipped', uses: ['issue', 'open'], run: () =>
       withSnapshot(async ({ id, expiresAt }) => {
         await sample.expire?.(expiresAt);

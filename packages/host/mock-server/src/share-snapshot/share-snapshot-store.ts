@@ -1,5 +1,5 @@
 import {
-  isRecord, isShareSnapshotHref, randomShareSnapshotId, SHARE_SNAPSHOT_ID_PATTERN, SHARE_SNAPSHOT_LIVE_LIMIT, SHARE_SNAPSHOT_TTL_MS,
+  isRecord, isShareSnapshotHref, isShareSnapshotInput, randomShareSnapshotId, SHARE_SNAPSHOT_ID_PATTERN, SHARE_SNAPSHOT_LIVE_LIMIT, SHARE_SNAPSHOT_TTL_MS,
   type Result, type ShareSnapshotOpened, type ShareSnapshotStore,
 } from '@ap/contracts';
 
@@ -20,13 +20,15 @@ function readRows(storage: StoragePort, key: string): Row[] {
   const raw = storage.getItem(key);
   if (raw === null) return [];
   const envelope: unknown = JSON.parse(raw);
-  if (!isRecord(envelope) || envelope.version !== 1 || !Array.isArray(envelope.rows) || !envelope.rows.every(isRow)) {
+  if (!isRecord(envelope) || envelope.version !== 1 || !Array.isArray(envelope.rows) || !envelope.rows.every(isStoredRow)) {
     throw new Error('Invalid share snapshot storage');
   }
-  return envelope.rows;
+  // Earlier mock builds issued text the contract now refuses. Drop only those rows so the bucket stays usable;
+  // the next successful write persists the cleaned list.
+  return envelope.rows.filter(row => isShareSnapshotInput(row));
 }
 
-function isRow(value: unknown): value is Row {
+function isStoredRow(value: unknown): value is Row {
   return isRecord(value) && typeof value.id === 'string' && SHARE_SNAPSHOT_ID_PATTERN.test(value.id)
     && typeof value.ownerId === 'string' && typeof value.menuId === 'string' && value.menuId.trim() !== ''
     && isShareSnapshotHref(value.href) && typeof value.issuedAt === 'number' && Number.isSafeInteger(value.issuedAt)
@@ -62,8 +64,9 @@ export function createLocalShareSnapshotStore({
   }
 
   return {
-    issue: ({ menuId, href }) => write((rows, actor) => {
-      if (typeof menuId !== 'string' || !menuId.trim() || !isShareSnapshotHref(href)) return { ok: false, reason: 'invalid' };
+    issue: input => write((rows, actor) => {
+      if (!isShareSnapshotInput(input)) return { ok: false, reason: 'invalid' };
+      const { menuId, href } = input;
       const issuedAt = now();
       const live = rows.filter(row => row.expiresAt > issuedAt);
       if (live.filter(row => row.ownerId === actor.userId).length >= SHARE_SNAPSHOT_LIVE_LIMIT) return { ok: false, reason: 'conflict' };

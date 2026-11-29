@@ -44,3 +44,27 @@ describe('queued share snapshot writes', () => {
     });
   });
 });
+
+describe('stored rows from earlier mock builds', () => {
+  it('drops only rows whose text the contract now refuses and keeps the bucket usable', async () => {
+    const now = 1_800_000_000_000;
+    const row = (id: string, menuId: string) => ({ id, ownerId: 'issuer', menuId, href: '/report?v=1', issuedAt: now, expiresAt: now + 60_000 });
+    const key = 'platform:share-snapshots:v1:' + JSON.stringify('workspace');
+    const rows = new Map([[key, JSON.stringify({ version: 1, rows: [row('Bad0000000000000', 'report\uD800'), row('Good000000000000', 'report')] })]]);
+    const storage = {
+      getItem: (k: string) => rows.get(k) ?? null,
+      setItem: (k: string, value: string) => { rows.set(k, value); },
+    };
+    const store = createLocalShareSnapshotStore({
+      getActor: () => issuer, getStorage: () => storage, now: () => now,
+      locks: { request: (_name, callback) => Promise.resolve().then(callback) },
+    });
+
+    expect(await store.open('Good000000000000')).toEqual({ ok: true, value: { menuId: 'report', href: '/report?v=1', issuedAt: now, expiresAt: now + 60_000 } });
+    expect(await store.open('Bad0000000000000')).toEqual({ ok: false, reason: 'unavailable' });
+    expect((await store.issue(input)).ok).toBe(true);
+    const stored = JSON.parse(rows.get(key) ?? '') as { rows: { id: string }[] };
+    expect(stored.rows.map(r => r.id)).not.toContain('Bad0000000000000');
+    expect(stored.rows.map(r => r.id)).toContain('Good000000000000');
+  });
+});
