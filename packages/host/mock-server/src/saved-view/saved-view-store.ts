@@ -1,5 +1,5 @@
 import {
-  canTransition, projectSavedViewVisibility, readMenuViewPanels, summarizeOfficialViewEdit, validateSavedView,
+  canTransition, projectSavedViewVisibility, readMenuViewPanels, summarizeOfficialViewRequest, validateSavedView,
   type ApprovalRequestInfo, type GroupCapabilities, type GroupMember, type Result, type SavedView, type SavedViewDraft, type SavedViewEntry, type SavedViewKey,
   type SavedViewListItem, type SavedViewPatch, type SavedViewStore, type ViewCapabilities, type ViewGroupEntry, type ViewVisibility,
 } from '@ap/contracts';
@@ -476,7 +476,7 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
         const { pending, ...published } = stored;
         // The previous approved copy rides along only when the actor could open it on its own.
         const approved = actionable && pending && published.approval === 'approved' ? ev(published, a, groups) : null;
-        const changes = pending ? summarizeOfficialViewEdit(published, pending) : [`공식 등록 신청: "${published.name}"`];
+        const changes = summarizeOfficialViewRequest(pending ? published : null, pending ?? published);
         return [{
           ...(approved && !approved.denied && approved.view.kind === 'menu-view' ? { approvedCopy: approved.view } : {}),
           viewId: stored.id, requestedBy: stored.ownerId, requestedAt: proposal.updatedAt, targetVersion: proposal.version, changes,

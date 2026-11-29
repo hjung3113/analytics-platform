@@ -75,7 +75,8 @@
         "$TURBO_ROOT$/packages/sdk/contracts/src/well-formed-text.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/app-relative-path.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/result.ts",
-        "$TURBO_ROOT$/packages/sdk/contracts/src/links/share-snapshot-policy.ts"
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/share-snapshot-policy.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/saved-view-policy.ts"
       ]
     },
     "@ap/platform-api#typecheck": {

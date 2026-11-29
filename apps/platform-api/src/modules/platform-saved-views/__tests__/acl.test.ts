@@ -8,7 +8,7 @@ import {
   capabilitiesOf,
   isOwnerOrManager,
   isReachable,
-  proposalChanges,
+  requestChanges,
   savedViewOf,
   visibilityOut,
 } from '../acl.js';
@@ -49,7 +49,7 @@ it('carries table state in the response and summarizes a proposal without labels
   const tables = { raw: { groups: { basis: '[]', items: [{ id: 'u:a', label: 'Private label', members: ['a'] }] } } };
   const original = view();
   expect(savedViewOf(view({ content: { ...original.content, tables } }), owner, none)).toMatchObject({ tables });
-  expect(proposalChanges(view({ pending: { name: original.name, content: { ...original.content, tables }, approval: 'pending', note: null } }))).toEqual(['열 묶음']);
+  expect(requestChanges(view({ pending: { name: original.name, content: { ...original.content, tables }, approval: 'pending', note: null } }))).toEqual(['열 묶음']);
 });
 
 describe('custom-group object ACL', () => {
@@ -212,8 +212,8 @@ describe('pending proposal and approved copy are separate', () => {
   });
 
   it('plain lines say what the application changes', () => {
-    expect(proposalChanges(official)).toEqual(['이름 "Mine" → "Proposed"', '레이아웃 변경']);
-    expect(proposalChanges(view({ approval: 'pending' }))).toEqual(['공식 등록 신청: "Mine"']);
+    expect(requestChanges(official)).toEqual(['이름 "Mine" → "Proposed"', '레이아웃 변경']);
+    expect(requestChanges(view({ approval: 'pending' }))).toEqual(['공식 등록 신청: "Mine"']);
   });
 
   it('classifies approved and proposed panels independently and compares their stored values', () => {
@@ -222,14 +222,14 @@ describe('pending proposal and approved copy are separate', () => {
     const legacy = view({ ...official, content, pending });
     expect(savedViewOf(legacy, other, none)).toMatchObject({ panels: null, panelsUnreadable: true });
     expect(savedViewOf(legacy, approver, none)).toMatchObject({ panels: null, panelsUnreadable: true });
-    expect(proposalChanges(legacy)).toEqual(['패널 변경']);
+    expect(requestChanges(legacy)).toEqual(['패널 변경']);
     const cleared = view({ ...legacy, pending: { ...pending, content: { ...content, panels: null } } });
     const ownerView = savedViewOf(cleared, owner, none);
     expect(ownerView).toMatchObject({ approval: 'pending', panels: null });
     expect(ownerView).not.toHaveProperty('panelsUnreadable');
     expect(savedViewOf(cleared, other, none)).toMatchObject({ approval: 'approved', panels: null, panelsUnreadable: true });
     expect(cleared.content.panels).toStrictEqual({ before: 1 });
-    expect(proposalChanges(cleared)).toEqual(['패널 변경']);
+    expect(requestChanges(cleared)).toEqual(['패널 변경']);
   });
 });
 

@@ -1,6 +1,6 @@
 // Test double for the Saved View port, exported through `@ap/kernel/testing` (ADR-0040). Capabilities are granted per object, like a real store.
 import type { ApprovalAction, ApprovalRequestInfo, GroupMember, Result, SavedView, SavedViewDraft, SavedViewEntry, SavedViewKey, SavedViewListItem, SavedViewStore, ViewApproval, ViewCapabilities, ViewGroupEntry } from '@ap/contracts';
-import { APPROVAL_TRANSITIONS, canTransition, isTableViewStates, projectSavedViewVisibility, summarizeOfficialViewEdit, validateSavedView } from '@ap/contracts';
+import { APPROVAL_TRANSITIONS, canTransition, isTableViewStates, projectSavedViewVisibility, summarizeOfficialViewRequest, validateSavedView } from '@ap/contracts';
 import { jsonEqual } from '../json-equal';
 
 const FAKE_WRITER_ID = 'u1';
@@ -354,7 +354,7 @@ function actorStore(state: FakeState, actor?: FakeActor): FakeSavedViewStore {
         const canReview = approver && canTransition(shown.approval, 'approve');
         const ownRejection = owns(row) && shown.approval === 'rejected';
         if (!canReview && !ownRejection) return [];
-        const changes = proposal ? summarizeOfficialViewEdit(row, proposal) : [`공식 등록 신청: "${row.name}"`];
+        const changes = summarizeOfficialViewRequest(proposal ? row : null, proposal ?? row);
         return [{
           viewId: row.id, requestedBy: row.ownerId, requestedAt: shown.updatedAt, targetVersion: shown.version, changes,
           ...(canReview && proposal && row.kind === 'menu-view' && !blocked(row.id) ? { approvedCopy: row } : {}),

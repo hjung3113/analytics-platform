@@ -3,7 +3,11 @@
 // here; the data boundary does that when a view is opened.
 
 import { menuViewPanelsSchema } from '@ap/contract-schemas';
-
+import {
+  type ViewVisibility,
+  projectSavedViewVisibility,
+  summarizeOfficialViewRequest,
+} from '@ap/contract-schemas/saved-view-policy';
 import type { SavedViewJson } from './types.js';
 
 export type ApprovalState = 'none' | 'pending' | 'approved' | 'rejected';
@@ -169,32 +173,24 @@ export function capabilitiesOf(
   };
 }
 
-/** What the viewer may learn of the audience: the owner, shared-group managers and workspace administrators see it all; others only their own part. */
+/** What the viewer may learn of the audience, through the contract projection: the owner, workspace administrators and shared-group managers see it all; others only their own part. */
 export function visibilityOut(
   view: ViewRecord,
   actor: ActorContext,
   standings: Standings,
 ): SavedViewJson['visibility'] {
-  const full =
-    view.ownerId === actor.id ||
-    actor.approver ||
-    sharedStanding(view, standings).some((s) => s.manager);
+  let stored: ViewVisibility;
   switch (view.visibilityKind) {
-    case 'people':
-      return {
-        kind: 'people',
-        userIds: full ? view.people : view.people.filter((id) => id === actor.id),
-      };
-    case 'groups':
-      return {
-        kind: 'groups',
-        groupIds: full ? view.groupIds : view.groupIds.filter((id) => standings.has(id)),
-      };
-    case 'official':
-      return { kind: 'official' };
-    default:
-      return { kind: 'private' };
+    case 'people': stored = { kind: 'people', userIds: view.people }; break;
+    case 'groups': stored = { kind: 'groups', groupIds: view.groupIds }; break;
+    default: stored = { kind: view.visibilityKind };
   }
+  return projectSavedViewVisibility(stored, {
+    ownerId: view.ownerId,
+    viewerId: actor.id,
+    workspaceAdmin: actor.approver,
+    groupStandings: standings,
+  }) as SavedViewJson['visibility'];
 }
 
 export function savedViewOf(
@@ -233,27 +229,11 @@ export function savedViewOf(
   } as SavedViewJson;
 }
 
-const differs = (x: unknown, y: unknown) => JSON.stringify(x) !== JSON.stringify(y);
-
-/** Plain lines for what an approval would publish: the fields a pending edit changes, or the plain request for a first publication. */
-export function proposalChanges(view: ViewRecord): string[] {
+/** The change summary of `view`'s application, through the contract: the proposed edit against the approved copy, or the first-request line. */
+export function requestChanges(view: ViewRecord): string[] {
   const pending = view.pending;
-  if (!pending) return [`공식 등록 신청: "${view.name}"`];
-  const lines: string[] = [];
-  if (pending.name !== view.name) lines.push(`이름 "${view.name}" → "${pending.name}"`);
-  if (differs(pending.content.context, view.content.context)) lines.push('조회 조건 변경');
-  if (view.kind === 'menu-view') {
-    if (pending.content.menuSchemaVersion !== view.content.menuSchemaVersion) {
-      lines.push(
-        `메뉴 화면 버전 ${view.content.menuSchemaVersion} → ${pending.content.menuSchemaVersion}`,
-      );
-    }
-    if (differs(pending.content.page, view.content.page)) lines.push('화면 키 변경');
-    if (differs(pending.content.chartOptions, view.content.chartOptions))
-      lines.push('차트 옵션 변경');
-    if (differs(pending.content.layout, view.content.layout)) lines.push('레이아웃 변경');
-    if (differs(pending.content.panels, view.content.panels)) lines.push('패널 변경');
-    if (differs(pending.content.tables, view.content.tables)) lines.push('열 묶음');
-  }
-  return lines.length > 0 ? lines : ['내용 변경 없이 재승인 요청'];
+  return summarizeOfficialViewRequest(
+    pending ? { kind: view.kind, name: view.name, ...view.content } : null,
+    { kind: view.kind, name: pending?.name ?? view.name, ...pending?.content },
+  );
 }

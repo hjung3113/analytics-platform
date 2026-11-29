@@ -12,11 +12,19 @@
       "types": "./dist/share-snapshot-policy/links/share-snapshot-policy.d.ts",
       "default": "./dist/share-snapshot-policy/links/share-snapshot-policy.js"
     },
+    "./saved-view-policy": {
+      "types": "./dist/saved-view-policy/links/saved-view-policy.d.ts",
+      "default": "./dist/saved-view-policy/links/saved-view-policy.js"
+    },
+    "./app-relative-path": {
+      "types": "./dist/saved-view-policy/links/app-relative-path.d.ts",
+      "default": "./dist/saved-view-policy/links/app-relative-path.js"
+    },
     "./source": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
-    "build": "rm -rf dist && tsc -p tsconfig.runtime.json && tsc -p tsconfig.share-snapshot-policy.json",
+    "build": "rm -rf dist && tsc -p tsconfig.runtime.json && tsc -p tsconfig.share-snapshot-policy.json && tsc -p tsconfig.saved-view-policy.json",
     "typecheck": "ap-tsc --noEmit",
     "gen:schemas": "node scripts/gen-schemas.mjs",
     "gen:endpoints": "UPDATE_ENDPOINTS=1 vitest run --config vitest.endpoints.config.mjs",

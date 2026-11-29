@@ -27,7 +27,7 @@ import {
   isPersonallyReachable,
   isReachable,
   mayApproveView,
-  proposalChanges,
+  requestChanges,
   savedViewOf,
   shownTo,
 } from './acl.js';
@@ -641,7 +641,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
                 requestedBy: view.ownerId,
                 requestedAt: view.updatedAt,
                 targetVersion: view.version,
-                changes: proposalChanges(view),
+                changes: requestChanges(view),
                 ...(published && isReachable(published, actor, standings)
                   ? { approvedCopy: savedViewOf(published, actor, standings) }
                   : {}),
