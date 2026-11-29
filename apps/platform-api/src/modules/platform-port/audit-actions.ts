@@ -118,6 +118,8 @@ export const AUDIT_ACTION_BY_EVENT_TYPE: Record<AuditEventType, PlatformAuditAct
   saved_view_group_created: 'create',
   saved_view_group_updated: 'update',
   saved_view_import_submitted: 'create',
+  share_snapshot_issued: 'create',
+  share_snapshot_revoked: 'retire',
   'knowledge.catalog.created': 'create',
   'knowledge.catalog.updated': 'update',
   'knowledge.catalog.deactivated': 'retire',

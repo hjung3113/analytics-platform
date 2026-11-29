@@ -116,6 +116,8 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'saved_view_group_created',
   'saved_view_group_updated',
   'saved_view_import_submitted',
+  'share_snapshot_issued',
+  'share_snapshot_revoked',
   'knowledge.catalog.created',
   'knowledge.catalog.updated',
   'knowledge.catalog.deactivated',
@@ -236,7 +238,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
 describe('audit event registry', () => {
   it('locks event-type order, uniqueness, and detail-map key coverage', () => {
     expect([...AUDIT_EVENT_TYPES]).toEqual([...EXPECTED_AUDIT_EVENT_TYPES]);
-    expect(new Set(AUDIT_EVENT_TYPES).size).toBe(216);
+    expect(new Set(AUDIT_EVENT_TYPES).size).toBe(218);
     expect(Object.keys(AUDIT_EVENT_DETAIL_SCHEMAS)).toEqual([...EXPECTED_AUDIT_EVENT_TYPES]);
   });
 });

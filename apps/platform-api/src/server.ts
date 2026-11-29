@@ -170,6 +170,7 @@ import { createSessionState } from './modules/platform-port/session-snapshot.js'
 import type { LoadedSession } from './modules/platform-port/transport.js';
 import { createPlatformPermissionResolver, createRequestReads, holdsPlatformPermission, type RequestReads } from './modules/platform-port/permissions.js';
 import { platformSavedViewRoutes } from './modules/platform-saved-views/index.js';
+import { platformShareSnapshotRoutes } from './modules/platform-share-snapshots/index.js';
 import { createSavedViewsService, savedViewsRoutes } from './modules/saved-views/index.js';
 import {
   createSurveysService,
@@ -1023,6 +1024,13 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // Saved views share the platform prefix with the platform port; the sub-paths do not overlap (#1105, ADR-0099).
   await app.register(platformSavedViewRoutes, {
     menuSpaces: opts.menuSpaces,
+    prefix: PLATFORM_PORT_PREFIX,
+    sessionService,
+    checkService,
+    workspaceId,
+    db: dbHandle.db,
+  });
+  await app.register(platformShareSnapshotRoutes, {
     prefix: PLATFORM_PORT_PREFIX,
     sessionService,
     checkService,

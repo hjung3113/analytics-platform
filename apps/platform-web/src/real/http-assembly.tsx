@@ -158,7 +158,7 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
       const invalidation = createEndpointInvalidation();
       const featureApi = { basePath: FEATURE_API_PREFIX, onSessionLost };
       // Space → system links (#1289 node j): read with the same feature API the bridge screens use; `main.tsx` loads it once per session.
-      return { adapter: withNoticeInvalidation(result.adapter, invalidation), topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
+      return { adapter: withNoticeInvalidation(result.adapter, invalidation), topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
     }
     if (result.kind === 'login') return { redirect: await loginDestination() };
     if (result.kind === 'throttled') return { screen: <Throttled correlationId={result.correlationId} retryAfterSeconds={result.retryAfterSeconds} /> };

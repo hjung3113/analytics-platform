@@ -19,7 +19,7 @@ vi.mock('@ap/kernel', async original => ({ ...await original<typeof import('@ap/
 
 const path = '/analytics/cycle-time';
 const search = `?conditions=${'a'.repeat(2200)}`;
-const ready = { kind: 'ready' as const, adapter: { session: () => ({ user: { id: 'u1' } }) } as unknown as PlatformAdapter, store: {} as never, importLocal: vi.fn() };
+const ready = { kind: 'ready' as const, adapter: { session: () => ({ user: { id: 'u1' } }) } as unknown as PlatformAdapter, store: {} as never, importLocal: vi.fn(), shareSnapshots: { issue: vi.fn(), open: vi.fn(), revoke: vi.fn() } };
 const record = (overrides = {}) => JSON.stringify({ path, search, savedAt: Date.now(), ...overrides });
 const boot = () => createRealAssembly({ bootstrap: async () => ready, where: () => window.location, importEnvironment: () => ({ storage: { length: 0, key: () => null, getItem: () => null, setItem: () => undefined }, locks: undefined }) })();
 

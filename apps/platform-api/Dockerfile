@@ -27,8 +27,9 @@ COPY apps/platform-api/package.json ./apps/platform-api/package.json
 RUN pnpm install --filter @ap/platform-api... --frozen-lockfile
 
 # Sources only for what the build reads: contract-schemas (emits dist, extends @ap/tsconfig), feature-shared (extends
-# ops/platform-api/tsconfig.base.json) and the API itself. The dev-only packages are never imported by emitted code
-# (their only user is a type-check-only test excluded from tsconfig.json), so they stay manifest-only.
+# ops/platform-api/tsconfig.base.json) and the API itself. The schema package also compiles the pure share policy
+# from contracts into its own dist. The API has no runtime dependency on the contracts package.
+COPY packages/sdk/contracts/src ./packages/sdk/contracts/src
 COPY packages/sdk/contract-schemas ./packages/sdk/contract-schemas
 COPY packages/feature/shared ./packages/feature/shared
 COPY packages/eqv/core ./packages/eqv/core

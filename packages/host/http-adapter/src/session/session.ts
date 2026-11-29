@@ -45,6 +45,8 @@ export type SessionStore = {
   defaultRangeTo(): string | null;
   /** In-memory only: never written to storage. Replaced by every successful bootstrap. */
   csrfToken(): string;
+  /** Revision of the live session and its CSRF token, or null after confirmed loss. */
+  generation(): number | null;
   subscribe(onChange: () => void): () => void;
   /**
    * Starts a re-check (single-flight). `onChange` or `onSessionLost` is the observable result; a server answer or a
@@ -62,7 +64,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
   const publishedMetrics = initial.publishedMetrics;
   const defaultRangeTo = initial.defaultRangeTo;
 
-  let lost = false;
+  let generation: number | null = 0;
   let inflight: Promise<void> | null = null;
   let failures = 0;
   let blockedUntil = 0;
@@ -90,8 +92,8 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
   };
 
   const loseSession = () => {
-    if (lost) return;
-    lost = true;
+    if (generation === null) return;
+    generation = null;
     stopTimers();
     // Same isolation as notify(): a throwing consumer callback is reported, never a rejection of recheck().
     try {
@@ -112,7 +114,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
 
   const run = async () => {
     const read = await readBootstrap(transport, timeoutMs);
-    if (lost) return;
+    if (generation === null) return;
     if (read.kind === 'login') {
       loseSession();
       return;
@@ -126,9 +128,11 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     }
     failures = 0;
     blockedUntil = 0;
+    const revisionChanged = read.payload.sessionVersion !== sessionVersion;
+    if (revisionChanged || read.payload.csrfToken !== csrfToken) generation += 1;
     // The token follows the cookie session, not the session content (contract §3 identity rule 2).
     csrfToken = read.payload.csrfToken;
-    if (read.payload.sessionVersion !== sessionVersion) {
+    if (revisionChanged) {
       session = read.payload.session;
       sessionVersion = read.payload.sessionVersion;
       notify();
@@ -136,7 +140,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
   };
 
   function recheck(): Promise<void> {
-    if (lost) return Promise.resolve();
+    if (generation === null) return Promise.resolve();
     if (inflight) return inflight;
     if (Date.now() < blockedUntil) return Promise.resolve();
     inflight = run().finally(() => {
@@ -165,7 +169,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
   };
 
   function startPolling() {
-    if (lost || pollTimer !== null || polling) return;
+    if (generation === null || pollTimer !== null || polling) return;
     pollTimer = setTimeout(() => void poll(), pollMs);
   }
 
@@ -174,6 +178,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     publishedMetrics: () => publishedMetrics,
     defaultRangeTo: () => defaultRangeTo,
     csrfToken: () => csrfToken,
+    generation: () => generation,
     recheck,
     subscribe(onChange) {
       // A fresh wrapper per call so subscribing the same function twice keeps two independent entries.

@@ -1,3 +1,7 @@
+import { isWellFormedText } from '../well-formed-text.js';
+
+export { isWellFormedText };
+
 /** Transient UI state and raw data/engine dumps that must never be saved (21.1). */
 const TRANSIENT_KEY = /^(hover|zoom|modal|openModal|draft)/i;
 const RAW_KEYS: ReadonlySet<string> = new Set(['rows', 'rawData', 'engineState']);
@@ -25,13 +29,6 @@ export function nonSerializable(value: unknown, path: string, ancestors: unknown
   }
   for (const [k, v] of Object.entries(value)) { const bad = nonSerializable(v, `${path}.${k}`, [...ancestors, value], options); if (bad) return bad; }
   return null;
-}
-
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-
-/** Text every saved-view path stores: no NUL and no unpaired surrogate (PostgreSQL `text`/`jsonb` cannot hold them). The one rule the server, the HTTP adapter, the mock store and the browser import share (#2991). */
-export function isWellFormedText(value: string): boolean {
-  return !value.includes('\u0000') && !LONE_SURROGATE.test(value);
 }
 
 /** Path of the first string value or object key, at any depth, that is not well-formed text; null when all are. Iterative and cycle-safe. */
