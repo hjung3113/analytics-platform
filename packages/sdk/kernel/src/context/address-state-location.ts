@@ -2,7 +2,7 @@ import {
   addressStateId, ADDRESS_STATE_ID_PATTERN, ADDRESS_STATE_KEY, ADDRESS_STATE_TTL_MS, isAddressStateHref, isRecord, SHARE_SNAPSHOT_HREF_MAX_BYTES,
   type AddressStateStore,
 } from '@ap/contracts';
-import { createAddressStateCache, type AddressCacheRow } from './address-state-cache';
+import { createAddressStateCache, type AddressCacheLimits, type AddressCacheRow } from './address-state-cache';
 import { isAppPath, type PlatformLocation } from './location';
 import { isBoardPath, isSharePath } from '../registry/registry';
 
@@ -37,6 +37,7 @@ type Options = {
   canStore: (href: string) => boolean;
   samePath: (a: string, b: string) => boolean;
   isCurrent: () => boolean;
+  cacheLimits?: AddressCacheLimits;
 };
 
 function isOversizedV1(href: string): boolean {
@@ -61,9 +62,9 @@ export function clearAddressStateCache(location: PlatformLocation, userId: strin
 }
 
 /** Translate writes at the browser boundary. Admission and all menus see logical addresses. */
-export function createAddressStateLocation({ location: base, store, userId, canStore, samePath, isCurrent }: Options) {
+export function createAddressStateLocation({ location: base, store, userId, canStore, samePath, isCurrent, cacheLimits }: Options) {
   const deployment = base.absoluteUrl('/');
-  const cache = createAddressStateCache(deployment, userId);
+  const cache = createAddressStateCache(deployment, userId, cacheLimits);
   const owner = JSON.stringify([deployment, userId]);
   const inFlight = new Map<string, { pending: Promise<void>; controller: AbortController }>();
   const slots = storeSlots.get(store) ?? { used: 0, onRelease: new Set<() => void>() };

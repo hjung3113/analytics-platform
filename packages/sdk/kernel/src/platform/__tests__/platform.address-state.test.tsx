@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { addressStateId, ADDRESS_STATE_TTL_MS, carrySetId, groupId, type AddressStateStore } from '@ap/contracts';
+import { ADDRESS_CACHE_LIMITS } from '../../context/address-state-cache';
 import { createAddressStateLocation } from '../../context/address-state-location';
 import { createBrowserLocation, type PlatformLocation } from '../../context/location';
 import { useHostPlatform, useLeaveRequest, useShareArrival } from '../../host';
@@ -122,7 +123,7 @@ it('resolves a browser-created popstate entry with null state through the local 
   expect(store.open).not.toHaveBeenCalled();
 });
 
-it.each(['online', 'reload', 'backoff'] as const)('retries a failed outbox put via %s and lets another browser open it', async recovery => {
+it.each(['online', 'reload'] as const)('retries a failed outbox put via %s and lets another browser open it', async recovery => {
   const rows = new Map<string, string>();
   const put = vi.fn<AddressStateStore['put']>(async logical => {
     rows.set(addressStateId(logical), logical);
@@ -140,11 +141,42 @@ it.each(['online', 'reload', 'backoff'] as const)('retries a failed outbox put v
     first.unmount();
     writer = mount('/board', { store: { put, open } });
   }
-  await waitFor(() => expect(rows.get(addressStateId(href))).toBe(href), { timeout: 2000 });
+  await waitFor(() => expect(rows.get(addressStateId(href))).toBe(href));
   writer.unmount();
   const second = mount(short(href), { userId: 'second-browser', store: { put, open } });
   await waitFor(() => expect(second.frame().url).toBe(href));
   expect(open).toHaveBeenCalledOnce();
+});
+
+// Fake time: the retry waits a 1 s backoff, which real-time polling turns into a load-dependent wait.
+it('retries a failed outbox put after its backoff and lets another browser open it', async () => {
+  vi.useFakeTimers();
+  try {
+    const rows = new Map<string, string>();
+    const put = vi.fn<AddressStateStore['put']>(async logical => {
+      rows.set(addressStateId(logical), logical);
+      return stored(logical);
+    }).mockRejectedValueOnce(new Error('offline'));
+    const open = vi.fn<AddressStateStore['open']>(async id => {
+      const logical = rows.get(id);
+      return logical ? opened(logical) : unavailable;
+    });
+    const first = mount(href, { store: { put, open } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(put).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(put).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(rows.get(addressStateId(href))).toBe(href);
+    first.unmount();
+    const second = mount(short(href), { userId: 'second-browser', store: { put, open } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(second.frame().url).toBe(href);
+    expect(open).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('only releases the copy address after the put acknowledgement', async () => {
@@ -379,6 +411,7 @@ it('keeps outstanding transport slots when a location is replaced with the same 
   }
 });
 
+// Small injected limits: eviction is the same rule at 3 rows, and filling the real 500-row cache is quadratic CPU work under load.
 it('drops backoff when a failed address is evicted and then queued again', async () => {
   vi.useFakeTimers();
   const put = vi.fn<AddressStateStore['put']>(async logical => stored(logical))
@@ -386,13 +419,13 @@ it('drops backoff when a failed address is evicted and then queued again', async
   const { location, start } = createAddressStateLocation({
     location: { ...createBrowserLocation(), push: () => {} }, userId: 'eviction',
     canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
-    store: { put, open: async () => unavailable },
+    store: { put, open: async () => unavailable }, cacheLimits: { entries: 3, bytes: ADDRESS_CACHE_LIMITS.bytes },
   });
   const stop = start();
   try {
     location.push(href);
     await vi.advanceTimersByTimeAsync(1);
-    for (let index = 0; index < 500; index++) location.push(path + '?v=1&tag=' + index);
+    for (let index = 0; index < 3; index++) location.push(path + '?v=1&tag=' + index);
     location.push(href);
     await vi.advanceTimersByTimeAsync(750);
     expect(put.mock.calls.filter(([logical]) => logical === href)).toHaveLength(2);
@@ -400,6 +433,10 @@ it('drops backoff when a failed address is evicted and then queued again', async
     stop();
     vi.useRealTimers();
   }
+});
+
+it('keeps the decided cache limits of 500 rows and 1 MiB', () => {
+  expect(ADDRESS_CACHE_LIMITS).toEqual({ entries: 500, bytes: 1024 * 1024 });
 });
 
 it('shortens an implicit v1 bookmark after validation, preserving pair order and fragment', () => {
