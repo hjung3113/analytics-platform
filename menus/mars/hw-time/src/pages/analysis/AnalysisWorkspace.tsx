@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChartNoAxesCombined, History, ListTree, TriangleAlert } from 'lucide-react';
+import { ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
 import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
 import { ANALYSIS_SELECTION_MAX_VALUES, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
   getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel,
 } from '@ap/components';
-import { HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_MODULE_TYPES, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
+import { HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
 import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { TREND_RANGE_OUTPUT } from '../../panels';
 import { formatSeconds } from '../../shared/format';
 import { useHwTimeLevel } from '../../shared/data';
 import { htmEmphasisStatus, htmStatusView } from '../../shared/htm';
 import { DAY_BASIS_ID, HW_TIME_DRILL, MOTION_BASIS_KEY } from '../../shared/historySummary';
-import { equipmentDaysAvailable, type HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { equipmentDaysAvailable, useHwTimeFilterKeys, type HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
+import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import RawTablePanel, { useRawTableColumns } from '../table/RawTablePanel';
 import { drillParams, levelOf } from '../table/tableData';
@@ -22,7 +24,7 @@ import { DistributionPanel } from './DistributionPanel';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
 import { heatmapValues, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
 import { buildSavedPanels, defaultPanels, defaultTableInput, exceedsPanelLimit, fillsTablePin, followPanel, heldOf, heldOutput, heldSourceFor, heldTableInput, isEquipmentOutput, isHeldSource, keepHeld, newPanelInstance, newFollowingTable, instanceSlot, keepPinned, noPanels, planAdd, planTableHold, preserveFollowingTable, SAME_PANEL_MAX, withFollowingTable, withFollowingTableAt, type AddedPanel, type AddIntent, type CustomPanels, type PanelConfiguration } from './heldPanels';
-import { CATALOG_IDS, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, stepPreset, validTrend, workspaceOptions, type CatalogId, type Step } from './stepped';
+import { CATALOG_IDS, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, stepPreset, workspaceOptions, type CatalogId, type Step } from './stepped';
 import { panelDeclarations, panelRunTarget, projectDisplayInputs, projectQueryInputs, workspacePanelContext } from './panelDeclaration';
 
 import { RecipePanel } from './RecipeFace';
@@ -49,14 +51,14 @@ export function chartStatuses(data: HwTimeMatrix, lang: 'ko' | 'en') {
 
 type MatrixQuery = MenuQueryState<HwTimeMatrixParams, HwTimeMatrix>;
 type MatrixQueries = Readonly<Record<string, MatrixQuery>>;
-/** Stable query owners for every catalog type mount in one render; only required types read. */
-function MatrixSources({ index = 0, queries = {}, required, children }: {
-  index?: number; queries?: MatrixQueries; required: readonly string[]; children: (queries: MatrixQueries) => ReactNode;
+/** Keep the matrix owners mounted across drills, and read only the types used by the current panels. */
+function MatrixSources({ index = 0, queries = {}, types, required, children }: {
+  index?: number; queries?: MatrixQueries; types: readonly string[]; required: readonly string[]; children: (queries: MatrixQueries) => ReactNode;
 }) {
-  const type = HW_TIME_MODULE_TYPES[index]!;
-  const query = useMenuQuery(hwTimeOverview.matrix, { moduleType: type.id }, { enabled: required.includes(type.id) });
-  const next = { ...queries, [type.id]: query };
-  if (index + 1 < HW_TIME_MODULE_TYPES.length) return <MatrixSources index={index + 1} queries={next} required={required}>{children}</MatrixSources>;
+  const type = types[index]!;
+  const query = useMenuQuery(hwTimeOverview.matrix, { moduleType: type }, { enabled: required.includes(type) });
+  const next = { ...queries, [type]: query };
+  if (index + 1 < types.length) return <MatrixSources index={index + 1} queries={next} types={types} required={required}>{children}</MatrixSources>;
   return children(next);
 }
 function matricesView(queries: MatrixQueries, required: readonly string[], body: ReactNode): ReactNode {
@@ -69,19 +71,19 @@ function Hierarchy({ filter, currentId, onDrill }: { filter: HwTimeFilter; curre
   const { setPage } = usePlatform();
   const path = currentId?.split('/') ?? [];
   const defaultExpanded = new Set(path.map((_, index) => path.slice(0, index + 1).join('/')));
-  const nodes: LegendTreeNode[] = HW_TIME_MODULE_TYPES.map(type => ({ id: type.id, label: type.id,
+  const nodes: LegendTreeNode[] = filter.types.map(type => ({ id: type.id, label: type.id,
     children: type.motions.map(motion => ({ id: `${type.id}/${motion}`, label: motion,
-      children: type.modules.map(module => ({ id: `${type.id}/${motion}/${module}`, label: module })),
+      children: modulesForMotion(type, motion).map(module => ({ id: `${type.id}/${motion}/${module}`, label: module })),
     })),
   }));
   // Leaf visibility only controls the SDK's show-all recovery; node checks use the two independent axes below.
-  const visible = new Set(HW_TIME_MODULE_TYPES.flatMap(type => {
+  const visible = new Set(filter.types.flatMap(type => {
     const checks = filter.selectionFor(type.id);
-    return checks.motions.flatMap(motion => checks.modules.map(module => `${type.id}/${motion}/${module}`));
+    return checks.motions.flatMap(motion => modulesForMotion(type, motion).filter(module => checks.modules.includes(module)).map(module => `${type.id}/${motion}/${module}`));
   }));
   const checkedOf = (id: string): boolean | 'mixed' => {
     const [typeId, motion, module] = id.split('/');
-    const type = HW_TIME_MODULE_TYPES.find(type => type.id === typeId)!;
+    const type = filter.types.find(type => type.id === typeId)!;
     const checks = filter.selectionFor(type.id);
     if (module) return checks.modules.includes(module);
     if (motion) return checks.motions.includes(motion);
@@ -90,7 +92,7 @@ function Hierarchy({ filter, currentId, onDrill }: { filter: HwTimeFilter; curre
   };
   const onCheck = (id: string, checked: boolean) => {
     const [typeId, motion, module] = id.split('/');
-    const type = HW_TIME_MODULE_TYPES.find(type => type.id === typeId)!;
+    const type = filter.types.find(type => type.id === typeId)!;
     const checks = filter.selectionFor(type.id);
     if (!motion) {
       filter.setTypeChecked(type.id, { motions: checked ? [...type.motions] : [] });
@@ -137,8 +139,8 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
   const { pageParam, setPage } = usePlatform();
   const matrices = Object.fromEntries(Object.entries(queries).map(([id, query]) => [id, query.response?.data ?? undefined]));
   const data = typeId ? matrices[typeId] : undefined;
-  const shaped = chartRows({ depth, matrices, typeId, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions });
-  const required = depth === 1 ? HW_TIME_MODULE_TYPES.map(type => type.id) : [typeId!];
+  const shaped = chartRows({ depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions });
+  const required = depth === 1 ? filter.types.map(type => type.id) : [typeId!];
   const statuses = useMemo(() => data ? chartStatuses(data, lang) : null, [data, lang]);
   const title = barsTitle({ depth, typeId, motionId, moduleId, previous, allMotions });
   const drillLevel = HW_TIME_DRILL.levels[depth - 1]?.key;
@@ -151,14 +153,14 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
   const openTrend = (point: ChartPoint) => {
     if (depth === 1) { drill(point); return; }
     const module = depth === 4 ? moduleId : point.x.split(' · ')[1];
-    if (module && validTrend(`${module}/${point.seriesId}`)) onOpenTrend(`${module}/${point.seriesId}`, point.x);
+    if (module && typeForTrend(filter.types, `${module}/${point.seriesId}`, typeId)) onOpenTrend(`${module}/${point.seriesId}`, point.x);
   };
   const statusOf = (point: ChartPoint) => {
     const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
     if (depth === 1 && verdict) {
       const checks = filter.selectionFor(point.seriesId);
-      const match = matrices[point.seriesId]?.cells.filter(cell => cell.equipmentId === point.x && checks.modules.includes(cell.moduleId))
-        .flatMap(cell => checks.motions.map(id => cell.motions[id])).find(judgement => judgement?.status === verdict);
+      const match = matrices[point.seriesId]?.cells.filter(cell => cell.equipmentId === point.x)
+        .flatMap(cell => (checks.motionsByModule.get(cell.moduleId) ?? []).map(id => cell.motions[id])).find(judgement => judgement?.status === verdict);
       return verdictEmphasis(match, verdict, lang);
     }
     if (!statuses || depth === 1) return undefined;
@@ -180,17 +182,17 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
   };
   let chartId = previous ? 'hw-previous' : 'hw-current';
   if (allMotions) chartId = 'hw-module-motions';
-  const scaleText = depth === 1 ? m('scaleTypes', { equipment: String(shaped.equipmentCount), types: String(HW_TIME_MODULE_TYPES.length) })
+  const scaleText = depth === 1 ? m('scaleTypes', { equipment: String(shaped.equipmentCount), types: String(filter.types.length) })
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
   // The panel options open the chart's tool row (#2459, owner-confirmed variant B): the inline values say the state, so no chip row.
   const toolbarStart = !previous && !allMotions ? <PanelOptions options={chartOptions} values={values} onChange={onChange} /> : undefined;
   const nextAnalysisPointDrill = !previous && drillLevel ? { level: drillLevel, value: drillValue } : undefined;
   const sourceMotion = allMotions ? null : motionId;
-  const sourceColumns = useRawTableColumns(levelOf(moduleId, sourceMotion), sourceMotion, filter.motions);
+  const sourceColumns = useRawTableColumns(levelOf(moduleId, sourceMotion), sourceMotion, filter.motions, { projected: true });
   const sourceRows: NextAnalysisRows<HwTimeTableParams, HwTimeTableRow> | undefined = analysisSelectionOutput && moduleId ? {
     endpoint: hwTime.tableRows,
     params: selection => ({
-      ...drillParams(moduleId, sourceMotion), moduleType: filter.moduleType.id,
+      ...drillParams(moduleId, sourceMotion), moduleType: typeId ?? undefined,
       [MOTION_EQUIPMENT_KEY]: selection.shape === 'set' ? selection.values : [],
       page: 0, pageSize: HW_TIME_MAX_ROWS.level, sorting: [],
     }),
@@ -226,7 +228,7 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
   return <QueryView fill query={query}>{data => {
     const cells = heatmapValues(data, checks, motionId, verdict, lang);
     return <AnalysisChart chartId="hw-overview-matrix" title={m('heatmap')} unit={HW_TIME_UNIT[lang]} size="fill" legendPlacement="top" toolsReveal="always"
-      spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => checks.modules.includes(id)), yLabels: data.equipment, cells,
+      spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => motionId ? checks.motionsByModule.get(id)?.includes(motionId) : checks.motionsByModule.has(id)), yLabels: data.equipment, cells,
         valueFormat: value => formatSeconds(value, lang), onCellClick: (module, equipment) => setPage({ row: rowLabel(equipment, module) }, { replace: true }),
       }} />;
   }}</QueryView>;
@@ -375,7 +377,9 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
     additionOverflows: (id: string) => overflows(planAdd(config, id, step)) };
 }
 
-export function AnalysisWorkspace({ filter }: { filter: HwTimeFilter }) {
+export function AnalysisWorkspace() {
+  const syntaxFilter = useHwTimeFilterKeys();
+  const { t } = useI18n();
   const m = useMessages(S);
   const { pageParam, pageParams, setPage, session, revision } = usePlatform();
   const context = useQueryContext();
@@ -414,28 +418,54 @@ export function AnalysisWorkspace({ filter }: { filter: HwTimeFilter }) {
   }, [stalePinsKey, setPage]);
   const selectionInputs = useAnalysisSelectionInputs(panelDeclarations.table.id);
   const selectionRejected = selectionInputs.rejected.includes(MOTION_EQUIPMENT_KEY);
-  const keys = useHwTimeDrillRules([...state.rules, ...pinRules,
+  const keys = useHwTimeDrillRules(undefined, [...state.rules, ...pinRules,
     { key: 'verdict', label: N.verdict, valid: raw => verdictCodec.decode(raw) !== null },
     { key: 'date', label: N.date, valid: raw => validPanelDate(raw, context.from, context.to) },
-    { key: 'trend', label: S.trend, valid: validTrend },
+    { key: 'trend', label: S.trend, valid: raw => {
+      const parts = raw.split('/');
+      return parts.length === 2 && parts.every(isHierarchyId);
+    } },
     { key: MOTION_EQUIPMENT_KEY, label: S.selectionEquipment, repeated: true, valid: raw => !selectionRejected && HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'row', label: HW_TIME_WORKSPACE_MESSAGES.activeRow, valid: raw => {
       if (HW_TIME_EQUIPMENT_ID_PATTERN.test(raw)) return true;
       const [equipment, module, extra] = raw.split(' · ');
-      const type = HW_TIME_MODULE_TYPES.find(type => type.id === typeId);
-      return extra === undefined && HW_TIME_EQUIPMENT_ID_PATTERN.test(equipment ?? '') && !!type && (type.modules as readonly string[]).includes(module ?? '');
+      return extra === undefined && HW_TIME_EQUIPMENT_ID_PATTERN.test(equipment ?? '') && !!typeId && !!module && isHierarchyId(module);
     } },
   ]);
-  if (filter.invalid) return <PageKeyWarning sentences={filter.invalid} onRecover={filter.recover} />;
+  const hierarchy = useMenuQuery(hwTimeOverview.hierarchy, {}, { enabled: !syntaxFilter.invalid && !keys.invalid });
+  const reply = hierarchy.response;
+  const empty = reply?.outcome === 'empty';
+  const data = reply?.outcome === 'ok' && isHwTimeHierarchy(reply.data) ? reply.data : undefined;
+  const types = empty ? NO_TYPES : data;
+  const filter = syntaxFilter.project(types);
+  const membership = useHwTimeDrillRules(types, types ? [
+    { key: 'trend', label: S.trend, valid: raw => !!typeForTrend(types, raw, typeId) },
+    { key: 'row', label: HW_TIME_WORKSPACE_MESSAGES.activeRow, valid: raw => {
+      if (HW_TIME_EQUIPMENT_ID_PATTERN.test(raw)) return true;
+      const module = raw.split(' · ')[1];
+      return types.find(type => type.id === typeId)?.modules.includes(module ?? '') === true;
+    } },
+  ] : []);
+  if (syntaxFilter.invalid) return <PageKeyWarning sentences={syntaxFilter.invalid} onRecover={syntaxFilter.recover} />;
   if (keys.invalid) {
     const sentences = keys.sentences.map((sentence, index) => selectionRejected && keys.badKeys[index] === MOTION_EQUIPMENT_KEY
       ? m('selectionInvalid', { limit: ANALYSIS_SELECTION_MAX_VALUES }) : sentence);
     return <PageKeyWarning sentences={sentences} onRecover={keys.recover} />;
   }
-  const required = step <= 2 ? HW_TIME_MODULE_TYPES.map(type => type.id) : [typeId!];
-  return <AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
+  const warning = membership.invalid ? <PageKeyWarning sentences={membership.sentences} onRecover={membership.recover} /> : null;
+  if (!types?.length) {
+    const guidance = t('stateIdleSeeQueryBar');
+    if (reply?.outcome === 'ok' && types) return <>{warning}<StateMessage icon={<Inbox className="size-4" aria-hidden />} title={t('stateEmpty')} body={guidance} /></>;
+    const query = reply?.outcome === 'ok' ? { ...hierarchy, response: { ...reply, outcome: 'error' as const, data: null,
+      message: 'contract_violation: invalid HW Time hierarchy' } } : hierarchy;
+    return <>{warning}<QueryView fill query={query} emptyAction={<p>{guidance}</p>}>{() => null}</QueryView></>;
+  }
+  if (warning) return warning;
+  const typeIds = types.map(type => type.id);
+  const required = step <= 2 ? typeIds : [typeId!];
+  return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     <DrillLayout fill>
-      <MatrixSources required={required}>{queries => <WorkspacePanels key={population} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
+      <MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={population} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
         onDrill={id => {
           const [type, motion, module] = id.split('/');
           const sameMotion = !!motion && type === typeId && motion === motionId;
@@ -443,7 +473,7 @@ export function AnalysisWorkspace({ filter }: { filter: HwTimeFilter }) {
             [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: null, trend: null, focus: null });
         }} />}</MatrixSources>
     </DrillLayout>
-  </AnalysisSelectionInstances>;
+  </AnalysisSelectionInstances></HwTimeFilterContext>;
 }
 /** Keep the hover subscription inside the chart assigned to the selection source. */
 function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highlightedValues'> & { instanceId?: string }) {
@@ -698,7 +728,10 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   };
   const matrixData = (input: { moduleType?: string | null }) => {
     const required = input.moduleType ? [input.moduleType] : Object.keys(queries);
-    return { required, matrices: required.flatMap(id => queries[id]?.response?.data ? [queries[id]!.response!.data!] : []) };
+    return { required, matrices: Object.fromEntries(required.flatMap(id => {
+      const data = queries[id]?.response?.data;
+      return data ? [[id, data]] : [];
+    })) };
   };
   const endpointInput = (panel: 'equipmentDays' | 'boundHistory'): HwTimePanelParams => {
     const input = projectQueryInputs(panelDeclarations[panel], panelContext);
@@ -710,7 +743,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const currentTitle = barsTitle({ ...props, depth: step, dayBasis: dayPanel !== null });
   const renderEquipmentDays = (title?: Text) => {
     const input = endpointInput('equipmentDays');
-    if (equipmentDaysAvailable(input, page)) return <EquipmentDaysPanel input={input} verdict={verdict} date={date} title={title} />;
+    if (equipmentDaysAvailable(input, page, filter.types)) return <EquipmentDaysPanel input={input} verdict={verdict} date={date} title={title} />;
     return <p role="status" className="text-sm text-text-secondary">{filter.empty ? common('filterNoneSelected') : N.equipmentDaysUnavailable[lang]}</p>;
   };
   const withRecipe = (slot: string, panel: string, front: ReactNode, { primary = false, canPin = false } = {}) =>
@@ -749,7 +782,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         const { config } = instance.source;
         const read = readChartPanel(HW_TIME_CHART_FIELDS, instance, can);
         return { id, icon: ChartNoAxesCombined, title: read.status === 'ok' ? read.title : { ko: instance.id, en: instance.id }, preferredHeight: 360, minWidth: 200,
-          onRemove, keep, render: () => <ChartPanel instance={instance} config={config} read={read} matrix={typeId ? queries[typeId] : undefined} drill={{ moduleType: typeId, drillModule: moduleId, drillMotion: motionId }} /> };
+          onRemove, keep, render: () => <ChartPanel instance={instance} config={config} read={read} matrix={typeId ? queries[typeId] : undefined} drill={{ moduleType: typeId, drillModule: moduleId, drillMotion: motionId }} types={filter.types} /> };
       }
       if (instance && (!item || item.disabledReason || tables.overflow.has(id))) {
         const panel = declaredPanelId(instance) ?? instance.id;

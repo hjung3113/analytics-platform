@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, testAdapter } from '@ap/kernel/testing';
 import type { ApiResponse, MenuQuery } from '@ap/contracts';
+import { fixtureHierarchy } from '../pages/analysis/hierarchy.fixtures';
 import { registry, session, settle } from '../pages/analysis/test-support';
 
 const requests: MenuQuery[] = [];
@@ -20,6 +21,7 @@ const respond = (query: MenuQuery): ApiResponse<unknown> => {
   switch (query.endpoint) {
     case 'hwTime.levelRows': data = { ...block, level, ...(drillMotion ? { detail: block, context: block } : {}), limits: { maxRows: 120 } }; break;
     case 'hwTime.trend': data = { rows: [], limits: { maxRows: 8 } }; break;
+    case 'hwTime.hierarchy': data = fixtureHierarchy; break;
     case 'hwTime.matrix': data = { equipment: [], modules: [], motions: [], cells: [], limits: { maxRows: 96 } }; break;
     case 'hwTime.motionStats': data = { rows: [] }; break;
     case 'hwTime.runs': data = { points: [], daily: [], bounds: [], shown: 0, total: 0 }; break;
@@ -63,10 +65,11 @@ describe('optional raw table in stepped HW Time', () => {
     expect(screen.queryByRole('button', { name: /잘못된/ })).toBeNull();
   });
 
-  it.each(['&moduleType=TR&drillMotion=Pick&drillModule=PM1', '&moduleType=TR&drillMotion=Chuck&drillModule=TR1'])('%s blocks every read before recovery', async search => {
+  it.each(['&moduleType=TR&drillMotion=Pick&drillModule=PM1', '&moduleType=TR&drillMotion=Chuck&drillModule=TR1'])('%s blocks drill reads until recovery', async search => {
     await mount('table', search);
-    expect(requests).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: /초기화|복구|지우기/ }));
+    const recover = await screen.findByRole('button', { name: /초기화|복구|지우기/ });
+    expect(requests.map(request => request.endpoint)).toEqual(['hwTime.hierarchy']);
+    fireEvent.click(recover);
     await settle();
     expect(requests.length).toBeGreaterThan(0);
   });

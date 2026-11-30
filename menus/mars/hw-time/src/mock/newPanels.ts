@@ -1,12 +1,13 @@
+import { equipmentWithType, MOCK_MODULE_TYPES } from './moduleTypes';
 import type { GlobalContext } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint, type Equipment } from '@ap/mock-server';
-import { HW_TIME_MODULE_TYPES, hwTimeOverview, type HwTimeBoundHistoryEvent, type HwTimeEquipmentDays, type HwTimePanelParams } from '../endpoints';
+import { hwTimeOverview, type HwTimeBoundHistoryEvent, type HwTimeEquipmentDays, type HwTimePanelParams } from '../endpoints';
 import { syntheticEquipmentIds } from './syntheticEquipment';
 import { rollUp } from './htm';
 import { overviewRuns } from './overview';
 
 function validate(params: HwTimePanelParams): string | null {
-  const type = HW_TIME_MODULE_TYPES.find(type => type.id === params.moduleType);
+  const type = MOCK_MODULE_TYPES.find(type => type.id === params.moduleType);
   if (params.moduleType !== undefined && !type) return 'Unknown Module type';
   if (params.drillMotion && !type?.motions.some(id => id === params.drillMotion)) return 'Unknown Motion';
   if (params.drillModule && !type?.modules.some(id => id === params.drillModule)) return 'Unknown Module';
@@ -15,10 +16,10 @@ function validate(params: HwTimePanelParams): string | null {
 export function equipmentDays(equipment: readonly Equipment[], params: HwTimePanelParams, context: GlobalContext): HwTimeEquipmentDays {
   const ids = syntheticEquipmentIds(equipment);
   const groups = new Map<string, { equipmentId: string; date: string; judgements: import('../endpoints').HtmJudgement[] }>();
-  for (const type of HW_TIME_MODULE_TYPES.filter(type => !params.moduleType || type.id === params.moduleType)) {
+  for (const type of MOCK_MODULE_TYPES.filter(type => !params.moduleType || type.id === params.moduleType)) {
     for (const module of type.modules.filter(id => !params.drillModule || id === params.drillModule)) {
       const motion = params.drillMotion ?? type.motions[0];
-      const data = overviewRuns(ids, { moduleType: type.id, drillModule: module, drillMotion: motion }, context, { sample: false });
+      const data = overviewRuns(equipmentWithType(ids, type.id), { moduleType: type.id, drillModule: module, drillMotion: motion }, context, { sample: false });
       for (const point of data.daily) {
         const date = point.at.slice(0, 10), key = `${point.equipmentId}/${date}`;
         const group = groups.get(key) ?? { equipmentId: point.equipmentId, date, judgements: [] };

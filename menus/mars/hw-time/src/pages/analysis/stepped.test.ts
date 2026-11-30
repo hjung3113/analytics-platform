@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { HW_TIME_MODULE_TYPES, type HwTimeMatrix } from '../../endpoints';
-import { chartRows, panelCatalog, stepOf, stepPreset, validTrend, workspaceOptions } from './stepped';
+import { type HwTimeMatrix } from '../../endpoints';
+import { typeForTrend } from '../../shared/hierarchy';
+import { chartRows, panelCatalog, stepOf, stepPreset, workspaceOptions } from './stepped';
 
 const data: HwTimeMatrix = {
-  equipment: ['MEM-PHOTO-0103'], modules: ['PM1', 'PM2'], motions: [{ id: 'Pump', color: 'chart-blue' }],
+  equipment: ['MEM-PHOTO-0103'], modules: ['PM1', 'PM2'], motions: [{ id: 'Pump', color: 'chart-series-1' }],
   cells: [2, 6].map((value, i) => ({ equipmentId: 'MEM-PHOTO-0103', moduleId: `PM${i + 1}`,
     motions: { Pump: { value, lower: null, upper: null, status: 'unjudgeable' } },
     module: { value, lower: null, upper: null, status: 'unjudgeable' } })), limits: { maxRows: 96 },
 };
-const selection = () => ({ modules: ['PM1', 'PM2'], motions: ['Pump'] });
+const selection = () => ({ modules: ['PM1', 'PM2'], motions: ['Pump'],
+  motionsByModule: new Map([['PM1', ['Pump']], ['PM2', ['Pump']]]) });
 describe('HW Time stepped declarations', () => {
   it.each([
     [null, null, null, 1], ['PM', null, null, 2], ['PM', 'Pump', null, 3], ['PM', 'Pump', 'PM2', 4],
@@ -27,6 +29,13 @@ describe('HW Time stepped declarations', () => {
     const unknown = { ...data, cells: data.cells.map((cell, index) => index ? { ...cell, motions: {} } : cell) };
     expect(chartRows({ depth: 1, matrices: { PM: unknown }, typeId: 'PM', motionId: null, moduleId: null, selection }).series[0]?.points[0]?.[1]).toBeNull();
   });
+  it('gives the fourth Module type its own color after PM, TR and LK', () => {
+    const matrices = { PM: data, TR: data, LK: data, AL: data };
+    const { series } = chartRows({ depth: 1, matrices, typeId: null, motionId: null, moduleId: null, selection });
+    expect(series.map(({ id, color }) => [id, color])).toEqual([
+      ['PM', 'chart-series-1'], ['TR', 'chart-series-2'], ['LK', 'chart-series-3'], ['AL', 'chart-series-4'],
+    ]);
+  });
   it('keeps equipment–Module rows for steps 2–3, then one equipment row for the chosen Module', () => {
     const args = { matrices: { PM: data }, typeId: 'PM', motionId: 'Pump', moduleId: 'PM2', selection };
     expect(chartRows({ ...args, depth: 2 }).series[0]?.points.map(([x]) => x)).toEqual(['MEM-PHOTO-0103 · PM1', 'MEM-PHOTO-0103 · PM2']);
@@ -42,11 +51,9 @@ describe('HW Time stepped declarations', () => {
       if (!available) expect(item.disabledReason?.ko).toBeTruthy();
     }
   });
-  it('accepts only catalog Module/Motion trend pairs, without needing a Module drill', () => {
-    expect(validTrend('PM2/Pump')).toBe(true);
-    expect(validTrend('PM2/Place')).toBe(false);
-    expect(validTrend('PM2/Pump/extra')).toBe(false);
-    expect(validTrend('../Pump')).toBe(false);
-    expect(HW_TIME_MODULE_TYPES).toHaveLength(3);
+  it('accepts only returned Module/Motion trend pairs, without needing a Module drill', () => {
+    const type = { id: 'PM', modules: data.modules, motions: ['Pump'], modulesByMotion: { Pump: ['PM2'] } };
+    expect(typeForTrend([type], 'PM2/Pump')).toBe(type);
+    for (const trend of ['PM1/Pump', 'PM2/Place', 'PM2/Pump/extra', '../Pump']) expect(typeForTrend([type], trend)).toBeUndefined();
   });
 });

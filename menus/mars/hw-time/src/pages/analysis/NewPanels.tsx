@@ -16,7 +16,7 @@ function ClearChip({ label, value, onClear }: { label: string; value: string; on
     onClick={event => { focusPageFallback(event.currentTarget); onClear(); }}>{label}: {value}<X className="size-3" aria-hidden /></Button>;
 }
 
-export function VerdictDonut({ matrices, filter, verdict }: { matrices: readonly HwTimeMatrix[]; filter: HwTimeFilter; verdict: HtmStatus | null }) {
+export function VerdictDonut({ matrices, filter, verdict }: { matrices: Readonly<Record<string, HwTimeMatrix>>; filter: HwTimeFilter; verdict: HtmStatus | null }) {
   const m = useMessages(N);
   const { setPage } = usePlatform();
   const counts = verdictCounts(matrices, filter.selectionFor);
@@ -31,7 +31,7 @@ export function VerdictDonut({ matrices, filter, verdict }: { matrices: readonly
       onSliceClick: raw => { const next = verdictCodec.decode(raw); if (next) setPage({ verdict: next === verdict ? null : next }); } }} />
   </div></div>;
 }
-export function ParetoPanel({ matrices, filter }: { matrices: readonly HwTimeMatrix[]; filter: HwTimeFilter }) {
+export function ParetoPanel({ matrices, filter }: { matrices: Readonly<Record<string, HwTimeMatrix>>; filter: HwTimeFilter }) {
   const m = useMessages(N);
   const items = paretoItems(matrices, filter.selectionFor);
   return <div className="flex h-full min-h-0 flex-col">

@@ -2,14 +2,10 @@ import { HW_TIME_MESSAGES } from './messages';
 /** Client-safe endpoint contracts shared by all four HW Time menus and their mock handlers. */
 import { defineEndpoint, menuPermission, type AuditEvent, type PageQuery, type PageResult, type PageSort, type Text } from '@ap/contracts';
 
-export const MODULE_IDS = ['PM1', 'PM2', 'PM3', 'PM4'] as const;
-export const MOTION_IDS = ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'] as const;
 export const SUB_ITEM_IDS = ['H1', 'H2', 'H3', 'H4'] as const;
 
-export type ModuleId = typeof MODULE_IDS[number];
-export type MotionId = typeof MOTION_IDS[number];
 export type SubItemId = typeof SUB_ITEM_IDS[number];
-export type HwTimeDrill = { drillModule?: string; drillMotion?: string; moduleType?: HwTimeModuleTypeId };
+export type HwTimeDrill = { drillModule?: string; drillMotion?: string; moduleType?: string };
 export type HwTimeSeries = { id: string; name: string; color: string };
 export type HwTimeRow = {
   id: string;
@@ -24,6 +20,7 @@ export type HwTimeTotals = { values: Record<string, number | null>; total: numbe
 export type HwTimeBlock = { series: HwTimeSeries[]; rows: HwTimeRow[]; totals: HwTimeTotals };
 export type HwTimeLevelData = HwTimeBlock & {
   level: 0 | 1 | 2;
+  moduleType?: string;
   limits: { maxRows: number };
   context?: HwTimeBlock;
   detail?: HwTimeBlock;
@@ -45,25 +42,26 @@ export type HwTimeExportParams = HwTimeTableFilter & { ids: string[] | null; sor
 export type HwTimeExportRow = HwTimeTableRow;
 
 /**
- * Synthetic Module types (#2329): each type lists its Modules and the Motions those Modules record. Identifiers are synthetic. `PM` keeps the
- * Modules and Motions above. `LK` is the mock's demo of the future Recipe-split state: the mock judges it against HTM bounds, every other type
- * answers `unjudgeable` / `recipe-unsplit` (advisor decision, PR Decisions). Screens never branch on a type id.
+ * Hierarchy ID rule (#3347): a Module type, Module or Motion ID is any non-blank text (spaces and non-ASCII names such as Korean allowed) that
+ * does not start with `~` (the page-key «none» marker) and contains no NUL, no `/` (the trend path separator `Module/Motion`) and no ` · `
+ * (the row label separator). The table's fixed column IDs are reserved, because a series value is also a flat field of the table row and a
+ * sort selector. A reply that breaks either rule is a contract error for the whole hierarchy.
  */
-export const HW_TIME_MODULE_TYPES = [
-  { id: 'PM', modules: ['PM1', 'PM2', 'PM3', 'PM4'], motions: ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'] },
-  { id: 'TR', modules: ['TR1', 'TR2'], motions: ['Pick', 'Place', 'Rotate', 'Extend'] },
-  { id: 'LK', modules: ['LK1', 'LK2'], motions: ['Pump', 'Vent', 'DoorOpen', 'DoorClose'] },
-] as const;
-export type HwTimeModuleType = typeof HW_TIME_MODULE_TYPES[number];
-export type HwTimeModuleTypeId = HwTimeModuleType['id'];
+export const HW_TIME_RESERVED_SERIES_IDS = ['equipmentId', 'subItem', 'judgement', 'total'] as const;
+export const isHwTimeHierarchyId = (value: string): boolean =>
+  value.trim().length > 0 && !value.startsWith('~') && !value.includes('\0') && !value.includes('/') && !value.includes(' · ') &&
+  !(HW_TIME_RESERVED_SERIES_IDS as readonly string[]).includes(value);
 
-export const HW_TIME_MOTION_COLORS = ['chart-blue', 'chart-teal', 'chart-series-3', 'cat-amber', 'chart-series-1'] as const;
+export type HwTimeModuleType = {
+  id: string;
+  modules: readonly string[];
+  motions: readonly string[];
+  modulesByMotion: Readonly<Record<string, readonly string[]>>;
+};
+
+export const HW_TIME_MOTION_COLORS = ['chart-series-1', 'chart-series-2', 'chart-series-3', 'chart-series-4', 'chart-series-5'] as const;
 export type HwTimeMotionColor = typeof HW_TIME_MOTION_COLORS[number];
 export type HwTimeMotionColors = Readonly<Record<string, HwTimeMotionColor>>;
-/** One Motion-id colour catalog: repeated names (e.g. Pump) keep their colour across Module types. */
-export const HW_TIME_MOTION_COLOR_BY_ID: HwTimeMotionColors = Object.fromEntries(
-  [...new Set(HW_TIME_MODULE_TYPES.flatMap(type => [...type.motions]))].map((id, index) => [id, HW_TIME_MOTION_COLORS[index % HW_TIME_MOTION_COLORS.length]!]),
-);
 
 /**
  * HTM judgement status, decided by the server (#1794): `over` = the Motion average is above the HTM upper bound, `under` = below the lower
@@ -133,7 +131,7 @@ export const hwTime = {
     id: 'hwTime.levelRows',
     paramKeys: tableFilterKeys,
   }),
-  trend: defineEndpoint<{ rowIds: string[]; moduleType?: HwTimeModuleTypeId }, HwTimeTrendData>({
+  trend: defineEndpoint<{ rowIds: string[]; moduleType?: string }, HwTimeTrendData>({
     ...common,
     id: 'hwTime.trend',
     paramKeys: { moduleType: true, rowIds: true },
@@ -191,6 +189,18 @@ export type HwTimeDistribution = {
 };
 export type HwTimeBoundHistoryEvent = AuditEvent & { actorName?: Text };
 export const hwTimeOverview = {
+  /**
+   * Membership comes from equipment in the applied Scope and Context population, including the
+   * period for time-dependent membership. It does not require operation measurements or merge time domains.
+   * Return types, their Module and Motion lists, and each Motion's member Modules in order of first
+   * appearance in the population, with no duplicate IDs within any list. `modulesByMotion` has
+   * exactly one entry for each listed Motion, containing only Modules of that type.
+   * Every ID follows `isHwTimeHierarchyId` (grammar and reserved table column IDs above).
+   * An empty outcome (or an empty list) means there are no Module types in the applied population.
+   */
+  hierarchy: defineEndpoint<Record<string, never>, readonly HwTimeModuleType[]>({
+    ...common, id: 'hwTime.hierarchy', paramKeys: {}, mergeTimeDomain: false,
+  }),
   matrix: defineEndpoint<HwTimeMatrixParams, HwTimeMatrix>({
     ...common, id: 'hwTime.matrix', paramKeys: { moduleType: true },
   }),

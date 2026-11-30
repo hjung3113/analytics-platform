@@ -7,6 +7,7 @@ import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { PlatformPage } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { manifests } from '../../index';
+import { fixtureHierarchy } from '../analysis/hierarchy.fixtures';
 import { useHwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import TablePage from './RawTablePanel';
@@ -25,7 +26,7 @@ const adapter = testAdapter({ session: () => session, menuQuery: request });
 let restoreGeometry: (() => void) | undefined;
 afterEach(() => { cleanup(); restoreGeometry?.(); vi.unstubAllGlobals(); });
 function FilteredTable() {
-  const filter = useHwTimeFilter();
+  const filter = useHwTimeFilter(fixtureHierarchy);
   return <HwTimeFilterContext value={filter}><PlatformPage layout="fill"><TablePage params={{}} /></PlatformPage></HwTimeFilterContext>;
 }
 it('uses the checked type columns, recomputes the total, and displays the worst visible server judgement', async () => {
