@@ -203,7 +203,10 @@ function BarsContent({ depth, queries, typeId, motionId, moduleId, filter, optio
     return statuses.barStatusOf(depth === 4 ? { ...point, x: rowLabel(point.x, moduleId!) } : point);
   };
   const selected = pageParam('row');
-  const activeCategory = shaped.series.some(series => series.points.some(([x]) => x === selected)) ? selected : null;
+  const hasObservation = selected !== null && (depth === 1 || data?.cells.some(cell => depth === 4
+    ? cell.moduleId === moduleId && cell.equipmentId === selected
+    : rowLabel(cell.equipmentId, cell.moduleId) === selected));
+  const activeCategory = hasObservation && shaped.series.some(series => series.points.some(([x]) => x === selected)) ? selected : null;
   const chartOptions = options.map(option => option.id === 'group' ? { ...option, hidden: depth === 1 || depth === 4 } : option);
   const pointActions = (point: ChartPoint) => {
     const actions: ChartPointAction[] = [];
@@ -261,7 +264,11 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
     const cells = heatmapValues(data, checks, motionId, verdict, lang);
     return <AnalysisChart chartId="hw-overview-matrix" title={m('heatmap')} unit={HW_TIME_UNIT[lang]} size="fill" legendPlacement="top" toolsReveal="always"
       spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => motionId ? checks.motionsByModule.get(id)?.includes(motionId) : checks.motionsByModule.has(id)), yLabels: data.equipment, cells,
-        valueFormat: value => formatSeconds(value, lang), onCellClick: (module, equipment) => setPage({ row: rowLabel(equipment, module) }, { replace: true }),
+        valueFormat: value => formatSeconds(value, lang), onCellClick: (module, equipment) => {
+          if (data.cells.some(cell => cell.moduleId === module && cell.equipmentId === equipment)) {
+            setPage({ row: rowLabel(equipment, module) }, { replace: true });
+          }
+        },
       }} />;
   }}</QueryView>;
 }
@@ -718,7 +725,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const source = typeId && sourceResponse && isAnswered(sourceResponse.outcome)
     ? projectBarData(sourceResponse.data ?? undefined, filter.selectionFor(typeId), { depth: 4, moduleId, motionId, allMotions: true })
     : undefined;
-  const sourceEquipment = source && (source.motions.length ? source.cells.map(cell => cell.equipmentId) : []);
+  const sourceEquipment = source && (source.motions.length
+    ? (sourceResponse?.data?.cells ?? []).filter(cell => source.motionsByModule.has(cell.moduleId)).map(cell => cell.equipmentId)
+    : []);
   const { slot: sourceSlot, source: chartSource, live, reserved, sources: draftSources, selectionHost } = publisher;
   const sourceId = live?.id;
   const currentHostsSelection = sourceSlot === 'current';

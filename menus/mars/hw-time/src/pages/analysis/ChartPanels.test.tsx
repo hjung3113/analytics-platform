@@ -5,7 +5,7 @@ import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type ApiResponse, t
 import { usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { MOTION_EQUIPMENT_KEY } from '../../endpoints';
-import { answer, openPanelPicker, renderOverview, requests } from './test-support';
+import { answer, fixtureMatrix, openPanelPicker, renderOverview, requests } from './test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
@@ -87,6 +87,25 @@ it('draws a bar made with «종류로 만들기», saves it in a view and reopen
   expect(await screen.findByRole('tab', { name: 'Module 평균 동작시간 · 설비' })).toBeTruthy();
   expect(points('chart-1')).toEqual([['moduleSeconds', [['MEM-PHOTO-0103', 20], ['MEM-PHOTO-0105', 20]]]]);
   expect((await saveAs('Reopened')).panels?.instances).toEqual([bar('chart-1', 'moduleSeconds')]);
+});
+
+it.each([['moduleSeconds', 20], ['motionSeconds', 4]] as const)('keeps equipment with an omitted cell in a configured %s bar table', async (measure, measured) => {
+  const respond = (request: MenuQuery) => {
+    const response = answer(request);
+    if (request.endpoint !== 'hwTime.matrix') return response;
+    const matrix = fixtureMatrix('PM');
+    return { ...response, data: { ...matrix, cells: [matrix.cells[0]!] } };
+  };
+  await mount([bar('chart-1', measure)], { respond, realChart: 'hw-chart-1', realWorkspace: false });
+  const chart = within(await screen.findByRole('region', { name: 'hw-chart-1' }));
+  fireEvent.click(await chart.findByRole('button', { name: '표로 보기' }));
+  const table = within(await chart.findByRole('table'));
+  expect(table.getByRole('row', { name: /MEM-PHOTO-0103/ }).textContent).toContain(String(measured));
+  expect(table.queryByRole('row', { name: /MEM-PHOTO-0105/ })?.textContent ?? '').toContain('—');
+  fireEvent.click(chart.getByRole('button', { name: '더보기' }));
+  const picker = within(await screen.findByRole('combobox', { name: '차트 지점 선택' }));
+  expect(picker.getByRole('option', { name: /MEM-PHOTO-0103/ })).toBeTruthy();
+  expect(picker.queryByRole('option', { name: /MEM-PHOTO-0105/ })).toBeNull();
 });
 
 it('draws a line over the days of the drilled Module and Motion', async () => {

@@ -3,6 +3,7 @@ import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMatrixCell, type H
 import { HW_TIME_CATALOG_MESSAGES as C, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { modulesForMotion } from '../../shared/hierarchy';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { matrixRows } from './matrixRows';
 import { disabledReason, panelDeclarations, workspacePanelContext } from './panelDeclaration';
 
 export type Step = 1 | 2 | 3 | 4;
@@ -92,7 +93,6 @@ export function projectBarData(data: HwTimeMatrix | undefined, checks: Checks, {
   }
   const visibleMotions = new Set([...motionsByModule.values()].flat());
   return {
-    cells: (data?.cells ?? []).filter(cell => motionsByModule.has(cell.moduleId)),
     motions: (data?.motions ?? []).filter(motion => visibleMotions.has(motion.id)),
     motionsByModule,
   };
@@ -125,23 +125,24 @@ export function chartRows({ depth, matrices, typeOrder = Object.keys(matrices), 
     });
     rows = categories.map(category => ({ category, levels: [category, ''] }));
   } else {
-    const { cells, motions, motionsByModule } = projectBarData(data, selection(typeId!), { depth, moduleId, motionId, allMotions });
+    const { motions, motionsByModule } = projectBarData(data, selection(typeId!), { depth, moduleId, motionId, allMotions });
+    const domain = data ? matrixRows(data, new Set(motionsByModule.keys())) : [];
     moduleCount = motionsByModule.size;
-    rows = cells.map(cell => ({
-      category: depth === 4 ? cell.equipmentId : rowLabel(cell.equipmentId, cell.moduleId),
-      levels: [cell.equipmentId, cell.moduleId],
+    rows = domain.map(({ equipmentId, moduleId }) => ({
+      category: depth === 4 ? equipmentId : rowLabel(equipmentId, moduleId),
+      levels: [equipmentId, moduleId],
     }));
     series = motions.map(motion => {
       const modules = moduleType && new Set(modulesForMotion(moduleType, motion.id));
       const notApplicable = new Set<string>();
-      const points = cells.map((cell, index): ChartSeries['points'][number] => {
+      const points = domain.map(({ moduleId, observation }, index): ChartSeries['points'][number] => {
         const { category } = rows[index]!;
-        if (modules && !modules.has(cell.moduleId)) {
+        if (modules && !modules.has(moduleId)) {
           notApplicable.add(category);
           return [category, null];
         }
-        const checked = motionsByModule.get(cell.moduleId)!.includes(motion.id);
-        return [category, checked ? cell.motions[motion.id]?.value ?? null : null];
+        const checked = motionsByModule.get(moduleId)!.includes(motion.id);
+        return [category, checked ? observation?.motions[motion.id]?.value ?? null : null];
       });
       return { id: motion.id, name: motion.id, color: motion.color, kind: 'bar', points,
         ...(notApplicable.size ? { notApplicable } : {}) };

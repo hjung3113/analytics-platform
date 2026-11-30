@@ -128,8 +128,9 @@ function validateTableFilter(params: HwTimeTableFilter) {
 function tableEquipment(equipment: Parameters<typeof syntheticEquipmentIds>[0], params: HwTimeTableFilter) {
   const { motionEquipment } = params;
   const moduleType = typeOf(params).id;
-  const matching = syntheticEquipmentIds(equipment.filter(item => hasModuleType(item.equipmentId, moduleType)));
-  return motionEquipment === undefined ? matching : matching.filter(id => motionEquipment.includes(id));
+  const selected = motionEquipment === undefined ? undefined : new Set(motionEquipment);
+  return syntheticEquipmentIds(equipment.filter(({ equipmentId }) =>
+    (!selected || selected.has(equipmentId)) && hasModuleType(equipmentId, moduleType)));
 }
 
 function levelRows(equipmentIds: readonly string[], drill: HwTimeDrill) {

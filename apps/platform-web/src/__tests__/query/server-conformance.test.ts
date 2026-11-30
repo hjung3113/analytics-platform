@@ -444,6 +444,35 @@ describe('HW Time matrix equipment membership', () => {
 
   const pmModule = { moduleType: 'PM', drillModule: 'PM1' };
   const pmMotion = { ...pmModule, drillMotion: 'Chuck' };
+  it('includes a post-cap chart selection in the linked PM level, page and export', async () => {
+    const equipmentId = 'MEM-CVD-0147';
+    const params = { ...pmMotion, motionEquipment: [equipmentId] };
+    await asRole(GRANTED, async () => {
+      const unselected = await read('hwTime.levelRows', pmMotion);
+      expect(unselected).toMatchObject({ outcome: 'ok', data: { rows: expect.any(Array) } });
+      const { rows } = unselected.data as { rows: { equipmentId: string }[] };
+      const population = new Set(rows.map(row => row.equipmentId));
+      expect(population.size).toBe(24);
+      expect(population.has(equipmentId)).toBe(false);
+
+      const level = await read('hwTime.levelRows', params);
+      const paged = await read('hwTime.tableRows', { ...params, ...page });
+      const exported = await read('hwTime.exportRows', { ...params, ids: null, sorting: [] });
+      const selected = expect.objectContaining({ equipmentId });
+      const detailRows = Array.from({ length: 4 }, () => selected);
+      expect.soft(level).toMatchObject({ outcome: 'ok', data: { rows: detailRows, detail: { rows: detailRows } } });
+      expect.soft(paged).toMatchObject({ outcome: 'ok', data: { rows: detailRows, total: 4 } });
+      expect.soft(exported).toMatchObject({ outcome: 'ok', data: detailRows });
+      if (paged.outcome !== 'ok') return;
+      const pageRows = (paged.data as { rows: { id: string }[] }).rows;
+      const detail = (level.data as { detail: { rows: { id: string }[] } }).detail;
+      expect(detail.rows.map(row => row.id)).toEqual(pageRows.map(row => row.id));
+      expect(exported.data).toEqual(pageRows);
+      const byRowId = await read('hwTime.exportRows', { ...params, ids: [pageRows[0]!.id], sorting: [] });
+      expect(byRowId).toMatchObject({ outcome: 'ok', data: [pageRows[0]] });
+    });
+  });
+
   it.each([
     ['hwTime.matrix', { moduleType: 'PM' }],
     ['hwTime.motionStats', pmModule],

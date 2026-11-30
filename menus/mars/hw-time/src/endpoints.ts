@@ -167,9 +167,11 @@ export type HwTimeMatrix = {
    * Exactly the equipment in the applied population with the requested Module type,
    * in first-appearance order and without duplicates. Include members without measurements
    * or cells. Equipment absent here does not have the requested type.
-   * A successful matrix covers the entire applicable population. A missing cell means
-   * the measurement is missing. An adapter that would exceed its limit returns `too_large`.
-   * For Motion–Module applicability within a type, see `hwTime.hierarchy.modulesByMotion`.
+   * The row domain is this equipment membership × the Modules eligible for the current
+   * drill and checks. Motion–Module eligibility comes from `hwTime.hierarchy.modulesByMotion`.
+   * An omitted eligible cell is unmeasured. `limits.maxRows` counts equipment–Module
+   * observation cells. The adapter returns `too_large` if its cell limit or population
+   * gate is exceeded. The population gate can refuse a request below the cell limit.
    */
   equipment: string[];
   modules: string[];

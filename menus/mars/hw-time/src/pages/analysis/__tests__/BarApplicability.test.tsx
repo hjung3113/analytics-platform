@@ -72,6 +72,53 @@ it('distinguishes measured zero, an unmeasured Motion, and an absent Motion–Mo
   expect(values('PM1')).toEqual(['0.00', '—', '≥ 0.00 (Pump 미측정)']);
 });
 
+it.each([
+  { search: '&moduleType=PM', chartId: 'hw-current' },
+  { search: '&moduleType=PM&drillMotion=Chuck', chartId: 'hw-previous' },
+])('includes a member with an omitted cell in the table and CSV of $chartId', async ({ search, chartId }) => {
+  const sparse = (request: MenuQuery) => {
+    const response = answer(request);
+    if (request.endpoint !== 'hwTime.matrix') return response;
+    const matrix = fixtureMatrix('PM');
+    return { ...response, data: { ...matrix, cells: [matrix.cells[0]!] } };
+  };
+  const blobs: Blob[] = [];
+  class DownloadURL extends URL {
+    static createObjectURL(blob: Blob) { blobs.push(blob); return 'blob:hw-time'; }
+    static revokeObjectURL = vi.fn();
+  }
+  vi.stubGlobal('URL', DownloadURL);
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await renderOverview(search, sparse, { realChart: chartId });
+    const chart = within(await screen.findByRole('region', { name: chartId }));
+    fireEvent.click(await chart.findByRole('button', { name: '표로 보기' }));
+    const table = within(await chart.findByRole('table'));
+    const chuck = table.getByRole<HTMLTableCellElement>('columnheader', { name: /^Chuck/ });
+    const value = (equipment: string) => {
+      const row = table.queryByRole('row', { name: new RegExp(`${equipment} PM1`) });
+      return row && within(row).getAllByRole('cell')[chuck.cellIndex]?.textContent;
+    };
+    expect(value('MEM-PHOTO-0103')).toBe('2.00');
+    expect.soft(value('MEM-PHOTO-0105')).toBe('—');
+
+    fireEvent.click(chart.getByRole('button', { name: '내보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
+    expect(blobs).toHaveLength(1);
+    const csv = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blobs[0]!);
+    });
+    expect(csv).toMatch(/^MEM-PHOTO-0103,PM1,2,/m);
+    expect.soft(csv).toMatch(/^MEM-PHOTO-0105,PM1,,/m);
+  } finally {
+    download.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 const partialEquipment = 'MEM-CVD-0151';
 const completeEquipment = 'MEM-CVD-0150';
 const unmeasuredEquipment = 'MEM-CVD-0152';
