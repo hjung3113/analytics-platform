@@ -405,31 +405,84 @@ const harness: ServerConformanceHarness = {
 describeServerConformance('server boundary conformance — mock adapter', harness);
 
 describe('HW Time matrix equipment membership', () => {
+  const broadRooms = ['PHOTO', 'ETCH', 'CVD'];
+  const alternateEquipment = 'MEM-CVD-0150';
+  const alternateDrill = { moduleType: 'AL', drillModule: 'AL1', drillMotion: 'Equalize' };
+  const read = (endpoint: string, params: Record<string, unknown>, rooms = broadRooms) => {
+    const { spec } = endpoints.find(entry => entry.spec.id === endpoint)!;
+    const global = { ...emptyGlobal, ...harness.context, roomNames: rooms };
+    return adapter.menuQuery({ endpoint, context: projectContext(spec, global), params });
+  };
+
   it.each([
-    { moduleType: 'AL', rooms: ['CVD'], hasUnmeasuredEquipment: false },
-    { moduleType: 'AL', rooms: ['PHOTO', 'ETCH', 'CVD'], hasUnmeasuredEquipment: true },
-    { moduleType: 'PM', rooms: ['PHOTO', 'ETCH', 'CVD'], hasUnmeasuredEquipment: true },
-  ])('returns exactly the applied $moduleType members in $rooms', async ({ moduleType, rooms, hasUnmeasuredEquipment }) => {
+    { moduleType: 'AL', rooms: ['CVD'] },
+    { moduleType: 'AL', rooms: broadRooms },
+    { moduleType: 'PM', rooms: broadRooms },
+  ])('measures every applied $moduleType member in $rooms', async ({ moduleType, rooms }) => {
     const expected = EQUIPMENT.filter(item => item.site === 'MEM' && rooms.includes(item.room))
       .map(item => item.equipmentId)
-      .filter(id => (id === 'MEM-CVD-0150') === (moduleType === 'AL'));
-    const global = { ...emptyGlobal, ...harness.context, roomNames: rooms };
-    const read = (endpoint: string, params: Record<string, string>) => {
-      const { spec } = endpoints.find(entry => entry.spec.id === endpoint)!;
-      return adapter.menuQuery({ endpoint, context: projectContext(spec, global), params });
-    };
+      .filter(id => (id === alternateEquipment) === (moduleType === 'AL'));
     const { hierarchy, matrix } = await asRole(GRANTED, async () => ({
-      hierarchy: await read('hwTime.hierarchy', {}),
-      matrix: await read('hwTime.matrix', { moduleType }),
+      hierarchy: await read('hwTime.hierarchy', {}, rooms),
+      matrix: await read('hwTime.matrix', { moduleType }, rooms),
     }));
     expect(hierarchy.outcome, hierarchy.message).toBe('ok');
     expect(matrix.outcome, matrix.message).toBe('ok');
     expect(hierarchy).toMatchObject({ outcome: 'ok', data: expect.arrayContaining([expect.objectContaining({ id: moduleType })]) });
     expect(matrix).toMatchObject({ outcome: 'ok', data: { equipment: expected } });
-    const { cells } = matrix.data as { cells: { equipmentId: string }[] };
-    const equipmentWithCells = new Set(cells.map(cell => cell.equipmentId));
-    expect([...equipmentWithCells].every(id => expected.includes(id))).toBe(true);
-    expect(expected.some(id => !equipmentWithCells.has(id))).toBe(hasUnmeasuredEquipment);
+    const { cells, modules, limits } = matrix.data as {
+      cells: { equipmentId: string; moduleId: string; module: { value: number } }[];
+      modules: string[];
+      limits: { maxRows: number };
+    };
+    expect(cells.map(cell => [cell.equipmentId, cell.moduleId])).toEqual(
+      expected.flatMap(id => modules.map(moduleId => [id, moduleId])),
+    );
+    expect(cells.every(cell => Number.isFinite(cell.module.value))).toBe(true);
+    expect(cells.length).toBeLessThanOrEqual(limits.maxRows);
+  });
+
+  const pmModule = { moduleType: 'PM', drillModule: 'PM1' };
+  const pmMotion = { ...pmModule, drillMotion: 'Chuck' };
+  it.each([
+    ['hwTime.matrix', { moduleType: 'PM' }],
+    ['hwTime.motionStats', pmModule],
+    ['hwTime.runs', pmMotion],
+    ['hwTime.distribution', pmMotion],
+    ['hwTime.equipmentDays', pmMotion],
+  ] as const)('%s refuses 65 resolved equipment before generating observations', async (id, params) => {
+    const endpoint = endpoints.find(entry => entry.spec.id === id)!;
+    // Inject the oversized population at the grounded handler seam, after the adapter's Scope and time-domain checks.
+    const equipment = EQUIPMENT.filter(item => item.site === 'MEM');
+    const oversized = [...equipment, ...Array.from({ length: 65 - equipment.length }, (_, index) => ({
+      ...equipment[0]!, equipmentId: `MEM-PHOTO-${9000 + index}`,
+    }))];
+    const oversizedAdapter = createMockAdapter({ registry, permissions: registry.permissions, latency: 0, endpoints: [{
+      ...endpoint,
+      handle: input => endpoint.handle({ ...input, equipment: oversized }),
+    }] });
+    const global = { ...emptyGlobal, ...harness.context, roomNames: ['PHOTO'] };
+    const response = await asRole(GRANTED, () => oversizedAdapter.menuQuery({
+      endpoint: id, context: projectContext(endpoint.spec, global), params,
+    }));
+    expect(response.outcome).toBe('too_large');
+    expect(response.data).toBeNull();
+  });
+
+  const { drillMotion: _motion, ...alternateModule } = alternateDrill;
+  const alternateRow = { equipmentId: alternateEquipment };
+  it.each([
+    ['hwTime.motionStats', alternateModule, { rows: [expect.objectContaining({ judgement: expect.objectContaining({ value: expect.any(Number) }) })] }],
+    ['hwTime.runs', alternateDrill, { total: 24, daily: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
+    ['hwTime.distribution', alternateDrill, { total: 24, equipment: 1 }],
+    ['hwTime.equipmentDays', alternateDrill, { rows: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
+    ['hwTime.levelRows', { moduleType: 'AL' }, { rows: [expect.objectContaining(alternateRow)] }],
+    ['hwTime.tableRows', { moduleType: 'AL', ...page }, { rows: [expect.objectContaining(alternateRow)], total: 1 }],
+    ['hwTime.exportRows', { moduleType: 'AL', ids: null, sorting: [] }, [expect.objectContaining(alternateRow)]],
+  ] as const)('%s includes AL across PHOTO, ETCH and CVD', async (endpoint, params, data) => {
+    const response = await asRole(GRANTED, () => read(endpoint, params));
+    expect(response.outcome, response.message).toBe('ok');
+    expect(response.data).toMatchObject(data);
   });
 });
 

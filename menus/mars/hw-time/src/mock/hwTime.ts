@@ -1,4 +1,4 @@
-import { equipmentWithType, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
+import { hasModuleType, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
 /** Deterministic synthetic HW Time data. The package mock never reads real equipment names or records. */
 import { bucketStart, shift, type PageSort } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
@@ -127,7 +127,8 @@ function validateTableFilter(params: HwTimeTableFilter) {
 
 function tableEquipment(equipment: Parameters<typeof syntheticEquipmentIds>[0], params: HwTimeTableFilter) {
   const { motionEquipment } = params;
-  const matching = equipmentWithType(syntheticEquipmentIds(equipment), typeOf(params).id);
+  const moduleType = typeOf(params).id;
+  const matching = syntheticEquipmentIds(equipment.filter(item => hasModuleType(item.equipmentId, moduleType)));
   return motionEquipment === undefined ? matching : matching.filter(id => motionEquipment.includes(id));
 }
 

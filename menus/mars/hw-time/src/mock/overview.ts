@@ -3,11 +3,11 @@ import { equipmentWithType, moduleTypesOf, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS
 import { formatDateTime, normalizeSet, parseDateTime, type GlobalContext } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
 import {
-  HW_TIME_OVERVIEW_MAX_ROWS, HW_TIME_LENT_EQUIPMENT_LIMIT, hwTimeOverview, verdictCodec, validPanelDate,
+  HW_TIME_LENT_EQUIPMENT_LIMIT, hwTimeOverview, verdictCodec, validPanelDate,
   type HwTimeModuleType, type HwTimeDistribution, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimeMotionParams, type HwTimeMotionStats, type HwTimeRunParams, type HwTimeRuns, type HwTimeRunObservation,
 } from '../endpoints';
 import { htmBounds, judge, rollUp } from './htm';
-import { equipmentNumber as numberOfEquipment, syntheticEquipmentIds, syntheticUpperTail } from './syntheticEquipment';
+import { equipmentNumber as numberOfEquipment, OVERVIEW_EQUIPMENT_LIMIT, overviewEquipmentIds, syntheticUpperTail } from './syntheticEquipment';
 
 const RUNS_PER_EQUIPMENT = 24;
 const SAMPLE_LIMIT = 400;
@@ -95,18 +95,18 @@ function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
   return judge(params.moduleType, params.drillMotion, average);
 }
 
-function matrix(ids: string[], sampled: ReadonlySet<string>, params: HwTimeMatrixParams): HwTimeMatrix {
+function matrix(ids: string[], params: HwTimeMatrixParams): HwTimeMatrix {
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   return {
     equipment: ids, modules: [...type.modules],
     motions: type.motions.map(id => ({ id, color: MOCK_MOTION_COLORS[id]! })),
-    cells: ids.filter(id => sampled.has(id)).flatMap(equipmentId => type.modules.map(moduleId => {
+    cells: ids.flatMap(equipmentId => type.modules.map(moduleId => {
       const motions = Object.fromEntries(type.motions.map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
       const values = Object.values(motions);
       const total = values.some(j => j.value === null) ? null : values.reduce((sum, j) => sum + j.value!, 0);
       return { equipmentId, moduleId, motions, module: rollUp(total, values) };
     })),
-    limits: { maxRows: HW_TIME_OVERVIEW_MAX_ROWS },
+    limits: { maxRows: OVERVIEW_EQUIPMENT_LIMIT * type.modules.length },
   };
 }
 
@@ -200,16 +200,12 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
   }),
   defineMockEndpoint(hwTimeOverview.matrix, {
     validate: ({ params }) => validate(params, 'none'),
-    handle: ({ params, equipment }) => {
-      const population = [...new Set(equipment.map(item => item.equipmentId))];
-      const members = equipmentWithType(population, params.moduleType);
-      return matrix(members, new Set(syntheticEquipmentIds(equipment)), params);
-    },
+    handle: ({ params, equipment }) => matrix(equipmentWithType(overviewEquipmentIds(equipment), params.moduleType), params),
     isEmpty: data => data.equipment.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.motionStats, {
     validate: ({ params }) => validate(params, 'module'),
-    handle: ({ params, equipment }) => motionStats(equipmentWithType(syntheticEquipmentIds(equipment), params.moduleType), params),
+    handle: ({ params, equipment }) => motionStats(equipmentWithType(overviewEquipmentIds(equipment), params.moduleType), params),
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.runs, {
@@ -245,15 +241,15 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
     },
     handle: ({ params, context, equipment }) => {
       const exact = params.equipmentIds ?? (params.equipmentId === undefined ? undefined : [params.equipmentId]);
-      const ids = exact === undefined ? syntheticEquipmentIds(equipment)
-        : equipment.filter(item => exact.includes(item.equipmentId)).map(item => item.equipmentId);
+      const population = overviewEquipmentIds(equipment);
+      const ids = exact === undefined ? population : population.filter(id => exact.includes(id));
       return overviewRuns(equipmentWithType(ids, params.moduleType), params, context, { sample: true });
     },
     isEmpty: data => data.points.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.distribution, {
     validate: ({ params, context }) => validate(params, 'motion', context),
-    handle: ({ params, context, equipment }) => distribution(equipmentWithType(syntheticEquipmentIds(equipment), params.moduleType), params, context),
+    handle: ({ params, context, equipment }) => distribution(equipmentWithType(overviewEquipmentIds(equipment), params.moduleType), params, context),
     isEmpty: data => data.total === 0,
   }),
 ];

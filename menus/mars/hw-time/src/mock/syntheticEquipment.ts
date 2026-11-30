@@ -1,4 +1,4 @@
-import { EQUIPMENT, type Equipment } from '@ap/mock-server';
+import { EQUIPMENT, MockRequestError, type Equipment } from '@ap/mock-server';
 
 /** Rows per response: the first equipment the server resolved for the applied Scope/Condition/Selection. */
 export const MAX_EQUIPMENT_ROWS = 24;
@@ -7,6 +7,17 @@ export const MAX_EQUIPMENT_ROWS = 24;
  * shown row can become the equipment condition and a narrowed population keeps its rows (#2868). No resolved equipment means no rows. */
 export function syntheticEquipmentIds(equipment: readonly Equipment[]): string[] {
   return equipment.slice(0, MAX_EQUIPMENT_ROWS).map(item => item.equipmentId);
+}
+
+/** Covers the largest synthetic Site: four rooms with at most 16 equipment each. */
+export const OVERVIEW_EQUIPMENT_LIMIT = 64;
+
+export function overviewEquipmentIds(equipment: readonly Equipment[]): string[] {
+  const ids = [...new Set(equipment.map(item => item.equipmentId))];
+  if (ids.length > OVERVIEW_EQUIPMENT_LIMIT) {
+    throw new MockRequestError(`Overview population has ${ids.length} equipment, over the limit of ${OVERVIEW_EQUIPMENT_LIMIT}`, 'too_large');
+  }
+  return ids;
 }
 
 const NUMBER_BY_ID = new Map<string, number>();

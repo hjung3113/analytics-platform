@@ -152,7 +152,6 @@ export const hwTime = {
 } as const;
 
 // W-2329: overview contracts. Kept together for the parallel View integration.
-export const HW_TIME_OVERVIEW_MAX_ROWS = 96;
 export type HwTimeMatrixParams = { moduleType: string };
 export type HwTimeMotionParams = HwTimeMatrixParams & { drillModule: string };
 export type HwTimeRunParams = HwTimeMotionParams & { drillMotion: string; verdict?: HtmStatus; date?: string };
@@ -168,6 +167,8 @@ export type HwTimeMatrix = {
    * Exactly the equipment in the applied population with the requested Module type,
    * in first-appearance order and without duplicates. Include members without measurements
    * or cells. Equipment absent here does not have the requested type.
+   * A successful matrix covers the entire applicable population. A missing cell means
+   * the measurement is missing. An adapter that would exceed its limit returns `too_large`.
    * For Motion–Module applicability within a type, see `hwTime.hierarchy.modulesByMotion`.
    */
   equipment: string[];

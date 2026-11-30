@@ -22,6 +22,22 @@ const mixed = (request: MenuQuery) => {
     cells: matrix.cells.filter(cell => cell.equipmentId === matrix.equipment[0]).map(cell => ({ ...cell, equipmentId })) } };
 };
 
+it('shows a member with no cells as unmeasured in the step-one total', async () => {
+  const missing = (request: MenuQuery) => {
+    const response = mixed(request);
+    if (request.endpoint !== 'hwTime.matrix' || (request.params as { moduleType: string }).moduleType !== 'PM') return response;
+    return { ...response, data: { ...fixtureMatrix('PM'), equipment: [alternate], cells: [] } };
+  };
+  await renderOverview('&roomNames=CVD', missing, { targeted: false, realChart: 'hw-current' });
+  const chart = within(screen.getByRole('region', { name: 'hw-current' }));
+  fireEvent.click(await chart.findByRole('button', { name: '표로 보기' }));
+  const table = within(await chart.findByRole('table'));
+  const row = within(table.getByRole('row', { name: new RegExp(alternate) }));
+  const pm = table.getByRole<HTMLTableCellElement>('columnheader', { name: /^PM/ });
+  expect(row.getAllByRole('cell')[pm.cellIndex]?.textContent).toBe('—');
+  expect(row.getByRole('cell', { name: /^≥ .*\(PM 미측정\)$/ })).toBeTruthy();
+});
+
 it('shows complete step-one totals for the mixed CVD equipment', async () => {
   await renderOverview('&roomNames=CVD', mixed, { targeted: false, realChart: 'hw-current' });
   const chart = within(screen.getByRole('region', { name: 'hw-current' }));
