@@ -57,6 +57,22 @@ it('expires at 400 days of inactivity', async () => {
   await expect(other.open(addressStateId(href))).resolves.toEqual(missing);
 });
 
+it.each(['put', 'open'] as const)('rejects a cancelled %s without renewing the address', async operation => {
+  const { writer, other, setNow } = setup();
+  const id = addressStateId(href);
+  await writer.put(href);
+  setNow(ADDRESS_STATE_TTL_MS - 1);
+  const controller = new AbortController();
+  const reason = new Error('aborted');
+  controller.abort(reason);
+  const result = operation === 'put'
+    ? writer.put(href, { signal: controller.signal })
+    : other.open(id, controller.signal);
+  await expect(result).rejects.toBe(reason);
+  setNow(ADDRESS_STATE_TTL_MS);
+  await expect(other.open(id)).resolves.toEqual(missing);
+});
+
 it.each(['open', 'put'] as const)('extends expiry on %s', async operation => {
   const { writer, other, setNow } = setup();
   const id = addressStateId(href);

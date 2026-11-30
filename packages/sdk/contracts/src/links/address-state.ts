@@ -28,7 +28,11 @@ export function isAddressStateHref(href: unknown): href is string {
 export type AddressStateOpened = { menuId: string; href: string };
 export type AddressStateOpenResult = { ok: true; value: AddressStateOpened } | { ok: false; reason: 'unavailable' };
 
-/** Session-bound content-addressed storage. Transport failures reject. */
+/**
+ * Session-bound content-addressed storage. Transport failures reject.
+ * Honor the supplied AbortSignal on both operations. If it aborts, stop or settle the underlying request
+ * and reject the operation. Reject an already aborted signal before starting any transport.
+ */
 export type AddressStateStore = {
   /** A caller may supply its predicted id. The store always recomputes and refuses a mismatch. */
   put(href: string, options?: { id?: string; signal?: AbortSignal }): Promise<Result<{ id: string }>>;

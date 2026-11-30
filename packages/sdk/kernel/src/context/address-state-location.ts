@@ -11,6 +11,11 @@ const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 60000;
 const MAX_CONCURRENT_PUTS = 4;
 const PUT_TIMEOUT_MS = 10_000;
+const COPY_TIMEOUT_MS = 10_000;
+
+// A provider can recreate its location while the same store still has live requests.
+type PutSlots = { used: number; onRelease: Set<() => void> };
+const storeSlots = new WeakMap<AddressStateStore, PutSlots>();
 
 export const addressPath = (href: string) => href.split('?')[0] ?? '';
 
@@ -46,6 +51,10 @@ function isAcknowledged(row: AddressCacheRow | undefined) {
   return row?.acknowledgedAt != null && Date.now() - row.acknowledgedAt < ADDRESS_STATE_TTL_MS;
 }
 
+function isReadyToCopy(row: AddressCacheRow | undefined) {
+  return row?.pending === false && isAcknowledged(row);
+}
+
 /** Clears the durable address cache and outbox after the host confirms sign-out. */
 export function clearAddressStateCache(location: PlatformLocation, userId: string): void {
   createAddressStateCache(location.absoluteUrl('/'), userId).clear();
@@ -57,6 +66,9 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   const cache = createAddressStateCache(deployment, userId);
   const owner = JSON.stringify([deployment, userId]);
   const inFlight = new Map<string, { pending: Promise<void>; controller: AbortController }>();
+  const slots = storeSlots.get(store) ?? { used: 0, onRelease: new Set<() => void>() };
+  storeSlots.set(store, slots);
+  const cancelCopies = new Set<() => void>();
   const retries = new Map<string, { delay: number; at: number }>();
   let active = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -93,6 +105,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   }
 
   function send(id: string, href: string): Promise<void> {
+    slots.used++;
     const controller = new AbortController();
     const { signal } = controller;
     const aborted = new Promise<never>((_, reject) => {
@@ -119,11 +132,54 @@ export function createAddressStateLocation({ location: base, store, userId, canS
       throw error;
     }).finally(() => {
       clearTimeout(timeout);
-      inFlight.delete(id);
-      schedule(0);
     });
     inFlight.set(id, { pending, controller });
+    // The logical put can fail before an uncooperative store settles its transport.
+    void Promise.allSettled([request, pending]).then(() => {
+      inFlight.delete(id);
+      slots.used--;
+      for (const notify of slots.onRelease) notify();
+    });
     return pending;
+  }
+
+  async function waitForSlot(deadline: Promise<never>) {
+    let notify!: () => void;
+    const released = new Promise<void>(resolve => { notify = resolve; });
+    slots.onRelease.add(notify);
+    try {
+      await Promise.race([released, deadline]);
+    } finally {
+      slots.onRelease.delete(notify);
+    }
+  }
+
+  async function confirmPut(entry: { id: string; href: string }, raw: string) {
+    enqueue(entry.id, entry.href, 'observe');
+    let cancel!: () => void;
+    let timeout!: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<never>((_, reject) => {
+      cancel = () => reject(new Error('Address changed while storing'));
+      timeout = setTimeout(() => reject(new Error('Address state copy timed out')), COPY_TIMEOUT_MS);
+    });
+    cancelCopies.add(cancel);
+    try {
+      while (active && isCurrent() && base.read() === raw) {
+        if (isReadyToCopy(cache.get(entry.id))) return;
+        const ongoing = inFlight.get(entry.id);
+        if (ongoing && !ongoing.controller.signal.aborted) {
+          return await Promise.race([ongoing.pending, deadline]);
+        }
+        if (!ongoing && slots.used < MAX_CONCURRENT_PUTS) {
+          return await Promise.race([send(entry.id, entry.href), deadline]);
+        }
+        await waitForSlot(deadline);
+      }
+      throw new Error('Address changed while storing');
+    } finally {
+      clearTimeout(timeout);
+      cancelCopies.delete(cancel);
+    }
   }
 
   function flush() {
@@ -133,7 +189,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     }
     const now = Date.now();
     if (replacement && replacement.readyAt <= now) replacement = undefined;
-    if (inFlight.size >= MAX_CONCURRENT_PUTS) return;
+    if (slots.used >= MAX_CONCURRENT_PUTS) return;
     let next = Infinity;
     for (const { id, row } of cache.all()) {
       if (!row.pending || inFlight.has(id)) continue;
@@ -145,7 +201,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
       if (now < ready) next = Math.min(next, ready);
       else {
         void send(id, row.href).catch(() => { /* The persisted entry remains queued with backoff. */ });
-        if (inFlight.size >= MAX_CONCURRENT_PUTS) return;
+        if (slots.used >= MAX_CONCURRENT_PUTS) return;
       }
     }
     if (next < Infinity) schedule(next - now);
@@ -196,17 +252,20 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   }
 
   const location: PlatformLocation = {
-    ...base,
     read() {
       const raw = base.read();
       return raw === null ? null : resolved(raw)?.href ?? raw;
     },
     push: (href, state) => write('push', href, { state }),
     replace: (href, options) => write('replace', href, options),
+    ...(base.readState && { readState: () => base.readState?.() }),
+    ...(base.go && { go: (delta: number) => base.go?.(delta) }),
+    href: url => base.href(url),
+    absoluteUrl: url => base.absoluteUrl(url),
   };
 
   return {
-    location, store, observe, samePath, readVisible: base.read,
+    location, store, observe, samePath, readVisible: () => base.read(),
     legacyHref(href: string) {
       if (base.read() !== href || !canStore(href)) return;
       const query = href.indexOf('?');
@@ -225,27 +284,14 @@ export function createAddressStateLocation({ location: base, store, userId, canS
         if (canStore(raw) && isOversizedV1(raw)) return base.absoluteUrl(raw);
         throw new Error('No current state address');
       }
-      if (!isAcknowledged(cache.get(entry.id))) {
-        enqueue(entry.id, entry.href, 'observe');
-        while (active && isCurrent() && base.read() === raw) {
-          const ongoing = inFlight.get(entry.id);
-          if (ongoing) {
-            await ongoing.pending;
-            break;
-          }
-          if (isAcknowledged(cache.get(entry.id))) break;
-          if (inFlight.size < MAX_CONCURRENT_PUTS) {
-            await send(entry.id, entry.href);
-            break;
-          }
-          await Promise.race(Array.from(inFlight.values(), ({ pending }) => pending.catch(() => {})));
-        }
-      }
+      if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(entry, raw);
       if (!active || !isCurrent() || base.read() !== raw) throw new Error('Address changed while storing');
       return base.absoluteUrl(raw);
     },
     start() {
       active = true;
+      const onRelease = () => schedule(0);
+      slots.onRelease.add(onRelease);
       observe();
       window.addEventListener('online', flushNow);
       const hidden = () => { if (document.visibilityState === 'hidden') flushNow(); };
@@ -253,6 +299,8 @@ export function createAddressStateLocation({ location: base, store, userId, canS
       schedule(0);
       return () => {
         active = false;
+        slots.onRelease.delete(onRelease);
+        for (const cancel of cancelCopies) cancel();
         for (const { controller } of inFlight.values()) controller.abort();
         clearTimeout(timer);
         window.removeEventListener('online', flushNow);
