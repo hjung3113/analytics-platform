@@ -86,7 +86,7 @@ export function useDecidePermissionRequest(
     },
     retry: false,
     onSettled: (data, _error, _args, boundary) => {
-      if (isCurrentAdminData(queryClient, boundary)) onSettled?.(data !== undefined && canAcceptAdminWrite(queryClient, boundary));
+      onSettled?.(data !== undefined && canAcceptAdminWrite(queryClient, boundary));
     },
     onMutate: () => adminDataBoundary(queryClient),
     onSuccess: async (data, args, boundary) => {

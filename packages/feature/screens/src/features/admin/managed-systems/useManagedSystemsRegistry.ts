@@ -27,7 +27,6 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   resolved: ResolveActorsResponse | undefined;
   listQuery: { isPending: boolean; isError: boolean; isFetching: boolean; error: unknown };
   diagnosticsQuery: ReturnType<typeof useDefaultDiagnostics>;
-  requestsCount: number | undefined;
   invalidate: () => Promise<void>;
 } {
   const queryClient = useQueryClient();
@@ -40,15 +39,6 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   const areasQuery = useQuery({
     queryKey: ['analytics-areas', { includeArchived }] as const,
     queryFn: ({ signal }) => fetchEveryAnalyticsAreaPage({ includeArchived, signal }),
-    retry: false,
-  });
-  const admin = useWorkspaceAdmin();
-  const requestsKey = ['permission-requests', 'all'] as const;
-  const requestsQuery = useQuery({
-    queryKey: requestsKey,
-    queryFn: ({ signal }) => readAdminList(queryClient, requestsKey,
-      () => fetchPermissionRequestsAllViaClient(signal), { signal }),
-    enabled: admin.listEnabled,
     retry: false,
   });
 
@@ -110,9 +100,27 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
       error: listQuery.error,
     },
     diagnosticsQuery,
-    requestsCount: admin.allowed && requestsQuery.isSuccess ? requestsQuery.data.count : undefined,
     invalidate,
   };
+}
+
+/**
+ * The page's pending permission-request count. Mount it above the `workspace.admin` gate so the shared admin-list
+ * recovery owns its retry while the gate rechecks; every other registry read stays inside the gate body
+ * (`useManagedSystemsRegistry`), so a gate close cancels it and a late answer cannot outlive the loss.
+ */
+export function useManagedSystemsRequestsCount(): number | undefined {
+  const queryClient = useQueryClient();
+  const admin = useWorkspaceAdmin();
+  const requestsKey = ['permission-requests', 'all'] as const;
+  const requestsQuery = useQuery({
+    queryKey: requestsKey,
+    queryFn: ({ signal }) => readAdminList(queryClient, requestsKey,
+      () => fetchPermissionRequestsAllViaClient(signal), { signal }),
+    enabled: admin.listEnabled,
+    retry: false,
+  });
+  return admin.allowed && requestsQuery.isSuccess ? requestsQuery.data.count : undefined;
 }
 
 export function useRegistryActorOptions(managedSystemId: string | undefined, reviewer: boolean) {
