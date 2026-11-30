@@ -1,6 +1,5 @@
 import type { GroupMember, Result, SavedViewDraft, SavedViewKey, SavedViewStore } from '@ap/contracts';
-import { plainCall, TransportError, type CallContext } from '../calls/calls.js';
-import { newRequestId } from '../calls/correlation.js';
+import { commandGeneration, plainCall, TransportError, type CallContext } from '../calls/calls.js';
 import { isSavedViewCommand, responseGuards, withinCommandBounds, type SavedViewOp } from './guards.js';
 
 /** ADR-0099 section 3: one strict command endpoint; the actor is the cookie session and is never on the wire. */
@@ -58,8 +57,7 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
   /** Reads reject a sanitized TransportError; a request for another actor's key never leaves the browser, nor any request after confirmed loss. */
   async function read<T>(key: Pick<SavedViewKey, 'userId'> | null, op: SavedViewOp, fields: Record<string, unknown>, empty: T, signal?: AbortSignal): Promise<T> {
     if (key && key.userId !== actor()) return empty;
-    const generation = context.store.generation();
-    if (generation === null) throw new TransportError('session_expired', newRequestId());
+    const generation = commandGeneration(context);
     const outcome = await settle(post(op, fields, signal));
     return sameSession(generation, outcome) as T;
   }

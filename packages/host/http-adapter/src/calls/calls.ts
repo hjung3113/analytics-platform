@@ -1,4 +1,5 @@
 import { isRecord, PORT_ERROR_CODES, PortError, type ActionResponse, type ApiResponse, type MenuAction, type PortErrorCode } from '@ap/contracts';
+import { newRequestId } from './correlation.js';
 import { abortError, parseJson, type Parsed, type Raw, type SendRequest, type Transport } from './transport.js';
 import type { SessionStore } from '../session/session.js';
 import { safeMessage, toActionResponse, toEnvelope } from '../validate.js';
@@ -137,6 +138,30 @@ export async function plainCall(context: CallContext, request: Omit<SendRequest,
   const raw = await send(context, request, options);
   if (raw.kind === 'aborted') throw abortError();
   return plainResult(raw);
+}
+
+/** The live session generation a command is bound to. After confirmed loss nothing is sent. */
+export function commandGeneration(context: CallContext): number {
+  const generation = context.store.generation();
+  if (generation === null) throw new TransportError('session_expired', newRequestId());
+  return generation;
+}
+
+/** One versioned `/commands` POST with the CSRF token, never resent. Transport failures reject; each store keeps its own policy. */
+export function sendCommand(context: CallContext, path: string, command: Record<string, unknown>, signal?: AbortSignal): Promise<PlainReply> {
+  return plainCall(context, { method: 'POST', path, body: { version: 1, ...command } }, { csrf: true, signal });
+}
+
+/**
+ * The checks every `/commands` reply passes. Synchronous, so a store runs it right after its own last await and the
+ * public promise settles with no gap a session change could slip into: a reply the caller stopped waiting for is an
+ * abort, a reply that crossed a session change is `session_expired`, and a reply the guard refuses is `invalid_response`.
+ */
+export function finishCommand<T>(context: CallContext, reply: PlainReply, guard: (value: unknown) => value is T, { generation, signal }: { generation: number; signal?: AbortSignal | undefined }): T {
+  signal?.throwIfAborted();
+  if (context.store.generation() !== generation) throw new TransportError('session_expired', reply.correlationId);
+  if (!guard(reply.value)) throw new TransportError('invalid_response', reply.correlationId);
+  return reply.value;
 }
 
 /** A PortError `field` names an input field; anything that does not look like one is dropped (same reason as `safeMessage`). */
