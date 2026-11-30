@@ -25,7 +25,7 @@ export const manifests: MenuEntry[] = [
       source: HW_TIME_TREND,
       context: {
         scopeId: { kind: 'context', key: 'scopeId' }, time: { kind: 'context', key: 'time' },
-        roomNames: { kind: 'context', key: 'roomNames' }, condition: { kind: 'context', key: 'condition' },
+        roomNames: { kind: 'context', key: 'roomNames' }, line: { kind: 'context', key: 'line' }, condition: { kind: 'context', key: 'condition' },
         prcGroup: { kind: 'context', key: 'prcGroup' },
         selection: { kind: 'value', key: 'equipmentIds' },
       },

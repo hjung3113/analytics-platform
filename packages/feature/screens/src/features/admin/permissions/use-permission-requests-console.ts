@@ -52,7 +52,7 @@ export function usePermissionRequestsConsole({
     queryFn: ({ signal }) =>
       readAdminList(queryClient, permissionRequestsReviewKey, { requests: [], count: 0 }, () =>
         fetchPermissionRequestsAllViaClient({ status: 'all', signal }),
-      ),
+      { signal }),
     retry: false,
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
@@ -161,7 +161,7 @@ export function usePermissionRequestsConsole({
     managedSystemNames,
     approvalSystemNames,
     systemNamesRead: { isFetching: managedSystemsQuery.isFetching, retry: () => void managedSystemsQuery.refetch() },
-    isPending: query.isPending,
+    isPending: query.isPending && !denied,
     isError: query.isError,
     isDenied: denied,
     handleTabChange,

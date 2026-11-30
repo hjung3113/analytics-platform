@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GroupedSelectionList, type GroupedSelectionListProps } from '../GroupedSelectionList';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const groups = [
   { id: 'g', label: 'Group', items: [
     { id: 'a', label: 'Alpha', description: 'First description' },
@@ -111,6 +111,23 @@ describe('GroupedSelectionList opt-in options (#2405)', () => {
 });
 
 describe('GroupedSelectionList single field header (#2409)', () => {
+  it('announces required state and submits a regular form after one option is selected', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const submit = vi.fn();
+    function Form() {
+      const [value, onChange] = useState<string | null>(null);
+      return <form onSubmit={event => { event.preventDefault(); submit(value); }}>
+        <GroupedSelectionList mode="single" header="field" groups={groups.slice(0, 1)} value={value} onChange={onChange} aria-label="Choice" required />
+        <button type="submit">Save</button>
+      </form>;
+    }
+    render(<Form />);
+    expect(screen.getByRole('radiogroup', { name: 'Choice' })).toHaveAttribute('aria-required', 'true');
+    expect(screen.getByText('· 필수')).toBeVisible();
+    await userEvent.click(screen.getByRole('radio', { name: 'Alpha' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(submit).toHaveBeenCalledExactlyOnceWith('a');
+  });
   const lone = [{ id: 'g', label: 'Group', items: [{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta', disabledReason: 'Restricted' }] }];
   it('drops the selection line and puts a lone group heading above the search', () => {
     render(<GroupedSelectionList mode="single" header="field" groups={lone} value="a" onChange={() => {}} aria-label="Choice" />);

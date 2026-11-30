@@ -367,12 +367,13 @@ pagination. Grant items contain `id`, `actor_id`, `capability`,
 `managed_system_id`, `granted_by_actor_id`, `granted_at`, and `expires_at`.
 Only rows with `revoked_at IS NULL`, proposed `superseded_at IS NULL`, and no
 expiry or a future expiry are returned. A department-rule row also carries
-`authorizes`: `false` when the department-rule policy now excludes it from
-authorization (the capability became sensitive or is no longer registered), `true`
-when it still passes that policy. An excluded row stays listed for inspection and
-revoke; a valid direct grant or approval of the same tuple replaces it (a removed
-declaration is still refused as `validation.unknown_capability`). `true` is not a
-full access decision: scope, catalog, role, denies and token gates still apply.
+`authorizes`: `true` when the row meets the
+[department-rule eligibility policy](../05-permission-policy.md#department-rule-policy),
+`false` when that policy now excludes it. An excluded row stays listed for
+inspection and revoke; replacement by a direct grant or approval follows the
+same policy (a removed declaration is still refused as
+`validation.unknown_capability`). `true` is not a full access decision: scope,
+catalog, role, denies and token gates still apply.
 Other rows omit it.
 Deny items contain `id`, `actor_id`, `capability`,
 `managed_system_id`, `reason`, `created_by_actor_id`, and `created_at`; only
@@ -956,29 +957,9 @@ absent scope values. `includes_managed_system` indicates whether the rule
 carries a Managed System scope. When true, a null `managed_system_id` selects
 workspace-wide scope for capabilities that support it.
 
-Department names are trimmed and matched exactly, including case. A group
-with `scope.read` requires a catalog Site or Site · room. A mixed group uses
-that scope for `scope.read` and the selected Managed System scope for its
-other capabilities. Login revalidates each row for the recipient and keeps an
-existing active row for the same capability and scope. It records one
-`rule_grant` per rule that creates rows, with the rule, group, recipient and
-new grant IDs and the department. Each new row keeps both provenance IDs.
-A rule-step deadlock retries the login transaction once; a second rule-step
-deadlock discards the rule batch while still issuing the session.
-
-When login supplies a known department from the ID Token or UserInfo, it first
-revokes the recipient's active rule-origin grants for other departments, including
-grants from deleted rules. Grants from the current department and grants without
-rule provenance stay active. Missing or blank claims and failed UserInfo lookups
-leave grants unchanged when the department is unknown. Login then applies matching
-live rules, so returning to a department can grant access again. Other open
-sessions lose the revoked access on their next request.
-
-Each rule batch that revokes grants writes one `rule_revoke` event with
-`rule_id`, `group_id`, `department` (the rule's department),
-`current_department`, `grantee_actor_id`, and `grant_ids`. The rule creator
-is the revoking actor. The standard per-grant revocation audit and notification
-also apply.
+Matching, automatic grants and revocation at login, eligibility for
+authorization, and audit events follow the
+[department rule policy](../05-permission-policy.md#department-rule-policy).
 
 - `403 permission.denied` for a caller without `workspace.admin`.
 - `404 not_found.record` for a missing or archived group, a missing or
@@ -988,14 +969,3 @@ also apply.
   or a scope the group cannot use. Editing a linked group to add either
   restricted capability or archiving a group with live rules also returns
   this code.
-
-Creation and deletion write `permission_department_rule_created` and
-`permission_department_rule_deleted`. Deleting a rule stops future grants
-from it and leaves existing grants in place. The grant rows retain the deleted
-rule ID for later login reconciliation.
-
-At authorization time, a grant with department-rule provenance is eligible
-only while its capability is registered, non-sensitive, and different from
-`workspace.admin`. Reclassification affects existing sessions on their next
-permission check and preserves the stored grant row. Manually granted rows
-continue to follow the ordinary permission checks.

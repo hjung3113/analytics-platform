@@ -423,6 +423,18 @@ Domain responses treat `grant_revoked` and `grant_expired` like `no_grant`
 (`isRequestableDenial`, #775); paths keyed on `requestable !== null` (Survey
 results and follow-up) include `requestable_permission` for them.
 
+## Department Rule Policy
+
+A workspace rule links a department to an operator Permission Group and its grant scope; workspace admins manage rules in 운영 콘솔 → 권한 → 부서 규칙 (HTTP contract: [Department rules API](api/permissions.md#department-rules)).
+
+- **Eligible groups and scopes.** The group must be a non-personal operator group whose capabilities are all registered, non-sensitive and other than `workspace.admin`. A group with `scope.read` requires a catalog Site or Site · room scope. A mixed group uses that scope for `scope.read` and the selected Managed System scope for its other capabilities. While a live rule links a group, editing the group to add a sensitive capability or `workspace.admin`, or archiving it, is refused.
+- **Matching.** Department names are trimmed and matched exactly, including case. Login reads the department from the ID Token or UserInfo (claim setting: [OIDC department claim](../../../ops/platform-api/docs/release/oidc-and-images.md#company-idp-and-kubernetes-configuration)); a missing, blank or unusable value, or a failed UserInfo lookup, leaves the department unknown.
+- **Revoke, then grant, at login.** With a known department, login first revokes the recipient's active rule-origin grants for other departments, including grants from deleted rules. Grants from the current department and grants without rule provenance stay active. Login then applies matching live rules without approval: it revalidates each row for the recipient and keeps an existing active row for the same capability and scope, so returning to a department can grant access again. Each new row keeps both rule and group provenance. An unknown department leaves grants unchanged. Other open sessions lose revoked access on their next request.
+- **Deadlock.** A rule-step deadlock retries the login transaction once; a second rule-step deadlock discards the rule batch while still issuing the session.
+- **Deleting a rule** stops future grants from it and leaves existing grants in place. The grant rows retain the deleted rule ID for later login reconciliation.
+- **Authorization.** A grant with department-rule provenance is eligible only while its capability is registered, non-sensitive and different from `workspace.admin` (`isGrantEligibleForAuthorization`). Reclassification affects existing sessions on their next permission check and preserves the stored grant row for inspection and revoke. A valid direct grant or approval of the same tuple replaces an ineligible rule-origin row, keeping predecessor history. Manually granted rows follow the ordinary permission checks.
+- **Audit.** Creation and deletion write `permission_department_rule_created` and `permission_department_rule_deleted`. Login records one `rule_grant` per rule that creates rows, with the rule, group, recipient, new grant IDs and department. Each rule batch that revokes grants writes one `rule_revoke` with `rule_id`, `group_id`, `department` (the rule's department), `current_department`, `grantee_actor_id` and `grant_ids`; the rule creator is the revoking actor, and the standard per-grant revocation audit and notification also apply.
+
 ## Summary-Visible Contract
 
 When entity link visibility is `summary_visible`, the target module returns a safe summary.

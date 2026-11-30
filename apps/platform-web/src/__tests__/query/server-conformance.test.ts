@@ -184,7 +184,13 @@ const OVERSIZE_PARAMS: Record<string, Record<string, unknown>> = { 'configuratio
 // `knowledge.catalog.manage` on top of `platform:view`, and the kit's granted account holds `platform:view` only, so it is answered
 // `forbidden` where the kit wants `ok` or `empty`. `menus/log-dev/log-knowledge/src/mock/topview.test.ts` covers the refusal and the manager answer.
 const LEFT_OUT = new Set(['logKnowledge.topViewRevisionOptions']);
-const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => ({ spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id], ...(spec.id.startsWith('eqv.topview-') ? { context: EQV_CONTEXT } : {}) }));
+const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => {
+  const context = spec.id.startsWith('eqv.topview-') ? EQV_CONTEXT : undefined;
+  return {
+    spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id],
+    context: spec.id.startsWith('hwTime.') ? { roomNames: ['PHOTO'] } : context,
+  };
+});
 // One fixed action checks the mock write engine independently of the registered menu actions (ADR-0054).
 // existing analytics menu; the version counter is the stored row the handler bumps and `currentVersion` reads.
 const trendSpec = endpoints.find(({ spec }) => spec.id === 'analytics.productivity.trend')!.spec;

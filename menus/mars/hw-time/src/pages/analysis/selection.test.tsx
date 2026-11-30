@@ -158,7 +158,7 @@ it('leaves the table unfiltered when the source module has none of the selected 
 
 it('leaves the table unfiltered when every Motion is unchecked', async () => {
   await renderOverview(workspace + '&motion=~none' + selection(['MEM-PHOTO-0105']), answer, { waitForData: false });
-  expect(screen.getByText('선택한 항목 없음')).toBeTruthy();
+  expect(await screen.findByText('선택한 항목 없음')).toBeTruthy();
   expect(filter()).toEqual(['MEM-PHOTO-0105']);
   await waitFor(() => expect(tableReads()).toHaveLength(2));
   for (const endpoint of ['hwTime.levelRows', 'hwTime.tableRows']) {
@@ -209,7 +209,7 @@ it.each(['ok', 'error'] as const)('waits for an unpinned matrix (%s) before read
   expect(matrixReads()).toHaveLength(1);
   const context = {
     scopeId: 'MEM', from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00',
-    roomNames: null, prcGroups: null, condition: null, membershipBasis: null, selection: null,
+    roomNames: ['PHOTO'], lineNames: null, prcGroups: null, condition: null, membershipBasis: null, selection: null,
   };
   const params = { moduleType: 'PM', ...(outcome === 'error' ? { motionEquipment: ['MEM-PHOTO-0105'] } : {}) };
   expect(tableReads().filter(request => request.endpoint === 'hwTime.levelRows')).toEqual([
@@ -223,7 +223,7 @@ it.each(['ok', 'error'] as const)('waits for an unpinned matrix (%s) before read
 
 it('keeps the table loaded when Back restores an unavailable equipment chip on a table-only link', async () => {
   await renderOverview(tableOnlyLink, answer, { waitForData: false, showSelectionChips: true });
-  const panel = within(screen.getByRole('region', { name: 'panel table' }));
+  const panel = within(await screen.findByRole('region', { name: 'panel table' }));
   const loadedTable = await panel.findByRole('table');
   expect(tableReads().map(read => read.endpoint).sort()).toEqual(['hwTime.levelRows', 'hwTime.tableRows']);
   const before = tableReads().length;
@@ -440,7 +440,7 @@ it('stores the same held table input through panel settings and New Panel', asyn
 it.each([['New Panel', heldFromNewPanel], ['panel settings', heldFromSettings]])('reopens the held table input stored through %s', async (_path, panels) => {
   const app = await renderHeldViews([testSavedView({
     id: 'held', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
-    context: { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: heldPage, chartOptions: {}, layout: null, panels,
+    context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: heldPage, chartOptions: {}, layout: null, panels,
   })]);
   await act(async () => { expect(await app.views.select('held')).toMatchObject({ ok: true }); });
   await followsTo('MEM-PHOTO-0105');
@@ -470,7 +470,7 @@ it('keeps a restored held table and the drawn chart it names across a drill up, 
   const held: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
     inputs: [{ key: 'motionEquipment', from: 'moduleMotions.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] } }] };
   const store = createFakeSavedViewStore([testSavedView({ id: 'saved', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
-    context: { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'MEM-PHOTO-0103']],
+    context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'MEM-PHOTO-0103']],
     chartOptions: {}, layout: null, panels: { version: 1, instances: [chart, held] } })]);
   let views!: SavedViews;
   function Probe() { views = useSavedViews(); return null; }
@@ -538,7 +538,7 @@ it.each(['following first', 'held first'] as const)('shows both raw table bodies
       inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] } }] };
     const source: PanelInstance = { id: 'held-source', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [{ key: 'motionEquipment', dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
     const store = createFakeSavedViewStore([testSavedView({ id: 'saved', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
-      context: { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'MEM-PHOTO-0103']],
+      context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'MEM-PHOTO-0103']],
       chartOptions: {}, layout: null, panels: { version: 1, instances: [held, source] } })]);
     let views!: SavedViews;
     function Probe() { views = useSavedViews(); return null; }

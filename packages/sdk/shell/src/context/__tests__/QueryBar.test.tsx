@@ -584,11 +584,11 @@ it('no server anchor: the custom range editor starts blank', async () => {
 });
 
 function Body() { const query = useMenuQuery(endpoint, null); return <QueryView query={query}>{() => <span>result</span>}</QueryView>; }
-function mountPage(query: string, collapsed: boolean, completed = false, options?: { defaultRangeTo?: PlatformAdapter['defaultRangeTo'] }) {
+function mountPage(query: string, collapsed: boolean, completed = false, options?: { defaultRangeTo?: PlatformAdapter['defaultRangeTo'] }, pageRegistry = registry) {
   window.history.replaceState(null, '', `/?scopeId=MEM${query}`);
   if (collapsed) localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'true');
   const session = testSession(['platform:view']);
-  render(<I18nProvider><PlatformProvider registry={registry} slots={{ contextBar: <GlobalContextBar /> }} adapter={testAdapter({ session: () => session, defaultRangeTo: () => '2026-01-01T09:31:22', menuQuery: send, listEquipmentFacts: async () => ({ version: '1', items: [{ equipmentId: 'E1', room: 'PHOTO', axes: {} }] }), ...options })}><Probe /><PlatformPage layout="fill" queryResult={completed ? { status: 'done', completedAt: 1_800_000_000_000 } : undefined}><Body /></PlatformPage></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider registry={pageRegistry} slots={{ contextBar: <GlobalContextBar /> }} adapter={testAdapter({ session: () => session, defaultRangeTo: () => '2026-01-01T09:31:22', menuQuery: send, listEquipmentFacts: async () => ({ version: '1', items: [{ equipmentId: 'E1', room: 'PHOTO', axes: {} }] }), ...options })}><Probe /><PlatformPage layout="fill" queryResult={completed ? { status: 'done', completedAt: 1_800_000_000_000 } : undefined}><Body /></PlatformPage></PlatformProvider></I18nProvider>);
 }
 const STRIP = { name: '적용된 조회 조건' };
 const idleBody = () => screen.getAllByRole('status').find(node => node.textContent?.includes('아직 조회하지 않았습니다'))!;
@@ -602,6 +602,17 @@ it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the process fa
   expect(within(dialog).getByRole('button', { name: /공정 1개/ })).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
   await waitFor(() => expect(within(region()).getByRole('button', { name: '공정을 선택하세요' })).toHaveFocus());
+});
+it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the target picker from the %s alternative-condition button', async (_place, region) => {
+  const targetRegistry = createRegistry({
+    groups: registry.groups, spaces: registry.spaces,
+    menus: registry.menus.map(menu => ({ ...menu, query: { mode: 'apply' as const, required: { anyContext: ['roomNames', 'selection'] } } })),
+  });
+  mountPage('&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', false, false, undefined, targetRegistry);
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(within(region()).getByRole('button', { name: '대상을 선택하세요' }));
+  expect(await screen.findByRole('dialog', { name: '대상' })).toBeVisible();
 });
 function barRegion() { return screen.getByRole('region', { name: '조회 조건' }); }
 it('moves focus to a genuinely missing period from the idle body', async () => {

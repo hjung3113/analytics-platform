@@ -18,6 +18,8 @@ export type EndpointSpec<P, T> = {
   context: Partial<Record<ContextKey, Exclude<Capability, 'unsupported'>>>;
   /** Applied Context fields that must be semantically present (empty sets remain present). */
   requiredContext?: readonly ContextKey[];
+  /** At least one of these applied Context keys must be present. Explicit empty sets count. */
+  requiredAnyContext?: readonly ContextKey[];
   /** Assessment kinds for which the server returns exactly one assessment each. */
   kinds: readonly AssessmentKind[];
   /**

@@ -13,10 +13,17 @@ const registry = createRegistry({  permissions: [menuPermission('analytics:view'
 const session = testSession(['analytics:view', 'platform:view']);
 const adapter = testAdapter({ session: () => session });
 const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>{children}</PlatformProvider></I18nProvider>;
+const fixtureHierarchy = [
+  { id: 'PM', modules: ['PM1', 'PM2', 'PM3', 'PM4'], motions: ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'] },
+  { id: 'TR', modules: ['TR1', 'TR2'], motions: ['Pick', 'Place'] },
+  { id: 'LK', modules: ['LK1', 'LK2'], motions: ['Pump'] },
+].map(type => ({
+  ...type, modulesByMotion: Object.fromEntries(type.motions.map(motion => [motion, type.modules])),
+}));
 function setup(search = '') {
   vi.stubGlobal('localStorage', memoryStorage());
   window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM${search}`);
-  return renderHook(() => ({ ...useHwTimeFilter(), align: usePlatform().pageParam('align'), moduleKey: usePlatform().pageParams('module') }), { wrapper });
+  return renderHook(() => ({ ...useHwTimeFilter(fixtureHierarchy), align: usePlatform().pageParam('align'), moduleKey: usePlatform().pageParams('module') }), { wrapper });
 }
 const address = () => new URLSearchParams(window.location.search);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -24,7 +31,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe('shared HW Time filter', () => {
   it('reads every value as checked when the keys are absent', () => {
     const { result } = setup();
-    expect(result.current.moduleType.id).toBe('PM');
+    expect(result.current.moduleType?.id).toBe('PM');
     expect(result.current.modules).toEqual(['PM1', 'PM2', 'PM3', 'PM4']);
     expect(result.current.motions).toEqual(['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer']);
     expect(result.current.empty).toBe(false);
@@ -35,7 +42,7 @@ describe('shared HW Time filter', () => {
     expect(result.current.motions).toEqual(['Chuck']);
     expect(address().has('module')).toBe(false);
     expect(address().has('motion')).toBe(false);
-    expect(result.current.selectionFor('TR')).toEqual({ modules: ['TR2'], motions: ['Place'] });
+    expect(result.current.selectionFor('TR')).toEqual({ modules: ['TR2'], motions: ['Place'], motionsByModule: new Map([['TR2', ['Place']]]) });
   });
   it('writes ~none when everything is unchecked and drops the key when everything is checked again', () => {
     const { result } = setup('&moduleType=LK');
@@ -71,7 +78,7 @@ describe('shared HW Time filter', () => {
     expect(result.current.unusable).toEqual(['PM9', 'XX/Spin']);
     expect(result.current.modules).toEqual(['PM1', 'PM2']);
   });
-  it.each(['moduleType=nope', 'module=~none&module=PM1', 'module=~all', 'motion=PM/Pump&motion=PM/Pump', 'module=', 'split=recipe', 'split='])('rejects %s until explicit recovery', query => {
+  it.each(['module=~none&module=PM1', 'module=~all', 'motion=PM/Pump&motion=PM/Pump', 'module=', 'split=recipe', 'split='])('rejects %s until explicit recovery', query => {
     const { result } = setup(`&${query}&align=1`);
     expect(result.current.invalid).toHaveLength(1);
     act(() => result.current.recover());

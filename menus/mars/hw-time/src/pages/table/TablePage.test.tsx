@@ -42,7 +42,7 @@ const subRows = (motions: string[], nullAt: (n: number) => boolean, meg: boolean
 ]);
 const block = (ids: string[], rows: HwTimeRow[]) => ({ series: ids.map(id => ({ id, name: id, color: 'chart-blue' })), rows, totals: { values: {}, total: null } });
 const levelData = (module?: string, motion?: string): HwTimeLevelData => {
-  if (!module) return { ...block(MODULES, equipmentRows()), level: 0, limits: { maxRows: 120 } };
+  if (!module) return { ...block(MODULES, equipmentRows()), level: 0, moduleType: 'PM', limits: { maxRows: 120 } };
   if (!motion) return { ...block(MOTIONS, subRows(MOTIONS, n => module === 'PM3' && n === 2, true)), level: 1, limits: { maxRows: 120 } };
   const context = block(MOTIONS, subRows(MOTIONS, () => false, false));
   const rows = module === 'PM4' && motion === 'Vent' ? [] : subRows([motion], n => module === 'PM3' && n === 2, false);
@@ -81,7 +81,7 @@ function DetailSlotHost() {
   return <aside ref={slot.ref} aria-label="상세 패널" />;
 }
 async function renderPage(search = '', { linked = false } = {}) {
-  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00${search}`);
+  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00${search}`);
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><PlatformPage layout="fill"><TablePage params={{}} linked={linked} /></PlatformPage><DetailSlotHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
   if (search.includes('focus=abc')) await screen.findByText(/열린 행.*abc/);
   else await screen.findByRole('table', { name: 'HW Time 동작시간 표' }, { timeout: 8000 });
@@ -96,7 +96,7 @@ afterEach(() => { cleanup(); restoreGeometry(); calls.length = 0; vi.restoreAllM
 
 describe('two raw tables on one screen (#2862 ② R C7)', () => {
   it('keeps the open row of the local table to itself; the other owns the address', async () => {
-    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00');
+    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><PlatformPage layout="fill">
       <div data-testid="first"><TablePage params={{}} linked /></div>
       <div data-testid="second"><TablePage params={{}} linked local /></div>
@@ -113,7 +113,7 @@ describe('two raw tables on one screen (#2862 ② R C7)', () => {
   });
 
   const renderTwo = async (search = '') => {
-    window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00${search}`);
+    window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00${search}`);
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><PlatformPage layout="fill">
       <div data-testid="first"><TablePage params={{}} linked /></div>
       <div data-testid="second"><TablePage params={{}} linked local /></div>
@@ -300,7 +300,7 @@ describe('HW Time table page', () => {
   it.each(['error', 'empty'] as const)('shows one banner and compact states when the level read and the table get the same %s (#1175)', async outcome => {
     const same = () => ({ outcome, message: 'same response', data: outcome === 'empty' ? { rows: [], total: 0 } : null, assessments, trust: null, correlationId: 'same' }) as ApiResponse<never>;
     vi.spyOn(adapter, 'menuQuery').mockImplementation(async req => req.endpoint === hwTime.levelRows.id || req.endpoint === hwTime.tableRows.id ? same() : ok([]));
-    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00');
+    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><PlatformPage layout="fill"><TablePage params={{}} /></PlatformPage><DetailSlotHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
     if (outcome === 'error') {
       // The level-failure box joins the page group; an empty level read is not drawn at all (levelFailure excludes it), so only error groups two widgets.
@@ -346,6 +346,16 @@ describe('HW Time table page', () => {
       fireEvent.click(await screen.findByRole('menuitem', { name }));
     }
 
+    it('round-trips a hyphenated Motion sort and sends the raw ID to paging and export', async () => {
+      await renderPage('&moduleType=PM&drillMotion=Door-open&drillModule=PM1');
+      fireEvent.click(within(screen.getByRole('columnheader', { name: /Door-open/ })).getByRole('button'));
+      expect(searchParams().get('sort')).toMatch(/^[A-Za-z][A-Za-z0-9_]*:(asc|desc)$/);
+      await waitFor(() => expect(tableCalls().some(p => (p.sorting as { id: string }[])[0]?.id === 'Door-open')).toBe(true));
+      expect(screen.getByRole('columnheader', { name: /Door-open/ }).getAttribute('aria-sort')).toBe('descending');
+      await exportVia(/^필터 결과 전체 \d+행을 CSV로 내보내기$/);
+      await waitFor(() => expect(exportCalls()[0]?.sorting).toEqual([{ id: 'Door-open', desc: true }]));
+    });
+
     it('sends the selected ids with the drill keys and the active sorting', async () => {
       await renderPage('&moduleType=PM&drillMotion=Pump&drillModule=PM1');
       fireEvent.click(within(screen.getAllByRole('columnheader').find(h => h.textContent?.includes('합계'))!).getByRole('button'));
@@ -369,7 +379,7 @@ describe('HW Time table page', () => {
   });
 
   it('draws a plain message for PM4 Vent and marks partial rows for PM3', async () => {
-    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Vent&drillModule=PM4');
+    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Vent&drillModule=PM4');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><PlatformPage layout="fill"><TablePage params={{}} /></PlatformPage><DetailSlotHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
     expect(await screen.findByText('PM4 Module에는 Vent 동작 기록이 없습니다', {}, { timeout: 8000 })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { contextCapabilities, groupId, menuPermission, type ApiResponse, type MenuMeta } from '@ap/contracts';
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
-import { HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
-import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
+import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
+import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeModuleType, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
 import { hwTimeMock } from './index';
 
 const context = {
   scopeId: 'MEM', from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00',
-  roomNames: ['PHOTO', 'ETCH', 'CVD'], prcGroups: null, condition: null, membershipBasis: null, selection: null,
+  roomNames: ['PHOTO', 'ETCH', 'CVD'], lineNames: null, prcGroups: null, condition: null, membershipBasis: null, selection: null,
 };
 
 const menu: MenuMeta = {
@@ -18,8 +18,9 @@ const menu: MenuMeta = {
   path: '/hw-time',
   permission: menuPermission('analytics:view'),
   requiresScope: true,
-  context: contextCapabilities({ time: 'apply', roomNames: 'apply', prcGroup: 'apply', condition: 'apply', selection: 'apply', ppid: 'unsupported', recipe: 'unsupported' }),
+  context: contextCapabilities({ ...HW_TIME_CONTEXT, ppid: 'unsupported', recipe: 'unsupported' }),
   pageType: 'analysis',
+  query: { mode: 'apply', required: { anyContext: HW_TIME_TARGET_KEYS } },
   features: { export: false, savedView: false, annotate: false, compare: false },
   pageKeys: [],
 };
@@ -43,9 +44,28 @@ describe('HW Time mock endpoint registration', () => {
   it('registers the level, trend, table, export and overview endpoints', () => {
     expect(() => createMockAdapter({ endpoints: hwTimeMock, registry: { menus: [menu] } })).not.toThrow();
     expect(hwTimeMock.map(({ spec }) => spec.id)).toEqual([
-      'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.matrix', 'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution',
+      'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.hierarchy', 'hwTime.matrix', 'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution',
       'hwTime.equipmentDays', 'hwTime.boundHistory',
     ]);
+  });
+
+  it('reports an empty hierarchy for an empty applied equipment selection', async () => {
+    const response = await query<HwTimeModuleType[]>(hwTimeOverview.hierarchy.id, {}, { selection: [] });
+    expect(response.outcome).toBe('empty');
+  });
+
+  it('returns hierarchy membership for the same PHOTO window the matrix refuses to aggregate', async () => {
+    const applied = { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00' };
+    const types = await query<HwTimeModuleType[]>(hwTimeOverview.hierarchy.id, {}, applied);
+    expect(types.outcome).toBe('ok');
+    expect(types.data?.map(({ id }) => id)).toEqual(['PM', 'TR', 'LK']);
+    expect(types.data?.[0]).toEqual({ id: 'PM', modules: ['PM1', 'PM2', 'PM3', 'PM4'],
+      motions: ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'],
+      modulesByMotion: Object.fromEntries(['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'].map(id => [id, ['PM1', 'PM2', 'PM3', 'PM4']])),
+    });
+    const matrix = await query(hwTimeOverview.matrix.id, { moduleType: 'PM' }, applied);
+    expect(matrix).toMatchObject({ outcome: 'error', message: 'time_domain_unverified',
+      recovery: { affectedEquipmentIds: ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'] } });
   });
 });
 
@@ -287,6 +307,20 @@ describe('HW Time population follows the applied Scope and Condition', () => {
     expect(result.rows.map(({ id }) => id)).toEqual(['MEM-PHOTO-0103.H1']);
   });
 
+  it('narrows to the equipment of the chosen Lines, and an empty Line set to none (kernel.md §6.4, #3346)', async () => {
+    const inRooms = EQUIPMENT.filter(e => e.site === 'MEM' && context.roomNames.includes(e.room));
+    const line = inRooms[0].line;
+    const selection = inRooms.filter(e => e.line === line).map(e => e.equipmentId);
+    const full = await data<HwTimeLevelData>(hwTime.levelRows.id, {});
+    const lined = await data<HwTimeLevelData>(hwTime.levelRows.id, {}, { lineNames: [line] });
+    const fixed = await data<HwTimeLevelData>(hwTime.levelRows.id, {}, { selection });
+    expect(lined.rows.length).toBeGreaterThan(0);
+    expect(lined.rows.length).toBeLessThan(full.rows.length);
+    expect(lined.rows).toEqual(fixed.rows);
+    const none = await query<HwTimeLevelData>(hwTime.levelRows.id, {}, { lineNames: [] });
+    expect(none.outcome === 'ok' ? none.data!.rows : []).toEqual([]);
+  });
+
   it('resolves PRC groups through the same population as fixed equipment IDs', async () => {
     const photoEquipment = EQUIPMENT.filter(e => e.site === 'MEM' && e.room === 'PHOTO');
     const prcGroup = photoEquipment[0].prcGroup;
@@ -303,7 +337,7 @@ describe('HW Time population follows the applied Scope and Condition', () => {
     ['MEM · PHOTO', 'engineer', { roomNames: ['PHOTO'] }],
     ['MEM · ETCH', 'engineer', { roomNames: ['ETCH'] }],
     ['MEM · PRC', 'engineer', { roomNames: null, prcGroups: ['PRC-CVD-1'] }],
-    ['FDRY', 'engineer', { scopeId: 'FDRY', roomNames: null }],
+    ['FDRY', 'engineer', { scopeId: 'FDRY', roomNames: ['PHOTO'] }],
   ] as const)('accepts a shown bar as the equipment condition in %s and keeps that row and its values (#2868)', async (_, role, applied) => {
     setRole(role);
     const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType: 'PM' }, applied);
@@ -348,7 +382,7 @@ describe('HW Time time-domain recovery (#3064)', () => {
   const from = '2026-09-05T09:00:00';
 
   it('explains why exclusion is unavailable when it would leave 36 fixed equipment', async () => {
-    const response = await query(hwTimeOverview.matrix.id, { moduleType: 'LK' }, { from, roomNames: null });
+    const response = await query(hwTimeOverview.matrix.id, { moduleType: 'LK' }, { from });
     expect(response).toMatchObject({ outcome: 'error', message: 'time_domain_unverified · fixed_equipment_limit: 36/24' });
     expect(response.recovery).toEqual({ maxHours: 24 });
   });

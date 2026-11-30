@@ -113,7 +113,17 @@ export function createMockAdapter(o: {
 
     const requiredError = requiredContextError(spec.requiredContext ?? [], spec.context);
     if (requiredError) throw new MockRegistrationError(`endpoint ${spec.id}: ${requiredError}`);
+    const alternatives = spec.requiredAnyContext ?? [];
+    const alternativeError = requiredContextError(alternatives, spec.context);
+    if (alternativeError) throw new MockRegistrationError(`endpoint ${spec.id}: requiredAnyContext: ${alternativeError}`);
     if (owner.query?.mode === 'apply') {
+      const menuAlternatives = owner.query.required?.anyContext;
+      if (menuAlternatives?.length && menuAlternatives.every(key => spec.context[key] === 'apply')) {
+        const endpointAlternatives = new Set(alternatives);
+        if (endpointAlternatives.size !== menuAlternatives.length || menuAlternatives.some(key => !endpointAlternatives.has(key))) {
+          throw new MockRegistrationError(`endpoint ${spec.id}: requiredAnyContext differs from menu ${spec.menuId}`);
+        }
+      }
       const menuRequired = new Set(owner.query.required?.context ?? []);
       const endpointRequired = new Set(spec.requiredContext ?? []);
       for (const key of new Set([...menuRequired, ...endpointRequired])) {

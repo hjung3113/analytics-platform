@@ -6,6 +6,7 @@ import { groupId, menuPermission, spaceId, type MenuQuery } from '@ap/contracts'
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { manifests } from '../index';
+import { fixtureHierarchy } from '../pages/analysis/hierarchy.fixtures';
 import { useHwTimeFilter } from './useHwTimeFilter';
 import { HwTimeFilterContext } from './HwTimeFilterContext';
 import { useHwTimeLevel, useHwTimeTrend } from './data';
@@ -20,7 +21,7 @@ const query = vi.fn(async (request: MenuQuery) => ({ outcome: 'ok' as const, dat
 }));
 const adapter = testAdapter({ session: () => session, menuQuery: query });
 function Filter({ children }: { children: ReactNode }) {
-  const filter = useHwTimeFilter();
+  const filter = useHwTimeFilter(fixtureHierarchy);
   return <HwTimeFilterContext value={filter}>{children}</HwTimeFilterContext>;
 }
 function wrapper({ children }: { children: ReactNode }) {
@@ -29,7 +30,7 @@ function wrapper({ children }: { children: ReactNode }) {
 function setup(search: string) {
   query.mockClear();
   vi.stubGlobal('localStorage', memoryStorage());
-  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00${search}`);
+  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00${search}`);
   return renderHook(() => ({ level: useHwTimeLevel({}), trend: useHwTimeTrend(['MEM-PHOTO-0103']) }), { wrapper });
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -40,7 +41,7 @@ describe('shared filters on real menu queries', () => {
     expect(result.current.level.response?.data?.rows[0]?.total).toBe(2);
     expect(query.mock.calls.map(([request]) => request.params)).toEqual([{ moduleType: 'TR' }, { rowIds: ['MEM-PHOTO-0103'], moduleType: 'TR' }]);
   });
-  it.each(['&split=recipe', '&module=~bogus', '&module=~none&module=PM1', '&moduleType=bogus'])('sends no query while a shared key is invalid (%s)', async search => {
+  it.each(['&split=recipe', '&module=~bogus', '&module=~none&module=PM1'])('sends no query while a shared key is invalid (%s)', async search => {
     const { result } = setup(search);
     await act(async () => {});
     expect(result.current.level.response).toBeNull();

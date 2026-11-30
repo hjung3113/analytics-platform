@@ -1,6 +1,6 @@
-import { emptyGlobal, missingRequiredContext, projectContext } from '@ap/contracts';
+import { emptyGlobal, projectContext } from '@ap/contracts';
 import type { ApiResponse, EndpointSpec, GlobalContext } from '@ap/contracts';
-import { nextCorrelation, serve } from '../server';
+import { nextCorrelation, requiredContextProblem, serve } from '../server';
 import { contextShapeError } from '../access/context-validation';
 import type { Equipment, RoleId } from '../world';
 
@@ -137,8 +137,8 @@ export async function serveEndpoint(
     return requestError('context key metricVersion requires metricId (06 §6.1)');
   }
 
-  const missingRequired = missingRequiredContext(endpoint.spec.requiredContext ?? [], req.context);
-  if (missingRequired.length) return requestError(`required Context ${missingRequired.join(', ')} is missing`);
+  const requiredError = requiredContextProblem(endpoint.spec, req.context);
+  if (requiredError !== null) return requestError(requiredError);
 
   // Build handler input from the validated projection; emptyGlobal keeps non-applied fields neutral.
   // No non-applied request key reaches scope resolution, time-domain checks, or the handler.

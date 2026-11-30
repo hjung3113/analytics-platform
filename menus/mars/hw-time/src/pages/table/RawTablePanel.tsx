@@ -12,16 +12,17 @@ import { ChevronRight, Inbox, PanelRight } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n, useMenuFetch, usePlatform, type PageProps } from '@ap/kernel';
 import {
-  DetailDrawer, encodeTableSort, PageKeyWarning, PlatformDataTable, QueryView, RowAction, StateMessage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableUrlState,
+  DetailDrawer, LoadingBlock, encodeTableSort, PageKeyWarning, PlatformDataTable, QueryView, RowAction, StateMessage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableUrlState,
 } from '@ap/components';
 import { Button, StatusBadge } from '@ap/ui';
 import { useHwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
+import { modulesForMotion } from '../../shared/hierarchy';
 import { filterRow } from '../../shared/filterData';
 import { worstJudgement } from '../../shared/JudgementSummary';
 import { htmStatusText, htmStatusView } from '../../shared/htm';
 import { isThemeColorToken, readColorToken } from '@ap/ui/theme';
-import { HW_TIME_MODULE_TYPES, MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HwTimeBlock, type HwTimeLevelData, type HwTimeRow, type HwTimeSeries, type HwTimeTableRow } from '../../endpoints';
+import { MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HwTimeBlock, type HwTimeLevelData, type HwTimeRow, type HwTimeSeries, type HwTimeTableRow } from '../../endpoints';
 import { MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { shownDrill } from '../../shared/shownDrill';
 import { useHwTimeLevel, useHwTimeTrend } from '../../shared/data';
@@ -29,7 +30,7 @@ import { formatSeconds, missingText, rowIdLabel } from '../../shared/format';
 import { StackPanel } from '../../shared/panels/StackPanel';
 import { TrendPanel } from '../../shared/panels/TrendPanel';
 import {
-  SORT_FIELDS, auxiliaryText, columnSizeOf, drillParams, exportFilterSummary, exportNumber, exportParams, levelOf, levelRowsOf, seriesIds, unitOf, valueText, type TableLevel,
+  auxiliaryText, columnSizeOf, drillParams, exportFilterSummary, exportNumber, exportParams, levelOf, levelRowsOf, seriesColumnId, sortFields, unitOf, valueText, type TableLevel,
 } from './tableData';
 import { isAnswered } from '@ap/contracts';
 
@@ -63,16 +64,15 @@ function SeriesLegend({ series, values, lang }: { series: readonly HwTimeSeries[
   </ul>;
 }
 
-export function useRawTableColumns(level: TableLevel, motion: string | null, checkedSeries?: readonly string[], enter?: (value: string) => void) {
+export function useRawTableColumns(level: TableLevel, motion: string | null, activeSeries: readonly string[], { projected = false, enter }: { projected?: boolean; enter?: (value: string) => void } = {}) {
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
-  const activeSeries = checkedSeries ?? seriesIds(level, motion);
   return useMemo<PlatformColumn<HwTimeTableRow>[]>(() => {
-    const project = (row: HwTimeTableRow) => checkedSeries ? filterRow(row, activeSeries) : row;
+    const project = (row: HwTimeTableRow) => projected ? filterRow(row, activeSeries) : row;
     const unit = unitOf(lang);
     const size = columnSizeOf(level);
     const series: PlatformColumn<HwTimeTableRow>[] = activeSeries.filter(id => level !== 2 || id === motion).map(id => ({
-      id, header: `${id} (${unit})`, align: 'right', size: size.value,
+      id: seriesColumnId(id), header: `${id} (${unit})`, align: 'right', size: size.value,
       value: row => project(row).values[id] ?? null,
       cell: row => row.auxiliary ? null : <span className="inline-flex items-center justify-end gap-1">
         <span className="tabular whitespace-nowrap">{valueText(project(row).values[id], lang)}</span>
@@ -105,9 +105,10 @@ export function useRawTableColumns(level: TableLevel, motion: string | null, che
         exportValue: row => row.auxiliary ? null : exportNumber(project(row).total, lang),
       },
     ];
-  }, [m, lang, level, motion, checkedSeries, activeSeries, enter]);
+  }, [m, lang, level, motion, projected, activeSeries, enter]);
 }
 
+const NO_SERIES: readonly string[] = [];
 const FOCUS_RULE = [{ key: 'focus', label: { ko: '열린 행', en: 'Open row' }, valid: isHwTimeTrendId }];
 const NO_FOCUS_RULE: typeof FOCUS_RULE = [];
 
@@ -126,28 +127,12 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const motion = linked ? null : pageParam('drillMotion');
   const level = levelOf(module, motion);
   const checkedSeries = level === 0 ? filter?.modules : filter?.motions;
-  const activeSeries = checkedSeries ?? seriesIds(level, motion);
-  const queryDrill = { ...drillParams(module, motion), ...(filter ? { moduleType: filter.moduleType.id } : {}), ...(equipment ? { [MOTION_EQUIPMENT_KEY]: equipment } : {}) };
+  const queryDrill = { ...drillParams(module, motion), ...(filter?.moduleType ? { moduleType: filter.moduleType.id } : {}), ...(equipment ? { [MOTION_EQUIPMENT_KEY]: equipment } : {}) };
   const [localFocus, setLocalFocus] = useState<string | null>(null);
   const focus = local ? localFocus : pageParam('focus');
   const setFocus = (id: string | null) => { if (local) setLocalFocus(id); else setPage({ focus: id }); };
   // The address's `focus` belongs to the first table: a local one neither checks nor clears it (#2862 ② R C7).
-  const focusKeys = useHwTimeDrillRules(local ? NO_FOCUS_RULE : FOCUS_RULE);
-  const tableState = useTableUrlState(SORT_FIELDS);
-  // Chart-only sort values from old steps/compare links are ignored, not rejected as malformed table sorts.
-  const legacyChartSort = linked && ['total-desc', 'total-asc'].includes(pageParam('sort') ?? '');
-  const { sentences, parsedPage } = tableState;
-  // A local table keeps page and one-column sort in this panel, under the same single-sort contract as the address (R C12).
-  const [localState, setLocalState] = useState<Pick<TableUrlState, 'page' | 'sorting'> & { query: string }>({ page: null, sorting: [], query: '' });
-  // The page owns its resets (TableUrlState): a new query starts the local table on its first page again.
-  const queryKey = JSON.stringify(queryDrill);
-  if (local && localState.query !== queryKey) setLocalState(current => ({ ...current, page: current.query === '' ? current.page : null, query: queryKey }));
-  const tableInvalid = local ? false : legacyChartSort ? !parsedPage.ok : tableState.invalid;
-  const urlState: TableUrlState | undefined = local ? { page: localState.page, sorting: localState.sorting, onChange: ({ page, sorting }) => setLocalState(current => ({ ...current, page, sorting })) } : legacyChartSort && parsedPage.ok ? {
-    page: parsedPage.page === 1 ? null : parsedPage.page, sorting: [],
-    onChange: ({ page, sorting }, reason) => setPage({ sort: encodeTableSort(sorting), page: page === null ? null : String(page) }, { replace: reason === 'clamp' }),
-  } : tableState.urlState;
-
+  const focusKeys = useHwTimeDrillRules(filter?.types, local ? NO_FOCUS_RULE : FOCUS_RULE);
   const pages = useMenuFetch(hwTime.tableRows);
   const exports = useMenuFetch(hwTime.exportRows);
 
@@ -156,6 +141,26 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   // The row counts below describe the kept level result (#1365): they name the Module/Motion it was loaded with.
   const kept = shownDrill(levelQ, drillParams(module, motion));
   const response: HwTimeLevelData | null = levelQ.response && isAnswered(levelQ.response.outcome) && !(linked && levelQ.showingPrevious) ? levelQ.response.data : null;
+  const resultSeries = (response?.level === 2 ? response.detail?.series : response?.series)?.map(series => series.id);
+  const activeSeries = checkedSeries ?? resultSeries ?? NO_SERIES;
+  const sortSeries = (level === 0 ? filter?.moduleType?.modules : filter?.moduleType?.motions) ?? resultSeries ?? NO_SERIES;
+  const sortKeys = sortFields(level === 2 ? sortSeries.filter(id => id === motion) : sortSeries, level);
+  const tableState = useTableUrlState([...sortKeys.keys()]);
+  const serverSorting = (sorting: TableUrlState['sorting']) => sorting.map(sort => ({ ...sort, id: sortKeys.get(sort.id) ?? sort.id }));
+  // Chart-only sort values from old steps/compare links are ignored, not rejected as malformed table sorts.
+  const legacyChartSort = linked && ['total-desc', 'total-asc'].includes(pageParam('sort') ?? '');
+  const { sentences, parsedPage } = tableState;
+  // A local table keeps page and one-column sort in this panel, under the same single-sort contract as the address (R C12).
+  const [localState, setLocalState] = useState<Pick<TableUrlState, 'page' | 'sorting'> & { query: string }>({ page: null, sorting: [], query: '' });
+  // The page owns its resets (TableUrlState): a new query starts the local table on its first page again.
+  const queryKey = JSON.stringify(queryDrill);
+  if (local && localState.query !== queryKey) setLocalState(current => ({ ...current, page: current.query === '' ? current.page : null, query: queryKey }));
+  const tableInvalid = !local && (legacyChartSort ? !parsedPage.ok : tableState.invalid);
+  const urlState: TableUrlState | undefined = local ? { page: localState.page, sorting: localState.sorting, onChange: ({ page, sorting }) => setLocalState(current => ({ ...current, page, sorting })) } : legacyChartSort && parsedPage.ok ? {
+    page: parsedPage.page === 1 ? null : parsedPage.page, sorting: [],
+    onChange: ({ page, sorting }, reason) => setPage({ sort: encodeTableSort(sorting), page: page === null ? null : String(page) }, { replace: reason === 'clamp' }),
+  } : tableState.urlState;
+
   const listed = response ? levelRowsOf(response) : NO_ROWS;
   const dataRows = listed.filter(row => !row.auxiliary);
   const partial = dataRows.filter(row => Object.values(row.values).some(value => value === null)).length;
@@ -169,16 +174,18 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const trendQ = useHwTimeTrend(trendable ? [focusRow.id] : [], trendable && !focusKeys.invalid);
 
   // The raw table's Module action follows the same type → Motion → Module path as the charts.
+  const responseType = !levelQ.showingPrevious && resultSeries?.length ? response?.moduleType : undefined;
   const enter = useCallback((value: string) => {
-    const type = HW_TIME_MODULE_TYPES.find(type => (type.modules as readonly string[]).includes(value));
-    if (!type) return;
+    const type = filter?.types.find(type => type.id === filter.moduleType?.id && type.modules.includes(value));
+    const typeId = type?.id ?? responseType;
+    if (!typeId) return;
     const selectedMotion = pageParam('drillMotion');
-    const motion = selectedMotion && (type.motions as readonly string[]).includes(selectedMotion) ? selectedMotion : null;
+    const motion = selectedMotion && modulesForMotion(type, selectedMotion).includes(value) ? selectedMotion : null;
     // A Module needs a Motion now: first open its type when no compatible Motion has been chosen.
-    setPage({ moduleType: type.id, drillMotion: motion, drillModule: motion ? value : null, row: null, trend: null, focus: null,
-      [MOTION_BASIS_KEY]: motion && type.id === pageParam('moduleType') ? pageParam(MOTION_BASIS_KEY) : null });
-  }, [pageParam, setPage]);
-  const columns = useRawTableColumns(level, motion, checkedSeries, enter);
+    setPage({ moduleType: typeId, drillMotion: motion, drillModule: motion ? value : null, row: null, trend: null, focus: null,
+      [MOTION_BASIS_KEY]: motion && typeId === pageParam('moduleType') ? pageParam(MOTION_BASIS_KEY) : null });
+  }, [filter, pageParam, responseType, setPage]);
+  const columns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: filter?.moduleType || responseType ? enter : undefined });
 
   const megRows = listed.length - dataRows.length;
   const rowCount = megRows > 0 ? (m('tablePageSubItemRowsMegRows', { length: String(dataRows.length), megRows: String(megRows) }))
@@ -192,7 +199,8 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   } : null;
   const closeDrawer = () => setFocus(null);
 
-  const table = tableInvalid ? <TableUrlWarning sentences={sentences} />
+  const awaitingSeries = !filter && response === null && pages.ready && !levelFailure;
+  const table = awaitingSeries && !focusKeys.invalid ? <LoadingBlock /> : tableInvalid ? <TableUrlWarning sentences={sentences} />
     : emptyDetail ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('tablePageNoRecordsForModule', { module: String(kept.module), motion: String(kept.motion) })}
       body={m('tablePageOtherMotionsOfThisModuleAreOne')} />
       : <PlatformDataTable<HwTimeTableRow> fill editableColumnGroups
@@ -200,12 +208,12 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         subtitle={level === 2 ? undefined : (m('tablePageUseTheArrowBesideAValueTo'))}
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
-        loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query }, signal)}
+        loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}
         rowAction={(row, { compact }) => row.auxiliary ? null
           : <RowAction compact={compact} icon={PanelRight} label={m('tablePageView', { value: String(rowIdLabel(row.id)) })} text={m('tablePageView2')} onClick={() => setFocus(row.id)} />}
         export={panelDeclarations.table.csvExport ? {
           rows: async (request, signal) => {
-            const response = await exports.fetch(exportParams(queryDrill, request), signal);
+            const response = await exports.fetch(exportParams(queryDrill, { ...request, sorting: serverSorting(request.sorting) }), signal);
             return response.data && filter ? { ...response, data: response.data.map(row => filterRow(row, activeSeries)) } : response;
           },
           note: m('tablePageRowsOfTheCurrentLevelValuesNot'),

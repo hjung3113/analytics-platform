@@ -401,12 +401,25 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
         const optOut = m.pageType === 'analysis' ? "; declare query: { mode: 'live' } to opt out" : '';
         fail(`Menu "${m.id}" apply mode requires time: 'apply'${optOut}`);
       }
-      const contextError = requiredContextError(m.query.required?.context ?? [], m.context);
+      const { required } = m.query;
+      const contextError = requiredContextError(required?.context ?? [], m.context);
       if (contextError) {
         const detail = contextError.replace(/^required Context ([\s\S]*) must be applied$/, 'required Context "$1" must be applied');
         fail(`Menu "${m.id}" ${detail}`);
       }
-      for (const { key, label } of m.query.required?.page ?? []) {
+      const anyContext = required?.anyContext;
+      if (anyContext !== undefined) {
+        const prefix = `Menu "${m.id}" required.anyContext`;
+        if (!Array.isArray(anyContext) || anyContext.length === 0) fail(`${prefix} must be a nonempty list`);
+        if (new Set(anyContext).size !== anyContext.length) fail(`${prefix} must not repeat keys`);
+        if (anyContext.includes('time')) fail(`${prefix} cannot include "time"`);
+        const overlap = anyContext.find(key => required?.context?.includes(key));
+        if (overlap !== undefined) fail(`${prefix} key "${overlap}" is already required in context`);
+        const error = requiredContextError(anyContext, m.context);
+        if (error) fail(`${prefix}: ${error}`);
+      }
+      for (const { key, label } of required?.page ?? []) {
+        if (anyContext && key === 'required.anyContext') fail(`Menu "${m.id}" required page key "${key}" is reserved for the alternative Context requirement`);
         if (!m.pageKeys.includes(key) || !label?.ko?.trim() || !label?.en?.trim()) fail(`Menu "${m.id}" required page "${key}" needs a declared key and nonempty labels`);
       }
     }

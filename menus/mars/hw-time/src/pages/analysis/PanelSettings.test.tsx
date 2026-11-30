@@ -10,7 +10,7 @@ import { answer, openPanelPicker, renderOverview } from './test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
-const context = { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' };
+const context = { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' };
 const page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['pins', 'table']];
 let views: SavedViews;
 function Controls({ equipment }: { equipment?: string }) {

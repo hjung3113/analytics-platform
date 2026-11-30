@@ -1,4 +1,4 @@
-import { CUSTOM_GROUP_AXIS, narrowCondition, type Condition, type ConditionPreset, type GlobalContext, type Pair } from '@ap/contracts';
+import { CUSTOM_GROUP_AXIS, missingRequiredContext, narrowCondition, type Condition, type ConditionPreset, type ContextKey, type GlobalContext, type Pair } from '@ap/contracts';
 import { useMemo } from 'react';
 import { useHostPlatform } from '../platform/platform';
 import type { MenuEntry } from '../registry/registry';
@@ -22,11 +22,22 @@ export function activeConditionPreset(menu: PresetMenu, page: readonly Pair[], c
 
 /**
  * `global` as the menu's query sees it: the Condition keeps only the active preset's axes. The same object when the menu has no presets.
- * Only the request projection and identity use this; the global Condition, the URL and pane copies stay whole.
+ * Used for request projection, identity and required alternatives; the global Condition, the URL and pane copies stay whole.
  */
 export function narrowedGlobal(menu: PresetMenu, page: readonly Pair[], global: GlobalContext): GlobalContext {
   const preset = activeConditionPreset(menu, page, global.condition);
   return preset === null ? global : { ...global, condition: narrowCondition(global.condition, [...preset.axes, CUSTOM_GROUP_AXIS]) };
+}
+
+/** Required alternatives are judged on the Context the request will carry (06 §6.4). */
+export function hasRequiredContextAlternative(keys: readonly ContextKey[], menu: PresetMenu, page: readonly Pair[], global: GlobalContext): boolean {
+  const projected = keys.includes('condition') ? narrowedGlobal(menu, page, global) : global;
+  const { condition } = projected;
+  // Group expansion replaces the only Condition axis with Selection before transport.
+  const groupOnly = keys.includes('condition') && condition?.[CUSTOM_GROUP_AXIS]?.length && Object.keys(condition).length === 1;
+  if (groupOnly && keys.includes('selection')) return true;
+  const context = groupOnly ? { ...projected, condition: null } : projected;
+  return missingRequiredContext(keys, context).length < keys.length;
 }
 
 export type ConditionPresetView = {

@@ -9,6 +9,7 @@ import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { manifests } from '../../../index';
 import { MOTION_EQUIPMENT_KEY, type HtmJudgement, type HwTimeRuns } from '../../../endpoints';
+import { fixtureHierarchy } from '../hierarchy.fixtures';
 import { useHwTimeFilter } from '../../../shared/useHwTimeFilter';
 import { RunQueryPanel } from '../AdditionalPanels';
 
@@ -39,13 +40,13 @@ const adapter = testAdapter({ session: () => session,
 });
 
 function AnalysisTrend() {
-  const filter = useHwTimeFilter();
+  const filter = useHwTimeFilter(fixtureHierarchy);
   return <RunQueryPanel kind="trend" target="PM1/Pump" filter={filter} />;
 }
 
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
 
-const trendUrl = '/mars/hw-time?v=1&scopeId=MEM&from=2026-09-23T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1';
+const trendUrl = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-23T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1';
 const equipment = ['MEM-PHOTO-0103', 'MEM-PHOTO-0105', 'MEM-PHOTO-0107'];
 const run = (equipmentId: string, index: number, seconds: number, status: HtmJudgement['status']) => {
   const observation = data.daily[index]!;
@@ -60,7 +61,7 @@ const splitDays = [
 ];
 
 function StepFourTrend() {
-  const filter = useHwTimeFilter();
+  const filter = useHwTimeFilter(fixtureHierarchy);
   return <RunQueryPanel kind="trend" target="PM1/Pump" filter={filter} equipmentSelectionInstanceId="trend" />;
 }
 
@@ -218,7 +219,7 @@ it('keeps the trend display choice out of the URL in either direction', async ()
 });
 
 it('publishes a range from the analysis trend panel to the menu URL and chip zone', async () => {
-  window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&from=2026-09-23T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1');
+  window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-23T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1');
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
     <AnalysisSelectionChipZone />
     <AnalysisTrend />
@@ -233,7 +234,7 @@ it('publishes a range from the analysis trend panel to the menu URL and chip zon
 });
 
 it('places the trend selection row after both charts at the panel bottom', async () => {
-  window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&from=2026-09-23T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-23/09-25');
+  window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-23T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-23/09-25');
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><AnalysisTrend /></PlatformProvider></I18nProvider>);
   const panel = await screen.findByTestId('hw-overview-trend');
   const row = within(panel).getByRole('group', { name: '다음 분석' });

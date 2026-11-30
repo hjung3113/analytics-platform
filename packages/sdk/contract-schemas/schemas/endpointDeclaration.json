@@ -114,6 +114,24 @@
         ]
       }
     },
+    "requiredAnyContext": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "time",
+          "roomNames",
+          "line",
+          "prcGroup",
+          "condition",
+          "selection",
+          "lot",
+          "ppid",
+          "recipe",
+          "metric"
+        ]
+      }
+    },
     "kinds": {
       "type": "array",
       "items": {

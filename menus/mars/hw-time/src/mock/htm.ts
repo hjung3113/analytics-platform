@@ -1,11 +1,12 @@
+import { MOCK_MODULE_TYPES } from './moduleTypes';
 /** Synthetic HTM judging of the mock server (#1794, #2328, #2329). The screen never judges; this file plays the server's part. */
-import { HW_TIME_MODULE_TYPES, type HtmJudgement, type HtmStatus } from '../endpoints';
+import { type HtmJudgement, type HtmStatus } from '../endpoints';
 
 /** The one Module type the mock judges, as a demo of the future Recipe-split state (advisor decision). Every other type is not judgeable yet. */
 export const HTM_JUDGED_TYPE = 'LK';
 
 const motionIndex = (typeId: string, motion: string) => {
-  const type = HW_TIME_MODULE_TYPES.find(t => t.id === typeId);
+  const type = MOCK_MODULE_TYPES.find(t => t.id === typeId);
   return type ? (type.motions as readonly string[]).indexOf(motion) : -1;
 };
 

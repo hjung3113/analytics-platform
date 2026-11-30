@@ -24,6 +24,7 @@ export type SnapshotEndpoint = {
   requiresScope: boolean;
   context: SnapshotContext;
   requiredContext?: ContextKey[];
+  requiredAnyContext?: ContextKey[];
   kinds: AssessmentKind[];
   limits?: { maxHours?: number; maxRows?: number };
   mergeTimeDomain: boolean;
@@ -89,6 +90,7 @@ function endpointRow(spec: AnyEndpointSpec): SnapshotEndpoint {
     requiresScope: spec.requiresScope,
     context: applied(spec.context),
     ...(spec.requiredContext === undefined ? {} : { requiredContext: [...spec.requiredContext] }),
+    ...(spec.requiredAnyContext === undefined ? {} : { requiredAnyContext: [...spec.requiredAnyContext] }),
     kinds: [...spec.kinds],
     ...(spec.limits === undefined ? {} : { limits: { ...spec.limits } }),
     mergeTimeDomain: spec.mergeTimeDomain,

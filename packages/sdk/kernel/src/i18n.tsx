@@ -6,6 +6,8 @@ import type { Text } from '@ap/contracts';
 
 export type { Text };
 
+export const QUERY_TARGET_LABEL: Text = { ko: '대상', en: 'Target' };
+
 // UI copy only (docs/06 §23): master values and identifiers are never translated.
 const dict = {
   objectLinks: { ko: '다른 화면에서 열기', en: 'View in another screen' },

@@ -1,8 +1,11 @@
 import type { PermissionGrantAdminItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HostSeamProvider } from '../../../../lib/host/host-seam';
+import { readAdminList } from '../../../../lib/api/admin-read-denial';
+import { fetchPermissionDenies } from '../../../../lib/api/permission-admin';
+import { permissionDeniesListKey } from '../../permissions/useRevokePermission';
 import { SystemVocPermissions, type SystemPermissionRow } from '../VocPermissions';
 
 const P = '00000000-0000-4000-8000-000000000001';
@@ -56,6 +59,32 @@ function mount() {
 async function open(name = '생산 분석') { fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name} VOC 등록 설정, 현재 `) })); return screen.getByRole('dialog'); }
 
 describe('production system VOC permissions', () => {
+  it('marks grant counts unknown and locks editing when another admin list is denied', async () => {
+    const original = fetch;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/permissions/denies')) return Promise.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
+      return original(input, init);
+    }));
+    const client = mount();
+    await screen.findByRole('button', { name: '생산 분석 VOC 등록 설정, 현재 지정 1명' });
+    const selection = screen.getByRole('checkbox', { name: '생산 분석 선택' });
+    expect(selection).toBeEnabled();
+    fireEvent.click(selection);
+    fireEvent.click(screen.getByRole('button', { name: '지정한 사람만으로' }));
+    const preview = screen.getByRole('region', { name: '일괄 변경 적용 전 확인' });
+    const dialog = await open();
+    expect(within(dialog).getByText('등록할 수 있는 사람')).toBeInTheDocument();
+
+    await act(async () => {
+      await expect(readAdminList(client, permissionDeniesListKey, [], fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('권한 목록을 볼 권한이 없습니다.');
+    expect(screen.getByRole('button', { name: '생산 분석 VOC 등록 설정, 현재 확인 필요' })).toBeInTheDocument();
+    expect(selection).toBeDisabled();
+    expect(preview).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('등록할 수 있는 사람')).not.toBeInTheDocument();
+    expect(screen.queryByText('Admin만 등록 가능')).not.toBeInTheDocument();
+  });
   it('lists saved counts, warns for zero, locks platform and sorts/filters the column', async () => {
     mount();
     const table = await screen.findByRole('table');

@@ -138,7 +138,7 @@ Register the exact callback URI https://<public-host>/auth/callback. The company
 - OIDC_CLIENT_ID and OIDC_CLIENT_SECRET: non-empty client credentials. The backend uses the OIDC client's client_secret_basic default when supported by discovery.
 - OIDC_REDIRECT_URI: absolute HTTPS URL whose path is exactly /auth/callback, with no query or fragment.
 - OIDC_SCOPES: single-space-separated scopes including openid; request email profile for the profile claims below.
-- OIDC_DEPARTMENT_CLAIM selects the department claim in the ID Token or UserInfo. Omit it to use `deptname`. An explicitly blank name fails OIDC configuration validation.
+- OIDC_DEPARTMENT_CLAIM selects the department claim used by department rules. Omit it to use `deptname`. An explicitly blank name fails OIDC configuration validation. The server reads the ID Token first and looks up UserInfo only when the claim key is absent. A blank or unusable value, or a failed UserInfo lookup, leaves the department unknown and login continues without applying department rules. Matching and grant handling: [department rule policy](../../../../docs/architecture/platform-api/05-permission-policy.md#department-rule-policy).
 - ID Token claims: non-empty string sub and email; email_verified may be absent but must not be false; name is preferred for the display name, then preferred_username, then the email local part. The backend verifies issuer, audience, expiry, signature, state, nonce, and PKCE S256. Its bounded raw-claim allowlist is sub, iss, aud, email, email_verified, name, and preferred_username.
 
 For Kubernetes, supply non-secret runtime config through the workload environment and secrets through Kubernetes Secret objects per FO ADR-0013:

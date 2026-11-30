@@ -9,7 +9,7 @@ import { answer, openPanelPicker, renderOverview, requests } from './test-suppor
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
-const context = { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' };
+const context = { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' };
 const step4: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']];
 const output = { key: 'selection', dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' } as const;
 const bar = (id: string, measure: string): PanelInstance => ({ id, inputs: [], outputs: [output],

@@ -26,7 +26,9 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
     const applied = Object.keys(base.context) as (keyof GlobalContext)[];
     const name = (what: string) => `${spec.id} · ${what}`;
 
-    const noSample = missingRequiredContext(spec.requiredContext ?? [], base.context).length > 0;
+    const alternatives = spec.requiredAnyContext ?? [];
+    const noSample = missingRequiredContext(spec.requiredContext ?? [], base.context).length > 0
+      || (alternatives.length > 0 && missingRequiredContext(alternatives, base.context).length === alternatives.length);
     checks.push({
       id: name('granted request succeeds with exactly the declared assessment kinds'),
       mode: 'granted',
@@ -105,6 +107,21 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
           run: expectOutcome(send({ ...base, context }), 'error', 'a required Context item must be present') });
       }
     }
+    const withoutAlternatives = { ...base.context };
+    const alternativeFields = new Set(alternatives.flatMap(key => CONTEXT_FIELDS[key]));
+    if (alternatives.length > 0) {
+      for (const field of alternativeFields) withoutAlternatives[field] = null;
+      // Keep the projection valid when the mutation clears both owners of membershipBasis.
+      if (applied.includes('membershipBasis') && withoutAlternatives.condition == null && withoutAlternatives.prcGroups == null) {
+        withoutAlternatives.membershipBasis = null;
+      }
+      checks.push({
+        id: name('requiredAnyContext all null → error'),
+        mode: 'granted',
+        uses: ['menuQuery'],
+        run: expectOutcome(send({ ...base, context: withoutAlternatives }), 'error', 'at least one required Context alternative must be present'),
+      });
+    }
     for (const key of applied) {
       const context = { ...base.context };
       delete context[key];
@@ -147,13 +164,18 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
         run: expectOutcome(send({ ...base, context: { ...base.context, scopeId: null } }), 'forbidden', 'a Scope-requiring endpoint has no site to read'),
       });
     }
+    const mandatoryFields = (spec.requiredContext ?? []).flatMap(key => CONTEXT_FIELDS[key]);
     for (const emptySet of SET_KEYS.filter(key => applied.includes(key))) {
+      // A set alternative is the sole present alternative unless another field is independently required.
+      const isolateAlternative = alternativeFields.has(emptySet)
+        && !mandatoryFields.some(field => field !== emptySet && alternativeFields.has(field));
+      const context = { ...(isolateAlternative ? withoutAlternatives : base.context), [emptySet]: [] };
       checks.push({
         id: name(`explicit empty ${emptySet}: [] → empty with no assessments and no trust`),
         mode: 'granted',
         uses: ['menuQuery'],
         run: async () => {
-          const r = await harness.adapter.menuQuery({ ...base, context: { ...base.context, [emptySet]: [] } });
+          const r = await harness.adapter.menuQuery({ ...base, context });
           if (r.outcome !== 'empty') return `expected empty, got ${describeResponse(r)}`;
           const missing = missingEnvelopeKey(r, 'assessments') ?? missingEnvelopeKey(r, 'trust');
           if (missing) return missing;

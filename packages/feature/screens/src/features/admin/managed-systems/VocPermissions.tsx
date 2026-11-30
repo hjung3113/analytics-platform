@@ -1,6 +1,7 @@
 import { Button, Checkbox, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
 import { ArrowDown, ArrowUp, LockKeyhole, Search } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
+import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { PermissionGate } from '../permissions/permission-gate';
 import { VocPermissionEditor } from './VocPermissionEditor';
@@ -34,7 +35,7 @@ function VocPermissionsBody({ rows, renderDetail }: Props) {
   const targets = [...new Map(rows.filter(r => checked.includes(r.id) && !r.platform && !r.archived && state.known(r.id)).map(r => [r.id, r])).values()];
   const visibleIds = new Set(visible.map(row => row.id));
   const hiddenCount = targets.filter(row => !visibleIds.has(row.id)).length;
-  const changes = preview ? targets.filter(row => state.saved(row.id, row.platform).mode !== preview) : [];
+  const changes = preview && state.ready ? targets.filter(row => state.saved(row.id, row.platform).mode !== preview) : [];
   const open = (row: SystemPermissionRow, element: HTMLElement) => { element.focus(); setSelectedId(row.id); };
   return <div className="flex flex-col gap-3">
     <p className="text-xs text-text-muted">목록은 저장된 설정입니다. 미저장 초안은 시스템별로 유지되며, 닫거나 다른 시스템을 선택해도 보존됩니다.</p>
@@ -46,7 +47,7 @@ function VocPermissionsBody({ rows, renderDetail }: Props) {
       </Select>
       <span className="ml-auto whitespace-nowrap text-xs text-text-muted">{visible.length}개 시스템</span>
     </div>
-    {!state.ready && <div role="status" className="flex items-center gap-2 text-xs text-text-secondary"><span>{state.systems.isPending || state.grants.isPending ? 'VOC 등록 설정을 불러오는 중…' : 'VOC 등록 설정을 불러오지 못했습니다.'}</span><Button variant="subtle" size="sm" onClick={() => void state.refresh()}>설정 다시 불러오기</Button></div>}
+    {!state.ready && <div role="status" className="flex items-center gap-2 text-xs text-text-secondary"><span>{state.denied ? ADMIN_PERMISSIONS_COPY.denied : state.systems.isPending || state.grants.isPending ? 'VOC 등록 설정을 불러오는 중…' : 'VOC 등록 설정을 불러오지 못했습니다.'}</span><Button variant="subtle" size="sm" onClick={() => void state.refresh()}>설정 다시 불러오기</Button></div>}
     <section aria-label="VOC 등록 모드 일괄 변경" className="flex flex-col gap-2 border-b border-border-subtle pb-3">
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-text-secondary">일괄 변경 대상 {targets.length}개</span>
         <Button size="sm" variant="secondary" disabled={!state.ready || state.busy || targets.length === 0} onClick={() => setPreview('open')}>모두로</Button>
@@ -56,7 +57,7 @@ function VocPermissionsBody({ rows, renderDetail }: Props) {
         {state.undo && Object.keys(state.undo).length > 0 && <Button size="sm" variant="secondary" disabled={state.busy || !state.ready} onClick={() => { void state.bulk([], null).then(ok => { if (ok) setPreview(null); }); }}>일괄 변경 되돌리기</Button>}
       </div>
       <BulkTargetSummary label="일괄 변경 대상 목록" targets={targets} hiddenCount={hiddenCount} />
-      {preview && <section aria-label="일괄 변경 적용 전 확인" className="flex flex-col gap-2 text-xs">
+      {preview && state.ready && <section aria-label="일괄 변경 적용 전 확인" className="flex flex-col gap-2 text-xs">
         <p>선택 {targets.length}개 · 변경 {changes.length}개 · 이미 같은 설정 {targets.length - changes.length}개</p>
         <p>변경할 등록 모드: {preview === 'open' ? '모두' : '지정한 사람만'}</p>
         <BulkTargetSummary label="적용 전 대상 목록" targets={targets} hiddenCount={hiddenCount} />

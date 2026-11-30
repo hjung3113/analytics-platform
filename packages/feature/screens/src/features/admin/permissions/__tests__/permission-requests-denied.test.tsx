@@ -78,3 +78,12 @@ it('shows no status counts while another admin list read is denied (#3323)', asy
   expect(await screen.findByText(PERMISSION_REVIEW_TEXT.denied.ko)).toBeInTheDocument();
   for (const tab of screen.getAllByRole('tab')) expect(tab.textContent).not.toMatch(/\d/);
 });
+
+it('uses the danger label token for the review list denial', async () => {
+  state.focus = '';
+  state.failure = new ApiError(403, { code: 'permission.denied', message: 'denied' });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><PermissionRequestsScreen autoSelect={false} /></QueryClientProvider>);
+
+  expect(await screen.findByText(PERMISSION_REVIEW_TEXT.denied.ko)).toHaveClass('text-text-danger-label');
+});

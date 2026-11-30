@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EQUIPMENT_SELECTION_DIMENSION, buildQuery, contextCapabilities, groupId, parseQuery, menuPermission, NO_FEATURES, spaceId, type SpaceDef } from '@ap/contracts';
 import { createRegistry, type GroupDef } from '@ap/kernel';
 import { manifests } from './index';
-import { HW_TIME_CONTEXT, hwTime } from './endpoints';
+import { HW_TIME_CONTEXT, hwTime, hwTimeOverview } from './endpoints';
 
 describe('manifest', () => {
   it('declares moduleMotions as the writer of the repeated equipment selection consumed by the raw table, and trend as the date range output', () => {
@@ -51,9 +51,9 @@ describe('manifest', () => {
       expect(entry.pageKeys).toEqual(expect.arrayContaining(['trend', 'pins', 'barsSort', 'barsGroup', 'barsMinMax']));
       expect(entry.pageKeys).not.toEqual(expect.arrayContaining(['minmax']));
     }
-    expect(menu.contextResetKeys).toEqual(['date', 'moduleType', 'drillMotion', 'motionBasis', 'drillModule', 'row', 'page', 'focus', 'trend', 'motionEquipment', 'trendRange']);
+    expect(menu.contextResetKeys).toEqual(['date', 'moduleType', 'drillMotion', 'motionBasis', 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', 'motionEquipment', 'trendRange']);
     expect(menu.drill?.levels.map(level => level.key)).toEqual(['moduleType', 'drillMotion', 'drillModule']);
-    expect(menu.drill?.resetKeys).toEqual(['focus', 'trend', 'trendRange']);
+    expect(menu.drill?.resetKeys).toEqual(['focus', 'sort', 'page', 'trend', 'trendRange']);
     expect(menu.repeatedPageKeys).toContain('pins');
     expect(menu.hiddenPageKeys).toEqual(expect.arrayContaining(['pins', 'trend', 'barsSort', 'barsGroup', 'barsMinMax']));
     const spaces: SpaceDef[] = [{ id: spaceId('mars'), label: { ko: '공간', en: 'Space' }, description: { ko: '목적', en: 'Purpose' }, homeMenuId: menu.id }];
@@ -72,9 +72,26 @@ describe('manifest', () => {
   });
 });
 
+it('applies Line in HW Time so the target picker offers it, and preserves it in Saved Views (#3346)', () => {
+  const menu = manifests.find(entry => entry.id === 'hw-time')!;
+  expect(menu.context.line).toBe('apply');
+  expect(menu.savedViewSupport?.contextKeys).toContain('line');
+  for (const endpoint of [...Object.values(hwTime), ...Object.values(hwTimeOverview)]) expect(endpoint.context.line).toBe('apply');
+});
+
 it('applies PRC groups in HW Time and preserves them in Saved Views', () => {
   const menu = manifests.find(entry => entry.id === 'hw-time')!;
   expect(menu.context.prcGroup).toBe('apply');
   expect(menu.savedViewSupport?.contextKeys).toContain('prcGroup');
   for (const endpoint of Object.values(hwTime)) expect(endpoint.context.prcGroup).toBe('apply');
+});
+
+it('requires a target on entry and mirrors the alternatives across its endpoints', () => {
+  const keys = ['roomNames', 'line', 'prcGroup', 'condition', 'selection'];
+  expect(manifests[0]?.query).toMatchObject({
+    mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true, required: { anyContext: keys },
+  });
+  for (const endpoint of [...Object.values(hwTime), ...Object.values(hwTimeOverview)]) {
+    expect(endpoint.requiredAnyContext).toEqual(keys);
+  }
 });

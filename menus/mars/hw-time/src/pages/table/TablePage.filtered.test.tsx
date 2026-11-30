@@ -7,6 +7,7 @@ import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { PlatformPage } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { manifests } from '../../index';
+import { fixtureHierarchy } from '../analysis/hierarchy.fixtures';
 import { useHwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import TablePage from './RawTablePanel';
@@ -25,13 +26,13 @@ const adapter = testAdapter({ session: () => session, menuQuery: request });
 let restoreGeometry: (() => void) | undefined;
 afterEach(() => { cleanup(); restoreGeometry?.(); vi.unstubAllGlobals(); });
 function FilteredTable() {
-  const filter = useHwTimeFilter();
+  const filter = useHwTimeFilter(fixtureHierarchy);
   return <HwTimeFilterContext value={filter}><PlatformPage layout="fill"><TablePage params={{}} /></PlatformPage></HwTimeFilterContext>;
 }
 it('uses the checked type columns, recomputes the total, and displays the worst visible server judgement', async () => {
   restoreGeometry = stubCompactTableGeometry();
   vi.stubGlobal('localStorage', memoryStorage());
-  window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&view=table&moduleType=LK&module=LK1');
+  window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&view=table&moduleType=LK&module=LK1');
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><FilteredTable /></PlatformProvider></I18nProvider>);
   const table = await screen.findByRole('table', { name: 'HW Time 동작시간 표' });
   await waitFor(() => expect(within(table).getByText('HTM 하한 미달')).toBeTruthy());

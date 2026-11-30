@@ -2,8 +2,21 @@
  * Mock request validation + response envelope (docs/06 §19): exclusive `outcome` plus declared `assessments[]`.
  * Every page query goes through `serve()` so Scope/room grants are re-validated per request (§6.2).
  */
-import { MENU_ID_PATTERN, parseDateTime, periodHours, readQueryRecovery, shift, type ApiResponse, type ClientErrorReport, type Assessment, type AssessmentKind, type Condition, type EntityRef, type GlobalContext, type Permission, type QueryRecovery, type ScopeCheck, type SpaceId, type Trust, type UsageEvent, type UsageNextDestination, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type UsageVia, menuPermission } from '@ap/contracts';
+import { MENU_ID_PATTERN, missingRequiredContext, parseDateTime, periodHours, readQueryRecovery, shift, type AnyEndpointSpec, type ApiResponse, type ClientErrorReport, type Assessment, type AssessmentKind, type Condition, type EntityRef, type GlobalContext, type Permission, type QueryRecovery, type ScopeCheck, type SpaceId, type Trust, type UsageEvent, type UsageNextDestination, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type UsageVia, menuPermission } from '@ap/contracts';
 import { EQUIPMENT, SITES, TIME_DOMAIN_ASSERTIONS, activeWorld, type Equipment, type RoleId, type TimeDomainAssertion } from './world';
+
+export function requiredContextProblem(
+  spec: Pick<AnyEndpointSpec, 'requiredContext' | 'requiredAnyContext'>,
+  context: Partial<GlobalContext>,
+): string | null {
+  const missing = missingRequiredContext(spec.requiredContext ?? [], context);
+  if (missing.length) return `required Context ${missing.join(', ')} is missing`;
+  const alternatives = spec.requiredAnyContext;
+  if (alternatives?.length && missingRequiredContext(alternatives, context).length === alternatives.length) {
+    return `required Context: one of ${alternatives.join(', ')} must be present`;
+  }
+  return null;
+}
 
 /**
  * Server-side state the dev tools can flip: the signed-in role (a stand-in for SSO) and the response scenario.

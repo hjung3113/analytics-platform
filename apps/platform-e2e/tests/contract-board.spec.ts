@@ -789,7 +789,7 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInWithDockBoard(page, [sheetOf('dock', '도킹', '1x2', [
       screenOf(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`),
-      { menuId: 'hw-time-compare', params: {}, query: `?v=1&scopeId=MEM&${PERIOD}` },
+      { menuId: 'hw-time-compare', params: {}, query: `?v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO` },
     ])]);
     // `dockReady` counts every dock tab, and HW Time's own dock adds more, so wait on the two pane roots instead.
     await page.goto('/board?sheet=dock');

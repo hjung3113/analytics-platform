@@ -498,6 +498,61 @@ it('apply mode: switching a Condition preset queries nothing, Apply queries once
   expect(urlCondition()).toEqual(fullCondition);
 });
 
+it('requires an alternative that survives a Condition preset switch', async () => {
+  const presetMenu = {
+    ...menu, ...presetFields, pageKeys: [...menu.pageKeys, ...presetFields.pageKeys],
+    context: { ...menu.context, condition: 'apply' as const, roomNames: 'apply' as const },
+    query: { mode: 'apply', required: { anyContext: ['condition', 'roomNames'] } } as const,
+  };
+  const spec = presetEndpoint({ time: 'apply', condition: 'apply', roomNames: 'apply' });
+  const condition = { maker: ['M1'] };
+  const { send } = mountPreset(presetMenu, spec, '/' + period + '&view=b' + groupParam(condition));
+  await waitFor(() => expect(presetQuery.status).toBe('done'));
+  expect(sentConditions(send)).toEqual([condition]);
+  expect(platform.resolveLink('home', { page: { view: 'a' } })).toMatchObject({
+    missingRequired: [{ key: 'required.anyContext' }],
+  });
+  act(() => draft.setDraftPage({ view: 'a' }));
+  expect(draft.canApply).toBe(false);
+  act(() => draft.apply());
+  expect(sentConditions(send)).toEqual([condition]);
+  act(() => draft.setDraftGlobal({ roomNames: ['PHOTO'] }));
+  expect(draft.canApply).toBe(true);
+  act(() => draft.apply());
+  await waitFor(() => expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ context: expect.objectContaining({ condition: null, roomNames: ['PHOTO'] }) }),
+    expect.anything(),
+  ));
+  expect(urlCondition()).toEqual(condition);
+});
+
+it('keeps an applied link idle when its preset excludes the only target', () => {
+  const presetMenu = {
+    ...menu, ...presetFields, pageKeys: [...menu.pageKeys, ...presetFields.pageKeys],
+    context: { ...menu.context, condition: 'apply' as const },
+    query: { mode: 'apply', required: { anyContext: ['condition'] } } as const,
+  };
+  const condition = { maker: ['M1'] };
+  const { send } = mountPreset(presetMenu, presetEndpoint({ time: 'apply', condition: 'apply' }), '/' + period + '&view=a' + groupParam(condition));
+  expect(platform.queryPolicy).toMatchObject({ idle: true, missing: [{ key: 'required.anyContext' }] });
+  expect(send).not.toHaveBeenCalled();
+  expect(urlCondition()).toEqual(condition);
+});
+
+it.each([
+  { alternatives: ['condition'] as const, idle: true },
+  { alternatives: ['condition', 'selection'] as const, idle: false },
+])('judges a group-only target with alternatives $alternatives', ({ alternatives, idle }) => {
+  const groupMenu = {
+    ...menu, context: { ...menu.context, condition: 'apply' as const, selection: 'apply' as const },
+    query: { mode: 'apply', required: { anyContext: alternatives } } as const,
+  };
+  mountPreset(groupMenu, presetEndpoint({ time: 'apply', condition: 'apply', selection: 'apply' }),
+    '/' + period + groupParam({ customGroup: ['group-1'] }));
+  expect(platform.queryPolicy.idle).toBe(idle);
+  expect(draft.canApply).toBe(!idle);
+});
+
 it('live mode: an axis outside the active preset neither reaches the request nor refetches; switching the preset refetches once', async () => {
   const liveMenu = { ...menu, query: { mode: 'live' as const } };
   const presetMenu = { ...liveMenu, ...presetFields, pageKeys: [...menu.pageKeys, ...presetFields.pageKeys], context: { ...menu.context, condition: 'apply' as const } };

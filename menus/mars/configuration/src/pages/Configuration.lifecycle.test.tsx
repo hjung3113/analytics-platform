@@ -44,7 +44,7 @@ const sourceTitle = { ko: 'HW Time', en: 'HW Time' };
 const sourceRuns = defineEndpoint<{ equipment: readonly string[] | null; moduleType: unknown; module: unknown; motion: unknown }, string>({
   id: 'hwTime.runs', menuId: 'hw-time', permission: analytics, requiresScope: true,
   paramKeys: { equipment: true, moduleType: true, module: true, motion: true }, kinds: [], mergeTimeDomain: false,
-  context: { time: 'apply', selection: 'apply', roomNames: 'apply', prcGroup: 'apply', condition: 'apply' },
+  context: { time: 'apply', selection: 'apply', roomNames: 'apply', line: 'apply', prcGroup: 'apply', condition: 'apply' },
 });
 const sourcePageKeys = ['moduleType', 'drillModule', 'drillMotion'];
 const sourceMenu = testMenu({
@@ -54,7 +54,7 @@ const sourceMenu = testMenu({
     id: 'trend', title: sourceTitle, grain: 'dailyStat', endpoints: [sourceRuns], displayInputs: {},
     // As the real HW Time panel: Configuration binds this output to its own `hwDays` key (#2763).
     outputs: [{ key: 'trendRange', action: 'select', selection: { dimension: 'date', shape: 'range' } }],
-    queryInputs: { context: ['scopeId', 'time', 'selection', 'roomNames', 'prcGroup', 'condition'], page: sourcePageKeys.map(key => ({ key, required: true })) },
+    queryInputs: { context: ['scopeId', 'time', 'selection', 'roomNames', 'line', 'prcGroup', 'condition'], page: sourcePageKeys.map(key => ({ key, required: true })) },
     display: [{ key: 'equipmentLabels' }],
   }],
 });

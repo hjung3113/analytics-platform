@@ -2,13 +2,16 @@ import { CAPABILITY_LABELS } from '../../../lib/copy/capabilities';
 import { TOKEN_SCOPE_CAPABILITIES, TOKEN_ONLY_SCOPES, isTokenOnlyCapability } from '@ap/feature-shared';
 import { useState, type ReactNode } from 'react';
 import { configureApiClient } from '../../../lib/api/client';
+import { readAdminList } from '../../../lib/api/admin-read-denial';
+import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
 import { HostSeamProvider, type HostSeam } from '../../../lib/host/host-seam';
 import type { ApiTokenItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiTokensScreen, type ApiTokenTableParts, type ApiTokenDrawerParts } from '../ApiTokensScreen';
+import { permissionDeniesListKey, permissionGrantsListKey } from '../../admin/permissions/useRevokePermission';
 
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ACTOR = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -346,6 +349,55 @@ describe('API token management', () => {
       return original(input, init);
     }));
   }
+  it('announces a failed Actor grant refresh in the same status region present during success', async () => {
+    const original = fetch;
+    let grantStatus = 200;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('/permissions/grants')) return original(input, init);
+      return Promise.resolve(grantStatus === 200
+        ? json({ items: [systemActorGrant] })
+        : json({ code: 'permission.denied', message: 'denied' }, grantStatus));
+    }));
+    mount(true);
+    const panel = within(await screen.findByTestId('service-token-actor-status'));
+    expect(await panel.findByText(/권한 grant: 보유/)).toBeVisible();
+    const status = panel.queryByRole('status');
+
+    grantStatus = 403;
+    await act(() => client.refetchQueries({ queryKey: permissionGrantsListKey }));
+
+    const message = await panel.findByText('권한 목록을 볼 권한이 없습니다.');
+    expect(status).toContainElement(message);
+    expect(panel.getByRole('status')).toBe(status);
+    expect(panel.queryByText(/권한 grant: 보유/)).not.toBeInTheDocument();
+  });
+  it('announces another admin list’s denial while the Actor grants read is pending', async () => {
+    const original = fetch;
+    let finishGrants!: (response: Response) => void;
+    const pendingGrants = new Promise<Response>(resolve => { finishGrants = resolve; });
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/permissions/grants')) return pendingGrants;
+      if (String(input).includes('/permissions/denies')) return Promise.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
+      return original(input, init);
+    }));
+    mount(true);
+    const panel = within(await screen.findByTestId('service-token-actor-status'));
+    const status = panel.getByRole('status');
+    expect(client.getQueryState(permissionGrantsListKey)?.fetchStatus).toBe('fetching');
+    try {
+      await act(async () => {
+        await expect(readAdminList(client, permissionDeniesListKey, [], fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
+      });
+      await waitFor(() => expect(status).toHaveTextContent('권한 목록을 볼 권한이 없습니다.'));
+      expect(panel.getByRole('status')).toBe(status);
+      expect(panel.queryByTestId(`service-token-actor-status-${ACTOR}`)).not.toBeInTheDocument();
+      expect(panel.queryByText(/권한 grant: 없음/)).not.toBeInTheDocument();
+      // #3342: the denial resets the other admin lists to pending (cancelling this read), never a confirmed empty list.
+      expect(client.getQueryState(permissionGrantsListKey)?.status).toBe('pending');
+    } finally {
+      await act(async () => finishGrants(json({ items: [systemActorGrant] })));
+    }
+  });
   it('keeps token scope unconfirmed while the token query is pending and confirms only the result', async () => {
     rows = [row({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', kind: 'service', actorId: ACTOR, scopes: ['workspace.read'] })];
     let releaseTokens: (() => void) | undefined;

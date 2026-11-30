@@ -5,6 +5,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readAdminList } from '../../../../lib/api/admin-read-denial';
+import { ApiError } from '../../../../lib/api/types';
 import { HostSeamProvider, type HostSeam } from '../../../../lib/host/host-seam';
 import { DepartmentRulesScreen } from '../department-rules-screen';
 
@@ -176,6 +178,36 @@ it('displays a field error for an empty department', async () => {
   expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 });
 
+it('marks the department and group required before saving and describes the invalid group', async () => {
+  const request = mount();
+  await openCreate();
+  const department = screen.getByRole('textbox', { name: '부서 이름' });
+  const group = screen.getByRole('radiogroup', { name: '권한 그룹' });
+  expect(department).toHaveAttribute('aria-required', 'true');
+  expect(group).toHaveAttribute('aria-required', 'true');
+  expect(screen.getAllByText('· 필수')).toHaveLength(2);
+
+  fireEvent.click(screen.getByRole('button', { name: '저장' }));
+  expect(group).toHaveAttribute('aria-invalid', 'true');
+  expect(group).toHaveAccessibleDescription('권한 그룹을 선택해 주세요.');
+  expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+});
+
+it('marks Site and 공정 required only for the scope that uses them', async () => {
+  mount();
+  await openCreate();
+  expect(screen.queryByRole('combobox', { name: 'Site' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('radio', { name: '공정 분석' }));
+  expect(await screen.findByRole('combobox', { name: 'Site' })).toHaveAttribute('aria-required', 'true');
+  expect(screen.getByRole('combobox', { name: '공정' })).toHaveAttribute('aria-required', 'true');
+  expect(screen.getAllByText('· 필수')).toHaveLength(4);
+
+  await pick('Site·공정 범위', 'Site 전체');
+  expect(screen.getByRole('combobox', { name: 'Site' })).toHaveAttribute('aria-required', 'true');
+  expect(screen.queryByRole('combobox', { name: '공정' })).not.toBeInTheDocument();
+  expect(screen.getAllByText('· 필수')).toHaveLength(3);
+});
+
 it.each([
   ['설문 관리', '민감 권한이 있어 연결할 수 없습니다.'],
   ['배포 민감 그룹', '민감 권한이 있어 연결할 수 없습니다.'],
@@ -286,11 +318,24 @@ it('keeps a denial in force across a later failed refresh until an authorized re
   expect(screen.getByRole('button', { name: '규칙 추가' })).toBeVisible();
 });
 
+it('hides the rules when a sibling admin list is denied, until its own authorized read (#3305 Q1)', async () => {
+  mount([ROW]);
+  fireEvent.click(await screen.findByRole('button', { name: /설비기술팀/ }));
+  const denial = new ApiError(403, { code: 'permission.denied', message: 'workspace.admin required' });
+  await act(async () => {
+    await readAdminList(client, ['permission-grants', 'admin'], [], () => Promise.reject(denial)).catch(() => undefined);
+  });
+  expect(await screen.findAllByText('부서 규칙을 볼 권한이 없습니다.')).not.toHaveLength(0);
+  expectRulesHidden();
+  await refreshRules(200);
+  expect(await screen.findByRole('button', { name: /설비기술팀/ })).toBeVisible();
+});
+
 it('closes the add drawer on a denial and leaves it closed after recovery', async () => {
   mount([ROW]);
   await openCreate();
   await refreshRules(403);
-  expect(screen.queryByRole('complementary', { name: '규칙 추가' })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '규칙 추가' })).not.toBeInTheDocument());
   await refreshRules(200);
   expect(await screen.findByRole('button', { name: /설비기술팀/ })).toBeVisible();
   expect(screen.queryByRole('complementary', { name: '규칙 추가' })).not.toBeInTheDocument();
