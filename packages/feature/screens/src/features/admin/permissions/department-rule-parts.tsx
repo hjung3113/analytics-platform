@@ -61,7 +61,8 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
   const { data, isPending, isError, refetch } = usePermissionGroups({ kind: 'operator' }, rule !== undefined);
   const declared = useDeclaredCapabilities(rule !== undefined);
   const group = data?.find(item => item.id === rule?.permission_group_id && item.kind === 'operator');
-  const writes = useDepartmentRuleWrite(deleteDepartmentRule);
+  // Close after the list refresh so the drawer can see that the opening row is gone.
+  const writes = useDepartmentRuleWrite(deleteDepartmentRule, { waitForRefresh: true });
   const close = () => { if (!writes.isPending) onClose(); };
 
   if (!rule) {

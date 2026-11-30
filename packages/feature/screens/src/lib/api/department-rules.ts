@@ -48,11 +48,14 @@ export async function deleteDepartmentRule(id: string) {
   await apiRequest('DELETE', apiPath`/permissions/department-rules/${id}`, deleteDepartmentRuleResponseSchema);
 }
 
-export function useDepartmentRuleWrite<T, R>(write: (value: T) => Promise<R>) {
+export function useDepartmentRuleWrite<T, R>(write: (value: T) => Promise<R>, { waitForRefresh = false } = {}) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: write,
     retry: false,
-    onSuccess: () => { void client.invalidateQueries({ queryKey }); },
+    onSuccess: () => {
+      const refresh = client.invalidateQueries({ queryKey });
+      return waitForRefresh ? refresh : undefined;
+    },
   });
 }

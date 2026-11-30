@@ -211,6 +211,30 @@ describe('DetailDrawer docked slot', () => {
     expect(screen.getByRole('main')).toHaveFocus();
   });
 
+  it('falls back to main when the drawer unmounts before its opener in the same commit', async () => {
+    function Fixture() {
+      const [showRow, setShowRow] = useState(true);
+      const [open, setOpen] = useState(false);
+      return <I18nProvider><DetailPanelSlotProvider>
+        <main id="platform-main" tabIndex={-1}>
+          {showRow && open && <DetailDrawer title="Detail" onClose={() => setOpen(false)}
+            tabs={[{ id: 'body', label: 'Body', content: 'Selected rule' }]}
+            footer={<button onClick={() => setShowRow(false)}>Remove row</button>} />}
+          {showRow && <button onClick={() => setOpen(true)}>Open row</button>}
+        </main><SlotHost />
+      </DetailPanelSlotProvider></I18nProvider>;
+    }
+    render(<Fixture />);
+    const trigger = screen.getByRole('button', { name: 'Open row' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const remove = screen.getByRole('button', { name: 'Remove row' });
+    remove.focus();
+    fireEvent.click(remove);
+    expect(trigger).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
+  });
+
   it('does not steal focus after the user returns to the list', () => {
     render(<DrawerHost deepLink />);
     const behind = screen.getByRole('button', { name: 'behind' });

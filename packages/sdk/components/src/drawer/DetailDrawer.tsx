@@ -189,7 +189,15 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
       // An explicit trigger can still be disabled until the same closing commit finishes.
       if (explicitReturn) {
         setTimeout(() => { if (document.activeElement === document.body || document.activeElement === null) restoreFocus(); }, 0);
-      } else restoreFocus();
+      } else {
+        restoreFocus();
+        if (opener && document.activeElement === opener) {
+          // A sibling can remove the opener later in this commit, after this cleanup focused it.
+          queueMicrotask(() => {
+            if (!opener.isConnected && document.activeElement === document.body) restoreFocus();
+          });
+        }
+      }
     };
   }, [pageNavigation, paneId, superseded, firstOpener, paused, focusOnOpen, returnFocusRef, listFocusRef]);
   useLayoutEffect(() => {
