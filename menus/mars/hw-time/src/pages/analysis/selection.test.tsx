@@ -209,7 +209,7 @@ it.each(['ok', 'error'] as const)('waits for an unpinned matrix (%s) before read
   expect(matrixReads()).toHaveLength(1);
   const context = {
     scopeId: 'MEM', from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00',
-    roomNames: null, prcGroups: null, condition: null, membershipBasis: null, selection: null,
+    roomNames: null, lineNames: null, prcGroups: null, condition: null, membershipBasis: null, selection: null,
   };
   const params = { moduleType: 'PM', ...(outcome === 'error' ? { motionEquipment: ['MEM-PHOTO-0105'] } : {}) };
   expect(tableReads().filter(request => request.endpoint === 'hwTime.levelRows')).toEqual([
