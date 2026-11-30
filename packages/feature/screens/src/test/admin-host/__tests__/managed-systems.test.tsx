@@ -51,6 +51,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function holdResponse() {
+  let release!: () => void;
+  const promise = new Promise<void>(resolve => { release = resolve; });
+  return { promise, release };
+}
+
 interface FetchCase {
   permissionState: 'approved' | 'request_access' | 'blocked_non_requestable';
   managedSystems: Array<Record<string, unknown>>;
@@ -139,7 +145,7 @@ describe('/admin/managed-systems route', () => {
 
   function renderRoute(host?: HostSeam) {
     const { router, qc } = buildHarness({ initialPath: '/admin/managed-systems' });
-    render(
+    return render(
       <QueryClientProvider client={qc}>
         {host ? (
           <HostSeamProvider value={host}>
@@ -151,6 +157,59 @@ describe('/admin/managed-systems route', () => {
       </QueryClientProvider>,
     );
   }
+
+  test('bounds count recovery when the gate reopens after a persistent count refusal', async () => {
+    installFetch({ permissionState: 'approved', managedSystems: [TABLEAU] });
+    const fetchRegistry = globalThis.fetch;
+    const approval = { state: 'approved', decision: { allow: true } };
+    const firstRecheck = holdResponse();
+    const secondRecheck = holdResponse();
+    const unexpectedRead = holdResponse();
+    const rechecks = [firstRecheck, secondRecheck];
+    let countReads = 0;
+    let pointChecks = 0;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/me/permissions/check')) {
+        if (pointChecks++ > 0) {
+          await rechecks.shift()?.promise;
+        }
+        return jsonResponse(approval);
+      }
+      if (url.endsWith('/permissions/requests')) {
+        countReads += 1;
+        if (countReads > 2) await unexpectedRead.promise;
+        return jsonResponse({ code: 'permission.denied', message: 'denied' }, 403);
+      }
+      return fetchRegistry(input, init);
+    };
+    const { unmount } = renderRoute();
+    try {
+      await waitFor(() => {
+        expect(pointChecks).toBe(2);
+        expect(screen.queryByRole('heading', { name: '레지스트리' })).not.toBeInTheDocument();
+      });
+      await act(async () => firstRecheck.release());
+      await waitFor(() => {
+        expect(pointChecks).toBe(3);
+        expect(screen.queryByRole('heading', { name: '레지스트리' })).not.toBeInTheDocument();
+      });
+      await act(async () => secondRecheck.release());
+      await waitFor(() => {
+        expect(screen.getByTestId('managed-systems-registry')).toBeInTheDocument();
+        expect(countReads).toBe(2);
+        expect(pointChecks).toBe(3);
+      });
+      expect(screen.queryByTestId('ms-requests-count')).not.toBeInTheDocument();
+    } finally {
+      unmount();
+      await act(async () => {
+        firstRecheck.release();
+        secondRecheck.release();
+        unexpectedRead.release();
+      });
+    }
+  });
 
   test('hides a cached registry count after another admin list returns 403 and the permission check denies access', async () => {
     const response: FetchCase = { permissionState: 'approved', managedSystems: [TABLEAU], requestsCount: 3 };

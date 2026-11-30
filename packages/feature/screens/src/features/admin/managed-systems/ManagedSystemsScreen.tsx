@@ -53,6 +53,8 @@ export function ManagedSystemsAdminPage() {
   const { hostOwnsTitle } = useHostSeam();
   const [registerOpen, setRegisterOpen] = useState(false);
   const [includeArchived, setIncludeArchived] = useState(false);
+  // Keep the count observer mounted while the gate rechecks authority.
+  const registry = useManagedSystemsRegistry(includeArchived);
   const registerAction = (
     <PermissionGate capability="workspace.admin" fallback={null} loading={null}>
       <HostPrimaryAction>
@@ -69,7 +71,7 @@ export function ManagedSystemsAdminPage() {
     >
       <PermissionGate capability="workspace.admin">
         <ManagedSystemsBody
-          includeArchived={includeArchived}
+          registry={registry}
           registerOpen={registerOpen}
           setRegisterOpen={setRegisterOpen}
           actions={<>
@@ -83,12 +85,12 @@ export function ManagedSystemsAdminPage() {
 }
 
 function ManagedSystemsBody({
-  includeArchived,
+  registry,
   registerOpen,
   setRegisterOpen,
   actions,
 }: {
-  includeArchived: boolean;
+  registry: ReturnType<typeof useManagedSystemsRegistry>;
   registerOpen: boolean;
   setRegisterOpen: (v: boolean) => void;
   actions: React.ReactNode;
@@ -118,7 +120,7 @@ function ManagedSystemsBody({
     diagnosticsQuery,
     requestsCount,
     invalidate,
-  } = useManagedSystemsRegistry(includeArchived);
+  } = registry;
   const armFocusFallback = useRestoreFocusAfterRefetch(listQuery.isFetching);
 
   return (

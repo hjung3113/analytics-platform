@@ -31,18 +31,20 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   invalidate: () => Promise<void>;
 } {
   const queryClient = useQueryClient();
+  const admin = useWorkspaceAdmin();
 
   const listQuery = useQuery({
     queryKey: [...managedSystemsQueryKey, { includeArchived }] as const,
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived, signal }),
+    enabled: admin.allowed,
     retry: false,
   });
   const areasQuery = useQuery({
     queryKey: ['analytics-areas', { includeArchived }] as const,
     queryFn: ({ signal }) => fetchEveryAnalyticsAreaPage({ includeArchived, signal }),
+    enabled: admin.allowed,
     retry: false,
   });
-  const admin = useWorkspaceAdmin();
   const requestsKey = ['permission-requests', 'all'] as const;
   const requestsQuery = useQuery({
     queryKey: requestsKey,
@@ -52,7 +54,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     retry: false,
   });
 
-  const diagnosticsQuery = useDefaultDiagnostics();
+  const diagnosticsQuery = useDefaultDiagnostics({ enabled: admin.allowed });
 
   const systems = useMemo(() => listQuery.data?.items ?? [], [listQuery.data]);
   const areas = useMemo(() => areasQuery.data?.items ?? [], [areasQuery.data]);
@@ -86,7 +88,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     queryKey: ['actors-resolve', ownerActorIds, ownerTeamIds] as const,
     queryFn: ({ signal }) =>
       resolveActors({ actorIds: ownerActorIds, teamIds: ownerTeamIds }, signal),
-    enabled: ownerActorIds.length > 0 || ownerTeamIds.length > 0,
+    enabled: admin.allowed && (ownerActorIds.length > 0 || ownerTeamIds.length > 0),
     retry: false,
   });
 
@@ -137,10 +139,11 @@ export function useKnownOwnerTeam(
   return teamQuery.data?.teams[0];
 }
 
-function useDefaultDiagnostics() {
+function useDefaultDiagnostics({ enabled }: { enabled: boolean }) {
   return useQuery({
     queryKey: ['managed-system-default-diagnostics'],
     queryFn: ({ signal }) => fetchManagedSystemDefaultDiagnostics(signal),
+    enabled,
     retry: false,
   });
 }
