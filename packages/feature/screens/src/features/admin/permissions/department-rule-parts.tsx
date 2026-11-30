@@ -80,7 +80,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
     {isPending ? <p role="status">{COPY.groupLoading}</p> : null}
     {isError || (!isPending && !group) ? <div role="alert">{COPY.groupError} <Button size="sm" variant="secondary" onClick={() => void refetch()}>{COPY.retry}</Button></div> : null}
     {!isError && group ? <DepartmentRuleCapabilities capabilities={group.capabilities} declared={declared} /> : null}
-    {writes.isError ? <p role="alert" className="text-sm text-text-danger">{mapUnknownError(writes.error).message}</p> : null}
+    {writes.isError ? <p role="alert" className="text-sm text-text-danger-label">{mapUnknownError(writes.error).message}</p> : null}
   </div>;
   const footer = <div className="flex flex-col gap-2">
     <p className="text-xs text-text-secondary">{COPY.removeNote}</p>

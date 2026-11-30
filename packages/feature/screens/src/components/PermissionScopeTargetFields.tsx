@@ -91,7 +91,7 @@ export function PermissionScopeTargetFields({
   }
   if (candidates.isError) {
     return (
-      <div className="flex items-center gap-2 text-sm text-text-danger">
+      <div className="flex items-center gap-2 text-sm text-text-danger-label">
         <p>{COPY.loadError}</p>
         <Button type="button" size="sm" variant="ghost" onClick={() => void candidates.refetch()}>
           {COPY.retry}
@@ -138,7 +138,7 @@ export function PermissionScopeTargetFields({
             </SelectContent>
           </Select>
           {siteError !== null && (
-            <p id={`${siteId}-error`} role="alert" className="text-xs text-text-danger">
+            <p id={`${siteId}-error`} role="alert" className="text-xs text-text-danger-label">
               {siteError}
             </p>
           )}
@@ -175,7 +175,7 @@ export function PermissionScopeTargetFields({
             </SelectContent>
           </Select>
           {roomError !== null && (
-            <p id={`${roomId}-error`} role="alert" className="text-xs text-text-danger">
+            <p id={`${roomId}-error`} role="alert" className="text-xs text-text-danger-label">
               {roomError}
             </p>
           )}

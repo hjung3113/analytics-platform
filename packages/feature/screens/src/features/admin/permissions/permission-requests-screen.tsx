@@ -113,7 +113,7 @@ export function PermissionRequestsScreen({
             <p className="p-6 text-sm text-text-muted">{COPY.loading[lang]}</p>
           ) : null}
           {isDenied || isError ? (
-            <p role="alert" className="p-6 text-sm text-accent-danger">
+            <p role="alert" className="p-6 text-sm text-text-danger-label">
               {isDenied ? COPY.denied[lang] : COPY.error[lang]}
             </p>
           ) : null}

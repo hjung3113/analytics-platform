@@ -35,7 +35,7 @@ export function PermissionGrantScopeSelect<T extends string>({
           </SelectGroup>
         </SelectContent>
       </Select>
-      {error ? <p id={`${id}-error`} role="alert" className="text-xs text-text-danger">{error}</p> : null}
+      {error ? <p id={`${id}-error`} role="alert" className="text-xs text-text-danger-label">{error}</p> : null}
     </div>
   );
 }

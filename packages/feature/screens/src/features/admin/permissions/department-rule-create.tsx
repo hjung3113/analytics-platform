@@ -122,7 +122,7 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
           aria-invalid={departmentError !== undefined}
           aria-describedby={departmentError ? `${id}-department-error` : undefined}
           onChange={event => { setDepartment(event.target.value); setDepartmentError(undefined); writes.reset(); }} />
-        {departmentError ? <p id={`${id}-department-error`} role="alert" className="text-xs text-text-danger">{departmentError}</p> : null}
+        {departmentError ? <p id={`${id}-department-error`} role="alert" className="text-xs text-text-danger-label">{departmentError}</p> : null}
       </div>
       {groups.isError || declared.isError ? <div role="alert">{COPY.groupError} <Button type="button" variant="secondary" size="sm" onClick={() => {
         if (groups.isError) void groups.refetch();
@@ -135,7 +135,7 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
           <GroupedSelectionList mode="single" header="field" density="compact" aria-label={COPY.group}
             groups={[{ id: 'operator', label: COPY.group, items: groupChoices(operatorGroups, declared.data) }]}
             value={groupId} onChange={selectGroup} />
-          {groupError ? <p role="alert" className="text-xs text-text-danger">{COPY.groupRequired}</p> : null}
+          {groupError ? <p role="alert" className="text-xs text-text-danger-label">{COPY.groupRequired}</p> : null}
         </fieldset>
       ) : null}
       {selected ? (
@@ -157,7 +157,7 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
         </section>
       ) : null}
       {selected ? <DepartmentRuleCapabilities capabilities={capabilities} declared={declared.data ?? []} /> : null}
-      {writes.isError ? <p role="alert" className="text-sm text-text-danger">{createError(writes.error)}</p> : null}
+      {writes.isError ? <p role="alert" className="text-sm text-text-danger-label">{createError(writes.error)}</p> : null}
     </form>
   );
   const footer = <div className="flex justify-end gap-2">
