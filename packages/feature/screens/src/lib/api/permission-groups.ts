@@ -5,7 +5,7 @@ import {
   decidePermissionRequestBatchSchema, decidePermissionRequestBatchResultSchema,
   submitMoreInfoPermissionRequestBatchSchema, submitMoreInfoPermissionRequestBatchResultSchema,
   type ArchivePermissionGroup, type CreatePermissionGroup, type UpdatePermissionGroup,
-  type SharePermissionGroup, type ListPermissionGroupsQuery, type DecidePermissionRequestBatch,
+  type SharePermissionGroup, type ListPermissionGroupsQuery, type DecidePermissionRequestBatch, type PermissionGroupItem,
   type SubmitMoreInfoPermissionRequestBatch,
 } from '@ap/feature-shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -48,4 +48,21 @@ export function usePermissionGroups(query: ListPermissionGroupsQuery = {}, enabl
 export function usePermissionGroupWrite<T, R>(write: (args: T) => Promise<R>) {
   const client = useQueryClient();
   return useMutation({ mutationFn: write, retry: false, onSuccess: () => client.invalidateQueries({ queryKey: permissionGroupsKey }) });
+}
+
+export function useArchivePermissionGroup() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body, idempotencyKey }: { id: string; body: ArchivePermissionGroup; idempotencyKey: string }) =>
+      archivePermissionGroup(id, body, idempotencyKey),
+    retry: false,
+    onSuccess: async ({ id }) => {
+      // List keys append one filter object. Detail and linked-group reads use separate keys.
+      const lists = { queryKey: permissionGroupsKey, predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+        queryKey.length === permissionGroupsKey.length + 1 && typeof queryKey[permissionGroupsKey.length] === 'object' };
+      await client.cancelQueries(lists);
+      client.setQueriesData<PermissionGroupItem[]>(lists, current => current?.filter(group => group.id !== id));
+      void client.invalidateQueries({ queryKey: permissionGroupsKey });
+    },
+  });
 }

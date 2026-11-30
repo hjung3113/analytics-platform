@@ -99,3 +99,64 @@ it('returns focus to main when a 403 dismisses the selected grant', async () => 
   expect(row.isConnected).toBe(false);
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
 });
+
+it.each([1, 2])('closes and returns focus to main after delete confirmation despite a failed list refresh (%s activations)', async activations => {
+  const rule = {
+    id: ID, department: '설비기술팀', permission_group_id: GROUP, group_name: '설비 조회',
+    scope_kind: 'managed_system', includes_managed_system: true,
+    managed_system_id: null, scope_site: null, scope_room: null, created_by_actor_id: ACTOR, created_at: CREATED,
+  };
+  const other = { ...rule, id: '44444444-4444-4444-8444-444444444444', department: '공정기술팀' };
+  let failRefresh!: (response: Response) => void;
+  const failedRefresh = new Promise<Response>(resolve => { failRefresh = resolve; });
+  let deletes = 0;
+  let refreshes = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(String(input), 'http://localhost');
+    if (pathname.endsWith(`/permissions/department-rules/${ID}`) && init?.method === 'DELETE') {
+      deletes += 1;
+      return new Response(null, { status: 204 });
+    }
+    if (pathname.endsWith('/permissions/department-rules')) {
+      if (!deletes) return Response.json({ items: [rule, other] });
+      refreshes += 1;
+      if (refreshes === 1) return failedRefresh;
+      return Response.json({ items: [other] });
+    }
+    if (pathname.endsWith('/actors/resolve')) return Response.json({ actors: [], teams: [] });
+    return Response.json({ items: [] });
+  }));
+  mount('/operations/department-rules');
+
+  const row = await screen.findByRole('button', { name: /설비기술팀/ }, LAZY_MOUNT_WAIT);
+  row.focus();
+  act(() => row.click());
+  const drawer = within(await screen.findByRole('dialog', { name: '설비기술팀' }));
+  const remove = drawer.getByRole('button', { name: '규칙 삭제' });
+  remove.focus();
+  act(() => { for (let index = 0; index < activations; index += 1) remove.click(); });
+
+  const key = ['permission-department-rules'];
+  function expectClosedAndFocused() {
+    expect(row.isConnected).toBe(false);
+    expect(screen.getByRole('button', { name: /공정기술팀/ }).isConnected).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+  }
+  try {
+    await waitFor(() => expect(refreshes).toBe(1));
+    await waitFor(expectClosedAndFocused);
+    expect(deletes).toBe(1);
+  } finally {
+    await act(async () => failRefresh(Response.json({ code: 'internal.error', message: 'failed' }, { status: 500 })));
+  }
+  await waitFor(() => expect(featureQueryClient.getQueryState(key)?.status).toBe('error'));
+  await screen.findByRole('button', { name: '다시 시도' });
+  expectClosedAndFocused();
+
+  await act(() => featureQueryClient.refetchQueries({ queryKey: key }));
+  expect(featureQueryClient.getQueryState(key)?.status).toBe('success');
+  expect(refreshes).toBe(2);
+  await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
+  expectClosedAndFocused();
+});

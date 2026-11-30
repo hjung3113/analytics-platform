@@ -34,7 +34,7 @@ function VocPermissionsBody({ rows, renderDetail }: Props) {
   const targets = [...new Map(rows.filter(r => checked.includes(r.id) && !r.platform && !r.archived && state.known(r.id)).map(r => [r.id, r])).values()];
   const visibleIds = new Set(visible.map(row => row.id));
   const hiddenCount = targets.filter(row => !visibleIds.has(row.id)).length;
-  const changes = preview ? targets.filter(row => state.saved(row.id, row.platform).mode !== preview) : [];
+  const changes = preview && state.ready ? targets.filter(row => state.saved(row.id, row.platform).mode !== preview) : [];
   const open = (row: SystemPermissionRow, element: HTMLElement) => { element.focus(); setSelectedId(row.id); };
   return <div className="flex flex-col gap-3">
     <p className="text-xs text-text-muted">목록은 저장된 설정입니다. 미저장 초안은 시스템별로 유지되며, 닫거나 다른 시스템을 선택해도 보존됩니다.</p>
@@ -56,7 +56,7 @@ function VocPermissionsBody({ rows, renderDetail }: Props) {
         {state.undo && Object.keys(state.undo).length > 0 && <Button size="sm" variant="secondary" disabled={state.busy || !state.ready} onClick={() => { void state.bulk([], null).then(ok => { if (ok) setPreview(null); }); }}>일괄 변경 되돌리기</Button>}
       </div>
       <BulkTargetSummary label="일괄 변경 대상 목록" targets={targets} hiddenCount={hiddenCount} />
-      {preview && <section aria-label="일괄 변경 적용 전 확인" className="flex flex-col gap-2 text-xs">
+      {preview && state.ready && <section aria-label="일괄 변경 적용 전 확인" className="flex flex-col gap-2 text-xs">
         <p>선택 {targets.length}개 · 변경 {changes.length}개 · 이미 같은 설정 {targets.length - changes.length}개</p>
         <p>변경할 등록 모드: {preview === 'open' ? '모두' : '지정한 사람만'}</p>
         <BulkTargetSummary label="적용 전 대상 목록" targets={targets} hiddenCount={hiddenCount} />

@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PermissionGroupsScreen } from '../permission-groups-screen';
 import { configureApiClient } from '../../../../lib/api/client';
+import { permissionGroupsKey } from '../../../../lib/api/permission-groups';
 
 vi.mock('../../../../lib/host/useHostSearchWriter', () => ({ useHostSearchWriter: () => {
   const [search, setSearch] = useState<Record<string, unknown>>({});
@@ -42,4 +43,42 @@ it('reads detail before edit, reloads a stale write, and filters operator/person
   expect(await screen.findByText('상세 설명 2')).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('요청이 바뀌었습니다');
   expect(JSON.parse(String(fetch.mock.calls.find(call => call[1]?.method === 'PATCH')?.[1]?.body))).toMatchObject({ expected_updated_at: '2026-11-17T00:00:01.000Z' });
+});
+
+it('closes an archived group while its list refresh is pending and leaves it out after refresh fails', async () => {
+  const other = { ...group, id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: '다른 그룹' };
+  let failRefresh!: (response: Response) => void;
+  const failedRefresh = new Promise<Response>(resolve => { failRefresh = resolve; });
+  let archived = false;
+  let refreshing = false;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('declared-capabilities')) return json({ items: [] });
+    if (url === '/permission-groups?scope=all') {
+      if (!archived) return json({ items: [group, other] });
+      refreshing = true;
+      return failedRefresh;
+    }
+    if (url === `/permission-groups/${group.id}`) return json(group);
+    if (url === `/permission-groups/${group.id}/archive`) {
+      archived = true;
+      return json({ id: group.id, archived_at: group.updated_at });
+    }
+    throw new Error(url);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><PermissionGroupsScreen /></QueryClientProvider>);
+  fireEvent.click(await screen.findByText(group.name));
+  fireEvent.click(await screen.findByRole('button', { name: '보관' }));
+  const listKey = [...permissionGroupsKey, { scope: 'all' }];
+  try {
+    await waitFor(() => expect(refreshing).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '보관' })).not.toBeInTheDocument());
+    expect(screen.queryByText(group.name)).not.toBeInTheDocument();
+    expect(screen.getByText(other.name)).toBeInTheDocument();
+  } finally {
+    await act(async () => failRefresh(json({ code: 'internal.error', message: 'failed' }, 500)));
+  }
+  await waitFor(() => expect(client.getQueryState(listKey)?.status).toBe('error'));
+  expect(client.getQueryData(listKey)).toEqual([other]);
 });

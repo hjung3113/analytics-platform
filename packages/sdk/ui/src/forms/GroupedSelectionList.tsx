@@ -83,7 +83,7 @@ export type GroupedSelectionListProps = GroupedSelectionCommonProps & (
     /** List every item a preset would add under it, with no ellipsis. Default off: the description stays in the tooltip. */
     presetPreview?: boolean }
   | { mode: 'single'; value: string | null; onChange: (id: string) => void; presets?: never; selectionSummary?: never; presetPreview?: never;
-    /** Marks the radio group as required and adds a visible mark to a lone field heading. */
+    /** Annotates required state for accessibility and marks a lone field heading. Form validation is caller-owned. */
     required?: boolean;
     'aria-invalid'?: boolean;
     'aria-describedby'?: string | undefined;
@@ -224,7 +224,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     <div id={`${prefix}-hidden`} className="space-y-4">{hiddenRows}</div>
   </div> : null;
   const body = props.mode === 'single'
-    ? <RadioGroup aria-label={props['aria-label']} required={props.required} aria-invalid={props['aria-invalid']} aria-describedby={props['aria-describedby']}
+    ? <RadioGroup aria-label={props['aria-label']} aria-required={props.required ?? false} aria-invalid={props['aria-invalid']} aria-describedby={props['aria-describedby']}
       value={props.value ?? ''} onValueChange={id => { if (enabled.has(id)) props.onChange(id); }}>{rows}{fold}</RadioGroup>
     : <div role="group" aria-label={props['aria-label']} className="space-y-4">{rows}{fold}</div>;
   return <div className="space-y-4 break-keep">{header}{filtered.length === 0 && hiddenCount === 0 ? <p className="text-sm text-text-secondary">{copy.empty}</p> : null}{body}</div>;

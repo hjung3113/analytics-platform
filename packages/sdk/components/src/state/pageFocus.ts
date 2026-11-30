@@ -16,12 +16,18 @@ export function paneRootById(id: string): HTMLElement | null {
 
 export function detailFocusFallback(
   opener: HTMLElement | null,
-  paneRoot: HTMLElement | null,
+  paneId: string | null,
   available: (element: HTMLElement | null) => element is HTMLElement,
 ): HTMLElement | null {
-  const visiblePane = Array.from(document.querySelectorAll<HTMLElement>(`${PANE_ROOT_SELECTOR}[tabindex]`)).find(available) ?? null;
-  return available(opener) ? opener : available(paneRoot) ? paneRoot : visiblePane
-    ?? document.querySelector<HTMLElement>('[data-page-heading][tabindex]') ?? document.getElementById('platform-main');
+  if (available(opener)) return opener;
+  const main = document.getElementById('platform-main');
+  if (paneId === null) return available(main) ? main : null;
+
+  const paneRoot = paneRootById(paneId);
+  if (available(paneRoot)) return paneRoot;
+  return Array.from(document.querySelectorAll<HTMLElement>(`${PANE_ROOT_SELECTOR}[tabindex]`)).find(available)
+    ?? Array.from(document.querySelectorAll<HTMLElement>('[data-page-heading][tabindex]')).find(available)
+    ?? (available(main) ? main : null);
 }
 
 // A disappearing action returns focus to its pane root (a board pane, ADR-0049), else main, or page content outside a shell (06 §26).

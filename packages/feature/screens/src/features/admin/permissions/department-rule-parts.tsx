@@ -1,8 +1,8 @@
-import { type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Button, FieldRow, PanelSectionTitle } from '@ap/ui';
 import { isCapability, isDeclaredCapabilityId, type DeclaredCapabilityItem, type DepartmentRuleItem } from '@ap/feature-shared';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
-import { deleteDepartmentRule, useDepartmentRuleWrite } from '../../../lib/api/department-rules';
+import { useDeleteDepartmentRule } from '../../../lib/api/department-rules';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { usePermissionGroups } from '../../../lib/api/permission-groups';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
@@ -61,9 +61,17 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
   const { data, isPending, isError, refetch } = usePermissionGroups({ kind: 'operator' }, rule !== undefined);
   const declared = useDeclaredCapabilities(rule !== undefined);
   const group = data?.find(item => item.id === rule?.permission_group_id && item.kind === 'operator');
-  // Close after the list refresh so the drawer can see that the opening row is gone.
-  const writes = useDepartmentRuleWrite(deleteDepartmentRule, { waitForRefresh: true });
-  const close = () => { if (!writes.isPending) onClose(); };
+  const writes = useDeleteDepartmentRule();
+  const deleting = useRef(false);
+  const close = () => { if (!deleting.current) onClose(); };
+  function remove(id: string) {
+    if (deleting.current) return;
+    deleting.current = true;
+    writes.mutate(id, {
+      onSuccess: onClose,
+      onSettled: () => { deleting.current = false; },
+    });
+  }
 
   if (!rule) {
     let status: string = COPY.missing;
@@ -87,7 +95,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
     <p className="text-xs text-text-secondary">{COPY.removeNote}</p>
     <div className="flex justify-end gap-2">
       <Button size="toolbar" variant="secondary" disabled={writes.isPending} onClick={close}>{COPY.cancel}</Button>
-      <Button size="toolbar" variant="destructive" disabled={writes.isPending} onClick={() => writes.mutate(rule.id, { onSuccess: onClose })}>{COPY.remove}</Button>
+      <Button size="toolbar" variant="destructive" disabled={writes.isPending} onClick={() => remove(rule.id)}>{COPY.remove}</Button>
     </div>
   </div>;
   return renderDetail({ title: rule.department, body, footer, requestClose: close });

@@ -8,6 +8,7 @@ import {
 
 import { getCapabilityDisplayLabel } from '../../lib/copy/capabilities';
 import { API_TOKEN_COPY as COPY } from '../../lib/copy/api-tokens';
+import { useAdminReadDenied } from '../../lib/api/admin-read-denial';
 import { HostLink, useHostSeam } from '../../lib/host/host-seam';
 import { permissionGrantsListQuery } from '../admin/permissions/useRevokePermission.js';
 
@@ -33,12 +34,14 @@ export function SystemActorGrantStatus({
 }) {
   const { canLink } = useHostSeam();
   const client = useQueryClient();
+  const denied = useAdminReadDenied();
   const grants = useQuery({
     ...permissionGrantsListQuery(client),
     enabled: TOKEN_ONLY_CAPABILITIES.length > 0 && actors.length > 0,
     retry: false,
   });
   if (TOKEN_ONLY_CAPABILITIES.length === 0 || actors.length === 0) return null;
+  const failed = denied || grants.isError;
   const now = Date.now();
   const grantHeld = (actorId: string, capability: string) =>
     (grants.data ?? []).some(
@@ -70,13 +73,13 @@ export function SystemActorGrantStatus({
       <div>
         <p className="text-xs text-text-secondary">{COPY.actorStatusHint}</p>
         <div role="status">
-          {grants.isPending ? <p className="mt-2 text-xs text-text-muted">{COPY.loading}</p> : null}
-          {grants.isError ? (
+          {!failed && grants.isPending ? <p className="mt-2 text-xs text-text-muted">{COPY.loading}</p> : null}
+          {failed ? (
             <p className="mt-2 text-xs text-text-danger-label">{COPY.actorStatusError}</p>
           ) : null}
         </div>
       </div>
-      {grants.isSuccess
+      {!failed && grants.isSuccess
         ? actors.map((actor) => (
             <div
               key={actor.id}

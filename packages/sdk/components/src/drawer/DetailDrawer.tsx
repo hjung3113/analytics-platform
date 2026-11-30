@@ -1,4 +1,4 @@
-import { detailFocusFallback, paneRootById } from '../state/pageFocus';
+import { detailFocusFallback } from '../state/pageFocus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { SearchX } from 'lucide-react';
 import { Fragment, useContext, useEffect, useId, useState, useInsertionEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type ReactNode } from 'react';
@@ -153,6 +153,7 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
     // Arrival with focus= leaves the title focused (§26). Same-screen open still moves here.
     // No provider means a locally mounted drawer, which still claims the close button.
     const claim = (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current;
+    const ownsFocusReturn = () => !superseded.current && !paused.current;
     const closeButton = close.current;
     if (claim && closeButton) {
       // An automatically focused icon must not open a tooltip that takes the first Escape.
@@ -161,9 +162,7 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
       closeButton.removeAttribute('data-detail-initial-focus');
     }
     return () => {
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- the cleanup must read the latest flag; a copy taken at mount would never see the supersession
-      if (superseded.current) return;
-      if (paused.current) return;
+      if (!ownsFocusReturn()) return;
       if (autoClosed.current && listFocusRef) return;
       // eslint-disable-next-line react-hooks/exhaustive-deps -- the cleanup asks the live panel node whether focus is inside, not a mount-time copy
       const inside = panel.current?.contains(document.activeElement) ?? false;
@@ -172,30 +171,30 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
       const explicitReturn = returnFocusRef !== undefined || returnFocusLatest.current !== undefined;
       const restore = inside || focusInside.current || (claim && (document.activeElement === document.body || explicitReturn));
       if (!restore) return;
-      // The panel is portaled out of its pane, so a pane's fallback is found by id (compared, not interpolated into a selector).
-      const paneRoot = paneId === null ? null : paneRootById(paneId);
       const available = (element: HTMLElement | null): element is HTMLElement => !!element?.isConnected
         && element !== document.body && !element.closest('[hidden], [inert], [aria-hidden="true"]');
       const restoreFocus = () => {
-        if (!returnFocusLatest.current?.()) detailFocusFallback(opener, paneRoot, available)?.focus({ preventScroll: true });
+        if (!returnFocusLatest.current?.()) detailFocusFallback(opener, paneId, available)?.focus({ preventScroll: true });
+      };
+      const restoreIfUnclaimed = () => {
+        const unclaimed = document.activeElement === document.body || document.activeElement === null;
+        if (unclaimed && ownsFocusReturn()) restoreFocus();
       };
       // A modal dialog the panel opened (a discard confirm) hides everything else with aria-hidden until it unmounts, which is after this cleanup;
       // the opener is unavailable only because of it (not hidden or inert), so wait one task and restore only if focus has landed nowhere.
       // Closing an expanded panel: the opener is inert only until the slot collapses in this same commit, so restore one task later, once the body is usable again.
       if (opener?.isConnected && !opener.closest('[hidden]') && ((!opener.closest('[inert]') && opener.closest('[aria-hidden="true"]')) || (expandedNow.current && opener.closest('[inert]')))) {
-        setTimeout(() => { if (document.activeElement === document.body || document.activeElement === null) restoreFocus(); }, 0);
+        setTimeout(restoreIfUnclaimed, 0);
         return;
       }
       // An explicit trigger can still be disabled until the same closing commit finishes.
       if (explicitReturn) {
-        setTimeout(() => { if (document.activeElement === document.body || document.activeElement === null) restoreFocus(); }, 0);
+        setTimeout(restoreIfUnclaimed, 0);
       } else {
         restoreFocus();
         if (opener && document.activeElement === opener) {
           // A sibling can remove the opener later in this commit, after this cleanup focused it.
-          queueMicrotask(() => {
-            if (!opener.isConnected && document.activeElement === document.body) restoreFocus();
-          });
+          queueMicrotask(restoreIfUnclaimed);
         }
       }
     };

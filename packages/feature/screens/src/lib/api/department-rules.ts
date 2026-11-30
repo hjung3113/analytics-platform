@@ -44,18 +44,32 @@ export async function createDepartmentRule(body: CreateDepartmentRule) {
   })).data;
 }
 
-export async function deleteDepartmentRule(id: string) {
+async function deleteDepartmentRule(id: string) {
   await apiRequest('DELETE', apiPath`/permissions/department-rules/${id}`, deleteDepartmentRuleResponseSchema);
 }
 
-export function useDepartmentRuleWrite<T, R>(write: (value: T) => Promise<R>, { waitForRefresh = false } = {}) {
+export function useDepartmentRuleWrite<T, R>(write: (value: T) => Promise<R>) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: write,
     retry: false,
-    onSuccess: () => {
-      const refresh = client.invalidateQueries({ queryKey });
-      return waitForRefresh ? refresh : undefined;
+    onSuccess: () => { void client.invalidateQueries({ queryKey }); },
+  });
+}
+
+export function useDeleteDepartmentRule() {
+  const client = useQueryClient();
+  const list = { queryKey, exact: true };
+  return useMutation({
+    mutationFn: deleteDepartmentRule,
+    retry: false,
+    onSuccess: async (_result, id) => {
+      await client.cancelQueries(list);
+      client.setQueryData<DepartmentRulesRead>(queryKey, current => {
+        if (current?.status !== 'ok') return undefined;
+        return { ...current, items: current.items.filter(rule => rule.id !== id) };
+      });
+      void client.invalidateQueries(list);
     },
   });
 }
