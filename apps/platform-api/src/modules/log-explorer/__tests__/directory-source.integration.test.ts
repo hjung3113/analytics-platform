@@ -93,8 +93,14 @@ describe.skipIf(!(APP && MIGRATE && WS))('directory Source HTTP with registered 
     expect(audits.length).toBeGreaterThan(0);
     for (const secret of [BODY, 'replacement private body', root, 'sample.log']) expect(JSON.stringify(audits)).not.toContain(secret);
   });
-  itVerified('requires the exact owner grant and honours revocation during a read and on the next request', async () => {
+  // Owner-grant denials stop before any Source I/O, so they hold on every platform.
+  it('denies an actor without the exact owner grant, and the reader once its grant is revoked', async () => {
     expect((await request({}, otherCookie)).data).toMatchObject({ state: 'permission_denied', rows: [] });
+    await writeFile(grantFile, '[]');
+    try { expect((await request()).data).toMatchObject({ state: 'permission_denied', rows: [] }); }
+    finally { await grant(); }
+  });
+  itVerified('withholds a verified window when the grant is revoked during the read, and reads again once granted', async () => {
     revokeDuringRead = true;
     try { expect((await request()).data).toMatchObject({ state: 'permission_denied', rows: [] }); }
     finally { revokeDuringRead = false; }
