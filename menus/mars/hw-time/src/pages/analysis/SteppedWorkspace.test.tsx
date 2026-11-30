@@ -75,8 +75,8 @@ describe('HW Time saved view panels', () => {
     return result.value.view.id;
   }
   function flushLayout() { fireEvent(window, new Event('pagehide')); }
-  function savedLayout(viewId: string, step = 1) {
-    const entries: [string, string][] = JSON.parse(layoutStorage.getItem(`platform:workspace:v1:u1:hw-time:hw-time-s${step}-v1:scopes`) ?? '[]');
+  function savedLayout(viewId: string) {
+    const entries: [string, string][] = JSON.parse(layoutStorage.getItem('platform:workspace:v1:u1:hw-time:hw-time-v2:scopes') ?? '[]');
     return entries.find(([scope]) => scope === JSON.stringify(['MEM', viewId]))?.[1];
   }
 
@@ -315,7 +315,7 @@ describe('HW Time saved view panels', () => {
     expect(tableSlot()).toBe('saved-instance-table-2');
     await command('원본 표', '숨기기');
     flushLayout();
-    expect(savedLayout('A', 4)).toContain('saved-instance-table-2');
+    expect(savedLayout('A')).toContain('saved-instance-table-2');
     await command(donutTitle, '삭제');
     expect.soft(visible('원본 표')).toBe(false);
     const result = await act(() => views.saveToSelected());
@@ -746,6 +746,34 @@ describe('HW Time saved view panels', () => {
 });
 
 describe('HW Time approved stepped workspace', () => {
+  it('keeps the collapsed hierarchy and mounted workspace across drill down and back up', async () => {
+    await renderOverview('', answer, { realWorkspace: true });
+    const workspace = document.querySelector('[data-panel-workspace]');
+    const currentPanel = () => workspace?.querySelector('[data-dock-panel="current"]');
+    const current = currentPanel();
+    expect(current).toBeTruthy();
+    const collapse = screen.getByRole('tab', { name: '계층' });
+    fireEvent.keyDown(collapse, { key: 'F10', shiftKey: true });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '왼쪽으로 접기' }));
+    const hierarchyEdge = () => document.querySelector('[data-workspace-edge-panel="tree"]');
+    expect(hierarchyEdge()).toBeTruthy();
+
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103' }));
+    await settle();
+    expect(new URLSearchParams(window.location.search).get('moduleType')).toBe('PM');
+    expect.soft(document.querySelector('[data-panel-workspace]')).toBe(workspace);
+    expect.soft(currentPanel()).toBe(current);
+    expect.soft(hierarchyEdge()).toBeTruthy();
+    expect.soft(screen.queryByRole('tab', { name: '설비별 Module 타입 평균 · 앞 단계' })).toBeTruthy();
+
+    window.history.back();
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('moduleType')).toBeNull());
+    expect(document.querySelector('[data-panel-workspace]')).toBe(workspace);
+    expect(currentPanel()).toBe(current);
+    expect(hierarchyEdge()).toBeTruthy();
+    expect(screen.queryByTestId('hw-previous')).toBeNull();
+  });
+
   it.each(['&drillModule=PM2', '&trend=PM2/Pump'])('adds and pins a distribution tab with target %s', async target => {
     await renderOverview(`&moduleType=PM&drillMotion=Pump${target}`, request => request.endpoint === 'hwTime.distribution'
       ? { ...answer(request), data: { bins: [{ start: 3, end: 4, count: 576 }], total: 576, equipment: 24, bounds: { lower: null, upper: null } } }
@@ -786,7 +814,7 @@ describe('HW Time approved stepped workspace', () => {
     ['&moduleType=PM&drillMotion=Pump&drillModule=PM2', 4, ['tree', 'previous', 'current', 'trend'], false],
   ] as const)('restores %s with only its defaults', async (search, step, ids, legend) => {
     await renderOverview(search);
-    expect(config().ids).toEqual(ids); expect(config().persistKey).toBe(`hw-time-s${step}-v1`);
+    expect(config().ids).toEqual(ids); expect(config().persistKey).toBe('hw-time-v2');
     expect(config().primary).toBe('current'); expect(chart().legend).toBe(legend);
     expect(addButton()).toBeTruthy();
     const current = within(screen.getByRole('region', { name: 'panel current' }));

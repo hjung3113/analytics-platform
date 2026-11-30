@@ -24,7 +24,7 @@ import { DistributionPanel } from './DistributionPanel';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
 import { heatmapValues, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
 import { buildSavedPanels, defaultPanels, defaultTableInput, exceedsPanelLimit, fillsTablePin, followPanel, heldOf, heldOutput, heldSourceFor, heldTableInput, isEquipmentOutput, isHeldSource, keepHeld, newPanelInstance, newFollowingTable, instanceSlot, keepPinned, noPanels, planAdd, planTableHold, preserveFollowingTable, SAME_PANEL_MAX, withFollowingTable, withFollowingTableAt, type AddedPanel, type AddIntent, type CustomPanels, type PanelConfiguration } from './heldPanels';
-import { CATALOG_IDS, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, stepPreset, workspaceOptions, type CatalogId, type Step } from './stepped';
+import { CATALOG_IDS, DEFAULT_TREND_SHARE, HW_TIME_WORKSPACE_KEY, PREVIOUS_CHART_SHARE, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, stepPreset, workspaceOptions, type CatalogId, type Step } from './stepped';
 import { panelDeclarations, panelRunTarget, projectDisplayInputs, projectQueryInputs, workspacePanelContext } from './panelDeclaration';
 
 import { RecipePanel } from './RecipeFace';
@@ -70,7 +70,11 @@ function Hierarchy({ filter, currentId, onDrill }: { filter: HwTimeFilter; curre
   const shared = useMessages(HW_TIME_MESSAGES);
   const { setPage } = usePlatform();
   const path = currentId?.split('/') ?? [];
-  const defaultExpanded = new Set(path.map((_, index) => path.slice(0, index + 1).join('/')));
+  const pathIds = path.map((_, index) => path.slice(0, index + 1).join('/'));
+  const [expansion, setExpansion] = useState(() => ({ currentId, ids: new Set(pathIds) }));
+  if (expansion.currentId !== currentId) {
+    setExpansion({ currentId, ids: new Set([...expansion.ids, ...pathIds]) });
+  }
   const nodes: LegendTreeNode[] = filter.types.map(type => ({ id: type.id, label: type.id,
     children: type.motions.map(motion => ({ id: `${type.id}/${motion}`, label: motion,
       children: modulesForMotion(type, motion).map(module => ({ id: `${type.id}/${motion}/${module}`, label: module })),
@@ -107,7 +111,8 @@ function Hierarchy({ filter, currentId, onDrill }: { filter: HwTimeFilter; curre
   return <div className="flex h-full min-h-0 flex-col gap-2 p-2">
     <div className="min-h-0 flex-1 overflow-auto"><LegendTree label={m('tree')} nodes={nodes} visible={visible} checkedOf={checkedOf} onCheck={onCheck}
       onVisibleChange={() => setPage({ module: null, motion: null }, { replace: true })}
-      drillOnName canDrill={() => true} defaultExpanded={defaultExpanded} currentId={currentId} currentLabel={m('current')} hint={m('treeHint')} onDrill={onDrill} /></div>
+      drillOnName canDrill={() => true} expanded={expansion.ids} onExpandedChange={ids => setExpansion({ currentId, ids })}
+      currentId={currentId} currentLabel={m('current')} hint={m('treeHint')} onDrill={onDrill} /></div>
     {filter.unusable.length > 0 && <p className="t-caption text-text-secondary">{shared('filterUnusable')}: {filter.unusable.join(', ')}</p>}
     <p className="t-caption text-text-secondary">{m('recipe')}</p>
   </div>;
@@ -387,7 +392,7 @@ export function AnalysisWorkspace() {
   const step = stepOf(typeId, motionId, moduleId);
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
-  const population = JSON.stringify([step, owner, context]);
+  const workspaceOwner = JSON.stringify([owner, context]);
   const options = useMemo(() => workspaceOptions(step), [step]);
   const state = usePanelOptions(options);
   const pins = usePinnedPanels('pins', CATALOG_IDS);
@@ -465,7 +470,7 @@ export function AnalysisWorkspace() {
   const required = step <= 2 ? typeIds : [typeId!];
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     <DrillLayout fill>
-      <MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={population} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
+      <MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
         onDrill={id => {
           const [type, motion, module] = id.split('/');
           const sameMotion = !!motion && type === typeId && motion === motionId;
@@ -1010,6 +1015,10 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       }}
       onChange={editSettings} />}
     <PanelWorkspace panels={workspacePanels} presets={[stepPreset(step, extraIds)]} initialPreset="step" compactBelow={0} initialMode="fit"
+      panelSplits={{
+        previous: { before: 'current', share: PREVIOUS_CHART_SHARE },
+        ...(step === 4 && { trend: { below: DEFAULT_TREND_SHARE } }),
+      }}
       panelMenuItems={id => [
         ...(heldSlots.some(slot => slot.id === id) ? [{ id: 'follow', label: HW_TIME_WORKSPACE_MESSAGES.followInstead, onSelect: () => savedPanels.follow(id) }] : []),
       ]}
@@ -1024,6 +1033,6 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         return addPanel(panelId, pins.isPinned(panelId), { restoreHidden: true }, draft.mode === 'hold' ? { mode: 'hold', held: draft.inputs, from: selectionHost } : { mode: 'follow' });
       } }}
       persistenceScope={JSON.stringify([scopeId, savedPanels.config.viewId])}
-      persistKey={`hw-time-s${step}-v1`} label={HW_TIME_WORKSPACE_MESSAGES.workspace} />
+      persistKey={HW_TIME_WORKSPACE_KEY} label={HW_TIME_WORKSPACE_MESSAGES.workspace} />
   </div>;
 }
