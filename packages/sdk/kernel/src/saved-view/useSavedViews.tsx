@@ -531,32 +531,45 @@ function useSavedViewController(
 
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
   const traversal = mode !== 'inactive' && pane === null ? use(SavedViewTraversalContext) : null;
-  // A pick or clear invalidates the comparison even when the new selection has the same ID.
-  const pendingTraversal = useRef<{ arrival: SavedViewTraversal; selection: typeof selection | null } | null>(null);
+  const traversalCheck = useRef<(
+    { arrival: SavedViewTraversal; phase: 'pending'; selection: typeof selection }
+    | { arrival: SavedViewTraversal; phase: 'consumed' }
+  ) | null>(null);
   const panelScope = useRef(host.global.scopeId);
   useEffect(() => {
-    if (traversal !== pendingTraversal.current?.arrival) {
-      pendingTraversal.current = traversal && { arrival: traversal, selection };
+    if (traversal !== traversalCheck.current?.arrival) {
+      traversalCheck.current = traversal && { arrival: traversal, phase: 'pending', selection };
     }
-    // A Scope switch hides the old list. Keep the accepted arrival until the current list can decide the selection.
-    if (!enabled || !support || blocked || loaded?.status !== 'ready') return;
-    const accepted = pendingTraversal.current;
-    const traversing = accepted?.selection === selection;
-    if (accepted) pendingTraversal.current = { arrival: accepted.arrival, selection: null };
-
+    if (!enabled || !support || blocked) return;
+    const check = traversalCheck.current;
+    // A pick or clear ends the binding even when the new selection has the same ID.
+    const traversing = check?.phase === 'pending' && check.selection === selection;
+    const listReady = loaded?.status === 'ready';
     const arriving = entered.current !== entryGen;
-    entered.current = entryGen;
-    const scopeChanged = panelScope.current !== host.global.scopeId;
-    panelScope.current = host.global.scopeId;
-    if (arriving && sidebarPick) return;
+    // A current snapshot can decide history while the list is unavailable. After a Scope switch, wait for revalidation.
+    if (!listReady && (!traversing || selected === null)) return;
 
+    const handingOff = listReady && arriving && sidebarPick !== undefined;
     let comparison = support;
-    if (traversing && accepted.arrival.departureMenuId === menuId && accepted.arrival.departureScopeId === host.global.scopeId
+    if (traversing && check.arrival.departureMenuId === menuId && check.arrival.departureScopeId === host.global.scopeId
       && selected?.view.kind === 'menu-view') {
       const drillPath = drillPathKeys(menu);
       if (drillPath.size > 0) comparison = { ...support, pageKeys: support.pageKeys.filter(key => !drillPath.has(key)) };
     }
-    const mismatch = selected !== null && (arriving || traversing) && differs(selected.view, comparison);
+    const mismatch = !handingOff && selected !== null && (arriving || traversing) && differs(selected.view, comparison);
+    // A match before first entry keeps its traversal comparison until the ready list can finish entry.
+    if (traversing && (listReady || !arriving || mismatch)) {
+      traversalCheck.current = { arrival: check.arrival, phase: 'consumed' };
+    }
+    if (!listReady) {
+      if (mismatch) clearSelection();
+      return;
+    }
+
+    const scopeChanged = panelScope.current !== host.global.scopeId;
+    entered.current = entryGen;
+    panelScope.current = host.global.scopeId;
+    if (handingOff) return;
     if (selectedId !== null && (selected === null || mismatch)) clearSelection();
     else if (selected !== null) {
       const view = selected.view;
@@ -567,7 +580,7 @@ function useSavedViewController(
       }
       return;
     }
-    if (arriving && mode === 'legacy' && !explicitEntry && loaded.defaultId !== null) void apply(loaded.defaultId, 'default');
+    if (arriving && mode === 'legacy' && !explicitEntry && loaded?.defaultId != null) void apply(loaded.defaultId, 'default');
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `differs` is rebuilt every render from `applied`/`anchor`, both listed
   }, [enabled, support, blocked, loaded, entryGen, rearmed, selected, selectedId, applied, anchor, apply, clearSelection, mode, explicitEntry, slots, panelSlots, host.global.scopeId, sidebarPick, menu, menuId, traversal, selection]);
 
