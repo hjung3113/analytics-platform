@@ -171,11 +171,13 @@ it.each(['assembly', 'render'])('reports a %s startup error through the injected
   consoleError.mockRestore();
 });
 
-it('hands createAssembly the deployment base path, \'/\' when absent', async () => {
+it.each([
+  { basePath: '/demo/', expected: '/demo/' },
+  { basePath: undefined, expected: '/' },
+])('hands createAssembly the deployment base path ($expected)', async ({ basePath, expected }) => {
   const seen: unknown[] = [];
-  await start({ basePath: '/demo/', createAssembly: (input) => { seen.push(input); return { redirect: '/login' }; }, redirect: () => undefined });
-  await start({ createAssembly: (input) => { seen.push(input); return { redirect: '/login' }; }, redirect: () => undefined });
-  expect(seen).toEqual([expect.objectContaining({ basePath: '/demo/' }), expect.objectContaining({ basePath: '/' })]);
+  await start({ ...(basePath === undefined ? {} : { basePath }), createAssembly: (input) => { seen.push(input); return { redirect: '/login' }; }, redirect: () => undefined });
+  expect(seen).toEqual([expect.objectContaining({ basePath: expected })]);
 });
 
 it('starts in v1 when state mode is requested without an address store', async () => {
