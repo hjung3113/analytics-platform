@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
@@ -78,6 +78,58 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('address state commands'
     expect(Number(first.headers['x-ratelimit-limit'])).toBe(max);
     const remaining = Number(first.headers['x-ratelimit-remaining']);
     expect(Number(second.headers['x-ratelimit-remaining'])).toBe(remaining - 1);
+  });
+
+  // Fastify's own parser refuses an unregistered media type (415) and an oversized body (413) before any route hook;
+  // plain text and malformed JSON are parsed and refused by the route. All four must charge the ordinary tier once.
+  describe('body refusals with a session cookie', () => {
+    const oversized = JSON.stringify({ version: 1, op: 'put', href: `/mars/r?v=1&x=${'a'.repeat(2 * 1024 * 1024)}` });
+    const refusals = [
+      { name: 'an unregistered media type', contentType: 'application/xml', body: '<put/>' },
+      { name: 'a body over the limit', contentType: 'application/json', body: oversized },
+      { name: 'plain text', contentType: 'text/plain', body: 'put' },
+      { name: 'malformed JSON', contentType: 'application/json', body: '{"version":1,' },
+    ];
+    let bucket: string;
+
+    // The ordinary tier keys a cookie request by `<workspace>:<actor>` in route group `global`. Only that row is reset.
+    const resetBucket = () =>
+      migrate.pool.query("delete from core.rate_limits where key = $1 and route_group = 'global'", [bucket]);
+    const refuse = (contentType: string, body: string) =>
+      app.inject({ method: 'POST', url, headers: { ...other, 'content-type': contentType }, body });
+
+    beforeAll(async () => {
+      const { rows } = await migrate.pool.query<{ id: string }>(
+        "select id from core.actors where workspace_id = $1 and external_id = 'mock-admin-1'", [workspaceId]);
+      const [admin] = rows;
+      if (!admin) throw new Error('mock-admin-1 is not seeded');
+      bucket = `${workspaceId}:${admin.id}`;
+    });
+    beforeEach(resetBucket);
+    afterAll(resetBucket);
+
+    it.each(refusals)('charges $name once to the ordinary tier', async ({ contentType, body }) => {
+      const first = await refuse(contentType, body);
+      const second = await refuse(contentType, body);
+      for (const response of [first, second]) {
+        expect(response.statusCode).toBe(422);
+        expect(response.json()).toEqual({ code: 'validation.malformed_request', message: expect.any(String) });
+        expect(response.headers['x-ratelimit-limit']).toBe('100');
+      }
+      expect(Number(first.headers['x-ratelimit-remaining'])).toBe(99);
+      expect(Number(second.headers['x-ratelimit-remaining'])).toBe(98);
+    });
+
+    it('answers the ordinary 429 when an oversized body passes the limit', async () => {
+      expect((await refuse('application/json', oversized)).statusCode).toBe(422);
+      await migrate.pool.query("update core.rate_limits set counter = 99 where key = $1 and route_group = 'global'", [bucket]);
+      const atLimit = await refuse('application/json', oversized);
+      expect(atLimit.statusCode).toBe(422);
+      const over = await refuse('application/json', oversized);
+      expect(over.statusCode).toBe(429);
+      expect(over.json<{ code: string }>().code).toBe('rate_limited.actor');
+      expect(Number(over.headers['retry-after'])).toBeGreaterThan(0);
+    });
   });
 
   it('limits only puts, per user, and preserves no-store on the domain refusal', async () => {
