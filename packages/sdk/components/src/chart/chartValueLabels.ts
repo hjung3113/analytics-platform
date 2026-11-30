@@ -2,6 +2,7 @@ import { formatNumber } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { ChartSeries } from './AnalysisChartFrame';
+import { isNotApplicable } from './chartApplicability';
 
 /** Which stacked-bar labels the Frame draws (horizontal + stacked only). */
 export type ValueLabels = 'segment' | 'total' | 'both';
@@ -57,8 +58,8 @@ export function labelFitsSegment(label: LabelRect, segment: LabelRect): boolean 
 
 /**
  * Per category total of the shown series. `mayClientSum`: the client adds the shown segments. Otherwise only `serverTotals` count, and only while every
- * active series is shown (a server total includes hidden ones). Either way a row with a `null` among its shown segments is partial and names them,
- * and a row with only `null`s has no total (06 §16); a measured 0 is a value.
+ * active series is shown (a server total includes hidden ones). Only unmeasured applicable segments make a total partial.
+ * A row without any measured segments has no total (06 §16); a measured 0 is a value.
  */
 export function resolveRowTotals(i: {
   displayed: readonly ChartSeries[]; categories: readonly string[]; mayClientSum: boolean; allShown: boolean; serverTotals?: ReadonlyMap<string, number | null>;
@@ -68,6 +69,7 @@ export function resolveRowTotals(i: {
     let sum = 0; let measured = 0; const missing: string[] = [];
     for (const s of i.displayed) {
       const y = s.points.find(([label]) => label === x)?.[1] ?? null;
+      if (isNotApplicable(s, x, y)) continue;
       if (y === null) missing.push(s.name); else { sum += y; measured++; }
     }
     if (measured === 0) continue;

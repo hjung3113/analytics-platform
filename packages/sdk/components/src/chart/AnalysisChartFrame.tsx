@@ -8,6 +8,7 @@ import { NextAnalysisRowsDrawer, type NextAnalysisRows } from './NextAnalysisRow
 import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared';
 import { emptyCategoryKeys, emptyCategoryLabels, withoutCategories } from './chartEmptyCategories';
 import { itemTooltipDetail } from './chartText';
+import { isNotApplicable } from './chartApplicability';
 import { BrushIcon, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -59,6 +60,8 @@ export type ChartSeries = {
   color: ThemeColorToken;
   /** [x, y]: x is a naive wall-clock datetime (time axis) or a category label. null = unknown, never 0. */
   points: [string, number | null][];
+  /** X keys where a null or omitted observation is structurally absent. Keep null placeholders for category order and aligned time stacks. */
+  notApplicable?: ReadonlySet<string>;
   /** Display unit for this series. Omission falls back to its axis unit and warns in development. */
   unit?: string;
   kind?: 'line' | 'bar';
@@ -647,6 +650,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       // A missing category is projected as null for the plot and table, but it has no point to select.
       const sourceCategories = xType === 'category' ? new Set(visible[i].points.map(([x]) => x)) : null;
       return series.points.flatMap(([x, value], index) => {
+        if (isNotApplicable(series, x, value)) return [];
         const point = { x, seriesId: series.id, value };
         if ((sourceCategories && !sourceCategories.has(x)) || isPointSelectable?.(point) === false) return [];
         const plotValue = itemPercentSeries ? itemPercentSeries[i].points[index][1] : value;
@@ -922,6 +926,17 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const itemTextRef = useRef(itemText);
   useLayoutEffect(() => { itemTextRef.current = itemText; });
   const liveItemText = useCallback((seriesId: string, x: string, value: number) => itemTextRef.current(seriesId, x, value), []);
+  const axisApplicability = useMemo(() => {
+    const membership = new Map<string, ReadonlySet<string>>();
+    if (itemTooltipMode) return membership;
+    for (const series of plotSeries) {
+      if (series.notApplicable?.size) membership.set(series.id, series.notApplicable);
+    }
+    return membership;
+  }, [itemTooltipMode, plotSeries]);
+  const axisApplicabilityRef = useRef(axisApplicability);
+  useLayoutEffect(() => { axisApplicabilityRef.current = axisApplicability; }, [axisApplicability]);
+  const liveAxisApplicability = useCallback(() => axisApplicabilityRef.current, []);
   const itemPointText = ({ point, plotValue }: typeof pointEntries[number]) => {
     if (plotValue === null) return undefined;
     const text = itemText(point.seriesId, point.x, plotValue);
@@ -947,13 +962,17 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   // old array-index join put one series' values under another's dates. Rows run in x order (time: ascending
   // ISO strings sort chronologically; category: the axis order), each x once — duplicate categories collapse
   // to their first occurrence instead of doubling the row (F2). null = the series has no point at that x.
+  const notApplicableText = m('chartNotApplicable');
   const chartRows = useCallback(() => {
     const xs = new Set(tableSeries.flatMap(s => s.points.map(([x]) => x)));
     const order = xType === 'time'
       ? [...xs].sort()
       : [...new Set(tableCategories.filter(x => xs.has(x))), ...[...xs].filter(x => !tableCategories.includes(x))];
-    return order.map(x => [x, tableSeries.map(s => s.points.find(([px]) => px === x)?.[1] ?? null)] as const);
-  }, [tableSeries, xType, tableCategories]);
+    return order.map(x => [x, tableSeries.map(s => {
+      const value = s.points.find(([px]) => px === x)?.[1] ?? null;
+      return isNotApplicable(s, x, value) ? notApplicableText : value;
+    })] as const);
+  }, [tableSeries, xType, tableCategories, notApplicableText]);
   const tableFormat = (s: ChartSeries) => percent ? formatNumberValue : fmtOf(s);
   const rows = useMemo(() => showTable ? chartRows() : undefined, [showTable, chartRows]);
 
@@ -1102,10 +1121,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     // A root `data-theme` change re-resolves them too (#2723).
     void instanceReady; void themeRevision;
     return buildChartOption({
-      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys }),
+      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys }),
       palette: resolveChartPalette(plotSeries),
     });
-  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, zoomOnly, instanceReady, themeRevision]);
+  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, zoomOnly, instanceReady, themeRevision]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
   useEffect(() => {
     const instance = chart.current;
@@ -1793,7 +1812,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         </tr></thead>
         <tbody>{rows.map(([x, values]) => <tr key={x} className="border-t border-border-subtle">
           <>{rowGroups && <td className="px-3 py-1">{rowGroup(rowGroups, x)}</td>}<td className="px-3 py-1">{xType === 'time' ? fmt(x) : categoryTableLabel(x)}</td></>
-          {values.map((v, i) => <td key={visible[i].id} className="px-3 py-1 text-right">{v === null ? emptyLabels?.get(x) ?? '—' : tableFormat(visible[i])(v)}</td>)}
+          {values.map((v, i) => <td key={visible[i].id} className="px-3 py-1 text-right">{typeof v === 'number' ? tableFormat(visible[i])(v) : v ?? emptyLabels?.get(x) ?? '—'}</td>)}
           {totals && totals.size > 0 && <td className="px-3 py-1 text-right">{(() => { const t = totals.get(x); return t ? (t.partial ? `≥ ${format(t.value)} (${missingText(t.missing)})` : format(t.value)) : '—'; })()}</td>}
           {bounds && [bounds.at(x).lower, bounds.at(x).upper].map((value, index) => <td key={`bound-${index}`} className="px-3 py-1 text-right">{value === undefined ? '' : format(value)}</td>)}
           {statusEnabled && <td className="px-3 py-1">{statusParts(x).map(({ id, name, status }) => <div key={id}>{name}: {statusText(status)}</div>)}</td>}

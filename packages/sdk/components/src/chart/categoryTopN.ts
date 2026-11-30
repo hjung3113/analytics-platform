@@ -2,6 +2,7 @@ import { formatText, type Lang } from '@ap/kernel';
 import { canClientSum, type Reaggregation } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { ChartSeries } from './AnalysisChartFrame';
+import { isNotApplicable } from './chartApplicability';
 
 /** Opt-in ranking for category charts. The remainder, when shown, is an extra row. */
 export type CategoryTopN = {
@@ -68,8 +69,12 @@ export function projectCategoryBars(categories: string[], series: ChartSeries[],
   }
   const displayed = columns.map(({ series: s, values }) => {
     const points: ChartSeries['points'] = kept.map(x => [x, values.get(x) ?? null]);
-    if (other) points.push([other.key, sumCategoryValues(remainder, x => values.get(x))]);
-    return { ...s, points };
+    if (!other) return { ...s, points };
+    points.push([other.key, sumCategoryValues(remainder, x => values.get(x))]);
+    if (!s.notApplicable?.size) return { ...s, points };
+    const notApplicable = new Set(kept.filter(x => s.notApplicable?.has(x)));
+    if (remainder.every(x => isNotApplicable(s, x, values.get(x)))) notApplicable.add(other.key);
+    return { ...s, points, notApplicable };
   });
   return { categories: other ? [...kept, other.key] : kept, displayed, other, realCategories: kept };
 }

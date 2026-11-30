@@ -171,6 +171,7 @@ export const COMPONENTS_MESSAGES = {
   // Chart
   chartDescription: { ko: '차트 설명', en: 'Chart description' },
   chartUnknown: { ko: '미확인', en: 'Unknown' },
+  chartNotApplicable: { ko: '해당 없음', en: 'Not applicable' },
   chartSelection: { ko: '선택', en: 'Selection' },
   chartMissingTotal: { ko: '{items} 미측정', en: '{items} not measured' },
   chartMin: { ko: '최소', en: 'Min' },
