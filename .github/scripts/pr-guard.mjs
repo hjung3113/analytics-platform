@@ -25,8 +25,15 @@
 //
 //   node .github/scripts/pr-guard.mjs              reads GITHUB_TOKEN, REPO (owner/name), PR_NUMBER; writes GITHUB_STEP_SUMMARY when set
 //   node .github/scripts/pr-guard.mjs --self-test  pure decisions only, no network
+//   node .github/scripts/pr-guard.mjs --local [--base <ref>] [--body-file <path>] [--title <text>] [--labels <a,b>]
+//       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
+//       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the release file on <ref>, and the title from
+//       the last commit unless given. Rounds counts no pushes (only the review-round fix commits); labels are the ones you expect the PR to carry.
+//       Inputs CI has and git lacks: the docs line rule is applied as to a PR opened now (an older PR may be exempt in CI), and the CI
+//       budget compares against the merge-base, not the PR's recorded base SHA. A difference there is decided by the CI run.
 import assert from 'node:assert/strict';
-import { appendFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, readFileSync } from 'node:fs';
 
 export const MAX_LINES = 400;
 export const MAX_FILES = 40;
@@ -220,6 +227,42 @@ export function summarize({ size, rounds, scope, budget, labelEvents, releaseFil
   return `## PR guard\n\n| check | verdict | detail |\n| --- | --- | --- |\n${rows.join('\n')}\n\nOwner labels:\n${events}\n`;
 }
 
+/** The PR files API shape from `git diff -z --name-status -M` and `git diff -z --numstat -M` over the same range (same order).
+ *  NUL-separated output keeps paths unquoted. Binary files count zero lines, as GitHub reports them. `patches` maps a path to its
+ *  unified diff when the caller has it (see `hunks`). */
+export function gitFiles(nameStatus, numstat, patches = {}) {
+  const kind = { A: 'added', D: 'removed', M: 'modified', T: 'modified', R: 'renamed', C: 'copied' };
+  const names = nameStatus.split('\0');
+  const statuses = [];
+  for (let i = 0; i < names.length && names[i] !== '';) {
+    const code = names[i];
+    const two = code[0] === 'R' || code[0] === 'C';
+    statuses.push(two ? { code, previous: names[i + 1], filename: names[i + 2] } : { code, filename: names[i + 1] });
+    i += two ? 3 : 2;
+  }
+  const nums = numstat.split('\0');
+  const counts = [];
+  for (let i = 0; i < nums.length && nums[i] !== '';) {
+    const [additions, deletions, path] = nums[i].split('\t');
+    counts.push([additions, deletions].map((n) => (n === '-' ? 0 : Number(n))));
+    i += path === '' ? 3 : 1; // a rename lists its two paths as the next two fields
+  }
+  assert.equal(statuses.length, counts.length, 'name-status and numstat list different files');
+  return statuses.map(({ code, previous, filename }, i) => {
+    const file = { filename, status: kind[code[0]] ?? 'modified', additions: counts[i][0], deletions: counts[i][1] };
+    if (previous !== undefined) file.previous_filename = previous;
+    if (Object.hasOwn(patches, filename)) file.patch = patches[filename];
+    return file;
+  });
+}
+
+/** The hunks of a `git diff` text, without the `diff --git`/`---`/`+++` headers: the `patch` the PR files API returns. */
+export function hunks(diff) {
+  const lines = diff.split('\n');
+  const start = lines.findIndex((line) => line.startsWith('@@'));
+  return start < 0 ? '' : lines.slice(start).filter((line) => !line.startsWith('\\ ')).join('\n').replace(/\n$/, '');
+}
+
 function selfTest() {
   const currentBudget = { maxParallelPrJobs: 9, maxJobMinutes: 10, reason: 'Fixture budget.' };
   assert.equal(budgetVerdict(currentBudget, currentBudget, []).ok, true);
@@ -354,6 +397,23 @@ function selfTest() {
   assert.equal(dead.ok, false, 'a start PR closed unmerged fails every PR');
   assert.match(summarize({ ...guardBase, docs: dead }), /\| docs \| FAIL \| #3135 closed unmerged/);
   assert.match(summarize({ ...guardBase, docs: docsAt('- 고친 문서: docs/a.md') }), /no `고친 문서:` line at the line start/);
+  // --local reads the same file shape from git (#3355).
+  const local = gitFiles('M\0packages/sdk/ui/src/a.ts\0A\0menus/x/y/src/__tests__/b.test.ts\0D\0packages/sdk/changes/12.md\0R090\0old/c.png\0new/c.png\0',
+    '10\t2\tpackages/sdk/ui/src/a.ts\x005\t0\tmenus/x/y/src/__tests__/b.test.ts\x000\t3\tpackages/sdk/changes/12.md\x00-\t-\t\x00old/c.png\x00new/c.png\x00', { 'packages/sdk/ui/src/a.ts': '@@\n-a\n+b' });
+  assert.deepEqual(local, [
+    { filename: 'packages/sdk/ui/src/a.ts', status: 'modified', additions: 10, deletions: 2, patch: '@@\n-a\n+b' },
+    { filename: 'menus/x/y/src/__tests__/b.test.ts', status: 'added', additions: 5, deletions: 0 },
+    { filename: 'packages/sdk/changes/12.md', status: 'removed', additions: 0, deletions: 3 },
+    { filename: 'new/c.png', status: 'renamed', additions: 0, deletions: 0, previous_filename: 'old/c.png' },
+  ]);
+  assert.equal(sizeVerdict(local, []).lines, 17, 'the deleted SDK fragment is release-mechanical');
+  assert.throws(() => gitFiles('M\0a\0', ''), /different files/);
+  assert.deepEqual(gitFiles('M\0menus/한글 x/package.json\0', '1\t1\tmenus/한글 x/package.json\0').map((f) => f.filename), ['menus/한글 x/package.json'], 'NUL output keeps paths unquoted');
+  // Real `git diff` text: the headers are not changed lines, so a one-line version bump stays release-mechanical (review C2).
+  const gitBump = 'diff --git a/menus/x/y/package.json b/menus/x/y/package.json\nindex 1..2 100644\n--- a/menus/x/y/package.json\n+++ b/menus/x/y/package.json\n@@ -2,3 +2,3 @@\n   "name": "@ap/y",\n-  "version": "0.1.0",\n+  "version": "0.1.1",\n   "private": true\n';
+  assert.equal(isReleaseMechanical({ filename: 'menus/x/y/package.json', status: 'modified', additions: 1, deletions: 1, patch: hunks(gitBump) }), true);
+  assert.equal(isReleaseMechanical({ filename: 'menus/x/y/package.json', status: 'modified', additions: 1, deletions: 1, patch: gitBump }), false, 'raw headers would count');
+  assert.equal(hunks('diff --git a/x b/x\nnew mode 100755\n'), '', 'a mode-only change has no hunk');
   console.log('pr-guard self-test passed');
 }
 
@@ -417,7 +477,62 @@ async function main() {
   }
 }
 
+function git(args) {
+  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr.trim()}`);
+  return result.stdout;
+}
+
+function option(argv, name) {
+  const i = argv.indexOf(name);
+  if (i < 0) return undefined;
+  if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new Error(`${name} needs a value`);
+  return argv[i + 1];
+}
+
+/** --local: the CI verdicts (rounds without the push count) from git and a body file, before anything is pushed. */
+function local(argv) {
+  const base = option(argv, '--base') ?? 'origin/main';
+  const bodyFile = option(argv, '--body-file');
+  const body = bodyFile ? readFileSync(bodyFile, 'utf8') : '';
+  const labels = (option(argv, '--labels') ?? '').split(',').map((l) => l.trim()).filter(Boolean);
+  const from = git(['merge-base', base, 'HEAD']).trim();
+  const title = option(argv, '--title') ?? git(['log', '-1', '--format=%s', 'HEAD']).trim();
+  const files = gitFiles(git(['diff', '-z', '--name-status', '-M', from, 'HEAD']), git(['diff', '-z', '--numstat', '-M', from, 'HEAD']));
+  // Patches only where a verdict reads them (package.json); a rename diffs both paths so git pairs them as GitHub does.
+  for (const file of files) {
+    if (!/(^|\/)package\.json$/.test(file.filename) || file.status === 'removed') continue;
+    const paths = file.previous_filename ? [file.previous_filename, file.filename] : [file.filename];
+    file.patch = hunks(git(['diff', '-M', from, 'HEAD', '--', ...paths]));
+  }
+  const show = (ref, path) => {
+    const result = spawnSync('git', ['show', `${ref}:${path}`], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    return result.status === 0 ? result.stdout : null;
+  };
+  const releaseFile = newestReleaseFile(git(['ls-tree', '--name-only', base, '.planning/releases/']).split('\n').map((p) => p.replace(/^.*\//, '')));
+  const releasePath = releaseFile && `.planning/releases/${releaseFile}`;
+  let budget;
+  if (files.some((file) => file.filename === BUDGET_FILE || file.previous_filename === BUDGET_FILE)) {
+    const read = (ref) => { const text = show(ref, BUDGET_FILE); return text === null ? null : JSON.parse(text); };
+    budget = budgetVerdict(read(from), read('HEAD'), labels);
+  }
+  const titles = git(['log', '--format=%s', `${from}..HEAD`]).split('\n').filter(Boolean);
+  // The PR does not exist yet, so the docs rule applies as it will to a PR opened now.
+  const docs = docsVerdict({ body, createdAt: new Date().toISOString(), since: '1970-01-01T00:00:00Z' });
+  const size = sizeVerdict(files, labels, body);
+  const rounds = roundsVerdict(0, body, titles);
+  const scope = scopeVerdict({ closes: closingIssues(title, body), baseScope: scopeIssues(releasePath && show(base, releasePath)), headScope: scopeIssues(releasePath && show('HEAD', releasePath)), labels });
+  const menuChangelog = menuChangelogVerdict(files);
+  console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFile, menuChangelog, docs }));
+  if (!bodyFile) console.error('pr-guard --local: no --body-file, so the Size, Round cap and 고친 문서 lines were read from an empty body');
+  const ok = size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok;
+  if (!ok) console.error('pr-guard --local: FAIL. Fix the PR body or the diff before the push; rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.');
+  return ok ? 0 : 1;
+}
+
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/^.*\//, ''))) {
   if (process.argv.includes('--self-test')) selfTest();
-  else main().catch((e) => { console.error(`pr-guard: ${e.message}`); process.exit(1); });
+  else if (process.argv.includes('--local')) {
+    try { process.exitCode = local(process.argv.slice(2)); } catch (e) { console.error(`pr-guard --local: ${e.message}`); process.exitCode = 2; }
+  } else main().catch((e) => { console.error(`pr-guard: ${e.message}`); process.exit(1); });
 }

@@ -32,12 +32,12 @@ concurrency:
 # workspace 검사(#1019)는 turbo 캐시로 바뀐 패키지와 그 의존자만 다시 돈다(`.turbo/cache`를 main push가 저장하고 PR은 복원만 한다). 전체·cold는 `full`일 때뿐이다(바뀐 패키지가 많은 보통 PR은 20분대까지 걸릴 수 있고, 서버 시험은 `Platform test`가 아니라 `integration`이 한 번만 돈다):
 # `workflow_dispatch`의 `full=true`(주 1회 수동, #2153), 또는 `changes`가 판단하지 못해 `full`이 'false'가 아닐 때(출력 없음 포함) → 캐시를 복원하지 않고 `TURBO_FORCE=true`.
 # `Platform workspace (pnpm monorepo)`는 병렬 Job(Platform static·Platform test 조각 4개, #1680)의 모음 Job이고, 하위 결과가 모두 정확히 success일 때만 통과한다.
-# PR에서 별도 규칙이 없는 경로는 계약 smoke와 하위 경로 검사를 실행한다. 매핑된 spec과 직접 바뀐 spec도 추가한다.
+# PR은 직접 바꾼 E2E spec만 1샤드로 실행한다(#3355). 제품 코드만 바꾼 PR은 E2E를 돌리지 않는다.
 # main push와 수동 실행은 전체 E2E를 실행한다. main 실패 요약은 마지막 green main SHA 이후의 배치 PR과 실패한 검사를 보여 준다(#3082).
 # 기능 패키지는 서브모듈이 아니라 일반 디렉터리(apps/platform-api·packages/feature/*·docs/{product,design,user-guide}/features·docs/architecture/platform-api)라 checkout 옵션이 따로 없다(기능 게이트도 ci.yml이 소유).
 
 # PR 최소 모드(#1931, 소유자 지시: 운영 전까지 PR CI 벽시계 약 10분, 운영 시점은 소유자가 정한다): 아래 검사는 PR에서 돌지 않고 main push와
-# `workflow_dispatch`(주 1회 `full=true` 포함)에서만 돈다 — SDK upgrade gate와 그 self-test,
+# `workflow_dispatch`(주 1회 `full=true` 포함)에서만 돈다 — 전체 E2E(계약 smoke 포함)와 Backend integration(#3355, 소유자 2026-11-30; 서버를 바꾼 PR은 DB 없는 platform-api 시험만), SDK upgrade gate와 그 self-test,
 # E2E shard 1의 키트 브라우저 검사, Backend images, Platform static의 production 조립 검사(--force-mock 두 개, real production build와 시작 청크 검사, edge 이미지 nginx -t; #2182). mock 조립의 `check:prod-graph`는 PR에서도 돈다. Platform static의 SDK 릴리스 tarball·외부 소비자·키트 검사는 SDK 묶음이 읽는 파일을 바꾼 PR에서도 돈다(`sdk` 출력, #2658). 필수 검사 두 개의 이름과 의미는 그대로다. 옮긴 검사가 깨지면 main push가 먼저 빨개진다.
 # 소개 사이트 캡처(`Intro site captures`, #608)는 CI에서 뺐다(#2153, 소유자 2026-11-14: 소유자가 소개 사이트 재개를 말할 때까지 관리하지 않는다). 미구현(보류): `shots.mjs`의
 # testid 전환과 캡처 갱신. 다시 열 조건: 소유자가 재개를 말할 때 — job을 git 기록(#2153 직전)에서 되살리고 testid 전환부터. `classify-changes.mjs`의 `site` 판정은 그때를 위해 남긴다.
@@ -63,7 +63,6 @@ jobs:
       e2e_total: ${{ steps.e2e.outputs.e2e_total }}
       e2e_kit: ${{ steps.e2e.outputs.e2e_kit }}
       e2e_parallel: ${{ steps.e2e.outputs.e2e_parallel }}
-      integration_parallel: ${{ steps.e2e.outputs.integration_parallel }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -89,13 +88,12 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           SHA: ${{ github.sha }}
         run: node .github/scripts/last-green-main-sha.mjs
-      # E2E selection (rules and --self-test in the script): unmapped PR paths run contract smoke; an uncomputable diff runs all.
+      # E2E selection (rules and --self-test in the script): a PR runs only the specs it changes; an uncomputable diff runs all.
       - id: e2e
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          SERVER: ${{ steps.classify.outputs.server }}
           FULL_INPUT: ${{ inputs.full }}
         run: node .github/scripts/select-e2e.mjs
 
@@ -368,7 +366,8 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' }}
         run: |
           echo "vCPUs=$(nproc) loadavg=$(cut -d' ' -f1-3 /proc/loadavg) VITEST_MAX_WORKERS=$VITEST_MAX_WORKERS"
-      # @ap/platform-api is in no shard: the `feature-integration` job runs its whole suite once, against a database, on main and server-affecting PRs. The root `test` script stays `turbo run test` (local verify=full uses it).
+      # @ap/platform-api is in no shard: the `feature-integration` job runs its whole suite once, against a database, on main push and manual runs;
+      # a server-affecting PR runs only its no-database tests, in the shard 4 step below (#3355). The root `test` script stays `turbo run test` (local verify=full uses it).
       # `set -f` keeps the shell from expanding `./packages/sdk/*`; turbo reads it as a workspace path glob.
       - name: Test (shard ${{ matrix.shard }})
         if: ${{ env.DOCS_ONLY != 'true' }}
@@ -382,6 +381,10 @@ jobs:
           else
             pnpm exec turbo run test $SHARD_FILTER
           fi
+      # `test` leaves DATABASE_URL unset, so the suites that need Postgres skip; main push runs them in `feature-integration`.
+      - name: Platform API tests without a database (PR, server changed)
+        if: ${{ matrix.shard == 4 && github.event_name == 'pull_request' && env.DOCS_ONLY != 'true' && (needs.changes.result == 'success' && needs.changes.outputs.server || '') != 'false' }}
+        run: pnpm --filter @ap/platform-api test
       - name: Record main test failures
         if: ${{ failure() && github.event_name == 'push' }}
         run: |
@@ -407,7 +410,8 @@ jobs:
 
   feature-integration:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && (needs.changes.result == 'success' && needs.changes.outputs.server || '') != 'false' }}
+    # Main push and manual runs only (#3355): a PR runs the suite's no-database tests in `Platform test` shard 4 instead.
+    if: ${{ !cancelled() && (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && (needs.changes.result == 'success' && needs.changes.outputs.server || '') != 'false' && github.event_name != 'pull_request' }}
     name: Platform API · Backend integration (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -416,7 +420,6 @@ jobs:
     # The aggregate below reads `needs.feature-integration.result`, which fails when any shard fails.
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name != 'pull_request' && 3 || fromJSON(needs.changes.result == 'success' && needs.changes.outputs.integration_parallel || '2') }}
       matrix:
         shard: [1, 2, 3]
     services:
@@ -674,7 +677,7 @@ jobs:
         run: node .github/scripts/pr-guard.mjs
 
   # The required check keeps its name (ruleset `main: required CI`). A required job skipped as a whole would report Success, so this one always runs
-  # and fails unless static, test, integration and the PR guard are success (docs-only permits only the intentional integration skip).
+  # and fails unless static, test, integration and the PR guard are success (a docs-only run or a PR permits only the intentional integration skip, #3355).
   platform-workspace:
     name: Platform workspace (pnpm monorepo)
     needs: [changes, platform-static, platform-typecheck, platform-test, feature-integration, pr-guard]
@@ -696,10 +699,9 @@ jobs:
           INTEGRATION: ${{ needs.feature-integration.result }}
           GUARD: ${{ needs.pr-guard.result }}
           CODE: ${{ needs.changes.result == 'success' && needs.changes.outputs.code || '' }}
-          SERVER: ${{ needs.changes.result == 'success' && needs.changes.outputs.server || '' }}
         run: |
           .github/scripts/require-success.sh "static=$STATIC" "typecheck=$TYPECHECK" "test=$TEST" "guard=$GUARD"
-          if [ "$INTEGRATION" = skipped ] && { [ "$CODE" = false ] || { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$SERVER" = false ]; }; }; then
+          if [ "$INTEGRATION" = skipped ] && { [ "$CODE" = false ] || [ "$GITHUB_EVENT_NAME" = pull_request ]; }; then
             echo "integration=skipped"
           else
             .github/scripts/require-success.sh "integration=$INTEGRATION"
@@ -712,7 +714,7 @@ jobs:
         run: node .github/scripts/ci-run-metrics.mjs
 
   # #666: each Playwright shard starts a dev server and runs with one worker. The full suite uses eight shards.
-  # Selected specs use one shard for a spec-only change or three for contract smoke. #2182 balances by test time.
+  # A PR runs only the specs it changed, on one shard (#3355). #2182 balances full runs by test time.
   # Empty outputs (`changes` failed) fall back to the whole run: 8 shards, no spec list, base-path run; kit runs only outside PRs (#1931).
   platform-contracts-e2e-shard:
     name: Platform contracts (E2E shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_total || '8' }})
@@ -732,7 +734,7 @@ jobs:
     strategy:
       # Every shard runs to the end so the merged report lists every failing contract, not only the first shard's.
       fail-fast: false
-      max-parallel: ${{ github.event_name != 'pull_request' && 8 || fromJSON(needs.changes.result == 'success' && needs.changes.outputs.e2e_parallel || '2') }}
+      max-parallel: ${{ github.event_name != 'pull_request' && 8 || fromJSON(needs.changes.result == 'success' && needs.changes.outputs.e2e_parallel || '3') }}
       matrix:
         shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.e2e_shards || '[1,2,3,4,5,6,7,8]') }}
     steps:

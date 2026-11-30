@@ -262,4 +262,4 @@ platform-api의 `menuQuery`·`menuAction`은 `apps/platform-api/src/modules/menu
 
 ### CI 상태
 
-CI의 기본 `playwright.config.ts`는 mock `tests/`만 실행하고 real spec을 실행하지 않는다. `.github/scripts/select-e2e.mjs`는 `tests-real`·real config 변경을 구체 spec으로 분류하지 못해 기본 mock suite 전체를 고를 수 있지만, 그것이 real assembly 검증을 뜻하지는 않는다. real-server browser 통합 회귀는 현재 CI에서 차단되지 않는다. job 보류 사유와 재개 조건은 [백로그](../../.planning/backlog.md)에 기록한다.
+CI의 기본 `playwright.config.ts`는 mock `tests/`만 실행하고 real spec을 실행하지 않는다. PR에서 `tests-real`·real config만 바뀌면 `.github/scripts/select-e2e.mjs`는 mock spec도 고르지 않고, main push가 돌리는 mock suite 전체도 real assembly 검증을 뜻하지는 않는다. real-server browser 통합 회귀는 현재 CI에서 차단되지 않는다. job 보류 사유와 재개 조건은 [백로그](../../.planning/backlog.md)에 기록한다.
