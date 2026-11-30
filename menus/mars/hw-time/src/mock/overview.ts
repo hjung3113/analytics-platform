@@ -95,12 +95,12 @@ function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
   return judge(params.moduleType, params.drillMotion, average);
 }
 
-function matrix(ids: string[], params: HwTimeMatrixParams): HwTimeMatrix {
+function matrix(ids: string[], sampled: ReadonlySet<string>, params: HwTimeMatrixParams): HwTimeMatrix {
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   return {
     equipment: ids, modules: [...type.modules],
     motions: type.motions.map(id => ({ id, color: MOCK_MOTION_COLORS[id]! })),
-    cells: ids.flatMap(equipmentId => type.modules.map(moduleId => {
+    cells: ids.filter(id => sampled.has(id)).flatMap(equipmentId => type.modules.map(moduleId => {
       const motions = Object.fromEntries(type.motions.map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
       const values = Object.values(motions);
       const total = values.some(j => j.value === null) ? null : values.reduce((sum, j) => sum + j.value!, 0);
@@ -195,13 +195,17 @@ function distribution(ids: readonly string[], params: HwTimeRunParams, context: 
 
 export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(hwTimeOverview.hierarchy, {
-    handle: ({ equipment }) => hierarchy(syntheticEquipmentIds(equipment)),
+    handle: ({ equipment }) => hierarchy(equipment.map(item => item.equipmentId)),
     isEmpty: data => data.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.matrix, {
     validate: ({ params }) => validate(params, 'none'),
-    handle: ({ params, equipment }) => matrix(equipmentWithType(syntheticEquipmentIds(equipment), params.moduleType), params),
-    isEmpty: data => data.cells.length === 0,
+    handle: ({ params, equipment }) => {
+      const population = [...new Set(equipment.map(item => item.equipmentId))];
+      const members = equipmentWithType(population, params.moduleType);
+      return matrix(members, new Set(syntheticEquipmentIds(equipment)), params);
+    },
+    isEmpty: data => data.equipment.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.motionStats, {
     validate: ({ params }) => validate(params, 'module'),

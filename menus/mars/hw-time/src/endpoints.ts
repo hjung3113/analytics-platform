@@ -164,7 +164,14 @@ export type HwTimePanelParams = { moduleType?: string; drillModule?: string; dri
 export type HwTimeEquipmentDays = { rows: { equipmentId: string; date: string; judgement: HtmJudgement }[] };
 export type HwTimeMatrixCell = { equipmentId: string; moduleId: string; motions: Record<string, HtmJudgement>; module: HtmJudgement };
 export type HwTimeMatrix = {
-  equipment: string[]; modules: string[];
+  /**
+   * Exactly the equipment in the applied population with the requested Module type,
+   * in first-appearance order and without duplicates. Include members without measurements
+   * or cells. Equipment absent here does not have the requested type.
+   * For Motion–Module applicability within a type, see `hwTime.hierarchy.modulesByMotion`.
+   */
+  equipment: string[];
+  modules: string[];
   motions: { id: string; color: HwTimeMotionColor }[];
   cells: HwTimeMatrixCell[]; limits: { maxRows: number };
 };
@@ -197,6 +204,8 @@ export const hwTimeOverview = {
    * Return types, their Module and Motion lists, and each Motion's member Modules in order of first
    * appearance in the population, with no duplicate IDs within any list. `modulesByMotion` has
    * exactly one entry for each listed Motion, containing only Modules of that type.
+   * A Module absent from a Motion's `modulesByMotion` entry is not applicable to that Motion.
+   * A member pair without a measurement is unmeasured.
    * Every ID follows `isHwTimeHierarchyId` (grammar and reserved table column IDs above).
    * An empty outcome (or an empty list) means there are no Module types in the applied population.
    */

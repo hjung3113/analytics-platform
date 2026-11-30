@@ -137,20 +137,42 @@ function barsTitle({ depth, typeId, motionId, moduleId, previous = false, allMot
   const title = { ko: formatText(message, 'ko', params('ko')), en: formatText(message, 'en', params('en')) };
   return previous ? { ko: `${title.ko} · ${S.previous.ko}`, en: `${title.en} · ${S.previous.en}` } : title;
 }
-function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, values, onChange, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues }: BarsProps) {
-  const m = useMessages(S);
-  const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
-  const { lang } = useI18n();
-  const { pageParam, setPage } = usePlatform();
-  const matrices = Object.fromEntries(Object.entries(queries).map(([id, query]) => [id, query.response?.data ?? undefined]));
-  const data = typeId ? matrices[typeId] : undefined;
-  const shaped = chartRows({ depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions });
+function Bars(props: BarsProps) {
+  const { depth, queries, typeId, filter } = props;
   const required = depth === 1 ? filter.types.map(type => queries[type.id]!) : [queries[typeId!]!];
   const blocking = required.find(query => query.status === 'idle' || query.response?.outcome !== 'ok');
   const refreshing = required.find(query => query.status === 'refreshing' && query.response?.outcome === 'ok');
   // A refreshing matrix can wrap a sibling's blocking state without borrowing its retry action.
   const showSiblingRefresh = refreshing && blocking && blocking.status !== 'refreshing';
   const gate = (showSiblingRefresh ? refreshing : blocking ?? refreshing) ?? required[0];
+  const body = <BarsContent {...props} />;
+  return gate ? <QueryView fill query={gate}>{() => showSiblingRefresh
+    ? <QueryView fill query={blocking}>{() => null}</QueryView>
+    : body}</QueryView> : body;
+}
+
+function BarsContent({ depth, queries, typeId, motionId, moduleId, filter, options, values, onChange, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues }: BarsProps) {
+  const m = useMessages(S);
+  const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
+  const { lang } = useI18n();
+  const { pageParam, setPage } = usePlatform();
+  const matrices = Object.fromEntries(Object.entries(queries).map(([id, query]) => [id, query.response?.data ?? undefined]));
+  const data = typeId ? matrices[typeId] : undefined;
+  const moduleType = filter.types.find(type => type.id === typeId);
+  const legend = depth < 3 || allMotions;
+  const [hiddenSeriesIds, setHiddenSeriesIds] = useState<ReadonlySet<string>>(() => new Set());
+  const shaped = chartRows({ depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, moduleType, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions, hiddenSeriesIds: legend ? hiddenSeriesIds : undefined });
+  const onVisibleSeriesChange = (ids: string[]) => {
+    const shown = new Set(ids);
+    setHiddenSeriesIds(previouslyHidden => {
+      const hidden = new Set(previouslyHidden);
+      for (const { id } of shaped.series) {
+        if (shown.has(id)) hidden.delete(id);
+        else hidden.add(id);
+      }
+      return hidden;
+    });
+  };
   const statuses = useMemo(() => data ? chartStatuses(data, lang) : null, [data, lang]);
   const title = barsTitle({ depth, typeId, motionId, moduleId, previous, allMotions });
   const drillLevel = previous ? undefined : HW_TIME_DRILL.levels[depth - 1]?.key;
@@ -207,12 +229,13 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
     }),
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
-  const body = <div className="flex h-full min-h-0 flex-col">
+  return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item" toolbarStart={toolbarStart}
       highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
       nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
       series={shaped.series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} description={<>{overview('synthetic')}<br />{scaleText}</>}
-      legend={depth < 3 || allMotions} visibleSeriesIds={depth >= 3 && !allMotions ? shaped.series.map(series => series.id) : undefined} legendPlacement="bottom" toolsReveal="always" xType="category" orientation="horizontal" stacked
+      legend={legend} visibleSeriesIds={shaped.visibleSeriesIds} onVisibleSeriesChange={legend ? onVisibleSeriesChange : undefined}
+      legendPlacement="bottom" toolsReveal="always" xType="category" orientation="horizontal" stacked
       horizontal={{
         startAlign: values.align === true,
         minMax: values.minMax === true,
@@ -228,10 +251,6 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
       canApplyRange={false} reaggregation="sum" pointStatus={statusOf}
       pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />
   </div>;
-  // The chart uses one boundary across drills. The inner boundary is only for a simultaneous blocking state.
-  return gate ? <QueryView fill query={gate}>{() => showSiblingRefresh
-    ? <QueryView fill query={blocking}>{() => null}</QueryView>
-    : body}</QueryView> : body;
 }
 function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null }) {
   const m = useMessages(S);

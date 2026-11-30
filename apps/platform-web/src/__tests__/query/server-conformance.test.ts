@@ -14,7 +14,7 @@ import { createRegistry, type MenuEntry } from '@ap/kernel';
 import { buildShareLink } from '@ap/kernel/host';
 import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
 import { GROUPS, MENUS, PERMISSIONS, registry } from '../../menus';
-import { defineAction, emptyGlobal, menuPermission, menuPermissions, spaceId, type Permission } from '@ap/contracts';
+import { defineAction, emptyGlobal, menuPermission, menuPermissions, projectContext, spaceId, type Permission } from '@ap/contracts';
 
 /** Exactly what the app registers: the mock assembly's lists, not a copy. */
 const endpoints = MOCK_ENDPOINTS;
@@ -403,6 +403,35 @@ const harness: ServerConformanceHarness = {
 };
 
 describeServerConformance('server boundary conformance — mock adapter', harness);
+
+describe('HW Time matrix equipment membership', () => {
+  it.each([
+    { moduleType: 'AL', rooms: ['CVD'], hasUnmeasuredEquipment: false },
+    { moduleType: 'AL', rooms: ['PHOTO', 'ETCH', 'CVD'], hasUnmeasuredEquipment: true },
+    { moduleType: 'PM', rooms: ['PHOTO', 'ETCH', 'CVD'], hasUnmeasuredEquipment: true },
+  ])('returns exactly the applied $moduleType members in $rooms', async ({ moduleType, rooms, hasUnmeasuredEquipment }) => {
+    const expected = EQUIPMENT.filter(item => item.site === 'MEM' && rooms.includes(item.room))
+      .map(item => item.equipmentId)
+      .filter(id => (id === 'MEM-CVD-0150') === (moduleType === 'AL'));
+    const global = { ...emptyGlobal, ...harness.context, roomNames: rooms };
+    const read = (endpoint: string, params: Record<string, string>) => {
+      const { spec } = endpoints.find(entry => entry.spec.id === endpoint)!;
+      return adapter.menuQuery({ endpoint, context: projectContext(spec, global), params });
+    };
+    const { hierarchy, matrix } = await asRole(GRANTED, async () => ({
+      hierarchy: await read('hwTime.hierarchy', {}),
+      matrix: await read('hwTime.matrix', { moduleType }),
+    }));
+    expect(hierarchy.outcome, hierarchy.message).toBe('ok');
+    expect(matrix.outcome, matrix.message).toBe('ok');
+    expect(hierarchy).toMatchObject({ outcome: 'ok', data: expect.arrayContaining([expect.objectContaining({ id: moduleType })]) });
+    expect(matrix).toMatchObject({ outcome: 'ok', data: { equipment: expected } });
+    const { cells } = matrix.data as { cells: { equipmentId: string }[] };
+    const equipmentWithCells = new Set(cells.map(cell => cell.equipmentId));
+    expect([...equipmentWithCells].every(id => expected.includes(id))).toBe(true);
+    expect(expected.some(id => !equipmentWithCells.has(id))).toBe(hasUnmeasuredEquipment);
+  });
+});
 
 describe('SavedViewStore conformance — SDK fake', () => {
   const fake = createFakeSavedViewStore();
