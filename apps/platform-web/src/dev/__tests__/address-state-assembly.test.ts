@@ -12,3 +12,13 @@ it('enables state addresses with the mock server store', async () => {
   await expect(assembly.addressStates.put(href, { id })).resolves.toEqual({ ok: true, value: { id } });
   await expect(assembly.addressStates.open(id)).resolves.toEqual({ ok: true, value: { href } });
 });
+
+it('ignores a persisted legacy test preference when booting the mock app', async () => {
+  const key = 'platform:test:address-mode';
+  localStorage.setItem(key, 'v1');
+  try {
+    expect(await createAssembly({ registry })).toMatchObject({ addressMode: 'state' });
+  } finally {
+    localStorage.removeItem(key);
+  }
+});

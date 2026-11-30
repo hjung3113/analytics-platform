@@ -570,3 +570,19 @@ it('rejects s in the public page writer before changing history', () => {
   expect(visible()).toBe(short(href));
   expect(history.length).toBe(length);
 });
+
+it.each(['unchanged', 'moved'] as const)('checks the %s fragment across copy acknowledgement', async fragment => {
+  let ack!: () => void;
+  const put = vi.fn<AddressStateStore['put']>(logical => new Promise(resolve => { ack = () => resolve(stored(logical)); }));
+  const { frame } = mount(href + '#chart', { store: { put } });
+  expect(window.location.href).toBe(window.location.origin + short(href) + '#chart');
+
+  const copying = frame().ensureAddressStored!();
+  const result = fragment === 'unchanged'
+    ? expect(copying).resolves.toBe(window.location.origin + short(href) + '#chart')
+    : expect(copying).rejects.toThrow('Address changed while storing');
+  await waitFor(() => expect(put).toHaveBeenCalledWith(href, expect.objectContaining({ id: addressStateId(href) })));
+  if (fragment === 'moved') window.location.hash = '#table';
+  ack();
+  await result;
+});

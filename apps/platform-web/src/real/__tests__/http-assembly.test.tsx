@@ -1,10 +1,14 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
+import { addressStateId } from '@ap/contracts';
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import type { BootstrapResult, HttpAdapterOptions } from '@ap/http-adapter';
 import * as bridge from '@ap/feature-bridge';
 import { createRealAssembly, loginHref } from '../http-assembly';
+import { LOGIN_RETURN_KEY } from '../login-return';
 
 // Passthrough spy: the assembly's real source must hand the store's signal and session identity on to the transport.
 vi.mock('@ap/feature-bridge', async (original) => {
@@ -137,6 +141,91 @@ describe('real assembly (#154)', () => {
     } finally {
       localStorage.removeItem(key('u1'));
       localStorage.removeItem(key('u2'));
+    }
+  });
+});
+
+describe('session loss while the current short address is still pending', () => {
+  const menu = testMenu({ id: 'report', path: '/report', pageKeys: ['filter'] });
+  const space = testSpace({ homeMenuId: menu.id });
+  const registry = createRegistry({
+    menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }],
+  });
+
+  it.each(['same actor', 'different actor', 'blocked storage'] as const)('handles login return for %s', async scenario => {
+    const route = '/mars/report';
+    const query = '?v=1&filter=PHOTO' + (scenario === 'blocked storage' ? 'a'.repeat(2200) : '');
+    const logical = route + query;
+    const id = addressStateId(logical);
+    const key = (userId: string) => 'platform:address-state:v1:' + JSON.stringify([window.location.origin + '/', userId]) + ':' + id;
+    const ownKey = key('engineer');
+    const otherKey = key('admin');
+    const pending = JSON.stringify({ href: logical, usedAt: Date.now(), acknowledgedAt: null, pending: true });
+    const put = vi.fn<AddressStateStore['put']>(() => new Promise(() => {}));
+    let replace!: ReturnType<typeof vi.fn>;
+    try {
+      let session = testSession(['platform:view'], { user: { id: 'engineer' } });
+      const adapter = testAdapter({ session: () => session });
+      const { create, seen } = assemblyFor({ ...ready, adapter, addressStates: { ...addressStates, put } }, { ...empty, where: () => window.location });
+      const outcome = await create();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      window.history.replaceState(null, '', logical);
+      const mount = (mounted: typeof outcome) => render(<I18nProvider><PlatformProvider registry={registry} adapter={mounted.adapter} addressMode={mounted.addressMode} addressStates={mounted.addressStates}><div /></PlatformProvider></I18nProvider>);
+      let app = mount(outcome);
+      await waitFor(() => expect(put).toHaveBeenCalledWith(logical, expect.objectContaining({ id })));
+      expect(window.location.search).toBe('?s=' + id);
+      expect(localStorage.getItem(ownKey)).toContain('"pending":true');
+      localStorage.setItem(otherKey, pending);
+      if (scenario === 'same actor') {
+        // Leave the durable row as the only copy of the logical href at expiry.
+        window.history.replaceState({ apIdx: window.history.state.apIdx }, '', window.location.href);
+      }
+
+      const blocked = scenario === 'blocked storage'
+        ? vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('blocked'); })
+        : undefined;
+      const originalLocation = window.location;
+      replace = vi.fn(() => {
+        expect(localStorage.getItem(ownKey)).toBeNull();
+        expect(localStorage.getItem(otherKey)).toBe(pending);
+      });
+      vi.stubGlobal('location', { ...originalLocation, replace });
+      await act(async () => { seen[0]!.onSessionLost!(); });
+      if (blocked) {
+        expect(replace).not.toHaveBeenCalled();
+        expect(screen.getByRole('alertdialog')).toBeVisible();
+        expect(localStorage.getItem(ownKey)).toBeNull();
+        await userEvent.click(screen.getByRole('button', { name: '로그인 계속' }));
+        blocked.mockRestore();
+        expect(sessionStorage.getItem(LOGIN_RETURN_KEY)).toBeNull();
+      } else {
+        expect(JSON.parse(sessionStorage.getItem(LOGIN_RETURN_KEY)!)).toMatchObject({ path: route, search: query, actorId: 'engineer' });
+      }
+
+      expect(put.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route)));
+      app.unmount();
+      vi.unstubAllGlobals();
+
+      window.history.replaceState(null, '', route);
+      if (scenario === 'different actor') session = testSession(['platform:view'], { user: { id: 'admin' } });
+      const returned = await create();
+      expect(sessionStorage.getItem(LOGIN_RETURN_KEY)).toBeNull();
+      expect(window.location.search).toBe(scenario === 'same actor' ? query : '');
+      if (scenario === 'same actor') {
+        if (!('adapter' in returned)) throw new Error('Expected a ready assembly after login');
+        app = mount(returned);
+        expect(window.location.search).toBe('?s=' + id);
+        app.unmount();
+      }
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      localStorage.removeItem(ownKey);
+      localStorage.removeItem(otherKey);
+      sessionStorage.removeItem(LOGIN_RETURN_KEY);
+      window.history.replaceState(null, '', '/');
     }
   });
 });

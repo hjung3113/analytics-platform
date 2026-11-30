@@ -64,7 +64,7 @@ export default defineConfig({
       url: BASE_URL,
       reuseExistingServer: false,
       timeout: 120_000,
-      env: { AP_BACKEND_ORIGIN: `http://127.0.0.1:${BACKEND_PORT}` },
+      env: { AP_E2E_ADDRESS_MODE: 'v1', AP_BACKEND_ORIGIN: `http://127.0.0.1:${BACKEND_PORT}` },
     },
   ],
   metadata: { database: databaseEnv.database },

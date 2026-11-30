@@ -1,5 +1,4 @@
 import type { Page } from '@playwright/test';
-import { legacyAddressOrigin } from '../address-mode';
 import { railSection } from './contract-helpers';
 import { expect, foreignRequests, test } from './origin-guard';
 import { evidence, expectScopeValid, mainHeading, queryBar, signInAs } from './support';
@@ -71,8 +70,8 @@ test.describe('short state addresses', () => {
   test('copies the acknowledged short address and opens it in an isolated context of the same user', async ({ browser, context, page, baseURL }, testInfo) => {
     if (!baseURL) throw new Error('Expected the configured mock origin');
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.goto(LEGACY);
-    await expect(page).toHaveURL(SHORT);
+    await page.goto(LEGACY + '#results');
+    await expect(page).toHaveURL(/\/mars\/hw-time\?s=[0-9A-Za-z]{16}#results$/);
     const copied = await copyAddress(page);
     expect(copied).toBe(page.url());
     await evidence(page, testInfo, 'state-address-copied');
@@ -129,18 +128,21 @@ test.describe('short state addresses', () => {
     const commits = await page.evaluate(mark => performance.getEntriesByName(mark).length, writeMark);
     const putCount = puts.length;
 
-    const legacyHref = new URL(EQUIPMENT_VIEW, baseURL).href;
+    const legacyOrigin: unknown = testInfo.project.metadata.legacyOrigin;
+    if (typeof legacyOrigin !== 'string') throw new Error('Expected the configured v1 mock origin');
+    const legacyHref = new URL(EQUIPMENT_VIEW, legacyOrigin).href;
     const timings = { v1: [] as number[], state: [] as number[] };
     for (let sample = 0; sample < 5; sample++) {
       for (const mode of ['v1', 'state'] as const) {
-        const storageState = { cookies: [], origins: mode === 'v1' ? [legacyAddressOrigin(baseURL)] : [] };
-        const cold = await browser.newContext({ baseURL, storageState, viewport: page.viewportSize(), locale: 'ko-KR' });
+        const origin = mode === 'v1' ? legacyOrigin : baseURL;
+        const cold = await browser.newContext({ baseURL: origin, viewport: page.viewportSize(), locale: 'ko-KR' });
         const seen: string[] = [];
         cold.on('request', request => { seen.push(request.url()); });
         try {
           const arrival = await cold.newPage();
           await signInAs(arrival, 'engineer');
           await arrival.goto(mode === 'v1' ? legacyHref : shortHref);
+          if (mode === 'v1') await expect(arrival).toHaveURL(url => url.origin === legacyOrigin && !url.searchParams.has('s'));
           const firstQuery = await arrival.waitForFunction(() =>
             performance.getEntriesByName('platform:mock-menu-query')
               .find(entry => (entry as PerformanceMark).detail.endpoint.startsWith('hwTime.'))?.startTime);
@@ -149,7 +151,7 @@ test.describe('short state addresses', () => {
           timings[mode].push(elapsed);
         } finally {
           await cold.close();
-          expect(foreignRequests(seen, baseURL)).toEqual([]);
+          expect(foreignRequests(seen, origin)).toEqual([]);
         }
       }
     }

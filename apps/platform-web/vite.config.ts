@@ -70,7 +70,15 @@ async function loadMockAddressStatePlugin(): Promise<Plugin> {
 export default defineConfig(async ({ mode, command, isPreview = false }) => {
   const choice = chooseAssembly({ mode, command, isPreview, env: process.env });
   const mockDevServer = choice.kind === 'mock' && command === 'serve' && !isPreview && mode !== 'test';
+  const legacyE2e = process.env.AP_E2E_ADDRESS_MODE === 'v1'
+    && (mockDevServer || choice.kind === 'real-dev' || (mode === 'mock' && (command === 'build' || isPreview)));
   return {
+    define: {
+      __AP_E2E_LEGACY_ADDRESS__: JSON.stringify(legacyE2e),
+      __AP_MOCK_ADDRESS_MIDDLEWARE__: JSON.stringify(mockDevServer),
+    },
+    // Vite keys its command lock and optimized dependencies by cache directory.
+    ...(legacyE2e && choice.kind === 'mock' && { cacheDir: 'node_modules/.vite-address-v1' }),
     base: process.env.AP_BASE_PATH ?? '/',
     plugins: [eqvCoreZod(), tailwindcss(), ...(guardGraph(mode) ? [prodGraphGuard()] : []), ...(writesSnapshot(mode, command) ? [await loadSnapshotPlugin()] : []), ...(mockDevServer ? [await loadMockAddressStatePlugin()] : [])],
     // Bare `echarts/*` entries are imported only inside a lazy chunk: without this list a warm dep cache that predates a new entry makes the dev server re-optimize and reload the page mid-interaction (#580 DIAG1).

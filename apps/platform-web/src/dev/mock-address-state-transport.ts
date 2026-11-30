@@ -1,6 +1,8 @@
 import { isRecord, type AddressStateStore } from '@ap/contracts';
 import { createMockAddressStateServer } from '@ap/mock-server';
 
+declare const __AP_MOCK_ADDRESS_MIDDLEWARE__: boolean;
+
 export const MOCK_ADDRESS_STATE_PATH = '__mock/address-states';
 export type MockAddressCommand = { op: 'put'; href: string; id?: string } | { op: 'open'; id: string };
 const workspaceId = 'mock';
@@ -8,7 +10,7 @@ const standaloneServer = createMockAddressStateServer();
 
 export function mockAddressStates(userId: () => string): AddressStateStore {
   // Tests and static mock builds have no Vite middleware. The Kernel's local tier covers reloads there.
-  if (process.env.NODE_ENV !== 'development') return standaloneServer.connect(() => ({ workspaceId, userId: userId() }));
+  if (!__AP_MOCK_ADDRESS_MIDDLEWARE__) return standaloneServer.connect(() => ({ workspaceId, userId: userId() }));
 
   const endpoint = import.meta.env.BASE_URL + MOCK_ADDRESS_STATE_PATH;
   async function send<T>(command: MockAddressCommand, signal?: AbortSignal): Promise<T> {
