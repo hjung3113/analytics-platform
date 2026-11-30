@@ -45,17 +45,22 @@ function customGroup(id: string, name: string, target: { fixed: readonly string[
   return testSavedView({ id, kind: 'custom-group', name, savedScopeId: 'MEM', target });
 }
 
-it('shows readable custom groups first, applies their IDs, and labels the closed summary with the group name', async () => {
+it.each([false, true])('shows readable custom groups and preserves their IDs (Condition required as an alternative: %s)', async requireCondition => {
   vi.stubGlobal('localStorage', memoryStorage());
   window.history.replaceState(null, '', '/?scopeId=MEM');
   const store = createFakeSavedViewStore([customGroup('g1', 'Photo set', { fixed: ['E1'] })]);
   const session = testSession(['platform:view']);
   const apply = vi.fn();
+  const cap = { ...noContext, time: 'apply', condition: 'apply' } as const;
+  const targetRegistry = requireCondition ? createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: registry.menus.map(menu => ({ ...menu, context: cap, query: { mode: 'apply' as const, required: { anyContext: ['condition'] } } })),
+  }) : registry;
   function Controlled() {
     const [global, setGlobal] = useState<GlobalContext>(baseGlobal);
-    return <TargetPicker global={global} cap={{ ...noContext, condition: 'apply' }} onChange={patch => { apply(patch); setGlobal(previous => ({ ...previous, ...patch })); }} />;
+    return <TargetPicker global={global} cap={cap} onChange={patch => { apply(patch); setGlobal(previous => ({ ...previous, ...patch })); }} />;
   }
-  render(<I18nProvider><PlatformProvider registry={registry} savedViews={store} equipmentAxes={equipmentAxes} adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}>
+  render(<I18nProvider><PlatformProvider registry={targetRegistry} savedViews={store} equipmentAxes={equipmentAxes} adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}>
     <Controlled />
   </PlatformProvider></I18nProvider>);
   fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
@@ -398,4 +403,63 @@ it('keeps every category flat even when an axis declares dependsOn, and shows ev
   for (const row of rows) expect(within(row).queryByRole('list')).toBeNull();
   expect(within(dialog).getByRole('button', { name: /PRC 그룹 P1/ })).toBeVisible();
   expect(within(dialog).getAllByRole('columnheader').map(node => node.textContent)).toEqual(['ID', '커스텀 조회 그룹', '공정', 'Line', 'PRC 그룹', '제조사', '팀']);
+});
+
+it.each([
+  { label: 'complete Line coverage', hasLine: [true, true], roomFallback: true, lineNames: ['L1', 'L2'], roomNames: null },
+  { label: 'a Line gap', hasLine: [true, false], roomFallback: true, lineNames: null, roomNames: ['ETCH', 'PHOTO'] },
+  { label: 'no Line values', hasLine: [false, false], roomFallback: true, lineNames: null, roomNames: ['ETCH', 'PHOTO'] },
+  { label: 'no complete alternative', hasLine: [true, false], roomFallback: false, lineNames: null, roomNames: null },
+])('materializes a required All alternative with $label', async ({ hasLine, roomFallback, lineNames, roomNames }) => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const apply = vi.fn();
+  const session = testSession(['platform:view']);
+  const cap = { ...noContext, time: 'apply', roomNames: 'apply', line: 'apply', recipe: 'apply' } as const;
+  const targetRegistry = createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: registry.menus.map(menu => ({ ...menu, context: cap, query: {
+      mode: 'apply' as const,
+      required: { anyContext: roomFallback ? ['recipe', 'line', 'roomNames'] : ['recipe', 'line'] },
+    } })),
+  });
+  const items = facts.items.map((item, index) => ({
+    ...item, axes: { ...item.axes, lineNames: hasLine[index] ? item.axes.lineNames : [] },
+  }));
+  render(<I18nProvider><PlatformProvider registry={targetRegistry} adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => ({ ...facts, items }) })}>
+    <TargetPicker global={baseGlobal} cap={cap} onChange={apply} />
+  </PlatformProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  const button = await within(dialog).findByRole('button', { name: '조건 적용 · 2대' });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  expect(apply).toHaveBeenCalledWith({ roomNames, lineNames });
+});
+
+it('materializes All when the only carried Condition is outside the preset', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  const condition = { maker: ['A'] };
+  window.history.replaceState(null, '', '/?scopeId=MEM&view=team&equipmentGroup=' + encodeURIComponent(JSON.stringify(condition)));
+  const apply = vi.fn();
+  const session = testSession(['platform:view']);
+  const cap = { ...noContext, time: 'apply', roomNames: 'apply', condition: 'apply' } as const;
+  const targetRegistry = createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: registry.menus.map(menu => ({
+      ...menu, context: cap, pageKeys: [...menu.pageKeys, 'view'],
+      conditionPresets: equipmentAxes.map(axis => ({ id: axis.id, label: axis.label, axes: [axis.id] })),
+      conditionPreset: { key: 'view', default: 'team' },
+      query: { mode: 'apply' as const, required: { anyContext: ['condition', 'roomNames'] } },
+    })),
+  });
+  render(<I18nProvider><PlatformProvider registry={targetRegistry} equipmentAxes={equipmentAxes} adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}>
+    <TargetPicker global={{ ...baseGlobal, condition }} cap={cap} presetAxes={['team']} onChange={apply} />
+  </PlatformProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  const button = await within(dialog).findByRole('button', { name: '조건 적용 · 2대' });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  expect(apply).toHaveBeenCalledWith({ roomNames: null, condition: { ...condition, team: ['T1', 'T2'] } });
 });

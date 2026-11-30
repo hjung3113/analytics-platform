@@ -49,7 +49,7 @@ describe('panel recipe', () => {
   });
 
   it.each(['inside', 'outside'] as const)('restores the same panel root only when focus is %s the recipe', async focus => {
-    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&moduleType=PM&drillModule=PM1&drillMotion=Chuck&pins=trend');
+    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck&pins=trend');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={recipeRegistry}><button>외부 대상</button><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
     const panel = await screen.findByRole('region', { name: 'panel trend' });
     fireEvent.click(within(panel).getByRole('button', { name: '이 패널 만든 방법' }));
@@ -94,7 +94,7 @@ describe('panel recipe', () => {
   });
   it('offers the item on each declared panel and restores its front without a variant key', async () => {
     const pins = Object.keys(panelDeclarations).map(id => `&pins=${id}`).join('');
-    window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&moduleType=PM&drillModule=PM1&drillMotion=Chuck${pins}`);
+    window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck${pins}`);
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={recipeRegistry}><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
     const region = await screen.findByRole('region', { name: 'panel trend' });
     fireEvent.click(within(region).getByRole('button', { name: '이 패널 만든 방법' }));

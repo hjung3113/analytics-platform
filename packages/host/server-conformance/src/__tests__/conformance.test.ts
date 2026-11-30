@@ -1866,6 +1866,28 @@ describe('Condition conformance samples (#552)', () => {
 
 describe('required Context samples (#553)', () => {
   const required = { ...spec, requiredContext: ['selection'] as const };
+  it('rejects jointly null alternatives and accepts an explicit-empty alternative on its own', async () => {
+    const alternativeSpec = { ...spec, requiredAnyContext: ['roomNames', 'selection'] as const };
+    const h = harness(new Set(), [{ spec: alternativeSpec, params: { page: 0 }, context: { roomNames: ['PHOTO'], selection: ['MEM-PHOTO-0103'] } }]);
+    const base = projectContext(alternativeSpec, { ...emptyGlobal, ...CONTEXT, roomNames: ['PHOTO'], selection: ['MEM-PHOTO-0103'] });
+    const send = vi.fn(h.adapter.menuQuery);
+    h.adapter.menuQuery = send;
+    const checks = planServerConformance(h);
+    const rejection = checks.find(check => check.id.includes('requiredAnyContext all null'));
+    expect(rejection).toBeDefined();
+    // The existing reference accepts an unfiltered request. The new check must catch that response.
+    expect(await rejection!.run()).toContain('expected error');
+    expect(send).toHaveBeenLastCalledWith({ endpoint: spec.id, params: { page: 0 }, context: { ...base, roomNames: null, selection: null } });
+    const empty = checks.find(check => check.id.includes('explicit empty selection'))!;
+    expect(await empty.run()).toBeNull();
+    expect(send).toHaveBeenLastCalledWith({ endpoint: spec.id, params: { page: 0 }, context: { ...base, roomNames: null, selection: [] } });
+  });
+
+  it('visibly skips endpoint checks when none of the required alternatives has a sample', () => {
+    const alternativeSpec = { ...spec, requiredAnyContext: ['roomNames', 'selection'] as const };
+    const h = harness(new Set(), [{ spec: alternativeSpec, params: { page: 0 } }]);
+    expect(planServerConformance(h).find(check => check.id.includes('granted request'))?.mode).toBe('skipped');
+  });
   it.each([
     ['selection', 'selection'], ['roomNames', 'roomNames'], ['line', 'lineNames'],
     ['prcGroup', 'prcGroups'], ['lot', 'lotIds'], ['recipe', 'recipeIds'],

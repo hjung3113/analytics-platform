@@ -166,6 +166,11 @@ test.describe('HW Time saved views and shared conditions', () => {
     await list.getByRole('button', { name: 'E2E HW Time PHOTO 동작' }).click();
     await page.getByRole('menuitem', { name: '내 기본으로 지정' }).click();
     await expect(toast(page, '개인 기본 뷰로 지정했습니다.')).toBeVisible();
+    await page.goto('/mars/hw-time?v=1&scopeId=MEM');
+    await expect.poll(() => query(page).get('roomNames')).toBe('PHOTO');
+    expect(query(page).get('from')).toBe('2026-09-24T09:00:00');
+    await expect(page.locator('[data-dock-panel="current"]').getByRole('img')).toBeVisible();
+
     await page.goto('/hw-time/steps?v=1&scopeId=MEM&roomNames=ETCH&pins=table');
     await expect.poll(() => query(page).get('from')).toBe('2026-09-25T00:00:00');
     expect(query(page).get('roomNames')).toBe('ETCH');

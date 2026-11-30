@@ -1,13 +1,28 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
+import { useQueryDraft, type QueryDraft } from '@ap/kernel';
 import { renderOverview, requests, settle } from './test-support';
 
 beforeEach(() => { requests.length = 0; vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('stepped workspace adapter request boundary', () => {
+  it('keeps the hierarchy empty until a target is applied', async () => {
+    let draft: QueryDraft;
+    function DraftProbe() { draft = useQueryDraft(); return null; }
+    await renderOverview('', undefined, { targeted: false, waitForData: false, children: <DraftProbe /> });
+    const nodes = () => screen.queryAllByRole('treeitem');
+    expect(nodes()).toHaveLength(0);
+    expect(requests).toHaveLength(0);
+    act(() => draft.setDraftGlobal({ roomNames: ['PHOTO'] }));
+    expect(nodes()).toHaveLength(0);
+    act(() => draft.apply());
+    await screen.findByTestId('hw-current');
+    expect((await screen.findAllByRole('treeitem')).length).toBeGreaterThan(0);
+  });
+
   it('loads every type once for the equipment means, and reuses matrices across steps 1–4', async () => {
     await renderOverview();
     expect(requests.filter(request => request.endpoint === 'hwTime.matrix').map(request => (request.params as { moduleType: string }).moduleType).sort()).toEqual(['LK', 'PM', 'TR']);

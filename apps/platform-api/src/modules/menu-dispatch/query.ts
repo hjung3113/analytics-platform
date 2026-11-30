@@ -122,13 +122,19 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
     return fail('invalid request context');
   }
   // Mirrors the mock's missingRequiredContext: null or '' in any field; a required time also needs from < to.
+  const missingFields = (key: ContextKey) => WIRE_FIELDS[key].some((field) => context[field] == null || context[field] === '');
   for (const key of spec.requiredContext ?? []) {
-    if (WIRE_FIELDS[key].some((field) => context[field] == null || context[field] === '')) {
+    if (missingFields(key)) {
       return fail(`${spec.id}: required context ${key} is missing`);
     }
     if (key === 'time' && !(wallClockMs(context.from) < wallClockMs(context.to))) {
       return fail(`${spec.id}: required context time is not an increasing period`);
     }
+  }
+
+  const alternatives = spec.requiredAnyContext;
+  if (alternatives?.length && alternatives.every(key => missingFields(key) || (key === 'time' && !(wallClockMs(context.from) < wallClockMs(context.to))))) {
+    return fail(`${spec.id}: required context: one of ${alternatives.join(', ')} must be present`);
   }
 
   // Step 7 judges this period; a merging read never reaches the explicit-empty answer with a period it would refuse.

@@ -208,8 +208,12 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const changes = new Set(dirty.map(key => key === 'from' || key === 'to' ? 'time' : key)).size;
   const notApplied = global.from === null && g.from !== null;
   const editing = dirty.length > 0 || notApplied;
+  const querySpec = route!.menu.query;
+  const targetRequired = querySpec?.mode === 'apply'
+    && querySpec.required?.anyContext?.some(key => TARGET_KEYS.some(target => target === key));
   const conditionEditorKeys = pendingDefault ? [] : [
     ...TARGET_KEYS.filter(key => cap[key] === 'apply'),
+    ...(targetRequired ? ['required.anyContext'] : []),
     ...(cap.time === 'apply' && (g.from === null || g.to === null) ? ['time'] : []),
   ];
   const periodAwaitingApply = (global.from === null || global.to === null) && g.from !== null && g.to !== null;
@@ -316,7 +320,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         <PeriodFields dates={dates} onChange={editPeriod} disabled={pendingDefault} invalid={invalid('time') || periodInputInvalid} reasonId={reasonId} />
       </div>}
       {TARGET_KEYS.some(key => cap[key] === 'apply') && <div className="grid min-w-0 gap-1">
-        <TargetPicker compact openRequest={targetRequest} onRequestHandled={clearTargetRequest} disabled={pendingDefault} global={g} cap={cap} onChange={write} presetAxes={activePreset?.axes} invalid={TARGET_KEYS.some(invalid) || groups.blocked.length > 0} reasonId={reasonId} groups={groups} />
+        <TargetPicker compact openRequest={targetRequest} onRequestHandled={clearTargetRequest} disabled={pendingDefault} global={g} cap={cap} onChange={write} presetAxes={activePreset?.axes} invalid={TARGET_KEYS.some(invalid) || (targetRequired && invalid('required.anyContext')) || groups.blocked.length > 0} reasonId={reasonId} groups={groups} />
         {cap.roomNames === 'apply' && roomRequest(g.roomNames, t('roomNames'))}
       </div>}
       {switcher && <ConditionPresetSelector preset={switcher} global={g} disabled={pendingDefault} />}

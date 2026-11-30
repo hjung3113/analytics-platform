@@ -121,10 +121,10 @@ function DetailSlot() {
   const { ref } = useDetailPanelSlotHost();
   return <aside ref={ref} />;
 }
-export async function renderOverview(search = '', respond: (request: MenuQuery) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children }: { applied?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode } = {}) {
+export async function renderOverview(search = '', respond: (request: MenuQuery) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode } = {}) {
   const { default: HwTimePage } = await import('../../HwTimePage');
   const adapter = testAdapter({ session: () => session, menuQuery: async request => { requests.push(request); return respond(request); } });
-  const conditions = applied ? '&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00' : '';
+  const conditions = `${applied ? '&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00' : ''}${targeted ? '&roomNames=PHOTO' : ''}`;
   window.history.replaceState(null, '', `/mars/hw-time?view=overview&v=1&scopeId=MEM${conditions}${search}`);
   const page = showDetail ? <DetailPanelSlotProvider><HwTimePage params={{}} /><DetailSlot /></DetailPanelSlotProvider> : <HwTimePage params={{}} />;
   const app = (store: typeof savedViews) => <I18nProvider><PlatformProvider adapter={adapter} registry={applied ? registry : waitingRegistry} savedViews={store} slots={slots}>{children}{showSelectionChips && <AnalysisSelectionChipZone />}<RealChart.Provider value={realChart}>{realWorkspace ? <RealWorkspace.Provider value>{page}</RealWorkspace.Provider> : page}</RealChart.Provider></PlatformProvider></I18nProvider>;

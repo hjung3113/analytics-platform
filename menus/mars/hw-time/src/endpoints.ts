@@ -116,9 +116,11 @@ const PERMISSION = menuPermission('analytics:view');
 export const HW_TIME_CONTEXT = {
   time: 'apply', roomNames: 'apply', line: 'apply', prcGroup: 'apply', condition: 'apply', selection: 'apply',
 } as const;
+export const HW_TIME_TARGET_KEYS = ['roomNames', 'line', 'prcGroup', 'condition', 'selection'] as const;
 const common = {
   menuId: 'hw-time', permission: PERMISSION, requiresScope: true,
   context: HW_TIME_CONTEXT,
+  requiredAnyContext: HW_TIME_TARGET_KEYS,
   kinds: ['collection', 'processing_delay', 'coverage'],
   mergeTimeDomain: true,
 } as const;

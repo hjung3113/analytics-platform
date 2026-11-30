@@ -1,4 +1,5 @@
 import { decodePageConditions, PageConditionError } from './page-conditions';
+import { hasRequiredContextAlternative } from './condition-preset';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { buildQuery, calendarPeriod, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, missingRequiredContext, pageConditionKeys, parseQuery, sameGlobal, shift, type EquipmentAxisDescriptor, type GlobalContext, type Pair, type PlatformAdapter, type Session } from '@ap/contracts';
 import { createHistoryState, useScreenHistory, canonicalHistoryQuery, historyChanged } from './query-history';
@@ -12,6 +13,7 @@ import { parseAnalysisSelection } from '../context/analysisSelectionCodec';
 import type { QueryDraft, QueryMissing } from './query-draft';
 import type { ScopeState } from '../platform/platform';
 import type { HostPlatform } from '../platform/types';
+import { QUERY_TARGET_LABEL } from '../i18n';
 import { shallowEqual, useStable } from '../stable';
 
 export type DraftValues = QueryDraft['draft'];
@@ -63,9 +65,13 @@ function reconcile(state: Snapshot | null, input: DraftInputs): Snapshot {
 }
 export function queryMissingRequired(menu: MenuEntry | null, global: GlobalContext, page: Pair[]): QueryMissing[] {
   const required = menu?.query?.mode === 'apply' ? menu.query.required : undefined;
+  const anyContext = required?.anyContext;
   const channels = required?.page?.length && menu ? menuAnalysisSelections(menu) : undefined;
   return [
     ...missingRequiredContext(required?.context ?? [], global).map(key => ({ key, label: CONTEXT_LABELS[key] })),
+    ...(anyContext && !hasRequiredContextAlternative(anyContext, menu, page, global)
+      ? [{ key: 'required.anyContext', label: QUERY_TARGET_LABEL }]
+      : []),
     ...(required?.page ?? []).filter(({ key }) => {
       const channel = channels?.get(key);
       if (!channel) return !page.some(([k, value]) => k === key && value !== '');

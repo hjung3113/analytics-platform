@@ -83,6 +83,9 @@ function endpointProblems(
   for (const key of spec.requiredContext ?? []) {
     if (spec.context[key] !== 'apply') problems.push(`${at}: requiredContext ${key} is not applied`);
   }
+  for (const key of spec.requiredAnyContext ?? []) {
+    if (!CONTEXT_KEYS.includes(key) || spec.context[key] !== 'apply') problems.push(`${at}: requiredAnyContext ${key} is not applied`);
+  }
   for (const key of Object.keys(spec.context)) {
     if (!CONTEXT_KEYS.includes(key as ContextKey)) problems.push(`${at}: unknown context key ${key}`);
   }

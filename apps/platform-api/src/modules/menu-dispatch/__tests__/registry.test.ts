@@ -96,3 +96,7 @@ describe('menu dispatch registration validation', () => {
     ).not.toThrow();
   });
 });
+
+it('rejects a requiredAnyContext key outside the endpoint projection', () => {
+  expect(() => registryOf([testEndpoint({ requiredAnyContext: ['selection'] }).declaration])).toThrow(/requiredAnyContext selection/);
+});

@@ -85,3 +85,13 @@ it('applies PRC groups in HW Time and preserves them in Saved Views', () => {
   expect(menu.savedViewSupport?.contextKeys).toContain('prcGroup');
   for (const endpoint of Object.values(hwTime)) expect(endpoint.context.prcGroup).toBe('apply');
 });
+
+it('requires a target on entry and mirrors the alternatives across its endpoints', () => {
+  const keys = ['roomNames', 'line', 'prcGroup', 'condition', 'selection'];
+  expect(manifests[0]?.query).toMatchObject({
+    mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true, required: { anyContext: keys },
+  });
+  for (const endpoint of [...Object.values(hwTime), ...Object.values(hwTimeOverview)]) {
+    expect(endpoint.requiredAnyContext).toEqual(keys);
+  }
+});

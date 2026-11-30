@@ -159,7 +159,12 @@ export type MenuMeta = {
         autoApplyDefault?: boolean;
         /** With autoApplyDefault, fill only the missing period on a first entry carrying legacy conditions. */
         applyPeriodOnLegacyEntry?: boolean;
-        required?: { context?: readonly ContextKey[]; page?: readonly { key: string; label: Text }[] };
+        required?: {
+          context?: readonly ContextKey[];
+          /** At least one of these applied Context keys must be present. Explicit empty sets count. */
+          anyContext?: readonly ContextKey[];
+          page?: readonly { key: string; label: Text }[];
+        };
       };
   /** The menu screen registers Saved View support with useSavedViewSupport. */
   savedViews?: 'screen';

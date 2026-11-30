@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { contextCapabilities, groupId, menuPermission, type ApiResponse, type MenuMeta } from '@ap/contracts';
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
-import { HW_TIME_CONTEXT, HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
+import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
 import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeModuleType, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
 import { hwTimeMock } from './index';
 
@@ -20,6 +20,7 @@ const menu: MenuMeta = {
   requiresScope: true,
   context: contextCapabilities({ ...HW_TIME_CONTEXT, ppid: 'unsupported', recipe: 'unsupported' }),
   pageType: 'analysis',
+  query: { mode: 'apply', required: { anyContext: HW_TIME_TARGET_KEYS } },
   features: { export: false, savedView: false, annotate: false, compare: false },
   pageKeys: [],
 };
@@ -336,7 +337,7 @@ describe('HW Time population follows the applied Scope and Condition', () => {
     ['MEM · PHOTO', 'engineer', { roomNames: ['PHOTO'] }],
     ['MEM · ETCH', 'engineer', { roomNames: ['ETCH'] }],
     ['MEM · PRC', 'engineer', { roomNames: null, prcGroups: ['PRC-CVD-1'] }],
-    ['FDRY', 'engineer', { scopeId: 'FDRY', roomNames: null }],
+    ['FDRY', 'engineer', { scopeId: 'FDRY', roomNames: ['PHOTO'] }],
   ] as const)('accepts a shown bar as the equipment condition in %s and keeps that row and its values (#2868)', async (_, role, applied) => {
     setRole(role);
     const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType: 'PM' }, applied);
@@ -381,7 +382,7 @@ describe('HW Time time-domain recovery (#3064)', () => {
   const from = '2026-09-05T09:00:00';
 
   it('explains why exclusion is unavailable when it would leave 36 fixed equipment', async () => {
-    const response = await query(hwTimeOverview.matrix.id, { moduleType: 'LK' }, { from, roomNames: null });
+    const response = await query(hwTimeOverview.matrix.id, { moduleType: 'LK' }, { from });
     expect(response).toMatchObject({ outcome: 'error', message: 'time_domain_unverified · fixed_equipment_limit: 36/24' });
     expect(response.recovery).toEqual({ maxHours: 24 });
   });

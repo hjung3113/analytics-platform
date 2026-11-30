@@ -36,7 +36,7 @@ describe('HW Time saved view panels', () => {
   const storedPanels = { version: 1, instances: [missing, donut] } as const;
   const saved = (over: Partial<MenuView> = {}) => testSavedView({
     id: 'saved', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
-    context: { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [], chartOptions: {},
+    context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [], chartOptions: {},
     layout: null, panels: { version: storedPanels.version, instances: [...storedPanels.instances] }, ...over,
   });
   let views: SavedViews;
@@ -203,7 +203,7 @@ describe('HW Time saved view panels', () => {
   it.each(['apply', 'guarded open'])('keeps A’s layout through %s and reopens its hidden alias (#3080 C7′)', async flow => {
     const page: MenuView['page'] = [['pins', 'pareto']];
     await real(createFakeSavedViewStore([aliasView('A', donut, { page }), saved({
-      id: 'B', context: { from: '2026-09-20T09:00:00', to: '2026-09-26T09:00:00' }, page, panels: null,
+      id: 'B', context: { roomNames: ['PHOTO'], from: '2026-09-20T09:00:00', to: '2026-09-26T09:00:00' }, page, panels: null,
     })]), <PeriodControls />);
     await open('A');
     await command(donutTitle, '숨기기');

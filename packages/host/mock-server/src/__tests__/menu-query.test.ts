@@ -944,3 +944,26 @@ it('checks required Context for shared projections without imposing equality on 
   expect(() => createMockAdapter({ registry: { menus: [owner] }, endpoints: [mockEndpoint({ ...list, requiredContext: ['selection'] })] })).not.toThrow();
   expect(() => createMockAdapter({ registry: { menus: [owner] }, endpoints: [mockEndpoint(makeSpec('auxiliary', { context: { time: 'apply' } }))] })).not.toThrow();
 });
+
+it('checks requiredAnyContext at registration and before invoking a handler', async () => {
+  const owner = {
+    ...menuMeta(), context: { ...allUnsupported, time: 'apply', selection: 'apply', roomNames: 'apply' } as const,
+    query: { mode: 'apply', required: { anyContext: ['selection', 'roomNames'] } } as const,
+  };
+  const spec = makeSpec('required.target', { context: { time: 'apply', selection: 'apply', roomNames: 'apply' } });
+  const register = (...endpoints: Parameters<typeof createMockAdapter>[0]['endpoints']) =>
+    createMockAdapter({ registry: { menus: [owner] }, endpoints });
+  expect(() => register(mockEndpoint(spec))).toThrow(/requiredAnyContext.*differs/);
+  expect(() => register(mockEndpoint({ ...spec, requiredAnyContext: ['selection'] }))).toThrow(/requiredAnyContext.*differs/);
+  expect(() => register(mockEndpoint({ ...spec, context: { time: 'apply', selection: 'apply' } }))).not.toThrow();
+  expect(() => register(mockEndpoint({ ...spec, requiredAnyContext: ['roomNames', 'selection'] }))).not.toThrow();
+
+  const handle = vi.fn(() => ['result']);
+  const endpoints = new Map([[spec.id, mockEndpoint({ ...spec, requiredAnyContext: ['selection', 'roomNames'] }, handle)]]);
+  const send = (selection: string[] | null) => serveEndpoint(endpoints, {
+    endpoint: spec.id, context: { scopeId: 'MEM', ...PERIOD, selection, roomNames: null }, params: { term: '' },
+  }, undefined, { role: 'engineer', latency: 0 });
+  expect(await send(null)).toMatchObject({ outcome: 'error', data: null, assessments: [], trust: null, message: expect.stringContaining('required') });
+  expect(await send([])).toMatchObject({ outcome: 'empty' });
+  expect(handle).not.toHaveBeenCalled();
+});

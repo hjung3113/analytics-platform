@@ -45,6 +45,7 @@ const endpointSchema = z.strictObject({
   requiresScope: z.boolean(),
   context: contextSchema,
   requiredContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
+  requiredAnyContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
   limits: limitsSchema.optional(),
   mergeTimeDomain: z.boolean(),
 });
@@ -56,7 +57,7 @@ const endpointSchema = z.strictObject({
  */
 const endpointRowSchema = endpointSchema.partial({
   menuId: true, paramKeys: true, kinds: true, permission: true, requiresScope: true,
-  context: true, requiredContext: true, mergeTimeDomain: true,
+  context: true, requiredContext: true, requiredAnyContext: true, mergeTimeDomain: true,
 });
 
 const actionSchema = z.strictObject({

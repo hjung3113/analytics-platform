@@ -1,3 +1,4 @@
+import { appliedQueryPolicy, queryMissingRequired } from '../../query/draft-state';
 import { paneHref } from '../../context/paneContext';
 import { cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
@@ -11,7 +12,7 @@ import { createRegistry as create, routeParamNames, RegistryError, type GroupDef
 import * as shapes from '../shapes';
 import { menuAnalysisSelections } from '../analysis-selections';
 import { disabledReason, projectQueryInputs } from '../panel-inputs';
-import { carrySetId, emptyGlobal, groupId, KERNEL_PERMISSIONS, menuPermission, menuPermissions, NO_FEATURES, spaceId, type Pair, type PanelDeclaration, type SpaceDef } from '@ap/contracts';
+import { carrySetId, emptyGlobal, groupId, KERNEL_PERMISSIONS, menuPermission, menuPermissions, NO_FEATURES, spaceId, type ContextKey, type Pair, type PanelDeclaration, type SpaceDef } from '@ap/contracts';
 
 /** The fixtures' menus use `metrics:view`, which the app (here: the test) declares. */
 const createRegistry = (input: Parameters<typeof create>[0]) => create({ permissions: [menuPermission('metrics:view')], ...input });
@@ -1222,6 +1223,19 @@ describe('lent panel registration (#2490)', () => {
     expect(registry.lentPanels('source')).toEqual([]);
   });
 
+  it('requires a present alternative and accepts a bound explicit-empty Selection', () => {
+    const declaration = { ...panel, endpoints: [{ ...endpoint, context: { ...endpoint.context, selection: 'apply' }, requiredAnyContext: ['selection'] }] } satisfies PanelDeclaration;
+    const withSelection = { ...binding, context: { ...binding.context, selection: { kind: 'context', key: 'selection' } } };
+    const lent = at(build([withSelection], true, declaration).lentPanels('catalog'), 0);
+    const session = testSession(lent.permissions);
+    expect(lent.verdict(session, inputs)).toMatchObject({ allowed: false, reason: { kind: 'missing-input', key: 'selection' } });
+    expect(lent.verdict(session, { ...inputs, context: { ...inputs.context, selection: [] } }).allowed).toBe(true);
+
+    const byValue = { ...binding, context: { ...binding.context, selection: { kind: 'value', key: 'equipmentIds' } } };
+    const valueLent = at(build([byValue], true, declaration).lentPanels('catalog'), 0);
+    expect(valueLent.verdict(session, { ...inputs, values: { equipmentIds: ['E1'] } }).allowed).toBe(true);
+  });
+
   it.each([receiving, owner, endpointPermission])('denies when the session lacks %s', absent => {
     const lent = at(build().lentPanels('catalog'), 0);
     const session = testSession([receiving, owner, endpointPermission, shared].filter(permission => permission !== absent));
@@ -1355,5 +1369,36 @@ describe('chart fields registration (#2761)', () => {
   ])('rejects a malformed declaration %#', (chartFields, message) => {
     expect(() => build(chartFields)).toThrow(/Menu "catalog" chartFields/);
     expect(() => build(chartFields)).toThrow(message);
+  });
+});
+
+describe('required anyContext', () => {
+  const entry = (anyContext: readonly ContextKey[], context?: readonly ContextKey[]): MenuEntry => ({
+    ...catalog, context: { ...none, time: 'apply', roomNames: 'apply', selection: 'apply' },
+    query: { mode: 'apply', required: { anyContext, context } },
+  });
+  const build = (menu: MenuEntry) => createRegistry({ spaces, groups, menus: [menu] });
+
+  it('accepts applied alternatives and gates the query on one present key', () => {
+    const menu = build(entry(['roomNames', 'selection'])).menuById('catalog');
+    const global = { ...emptyGlobal, from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' };
+    expect(appliedQueryPolicy(menu, global, [], false)).toEqual({
+      idle: true, missing: [{ key: 'required.anyContext', label: { ko: '대상', en: 'Target' } }],
+    });
+    for (const patch of [{ roomNames: ['PHOTO'] }, { selection: ['E1'] }, { selection: [] }]) {
+      expect(queryMissingRequired(menu, { ...global, ...patch }, [])).toEqual([]);
+      expect(appliedQueryPolicy(menu, { ...global, ...patch }, [], false).idle).toBe(false);
+    }
+  });
+
+  it.each([
+    ['empty', []],
+    ['duplicate', ['roomNames', 'roomNames']],
+    ['unknown', ['bogus']],
+    ['unapplied', ['line']],
+    ['time', ['time']],
+    ['overlap', ['selection'], ['selection']],
+  ] as const)('rejects an %s alternative list', (_reason, keys, context?) => {
+    expect(() => build(entry(keys as readonly ContextKey[], context))).toThrow(/Menu "catalog".*anyContext/);
   });
 });

@@ -30,7 +30,7 @@ function wrapper({ children }: { children: ReactNode }) {
 function setup(search: string) {
   query.mockClear();
   vi.stubGlobal('localStorage', memoryStorage());
-  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00${search}`);
+  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00${search}`);
   return renderHook(() => ({ level: useHwTimeLevel({}), trend: useHwTimeTrend(['MEM-PHOTO-0103']) }), { wrapper });
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });

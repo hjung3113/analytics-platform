@@ -903,6 +903,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -930,6 +937,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -955,6 +969,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -983,6 +1004,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -1007,6 +1035,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -1033,6 +1068,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -1056,6 +1098,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -1080,6 +1129,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -1109,6 +1165,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -1138,6 +1201,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",
@@ -1162,6 +1232,13 @@
       "condition": "apply",
       "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "processing_delay",

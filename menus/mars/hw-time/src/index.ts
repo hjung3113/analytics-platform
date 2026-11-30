@@ -5,7 +5,7 @@ import { contextCapabilities, groupId, menuPermission, NO_FEATURES, type SavedVi
 import type { MenuEntry } from '@ap/kernel';
 import { HW_TIME_CHART_FIELDS } from './chartFields';
 import { panelDeclarations, TREND_RANGE_OUTPUT } from './panels';
-import { HW_TIME_CONTEXT, MOTION_EQUIPMENT_KEY } from './endpoints';
+import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, MOTION_EQUIPMENT_KEY } from './endpoints';
 import { HW_TIME_DRILL, MOTION_BASIS_KEY } from './shared/historySummary';
 import { HW_TIME_FILTER_HIDDEN_KEYS, HW_TIME_FILTER_KEYS, HW_TIME_FILTER_REPEATED_KEYS } from './shared/useHwTimeFilter';
 
@@ -31,7 +31,7 @@ export const manifests: MenuEntry[] = [
     description: { ko: '연결된 패널에서 설비 동작시간을 분석합니다.', en: 'Analyze operation time with linked panels.' },
     path: '/hw-time', icon: LayoutDashboard, permission: PERMISSION,
     requiresScope: true, context: contextCapabilities(HW_TIME_CONTEXT), pageType: 'analysis',
-    query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true },
+    query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true, required: { anyContext: HW_TIME_TARGET_KEYS } },
     savedViewSupport: SAVED_VIEW_SUPPORT,
     features: { ...NO_FEATURES, board: true, export: true },
     pageKeys: [...PAGE_KEYS, MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key],

@@ -50,7 +50,7 @@ export type PanelDeclaration<K extends string = string> = {
   }[];
   readonly grain: string;
   readonly endpoints: readonly (Pick<AnyEndpointSpec, 'id' | 'menuId' | 'permission'>
-    & Partial<Pick<AnyEndpointSpec, 'context' | 'requiredContext' | 'requiresScope'>>)[];
+    & Partial<Pick<AnyEndpointSpec, 'context' | 'requiredContext' | 'requiredAnyContext' | 'requiresScope'>>)[];
   /** Optional legacy gate override: AND groups of OR keys.
    * Derived availability keys never become query/page inputs.
    */

@@ -19,7 +19,7 @@ await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).
 afterEach(cleanup);
 
 function mount(search: string) {
-  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&moduleType=PM${search}`);
+  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM${search}`);
   const registry = createRegistry({ permissions: [menuPermission('analytics:view')], spaces: [{ ...testSpace(), homeMenuId: 'hw-time' }], groups: [{ id: groupId('hwTime'), label: { ko: 'HW', en: 'HW' }, icon: LayoutDashboard, space: testSpace().id }], menus: manifests });
   const session = testSession(['analytics:view', 'platform:view']);
   const adapter = testAdapter({ session: () => session, menuQuery: async request => ({

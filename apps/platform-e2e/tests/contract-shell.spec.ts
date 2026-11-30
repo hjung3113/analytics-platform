@@ -618,7 +618,7 @@ test.describe('워크스페이스 (06 §9.1)', () => {
     await expect(page.getByRole('main')).toBeVisible();
     const before = await page.evaluate(() => history.length);
     // from/to are given, so the default-period write that follows a redirect has nothing to add.
-    const search = '?v=1&scopeId=MEM&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00&returnTo=%2Fequipment%3Fv%3D1';
+    const search = '?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00&returnTo=%2Fequipment%3Fv%3D1';
     await page.goto(`/hw-time/steps${search}`);
     await expect.poll(() => new URL(page.url()).pathname).toBe('/mars/hw-time');
     expect(new URL(page.url()).search).toBe(search);
