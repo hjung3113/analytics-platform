@@ -27,8 +27,8 @@
   "dependencies": {
     "@ap/contract-schemas": "workspace:*",
     "@ap/feature-shared": "workspace:*",
-    "@aws-sdk/client-s3": "^3.1177.0",
-    "@aws-sdk/lib-storage": "^3.1177.0",
+    "@aws-sdk/client-s3": "^3.1178.0",
+    "@aws-sdk/lib-storage": "^3.1178.0",
     "@eqv/core": "workspace:*",
     "@fastify/cookie": "11.0.2",
     "@fastify/helmet": "13.0.1",

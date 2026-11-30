@@ -24,9 +24,9 @@
     "@ap/ui": "workspace:*",
     "@tanstack/react-table": "^8.21.3",
     "@tanstack/react-virtual": "^3.14.13",
-    "dockview-react": "8.9.1",
+    "dockview-react": "8.10.0",
     "echarts": "^6.1.0",
-    "lucide-react": "^1.80.0",
+    "lucide-react": "^1.82.0",
     "write-excel-file": "^4.1.1"
   },
   "peerDependencies": {

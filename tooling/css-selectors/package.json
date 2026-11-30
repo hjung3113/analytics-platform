@@ -9,7 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "postcss": "8.5.33"
+    "postcss": "8.5.34"
   },
   "devDependencies": {
     "@ap/eslint-config": "workspace:*",
