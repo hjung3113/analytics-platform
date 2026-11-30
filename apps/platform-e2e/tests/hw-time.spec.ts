@@ -577,6 +577,9 @@ test.describe('HW Time query history — drill steps from the SDK (#2770)', () =
     }, [candidate('Pump'), candidate('Chuck')]);
     await page.reload();
     await expectScopeValid(page, 'MEM · 메모리');
+    // While the hierarchy loads the page has no panel workspace yet, so the bar draws its plain layout and redraws as the workspace
+    // line once the panels mount; an editor opened before that is replaced and its history popover lost (#3362). Open it after.
+    await expect(panel(page, 'tree')).toBeVisible();
     const bar = queryBar(page);
     await expandQueryBar(page, bar);
     await queryEditor(page, bar).getByRole('button', { name: '최근 조건', exact: true }).click();
