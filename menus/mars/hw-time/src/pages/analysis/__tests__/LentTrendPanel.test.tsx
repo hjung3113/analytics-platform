@@ -30,7 +30,7 @@ it.each([
     if (outcome === 'loading') return new Promise(() => {});
     return { ...answer(request), outcome, data: null };
   };
-  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&from=${from}&to=${to}`);
+  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=${from}&to=${to}`);
   const adapter = testAdapter({ session: () => session, menuQuery });
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><LentTrendPanel inputs={inputs} /></PlatformProvider></I18nProvider>);
   expect(await screen.findByText(label)).toBeTruthy();
@@ -56,7 +56,7 @@ it('uses the bound props for the run query and plots both server HTM bounds with
     return { ...base, data };
   });
   const adapter = testAdapter({ session: () => session, menuQuery });
-  const url = `/mars/hw-time?v=1&scopeId=MEM&from=${from}&to=${to}&moduleType=PM&drillMotion=Vent&drillModule=PM4`;
+  const url = `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=${from}&to=${to}&moduleType=PM&drillMotion=Vent&drillModule=PM4`;
   window.history.replaceState(null, '', url);
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><LentTrendPanel {...props} /></PlatformProvider></I18nProvider>);
 
@@ -109,7 +109,7 @@ it.each([
       <LentPanel source={source} values={values} />
     </>;
   }
-  window.history.replaceState(null, '', '/mars/receiver?v=1&scopeId=MEM&from=2026-09-20T00:00:00&to=2026-09-22T00:00:00' + equipment);
+  window.history.replaceState(null, '', '/mars/receiver?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-20T00:00:00&to=2026-09-22T00:00:00' + equipment);
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={testRegistry}><Receiver /></PlatformProvider></I18nProvider>);
   await settleQueries();
   expect(screen.getByText('missing-input')).toBeTruthy();
@@ -140,7 +140,7 @@ it.each([
     });
     return { ...answer(request), data: { daily, points: [], bounds: [], total: daily.length, shown: 0 } satisfies HwTimeRuns };
   });
-  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&from=${from}&to=${to}`);
+  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=${from}&to=${to}`);
   render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session, menuQuery })} registry={registry}><LentTrendPanel {...props} /></PlatformProvider></I18nProvider>);
 
   const chart = await screen.findByTestId('hw-time-lent-trend');

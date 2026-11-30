@@ -37,7 +37,7 @@ describe('panel recipe', () => {
   });
 
   it.each(['inside', 'outside'] as const)('restores the same panel root only when focus is %s the recipe', async focus => {
-    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&moduleType=PM&drillModule=PM1&drillMotion=Chuck&pins=trend');
+    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck&pins=trend');
     const registry = createRegistry({ permissions: [menuPermission('analytics:view')], spaces: [{ ...testSpace(), homeMenuId: 'hw-time' }], groups: [{ id: groupId('hwTime'), label: { ko: 'HW', en: 'HW' }, icon: LayoutDashboard, space: testSpace().id }], menus: manifests });
     const session = testSession(['analytics:view', 'platform:view']);
     const adapter = testAdapter({ session: () => session, menuQuery: async () => ({ outcome: 'ok', data: { equipment: [], modules: [], motions: [], cells: [], rows: [], points: [], daily: [], total: 0, shown: 0, bounds: [], limits: { maxRows: 96 } }, assessments: [], trust: null, correlationId: 'recipe-focus' }) });
@@ -85,7 +85,7 @@ describe('panel recipe', () => {
   });
   it('offers the item on each declared panel and restores its front without a variant key', async () => {
     const pins = Object.keys(panelDeclarations).map(id => `&pins=${id}`).join('');
-    window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&moduleType=PM&drillModule=PM1&drillMotion=Chuck${pins}`);
+    window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck${pins}`);
     const registry = createRegistry({ permissions: [menuPermission('analytics:view')], spaces: [{ ...testSpace(), homeMenuId: 'hw-time' }], groups: [{ id: groupId('hwTime'), label: { ko: 'HW', en: 'HW' }, icon: LayoutDashboard, space: testSpace().id }], menus: manifests });
     const session = testSession(['analytics:view', 'platform:view']);
     const adapter = testAdapter({ session: () => session, menuQuery: async request => ({ outcome: 'ok', data: request.endpoint === 'hwTime.boundHistory' ? [] : { equipment: [], modules: [], motions: [], cells: [], rows: [], points: [], daily: [], total: 0, shown: 0, bounds: [], limits: { maxRows: 96 } }, assessments: [], trust: null, correlationId: 'recipe-test' }) });

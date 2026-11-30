@@ -1,7 +1,7 @@
 import { lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { CUSTOM_GROUP_AXIS, missingRequiredContext, type Capability, type ContextKey, type CustomGroupTarget, type GlobalContext, type SavedViewEntry, type ViewGroupEntry } from '@ap/contracts';
+import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, type CustomGroupTarget, type GlobalContext, type SavedViewEntry, type ViewGroupEntry } from '@ap/contracts';
 import { CONTEXT_LABELS, customGroupMembers, useEquipmentAxes, useEquipmentFacts, useI18n, useMessages } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { hasRequiredContextAlternative, useHostPlatform } from '@ap/kernel/host';
 import type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from '@ap/components';
 import { Button, Input, Label, cn } from '@ap/ui';
 import { VisibilityOptionsPicker } from '@ap/components';
@@ -76,7 +76,7 @@ export function TargetPicker(props: Props) {
 }
 
 function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, compact, disabled, reasonId, openRequest, onRequestHandled, groups, children }: Props) {
-  const { adapter, route, savedViewStore, session, revision, scope, url } = useHostPlatform();
+  const { adapter, route, queryDraft, savedViewStore, session, revision, scope, url } = useHostPlatform();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const axes = useEquipmentAxes();
@@ -187,10 +187,16 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
   // All selected means "no condition" (ADR-0164), but a key the menu requires cannot be absent:
   // there it is written as every authorized value of that facet, so applying "all rooms" keeps the query runnable.
   const required = route?.menu.query?.mode === 'apply' ? route.menu.query.required : undefined;
-  const facetUniverse = (facetId: string) => [...new Set(items.flatMap(item => {
-    const raw = item.facets[facetId];
-    return typeof raw === 'string' ? [raw] : raw ?? [];
-  }))].sort();
+  const facetUniverse = (facetId: string, { requireCoverage = false } = {}) => {
+    const universe = new Set<string>();
+    for (const item of items) {
+      const raw = item.facets[facetId];
+      const values = typeof raw === 'string' ? [raw] : raw ?? [];
+      if (requireCoverage && !values.some(Boolean)) return [];
+      for (const value of values) universe.add(value);
+    }
+    return [...universe].sort();
+  };
   const picked = (value: FacetedSetValue, facetId: string, key: ContextKey) => {
     const values = ownPicks(value.rule, facetId);
     if (values?.length) return [...values];
@@ -216,22 +222,30 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
     }
     if (cap.selection === 'apply') patch.selection = value.fixed?.length ? [...value.fixed] : null;
     const alternatives = required?.anyContext;
-    if (facts.status !== 'done' || !alternatives?.length
-      || missingRequiredContext(alternatives, { ...g, ...patch }).length !== alternatives.length) return patch;
+    if (facts.status !== 'done' || !items.length || !alternatives?.length
+      || hasRequiredContextAlternative(alternatives, route?.menu, queryDraft.draft.page, { ...g, ...patch })) return patch;
+    // An explicit group is a choice. Keep it visible if the query still needs another target.
+    if (patch.condition?.[CUSTOM_GROUP_AXIS]?.length) return patch;
 
-    // Materialize one authorized universe in declaration order when Apply would clear all alternatives.
+    // Only a facet covering every authorized item can stand in for All.
+    const coversAll = { requireCoverage: true };
     for (const key of alternatives) {
       if (cap[key] !== 'apply') continue;
       switch (key) {
-        case 'roomNames': return { ...patch, roomNames: facetUniverse(globalFacet('roomNames')) };
-        case 'line': return { ...patch, lineNames: facetUniverse(globalFacet('lineNames')) };
-        case 'prcGroup': return { ...patch, prcGroups: facetUniverse(globalFacet('prcGroups')) };
+        case 'roomNames':
+        case 'line':
+        case 'prcGroup': {
+          const field = { roomNames: 'roomNames', line: 'lineNames', prcGroup: 'prcGroups' } as const;
+          const universe = facetUniverse(globalFacet(field[key]), coversAll);
+          if (universe.length) return { ...patch, [field[key]]: universe };
+          break;
+        }
         case 'selection': return { ...patch, selection: items.map(item => item.id).sort() };
         case 'condition': {
           // A custom group is an explicit choice. Only ordinary axes have an all-values rule.
           for (const axis of editableAxes) {
-            const universe = facetUniverse(axisFacet(axis.id));
-            if (universe.length) return { ...patch, condition: { [axis.id]: universe } };
+            const universe = facetUniverse(axisFacet(axis.id), coversAll);
+            if (universe.length) return { ...patch, condition: { ...patch.condition, [axis.id]: universe } };
           }
           break;
         }

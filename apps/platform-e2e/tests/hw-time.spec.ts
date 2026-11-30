@@ -361,6 +361,8 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     const period = query(page).get('from');
     const current = panel(page, 'current');
     await expect(current.getByText('아직 조회하지 않았습니다', { exact: true })).toBeVisible();
+    const treeItems = panel(page, 'tree').getByRole('treeitem');
+    await expect(treeItems).toHaveCount(0);
     expect(await requests()).toBe(0);
     await evidence(page, testInfo, 'hw-time-waiting-for-target');
     const bar = queryBar(page);
@@ -372,10 +374,12 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true }).click();
     await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
     expect(query(page).get('roomNames')).toBeNull();
+    await expect(treeItems).toHaveCount(0);
     expect(await requests()).toBe(0);
     await queryEditor(page, bar).getByRole('button', { name: '적용', exact: true }).click();
     await expect.poll(() => query(page).get('roomNames')).toBe('PHOTO');
     await expect(current.getByRole('img')).toBeVisible();
+    await expect(treeItems.first()).toBeVisible();
     expect(await requests()).toBeGreaterThan(0);
     expect(query(page).get('from')).toBe(period);
   });

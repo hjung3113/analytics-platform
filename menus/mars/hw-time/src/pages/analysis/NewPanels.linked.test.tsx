@@ -54,7 +54,7 @@ beforeEach(() => { requests.length = 0; canvas.clear(); vi.stubGlobal('ResizeObs
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 async function mount(extra = '') {
   const adapter = testAdapter({ session: () => session, menuQuery: async request => { requests.push(request); return response(request); } });
-  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=donut&pins=equipmentDays${extra}`);
+  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=donut&pins=equipmentDays${extra}`);
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><HwTimePage params={{}} /><ContextControls /></PlatformProvider></I18nProvider>);
   // The first render loads the chart engine lazily; a cold worker can need more than the 1 s default.
   await screen.findByRole('img', { name: '판정 비율 도넛' }, { timeout: 5000 });
@@ -128,11 +128,17 @@ describe('real chart output and request boundaries', () => {
   });
   it.each(['Change period', 'Change Scope', 'Reset context'])('%s clears date through the real Kernel, keeps verdict and avoids PageKeyWarning', async action => {
     await mount('&verdict=over&date=2026-09-20');
+    expect(await screen.findByRole('img', { name: '판정 비율 도넛' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: action }));
     await waitFor(() => expect(page().has('date')).toBe(false));
     expect(page().get('verdict')).toBe('over');
     expect(screen.queryByText(/URL.*잘못/)).toBeNull();
-    // Apply menu (#2503): the low-level resetContext clears the applied period, so results wait for the next Apply (kernel.md §21).
-    if (action !== 'Reset context') expect(await screen.findByRole('img', { name: '판정 비율 도넛' })).toBeTruthy();
+    if (action === 'Change period') {
+      expect(await screen.findByRole('img', { name: '판정 비율 도넛' })).toBeTruthy();
+    } else {
+      // Scope changes clear the site-bound target. Reset also clears the applied period.
+      expect(page().has('roomNames')).toBe(false);
+      expect(screen.queryByRole('img', { name: '판정 비율 도넛' })).toBeNull();
+    }
   });
 });

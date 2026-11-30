@@ -12,7 +12,7 @@ import { HELD_SOURCE_ID, heldOutput, instanceSlot } from '../heldPanels';
 
 const equipment = 'MEM-PHOTO-0105';
 const following = 'MEM-PHOTO-0103';
-const context = { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' };
+const context = { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' };
 const page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], [MOTION_EQUIPMENT_KEY, equipment]];
 const range = '09-19/09-20';
 const table = (id = 'table'): PanelInstance => ({ id, source: { kind: 'declared', panel: 'table' }, inputs: [], outputs: [] });

@@ -18,7 +18,7 @@ await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).
 afterEach(cleanup);
 
 function mount(search: string) {
-  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&moduleType=PM${search}`);
+  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM${search}`);
   const registry = createRegistry({ permissions: [menuPermission('analytics:view')], spaces: [{ ...testSpace(), homeMenuId: 'hw-time' }], groups: [{ id: groupId('hwTime'), label: { ko: 'HW', en: 'HW' }, icon: LayoutDashboard, space: testSpace().id }], menus: manifests });
   const session = testSession(['analytics:view', 'platform:view']);
   const adapter = testAdapter({ session: () => session, menuQuery: async () => ({ outcome: 'ok', data: { equipment: [], modules: [], motions: [], cells: [], rows: [], points: [], daily: [], total: 0, shown: 0, bounds: [], limits: { maxRows: 96 } }, assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }], trust: null, correlationId: 'chips' }) });

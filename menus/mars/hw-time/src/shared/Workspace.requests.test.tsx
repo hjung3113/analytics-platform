@@ -30,7 +30,7 @@ const respond = (query: MenuQuery): ApiResponse<unknown> => {
 async function mount(_view: string, extra = '') {
   const { default: HwTimePage } = await import('../HwTimePage');
   const adapter = testAdapter({ session: () => session, menuQuery: async query => { requests.push(query); return respond(query); } });
-  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&pins=table${extra}`);
+  window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&pins=table${extra}`);
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
 
   await settle();
