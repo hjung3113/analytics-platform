@@ -346,6 +346,16 @@ describe('HW Time table page', () => {
       fireEvent.click(await screen.findByRole('menuitem', { name }));
     }
 
+    it('round-trips a hyphenated Motion sort and sends the raw ID to paging and export', async () => {
+      await renderPage('&moduleType=PM&drillMotion=Door-open&drillModule=PM1');
+      fireEvent.click(within(screen.getByRole('columnheader', { name: /Door-open/ })).getByRole('button'));
+      expect(searchParams().get('sort')).toMatch(/^[A-Za-z][A-Za-z0-9_]*:(asc|desc)$/);
+      await waitFor(() => expect(tableCalls().some(p => (p.sorting as { id: string }[])[0]?.id === 'Door-open')).toBe(true));
+      expect(screen.getByRole('columnheader', { name: /Door-open/ }).getAttribute('aria-sort')).toBe('descending');
+      await exportVia(/^필터 결과 전체 \d+행을 CSV로 내보내기$/);
+      await waitFor(() => expect(exportCalls()[0]?.sorting).toEqual([{ id: 'Door-open', desc: true }]));
+    });
+
     it('sends the selected ids with the drill keys and the active sorting', async () => {
       await renderPage('&moduleType=PM&drillMotion=Pump&drillModule=PM1');
       fireEvent.click(within(screen.getAllByRole('columnheader').find(h => h.textContent?.includes('합계'))!).getByRole('button'));

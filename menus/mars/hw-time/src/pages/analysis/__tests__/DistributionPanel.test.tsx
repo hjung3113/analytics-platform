@@ -21,7 +21,7 @@ vi.mock('@ap/components', async importOriginal => ({
   })}</div>,
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-const filter = (modules = ['PM2'], motions = ['Pump']): Pick<HwTimeFilter, 'selectionFor' | 'types'> => ({ types: [{ id: 'PM', modules: ['PM2'], motions: ['Pump'], modulesByMotion: { Pump: ['PM2'] } }], selectionFor: () => ({ modules, motions }) });
+const filter = (modules = ['PM2'], motions = ['Pump']): Pick<HwTimeFilter, 'selectionFor' | 'types'> => ({ types: [{ id: 'PM', modules: ['PM2'], motions: ['Pump'], modulesByMotion: { Pump: ['PM2'] } }], selectionFor: () => ({ modules, motions, motionsByModule: new Map([['PM2', motions]]) }) });
 const input = { drillModule: 'PM2', drillMotion: 'Pump', trend: 'PM1/Vent' };
 describe('distribution panel', () => {
   it('draws received bins, caption, both references and only nonempty out-of-bound status bins', () => {

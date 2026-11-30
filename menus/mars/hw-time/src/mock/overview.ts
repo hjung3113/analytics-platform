@@ -42,9 +42,11 @@ function hierarchy(ids: readonly string[]): HwTimeModuleType[] {
   const types = new Map<string, HwTimeModuleType>();
   for (const equipmentId of ids) {
     for (const type of moduleTypesOf(equipmentId)) {
-      if (!types.has(type.id)) {
-        types.set(type.id, { ...type, modulesByMotion: Object.fromEntries(type.motions.map(motion => [motion, type.modules])) });
-      }
+      if (types.has(type.id)) continue;
+      // The synthetic equipment of a given type all have the same complete membership.
+      const modules = [...new Set(type.modules)];
+      const motions = [...new Set(type.motions)];
+      types.set(type.id, { id: type.id, modules, motions, modulesByMotion: Object.fromEntries(motions.map(motion => [motion, modules])) });
     }
   }
   return [...types.values()];

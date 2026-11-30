@@ -18,7 +18,7 @@ export const HW_TIME_DRILL = { levels: [
   if (id !== DAY_BASIS_ID) return true;
   const value = (key: string) => page.find(([name]) => name === key)?.[1];
   return equipmentDaysAvailable({ moduleType: value('moduleType'), drillMotion: value('drillMotion') }, page);
-}, resetKeys: ['focus', 'trend', TREND_RANGE_OUTPUT.key] } satisfies NonNullable<MenuMeta['drill']>;
+}, resetKeys: ['focus', 'sort', 'page', 'trend', TREND_RANGE_OUTPUT.key] } satisfies NonNullable<MenuMeta['drill']>;
 
 type SummaryItem = { key: string; label: string; value: string };
 

@@ -14,7 +14,7 @@ vi.mock('@ap/components', async original => ({ ...await original<typeof import('
   AnalysisChart: (props: AnalysisChartProps) => { chart(props); return <div data-testid="donut-chart" />; },
 }));
 afterEach(() => { cleanup(); chart.mockClear(); });
-const filter = { selectionFor: () => ({ modules: [], motions: [] }) } as unknown as HwTimeFilter;
+const filter = { selectionFor: () => ({ modules: [], motions: [], motionsByModule: new Map() }) } as unknown as HwTimeFilter;
 
 describe('captured donut regressions', () => {
   it('passes the URL verdict to the SDK selection', () => {

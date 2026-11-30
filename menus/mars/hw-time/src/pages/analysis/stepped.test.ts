@@ -9,7 +9,8 @@ const data: HwTimeMatrix = {
     motions: { Pump: { value, lower: null, upper: null, status: 'unjudgeable' } },
     module: { value, lower: null, upper: null, status: 'unjudgeable' } })), limits: { maxRows: 96 },
 };
-const selection = () => ({ modules: ['PM1', 'PM2'], motions: ['Pump'] });
+const selection = () => ({ modules: ['PM1', 'PM2'], motions: ['Pump'],
+  motionsByModule: new Map([['PM1', ['Pump']], ['PM2', ['Pump']]]) });
 describe('HW Time stepped declarations', () => {
   it.each([
     [null, null, null, 1], ['PM', null, null, 2], ['PM', 'Pump', null, 3], ['PM', 'Pump', 'PM2', 4],

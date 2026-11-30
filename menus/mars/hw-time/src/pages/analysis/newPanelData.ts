@@ -2,7 +2,10 @@ import type { HeatmapCategory, HeatmapCell } from '@ap/components';
 import { HTM_STATUSES, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
 import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
-import type { Checks } from './stepped';
+import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { checkedSum } from './stepped';
+
+type Checks = ReturnType<HwTimeFilter['selectionFor']>;
 
 export const VERDICT_CATEGORIES: readonly HeatmapCategory[] = [
   { id: 'normal', label: N.normal, tone: 'success' },
@@ -14,7 +17,7 @@ export const VERDICT_CATEGORIES: readonly HeatmapCategory[] = [
 function selectedJudgements(matrices: Readonly<Record<string, HwTimeMatrix>>, selection: (type: string) => Checks) {
   return Object.entries(matrices).flatMap(([typeId, matrix]) => {
     const checks = selection(typeId);
-    return matrix.cells.filter(cell => checks.modules.includes(cell.moduleId)).flatMap(cell => checks.motions.map(motion => ({
+    return matrix.cells.flatMap(cell => (checks.motionsByModule.get(cell.moduleId) ?? []).map(motion => ({
       id: `${cell.moduleId}/${motion}`, label: `${cell.moduleId} · ${motion}`, judgement: cell.motions[motion],
     })));
   });
@@ -40,14 +43,14 @@ export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: Ht
   return htmStatusView(judgement, lang) ?? { tone: 'neutral' as const, label: `${N.verdict[lang]}: ${htmStatusText(judgement, lang)}` };
 }
 export function heatmapValues(data: HwTimeMatrix, checks: Checks, motion: string | null, verdict: HtmStatus | null, lang: 'ko' | 'en'): HeatmapCell[] {
-  return data.cells.filter(cell => checks.modules.includes(cell.moduleId)).map(cell => {
+  return data.cells.flatMap(cell => {
+    const checked = checks.motionsByModule.get(cell.moduleId);
+    if (!checked || (motion && !checked.includes(motion))) return [];
     const picked = motion ? cell.motions[motion] : undefined;
-    const values = checks.motions.map(id => cell.motions[id]?.value ?? null);
-    const sum = !values.length || values.some(value => value === null) ? null : values.reduce<number>((sum, value) => sum + value!, 0);
-    const value = motion ? picked?.value ?? null : sum;
-    const statuses = checks.motions.map(id => cell.motions[id]).filter((item): item is HtmJudgement => !!item);
+    const value = motion ? picked?.value ?? null : checkedSum(cell, checked);
+    const statuses = checked.map(id => cell.motions[id]).filter((item): item is HtmJudgement => !!item);
     const worst = statuses.find(item => item.status === 'over') ?? statuses.find(item => item.status === 'under') ?? cell.module;
     const judgement = motion ? picked : worst;
-    return { x: cell.moduleId, y: cell.equipmentId, value, category: judgement?.status ?? 'unjudgeable', status: verdictEmphasis(judgement, verdict, lang) };
+    return [{ x: cell.moduleId, y: cell.equipmentId, value, category: judgement?.status ?? 'unjudgeable', status: verdictEmphasis(judgement, verdict, lang) }];
   });
 }

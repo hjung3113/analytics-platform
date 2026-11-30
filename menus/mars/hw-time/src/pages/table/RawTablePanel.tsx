@@ -30,7 +30,7 @@ import { formatSeconds, missingText, rowIdLabel } from '../../shared/format';
 import { StackPanel } from '../../shared/panels/StackPanel';
 import { TrendPanel } from '../../shared/panels/TrendPanel';
 import {
-  auxiliaryText, columnSizeOf, drillParams, exportFilterSummary, exportNumber, exportParams, levelOf, levelRowsOf, sortFields, unitOf, valueText, type TableLevel,
+  auxiliaryText, columnSizeOf, drillParams, exportFilterSummary, exportNumber, exportParams, levelOf, levelRowsOf, seriesColumnId, sortFields, unitOf, valueText, type TableLevel,
 } from './tableData';
 import { isAnswered } from '@ap/contracts';
 
@@ -72,7 +72,7 @@ export function useRawTableColumns(level: TableLevel, motion: string | null, act
     const unit = unitOf(lang);
     const size = columnSizeOf(level);
     const series: PlatformColumn<HwTimeTableRow>[] = activeSeries.filter(id => level !== 2 || id === motion).map(id => ({
-      id, header: `${id} (${unit})`, align: 'right', size: size.value,
+      id: seriesColumnId(id), header: `${id} (${unit})`, align: 'right', size: size.value,
       value: row => project(row).values[id] ?? null,
       cell: row => row.auxiliary ? null : <span className="inline-flex items-center justify-end gap-1">
         <span className="tabular whitespace-nowrap">{valueText(project(row).values[id], lang)}</span>
@@ -144,7 +144,9 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const resultSeries = (response?.level === 2 ? response.detail?.series : response?.series)?.map(series => series.id);
   const activeSeries = checkedSeries ?? resultSeries ?? NO_SERIES;
   const sortSeries = (level === 0 ? filter?.moduleType?.modules : filter?.moduleType?.motions) ?? resultSeries ?? NO_SERIES;
-  const tableState = useTableUrlState(sortFields(sortSeries));
+  const sortKeys = sortFields(level === 2 ? sortSeries.filter(id => id === motion) : sortSeries, level);
+  const tableState = useTableUrlState([...sortKeys.keys()]);
+  const serverSorting = (sorting: TableUrlState['sorting']) => sorting.map(sort => ({ ...sort, id: sortKeys.get(sort.id) ?? sort.id }));
   // Chart-only sort values from old steps/compare links are ignored, not rejected as malformed table sorts.
   const legacyChartSort = linked && ['total-desc', 'total-asc'].includes(pageParam('sort') ?? '');
   const { sentences, parsedPage } = tableState;
@@ -206,12 +208,12 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         subtitle={level === 2 ? undefined : (m('tablePageUseTheArrowBesideAValueTo'))}
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
-        loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query }, signal)}
+        loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}
         rowAction={(row, { compact }) => row.auxiliary ? null
           : <RowAction compact={compact} icon={PanelRight} label={m('tablePageView', { value: String(rowIdLabel(row.id)) })} text={m('tablePageView2')} onClick={() => setFocus(row.id)} />}
         export={panelDeclarations.table.csvExport ? {
           rows: async (request, signal) => {
-            const response = await exports.fetch(exportParams(queryDrill, request), signal);
+            const response = await exports.fetch(exportParams(queryDrill, { ...request, sorting: serverSorting(request.sorting) }), signal);
             return response.data && filter ? { ...response, data: response.data.map(row => filterRow(row, activeSeries)) } : response;
           },
           note: m('tablePageRowsOfTheCurrentLevelValuesNot'),

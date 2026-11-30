@@ -815,25 +815,65 @@ describe('HW Time approved stepped workspace', () => {
     for (const check of within(tree()).getAllByRole('checkbox', { name: 'PM2' })) expect(check.getAttribute('aria-checked')).toBe('false');
     expect(new URLSearchParams(window.location.search).has('module')).toBe(false);
   });
-  it('recovers an unavailable Motion day basis even when its descendant Module is still checked', async () => {
+  it('keeps a day-basis link when only unrelated Modules are unchecked', async () => {
+    await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=day&module=PM1&module=PM2&module=TR1&module=LK1&module=LK2', answer, { waitForData: false });
+    const page = new URLSearchParams(window.location.search);
+    expect([page.get('drillMotion'), page.get('motionBasis')]).toEqual(['Pump', 'day']);
+    await screen.findByTestId('hw-equipment-days');
+    expect(requests.find(request => request.endpoint === 'hwTime.equipmentDays')?.params).toEqual({ moduleType: 'PM', drillMotion: 'Pump' });
+  });
+
+  it('blocks the day read for an incomplete branch while keeping the restored drill', async () => {
+    await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=day&module=PM1', answer, { waitForData: false });
+    expect(await screen.findByText('현재 선택 범위로는 설비 × 날짜 히트맵을 조회할 수 없습니다.')).toBeTruthy();
+    const page = new URLSearchParams(window.location.search);
+    expect([page.get('drillMotion'), page.get('motionBasis')]).toEqual(['Pump', 'day']);
+    expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
+  });
+
+  it.each(['drill', 'Context'] as const)('clears raw table sort and page on %s changes', async change => {
+    function Apply() {
+      const { setGlobal } = usePlatform();
+      return <button onClick={() => setGlobal({ from: '2026-09-20T09:00:00' })}>Apply new period</button>;
+    }
+    await renderOverview('&moduleType=PM&pins=table', request => request.endpoint === 'hwTime.tableRows'
+      ? { ...answer(request), data: { rows: [{ id: 'MEM-PHOTO-0103', equipmentId: 'MEM-PHOTO-0103', values: { PM1: 6 }, total: 6 }], total: 50 } }
+      : answer(request), { children: <Apply /> });
+    const table = within(screen.getByRole('region', { name: 'panel table' }));
+    fireEvent.click(within(await table.findByRole('columnheader', { name: /PM1/ })).getByRole('button'));
+    expect(new URLSearchParams(window.location.search).get('sort')).toMatch(/^PM1:(asc|desc)$/);
+    fireEvent.click(await table.findByRole('button', { name: '다음' }));
+    expect(new URLSearchParams(window.location.search).get('page')).toBe('2');
+    if (change === 'drill') fireEvent.click(node('TR'));
+    else fireEvent.click(screen.getByRole('button', { name: 'Apply new period' }));
+    await settle();
+    const page = new URLSearchParams(window.location.search);
+    expect(page.get('sort')).toBeNull();
+    expect(page.get('page')).toBeNull();
+    if (change === 'drill') expect(await table.findByRole('columnheader', { name: /TR1/ })).toBeTruthy();
+  });
+
+  it('keeps a bad incoming sort visible in the table warning', async () => {
+    await renderOverview('&moduleType=TR&pins=table&sort=PM1:asc');
+    const table = within(screen.getByRole('region', { name: 'panel table' }));
+    expect(await table.findByText('정렬·페이지 값이 올바르지 않습니다')).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).get('sort')).toBe('PM1:asc');
+    expect(requests.some(request => request.endpoint === 'hwTime.tableRows')).toBe(false);
+  });
+
+  it('returns from a checked descendant Module to its unavailable Motion day basis', async () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=day', answer, { waitForData: false });
     expect(await screen.findByTestId('hw-equipment-days')).toBeTruthy();
     fireEvent.click(node('PM1')); await settle();
     expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM1');
     const motion = screen.getByRole('button', { name: 'Motion: Pump · 일별' });
     fireEvent.click(within(tree()).getByRole('checkbox', { name: 'PM2' })); await settle();
-    const beforeClick = new URLSearchParams(window.location.search);
-    const checked = new URLSearchParams(window.history.state.apHidden.pairs).getAll('module');
-    // Exercise the stale-chip path if the invalid parent survived the filter change.
-    if (motion.isConnected) fireEvent.click(motion);
-    expect(beforeClick.get('drillMotion')).toBeNull();
-    expect(beforeClick.get('moduleType')).toBe('PM');
-    expect(checked).toContain('PM1');
-    expect(checked).not.toContain('PM2');
-    expect(beforeClick.has('motionBasis')).toBe(false);
-    expect(beforeClick.has('drillModule')).toBe(false);
-    expect(motion.isConnected).toBe(false);
-    expect(screen.getByText('나누기 기준을 사용할 수 없어 이전 단계로 이동했습니다.')).toBeTruthy();
+    requests.length = 0;
+    fireEvent.click(motion); await settle();
+    const page = new URLSearchParams(window.location.search);
+    expect([page.get('moduleType'), page.get('drillMotion'), page.get('motionBasis'), page.get('drillModule')]).toEqual(['PM', 'Pump', 'day', null]);
+    expect(screen.getByText('현재 선택 범위로는 설비 × 날짜 히트맵을 조회할 수 없습니다.')).toBeTruthy();
+    expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
   });
   it('Motion branch checks use the existing repeated filter and leave the Module checks selected', async () => {
     await renderOverview('&moduleType=PM');

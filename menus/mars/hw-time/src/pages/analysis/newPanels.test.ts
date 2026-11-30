@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { HwTimeMatrix } from '../../endpoints';
 import { validPanelDate, verdictCodec, dateCodec } from '../../endpoints';
+import { checkedMotionsByModule } from '../../shared/hierarchy';
+import { chartRows } from './stepped';
 import { heatmapValues, paretoItems, verdictCounts } from './newPanelData';
 
 const matrix: HwTimeMatrix = {
@@ -9,7 +11,7 @@ const matrix: HwTimeMatrix = {
     Pump: { value: 6, lower: 1, upper: 5, status: 'over' }, Vent: { value: 3, lower: 1, upper: 5, status: 'normal' },
   } }], limits: { maxRows: 96 },
 };
-const checks = { modules: ['PM1'], motions: ['Pump', 'Vent'] };
+const checks = { modules: ['PM1'], motions: ['Pump', 'Vent'], motionsByModule: new Map([['PM1', ['Pump', 'Vent']]]) };
 describe('new HW Time panels', () => {
   it.each(['normal', 'over', 'under', 'unjudgeable'] as const)('keeps the server %s category even when another verdict is emphasized', status => {
     const data = structuredClone(matrix);
@@ -42,5 +44,41 @@ describe('new HW Time panels', () => {
     const selected = heatmapValues(matrix, checks, 'Vent', 'normal', 'ko');
     expect(selected.map(cell => cell.value)).toEqual(all.map(cell => cell.value));
     expect(selected[0]!.status?.label).toContain('정상');
+  });
+});
+
+describe('sparse Motion–Module membership', () => {
+  const sparse: HwTimeMatrix = {
+    ...matrix, modules: ['M1', 'M2'], cells: ['M1', 'M2'].map((moduleId, index) => {
+      const cell = matrix.cells[0]!;
+      const motion = index === 0 ? 'Pump' : 'Vent';
+      return { ...cell, moduleId, motions: { [motion]: cell.motions[motion]! } };
+    }),
+  };
+  const type = { id: 'PM', modules: sparse.modules, motions: ['Pump', 'Vent'], modulesByMotion: { Pump: ['M1'], Vent: ['M2'] } };
+  const selected = { ...type, motionsByModule: checkedMotionsByModule(type, type) };
+  const selection = () => selected;
+  const args = { matrices: { PM: sparse }, typeId: 'PM', motionId: null, moduleId: null, selection };
+
+  it('uses only real pairs in the overview mean and preserves a missing reading for a real pair', () => {
+    expect(chartRows({ ...args, depth: 1 }).series[0]?.points[0]?.[1]).toBe(4.5);
+    const missing = { ...sparse, cells: [sparse.cells[0]!, { ...sparse.cells[1]!, motions: {} }] };
+    expect(chartRows({ ...args, matrices: { PM: missing }, depth: 1 }).series[0]?.points[0]?.[1]).toBeNull();
+  });
+
+  it('limits a Motion bar to its Module branch', () => {
+    expect(chartRows({ ...args, depth: 3, motionId: 'Pump' }).series[0]?.points).toEqual([['MEM-PHOTO-0103 · M1', 6]]);
+  });
+
+  it('counts only actual pairs in Donut and Pareto', () => {
+    expect(verdictCounts(args.matrices, selection)).toEqual({ normal: 1, over: 1, under: 0, unjudgeable: 0 });
+    expect(paretoItems(args.matrices, selection).map(item => item.id)).toEqual(['M1/Pump', 'M2/Vent']);
+    const missing = { ...sparse, cells: [sparse.cells[0]!, { ...sparse.cells[1]!, motions: {} }] };
+    expect(verdictCounts({ PM: missing }, selection)).toEqual({ normal: 0, over: 1, under: 0, unjudgeable: 1 });
+  });
+
+  it('sums real pairs for each Module in the heatmap and narrows to the chosen branch', () => {
+    expect(heatmapValues(sparse, selected, null, null, 'en').map(cell => cell.value)).toEqual([6, 3]);
+    expect(heatmapValues(sparse, selected, 'Pump', null, 'en').map(cell => cell.x)).toEqual(['M1']);
   });
 });

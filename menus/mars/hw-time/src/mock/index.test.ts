@@ -48,11 +48,20 @@ describe('HW Time mock endpoint registration', () => {
     ]);
   });
 
+  it('reports an empty hierarchy for an empty applied equipment selection', async () => {
+    const response = await query<HwTimeModuleType[]>(hwTimeOverview.hierarchy.id, {}, { selection: [] });
+    expect(response.outcome).toBe('empty');
+  });
+
   it('returns hierarchy membership for the same PHOTO window the matrix refuses to aggregate', async () => {
     const applied = { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00' };
     const types = await query<HwTimeModuleType[]>(hwTimeOverview.hierarchy.id, {}, applied);
     expect(types.outcome).toBe('ok');
     expect(types.data?.map(({ id }) => id)).toEqual(['PM', 'TR', 'LK']);
+    expect(types.data?.[0]).toEqual({ id: 'PM', modules: ['PM1', 'PM2', 'PM3', 'PM4'],
+      motions: ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'],
+      modulesByMotion: Object.fromEntries(['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'].map(id => [id, ['PM1', 'PM2', 'PM3', 'PM4']])),
+    });
     const matrix = await query(hwTimeOverview.matrix.id, { moduleType: 'PM' }, applied);
     expect(matrix).toMatchObject({ outcome: 'error', message: 'time_domain_unverified',
       recovery: { affectedEquipmentIds: ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'] } });

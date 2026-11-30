@@ -159,8 +159,8 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
     const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
     if (depth === 1 && verdict) {
       const checks = filter.selectionFor(point.seriesId);
-      const match = matrices[point.seriesId]?.cells.filter(cell => cell.equipmentId === point.x && checks.modules.includes(cell.moduleId))
-        .flatMap(cell => checks.motions.map(id => cell.motions[id])).find(judgement => judgement?.status === verdict);
+      const match = matrices[point.seriesId]?.cells.filter(cell => cell.equipmentId === point.x)
+        .flatMap(cell => (checks.motionsByModule.get(cell.moduleId) ?? []).map(id => cell.motions[id])).find(judgement => judgement?.status === verdict);
       return verdictEmphasis(match, verdict, lang);
     }
     if (!statuses || depth === 1) return undefined;
@@ -228,7 +228,7 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
   return <QueryView fill query={query}>{data => {
     const cells = heatmapValues(data, checks, motionId, verdict, lang);
     return <AnalysisChart chartId="hw-overview-matrix" title={m('heatmap')} unit={HW_TIME_UNIT[lang]} size="fill" legendPlacement="top" toolsReveal="always"
-      spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => checks.modules.includes(id)), yLabels: data.equipment, cells,
+      spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => motionId ? checks.motionsByModule.get(id)?.includes(motionId) : checks.motionsByModule.has(id)), yLabels: data.equipment, cells,
         valueFormat: value => formatSeconds(value, lang), onCellClick: (module, equipment) => setPage({ row: rowLabel(equipment, module) }, { replace: true }),
       }} />;
   }}</QueryView>;

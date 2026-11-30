@@ -3,7 +3,7 @@ import type { Pair } from '@ap/contracts';
 import { invalidValueSentence, useI18n, usePlatform } from '@ap/kernel';
 import { type HwTimeModuleType, type HwTimePanelParams } from '../endpoints';
 import { HW_TIME_MESSAGES } from '../messages';
-import { modulesForMotion, NO_TYPES } from './hierarchy';
+import { checkedMotionsByModule, modulesForMotion, NO_TYPES, type CheckedAxes } from './hierarchy';
 
 /**
  * Filter page keys, shared by all linked HW Time panels (#2328, #2329) and written by the hierarchy checks (#2416).
@@ -28,7 +28,7 @@ export type HwTimeFilter = {
   /** Legacy single-type table projection; charts use selectionFor so step 1 includes every type. */
   moduleType?: HwTimeModuleType;
   types: readonly HwTimeModuleType[];
-  selectionFor: (typeId: string) => { modules: readonly string[]; motions: readonly string[] };
+  selectionFor: (typeId: string) => CheckedAxes & { motionsByModule: ReadonlyMap<string, readonly string[]> };
   /** One atomic write for a hierarchy branch; keeps other types and unusable values. */
   setTypeChecked: (typeId: string, checks: { modules?: readonly string[]; motions?: readonly string[] }) => void;
   /** Checked Modules and Motions of the active type, in catalog order. */
@@ -59,9 +59,9 @@ export function equipmentDaysAvailable({ moduleType, drillModule, drillMotion }:
   const modules = parseSelection(page.filter(([key]) => key === HW_TIME_FILTER_KEYS.module).map(([, value]) => value));
   const motions = parseSelection(page.filter(([key]) => key === HW_TIME_FILTER_KEYS.motion).map(([, value]) => value));
   if (modules.malformed !== null || motions.malformed !== null) return false;
-  // The manifest runs before there is a response. With explicit checks, only a fully specified axis can be proved there.
-  if (!types) return (modules.all || !!drillModule && modules.selected.includes(drillModule)) &&
-    (motions.all || !!moduleType && !!drillMotion && motions.selected.includes(motionKey(moduleType, drillMotion)));
+  // A nonempty explicit Module list may cover the whole Motion branch. Only the reply can resolve that membership.
+  if (!types) return (modules.all || modules.selected.length > 0) &&
+    (motions.all || !moduleType || !drillMotion || motions.selected.includes(motionKey(moduleType, drillMotion)));
   const population = moduleType ? types.filter(type => type.id === moduleType) : types;
   return population.length > 0 && population.every(type => {
     const moduleIds = drillMotion ? modulesForMotion(type, drillMotion) : type.modules;
@@ -114,17 +114,20 @@ export function useHwTimeFilter(types: readonly HwTimeModuleType[]): HwTimeFilte
   return useHwTimeFilterKeys().project(types);
 }
 
+const NO_CHECKS = { modules: [], motions: [], motionsByModule: new Map<string, readonly string[]>() };
+
 function projectFilter(types: readonly HwTimeModuleType[], rawType: string | null, parsed: { module: Parsed; motion: Parsed }, setPage: ReturnType<typeof usePlatform>['setPage']): Omit<HwTimeFilter, 'invalid' | 'recover'> {
   const moduleIds = [...new Set(types.flatMap(type => type.modules))];
   const motionKeys = types.flatMap(type => type.motions.map(motion => motionKey(type.id, motion)));
   const moduleType = rawType ? types.find(type => type.id === rawType) : types[0];
   const moduleSet = new Set(parsed.module.all ? moduleIds : parsed.module.selected);
   const motionSet = new Set(parsed.motion.all ? motionKeys : parsed.motion.selected);
-  const selectionFor = (typeId: string) => {
-    const type = types.find(type => type.id === typeId);
-    return { modules: type?.modules.filter(id => moduleSet.has(id)) ?? [],
-      motions: type?.motions.filter(motion => motionSet.has(motionKey(typeId, motion))) ?? [] };
-  };
+  const selections = new Map(types.map(type => {
+    const checks = { modules: type.modules.filter(id => moduleSet.has(id)),
+      motions: type.motions.filter(motion => motionSet.has(motionKey(type.id, motion))) };
+    return [type.id, { ...checks, motionsByModule: checkedMotionsByModule(type, checks) }] as const;
+  }));
+  const selectionFor = (typeId: string) => selections.get(typeId) ?? NO_CHECKS;
   const { modules, motions } = selectionFor(moduleType?.id ?? '');
   const unusable = [...parsed.module.selected.filter(v => !moduleIds.includes(v)), ...parsed.motion.selected.filter(v => !motionKeys.includes(v))];
 

@@ -42,7 +42,7 @@ describe('shared HW Time filter', () => {
     expect(result.current.motions).toEqual(['Chuck']);
     expect(address().has('module')).toBe(false);
     expect(address().has('motion')).toBe(false);
-    expect(result.current.selectionFor('TR')).toEqual({ modules: ['TR2'], motions: ['Place'] });
+    expect(result.current.selectionFor('TR')).toEqual({ modules: ['TR2'], motions: ['Place'], motionsByModule: new Map([['TR2', ['Place']]]) });
   });
   it('writes ~none when everything is unchecked and drops the key when everything is checked again', () => {
     const { result } = setup('&moduleType=LK');

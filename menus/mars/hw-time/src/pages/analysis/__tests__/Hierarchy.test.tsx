@@ -4,8 +4,8 @@ import type { ApiResponse, MenuQuery } from '@ap/contracts';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import HwTimePage from '../../HwTimePage';
-import { answer, registry, renderOverview, requests, session } from './test-support';
+import HwTimePage from '../../../HwTimePage';
+import { answer, registry, renderOverview, requests, session } from '../test-support';
 
 beforeEach(() => { requests.length = 0; });
 afterEach(cleanup);

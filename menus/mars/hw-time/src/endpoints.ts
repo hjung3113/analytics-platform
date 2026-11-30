@@ -178,7 +178,14 @@ export type HwTimeDistribution = {
 };
 export type HwTimeBoundHistoryEvent = AuditEvent & { actorName?: Text };
 export const hwTimeOverview = {
-  /** Membership uses the applied Context without aggregating measurements across time domains. */
+  /**
+   * Membership comes from equipment in the applied Scope and Context population, including the
+   * period for time-dependent membership. It does not require operation measurements or merge time domains.
+   * Return types, their Module and Motion lists, and each Motion's member Modules in order of first
+   * appearance in the population, with no duplicate IDs within any list. `modulesByMotion` has
+   * exactly one entry for each listed Motion, containing only Modules of that type.
+   * An empty outcome (or an empty list) means there are no Module types in the applied population.
+   */
   hierarchy: defineEndpoint<Record<string, never>, readonly HwTimeModuleType[]>({
     ...common, id: 'hwTime.hierarchy', paramKeys: {}, mergeTimeDomain: false,
   }),
