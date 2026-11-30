@@ -18,7 +18,7 @@ import {
 } from './permission-grants-search.js';
 import {
   carryReturnedGrant,
-  dropReturnedGrants,
+  dropReturnedGrant,
   permissionDeniesListKey,
   permissionGrantsListKey,
   permissionGrantsListQuery,
@@ -95,10 +95,6 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const selected = visiblePermissions.find(({ item }) => item.id === selectedId) ?? null;
   const initializedTabs = React.useRef(new Set<PermissionGrantTab>());
 
-  React.useEffect(() => {
-    if (denied) dropReturnedGrants(queryClient);
-  }, [denied, queryClient]);
-
   function cacheReturnedGrant(item: PermissionGrantAdminItem): void {
     // A grant that settles after a denied read must not repopulate the list before an authorized read.
     if (isAdminReadDenied(queryClient)) return;
@@ -110,7 +106,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   }
 
   function discardReturnedGrant(id: string): void {
-    dropReturnedGrants(queryClient, id);
+    dropReturnedGrant(queryClient, id);
     writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) =>
       current?.filter((grant) => grant.id !== id),
     );
