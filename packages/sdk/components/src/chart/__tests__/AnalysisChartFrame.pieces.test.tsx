@@ -112,6 +112,68 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     expect(onActivate).toHaveBeenCalledWith({ x: 'Row A | A1', seriesId: 'two', value: 5 });
   });
   it('disables activation and actions during brush with a visible reason', async () => {
+  it.each(['pointer', 'ContextMenu', 'Shift+F10', 'line via ContextMenu'])('anchors the point menu for %s and returns focus to the chart', async method => {
+    const line = method === 'line via ContextMenu';
+    const seriesForMenu = line ? [{ ...series[0], kind: 'line' as const }] : series;
+    await mount({ series: seriesForMenu, pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }] });
+    const surface = screen.getByRole('group', { name: '차트 지점' });
+    const image = screen.getByRole('img');
+    const bounds = vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 300, 200));
+    act(() => plot.onReady?.({
+      getWidth: () => 300, getDom: () => image, dispatchAction: vi.fn(),
+      getModel: () => ({ getSeries: () => [{
+        id: 'one', getData: () => ({
+          indexOfRawIndex: () => 0,
+          getItemLayout: () => line ? undefined : { x: 40, y: 80, width: 20, height: -30 },
+          getLayout: () => line ? new Float32Array([40, 50, 60, 70]) : undefined,
+        }),
+      }] }),
+    } as unknown as Parameters<NonNullable<EChartProps['onReady']>>[0]));
+    surface.focus();
+    if (method === 'pointer') {
+      const event = new MouseEvent('contextmenu', { clientX: 123, clientY: 234, cancelable: true });
+      act(() => plot.onEvents?.contextmenu?.({ seriesId: 'one', dataIndex: 0, event: { event } }, {} as never));
+      expect(event.defaultPrevented).toBe(true);
+    } else {
+      const shift = method === 'Shift+F10';
+      fireEvent.keyDown(surface, { key: shift ? 'F10' : 'ContextMenu', shiftKey: shift });
+    }
+    const menu = await screen.findByRole('menu');
+    const anchor = document.getElementById(menu.getAttribute('aria-labelledby')!)!;
+    expect(anchor).toHaveClass('fixed');
+    expect(getComputedStyle(anchor).getPropertyValue('--point-menu-left')).toBe(method === 'pointer' ? '123px' : '60px');
+    expect(getComputedStyle(anchor).getPropertyValue('--point-menu-top')).toBe(method === 'pointer' ? '234px' : '80px');
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(surface).toHaveFocus());
+    bounds.mockRestore();
+  });
+  it('shows only the hovered segment with its group, colour key and formatted value', async () => {
+    const grouped = new Map([['Row B | B1', { group: '<Row B>', label: 'B1' }]]);
+    await mount({
+      orientation: 'horizontal', stacked: true, horizontal: { rowGroups: { header: 'Group', byCategory: grouped } },
+      tooltipMode: 'item', valueFormat: value => `[${value}]`,
+      series: [series[0], { ...series[1], points: [['Row B | B1', 3], ['Row A | A1', null]] }],
+    });
+    const tooltip = plot.option.tooltip as {
+      trigger: string; formatter: (point: { seriesId: string; dataIndex: number; marker: string }) => string;
+    };
+    expect(tooltip.trigger).toBe('item');
+    const marker = '<span style="background-color:#123456"></span>';
+    expect(tooltip.formatter({ seriesId: 'two', dataIndex: 0, marker })).toBe(`Group: &lt;Row B&gt; · B1 · ${marker}Two: [3] s`);
+    expect(tooltip.formatter({ seriesId: 'two', dataIndex: 1, marker })).toBe('');
+  });
+
+  it('uses the item tooltip text for keyboard point navigation', async () => {
+    await mount({
+      orientation: 'horizontal', horizontal: { rowGroups: { header: 'Group', byCategory: new Map([['Row B | B1', { group: 'Row B', label: 'B1' }]]) } },
+      tooltipMode: 'item', valueFormat: value => `[${value}]`, pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }],
+    });
+    const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
+    fireEvent.change(picker, { target: { value: JSON.stringify(['two', 'Row B | B1']) } });
+    expect((picker as HTMLSelectElement).selectedOptions[0]).toHaveTextContent('Group: Row B · B1 · Two: [3] s');
+    fireEvent.click(screen.getByRole('button', { name: '이 지점만 선택' }));
+    expect(screen.getByText('Group: Row B · B1 · Two: [3] s', { selector: '[aria-live="polite"]' })).toBeVisible();
+  });
     const onActivate = vi.fn(); const onSelect = vi.fn();
     await mount({ pointActivation: { on: 'click', onActivate }, pointActions: [{ id: 'inspect', label: 'Inspect', onSelect }] });
     fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));

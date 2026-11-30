@@ -52,7 +52,12 @@ export function chartBasisAnchor(chart: ECharts | null, plot: HTMLElement | null
   const model = (chart as unknown as { getModel: () => { getSeries: () => { id: string; getData: () => SeriesData }[] } }).getModel();
   const data = model.getSeries().find(series => series.id === seriesId)?.getData();
   const visibleIndex = data?.indexOfRawIndex(index) ?? -1;
-  const rect = visibleIndex < 0 ? undefined : data?.getItemLayout(visibleIndex);
+  if (!data || visibleIndex < 0) return undefined;
+  const item = data.getItemLayout(visibleIndex);
+  // ECharts 6 stores line geometry in a packed sequence of x/y pairs (including stack offsets).
+  const linePoints = !item ? data.getLayout?.('points') : undefined;
+  const pair = linePoints ? [linePoints[2 * visibleIndex], linePoints[2 * visibleIndex + 1]] : item;
+  const rect = Array.isArray(pair) ? { x: pair[0], y: pair[1], width: 0, height: 0 } : pair;
   if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return undefined;
   const chartBox = chart.getDom().getBoundingClientRect();
   const plotBox = plot.getBoundingClientRect();

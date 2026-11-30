@@ -248,6 +248,8 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   height?: number; size?: ChartSize;
   /** Trust footer: the response `Trust` (formatted by the SDK, viewer time zone), `null` (no footer), or an already formatted `{ source, updated, coverage }` text triple (shown as given). */
   trust?: ChartTrust;
+  /** Category axes only. 'axis' (default) shows the row; 'item' shows the hovered point or segment. */
+  tooltipMode?: 'axis' | 'item';
   /** Time axis only: allow promoting a brushed range to the global period (explicit Apply). */
   canApplyRange?: boolean;
   /** Page-owned range actions. Plain items can also appear in the selection chip menu. */
@@ -612,13 +614,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     return realSeries.flatMap((series, i) => {
       // A missing category is projected as null for the plot and table, but it has no point to select.
       const sourceCategories = xType === 'category' ? new Set(visible[i].points.map(([x]) => x)) : null;
-      return series.points.flatMap(([x, value]) => {
+      return series.points.flatMap(([x, value], index) => {
         const point = { x, seriesId: series.id, value };
         if ((sourceCategories && !sourceCategories.has(x)) || isPointSelectable?.(point) === false) return [];
-        return [{ key: chartPointKey(point), point, series }];
+        const plotValue = itemPercentSeries ? itemPercentSeries[i].points[index][1] : value;
+        return [{ key: chartPointKey(point), point, series, plotValue }];
       });
     });
-  }, [realSeries, visible, xType, zoomOnly, isPointSelectable]);
+  }, [realSeries, visible, xType, zoomOnly, isPointSelectable, itemPercentSeries]);
   const basisOwner = JSON.stringify([host.contextKey, url, p.chartId]);
   const [basisActivation, setBasisActivation] = useState<{
     owner: string; value: string; point: ChartPoint; reveal: boolean; anchor: ReturnType<typeof chartBasisAnchor>;
@@ -866,6 +869,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     setHidden(new Set()); onVisibleSeriesChange?.(allSeries.map(s => s.id)); resetPoint(); setCompare(false); rangeActions.buttonReset(); setRangeEditorOpen(false); writeRange(null); selectSet?.(null); closeEditor(); setSelectedPointKeys([]);
   }, [closeEditor, onVisibleSeriesChange, allSeries, resetPoint, rangeActions, writeRange, selectSet]);
   // Global Context changes invalidate local selection (it described the previous result).
+  const itemPointText = ({ point, series, plotValue }: typeof pointEntries[number]) => {
+    if (!itemTooltipMode || plotValue === null) return undefined;
+    const axis = percent ? { valueFormat: plotFormat, unit: SHARE_UNIT } : { valueFormat: fmtOf(series), unit: unitOf(series) };
+    return `${labelOf(point.x)} · ${itemTooltipDetail(series.name, plotValue, axis)}`;
+  };
   const contextKey = host.contextKey;
   const appliedActive = useRef<{ identity: string; category: string } | null>(null);
   useEffect(() => { rangeActions.contextReset(); setRangeEditorOpen(false); closeEditor(); cancelDelete(); resetPoint(); appliedActive.current = null; setSelectedPointKeys([]);
@@ -1002,10 +1010,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     // A root `data-theme` change re-resolves them too (#2723).
     void instanceReady; void themeRevision;
     return buildChartOption({
-      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys }),
+      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, tooltipMode: itemTooltipMode ? 'item' : undefined, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys }),
       palette: resolveChartPalette(plotSeries),
     });
-  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, categoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, zoomOnly, instanceReady, themeRevision]);
+  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, zoomOnly, instanceReady, themeRevision]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
   useEffect(() => {
     const instance = chart.current;
@@ -1323,7 +1331,12 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
               if (horizontal && picked) onActiveCategoryChange?.(picked.x, 'keyboard');
             }}>
             {!points.length && <option value="">{m('chartNoPoints')}</option>}
-            {pointEntries.map(({ key, point, series }) => <option key={key} value={key}>{labelOf(point.x)} · {series.name} · {point.value === null ? unknownLabel(lang) : fmtOf(series)(point.value)}{point.value !== null ? ` ${unitOf(series)}` : ''}{extremeText(point)}{pointBoundsText(point)}{statusEnabled && resolvedStatus(point) ? ` · ${statusText(resolvedStatus(point))}` : ''}</option>)}
+            {pointEntries.map(entry => {
+              const { key, point, series } = entry;
+              return <option key={key} value={key}>{itemPointText(entry) ?? <>
+                {labelOf(point.x)} · {series.name} · {point.value === null ? unknownLabel(lang) : fmtOf(series)(point.value)}{point.value !== null ? ` ${unitOf(series)}` : ''}{extremeText(point)}{pointBoundsText(point)}{statusEnabled && resolvedStatus(point) ? ` · ${statusText(resolvedStatus(point))}` : ''}
+              </>}</option>;
+            })}
           </select>
           <Button type="button" variant="ghost" size="toolbar" disabled={brushMode || !selectedPoint} onClick={() => { if (selectedPoint) choosePoint(selectedPoint, { add: false }); }}>{m('chartSelectOnlyPoint')}</Button>
           <Button type="button" variant="ghost" size="toolbar" disabled={brushMode || !selectedPoint} onClick={() => { if (selectedPoint) choosePoint(selectedPoint, { add: true }); }}>{m(setOutput && selectedPoint && urlSet?.values.includes(selectedPoint.x) ? 'chartRemovePoint' : 'chartAddPoint')}</Button>
@@ -1366,6 +1379,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       confirmPeriodButton.current?.focus({ preventScroll: true });
       revealWithStickyRow(confirmPeriodButton.current);
     }
+  const menuAnchor = menu.anchor;
+  const pointActionsDisabled = brushMode || !selectedPoint || noActions;
+  const pointActionsButton = <Button type="button" ref={menu.triggerRef} variant="ghost" size="toolbar" disabled={pointActionsDisabled}>{m('chartPointActions')}</Button>;
   }, [p.nextAnalysis, preview, revealWithStickyRow]);
   const restoreConfirmationFocus = (fallback: HTMLElement | null) => {
     const restore = returnFromConfirmation.current;
@@ -1374,9 +1390,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   };
   const cancelPeriod = () => {
     rangeActions.setPreview(null);
-  const menuAnchor = menu.anchor;
-  const pointActionsDisabled = brushMode || !selectedPoint || noActions;
-  const pointActionsButton = <Button type="button" ref={menu.triggerRef} variant="ghost" size="toolbar" disabled={pointActionsDisabled}>{m('chartPointActions')}</Button>;
     restoreConfirmationFocus(applyRangeButton.current);
   };
   const confirmPeriod = !priorResult && preview && applyPeriod && xType === 'time' && <div role="group" aria-label={m('chartConfirmRange')}
@@ -1660,7 +1673,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
     </ChartLegendLayout>
     {!selection && chosenPoints.length > 0 && <p aria-live="polite" className="px-2 py-0.5 text-xs text-text-secondary break-keep">
-      {chosenPoints.map(({ point, series }) => {
+      {chosenPoints.map(entry => {
+        const { point, series } = entry;
+        const itemText = itemPointText(entry);
+        if (itemText) return itemText;
         const value = point.value === null ? unknownLabel(lang) : `${fmtOf(series)(point.value)} ${unitOf(series)}`.trim();
         return `${labelOf(point.x)} · ${series.name} · ${value}`;
       }).join(' / ')}
