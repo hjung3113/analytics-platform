@@ -21,7 +21,8 @@ export async function writePermissionGrant(
     workspaceId: string;
     actorId: string;
     capability: CapabilityName;
-    capabilities?: CapabilityRegistry;
+    /** Decides whether a live predecessor blocks this grant or is superseded by it. */
+    capabilities: CapabilityRegistry;
     managedSystemId: string | null;
     grantedByActorId: string;
     expiresAt: Date | null;
@@ -56,8 +57,7 @@ export async function writePermissionGrant(
   if (predecessor) {
     const now = new Date();
     const expired = predecessor.expiresAt !== null && predecessor.expiresAt <= now;
-    const eligible = input.capabilities === undefined ||
-      isGrantEligibleForAuthorization(predecessor, input.capability, input.capabilities);
+    const eligible = isGrantEligibleForAuthorization(predecessor, input.capability, input.capabilities);
     if (!expired && eligible) {
       throw new HttpError(
         'conflict.capability_already_granted',

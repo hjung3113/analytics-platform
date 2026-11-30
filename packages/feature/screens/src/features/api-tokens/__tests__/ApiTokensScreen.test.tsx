@@ -366,7 +366,7 @@ describe('API token management', () => {
     grantStatus = 403;
     await act(() => client.refetchQueries({ queryKey: permissionGrantsListKey }));
 
-    const message = await panel.findByText('권한 상태를 불러오지 못했습니다.');
+    const message = await panel.findByText('권한 목록을 볼 권한이 없습니다.');
     expect(status).toContainElement(message);
     expect(panel.getByRole('status')).toBe(status);
     expect(panel.queryByText(/권한 grant: 보유/)).not.toBeInTheDocument();
@@ -388,11 +388,12 @@ describe('API token management', () => {
       await act(async () => {
         await expect(readAdminList(client, permissionDeniesListKey, [], fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
       });
-      await waitFor(() => expect(status).toHaveTextContent('권한 상태를 불러오지 못했습니다.'));
+      await waitFor(() => expect(status).toHaveTextContent('권한 목록을 볼 권한이 없습니다.'));
       expect(panel.getByRole('status')).toBe(status);
       expect(panel.queryByTestId(`service-token-actor-status-${ACTOR}`)).not.toBeInTheDocument();
       expect(panel.queryByText(/권한 grant: 없음/)).not.toBeInTheDocument();
-      expect(client.getQueryState(permissionGrantsListKey)?.fetchStatus).toBe('fetching');
+      // #3342: the denial resets the other admin lists to pending (cancelling this read), never a confirmed empty list.
+      expect(client.getQueryState(permissionGrantsListKey)?.status).toBe('pending');
     } finally {
       await act(async () => finishGrants(json({ items: [systemActorGrant] })));
     }

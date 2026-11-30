@@ -78,7 +78,7 @@ describe('production system VOC permissions', () => {
     await act(async () => {
       await expect(readAdminList(client, permissionDeniesListKey, [], fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
     });
-    expect(await screen.findByRole('status')).toHaveTextContent('VOC 등록 설정을 불러오지 못했습니다.');
+    expect(await screen.findByRole('status')).toHaveTextContent('권한 목록을 볼 권한이 없습니다.');
     expect(screen.getByRole('button', { name: '생산 분석 VOC 등록 설정, 현재 확인 필요' })).toBeInTheDocument();
     expect(selection).toBeDisabled();
     expect(preview).not.toBeInTheDocument();

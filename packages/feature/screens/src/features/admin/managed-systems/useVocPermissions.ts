@@ -176,5 +176,5 @@ export function useVocPermissions() {
     invalidate(); running.current = false; setBusy(false);
     return failed.size === 0;
   }
-  return { systems, grants, actors, ready, known, saved, scopedGrants, activeGrants, drafts, change, clearDraft, errors, busy, notice, undo, save, bulk, refresh };
+  return { systems, grants, denied, actors, ready, known, saved, scopedGrants, activeGrants, drafts, change, clearDraft, errors, busy, notice, undo, save, bulk, refresh };
 }

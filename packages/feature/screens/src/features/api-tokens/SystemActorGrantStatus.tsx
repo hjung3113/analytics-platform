@@ -10,6 +10,7 @@ import { getCapabilityDisplayLabel } from '../../lib/copy/capabilities';
 import { API_TOKEN_COPY as COPY } from '../../lib/copy/api-tokens';
 import { useAdminReadDenied } from '../../lib/api/admin-read-denial';
 import { HostLink, useHostSeam } from '../../lib/host/host-seam';
+import { ADMIN_PERMISSIONS_COPY } from '../../lib/copy/admin-permissions';
 import { permissionGrantsListQuery } from '../admin/permissions/useRevokePermission.js';
 
 /** #1806: token-only capabilities are usable only when the Actor holds the grant
@@ -74,7 +75,8 @@ export function SystemActorGrantStatus({
         <p className="text-xs text-text-secondary">{COPY.actorStatusHint}</p>
         <div role="status">
           {!failed && grants.isPending ? <p className="mt-2 text-xs text-text-muted">{COPY.loading}</p> : null}
-          {failed ? (
+          {denied ? <p className="mt-2 text-xs text-text-danger-label">{ADMIN_PERMISSIONS_COPY.denied}</p> : null}
+          {grants.isError && !denied ? (
             <p className="mt-2 text-xs text-text-danger-label">{COPY.actorStatusError}</p>
           ) : null}
         </div>
