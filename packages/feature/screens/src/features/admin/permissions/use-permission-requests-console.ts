@@ -48,7 +48,7 @@ export function usePermissionRequestsConsole({
   const query = useQuery({
     queryKey: permissionRequestsReviewKey,
     queryFn: ({ signal }) =>
-      readAdminList(queryClient, permissionRequestsReviewKey, { requests: [], count: 0 }, () =>
+      readAdminList(queryClient, permissionRequestsReviewKey, () =>
         fetchPermissionRequestsAllViaClient({ status: 'all', signal }),
       { signal }),
     retry: false,

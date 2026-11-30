@@ -1,13 +1,12 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 
 import { fetchUnreadNotificationCount, notificationsQueryKey } from '../api/notifications';
 import { shouldRefetchOnFocus } from '../query/query-client';
 
 export function useUnreadNotificationCount(options: { enabled?: boolean } = {}) {
-  const client = useQueryClient();
   const query = useQuery({
     queryKey: [...notificationsQueryKey, 'unread-count'] as const,
-    queryFn: ({ signal }) => fetchUnreadNotificationCount({ signal, client }),
+    queryFn: ({ signal }) => fetchUnreadNotificationCount({ signal }),
     refetchInterval: 60_000,
     retry: false,
     // The actor's own unread rows, independent of any withdrawable permission, read on every page: a tab return reads it

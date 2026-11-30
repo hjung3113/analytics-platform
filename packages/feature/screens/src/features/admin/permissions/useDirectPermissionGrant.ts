@@ -1,6 +1,6 @@
 import { type QueryClient, type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { adminSessionQuery, adminWriteDenied, canReadAdminLists } from '../../../lib/api/admin-read-denial';
+import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, isCurrentAdminData } from '../../../lib/api/admin-read-denial';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { createDirectPermissionGrant, createDirectPermissionGrantBatch } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
@@ -32,16 +32,16 @@ export function useDirectPermissionGrantBatch(cacheReturnedGrant: (item: Permiss
     mutationFn: ({ body, idempotencyKey }: { body: DirectPermissionGrantBatch; idempotencyKey: string }) =>
       createDirectPermissionGrantBatch(body, idempotencyKey),
     retry: false,
-    onMutate: () => adminSessionQuery(queryClient),
-    onSuccess: (result, _args, session) => {
+    onMutate: () => adminDataBoundary(queryClient),
+    onSuccess: (result, _args, boundary) => {
       // A late answer after a session reset or a denial must not add rows to the lists of that later state.
-      if (session !== adminSessionQuery(queryClient)) return;
-      if (canReadAdminLists(queryClient)) result.items.forEach(cacheReturnedGrant);
+      if (!canAcceptAdminWrite(queryClient, boundary)) return;
+      result.items.forEach(cacheReturnedGrant);
       notify({ tone: 'success', message: ADMIN_PERMISSIONS_COPY.directGrant.batchSuccess(result.items.length) });
       void invalidateGrantQueries(queryClient);
     },
-    onError: (error, _args, session) => {
-      if (session === adminSessionQuery(queryClient)) adminWriteDenied(queryClient, permissionGrantsListKey, error);
+    onError: (error, _args, boundary) => {
+      if (isCurrentAdminData(queryClient, boundary)) adminWriteDenied(queryClient, permissionGrantsListKey, error);
     },
   });
 }
@@ -55,15 +55,15 @@ export function useDirectPermissionGrant(
   return useMutation({
     mutationFn: ({ body, idempotencyKey }) => createDirectPermissionGrant(body, idempotencyKey),
     retry: false,
-    onMutate: () => adminSessionQuery(queryClient),
-    onSuccess: (item, _args, session) => {
-      if (session !== adminSessionQuery(queryClient)) return;
-      if (canReadAdminLists(queryClient)) cacheReturnedGrant(item);
+    onMutate: () => adminDataBoundary(queryClient),
+    onSuccess: (item, _args, boundary) => {
+      if (!canAcceptAdminWrite(queryClient, boundary)) return;
+      cacheReturnedGrant(item);
       notify({ tone: 'success', message: ADMIN_PERMISSIONS_COPY.directGrant.success });
       void invalidateGrantQueries(queryClient);
     },
-    onError: (error, _args, session) => {
-      if (session !== adminSessionQuery(queryClient)) return;
+    onError: (error, _args, boundary) => {
+      if (!isCurrentAdminData(queryClient, boundary)) return;
       adminWriteDenied(queryClient, permissionGrantsListKey, error);
       notify({ tone: 'error', message: mapUnknownError(error).message });
     },

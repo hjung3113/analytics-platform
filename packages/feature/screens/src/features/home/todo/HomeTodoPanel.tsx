@@ -207,9 +207,9 @@ export function HomeTodoPanel({
   const reviewKey = [...permissionRequestsReviewKey, 'pending'] as const;
   const reviewRequestsQuery = useQuery({
     queryKey: reviewKey,
-    queryFn: ({ signal }) => readAdminList(client, reviewKey, { requests: [], count: 0 },
+    queryFn: ({ signal }) => readAdminList(client, reviewKey,
       () => fetchPermissionRequestsAllViaClient({ status: 'pending', signal }), { signal }),
-    enabled: permissionReviewApproved,
+    enabled: canLinkPermissionReview && admin.listEnabled,
     retry: false,
   });
   const queueCounts: QueueCount[] = [];

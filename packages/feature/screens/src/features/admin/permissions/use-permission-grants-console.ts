@@ -1,5 +1,6 @@
 import {
   canReadAdminLists,
+  isAdminForbidden,
   readAdminList,
   useWorkspaceAdmin,
   writeAdminList,
@@ -61,7 +62,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const deniesQuery = useQuery({
     queryKey: permissionDeniesListKey,
     queryFn: ({ signal }) =>
-      readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, [], () =>
+      readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, () =>
         fetchPermissionDenies(signal),
       { signal }),
     retry: false,
@@ -82,8 +83,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const activeTab: PermissionGrantTab = search.tab ?? 'grants';
   const selectedId = search.selected ?? null;
   const activeQuery = activeTab === 'grants' ? grantsQuery : deniesQuery;
-  const grants = admin.allowed && !grantsQuery.isError ? (grantsQuery.data ?? []) : [];
-  const denies = admin.allowed && !deniesQuery.isError ? (deniesQuery.data ?? []) : [];
+  const grants = admin.allowed && !isAdminForbidden(grantsQuery.error) ? (grantsQuery.data ?? []) : [];
+  const denies = admin.allowed && !isAdminForbidden(deniesQuery.error) ? (deniesQuery.data ?? []) : [];
   const visiblePermissions: ActivePermission[] =
     activeTab === 'grants'
       ? grants.map((item) => ({ kind: 'grants', item }))

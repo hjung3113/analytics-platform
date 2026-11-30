@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -172,6 +172,35 @@ describe('returned grant carry (#3305 R1)', () => {
     expect(cacheReturnedGrant).not.toHaveBeenCalled();
   });
 
+  it('ignores a grant acknowledgement released after a confirmed loss and reapproval', async () => {
+    const client = approvedClient();
+    const adminKey = ['permission-check', 'workspace.admin', null];
+    const approval = client.getQueryData(adminKey);
+    const cacheReturnedGrant = vi.fn();
+    const { result } = renderHook(() => useDirectPermissionGrant(cacheReturnedGrant), { wrapper: withClient(client) });
+    let answer!: (item: PermissionGrantAdminItem) => void;
+    permissionApi.createDirectPermissionGrant.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    let pending!: Promise<unknown>;
+    act(() => { pending = result.current.mutateAsync({ body: grantBody, idempotencyKey: 'grant-key' }); });
+    await vi.waitFor(() => expect(permissionApi.createDirectPermissionGrant).toHaveBeenCalled());
+    client.setQueryData(adminKey, { state: 'blocked_non_requestable', decision: { allow: false } });
+    client.setQueryData(adminKey, approval);
+    await act(async () => { answer(returned); await pending; });
+    expect(cacheReturnedGrant).not.toHaveBeenCalled();
+  });
+
+  it('drops a carried grant after confirmed loss even if the next approval is identical', async () => {
+    const client = approvedClient();
+    const adminKey = ['permission-check', 'workspace.admin', null];
+    const approval = client.getQueryData(adminKey);
+    carryReturnedGrant(client, returned);
+    client.getQueryCache().find({ queryKey: adminKey })?.setOptions({ structuralSharing: false });
+    client.setQueryData(adminKey, { state: 'blocked_non_requestable', decision: { allow: false } });
+    client.setQueryData(adminKey, approval);
+    permissionApi.fetchPermissionGrants.mockResolvedValueOnce([]);
+    await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([]);
+  });
+
   it('keeps a returned grant past the default cache lifetime of an earlier list read (C7, R2)', async () => {
     vi.useFakeTimers();
     try {
@@ -180,11 +209,12 @@ describe('returned grant carry (#3305 R1)', () => {
       await client.fetchQuery(permissionGrantsListQuery(client));
       client.removeQueries({ queryKey: ['permission-grants', 'admin'] });
       vi.advanceTimersByTime(5 * 60 * 1000 - 1000);
-      const stop = new QueryObserver(client, { queryKey: ['permission-check', 'workspace.admin', null], enabled: false }).subscribe(() => undefined);
       carryReturnedGrant(client, returned);
       vi.advanceTimersByTime(2000);
+      const adminKey = ['permission-check', 'workspace.admin', null];
+      expect(client.getQueryState(adminKey)).toBeUndefined();
+      await client.fetchQuery({ queryKey: adminKey, queryFn: async () => ({ state: 'approved', decision: { allow: true } }) });
       await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([returned]);
-      stop();
     } finally {
       vi.useRealTimers();
     }

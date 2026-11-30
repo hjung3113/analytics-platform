@@ -22,18 +22,18 @@ describe('workspace-admin list reads', () => {
     let answer = blocked;
     const unsubscribe = observeAdmin(client, async () => answer);
     client.setQueryData(GRANTS, ['earlier row']);
-    client.setQueryData(DENIES, ['sibling row']);
+    writeAdminList<string[]>(client, DENIES, () => ['sibling row']);
     try {
-      await expect(readAdminList(client, GRANTS, [], () => Promise.reject(denial()))).rejects.toBeInstanceOf(ApiError);
+      await expect(readAdminList(client, GRANTS, () => Promise.reject(denial()))).rejects.toBeInstanceOf(ApiError);
       await vi.waitFor(() => expect(canReadAdminLists(client)).toBe(false));
-      expect(client.getQueryData(GRANTS)).toEqual([]);
-      expect(client.getQueryData(DENIES)).toEqual(['sibling row']);
+      expect(client.getQueryData(GRANTS)).toBeUndefined();
+      expect(client.getQueryData(DENIES)).toBeUndefined();
 
-      await expect(readAdminList(client, DENIES, [], () => Promise.reject(new Error('offline')))).rejects.toThrow('offline');
-      await readAdminList(client, DENIES, [], () => Promise.resolve(['successful read']));
+      await expect(readAdminList(client, DENIES, () => Promise.reject(new Error('offline')))).rejects.toThrow('offline');
+      await expect(readAdminList(client, DENIES, () => Promise.resolve(['successful read']))).rejects.toThrow('CancelledError');
       writeAdminList<string[]>(client, GRANTS, () => ['late grant']);
       expect(canReadAdminLists(client)).toBe(false);
-      expect(client.getQueryData(GRANTS)).toEqual([]);
+      expect(client.getQueryData(GRANTS)).toBeUndefined();
 
       answer = approved;
       await client.refetchQueries({ queryKey: ADMIN });
@@ -50,12 +50,85 @@ describe('workspace-admin list reads', () => {
     const unsubscribe = observer.subscribe(() => undefined);
     try {
       expect(check).toHaveBeenCalledTimes(1);
-      await expect(readAdminList(client, GRANTS, [], () => Promise.reject(new ApiError(403, { code: 'permission.session_required', message: 'forbidden' })),
+      await expect(readAdminList(client, GRANTS, () => Promise.reject(new ApiError(403, { code: 'permission.session_required', message: 'forbidden' })),
       )).rejects.toBeInstanceOf(ApiError);
       await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2));
       expect(client.getQueryData(ADMIN)).toEqual(blocked);
     } finally {
       unsubscribe();
+      client.clear();
+    }
+  });
+
+  it.each([true, false])('discards approval from an already invalidated check that started before a 403 (observed: %s)', async observed => {
+    const client = new QueryClient();
+    let releaseEarlier!: (answer: typeof approved) => void;
+    let releaseFresh!: (answer: typeof blocked) => void;
+    const earlier = new Promise<typeof approved>(resolve => { releaseEarlier = resolve; });
+    const fresh = new Promise<typeof blocked>(resolve => { releaseFresh = resolve; });
+    const check = vi.fn().mockReturnValueOnce(earlier).mockReturnValueOnce(fresh);
+    client.setQueryDefaults(ADMIN, { queryFn: check });
+    client.setQueryData(ADMIN, approved);
+    const stop = observed ? observeAdmin(client, check) : undefined;
+    try {
+      const invalidation = client.invalidateQueries({ queryKey: ADMIN, refetchType: 'all' });
+      await expect(readAdminList(client, GRANTS, () => Promise.reject(denial()))).rejects.toBeInstanceOf(ApiError);
+      releaseEarlier(approved);
+      await invalidation;
+      expect(canReadAdminLists(client)).toBe(false);
+      expect(check).toHaveBeenCalledTimes(2);
+      releaseFresh(blocked);
+      await vi.waitFor(() => expect(client.getQueryData(ADMIN)).toEqual(blocked));
+    } finally {
+      releaseEarlier(approved);
+      releaseFresh(blocked);
+      stop?.();
+      client.clear();
+    }
+  });
+
+  it.each([true, false])('starts the point check without an existing fetcher (approval seeded: %s)', async seeded => {
+    const client = new QueryClient();
+    const fetchCheck = vi.fn(async () => Response.json(blocked));
+    vi.stubGlobal('fetch', fetchCheck);
+    if (seeded) client.setQueryData(ADMIN, approved);
+    try {
+      await expect(readAdminList(client, GRANTS, () => Promise.reject(denial()))).rejects.toBeInstanceOf(ApiError);
+      expect(fetchCheck).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/me/permissions/check?capability=workspace.admin'), expect.anything());
+      await vi.waitFor(() => expect(client.getQueryData(ADMIN)).toEqual(blocked));
+    } finally {
+      client.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([true, false])('drops the sibling snapshot and its held answer across denial (consumer cancels: %s)', async cancel => {
+    const client = new QueryClient();
+    const stopAdmin = observeAdmin(client, async () => approved);
+    let release!: (items: string[]) => void;
+    const held = new Promise<string[]>(resolve => { release = resolve; });
+    let pending!: Promise<string[]>;
+    client.setQueryData(DENIES, ['old sibling']);
+    const observer = new QueryObserver(client, {
+      queryKey: DENIES,
+      queryFn: context => {
+        pending = readAdminList(client, DENIES, () => held, cancel ? { signal: context.signal } : {});
+        return pending;
+      },
+    });
+    const stopSibling = observer.subscribe(() => undefined);
+    try {
+      expect(client.getQueryState(DENIES)?.fetchStatus).toBe('fetching');
+      client.setQueryData(ADMIN, blocked);
+      stopSibling();
+      client.setQueryData(ADMIN, approved);
+      release(['late sibling']);
+      await expect(pending).rejects.toThrow('CancelledError');
+      expect(client.getQueryData(DENIES)).toBeUndefined();
+    } finally {
+      release([]);
+      stopSibling();
+      stopAdmin();
       client.clear();
     }
   });
@@ -68,8 +141,8 @@ describe('workspace-admin list reads', () => {
     const cancelled = new AbortController();
     cancelled.abort();
     try {
-      await expect(readAdminList(client, GRANTS, [], () => Promise.reject(new Error('offline')))).rejects.toThrow('offline');
-      await expect(readAdminList(client, GRANTS, [], () => Promise.reject(denial()), { signal: cancelled.signal })).rejects.toBeInstanceOf(ApiError);
+      await expect(readAdminList(client, GRANTS, () => Promise.reject(new Error('offline')))).rejects.toThrow('offline');
+      await expect(readAdminList(client, GRANTS, () => Promise.reject(denial()), { signal: cancelled.signal })).rejects.toBeInstanceOf(ApiError);
       expect(check).not.toHaveBeenCalled();
       expect(canReadAdminLists(client)).toBe(true);
       expect(client.getQueryData(GRANTS)).toEqual(['earlier row']);

@@ -7,7 +7,7 @@ import {
   type DepartmentRuleItem,
 } from '@ap/feature-shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { adminSessionQuery, adminWriteDenied, canReadAdminLists, readAdminList } from './admin-read-denial';
+import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, isCurrentAdminData, readAdminList } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
 
@@ -18,7 +18,7 @@ export function useDepartmentRules() {
   const client = useQueryClient();
   return useQuery({
     queryKey,
-    queryFn: ({ signal }): Promise<DepartmentRuleItem[]> => readAdminList(client, queryKey, [], async () =>
+    queryFn: ({ signal }): Promise<DepartmentRuleItem[]> => readAdminList(client, queryKey, async () =>
       (await apiRequest('GET', path, departmentRulesResponseSchema, { signal })).data.items, { signal }),
     retry: false,
   });
@@ -39,12 +39,12 @@ export function useDepartmentRuleWrite<T, R>(write: (value: T) => Promise<R>) {
   return useMutation({
     mutationFn: write,
     retry: false,
-    onMutate: () => adminSessionQuery(client),
-    onSuccess: (_result, _args, session) => {
-      if (session === adminSessionQuery(client)) void client.invalidateQueries({ queryKey });
+    onMutate: () => adminDataBoundary(client),
+    onSuccess: (_result, _args, boundary) => {
+      if (canAcceptAdminWrite(client, boundary)) void client.invalidateQueries({ queryKey });
     },
-    onError: (error, _args, session) => {
-      if (session === adminSessionQuery(client)) adminWriteDenied(client, queryKey, error);
+    onError: (error, _args, boundary) => {
+      if (isCurrentAdminData(client, boundary)) adminWriteDenied(client, queryKey, error);
     },
   });
 }
@@ -59,18 +59,17 @@ export function useDeleteDepartmentRule() {
   return useMutation({
     mutationFn: deleteDepartmentRule,
     retry: false,
-    onMutate: () => adminSessionQuery(client),
-    onSuccess: async (_result, id, session) => {
-      if (session !== adminSessionQuery(client)) return;
+    onMutate: () => adminDataBoundary(client),
+    onSuccess: async (_result, id, boundary) => {
+      if (!canAcceptAdminWrite(client, boundary)) return;
       // Non-reverting: a reverted cancel would restore the rows the cancelled read started from.
       await client.cancelQueries(list, { revert: false });
-      if (session === adminSessionQuery(client) && canReadAdminLists(client)) {
-        client.setQueryData<DepartmentRuleItem[]>(queryKey, current => current?.filter(rule => rule.id !== id));
-      }
-      if (session === adminSessionQuery(client)) void client.invalidateQueries(list);
+      if (!canAcceptAdminWrite(client, boundary)) return;
+      client.setQueryData<DepartmentRuleItem[]>(queryKey, current => current?.filter(rule => rule.id !== id));
+      void client.invalidateQueries(list);
     },
-    onError: (error, _args, session) => {
-      if (session === adminSessionQuery(client)) adminWriteDenied(client, queryKey, error);
+    onError: (error, _args, boundary) => {
+      if (isCurrentAdminData(client, boundary)) adminWriteDenied(client, queryKey, error);
     },
   });
 }

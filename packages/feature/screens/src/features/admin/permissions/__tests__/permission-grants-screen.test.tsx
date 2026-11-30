@@ -320,6 +320,7 @@ function installApi(
   });
   useMeMock.mockReturnValue({ data: { actor: { id: SELF_ACTOR_ID } } });
   useWorkspaceSettingsMock.mockReturnValue({ data: undefined });
+  let nextAdminCheck: Promise<void> | undefined;
   apiRequestMock.mockReset();
   apiRequestMock.mockImplementation(
     async (
@@ -336,6 +337,9 @@ function installApi(
       });
 
       if (method === 'GET' && path === '/me/permissions/check?capability=workspace.admin') {
+        const wait = nextAdminCheck;
+        nextAdminCheck = undefined;
+        await wait;
         return { data: { state: adminAllowed ? 'approved' : 'blocked_non_requestable', decision: { allow: adminAllowed } } };
       }
 
@@ -454,6 +458,11 @@ function installApi(
 
   return {
     requests,
+    holdAdminCheck() {
+      let release!: () => void;
+      nextAdminCheck = new Promise<void>(resolve => { release = resolve; });
+      return release;
+    },
     setAdminAllowed(allowed: boolean) { adminAllowed = allowed; },
     failList(kind: 'grants' | 'denies', error: Error | undefined) {
       if (error) listFailures[kind] = error;
@@ -840,6 +849,128 @@ describe('/admin/permissions/grants screen', () => {
     },
   );
 
+  test('a sibling 403 closes the admin view and fences a grant acknowledgement while the fresh check is held', async () => {
+    const api = installApi({ deferDirectGrant: true });
+    const { queryClient } = renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
+    const list = await screen.findByTestId('permission-grants-list');
+    await within(list).findByRole('button', { name: /Actor Two/ });
+    expect(screen.getByRole('button', { name: '차단 해제' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^차단\s*,\s*1$/ })).toBeInTheDocument();
+    const dialog = await openDirectGrantDialog();
+    await selectDirectGrantTargetAndScope();
+    fireEvent.change(within(dialog).getByLabelText('사유 · 필수'), { target: { value: 'Held acknowledgement' } });
+    fireEvent.click(within(dialog).getByTestId('direct-grant-submit'));
+    await waitFor(() => expect(grantPosts(api)).toHaveLength(1));
+
+    const release = api.holdAdminCheck();
+    try {
+      api.setAdminAllowed(false);
+      api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+      await act(() => queryClient.refetchQueries({ queryKey: permissionGrantsListKey }));
+      await waitFor(() => {
+        expect(within(list).queryByRole('button', { name: /Actor Two/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: '차단 해제' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: /^차단\s*,\s*1$/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('dialog', { name: '권한 부여' })).not.toBeInTheDocument();
+      });
+
+      api.failList('grants', undefined);
+      await act(async () => api.releaseDirectGrant());
+      await waitFor(() => {
+        expect(queryClient.isMutating()).toBe(0);
+        expect(queryClient.isFetching({ queryKey: permissionGrantsListKey })).toBe(0);
+      });
+      expect(queryClient.getQueryData<typeof GRANTS>(permissionGrantsListKey)?.some(grant => grant.id === CREATED_GRANT_ID)).not.toBe(true);
+    } finally {
+      await act(async () => release());
+    }
+  });
+
+  test('a grant acknowledgement from before a denial cannot select its row after rapid reapproval', async () => {
+    const api = installApi({ deferDirectGrant: true });
+    const { queryClient, router } = renderScreen(`/admin/permissions/grants?selected=${GRANT_ID}`);
+    await screen.findByTestId('permission-grants-detail-panel');
+    const dialog = await openDirectGrantDialog();
+    await selectDirectGrantTargetAndScope();
+    fireEvent.change(within(dialog).getByLabelText('사유 · 필수'), { target: { value: 'Earlier grant' } });
+    fireEvent.click(within(dialog).getByTestId('direct-grant-submit'));
+    await waitFor(() => expect(grantPosts(api)).toHaveLength(1));
+
+    const adminKey = ['permission-check', 'workspace.admin', null];
+    const approval = queryClient.getQueryData(adminKey);
+    await act(async () => {
+      queryClient.setQueryData(adminKey, { state: 'blocked_non_requestable', decision: { allow: false } });
+      queryClient.setQueryData(adminKey, approval);
+      api.releaseDirectGrant();
+    });
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(router.state.location.search).toEqual({ selected: GRANT_ID });
+  });
+
+  test('a deny lift acknowledgement from before a denial cannot clear the selection after rapid reapproval', async () => {
+    const api = installApi({ deferRevoke: true });
+    const { queryClient, router } = renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
+    const detail = await screen.findByTestId('permission-grants-detail-panel');
+    fireEvent.change(within(detail).getByLabelText('사유 · 필수'), { target: { value: 'Earlier deny lift' } });
+    fireEvent.click(within(detail).getByRole('button', { name: '차단 해제' }));
+    await waitFor(() => expect(api.requests.some(request => request.path === `/permissions/denies/${DENY_ID}/revoke`)).toBe(true));
+
+    const adminKey = ['permission-check', 'workspace.admin', null];
+    const approval = queryClient.getQueryData(adminKey);
+    const currentDenies = queryClient.getQueryData(permissionDeniesListKey);
+    await act(async () => {
+      queryClient.setQueryData(adminKey, { state: 'blocked_non_requestable', decision: { allow: false } });
+      queryClient.setQueryData(adminKey, approval);
+      queryClient.setQueryData(permissionDeniesListKey, currentDenies);
+    });
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: permissionDeniesListKey })).toBe(0));
+    await act(async () => api.releaseRevoke());
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(router.state.location.search).toEqual({ tab: 'denies', selected: DENY_ID });
+  });
+
+  test.each([
+    { tab: 'grants', id: SECOND_GRANT_ID, row: /Actor Two · 관리자 권한/, action: '권한 취소' },
+    { tab: 'denies', id: DENY_ID, row: /Actor Two/, action: '차단 해제' },
+  ] as const)('retains the selected $tab row and detail after a 500', async ({ tab, id, row, action }) => {
+    const api = installApi();
+    const key = tab === 'grants' ? permissionGrantsListKey : permissionDeniesListKey;
+    const { queryClient } = renderScreen(`/admin/permissions/grants?${tab === 'denies' ? 'tab=denies&' : ''}selected=${id}`);
+    const list = await screen.findByTestId('permission-grants-list');
+    const selected = await within(list).findByRole('button', { name: row });
+    const detail = screen.getByTestId('permission-grants-detail-panel');
+    expect(within(detail).getByRole('button', { name: action })).toBeInTheDocument();
+
+    api.failList(tab, new ApiError(500, { code: 'internal.unexpected', message: 'refresh failed' }));
+    await act(() => queryClient.refetchQueries({ queryKey: key }));
+    await screen.findByText(ADMIN_PERMISSIONS_COPY.error);
+    expect(selected).toBeInTheDocument();
+    expect(within(detail).getByRole('button', { name: action })).toBeInTheDocument();
+  });
+
+  test.each([true, false])('recovers only the needed lists on an approval check (confirmed loss: %s)', async confirmLoss => {
+    const api = installApi();
+    const { queryClient } = renderScreen();
+    const list = await screen.findByTestId('permission-grants-list');
+    await within(list).findByRole('button', { name: /Actor Two · 관리자 권한/ });
+    const countReads = (kind: string) => api.requests.filter(request => request.method === 'GET' && request.path === `/permissions/${kind}`).length;
+    const siblingReads = countReads('denies');
+    const release = api.holdAdminCheck();
+    api.setAdminAllowed(!confirmLoss);
+    api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+    await act(() => queryClient.refetchQueries({ queryKey: permissionGrantsListKey }));
+    await waitFor(() => expect(within(list).queryByRole('button', { name: /Actor Two · 관리자 권한/ })).not.toBeInTheDocument());
+    api.failList('grants', undefined);
+    await act(async () => release());
+    if (confirmLoss) {
+      await screen.findByText(ADMIN_PERMISSIONS_COPY.denied);
+      api.setAdminAllowed(true);
+      await act(() => queryClient.refetchQueries({ queryKey: ['permission-check', 'workspace.admin', null] }));
+    }
+    await within(list).findByRole('button', { name: /Actor Two · 관리자 권한/ });
+    expect(countReads('denies')).toBe(siblingReads + Number(confirmLoss));
+  });
+
   test('rechecks workspace admin once on a list 403 and keeps the sibling list when still approved', async () => {
     const api = installApi();
     const { queryClient } = renderScreen('/admin/permissions/grants?tab=denies');
@@ -847,10 +978,14 @@ describe('/admin/permissions/grants screen', () => {
     await within(list).findByRole('button', { name: /Actor Two/ });
     const checks = () => api.requests.filter(({ path }) => path === '/me/permissions/check?capability=workspace.admin');
     const before = checks().length;
+    const release = api.holdAdminCheck();
 
     api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
     await act(() => queryClient.refetchQueries({ queryKey: permissionGrantsListKey }));
 
+    api.failList('grants', undefined);
+    await act(async () => release());
+    await within(list).findByRole('button', { name: /Actor Two/ });
     await waitFor(() => expect(checks()).toHaveLength(before + 1));
     expect(within(list).getByRole('button', { name: /Actor Two/ })).toBeInTheDocument();
     expect(within(list).queryByText(ADMIN_PERMISSIONS_COPY.denied)).not.toBeInTheDocument();
@@ -872,7 +1007,7 @@ describe('/admin/permissions/grants screen', () => {
     queryClient.setQueryData(permissionGrantsListKey, GRANTS);
     queryClient.setQueryData(permissionDeniesListKey, DENIES);
     await expect(
-      readAdminList(queryClient, ['permission-requests', 'review'], { requests: [], count: 0 }, () =>
+      readAdminList(queryClient, ['permission-requests', 'review'], () =>
         Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
       ),
     ).rejects.toBeInstanceOf(ApiError);

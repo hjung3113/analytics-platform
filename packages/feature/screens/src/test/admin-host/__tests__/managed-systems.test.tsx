@@ -167,7 +167,7 @@ describe('/admin/managed-systems route', () => {
 
     response.permissionState = 'blocked_non_requestable';
     await act(async () => {
-      await expect(readAdminList(client, ['permission-grants', 'admin'], [], () =>
+      await expect(readAdminList(client, ['permission-grants', 'admin'], () =>
         Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
       )).rejects.toBeInstanceOf(ApiError);
     });

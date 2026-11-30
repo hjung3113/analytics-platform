@@ -46,9 +46,9 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   const requestsKey = ['permission-requests', 'all'] as const;
   const requestsQuery = useQuery({
     queryKey: requestsKey,
-    queryFn: ({ signal }) => readAdminList(queryClient, requestsKey, { requests: [], count: 0 },
+    queryFn: ({ signal }) => readAdminList(queryClient, requestsKey,
       () => fetchPermissionRequestsAllViaClient(signal), { signal }),
-    enabled: admin.allowed,
+    enabled: admin.listEnabled,
     retry: false,
   });
 

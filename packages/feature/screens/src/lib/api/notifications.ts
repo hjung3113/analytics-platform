@@ -48,12 +48,11 @@ export async function archiveNotification(id: string): Promise<NotificationDto> 
   return response.data;
 }
 
-export async function fetchUnreadNotificationCount({ signal, client }: Pick<FetchNotificationsOptions, 'signal' | 'client'> = {}): Promise<number> {
+export async function fetchUnreadNotificationCount({ signal }: Pick<FetchNotificationsOptions, 'signal'> = {}): Promise<number> {
   const response = await fetchNotifications({
     unread: true,
     limit: 1,
     ...(signal !== undefined ? { signal } : {}),
-    ...(client !== undefined ? { client } : {}),
   });
   return response.unread_count;
 }

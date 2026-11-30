@@ -73,10 +73,10 @@ it('shows no status counts while another admin list read is denied (#3323)', asy
   state.focus = '';
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(permissionRequestsReviewKey, { requests: [row], count: 1 });
-  await expect(
-    readAdminList(client, ['permission-grants', 'admin'], [], () => Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' }))),
-  ).rejects.toBeInstanceOf(ApiError);
   state.adminAllowed = false;
+  await expect(
+    readAdminList(client, ['permission-grants', 'admin'], () => Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' }))),
+  ).rejects.toBeInstanceOf(ApiError);
   state.hang = true;
   render(<QueryClientProvider client={client}><PermissionRequestsScreen autoSelect={false} /></QueryClientProvider>);
 

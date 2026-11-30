@@ -77,7 +77,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
   const list = <section aria-label={COPY.title}>
     <PermissionListNotice admin={admin} query={rules} empty={rows.length === 0}
       copy={{ ...COPY, error: COPY.loadError }}
-      retry={{ label: COPY.retry, run: () => { void admin.refetch(); void rules.refetch(); } }} />
+      retry={{ label: COPY.retry, run: () => { void (admin.failed ? admin.refetch() : rules.refetch()); } }} />
     {rows.map(rule => <ObjectRow
       key={rule.id} title={rule.department}
       selected={rule.id === selected?.id}

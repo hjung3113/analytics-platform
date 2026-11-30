@@ -390,7 +390,7 @@ describe('API token management', () => {
     adminAllowed = false;
     try {
       await act(async () => {
-        await expect(readAdminList(client, permissionDeniesListKey, [], fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
+        await expect(readAdminList(client, permissionDeniesListKey, fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
       });
       await waitFor(() => expect(status).toHaveTextContent('권한 목록을 볼 권한이 없습니다.'));
       expect(panel.getByRole('status')).toBe(status);

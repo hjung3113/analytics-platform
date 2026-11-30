@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 
-import { adminSessionQuery, adminWriteDenied, canReadAdminLists, readAdminList } from '../../../lib/api/admin-read-denial';
+import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, canReadAdminLists, isCurrentAdminData, readAdminList } from '../../../lib/api/admin-read-denial';
 import { errorMapper } from '../../../lib/api/errorMapper';
 import { fetchPermissionGrants, revokePermission } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
@@ -25,11 +25,11 @@ export const permissionDeniesListKey = ['permission-denies', 'admin'] as const;
  */
 const returnedGrantsKey = ['permission-grants-returned'] as const;
 
-type ReturnedGrants = { approval: unknown; items: PermissionGrantAdminItem[] };
+type ReturnedGrants = { boundary: object; items: PermissionGrantAdminItem[] };
 
 function returnedGrantsOf(client: QueryClient): PermissionGrantAdminItem[] {
   const carry = client.getQueryData<ReturnedGrants>(returnedGrantsKey);
-  if (!carry || carry.approval !== adminSessionQuery(client)?.state.data) return [];
+  if (!carry || !isCurrentAdminData(client, carry.boundary)) return [];
   return carry.items;
 }
 
@@ -38,7 +38,7 @@ export function carryReturnedGrant(client: QueryClient, item: PermissionGrantAdm
   if (!canReadAdminLists(client)) return;
   client.setQueryDefaults(returnedGrantsKey, { gcTime: Infinity, structuralSharing: false });
   client.setQueryData<ReturnedGrants>(returnedGrantsKey, {
-    approval: adminSessionQuery(client)?.state.data,
+    boundary: adminDataBoundary(client),
     items: [...returnedGrantsOf(client).filter((grant) => grant.id !== item.id), item],
   });
 }
@@ -59,10 +59,9 @@ export function permissionGrantsListQuery(client: QueryClient) {
       readAdminList<PermissionGrantAdminItem[]>(
         client,
         permissionGrantsListKey,
-        [],
         () => fetchPermissionGrants(signal),
         { signal, accept: (items) => {
-          const carry = canReadAdminLists(client) ? returnedGrantsOf(client) : [];
+          const carry = returnedGrantsOf(client);
           const missing = carry.filter(
             (item) =>
               !items.some((current) => current.id === item.id) &&
@@ -85,16 +84,16 @@ export interface RevokePermissionArgs {
 
 export function useRevokePermission(
   onGrantRevoked?: (id: string) => void,
-): UseMutationResult<RevokePermissionResult, ApiError, RevokePermissionArgs> {
+): UseMutationResult<RevokePermissionResult, ApiError, RevokePermissionArgs, object> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
 
   return useMutation({
     mutationFn: ({ kind, id, reason, idempotencyKey }: RevokePermissionArgs) =>
       revokePermission(kind, id, reason, idempotencyKey),
-    onMutate: () => adminSessionQuery(queryClient),
-    onSuccess: async (_result, args, session) => {
-      if (session !== adminSessionQuery(queryClient)) return;
+    onMutate: () => adminDataBoundary(queryClient),
+    onSuccess: async (_result, args, boundary) => {
+      if (!canAcceptAdminWrite(queryClient, boundary)) return;
       if (args.kind === 'grants') {
         // Every revoking screen drops the returned copy, so the next list read cannot bring the grant back.
         dropReturnedGrant(queryClient, args.id);
@@ -114,8 +113,8 @@ export function useRevokePermission(
         queryClient.invalidateQueries({ queryKey: ['permission-check'] }),
       ]);
     },
-    onError: async (error: ApiError, args, session) => {
-      if (session !== adminSessionQuery(queryClient)) return;
+    onError: async (error: ApiError, args, boundary) => {
+      if (!isCurrentAdminData(queryClient, boundary)) return;
       adminWriteDenied(queryClient, args.kind === 'grants' ? permissionGrantsListKey : permissionDeniesListKey, error);
       notify({ tone: 'error', message: errorMapper(error.envelope).message });
       if (error.code === 'conflict.permission_not_active' || error.code === 'not_found.record') {
