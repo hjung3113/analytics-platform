@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { scrollContainerOf } from '../visibleArea';
 
 /** ADR-0037: the least scroll budget a table keeps when the page leaves less room. */
@@ -94,18 +94,22 @@ function measure(viewport: HTMLElement): Fit {
  * a window resize: the scroll container, the page content (banners above/below, siblings), the sticky header, the
  * table root and the viewport itself.
  */
-export function useTableFit(section: { current: HTMLElement | null }): {
+export function useTableFit(section: { current: HTMLElement | null }, viewportPresent = true): {
   viewportRef: (node: HTMLDivElement | null) => void; cap: number | null; width: number | null;
 } {
-  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const viewport = useRef<HTMLDivElement | null>(null);
   const [fit, setFit] = useState<Fit | null>(null);
-  const viewportRef = useCallback((next: HTMLDivElement | null) => setNode(next), []);
+  const lastFit = useRef(fit);
+  const viewportRef = useCallback((next: HTMLDivElement | null) => { viewport.current = next; }, []);
   useLayoutEffect(() => {
-    if (!node) return;
+    const node = viewport.current;
+    if (!viewportPresent || !node) return;
     // Measure here (effect/observer), never inside the state updater: React may run updaters during render.
     const update = () => {
       const next = measure(node);
-      setFit(prev => prev && prev.cap === next.cap && prev.width === next.width ? prev : next);
+      if (lastFit.current?.cap === next.cap && lastFit.current.width === next.width) return;
+      lastFit.current = next;
+      setFit(next);
     };
     const boundary = node.closest('[data-platform-page-content]') ?? scrollContainerOf(node) ?? document.body;
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
@@ -133,6 +137,6 @@ export function useTableFit(section: { current: HTMLElement | null }): {
     mutations?.observe(boundary, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-table-auto-fit'] });
     window.addEventListener('resize', update);
     return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', update); };
-  }, [node, section]);
+  }, [viewportPresent, section]);
   return { viewportRef, cap: fit?.cap ?? null, width: fit?.width ?? null };
 }

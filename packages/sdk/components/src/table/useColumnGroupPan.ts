@@ -13,8 +13,8 @@ const NO_PAN_START = '[data-column-resizer], input, textarea, select, [contented
 const edgesAt = (offset: number, max: number): Edges => ({ left: offset > 0, right: offset < max });
 
 /** One table listener set; pointer frames mutate only a table CSS variable, with state committed at release. */
-export function useColumnGroupPan(input: PanGroup[]) {
-  const [node, setNode] = useState<HTMLDivElement | null>(null);
+export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean) {
+  const ref = useRef<HTMLDivElement | null>(null);
   // Value identity prevents listener teardown during edge-only renders and data reloads.
   const signature = JSON.stringify(input);
   const groups = useMemo(() => new Map((JSON.parse(signature) as PanGroup[]).map(group => {
@@ -25,20 +25,26 @@ export function useColumnGroupPan(input: PanGroup[]) {
   })), [signature]);
   const [offsets, setOffsets] = useState<Record<string, number>>({});
   const [edges, setEdges] = useState<Record<string, Edges>>({});
+  const currentEdges = useRef(edges);
   const live = useRef<Record<string, number>>({});
   useLayoutEffect(() => {
+    const node = ref.current;
+    if (!tablePresent || !node) return;
     const clamped = Object.fromEntries([...groups].map(([id, group]) => [id, clampGroupPan(offsets[id] ?? 0, group.content, group.width)]));
     live.current = clamped;
-    for (const [id, group] of groups) node?.style.setProperty(group.variable, `${clamped[id]}px`);
-    setOffsets(previous => Object.keys(previous).length === Object.keys(clamped).length && Object.entries(clamped).every(([id, value]) => previous[id] === value) ? previous : clamped);
-    setEdges(previous => {
-      const next = Object.fromEntries([...groups].map(([id, group]) => [id, edgesAt(clamped[id], group.max)]));
-      return Object.keys(previous).length === groups.size && Object.entries(next).every(([id, edge]) => previous[id]?.left === edge.left && previous[id]?.right === edge.right) ? previous : next;
-    });
-  }, [node, groups, offsets]);
+    for (const [id, group] of groups) node.style.setProperty(group.variable, `${clamped[id]}px`);
+    if (Object.keys(offsets).length !== groups.size || Object.entries(clamped).some(([id, value]) => offsets[id] !== value)) setOffsets(clamped);
+    const next = Object.fromEntries([...groups].map(([id, group]) => [id, edgesAt(clamped[id], group.max)]));
+    const previous = currentEdges.current;
+    if (Object.keys(previous).length !== groups.size || Object.entries(next).some(([id, edge]) => previous[id]?.left !== edge.left || previous[id]?.right !== edge.right)) {
+      currentEdges.current = next;
+      setEdges(next);
+    }
+  }, [tablePresent, groups, offsets]);
 
   useLayoutEffect(() => {
-    if (!node || groups.size === 0) return;
+    const node = ref.current;
+    if (!tablePresent || !node || groups.size === 0) return;
     let gesture: Gesture = { kind: 'idle' };
     let frame: number | null = null;
     let removeClick: (() => void) | undefined;
@@ -60,7 +66,9 @@ export function useColumnGroupPan(input: PanGroup[]) {
       const previous = edgeStates.get(group.id);
       if (previous?.left === edge.left && previous.right === edge.right) return;
       edgeStates.set(group.id, edge);
-      setEdges(previous => ({ ...previous, [group.id]: edge }));
+      const next = { ...currentEdges.current, [group.id]: edge };
+      currentEdges.current = next;
+      setEdges(next);
     };
     const commit = (group: Geometry, offset: number) => {
       paint(group, offset); updateEdges(group, offset);
@@ -167,6 +175,6 @@ export function useColumnGroupPan(input: PanGroup[]) {
       node.removeEventListener('keydown', key);
       node.removeEventListener('focusin', focus);
     };
-  }, [node, groups]);
-  return { ref: setNode, groups, edges };
+  }, [tablePresent, groups]);
+  return { ref, groups, edges };
 }

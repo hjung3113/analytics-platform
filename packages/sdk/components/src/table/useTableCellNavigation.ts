@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
+import { useRef, type FocusEvent, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import { gridKeyTarget } from '../grid/gridKeyTarget';
 import type { TableCell } from './PlatformDataTable';
 
@@ -51,7 +51,7 @@ export function useTableCellNavigation({ viewport, rows, columns, onFocusChange,
     return true;
   }
 
-  useLayoutEffect(() => {
+  function reconcileFocus() {
     const target = pending.current;
     if (target && (!rowIndices.has(target.row) || !columnIndices.has(target.column) || focus(target))) pending.current = null;
 
@@ -71,7 +71,7 @@ export function useTableCellNavigation({ viewport, rows, columns, onFocusChange,
     const tabStop = port.querySelector<HTMLElement>('[data-table-focus-column][tabindex="0"]');
     const replacement = tabStop && position(tabStop);
     if (!replacement || !focus(replacement)) port.focus({ preventScroll: true });
-  });
+  }
 
   function position(element: HTMLElement) {
     const row = rows[Number(element.closest<HTMLElement>('[data-table-focus-row]')?.dataset.tableFocusRow)];
@@ -143,6 +143,7 @@ export function useTableCellNavigation({ viewport, rows, columns, onFocusChange,
 
   return {
     rowIndices,
+    reconcileFocus,
     focusHandlers: { onFocusCapture: trackFocus, onBlurCapture: releaseFocus },
     props: (column: string, tabStop: boolean) => ({
       'data-table-focus-column': columnIndices.get(column), tabIndex: tabStop ? 0 : -1,
