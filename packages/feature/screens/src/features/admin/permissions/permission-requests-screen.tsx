@@ -1,7 +1,7 @@
+import { PermissionListNotice } from './permission-list-notice';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { PERMISSION_REVIEW_TEXT as COPY } from '../../../lib/copy/admin-permissions';
 import { permissionRequestStatusText } from '../../../lib/copy/enum-labels';
-import { ListStateMessage } from '../../../components/ListStateMessage';
 import { OutlineBadge } from '../../../ui/index';
 import { ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
 import type { ReactNode } from 'react';
@@ -45,9 +45,8 @@ export function PermissionRequestsScreen({
     managedSystemNames,
     approvalSystemNames,
     systemNamesRead,
-    isPending,
-    isError,
-    isDenied,
+    admin,
+    listQuery,
     handleTabChange,
     handleSelect,
     handleClose,
@@ -55,7 +54,7 @@ export function PermissionRequestsScreen({
   // #706 — counts are unknown until the requests read succeeds (covers
   // pending, error, and refetch-after-error without data); unknown must never
   // render as 0 (ListTabs renders badgeCount only when set).
-  const countsKnown = !isPending && !isError && !isDenied;
+  const countsKnown = admin.allowed && listQuery.isSuccess;
   const tabs: ListToolbarTab[] = permissionRequestTabs.map((tab) => ({
     value: tab.value,
     label: tab.label[lang],
@@ -109,17 +108,8 @@ export function PermissionRequestsScreen({
           aria-labelledby={`permission-request-tab-${activeTab}`}
           data-testid="permission-requests-list"
         >
-          {isPending ? (
-            <p className="p-6 text-sm text-text-muted">{COPY.loading[lang]}</p>
-          ) : null}
-          {isDenied || isError ? (
-            <p role="alert" className="p-6 text-sm text-text-danger-label">
-              {isDenied ? COPY.denied[lang] : COPY.error[lang]}
-            </p>
-          ) : null}
-          {!isPending && !isError && !isDenied && visibleRequests.length === 0 ? (
-            <ListStateMessage variant="empty" title={COPY.empty[lang]} />
-          ) : null}
+          <PermissionListNotice admin={admin} query={listQuery} empty={visibleRequests.length === 0}
+            copy={{ loading: COPY.loading[lang], denied: COPY.denied[lang], error: COPY.error[lang], empty: COPY.empty[lang] }} />
           {visibleRequests.map((request) => (
             <PermissionRequestRow
               key={request.id}

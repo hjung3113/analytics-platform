@@ -1,4 +1,4 @@
-import { ListStateMessage } from '../../../components/ListStateMessage';
+import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import { Button, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
@@ -55,10 +55,8 @@ export function PermissionGrantsScreen({
     cacheReturnedGrant,
     discardReturnedGrant,
     handleCreatedGrant,
-    isPending,
-    isError,
-    isDenied,
-    canManage,
+    admin,
+    listQuery,
     grantCountKnown,
     denyCountKnown,
     handleTabChange,
@@ -81,8 +79,8 @@ export function PermissionGrantsScreen({
   const directGrantTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   // A refused read hides the action; an open dialog stays closed after access returns.
   React.useEffect(() => {
-    if (!canManage) setDirectGrantOpen(false);
-  }, [canManage]);
+    if (!admin.allowed) setDirectGrantOpen(false);
+  }, [admin.allowed]);
   const selectionContext = `${activeTab}:${selectedId ?? ''}`;
   const currentSelectionContext = React.useRef(selectionContext);
   const screenMounted = React.useRef(false);
@@ -184,7 +182,7 @@ export function PermissionGrantsScreen({
               title: ADMIN_PERMISSIONS_COPY.activeTitle,
               subtitle: ADMIN_PERMISSIONS_COPY.listSubtitle,
             }),
-        actions: !canManage ? null : (
+        actions: !admin.allowed ? null : (
           <>
             <HostPrimaryAction>
               <Button
@@ -227,17 +225,7 @@ export function PermissionGrantsScreen({
           aria-labelledby={`permission-grant-tab-${activeTab}`}
           data-testid="permission-grants-list"
         >
-          {isPending ? (
-            <p className="p-6 text-sm text-text-muted">{ADMIN_PERMISSIONS_COPY.loading}</p>
-          ) : null}
-          {isDenied || isError ? (
-            <p role="alert" className="p-6 text-sm text-text-danger-label">
-              {isDenied ? ADMIN_PERMISSIONS_COPY.denied : ADMIN_PERMISSIONS_COPY.error}
-            </p>
-          ) : null}
-          {!isPending && !isError && !isDenied && visiblePermissions.length === 0 ? (
-            <ListStateMessage variant="empty" title={ADMIN_PERMISSIONS_COPY.empty} />
-          ) : null}
+          <PermissionListNotice admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={ADMIN_PERMISSIONS_COPY} />
           {visiblePermissions.map((permission) => (
             <ActivePermissionRow
               key={permission.item.id}

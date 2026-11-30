@@ -6,7 +6,6 @@ import {
   type AdminPermissionRequestRow,
   fetchPermissionRequestsAllViaClient,
 } from '../../../lib/api/permission-reads';
-import { isPermissionDenied } from '../../../lib/api/types';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
@@ -38,9 +37,8 @@ export function usePermissionRequestsConsole({
   managedSystemNames: Record<string, string>;
   approvalSystemNames: Record<string, string>;
   systemNamesRead: SystemNamesRead;
-  isPending: boolean;
-  isError: boolean;
-  isDenied: boolean;
+  admin: ReturnType<typeof useWorkspaceAdmin>;
+  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
   handleTabChange: (next: ReviewTab) => void;
   handleSelect: (id: string) => void;
   handleClose: () => void;
@@ -73,7 +71,6 @@ export function usePermissionRequestsConsole({
   const selectedId = search.selected ?? null;
   const hasAppliedInitialSelection = React.useRef(false);
   const admin = useWorkspaceAdmin();
-  const denied = (!admin.pending && !admin.failed && !admin.allowed) || isPermissionDenied(query.error);
   const allRequests = aggregatePermissionRequests(admin.allowed ? (query.data?.requests ?? NO_REQUESTS) : NO_REQUESTS);
   const visibleRequests =
     activeTab === 'all'
@@ -161,9 +158,8 @@ export function usePermissionRequestsConsole({
     managedSystemNames,
     approvalSystemNames,
     systemNamesRead: { isFetching: managedSystemsQuery.isFetching, retry: () => void managedSystemsQuery.refetch() },
-    isPending: !denied && (admin.pending || (admin.allowed && query.isPending)),
-    isError: admin.failed || query.isError,
-    isDenied: denied,
+    admin,
+    listQuery: query,
     handleTabChange,
     handleSelect,
     handleClose,

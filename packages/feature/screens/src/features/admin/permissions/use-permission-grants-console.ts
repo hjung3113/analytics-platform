@@ -4,7 +4,6 @@ import {
   useWorkspaceAdmin,
   writeAdminList,
 } from '../../../lib/api/admin-read-denial';
-import { isPermissionDenied } from '../../../lib/api/types';
 import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
@@ -48,10 +47,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   cacheReturnedGrant: (item: PermissionGrantAdminItem) => void;
   discardReturnedGrant: (id: string) => void;
   handleCreatedGrant: (id: string) => void;
-  isPending: boolean;
-  isError: boolean;
-  isDenied: boolean;
-  canManage: boolean;
+  admin: ReturnType<typeof useWorkspaceAdmin>;
+  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
   grantCountKnown: boolean;
   denyCountKnown: boolean;
   handleTabChange: (next: PermissionGrantTab) => void;
@@ -85,7 +82,6 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const activeTab: PermissionGrantTab = search.tab ?? 'grants';
   const selectedId = search.selected ?? null;
   const activeQuery = activeTab === 'grants' ? grantsQuery : deniesQuery;
-  const denied = (!admin.pending && !admin.failed && !admin.allowed) || isPermissionDenied(activeQuery.error);
   const grants = admin.allowed && !grantsQuery.isError ? (grantsQuery.data ?? []) : [];
   const denies = admin.allowed && !deniesQuery.isError ? (deniesQuery.data ?? []) : [];
   const visiblePermissions: ActivePermission[] =
@@ -136,6 +132,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   }
 
   function handleCreatedGrant(id: string): void {
+    if (!canReadAdminLists(queryClient)) return;
     initializedTabs.current.add('grants');
     write((prev) => {
       const { tab: _tab, selected: _selected, ...rest } = prev;
@@ -184,10 +181,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     cacheReturnedGrant,
     discardReturnedGrant,
     handleCreatedGrant,
-    isPending: !denied && (admin.pending || (admin.allowed && activeQuery.isPending)),
-    isError: admin.failed || activeQuery.isError,
-    isDenied: denied,
-    canManage: admin.allowed,
+    admin,
+    listQuery: activeQuery,
     grantCountKnown: admin.allowed && grantsQuery.isSuccess,
     denyCountKnown: admin.allowed && deniesQuery.isSuccess,
     handleTabChange,
