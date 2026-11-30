@@ -18,7 +18,7 @@
     "@ap/contracts": "workspace:*",
     "@ap/kernel": "workspace:*",
     "@ap/ui": "workspace:*",
-    "lucide-react": "^1.80.0"
+    "lucide-react": "^1.82.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",
