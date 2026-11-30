@@ -44,7 +44,7 @@ import { scopeMark } from '../lib/scopeMark.js';
 import { PermissionGate } from '../permissions/permission-gate.js';
 
 import { EditDialog, RegisterDialog } from './ManagedSystemsDialogs.js';
-import { useManagedSystemsRegistry } from './useManagedSystemsRegistry.js';
+import { useManagedSystemsRegistry, useManagedSystemsRequestsCount } from './useManagedSystemsRegistry.js';
 
 const SUBTITLE =
   '시스템은 권한과 집계의 기준 단위입니다. 기본 담당자·검토자, 분석 영역 매핑, 활성 상태를 관리합니다.';
@@ -53,8 +53,8 @@ export function ManagedSystemsAdminPage() {
   const { hostOwnsTitle } = useHostSeam();
   const [registerOpen, setRegisterOpen] = useState(false);
   const [includeArchived, setIncludeArchived] = useState(false);
-  // Keep the count observer mounted while the gate rechecks authority.
-  const registry = useManagedSystemsRegistry(includeArchived);
+  // Only the count observer stays mounted while the gate rechecks authority; the other registry reads live in the body.
+  const requestsCount = useManagedSystemsRequestsCount();
   const registerAction = (
     <PermissionGate capability="workspace.admin" fallback={null} loading={null}>
       <HostPrimaryAction>
@@ -71,7 +71,8 @@ export function ManagedSystemsAdminPage() {
     >
       <PermissionGate capability="workspace.admin">
         <ManagedSystemsBody
-          registry={registry}
+          includeArchived={includeArchived}
+          requestsCount={requestsCount}
           registerOpen={registerOpen}
           setRegisterOpen={setRegisterOpen}
           actions={<>
@@ -85,12 +86,14 @@ export function ManagedSystemsAdminPage() {
 }
 
 function ManagedSystemsBody({
-  registry,
+  includeArchived,
+  requestsCount,
   registerOpen,
   setRegisterOpen,
   actions,
 }: {
-  registry: ReturnType<typeof useManagedSystemsRegistry>;
+  includeArchived: boolean;
+  requestsCount: number | undefined;
   registerOpen: boolean;
   setRegisterOpen: (v: boolean) => void;
   actions: React.ReactNode;
@@ -118,9 +121,8 @@ function ManagedSystemsBody({
     resolved,
     listQuery,
     diagnosticsQuery,
-    requestsCount,
     invalidate,
-  } = registry;
+  } = useManagedSystemsRegistry(includeArchived);
   const armFocusFallback = useRestoreFocusAfterRefetch(listQuery.isFetching);
 
   return (

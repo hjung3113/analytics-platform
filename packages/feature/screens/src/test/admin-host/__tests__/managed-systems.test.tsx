@@ -18,7 +18,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { readAdminList } from '../../../lib/api/admin-read-denial';
 import { ApiError } from '../../../lib/api/types';
-import { useManagedSystemsRegistry } from '../../../features/admin/managed-systems/useManagedSystemsRegistry';
+import { useManagedSystemsRequestsCount } from '../../../features/admin/managed-systems/useManagedSystemsRegistry';
 import { type HostSeam, HostSeamProvider } from '../../../lib/host/host-seam';
 import { ManagedSystemsAdminPage } from '../screens';
 import { tanstackHost } from '../../host-adapters/lib/host/tanstack-host';
@@ -211,6 +211,83 @@ describe('/admin/managed-systems route', () => {
     }
   });
 
+  test('cancels an admin-only diagnostics read on confirmed loss so its late answer never reaches reapproval', async () => {
+    const system = { ...TABLEAU, id: '00000000-0000-4000-8000-0000000000a1' };
+    installFetch({ permissionState: 'approved', managedSystems: [system] });
+    const fetchRegistry = globalThis.fetch;
+    const staleWarning = {
+      managed_system_id: system.id,
+      workflow: 'voc',
+      responsibility: 'owner',
+      rule: 'managed_system_owner',
+      category: 'missing',
+      origin: 'configuration',
+      count: 1,
+      last_failed_at: null,
+    };
+    const lateAnswer = holdResponse();
+    const freshAnswer = holdResponse();
+    const diagnosticsSignals: Array<AbortSignal | undefined> = [];
+    let allow = true;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/me/permissions/check')) {
+        return jsonResponse(allow
+          ? { state: 'approved', decision: { allow: true } }
+          : { state: 'blocked_non_requestable', decision: { allow: false, reason: 'no_grant' } });
+      }
+      if (url.endsWith('/managed-systems/default-diagnostics')) {
+        diagnosticsSignals.push(init?.signal ?? undefined);
+        const first = diagnosticsSignals.length === 1;
+        await (first ? lateAnswer : freshAnswer).promise;
+        return jsonResponse({ items: first ? [staleWarning] : [] });
+      }
+      return fetchRegistry(input, init);
+    };
+    const { router, qc } = buildHarness({ initialPath: '/admin/managed-systems' });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    try {
+      await waitFor(() => {
+        expect(screen.getByTestId('managed-systems-registry')).toBeInTheDocument();
+        expect(diagnosticsSignals).toHaveLength(1);
+      });
+
+      allow = false;
+      await act(async () => {
+        await expect(readAdminList(qc, ['permission-grants', 'admin'], () =>
+          Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
+        )).rejects.toBeInstanceOf(ApiError);
+      });
+      await waitFor(() => expect(screen.queryByTestId('managed-systems-registry')).not.toBeInTheDocument());
+      expect(diagnosticsSignals[0]?.aborted).toBe(true);
+
+      await act(async () => lateAnswer.release());
+      await waitFor(() =>
+        expect(qc.getQueryState(['managed-system-default-diagnostics'])?.fetchStatus ?? 'idle').toBe('idle'));
+      expect(qc.getQueryData(['managed-system-default-diagnostics'])).toBeUndefined();
+
+      allow = true;
+      await act(async () => {
+        await qc.invalidateQueries({ queryKey: ['permission-check', 'workspace.admin', null] });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('managed-systems-registry')).toBeInTheDocument();
+        expect(diagnosticsSignals).toHaveLength(2);
+      });
+      expect(screen.queryByRole('button', { name: 'Tableau 설정 열기' })).not.toBeInTheDocument();
+    } finally {
+      unmount();
+      await act(async () => {
+        lateAnswer.release();
+        freshAnswer.release();
+      });
+    }
+  });
+
   test('hides a cached registry count after another admin list returns 403 and the permission check denies access', async () => {
     const response: FetchCase = { permissionState: 'approved', managedSystems: [TABLEAU], requestsCount: 3 };
     installFetch(response);
@@ -219,10 +296,10 @@ describe('/admin/managed-systems route', () => {
       queryKey: ['permission-check', 'workspace.admin', null],
       queryFn: async () => ({ state: response.permissionState, decision: { allow: response.permissionState === 'approved' } }),
     });
-    const { result } = renderHook(() => useManagedSystemsRegistry(false), {
+    const { result } = renderHook(() => useManagedSystemsRequestsCount(), {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
-    await waitFor(() => expect(result.current.requestsCount).toBe(3));
+    await waitFor(() => expect(result.current).toBe(3));
 
     response.permissionState = 'blocked_non_requestable';
     await act(async () => {
@@ -230,7 +307,7 @@ describe('/admin/managed-systems route', () => {
         Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
       )).rejects.toBeInstanceOf(ApiError);
     });
-    await waitFor(() => expect(result.current.requestsCount).toBeUndefined());
+    await waitFor(() => expect(result.current).toBeUndefined());
   });
 
   test('admin sees the registry, owner chip, area pill, and requests count', async () => {
