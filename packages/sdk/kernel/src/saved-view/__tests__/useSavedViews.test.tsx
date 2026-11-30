@@ -4,7 +4,7 @@ import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressStateId, buildQuery, emptyGlobal, groupId, spaceId, type AddressStateStore, type MenuView, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, usePlatform, useUnsavedGuard, type MenuPlatform, type SavedViewPanelsOutcome } from '../../index';
-import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useLeaveRequest, useSavedViews, useShareArrival, type SavedViews } from '../../host';
+import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useLeaveRequest, useMyMenus, useSavedViews, useShareArrival, type SavedViews } from '../../host';
 import { ScreenSavedViews, type InitialSavedView } from '../useSavedViews';
 import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities, ToastProbe, type FakeSavedViewStore as FakeStore } from '../../testing';
 import { at } from '../../test-support';
@@ -667,6 +667,60 @@ describe('saved view drill history (#3372)', () => {
     await traverse('forward', () => expect(host.pageParam('filter')).toBe('other'));
     if (withControl) expect(views.selected).toBeNull();
     expect(panelViewId).toBeNull();
+  });
+
+  it.each([
+    ['drill-only', {}, 'a'],
+    ['non-drill', { filter: 'other' }, null],
+  ] as const)('preserves the %s Forward decision when the first list retry succeeds', async (_case, extraPage, expected) => {
+    const store = createFakeStore([menuView({ id: 'a', context: { ...period, lineNames: ['L1'] } })]);
+    const list = vi.spyOn(store, 'list').mockRejectedValue(new Error('List unavailable'));
+    const chosen = createRegistry({ spaces: drillRegistry.spaces, groups: drillRegistry.groups, menus: [
+      ...drillRegistry.menus, menu('plain', '/plain', false),
+    ] });
+    const panelOpens = vi.fn<(outcome: SavedViewPanelsOutcome, id?: string) => void>();
+    panelViewId = null;
+    function Screen() {
+      const { open } = useMyMenus();
+      useSavedViewSupport(drillSupport);
+      host = useHostPlatform();
+      views = useSavedViews();
+      useSavedViewPanels({
+        value: null,
+        onOpen: (outcome, id) => { panelViewId = id ?? null; panelOpens(outcome, id); },
+        onViewIdChange: id => { panelViewId = id; },
+      });
+      return <button onClick={() => open?.('home', 'a', '/?scopeId=MEM')}>Open A from My Menus</button>;
+    }
+    const checkSelection = (id: string | null) => {
+      expect(views.selected?.view.id ?? null).toBe(id);
+      expect(panelViewId).toBe(id);
+    };
+
+    window.history.replaceState(null, '', '/plain');
+    render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })}
+      savedViews={store}><Screen /></PlatformProvider></I18nProvider>);
+    act(() => screen.getByRole('button', { name: 'Open A from My Menus' }).click());
+    await waitFor(() => {
+      expect(views.status).toBe('unavailable');
+      checkSelection('a');
+    });
+
+    act(() => host.setPage({ level: 'parent', ...extraPage }));
+    await traverse('back', () => expect(host.page).toEqual([]));
+    checkSelection('a');
+    await traverse('forward', () => {
+      expect(host.pageParam('level')).toBe('parent');
+      expect(host.pageParam('filter')).toBe('filter' in extraPage ? extraPage.filter : null);
+    });
+    expect(views.status).toBe('unavailable');
+    checkSelection(expected);
+
+    list.mockRestore();
+    act(() => views.refresh());
+    await waitFor(() => expect(views.status).toBe('ready'));
+    checkSelection(expected);
+    expect(panelOpens.mock.calls).toEqual([[heldPanels, 'a']]);
   });
 
   it('clears on an applied Context difference even with a drill path', async () => {
