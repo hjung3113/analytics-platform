@@ -34,7 +34,7 @@ declare module '#platform-assembly' {
    */
   export type AssemblyOutcome = Assembly | { redirect: string } | { screen: ReactNode };
   /** Synchronous in mock builds; the real assembly awaits the bootstrap, so the caller awaits either. */
-  export type CreateAssembly = ((o: { registry: Registry }) => AssemblyOutcome | Promise<AssemblyOutcome>) & {
+  export type CreateAssembly = ((o: { registry: Registry; basePath?: string }) => AssemblyOutcome | Promise<AssemblyOutcome>) & {
     /** Opt-in declarations for a development-only synthetic assembly fixture. */
     configureDeclarations?: (input: CreateRegistryInput) => CreateRegistryInput;
   };

@@ -21,7 +21,7 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
   installStaleChunkNotice();
   await startOrFail(root, async () => {
     const registry = buildRegistry(options.declarations);
-    const outcome = await Promise.resolve(options.createAssembly({ registry }));
+    const outcome = await Promise.resolve(options.createAssembly({ registry, basePath: options.basePath ?? '/' }));
     if ('redirect' in outcome) {
       (options.redirect ?? ((url: string) => window.location.replace(url)))(outcome.redirect);
       return;
