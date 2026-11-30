@@ -360,8 +360,9 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect.poll(() => query(page).get('from')).toBeTruthy();
     const period = query(page).get('from');
     const current = panel(page, 'current');
-    await expect(current.getByText('아직 조회하지 않았습니다', { exact: true })).toBeVisible();
-    const treeItems = panel(page, 'tree').getByRole('treeitem');
+    // Before the first read the page shows its idle state instead of the panels.
+    await expect(page.getByText('아직 조회하지 않았습니다', { exact: true })).toBeVisible();
+    const treeItems = page.getByRole('treeitem');
     await expect(treeItems).toHaveCount(0);
     expect(await requests()).toBe(0);
     await evidence(page, testInfo, 'hw-time-waiting-for-target');
