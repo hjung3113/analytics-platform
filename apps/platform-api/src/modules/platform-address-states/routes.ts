@@ -7,7 +7,9 @@ import type { AddressStatePutTier } from '../../lib/rate-limit-tiers.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
 import { bearerValue } from '../api-tokens/index.js';
 import type { SessionService } from '../auth/session-service.js';
-import { createAuthenticator, createSessionGuard, installPlatformTransport, requireCsrf } from '../platform-port/index.js';
+import {
+  createAuthenticator, createSessionGuard, installPlatformTransport, platformErrorHandler, requireCsrf,
+} from '../platform-port/index.js';
 import { createAddressStateService } from './service.js';
 
 const putCommand = z.object({
@@ -44,6 +46,16 @@ export const platformAddressStateRoutes: FastifyPluginAsync<Options> = async (ap
 
   app.post('/address-states/commands', {
     config: { rateLimit: false },
+    // Fastify refuses an oversized body before any hook below reads the command. Charge the ordinary tier on every
+    // error path; the limiter runs once per request, so a request a hook already charged is not charged again.
+    errorHandler: async (error, req, reply) => {
+      try {
+        await limitDefault(req, reply);
+      } catch (limited) {
+        return platformErrorHandler(limited as Error, req, reply);
+      }
+      return platformErrorHandler(error, req, reply);
+    },
     // The token gate is appended to this hook list and may reject before body parsing.
     onRequest: async (req, reply) => {
       if (bearerValue(req.headers.authorization) !== null || !req.cookies?.[SESSION_COOKIE_NAME]) {

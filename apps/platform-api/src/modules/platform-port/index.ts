@@ -22,4 +22,5 @@ export {
   createAuthenticator,
   createSessionGuard,
   installPlatformTransport,
+  platformErrorHandler,
 } from './transport.js';

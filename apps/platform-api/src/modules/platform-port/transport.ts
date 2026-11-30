@@ -53,33 +53,38 @@ export function installPlatformTransport(
     );
   }
 
-  // Plugin-scoped: sibling feature routes keep the root handler. Covers what can
-  // reach these routes — a thrown HttpError / rate-limit error with a known code,
-  // a 4xx from the framework, anything else as 500.
-  app.setErrorHandler((err, req, reply) => {
-    const rawCode = (err as { code?: string }).code;
-    const parsed = typeof rawCode === 'string' ? errorCodeSchema.safeParse(rawCode) : null;
-    if (parsed?.success) {
-      const status = statusForCode(parsed.data);
-      const detail = (err as { detail?: Record<string, unknown> }).detail;
-      if (status === 429 && typeof detail?.retry_after_seconds === 'number') {
-        reply.header('Retry-After', String(detail.retry_after_seconds));
-      }
-      return reply
-        .code(status)
-        .send({ code: parsed.data, message: err.message, ...(detail ? { detail } : {}) });
+  // Plugin-scoped: sibling feature routes keep the root handler.
+  app.setErrorHandler(platformErrorHandler);
+}
+
+/**
+ * The platform port's error answer. Covers what can reach these routes — a thrown HttpError / rate-limit error with a
+ * known code, a 4xx from the framework, anything else as 500. Exported so a route-level error handler can do its own
+ * step first and still answer in this shape.
+ */
+export function platformErrorHandler(err: Error, req: FastifyRequest, reply: FastifyReply) {
+  const rawCode = (err as { code?: string }).code;
+  const parsed = typeof rawCode === 'string' ? errorCodeSchema.safeParse(rawCode) : null;
+  if (parsed?.success) {
+    const status = statusForCode(parsed.data);
+    const detail = (err as { detail?: Record<string, unknown> }).detail;
+    if (status === 429 && typeof detail?.retry_after_seconds === 'number') {
+      reply.header('Retry-After', String(detail.retry_after_seconds));
     }
-    const timedOut = replyIfDbTimeout(err, req, reply);
-    if (timedOut) return timedOut;
-    const statusCode = (err as { statusCode?: unknown }).statusCode;
-    if (typeof statusCode === 'number' && statusCode >= 400 && statusCode <= 499) {
-      return reply
-        .code(statusForCode('validation.malformed_request'))
-        .send({ code: 'validation.malformed_request', message: 'malformed request' });
-    }
-    req.log.error({ err }, 'unhandled error');
-    return reply.code(500).send({ code: 'internal.unexpected', message: 'internal server error' });
-  });
+    return reply
+      .code(status)
+      .send({ code: parsed.data, message: err.message, ...(detail ? { detail } : {}) });
+  }
+  const timedOut = replyIfDbTimeout(err, req, reply);
+  if (timedOut) return timedOut;
+  const statusCode = (err as { statusCode?: unknown }).statusCode;
+  if (typeof statusCode === 'number' && statusCode >= 400 && statusCode <= 499) {
+    return reply
+      .code(statusForCode('validation.malformed_request'))
+      .send({ code: 'validation.malformed_request', message: 'malformed request' });
+  }
+  req.log.error({ err }, 'unhandled error');
+  return reply.code(500).send({ code: 'internal.unexpected', message: 'internal server error' });
 }
 
 export type Authenticate = (
