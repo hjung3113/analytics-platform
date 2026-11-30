@@ -14,7 +14,7 @@ import type { ChartRow } from './analysisChartData';
 import { chartDiagnostic } from './analysisChartData';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { chartPointKey, statusBorderColor, statusColor, statusKey, statusMarker, statusText, type ChartStatus } from './chartStatus';
-import { escapeHtml, itemTooltipDetail } from './chartText';
+import { escapeHtml } from './chartText';
 import { barStatusBackingSeries } from './chartStatusBacking';
 import { groupedRowText, rowGroupLayout, rowGroupSeries, rowLabel, type ChartRowGroups } from './chartRowGroups';
 import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories';
@@ -195,7 +195,8 @@ export type ChartOptionInput = {
   palette: ChartPalette;
   /** Stable and live: the tooltip calls it when it opens, so a consumer's new `valueFormat` never rebuilds the option. */
   valueFormat: (v: number) => string;
-  tooltipMode?: 'item';
+  /** Item mode resolves the installed option's raw index to a point before reading its live metadata. */
+  itemTooltipText?: (seriesId: string, x: string, value: number) => { category: string; detail: string } | undefined;
   /** Horizontal only. Set = row-pitch viewport: the frame scrolls the plot, so category zoom is off (one viewport model, 06 §16). */
   rowPitch?: number;
   /** Row-pitch plain rows only. Category-label gutter: absent = `ROW_LABEL_GUTTER`, a number = that width (px), 'auto' = the longest label, capped at `ROW_LABEL_GUTTER`. */
@@ -419,7 +420,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       symbol: 'circle', symbolSize: 1, itemStyle: { color: 'transparent', opacity: 1 },
       // The tooltip renderer is picked once from the global tooltip model (a series-level `renderMode` is ignored) and HTML mode sets a formatter's string as innerHTML.
       // The tip carries series names from server data, so the formatter escapes them (#1879).
-      tooltip: i.tooltipMode === 'item' ? { show: false } : { trigger: 'item', formatter: (p: { data?: { tip?: string } }) => escapeHtml(p.data?.tip ?? '') },
+      tooltip: i.itemTooltipText ? { show: false } : { trigger: 'item', formatter: (p: { data?: { tip?: string } }) => escapeHtml(p.data?.tip ?? '') },
       label: { show: true, position: 'right', fontSize: markFontSize, fontWeight: 'bold', color: palette.totalText },
       data: categories.flatMap(x => {
         const t = totals.get(x);
@@ -447,11 +448,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     const point = series?.points[p.dataIndex ?? series.points.findIndex(([x]) => x === p.name)];
     if (!series || !point || point[1] === null) return '';
     const [x, value] = point;
-    const axis = i.rightAxis && series.axis === 'right' ? i.rightAxis : i;
-    const category = x === other?.key ? other.groupLabel : groupedRowText(groups, x);
-    const detail = itemTooltipDetail(series.name, value, { valueFormat: axis.valueFormat, unit: series.unit?.trim() || axis.unit });
+    const text = i.itemTooltipText?.(series.id, x, value);
+    if (!text) return '';
     // ECharts provides the marker HTML from the rendered item's colour. The data text is escaped.
-    return `${escapeHtml(category)} · ${p.marker ?? ''}${escapeHtml(detail)}`;
+    return `${escapeHtml(text.category)} · ${p.marker ?? ''}${escapeHtml(text.detail)}`;
   }
   function rowTooltip(params: TooltipPoint[] | TooltipPoint) {
     const items = Array.isArray(params) ? params : [params];
@@ -501,7 +501,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false } : horizontal && i.rowPitch !== undefined ? { left: rowGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false }
       : { left: 52, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : {}) },
     ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: GRID_TOP, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface })] } : {}),
-    tooltip: i.tooltipMode === 'item' ? {
+    tooltip: i.itemTooltipText ? {
       trigger: 'item', confine: true, renderMode: 'html', textStyle: { fontSize: chartAxisFontSize() }, formatter: itemTooltip,
     } : {
       trigger: 'axis', confine: true, textStyle: { fontSize: chartAxisFontSize() },
@@ -531,7 +531,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         const right = i.rightAxis && s.axis === 'right' ? i.rightAxis : null;
         const axis = right ?? i;
         const unit = s.unit?.trim() || axis.unit;
-        const itemLine = i.tooltipMode === 'item' && kind === 'line';
+        const itemLine = i.itemTooltipText && kind === 'line';
         const showSymbols = itemLine || i.selectedPointKeys !== undefined && (lineSymbolShown(s.points.length)
           || s.points.some(([x]) => selectedPoints.has(chartPointKey({ seriesId: s.id, x }))));
         const datum = (x: string, y: number | null) => {
