@@ -538,16 +538,20 @@ function useSavedViewController(
     if (traversal !== pendingTraversal.current?.arrival) {
       pendingTraversal.current = traversal && { arrival: traversal, selection };
     }
-    // A Scope switch hides the old list. Keep the accepted arrival until the current list can decide the selection.
-    if (!enabled || !support || blocked || loaded?.status !== 'ready') return;
+    if (!enabled || !support || blocked) return;
     const accepted = pendingTraversal.current;
     const traversing = accepted?.selection === selection;
+    const listReady = loaded?.status === 'ready';
+    // A current snapshot can decide history while the list is unavailable. After a Scope switch, wait for revalidation.
+    if (!listReady && (!traversing || selected === null)) return;
     if (accepted) pendingTraversal.current = { arrival: accepted.arrival, selection: null };
 
-    const arriving = entered.current !== entryGen;
-    entered.current = entryGen;
-    const scopeChanged = panelScope.current !== host.global.scopeId;
-    panelScope.current = host.global.scopeId;
+    const arriving = listReady && entered.current !== entryGen;
+    const scopeChanged = listReady && panelScope.current !== host.global.scopeId;
+    if (listReady) {
+      entered.current = entryGen;
+      panelScope.current = host.global.scopeId;
+    }
     if (arriving && sidebarPick) return;
 
     let comparison = support;
@@ -567,7 +571,7 @@ function useSavedViewController(
       }
       return;
     }
-    if (arriving && mode === 'legacy' && !explicitEntry && loaded.defaultId !== null) void apply(loaded.defaultId, 'default');
+    if (arriving && mode === 'legacy' && !explicitEntry && loaded?.defaultId != null) void apply(loaded.defaultId, 'default');
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `differs` is rebuilt every render from `applied`/`anchor`, both listed
   }, [enabled, support, blocked, loaded, entryGen, rearmed, selected, selectedId, applied, anchor, apply, clearSelection, mode, explicitEntry, slots, panelSlots, host.global.scopeId, sidebarPick, menu, menuId, traversal, selection]);
 

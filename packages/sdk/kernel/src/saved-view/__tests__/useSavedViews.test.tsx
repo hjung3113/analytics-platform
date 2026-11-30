@@ -633,6 +633,42 @@ describe('saved view drill history (#3372)', () => {
     expect(views.selected).toBeNull();
   });
 
+  it.each(['failed list', 'no control'] as const)('clears the selected view on a differing Forward with %s', async variant => {
+    const withControl = variant === 'failed list';
+    const store = createFakeStore([saved('a')], withControl ? {} : { 'u1:home': 'a' });
+    if (withControl) vi.spyOn(store, 'list').mockRejectedValue(new Error('List unavailable'));
+    panelViewId = null;
+    function Control() {
+      views = useSavedViews();
+      return null;
+    }
+    function Screen() {
+      useSavedViewSupport(support);
+      host = useHostPlatform();
+      useSavedViewPanels({
+        value: null,
+        onOpen: (_, id) => { panelViewId = id ?? null; },
+        onViewIdChange: id => { panelViewId = id; },
+      });
+      return <>{withControl ? <Control /> : null}</>;
+    }
+    mountAutoApply(store, Screen, withControl ? query(['L2']) : '');
+    if (withControl) {
+      await waitFor(() => expect(views.status).toBe('unavailable'));
+      await pick('a');
+      expect(views.selected?.view.id).toBe('a');
+    }
+    await waitFor(() => expect(panelViewId).toBe('a'));
+    if (!withControl) expect(store.reads).not.toContain('list');
+
+    act(() => host.setPage({ filter: 'other' }));
+    await traverse('back', () => expect(host.pageParam('filter')).toBeNull());
+    expect(panelViewId).toBe('a');
+    await traverse('forward', () => expect(host.pageParam('filter')).toBe('other'));
+    if (withControl) expect(views.selected).toBeNull();
+    expect(panelViewId).toBeNull();
+  });
+
   it('clears on an applied Context difference even with a drill path', async () => {
     await openDrill();
     act(() => host.setGlobal({ lineNames: ['L2'] }));
@@ -834,6 +870,47 @@ describe('saved view drill history (#3372)', () => {
     const expected = arrival === 'Back' || arrival === 'confirmed Back fallback' ? 'a' : null;
     expect(views.selected?.view.id ?? null).toBe(expected);
     expect(panelViewId).toBe(expected);
+  });
+
+  it('clears on a second Back from a still unresolved short address to an unscoped drill', async () => {
+    window.localStorage.clear();
+    const full = '/' + buildQuery({ ...emptyGlobal, ...period, lineNames: ['L1'], scopeId: 'MEM' }, [['level', 'cold']]);
+    const id = addressStateId(full);
+    const held = deferred();
+    const open = vi.fn<AddressStateStore['open']>(async () => {
+      await held.promise;
+      return { ok: true, value: { href: full } };
+    });
+    const addressStates: AddressStateStore = { open, put: async href => ({ ok: true, value: { id: addressStateId(href) } }) };
+    const { panelOpens } = mountTraversal({ url: '/', addressStates });
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await pick('a');
+    expect(panelViewId).toBe('a');
+    act(() => host.setPage({ level: 'unscoped' }));
+    const destination = host.appliedUrl;
+    expect(host.global.scopeId).toBeNull();
+    act(() => host.setPage({ level: 'placeholder' }));
+    const { apIdx, apSeg } = window.history.state;
+    window.history.replaceState({ apIdx, apSeg }, '', '/?s=' + id);
+    act(() => host.setPage({ level: 'departure' }));
+    panelOpens.mockClear();
+
+    await traverse('back', () => expect(host.platformScreen).toBe('share'));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal)));
+    await traverse('back', () => {
+      expect(host.appliedUrl).toBe(destination);
+      expect(host.pageParam('level')).toBe('unscoped');
+      expect(host.global.scopeId).toBeNull();
+      expect(views.status).toBe('ready');
+    });
+    await act(async () => {
+      held.release();
+      await open.mock.results[0]?.value;
+    });
+    expect(host.appliedUrl).toBe(destination);
+    expect(views.selected).toBeNull();
+    expect(panelViewId).toBeNull();
+    expect(panelOpens).not.toHaveBeenCalled();
   });
 
   it('does not reselect a view after explicit clear and Back', async () => {
