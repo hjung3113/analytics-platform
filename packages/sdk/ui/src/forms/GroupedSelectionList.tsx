@@ -6,6 +6,7 @@ import { RadioGroup, RadioGroupItem } from '../components/shadcn/radio-group';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/shadcn/tooltip';
 import { StatusBadge, type Tone } from '../components/StatusBadge';
 import { cn } from '../utils/cn';
+import { RequiredMark } from './FieldLabel';
 import { SearchInput } from './SearchInput';
 
 export type GroupedSelectionItem = {
@@ -82,6 +83,10 @@ export type GroupedSelectionListProps = GroupedSelectionCommonProps & (
     /** List every item a preset would add under it, with no ellipsis. Default off: the description stays in the tooltip. */
     presetPreview?: boolean }
   | { mode: 'single'; value: string | null; onChange: (id: string) => void; presets?: never; selectionSummary?: never; presetPreview?: never;
+    /** Marks the radio group as required and adds a visible mark to a lone field heading. */
+    required?: boolean;
+    'aria-invalid'?: boolean;
+    'aria-describedby'?: string | undefined;
     /** `field`: a form field whose checked radio already shows the choice. No «선택: …» line and no sticky band; a lone
      * group's heading sits above the search, so the order reads title → search → rows. Default `sticky`. */
     header?: 'sticky' | 'field' }
@@ -160,7 +165,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     </>;
   } else if (fieldHeader) {
     header = <div className="space-y-2">
-      {loneGroup ? <h3 id={`${prefix}-group-${loneGroup.id}`} className="border-b border-border-subtle pb-1 text-sm font-semibold">{loneGroup.label}</h3> : null}
+      {loneGroup ? <h3 id={`${prefix}-group-${loneGroup.id}`} className="border-b border-border-subtle pb-1 text-sm font-semibold">{loneGroup.label}{props.required ? <RequiredMark mark="text" /> : null}</h3> : null}
       {searchField}
     </div>;
   } else {
@@ -219,7 +224,8 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     <div id={`${prefix}-hidden`} className="space-y-4">{hiddenRows}</div>
   </div> : null;
   const body = props.mode === 'single'
-    ? <RadioGroup aria-label={props['aria-label']} value={props.value ?? ''} onValueChange={id => { if (enabled.has(id)) props.onChange(id); }}>{rows}{fold}</RadioGroup>
+    ? <RadioGroup aria-label={props['aria-label']} required={props.required} aria-invalid={props['aria-invalid']} aria-describedby={props['aria-describedby']}
+      value={props.value ?? ''} onValueChange={id => { if (enabled.has(id)) props.onChange(id); }}>{rows}{fold}</RadioGroup>
     : <div role="group" aria-label={props['aria-label']} className="space-y-4">{rows}{fold}</div>;
   return <div className="space-y-4 break-keep">{header}{filtered.length === 0 && hiddenCount === 0 ? <p className="text-sm text-text-secondary">{copy.empty}</p> : null}{body}</div>;
 }

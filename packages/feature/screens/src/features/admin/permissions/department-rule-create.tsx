@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, GroupedSelectionList, Input, Label, PanelSectionTitle, useImeEnterGuard } from '@ap/ui';
+import { Button, FieldLabel, GroupedSelectionList, Input, PanelSectionTitle, useImeEnterGuard } from '@ap/ui';
 import { isCapability, isSensitiveCapability, type DeclaredCapabilityItem } from '@ap/feature-shared';
 import { PermissionScopeTargetFields, scopeTargetMissing, type PermissionScopeTargetDraft } from '../../../components/PermissionScopeTargetFields';
 import { declaredCapabilitiesKey, fetchDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
@@ -117,8 +117,12 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
   const body = (
     <form id={id} onSubmit={submit} noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="flex flex-col gap-4 break-keep">
       <div className="flex flex-col gap-2">
-        <Label htmlFor={`${id}-department`}>{COPY.department}</Label>
+        <FieldLabel htmlFor={`${id}-department`} required requiredMark="text">
+          <span id={`${id}-department-label`}>{COPY.department}</span>
+        </FieldLabel>
         <Input id={`${id}-department`} value={department} disabled={isPending}
+          aria-labelledby={`${id}-department-label`}
+          aria-required="true"
           aria-invalid={departmentError !== undefined}
           aria-describedby={departmentError ? `${id}-department-error` : undefined}
           onChange={event => { setDepartment(event.target.value); setDepartmentError(undefined); writes.reset(); }} />
@@ -132,10 +136,11 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
       {groupReady && operatorGroups.length === 0 ? <p>{COPY.groupEmpty}</p> : null}
       {groupReady && operatorGroups.length > 0 ? (
         <fieldset disabled={isPending}>
-          <GroupedSelectionList mode="single" header="field" density="compact" aria-label={COPY.group}
+          <GroupedSelectionList mode="single" header="field" density="compact" aria-label={COPY.group} required
+            aria-invalid={groupError} aria-describedby={groupError ? `${id}-group-error` : undefined}
             groups={[{ id: 'operator', label: COPY.group, items: groupChoices(operatorGroups, declared.data) }]}
             value={groupId} onChange={selectGroup} />
-          {groupError ? <p role="alert" className="text-xs text-text-danger-label">{COPY.groupRequired}</p> : null}
+          {groupError ? <p id={`${id}-group-error`} role="alert" className="text-xs text-text-danger-label">{COPY.groupRequired}</p> : null}
         </fieldset>
       ) : null}
       {selected ? (
