@@ -31,6 +31,7 @@ buildShareLink | function | function buildShareLink({ kind, route, global, page,
 captureApplied | function | function captureApplied(applied: Applied, support: SupportedKeys): SavedState
 drillHistorySummary | function | function drillHistorySummary(drill: @ap/contracts#MenuMeta['drill'], page: readonly @ap/contracts#Pair[], lang: @ap/kernel#Lang): { key: string; label: string; value: string; }[]
 hasDotSegment | function | function hasDotSegment(pathname: string): boolean
+hasRequiredContextAlternative | function | function hasRequiredContextAlternative(keys: readonly @ap/contracts#ContextKey[], menu: PresetMenu, page: readonly @ap/contracts#Pair[], global: @ap/contracts#GlobalContext): boolean
 isChunkLoadFailure | function | function isChunkLoadFailure(error: unknown): boolean
 isImplementedMenu | function | function isImplementedMenu(menu: @ap/kernel#MenuEntry): boolean
 isTransientReadError | function | function isTransientReadError(error: unknown): boolean
@@ -73,6 +74,7 @@ MyMenuPick | type | type MyMenuPick = OpenMyMenuOptions & { accept?: () => void;
 OpenMyMenu | type | type OpenMyMenu = (menuId: string, viewId: string, href: string, options?: OpenMyMenuOptions) => void
 OpenMyMenuOptions | type | type OpenMyMenuOptions = { focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onOutcome?: (outcome: @ap/kernel/host#SelectOutcome) => void; }
 PaletteSession | type | type PaletteSession = { claim: (owner: symbol) => void; isCurrent: () => boolean; isSelecting: () => boolean; opener: HTMLElement | null; release: (owner: symbol) => void; select: () => void; }
+PresetMenu | type | type PresetMenu = Pick<@ap/kernel#MenuEntry, 'conditionPreset' | 'conditionPresets'> | null | undefined
 PreviewDisclosureDismissal | type | type PreviewDisclosureDismissal = (target: Node) => void
 PreviewGestureHandler | type | type PreviewGestureHandler = (target: Element, key?: string) => boolean
 RefreshEpochs | type | type RefreshEpochs = { bump: (endpointIds: readonly string[]) => void; get: (endpointId: string) => number; subscribe: (listener: () => void) => () => void; total: () => number; }
