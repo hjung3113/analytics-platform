@@ -24,6 +24,7 @@ export function columnGroupModel(columns: readonly { id: string; columnGroup?: r
 export type ColumnGroupModel = ReturnType<typeof columnGroupModel>;
 
 type LayoutInput<T> = {
+  tablePresent: boolean;
   table: Table<T>;
   model: ColumnGroupModel;
   /** Widths the user dragged; such a column never takes fill width. */
@@ -37,7 +38,7 @@ type LayoutInput<T> = {
  * Column layout of the displayed columns (#2418, #1166): fill shares, declared group widths, pin offsets, group edges and the
  * clip box that pans a width group. The table body only reads the result.
  */
-export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, columnDividers }: LayoutInput<T>) {
+export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, columnDividers, tablePresent }: LayoutInput<T>) {
   const { paths, hasColumnGroups, groupWidth, inWidthGroup } = model;
   // Fill (#1166): a table narrower than its scrollport hands the leftover width to the columns nobody fixed — not the checkbox/action
   // columns, not left-pinned columns (their offsets are sums of widths) and not columns the user resized. Proportional to base width;
@@ -69,7 +70,7 @@ export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, column
   const pan = useColumnGroupPan(displayedUnits(displayedColumns, displayedPath).flatMap(unit => {
     const width = unit.kind === 'group' ? groupWidth(unit.id) : undefined;
     return unit.kind === 'group' && width !== undefined ? [{ id: unit.id, width, widths: unit.leaves.map(widthOf) }] : [];
-  }));
+  }), tablePresent);
   const displayedSize = (columns: readonly Column<T>[]) => displayedWidth(columns, displayedPath, widthOf, groupWidth);
   const leftOffset = (column: Column<T>) => {
     const group = paths.get(column.id)?.[0];

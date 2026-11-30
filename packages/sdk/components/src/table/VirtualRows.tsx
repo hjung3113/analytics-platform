@@ -4,17 +4,18 @@ import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 export type VirtualRowsHandle = { scrollToIndex: (index: number) => void };
 
 /**
- * The table's virtual row area. The virtualizer re-renders its host on every scroll and row measure, so it lives here: scrolling
- * re-renders these rows only, never the toolbar, header or pager around them (#2813). `renderItem` is the table's own row render.
- * `onMounted` (grid tables only) hears the mounted item keys when the range changes, so the table re-renders then and only then.
+ * The table's virtual row area. The sticky row and body share one range for grid tab stops.
+ * Column headers, toolbar and pager stay outside the virtualizer's scroll updates (#2813).
  */
-export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, onMounted, renderItems }: {
+export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, onLayout, renderHeader, placeholder, renderItems }: {
   count: number;
   getKey: (index: number) => string;
   scrollElement: RefObject<HTMLDivElement | null>;
   rowHeight: number;
   handle: Ref<VirtualRowsHandle>;
-  onMounted?: (keys: readonly string[]) => void;
+  onLayout?: () => void;
+  renderHeader: (mounted: readonly string[]) => ReactNode;
+  placeholder?: ReactNode;
   /** Renders the mounted items; `mounted` is their keys in this same render, so row state derived from the range is never a frame late. */
   renderItems: (items: VirtualItem[], measure: (node: Element | null) => void, mounted: readonly string[]) => ReactNode;
 }) {
@@ -23,8 +24,10 @@ export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, o
   useImperativeHandle(handle, () => ({ scrollToIndex: index => virtual.scrollToIndex(index, { align: 'center' }) }), [virtual]);
   const items = virtual.getVirtualItems();
   const keys = items.map(item => getKey(item.index));
-  const range = JSON.stringify(keys);
-  useLayoutEffect(() => { onMounted?.(keys); }, [range, onMounted]); // eslint-disable-line react-hooks/exhaustive-deps -- `range` is `keys` by value
-  // eslint-disable-next-line shadcn/no-inline-styles -- total row height comes from the virtualizer at runtime
-  return <div role="rowgroup" className="relative" style={{ height: virtual.getTotalSize() }}>{renderItems(items, virtual.measureElement, keys)}</div>;
+  useLayoutEffect(() => { onLayout?.(); });
+  return <>
+    {renderHeader(keys)}
+    {/* eslint-disable-next-line shadcn/no-inline-styles -- total row height comes from the virtualizer at runtime */}
+    {placeholder ?? <div role="rowgroup" className="relative" style={{ height: virtual.getTotalSize() }}>{renderItems(items, virtual.measureElement, keys)}</div>}
+  </>;
 }

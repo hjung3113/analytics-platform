@@ -89,3 +89,34 @@ describe('PlatformDataTable scroll (#2813)', () => {
     delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo;
   });
 });
+
+it('discards an unmounted keyboard target when the Context changes', async () => {
+  const scrollToMethod = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
+  const onSelectCell = vi.fn();
+  const fixture = (filterKey: string) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <PlatformDataTable title="T" ariaLabel="table" columns={columns} getRowId={r => r.id} rows={ROWS}
+      preferenceKey="scroll-grid-context" pageSize={300} height={420} filterKey={filterKey}
+      selectedCell={{ row: 'r0', column: 'value' }} onSelectCell={onSelectCell} />
+  </PlatformProvider></I18nProvider>;
+  try {
+    const view = render(fixture('first'));
+    await screen.findByText('row 0');
+    const first = view.container.querySelector<HTMLElement>('[data-row-id="r0"] [data-column="value"]')!;
+    const lastCell = () => view.container.querySelector('[data-row-id="r299"] [data-column="value"]');
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: 'End', ctrlKey: true });
+    expect(onSelectCell).toHaveBeenCalledWith({ row: 'r299', column: 'value' });
+    expect(lastCell()).not.toBeInTheDocument();
+    view.rerender(fixture('second'));
+    expect(first).toHaveFocus();
+
+    await scrollTo(299 * ROW_HEIGHT);
+    expect(lastCell()).toBeInTheDocument();
+    expect(lastCell()).not.toHaveFocus();
+  } finally {
+    cleanup();
+    if (scrollToMethod) Object.defineProperty(HTMLElement.prototype, 'scrollTo', scrollToMethod);
+    else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo;
+  }
+});
