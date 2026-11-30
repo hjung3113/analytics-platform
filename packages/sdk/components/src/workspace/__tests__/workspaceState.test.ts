@@ -90,6 +90,39 @@ describe('normalizeWorkspaceState', () => {
     expect(normalizeWorkspaceState(JSON.parse(JSON.stringify(good)), spec)).toEqual(good);
   });
 
+  it('splits only the anchor width when a panel joins and returns the width when it leaves', () => {
+    const base: WorkspaceSpec = {
+      ...spec, panelIds: ['selector', 'trend'], panelSplits: { detail: { before: 'trend', share: 25 } },
+    };
+    const saved = withLayout({ type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend'])] });
+    const joined = normalizeWorkspaceState(saved, { ...base, panelIds: [...base.panelIds, 'detail'] });
+    expect(groupsOf(joined.layout)).toEqual([['selector'], ['detail'], ['trend']]);
+    expect(joined.layout).toMatchObject({ sizes: [40, 15, 45] });
+    expect(normalizeWorkspaceState(joined, base).layout).toMatchObject({ sizes: [40, 60] });
+  });
+
+  it('assigns the declared fit share to a joining bottom row and preserves the existing widths', () => {
+    const saved = withLayout({ type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend'])] });
+    const joined = normalizeWorkspaceState(saved, {
+      ...spec, panelIds: ['selector', 'trend', 'detail'], below: ['detail'], panelSplits: { detail: { below: 40 } },
+    });
+    expect(topLevelRows(joined.layout).map(groupsOf)).toEqual([[['selector'], ['trend']], [['detail']]]);
+    expect(joined.layout).toMatchObject({ sizes: [60, 40], children: [{ sizes: [40, 60] }, {}] });
+  });
+
+  it.each([
+    [['selector', 'trend', 'detail'], [25, 50, 25]],
+    [['detail', 'selector', 'trend'], [25, 25, 50]],
+  ] as const)('returns a rearranged split’s width to its anchor in row %j', (ids, sizes) => {
+    const reordered = withLayout({ type: 'branch', dir: 'row', sizes, children: ids.map(id => group([id])) });
+    const base: WorkspaceSpec = {
+      ...spec, panelIds: ['selector', 'trend'], panelSplits: { detail: { before: 'trend', share: 25 } },
+    };
+    const live = normalizeWorkspaceState(reordered, { ...base, panelIds: [...ids] });
+    expect(updateWorkspacePanels(live, base, []).layout).toMatchObject({ sizes: [25, 75] });
+    expect(normalizeWorkspaceState(reordered, base, { fromStorage: true }).layout).toMatchObject({ sizes: [25, 75] });
+  });
+
   it.each<[string, unknown]>([
     ['undefined', undefined],
     ['null', null],

@@ -45,7 +45,7 @@ it.each(['pointer', 'keyboard'])('marks the default HW Time source panel and bar
   const current = screen.getByTestId('hw-current');
   expect(current.closest('[data-dock-panel="current"]')).not.toBeNull();
   expect([...document.querySelectorAll('[data-dock-panel]')].map(panel => panel.getAttribute('data-dock-panel')).sort())
-    .toEqual(['current', 'previous', 'tree', 'trend']);
+    .toEqual(['current', 'default-trend', 'previous', 'tree']);
   const chip = within(screen.getByRole('group', { name: '분석 선택' }));
   const clear = chip.getByRole('button', { name: /선택 지우기/ });
   const icon = chip.getByRole('img');

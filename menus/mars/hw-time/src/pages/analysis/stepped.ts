@@ -5,6 +5,10 @@ import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { disabledReason, panelDeclarations, workspacePanelContext } from './panelDeclaration';
 
 export type Step = 1 | 2 | 3 | 4;
+export const PREVIOUS_CHART_SHARE = 34;
+export const DEFAULT_TREND_SHARE = 40;
+export const DEFAULT_TREND_SLOT = 'default-trend';
+export const HW_TIME_WORKSPACE_KEY = 'hw-time-v2';
 export const CATALOG_IDS = Object.keys(panelDeclarations) as (keyof typeof panelDeclarations)[];
 export type CatalogId = typeof CATALOG_IDS[number];
 type Checks = ReturnType<HwTimeFilter['selectionFor']>;
@@ -27,12 +31,12 @@ export function stepPreset(step: Step, extras: readonly string[] = []): PanelWor
   const currentPanels = ['current', ...extras.filter(id => id !== 'current' && !(step === 4 && id === 'trend'))];
   // The left hierarchy is about 220px in the approved 1440px desktop capture. The remaining space is 34:66.
   const charts = step === 1 ? { type: 'group' as const, panels: currentPanels }
-    : { type: 'branch' as const, dir: 'row' as const, sizes: [34, 66], children: [{ type: 'group' as const, panels: ['previous'] }, { type: 'group' as const, panels: currentPanels }] };
+    : { type: 'branch' as const, dir: 'row' as const, sizes: [PREVIOUS_CHART_SHARE, 100 - PREVIOUS_CHART_SHARE], children: [{ type: 'group' as const, panels: ['previous'] }, { type: 'group' as const, panels: currentPanels }] };
   const top = {
     type: 'branch', dir: 'row', sizes: [20, 80], children: [{ type: 'group', panels: ['tree'] }, charts],
   } satisfies PanelWorkspacePreset['layout'];
   const layout: PanelWorkspacePreset['layout'] = step === 4
-    ? { type: 'branch', dir: 'column', sizes: [60, 40], children: [top, { type: 'group', panels: ['trend'] }] } : top;
+    ? { type: 'branch', dir: 'column', sizes: [100 - DEFAULT_TREND_SHARE, DEFAULT_TREND_SHARE], children: [top, { type: 'group', panels: [DEFAULT_TREND_SLOT] }] } : top;
   return { id: 'step', label: HW_TIME_WORKSPACE_MESSAGES.defaultLayout, layout };
 }
 export function workspaceOptions(step: Step): PanelOption[] {

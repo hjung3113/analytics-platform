@@ -236,8 +236,8 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   /** Controlled visibility includes current and comparison series IDs. */
   visibleSeriesIds?: readonly string[];
   onVisibleSeriesChange?: (ids: string[]) => void;
-  /** Drill callback for double-click, Enter and the point picker. The legacy `on` field is retained for source compatibility. */
-  pointActivation?: { on: 'click' | 'dblclick'; onActivate: (point: ChartPoint) => void };
+  /** Drill callback for double-click, Enter and the point picker. `skipBasisOnDoubleClick` sends a pointer double-click directly to the callback. The legacy `on` field is retained for source compatibility. */
+  pointActivation?: { on: 'click' | 'dblclick'; onActivate: (point: ChartPoint) => void; skipBasisOnDoubleClick?: boolean };
   /** A list, or a function of the selected point evaluated when the menu opens. `지점 동작` is disabled while the list for the selected point is empty. */
   pointActions?: readonly ChartPointAction[] | ((point: ChartPoint) => readonly ChartPointAction[]);
   /** Points for which this returns false are not offered by the point selector, never reached by the keyboard picker, and ignored on click, double-click and context menu. Keep the function stable (memoize it), like `series`. */
@@ -702,8 +702,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     frame = requestAnimationFrame(refresh);
     return () => cancelAnimationFrame(frame);
   }, [basisPoint, measureBasis, resolveBasisMark, revealPendingBasis]);
-  const activatePoint = useCallback((point: ChartPoint, options?: { reveal: boolean }) => {
-    if (basisDrill) {
+  const activatePoint = useCallback((point: ChartPoint, options?: { reveal?: boolean; source?: 'double-click' }) => {
+    const skipBasis = options?.source === 'double-click' && pointActivation?.skipBasisOnDoubleClick === true;
+    if (basisDrill && !skipBasis) {
       const index = basisBarIndex(point);
       const value = index >= 0 && basisDrill.value(point);
       if (value) {
@@ -1175,7 +1176,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     dblclick: (params: PointEvent) => {
       if (zoomOnly || brushMode || !canDrill) return;
       const point = eventPoint(params);
-      if (point) { setSelectedPointKey(chartPointKey(point)); activatePoint(point); }
+      if (point) {
+        setSelectedPointKey(chartPointKey(point));
+        activatePoint(point, { source: 'double-click' });
+      }
     },
     contextmenu: (params: PointEvent) => {
       if (brushMode || !hasPointActions) return;

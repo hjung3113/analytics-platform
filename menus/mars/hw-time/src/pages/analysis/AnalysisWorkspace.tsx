@@ -24,7 +24,7 @@ import { DistributionPanel } from './DistributionPanel';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
 import { heatmapValues, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
 import { buildSavedPanels, defaultPanels, defaultTableInput, exceedsPanelLimit, fillsTablePin, followPanel, heldOf, heldOutput, heldSourceFor, heldTableInput, isEquipmentOutput, isHeldSource, keepHeld, newPanelInstance, newFollowingTable, instanceSlot, keepPinned, noPanels, planAdd, planTableHold, preserveFollowingTable, SAME_PANEL_MAX, withFollowingTable, withFollowingTableAt, type AddedPanel, type AddIntent, type CustomPanels, type PanelConfiguration } from './heldPanels';
-import { CATALOG_IDS, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, stepPreset, workspaceOptions, type CatalogId, type Step } from './stepped';
+import { CATALOG_IDS, DEFAULT_TREND_SHARE, DEFAULT_TREND_SLOT, HW_TIME_WORKSPACE_KEY, PREVIOUS_CHART_SHARE, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, stepPreset, workspaceOptions, type CatalogId, type Step } from './stepped';
 import { panelDeclarations, panelRunTarget, projectDisplayInputs, projectQueryInputs, workspacePanelContext } from './panelDeclaration';
 
 import { RecipePanel } from './RecipeFace';
@@ -70,7 +70,11 @@ function Hierarchy({ filter, currentId, onDrill }: { filter: HwTimeFilter; curre
   const shared = useMessages(HW_TIME_MESSAGES);
   const { setPage } = usePlatform();
   const path = currentId?.split('/') ?? [];
-  const defaultExpanded = new Set(path.map((_, index) => path.slice(0, index + 1).join('/')));
+  const pathIds = path.map((_, index) => path.slice(0, index + 1).join('/'));
+  const [expansion, setExpansion] = useState(() => ({ currentId, ids: new Set(pathIds) }));
+  if (expansion.currentId !== currentId) {
+    setExpansion({ currentId, ids: new Set([...expansion.ids, ...pathIds]) });
+  }
   const nodes: LegendTreeNode[] = filter.types.map(type => ({ id: type.id, label: type.id,
     children: type.motions.map(motion => ({ id: `${type.id}/${motion}`, label: motion,
       children: modulesForMotion(type, motion).map(module => ({ id: `${type.id}/${motion}/${module}`, label: module })),
@@ -107,7 +111,8 @@ function Hierarchy({ filter, currentId, onDrill }: { filter: HwTimeFilter; curre
   return <div className="flex h-full min-h-0 flex-col gap-2 p-2">
     <div className="min-h-0 flex-1 overflow-auto"><LegendTree label={m('tree')} nodes={nodes} visible={visible} checkedOf={checkedOf} onCheck={onCheck}
       onVisibleChange={() => setPage({ module: null, motion: null }, { replace: true })}
-      drillOnName canDrill={() => true} defaultExpanded={defaultExpanded} currentId={currentId} currentLabel={m('current')} hint={m('treeHint')} onDrill={onDrill} /></div>
+      drillOnName canDrill={() => true} expanded={expansion.ids} onExpandedChange={ids => setExpansion({ currentId, ids })}
+      currentId={currentId} currentLabel={m('current')} hint={m('treeHint')} onDrill={onDrill} /></div>
     {filter.unusable.length > 0 && <p className="t-caption text-text-secondary">{shared('filterUnusable')}: {filter.unusable.join(', ')}</p>}
     <p className="t-caption text-text-secondary">{m('recipe')}</p>
   </div>;
@@ -140,10 +145,15 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
   const matrices = Object.fromEntries(Object.entries(queries).map(([id, query]) => [id, query.response?.data ?? undefined]));
   const data = typeId ? matrices[typeId] : undefined;
   const shaped = chartRows({ depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions });
-  const required = depth === 1 ? filter.types.map(type => type.id) : [typeId!];
+  const required = depth === 1 ? filter.types.map(type => queries[type.id]!) : [queries[typeId!]!];
+  const blocking = required.find(query => query.status === 'idle' || query.response?.outcome !== 'ok');
+  const refreshing = required.find(query => query.status === 'refreshing' && query.response?.outcome === 'ok');
+  // A refreshing matrix can wrap a sibling's blocking state without borrowing its retry action.
+  const showSiblingRefresh = refreshing && blocking && blocking.status !== 'refreshing';
+  const gate = (showSiblingRefresh ? refreshing : blocking ?? refreshing) ?? required[0];
   const statuses = useMemo(() => data ? chartStatuses(data, lang) : null, [data, lang]);
   const title = barsTitle({ depth, typeId, motionId, moduleId, previous, allMotions });
-  const drillLevel = HW_TIME_DRILL.levels[depth - 1]?.key;
+  const drillLevel = previous ? undefined : HW_TIME_DRILL.levels[depth - 1]?.key;
   const drillValue = (point: ChartPoint) => depth === 3 ? point.x.split(' · ')[1]! : point.seriesId;
   const drill = (point: ChartPoint) => {
     if (!drillLevel) return;
@@ -151,7 +161,6 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
     setPage({ ...later, ...(depth === 1 && { [MOTION_BASIS_KEY]: null }), [drillLevel]: drillValue(point), row: point.x, trend: null, focus: null });
   };
   const openTrend = (point: ChartPoint) => {
-    if (depth === 1) { drill(point); return; }
     const module = depth === 4 ? moduleId : point.x.split(' · ')[1];
     if (module && typeForTrend(filter.types, `${module}/${point.seriesId}`, typeId)) onOpenTrend(`${module}/${point.seriesId}`, point.x);
   };
@@ -176,8 +185,8 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
   const chartOptions = options.map(option => option.id === 'group' ? { ...option, hidden: depth === 1 || depth === 4 } : option);
   const pointActions = (point: ChartPoint) => {
     const actions: ChartPointAction[] = [];
-    if (depth > 1) actions.push({ id: 'trend', label: m('openTrend'), onSelect: openTrend });
     if (drillLevel) actions.push({ id: 'drill', label: m('drillTo', { value: drillValue(point) }), onSelect: drill });
+    if (depth > 1) actions.push({ id: 'trend', label: m('openTrend'), onSelect: openTrend });
     return actions;
   };
   let chartId = previous ? 'hw-previous' : 'hw-current';
@@ -186,7 +195,7 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
   // The panel options open the chart's tool row (#2459, owner-confirmed variant B): the inline values say the state, so no chip row.
   const toolbarStart = !previous && !allMotions ? <PanelOptions options={chartOptions} values={values} onChange={onChange} /> : undefined;
-  const nextAnalysisPointDrill = !previous && drillLevel ? { level: drillLevel, value: drillValue } : undefined;
+  const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue } : undefined;
   const sourceMotion = allMotions ? null : motionId;
   const sourceColumns = useRawTableColumns(levelOf(moduleId, sourceMotion), sourceMotion, filter.motions, { projected: true });
   const sourceRows: NextAnalysisRows<HwTimeTableParams, HwTimeTableRow> | undefined = analysisSelectionOutput && moduleId ? {
@@ -199,7 +208,7 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
   const body = <div className="flex h-full min-h-0 flex-col">
-    <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" toolbarStart={toolbarStart}
+    <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item" toolbarStart={toolbarStart}
       highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
       nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
       series={shaped.series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} description={<>{overview('synthetic')}<br />{scaleText}</>}
@@ -210,15 +219,19 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
         rowPitch: BAR_ROW_PITCH,
         rowLabelWidth: 'auto',
         rowGroups: shaped.rowGroups,
+        hideEmptyCategories: true,
         activeCategory,
         revealActive: true,
         onActiveCategoryChange: (row, via) => setPage({ row }, { replace: true, preserveSelectionUndo: !!analysisSelectionOutput && via === 'pointer' }),
         valueLabels: 'both',
       }} emphasisFocus="none" size="fill" fillMin={CHART_FILL_MIN}
       canApplyRange={false} reaggregation="sum" pointStatus={statusOf}
-      pointActivation={depth < 4 ? { on: 'dblclick', onActivate: openTrend } : undefined} pointActions={pointActions} />
+      pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />
   </div>;
-  return matricesView(queries, required, body);
+  // The chart uses one boundary across drills. The inner boundary is only for a simultaneous blocking state.
+  return gate ? <QueryView fill query={gate}>{() => showSiblingRefresh
+    ? <QueryView fill query={blocking}>{() => null}</QueryView>
+    : body}</QueryView> : body;
 }
 function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null }) {
   const m = useMessages(S);
@@ -247,7 +260,7 @@ function resetConfig(state: { owner: string; query: string; config: PanelConfigu
   if (state.owner !== owner) return defaultPanels;
   if (samePopulation || state.opening) return;
   if (state.config.kind === 'custom' && state.config.connectionsEdited) return;
-  if (state.query === query) return keepHeld(state.config);
+  if (state.query === query) return { ...keepHeld(state.config), viewId: state.config.viewId };
   return keepPinned(state.config);
 }
 
@@ -387,7 +400,7 @@ export function AnalysisWorkspace() {
   const step = stepOf(typeId, motionId, moduleId);
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
-  const population = JSON.stringify([step, owner, context]);
+  const workspaceOwner = JSON.stringify([owner, context]);
   const options = useMemo(() => workspaceOptions(step), [step]);
   const state = usePanelOptions(options);
   const pins = usePinnedPanels('pins', CATALOG_IDS);
@@ -465,7 +478,7 @@ export function AnalysisWorkspace() {
   const required = step <= 2 ? typeIds : [typeId!];
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     <DrillLayout fill>
-      <MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={population} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
+      <MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
         onDrill={id => {
           const [type, motion, module] = id.split('/');
           const sameMotion = !!motion && type === typeId && motion === motionId;
@@ -597,7 +610,7 @@ function workspaceExtraPanels(config: PanelConfiguration, catalog: ReturnType<ty
     // (#2862 ②). A held table alone (kept across a drill) leaves it drawn. Other panels keep their own slot rule (R C11).
     const tableInstances = extras.filter(extra => extra.item?.id === 'table');
     const tableTaken = id === 'table' && fillsTablePin(tableInstances);
-    const slot = id === 'table' ? instanceSlot(followingTable) : catalogPinSlot(config, id);
+    const slot = id === 'table' ? instanceSlot(followingTable) : id === 'trend' && step === 4 ? id : catalogPinSlot(config, id);
     return item && !tableTaken && !taken.has(slot) ? [{ id: slot, item, instance: undefined, heldFrom: undefined }] : [];
   });
   // When the heatmap is the primary panel, keep its saved pin or slot for the default basis.
@@ -646,6 +659,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   savedPanels: ReturnType<typeof useWorkspacePanels>;
 }) {
   const { step, queries, filter, typeId, motionId, moduleId, trend, pins, onDrill, savedPanels, catalog, publisher } = props;
+  // The Module step's automatic row has its own dock identity. The catalog and saved panel instances still use the trend declaration.
+  const workspaceSlot = (id: string) => step === 4 && id === 'trend' ? DEFAULT_TREND_SLOT : id;
   const common = useMessages(HW_TIME_MESSAGES);
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { lang } = useI18n();
@@ -941,7 +956,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     // table is brought forward next, so both read at once (R C1).
     followUp.current = id === 'table' && tables.open.length === 1 && tables.open[0]!.id !== result.slot ? { ...options } : null;
     setReveal(current => ({ panelId: result.slot, seq: (current?.seq ?? 0) + 1, ...options }));
-    return result.slot;
+    return workspaceSlot(result.slot);
   };
   /** A chart made from settings keeps «추가하면 고정» on its own entry: it is not a catalog panel, so the `pins` key does not hold it. */
   const addChart = (chart: PanelInstance, pin: boolean) => {
@@ -957,7 +972,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const workspacePanels = panels.map((panel): PanelWorkspacePanel => {
     if (tables.overflow.has(panel.id)) return panel;
     const isOpenTable = tables.open.some(({ id }) => id === panel.id);
-    return { ...panel,
+    return { ...panel, id: workspaceSlot(panel.id),
       analysisSelectionDrop: isOpenTable ? {
         reason: chip => {
           const plan = savedPanels.planHold(panel.id, chip, selectionHost);
@@ -1010,11 +1025,15 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       }}
       onChange={editSettings} />}
     <PanelWorkspace panels={workspacePanels} presets={[stepPreset(step, extraIds)]} initialPreset="step" compactBelow={0} initialMode="fit"
+      panelSplits={{
+        previous: { before: 'current', share: PREVIOUS_CHART_SHARE },
+        ...(step === 4 && { [DEFAULT_TREND_SLOT]: { below: DEFAULT_TREND_SHARE } }),
+      }}
       panelMenuItems={id => [
         ...(heldSlots.some(slot => slot.id === id) ? [{ id: 'follow', label: HW_TIME_WORKSPACE_MESSAGES.followInstead, onSelect: () => savedPanels.follow(id) }] : []),
       ]}
-      panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot) : undefined}
-      revealRequest={reveal}
+      panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
+      revealRequest={reveal && { ...reveal, panelId: workspaceSlot(reveal.panelId) }}
       toolbarActions={<PanelAddMenu items={toolbarCatalog} shown={[...panels.map(panel => panel.id === 'current' && dayPanel ? dayPanel.id : panel.id), ...(tables.open.length ? ['table'] : [])]}
         chartFields={HW_TIME_CHART_FIELDS} existingIds={[...savedInstances.map(panel => panel.id), followingTable.id]}
         onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />}
@@ -1024,6 +1043,6 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         return addPanel(panelId, pins.isPinned(panelId), { restoreHidden: true }, draft.mode === 'hold' ? { mode: 'hold', held: draft.inputs, from: selectionHost } : { mode: 'follow' });
       } }}
       persistenceScope={JSON.stringify([scopeId, savedPanels.config.viewId])}
-      persistKey={`hw-time-s${step}-v1`} label={HW_TIME_WORKSPACE_MESSAGES.workspace} />
+      persistKey={HW_TIME_WORKSPACE_KEY} label={HW_TIME_WORKSPACE_MESSAGES.workspace} />
   </div>;
 }

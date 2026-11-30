@@ -75,10 +75,30 @@ describe('HW Time saved view panels', () => {
     return result.value.view.id;
   }
   function flushLayout() { fireEvent(window, new Event('pagehide')); }
-  function savedLayout(viewId: string, step = 1) {
-    const entries: [string, string][] = JSON.parse(layoutStorage.getItem(`platform:workspace:v1:u1:hw-time:hw-time-s${step}-v1:scopes`) ?? '[]');
+  function savedLayout(viewId: string) {
+    const entries: [string, string][] = JSON.parse(layoutStorage.getItem('platform:workspace:v1:u1:hw-time:hw-time-v2:scopes') ?? '[]');
     return entries.find(([scope]) => scope === JSON.stringify(['MEM', viewId]))?.[1];
   }
+
+  it('keeps saved view A’s collapsed hierarchy and layout scope when drilling', async () => {
+    await real(createFakeSavedViewStore([saved({ id: 'A', panels: null })]));
+    await open('A');
+    await command('계층', '왼쪽으로 접기');
+    const workspace = document.querySelector('[data-panel-workspace]');
+    const hierarchyEdge = () => workspace?.querySelector('[data-workspace-edge-panel="tree"]');
+    flushLayout();
+    expect(JSON.parse(savedLayout('A')!).collapsed).toEqual({ tree: 'left' });
+    expect(hierarchyEdge()).toBeTruthy();
+
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103' }));
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('moduleType')).toBe('PM'));
+    flushLayout();
+    expect.soft(document.querySelector('[data-panel-workspace]')).toBe(workspace);
+    expect.soft(hierarchyEdge()).toBeTruthy();
+    expect(JSON.parse(savedLayout('A')!).layout).toEqual(expect.objectContaining({
+      children: expect.arrayContaining([expect.objectContaining({ panels: ['previous'] })]),
+    }));
+  });
 
   it('isolates Save As layout edits and clearing the picker (#3080 C1)', async () => {
     await real(createFakeSavedViewStore([aliasView('A')]));
@@ -315,7 +335,7 @@ describe('HW Time saved view panels', () => {
     expect(tableSlot()).toBe('saved-instance-table-2');
     await command('원본 표', '숨기기');
     flushLayout();
-    expect(savedLayout('A', 4)).toContain('saved-instance-table-2');
+    expect(savedLayout('A')).toContain('saved-instance-table-2');
     await command(donutTitle, '삭제');
     expect.soft(visible('원본 표')).toBe(false);
     const result = await act(() => views.saveToSelected());
@@ -544,8 +564,8 @@ describe('HW Time saved view panels', () => {
     await mount(createFakeSavedViewStore([saved({ page: step4Page, panels: { version: 1, instances: [makeInstance('donut'), trend] } })]), step4Search);
     await open('saved');
     await waitFor(() => expect(config().ids).toContain('saved-instance-trend-2'));
-    expect(config().ids).toContain('trend');
-    expect(config().placement.trend).toBe('below');
+    expect(config().ids).toContain('default-trend');
+    expect(config().placement['default-trend']).toBe('below');
   });
 
   it('unpins the raw table even when the saved panels are full (#2862 ② R C2)', async () => {
@@ -674,7 +694,7 @@ describe('HW Time saved view panels', () => {
       const result = await act(() => views.saveAs({ name: 'Copy', kind: 'menu-view' }));
       expect(result).toMatchObject({ ok: true, value: { view: { panels } } });
       const tableSlot = panel === 'table' ? [] : ['table'];
-      expect(config().ids).toEqual(['tree', 'previous', 'current', slot, ...tableSlot, 'trend']);
+      expect(config().ids).toEqual(['tree', 'previous', 'current', slot, ...tableSlot, 'default-trend']);
     },
   );
 
@@ -687,7 +707,7 @@ describe('HW Time saved view panels', () => {
     expect(config().pins.table).toBe(true);
     const alias = 'saved-instance-table_007e1';
     const slots = canonicalIndex === 0 ? ['table', alias] : [alias, 'table'];
-    expect(config().ids).toEqual(['tree', 'previous', 'current', ...slots, 'trend']);
+    expect(config().ids).toEqual(['tree', 'previous', 'current', ...slots, 'default-trend']);
   });
 
   it('keeps the drawn panel slots when an interleaved held source moves to the end on save', async () => {
@@ -722,7 +742,7 @@ describe('HW Time saved view panels', () => {
       const result = await act(() => views.saveAs({ name: 'Copy', kind: 'menu-view' }));
       expect(result).toMatchObject({ ok: true, value: { view: { panels } } });
       const tableSlot = panel === 'table' ? [] : ['table'];
-      expect(config().ids).toEqual(['tree', 'previous', 'current', `saved-instance-${panel === 'moduleMotions' ? 'current' : panel}_007e1`, ...tableSlot, 'trend']);
+      expect(config().ids).toEqual(['tree', 'previous', 'current', `saved-instance-${panel === 'moduleMotions' ? 'current' : panel}_007e1`, ...tableSlot, 'default-trend']);
     },
   );
 
@@ -734,7 +754,7 @@ describe('HW Time saved view panels', () => {
     await open('saved');
     expect(config().pins.table).toBe(true);
     const slots = canonicalIndex === 0 ? ['table', 'saved-instance-table_007e1'] : ['saved-instance-table_007e1', 'table'];
-    expect(config().ids).toEqual(['tree', 'previous', 'current', ...slots, 'trend']);
+    expect(config().ids).toEqual(['tree', 'previous', 'current', ...slots, 'default-trend']);
   });
 
   it('assigns the pin to the restored raw table when the declared slot is absent', async () => {
@@ -746,6 +766,82 @@ describe('HW Time saved view panels', () => {
 });
 
 describe('HW Time approved stepped workspace', () => {
+  it('keeps the real current chart mounted across the first drill and Back', async () => {
+    await renderOverview('', answer, { realWorkspace: true, realChart: 'hw-current' });
+    const frame = () => screen.getByTestId('hw-current').parentElement!.querySelector('section[role="region"][aria-labelledby]');
+    const current = frame();
+    expect(current).toBeTruthy();
+    expect(chart().series.map((series: { id: string }) => series.id)).toEqual(['PM', 'TR', 'LK']);
+
+    fireEvent.click(node('PM'));
+    await waitFor(() => expect(chart().series.map((series: { id: string }) => series.id)).toContain('Chuck'));
+    expect.soft(frame()).toBe(current);
+
+    window.history.back();
+    await waitFor(() => expect(chart().series.map((series: { id: string }) => series.id)).toEqual(['PM', 'TR', 'LK']));
+    expect(frame()).toBe(current);
+  });
+
+  it.each(['live', 'stored'] as const)('uses the step 4 trend row after a %s step 3 trend tab', async (entry) => {
+    const step3 = '&moduleType=PM&drillMotion=Pump';
+    await renderOverview(step3, answer, { realWorkspace: true });
+    fireEvent.click(screen.getByRole('button', { name: 'point action hw-current trend' }));
+    const trendTab = () => screen.getByRole('tab', { name: 'HTM 추세' });
+    const currentTab = () => document.querySelector('[data-dock-group-actions][data-dock-active="current"]');
+    const rowBoundary = () => document.querySelector('[data-dock-separator][aria-orientation="horizontal"]');
+    await waitFor(() => expect(trendTab().getAttribute('aria-selected')).toBe('true'));
+    expect(currentTab()).toBeNull();
+
+    if (entry === 'stored') {
+      fireEvent(window, new Event('pagehide'));
+      cleanup();
+      await renderOverview(`${step3}&drillModule=PM2`, answer, { realWorkspace: true });
+    } else {
+      fireEvent.click(node('PM2'));
+      await settle();
+    }
+    await screen.findByTestId('hw-overview-trend');
+    expect.soft(trendTab().getAttribute('aria-selected')).toBe('true');
+    expect.soft(currentTab()).toBeTruthy();
+    expect.soft(rowBoundary()?.getAttribute('aria-valuenow')).toBe('60');
+
+    if (entry === 'live') {
+      window.history.back();
+      await waitFor(() => expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull());
+      await waitFor(() => expect(trendTab().getAttribute('aria-selected')).toBe('true'));
+      expect(currentTab()).toBeNull();
+      expect(rowBoundary()).toBeNull();
+    }
+  });
+
+  it('keeps the collapsed hierarchy and mounted workspace across drill down and back up', async () => {
+    await renderOverview('', answer, { realWorkspace: true });
+    const workspace = document.querySelector('[data-panel-workspace]');
+    const currentPanel = () => workspace?.querySelector('[data-dock-panel="current"]');
+    const current = currentPanel();
+    expect(current).toBeTruthy();
+    const collapse = screen.getByRole('tab', { name: '계층' });
+    fireEvent.keyDown(collapse, { key: 'F10', shiftKey: true });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '왼쪽으로 접기' }));
+    const hierarchyEdge = () => document.querySelector('[data-workspace-edge-panel="tree"]');
+    expect(hierarchyEdge()).toBeTruthy();
+
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103' }));
+    await settle();
+    expect(new URLSearchParams(window.location.search).get('moduleType')).toBe('PM');
+    expect.soft(document.querySelector('[data-panel-workspace]')).toBe(workspace);
+    expect.soft(currentPanel()).toBe(current);
+    expect.soft(hierarchyEdge()).toBeTruthy();
+    expect.soft(screen.queryByRole('tab', { name: '설비별 Module 타입 평균 · 앞 단계' })).toBeTruthy();
+
+    window.history.back();
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('moduleType')).toBeNull());
+    expect(document.querySelector('[data-panel-workspace]')).toBe(workspace);
+    expect(currentPanel()).toBe(current);
+    expect(hierarchyEdge()).toBeTruthy();
+    expect(screen.queryByTestId('hw-previous')).toBeNull();
+  });
+
   it.each(['&drillModule=PM2', '&trend=PM2/Pump'])('adds and pins a distribution tab with target %s', async target => {
     await renderOverview(`&moduleType=PM&drillMotion=Pump${target}`, request => request.endpoint === 'hwTime.distribution'
       ? { ...answer(request), data: { bins: [{ start: 3, end: 4, count: 576 }], total: 576, equipment: 24, bounds: { lower: null, upper: null } } }
@@ -783,10 +879,10 @@ describe('HW Time approved stepped workspace', () => {
     ['', 1, ['tree', 'current'], true],
     ['&moduleType=TR', 2, ['tree', 'previous', 'current'], true],
     ['&moduleType=PM&drillMotion=Pump', 3, ['tree', 'previous', 'current'], false],
-    ['&moduleType=PM&drillMotion=Pump&drillModule=PM2', 4, ['tree', 'previous', 'current', 'trend'], false],
+    ['&moduleType=PM&drillMotion=Pump&drillModule=PM2', 4, ['tree', 'previous', 'current', 'default-trend'], false],
   ] as const)('restores %s with only its defaults', async (search, step, ids, legend) => {
     await renderOverview(search);
-    expect(config().ids).toEqual(ids); expect(config().persistKey).toBe(`hw-time-s${step}-v1`);
+    expect(config().ids).toEqual(ids); expect(config().persistKey).toBe('hw-time-v2');
     expect(config().primary).toBe('current'); expect(chart().legend).toBe(legend);
     expect(addButton()).toBeTruthy();
     const current = within(screen.getByRole('region', { name: 'panel current' }));
@@ -797,7 +893,7 @@ describe('HW Time approved stepped workspace', () => {
       await screen.findByTestId('hw-overview-trend');
       expect(chart().series.map((series: { id: string }) => series.id)).toEqual(['Pump']);
       expect(chart().series[0].points.map(([x]: [string]) => x)).toEqual(['MEM-PHOTO-0103', 'MEM-PHOTO-0105']);
-      expect(config().placement.trend).toBe('below');
+      expect(config().placement['default-trend']).toBe('below');
     }
   });
   it('drills tree names in one path write without changing checks, and Module checks agree under every Motion', async () => {
@@ -975,28 +1071,25 @@ describe('HW Time approved stepped workspace', () => {
     expect(config().pins.moduleMotions).toBe(false);
     expect(config().ids).toContain('moduleMotions');
   });
-  it('double-click opens the selected point trend, single click only selects, and step 1 activation drills to the type', async () => {
-    await renderOverview();
-    fireEvent.click(screen.getByRole('button', { name: 'select hw-current MEM-PHOTO-0103' }));
-    expect(new URLSearchParams(window.location.search).get('row')).toBe('MEM-PHOTO-0103');
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103' })); await settle();
-    expect(new URLSearchParams(window.location.search).get('moduleType')).toBe('PM');
-    expect(chart('hw-previous').activeCategory).toBe('MEM-PHOTO-0103');
-    fireEvent.click(screen.getByRole('button', { name: 'select hw-current MEM-PHOTO-0103 · PM1' }));
-    expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull();
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103 · PM1' }));
-    await screen.findByTestId('hw-overview-trend');
-    expect(config().ids).toContain('trend'); expect(config().placement.trend).toBeUndefined();
-    expect(chart().activation).toBe('dblclick');
-    expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull();
-    expect(requests.find(request => request.endpoint === 'hwTime.runs')?.params).toMatchObject({ drillModule: 'PM1', drillMotion: 'Chuck' });
+  it.each([
+    ['type', '', 'MEM-PHOTO-0103', 'moduleType', 'PM'],
+    ['Motion', '&moduleType=PM', 'MEM-PHOTO-0103 · PM1', 'drillMotion', 'Chuck'],
+    ['Module', '&moduleType=PM&drillMotion=Pump', 'MEM-PHOTO-0103 · PM1', 'drillModule', 'PM1'],
+  ])('selects with one click and drills to %s with a double-click', async (_level, search, row, key, value) => {
+    await renderOverview(search);
+    const page = () => new URLSearchParams(window.location.search);
+    fireEvent.click(screen.getByRole('button', { name: `select hw-current ${row}` }));
+    expect(page().get('row')).toBe(row);
+    expect(page().get(key)).toBeNull();
+
+    fireEvent.doubleClick(screen.getByRole('button', { name: `activate hw-current ${row}` }));
+    await settle();
+    expect(page().get(key)).toBe(value);
+    expect(chart('hw-previous').activeCategory).toBe(row);
   });
-  it.each(['double-click', 'point action'])('re-reveals the same target after returning to the main tab via %s', async activation => {
+  it('re-reveals the same trend target from the point menu after returning to the main tab', async () => {
     await renderOverview('&moduleType=PM');
-    const open = () => {
-      if (activation === 'double-click') fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103 · PM1' }));
-      else fireEvent.click(screen.getByRole('button', { name: 'point action hw-current trend' }));
-    };
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'point action hw-current trend' }));
     open();
     await screen.findByTestId('hw-overview-trend');
     await waitFor(() => expect(screen.getByRole('tab', { name: 'trend' }).getAttribute('aria-selected')).toBe('true'));
@@ -1013,7 +1106,7 @@ describe('HW Time approved stepped workspace', () => {
   });
   it('offers the same drill and trend actions to keyboard point selection', async () => {
     await renderOverview('&moduleType=PM');
-    expect(chart().actions).toEqual(['HTM 추세 열기', 'Chuck로 내려가기']);
+    expect(chart().actions).toEqual(['Chuck로 내려가기', 'HTM 추세 열기']);
     fireEvent.click(screen.getByRole('button', { name: 'point action hw-current drill' })); await settle();
     expect(new URLSearchParams(window.location.search).get('drillMotion')).toBe('Chuck');
     expect(config().ids).not.toContain('trend');
@@ -1040,12 +1133,14 @@ describe('HW Time approved stepped workspace', () => {
       expect(search().get('trendRange')).toBe('09-23/09-25');
     });
   });
-  it.each(['double-click', 'point action'])('step 4 %s opens the previous point trend while pinned scatter follows the drill', async activation => {
+  it('step 4 point menu opens the previous point trend while pinned scatter follows the drill', async () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM2&pins=scatter');
     await screen.findByTestId('hw-overview-trend');
     await screen.findByTestId('hw-overview-scatter');
-    if (activation === 'double-click') fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-previous MEM-PHOTO-0103 · PM1' }));
-    else fireEvent.click(screen.getByRole('button', { name: 'point action hw-previous trend' }));
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-previous MEM-PHOTO-0103 · PM1' }));
+    expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM2');
+    expect(within(screen.getByTestId('hw-overview-trend')).getByRole('heading', { name: 'PM2 · Pump 일 평균' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'point action hw-previous trend' }));
     await waitFor(() => expect(within(screen.getByTestId('hw-overview-trend')).getByRole('heading', { name: 'PM1 · Pump 일 평균' })).toBeTruthy());
     expect(new URLSearchParams(window.history.state.apHidden.pairs).get('trend')).toBe('PM1/Pump');
     expect(requests.filter(request => request.endpoint === 'hwTime.runs').map(request => request.params)).toEqual([
@@ -1083,7 +1178,7 @@ describe('HW Time approved stepped workspace', () => {
    await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=heatmap&pins=donut&pins=pareto');
    const preset = config().preset.layout;
    expect(preset.sizes).toEqual([60, 40]);
-   expect(preset.children[1].panels).toEqual(['trend']);
+   expect(preset.children[1].panels).toEqual(['default-trend']);
    expect(preset.children[0].children[1].children[1].panels).toEqual(['current', 'heatmap', 'donut', 'pareto']);
    for (const id of ['heatmap', 'donut', 'pareto']) expect(config().placement[id]).toBeUndefined();
    const heatmap = chart('hw-overview-matrix');

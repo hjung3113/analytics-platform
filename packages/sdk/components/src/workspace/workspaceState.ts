@@ -3,7 +3,7 @@
  * Maximize is never part of it. No React, no storage.
  */
 import { isRecord } from '@ap/contracts';
-import { activatePanel, addPanel, groupOf, moveToNewRow, panelOrder, removePanel } from '../dock/commands';
+import { activatePanel, addPanel, addSplitBefore, groupOf, moveToNewRow, panelOrder, removePanel, removeSplitToAnchor } from '../dock/commands';
 import { dockTheme } from '../dock/dockPresentation';
 import { dockGroupsInReadingOrder, isValidDockTree, normalizeDockTree, parseFloatingPanels, type DockNode, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { legacyFitShares, placeSharedRows, readSharedRowSizes, rememberSharedRowSizes, restoreSharedRowHeights, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
@@ -30,6 +30,7 @@ const SINGLE_FILL: AutoFill = { kind: 'single' };
  */
 export type WorkspaceState = { v: 1; preset: string; layout: DockNode; hidden: string[]; mode?: 'stack'; rows?: number[]; preferredSeen?: Record<string, number>; collapsed?: Record<string, PanelEdge>; floating?: DockFloatingPanel[]; sharedRowSizes?: SharedRowSize[]; [AUTO_FILL]?: AutoFill; [LEGACY_FIT_SHARES]?: LegacyFitShare[] };
 export type WorkspacePreset = { id: string; layout: PanelWorkspaceLayout };
+export type WorkspacePanelSplit = { before: string; share: number } | { below: number };
 
 /** Static identifiers only: nothing from data can reach a storage key. */
 export const WORKSPACE_ID = /^[a-z][a-z0-9._-]{0,63}$/;
@@ -73,6 +74,7 @@ export type WorkspaceSpec = {
   stackPreset?: string;
   /** Panels declared with `placement: 'below'` (#2398): when the layout does not hold them yet they open as a new last row, not a tab. */
   below?: readonly string[];
+  panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   sharedRows?: readonly SharedRow[];
   /** Panels' declared `preferredHeight` px and the row height they ask for (#2786): restore raises a stored row once when a declaration is new or grew. */
   preferredHeights?: ReadonlyMap<string, number>;
@@ -394,15 +396,34 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     extra = { ...extra, ...(sizes.length ? { sharedRowSizes: sizes } : {}), ...(pending.length ? { [LEGACY_FIT_SHARES]: pending } : {}) };
     const placed = shown.filter(id => named.has(id) || id === spec.primaryId);
     if (!shown.some(id => named.has(id))) return withPreferredSeen(restoreRows(raw, { v: 1, preset, layout: presetTree(presetOf(spec, preset).layout, shown, spec.below, shared), hidden, ...extra }, spec, maxRow), spec, raw.preferredSeen);
-    let layout = normalizeDockTree(raw.layout, placed);
+    const splitBefore = spec.panelSplits && Object.entries(spec.panelSplits).filter(([id, split]) =>
+      'before' in split && named.has(id) && !known.has(id));
+    let rawLayout = raw.layout;
+    if (splitBefore?.length) {
+      let previous = normalizeDockTree(raw.layout, [...named]);
+      for (const [id, split] of splitBefore) {
+        if ('before' in split) previous = removeSplitToAnchor(previous, id, split.before);
+      }
+      rawLayout = previous;
+    }
+    let layout = normalizeDockTree(rawLayout, placed);
     let appended = false;
     const incoming = shown.filter(id => !placed.includes(id));
     for (const id of incoming) {
       if (shared.some(row => row.panels.includes(id))) continue;
+      const split = spec.panelSplits?.[id];
+      if (split && 'before' in split && validSplitShare(split.share) && groupOf(layout, split.before)) {
+        layout = addSplitBefore(layout, id, split.before, split.share);
+        continue;
+      }
       const before = groupActive(layout, spec.primaryId);
       layout = addPanel(layout, id, { panelId: spec.primaryId, position: 'center' });
       if (before) layout = activatePanel(layout, before);
-      if (spec.below?.includes(id) && panelOrder(layout).length > 1) { layout = moveToNewRow(layout, id); appended = true; }
+      if (spec.below?.includes(id) && panelOrder(layout).length > 1) {
+        const share = split && 'below' in split && validSplitShare(split.below) ? split.below : undefined;
+        layout = moveToNewRow(layout, id, share);
+        appended = true;
+      }
     }
     if (sharedChanged) layout = placeSharedRows(layout, shown, shared, sizes, spec.below ?? []);
     return withPreferredSeen(restoreRows(raw, { v: 1, preset, layout, hidden, ...extra }, spec, maxRow, appended || sharedChanged || (sizes.length > 0 && named.size !== shown.length)), spec, raw.preferredSeen);
@@ -410,6 +431,8 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     return initialWorkspaceState(spec);
   }
 }
+
+const validSplitShare = (share: number) => Number.isFinite(share) && share > 0 && share < 100;
 
 function groupActive(tree: DockNode, panelId: string): string | undefined {
   const find = (node: DockNode): string | undefined => (node.type === 'group' ? (node.panels.includes(panelId) ? node.active : undefined) : node.children.map(find).find(Boolean));

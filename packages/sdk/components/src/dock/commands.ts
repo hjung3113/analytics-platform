@@ -68,7 +68,7 @@ function detach(root: DockNode, panelId: string): DockNode | null {
 }
 
 /** Puts a new group holding `panelId` beside the target's group, or the panel into the target's group as the active tab. */
-function insert(root: DockNode, panelId: string, target: { panelId: string; position: DockDropPosition }): DockNode {
+function insert(root: DockNode, panelId: string, target: { panelId: string; position: DockDropPosition }, share = 50): DockNode {
   const { group, parent, index } = require(root, target.panelId);
   if (target.position === 'center') {
     group.panels.push(panelId);
@@ -79,12 +79,14 @@ function insert(root: DockNode, panelId: string, target: { panelId: string; posi
   const before = target.position === 'left' || target.position === 'top';
   const created: Group = { type: 'group', panels: [panelId], active: panelId };
   if (parent && parent.dir === dir) {
-    const half = parent.sizes[index]! / 2;
-    parent.sizes.splice(index, 1, half, half);
+    const added = parent.sizes[index]! * share / 100;
+    const remaining = parent.sizes[index]! - added;
+    parent.sizes.splice(index, 1, ...(before ? [added, remaining] : [remaining, added]));
     parent.children.splice(before ? index : index + 1, 0, created);
     return canonicalDockTree(root);
   }
-  const replacement: Branch = { type: 'branch', dir, sizes: [50, 50], children: before ? [created, group] : [group, created] };
+  const sizes = before ? [share, 100 - share] : [100 - share, share];
+  const replacement: Branch = { type: 'branch', dir, sizes, children: before ? [created, group] : [group, created] };
   if (parent) { parent.children[index] = replacement; return canonicalDockTree(root); }
   return canonicalDockTree(replacement);
 }
@@ -106,7 +108,7 @@ export function movePanel(tree: DockNode, panelId: string, target: { panelId: st
  * Internal (the workspace's row mode; not exported from `index.ts`). The panel leaves its group and becomes a new last top-level row; a
  * panel that already is alone in the last row changes nothing. Sizes are left to the caller (the workspace derives them from row px).
  */
-export function moveToNewRow(tree: DockNode, panelId: string): DockNode {
+export function moveToNewRow(tree: DockNode, panelId: string, share = 50): DockNode {
   const next = clone(tree);
   const source = require(next, panelId);
   const lastRow = source.parent === null || (source.parent === next && source.parent.dir === 'column' && source.index === source.parent.children.length - 1);
@@ -114,14 +116,35 @@ export function moveToNewRow(tree: DockNode, panelId: string): DockNode {
   const detached = detach(next, panelId);
   if (!detached) return next;
   const created: Group = { type: 'group', panels: [panelId], active: panelId };
-  if (detached.type === 'branch' && detached.dir === 'column') return canonicalDockTree({ ...detached, sizes: [...detached.sizes.map(size => size * 0.5), 50], children: [...detached.children, created] });
-  return canonicalDockTree({ type: 'branch', dir: 'column', sizes: [50, 50], children: [detached, created] });
+  const remaining = 100 - share;
+  if (detached.type === 'branch' && detached.dir === 'column') return canonicalDockTree({ ...detached, sizes: [...detached.sizes.map(size => size * remaining / 100), share], children: [...detached.children, created] });
+  return canonicalDockTree({ type: 'branch', dir: 'column', sizes: [remaining, share], children: [detached, created] });
 }
 
 export function addPanel(tree: DockNode, panelId: string, near: { panelId: string; position: 'center' | 'right' | 'bottom' }): DockNode {
   const next = clone(tree);
   if (locate(next, panelId)) throw new RangeError(`dock: panel "${panelId}" already exists`);
   return insert(next, panelId, near);
+}
+
+/** Splits off part of the anchor group's width without changing its active tab. */
+export function addSplitBefore(tree: DockNode, panelId: string, anchorId: string, share: number): DockNode {
+  const next = clone(tree);
+  if (locate(next, panelId)) throw new RangeError(`dock: panel "${panelId}" already exists`);
+  return insert(next, panelId, { panelId: anchorId, position: 'left' }, share);
+}
+
+/** A departing split gives its width back to its anchor group anywhere in the same horizontal branch. */
+export function removeSplitToAnchor(tree: DockNode, panelId: string, anchorId: string): DockNode {
+  const source = locate(tree, panelId);
+  const anchor = locate(tree, anchorId);
+  if (!source?.parent || source.group.panels.length !== 1 || source.parent.dir !== 'row'
+    || anchor?.parent !== source.parent || anchor.index === source.index) return tree;
+  const next = clone(tree);
+  const { parent, index } = require(next, panelId);
+  const sizes = parent!.sizes;
+  sizes[anchor.index]! += sizes[index]!;
+  return detach(next, panelId)!;
 }
 
 /** Throws when `panelId` is the last panel. */
