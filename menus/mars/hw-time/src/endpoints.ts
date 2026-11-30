@@ -223,3 +223,5 @@ export const hwTimeOverview = {
     ...common, id: 'hwTime.distribution', paramKeys: { moduleType: true, drillModule: true, drillMotion: true, verdict: true, date: true },
   }),
 } as const;
+
+// CI sample for #3355 (not merged)
