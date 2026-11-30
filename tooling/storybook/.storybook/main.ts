@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import type { StorybookConfig } from '@storybook/react-vite';
 import tailwindcss from '@tailwindcss/vite';
 import type { Rolldown } from 'vite';
@@ -11,10 +12,22 @@ const dropUseClientDirective: NonNullable<Rolldown.InputOptions['onLog']> = (lev
   handler(level, log);
 };
 
+/**
+ * #3031: re-render cost tool (FPS, INP, React Profiler) in the ⚡ Performance tab, `storybook dev` only and not a CI gate.
+ * Wired by hand instead of through `addons`, which would also ship it in the published static build, where production
+ * React records no Profiler timings. The React entry's preview applies the browser-metrics and React Profiler
+ * decorators to every story; read the numbers in Canvas view (docs iframes skew timing).
+ */
+const performancePanel = (entry: 'manager' | 'preview') =>
+  fileURLToPath(import.meta.resolve(`@github-ui/storybook-addon-performance-panel/${entry}`));
+
 const config: StorybookConfig = {
   framework: '@storybook/react-vite',
   stories: ['../src/**/*.mdx', '../src/**/*.stories.tsx'],
   addons: ['@storybook/addon-docs'],
+  managerEntries: (entries = [], { configType }) => (configType === 'DEVELOPMENT' ? [...entries, performancePanel('manager')] : entries),
+  previewAnnotations: (entries = [], { configType }) =>
+    configType === 'DEVELOPMENT' ? [...entries, performancePanel('preview')] : entries,
   core: { disableTelemetry: true },
   typescript: {
     reactDocgen: 'react-docgen-typescript',
