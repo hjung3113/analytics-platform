@@ -250,11 +250,11 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
           const result = await addressState.store.open(id, signal);
           if (signal.aborted || !result.ok || !isCurrentGeneration()
             || latestArrival.current !== arrival || addressState.readVisible() !== arrival.url) return false;
-          const { href, menuId } = result.value;
+          const { href } = result.value;
           if (!isAddressStateHref(href) || addressStateId(href) !== id) return false;
           const target = addressPath(href);
-          if (!addressState.samePath(path, target)
-            || matchRoute(target)?.menu.id !== menuId || !canOpen(menuId)) return false;
+          const menu = matchRoute(target)?.menu.id;
+          if (!addressState.samePath(path, target) || menu === undefined || !canOpen(menu)) return false;
           const accepted = commit(href, 'replace', { focus: 'page', addressOpen: true });
           if (accepted) addressState.rememberOpen(id, href);
           return accepted;

@@ -9,8 +9,8 @@
       "default": "./dist/contract-schemas/src/index.js"
     },
     "./address-state-policy": {
-      "types": "./dist/share-snapshot-policy/links/address-state-server-policy.d.ts",
-      "default": "./dist/share-snapshot-policy/links/address-state-server-policy.js"
+      "types": "./dist/share-snapshot-policy/links/address-state.d.ts",
+      "default": "./dist/share-snapshot-policy/links/address-state.js"
     },
     "./share-snapshot-policy": {
       "types": "./dist/share-snapshot-policy/links/share-snapshot-policy.d.ts",

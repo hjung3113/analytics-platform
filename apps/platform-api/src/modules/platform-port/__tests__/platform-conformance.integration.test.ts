@@ -555,7 +555,6 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
   const addressMenuId = `${PREFIX}-address`;
   const addressPath = `/${addressMenuId}`;
   const addressHref = `${addressPath}?v=1&tag=B&tag=A`;
-  const addressStateMenuIdFor = (pathname: string) => pathname === addressPath ? addressMenuId : undefined;
   let foreignShareSnapshots: ShareSnapshotStore;
   const actorIds: string[] = [];
   const storage = memoryStorage();
@@ -604,7 +603,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     });
     actorIds.push(id);
     const jar = new Map([[SESSION_COOKIE_NAME, await loginAs(app, externalId)]]);
-    const boot = await bootstrapHttpAdapter({ fetch: injectFetch(app, jar), addressStateMenuIdFor });
+    const boot = await bootstrapHttpAdapter({ fetch: injectFetch(app, jar) });
     if (boot.kind !== 'ready') throw new Error(`bootstrap as ${label}: ${boot.kind}`);
     return { id, jar, adapter: boot.adapter, store: boot.store, shareSnapshots: boot.shareSnapshots, addressStates: boot.addressStates };
   }
@@ -946,7 +945,6 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       },
       addressStates: {
         href: addressHref,
-        menuId: addressMenuId,
         writer: {
           put: (href, options) => addressStoreOf('shareIssuer').put(href, options),
           open: (id, signal) => addressStoreOf('shareIssuer').open(id, signal),

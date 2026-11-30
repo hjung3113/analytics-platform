@@ -14,7 +14,7 @@ const missing = { ok: false, reason: 'unavailable' };
 
 function setup() {
   let now = 0;
-  const server = createMockAddressStateServer({ now: () => now, menuIdFor: () => 'report' });
+  const server = createMockAddressStateServer({ now: () => now });
   return {
     writer: server.connect(() => actor),
     other: server.connect(() => ({ ...actor, userId: 'reader' })),
@@ -46,7 +46,7 @@ it('opens at the storage limit and refuses one byte beyond it', async () => {
   const { writer, other } = setup();
   const long = href + 'x'.repeat(SHARE_SNAPSHOT_HREF_MAX_BYTES - href.length);
   await expect(writer.put(long)).resolves.toEqual({ ok: true, value: { id: addressStateId(long) } });
-  await expect(other.open(addressStateId(long))).resolves.toEqual({ ok: true, value: { menuId: 'report', href: long } });
+  await expect(other.open(addressStateId(long))).resolves.toEqual({ ok: true, value: { href: long } });
   await expect(writer.put(long + 'x')).resolves.toEqual({ ok: false, reason: 'invalid' });
 });
 
@@ -81,5 +81,5 @@ it.each(['open', 'put'] as const)('extends expiry on %s', async operation => {
   if (operation === 'open') await other.open(id);
   else await writer.put(href);
   setNow(ADDRESS_STATE_TTL_MS);
-  await expect(other.open(id)).resolves.toEqual({ ok: true, value: { menuId: 'report', href } });
+  await expect(other.open(id)).resolves.toEqual({ ok: true, value: { href } });
 });

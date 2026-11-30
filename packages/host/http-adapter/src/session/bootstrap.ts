@@ -19,8 +19,6 @@ export type HttpAdapterOptions = {
   fireAndForgetTimeoutMs?: number;
   /** The session is gone and a re-bootstrap answered 401: the host sends the person to log in. */
   onSessionLost?: () => void;
-  /** Resolve the app-relative pathname through the app Registry. Required to put address states. */
-  addressStateMenuIdFor?: (pathname: string) => string | undefined;
 };
 
 export type BootstrapResult =
@@ -56,7 +54,7 @@ export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Pr
     return {
       kind: 'ready', adapter, store: savedViews.store, importLocal: savedViews.importLocal,
       shareSnapshots: createHttpShareSnapshots(context),
-      addressStates: createHttpAddressStates(context, options.addressStateMenuIdFor),
+      addressStates: createHttpAddressStates(context),
     };
   } catch {
     return { kind: 'unavailable', correlationId: newRequestId() };

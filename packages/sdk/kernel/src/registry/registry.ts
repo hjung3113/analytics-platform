@@ -7,7 +7,7 @@ import { DETAIL_EXPAND_KEY } from '../links/detail-expansion';
 import { hasDotSegment } from '../context/location';
 import type { ComponentType, LazyExoticComponent, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { ADDRESS_STATE_KEY, GLOBAL_KEYS, KERNEL_PERMISSIONS, isAppRelativePath, parseQuery, requiredContextError, RETURN_TO_KEY, menuPermissions, menuSlug, type CarrySetDef, type CarrySetId, type ContextKey, type GroupId, type HostFeature, type HierarchySource, type MenuMeta, type MenuPermission, type ModuleScopedId, type ModuleScreenProps, type PageType, type Permission, type SavedViewSupport, type SpaceDef, type SpaceId, type Text } from '@ap/contracts';
+import { ADDRESS_STATE_KEY, GLOBAL_KEYS, KERNEL_PERMISSIONS, isAppRelativePath, parseQuery, requiredContextError, RETURN_TO_KEY, menuPermissions, type CarrySetDef, type CarrySetId, type ContextKey, type GroupId, type HostFeature, type HierarchySource, type MenuMeta, type MenuPermission, type ModuleScopedId, type ModuleScreenProps, type PageType, type Permission, type SavedViewSupport, type SpaceDef, type SpaceId, type Text } from '@ap/contracts';
 import { isIdShape, isObjectKindShape, isPermissionShape } from './shapes';
 
 /** docs/06 §5: menus declare, the shell consumes. Metadata lives in @ap/contracts; this adds the React bindings. */
@@ -181,7 +181,7 @@ const RESERVED_MENU_ROOTS = new Set([BOARD_ROOT, SHARE_ROOT]);
 /** Roots the platform itself serves; a space id may not take one (ADR-0093). The app adds its own menu roots through `createRegistry`'s `reservedRoots`. */
 const RESERVED_PLATFORM_ROOTS = new Set([...RESERVED_MENU_ROOTS, 'api', 'auth']);
 /** Path segment derived from a menu id: `:` → `-`, camelCase → kebab-case, lower-case. */
-export { menuSlug };
+export const menuSlug = (id: string) => id.replace(/:/g, '-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 
 const segments = (path: string) => path.split('/').filter(Boolean);
 const isParam = (seg: string) => seg.startsWith(':');

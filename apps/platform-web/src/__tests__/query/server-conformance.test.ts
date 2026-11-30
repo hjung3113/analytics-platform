@@ -299,7 +299,6 @@ const localShareStore = (userId: string, { workspaceId = 'mock', admin = false }
 
 let addressStateNow = Date.now();
 const addressStateServer = createMockAddressStateServer({
-  menuIdFor: pathname => registry.matchRoute(pathname)?.menu.id,
   now: () => addressStateNow,
 });
 const addressStateSession = (userId: string, workspaceId = 'mock') =>
@@ -366,7 +365,6 @@ const harness: ServerConformanceHarness = {
     },
     addressStates: {
       href: shareInput.href,
-      menuId: shareMenu.id,
       writer: addressStateSession('issuer'),
       other: addressStateSession('other'),
       foreign: addressStateSession('issuer', 'foreign'),

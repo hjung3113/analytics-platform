@@ -1,7 +1,6 @@
 CREATE TABLE "platform"."address_states" (
 	"workspace_id" uuid NOT NULL,
 	"id" varchar(16) NOT NULL,
-	"menu_id" text NOT NULL,
 	"href" text NOT NULL,
 	"created_at" timestamp with time zone NOT NULL,
 	"last_used_at" timestamp with time zone NOT NULL,
@@ -13,7 +12,7 @@ CREATE INDEX "address_states_expiry_idx" ON "platform"."address_states" USING bt
 --> statement-breakpoint
 GRANT SELECT, INSERT, DELETE ON platform.address_states TO platform_app;
 --> statement-breakpoint
-GRANT UPDATE (last_used_at) ON platform.address_states TO platform_app;
+GRANT UPDATE (created_at, last_used_at) ON platform.address_states TO platform_app;
 --> statement-breakpoint
 INSERT INTO pgboss.queue (
   name, policy, retry_limit, retry_delay, retry_backoff, retry_delay_max,

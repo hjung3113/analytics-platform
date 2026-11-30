@@ -6,7 +6,6 @@ import { sameJson } from './shared';
 
 export type AddressStatePortSamples = {
   href: string;
-  menuId: string;
   writer: AddressStateStore;
   other: AddressStateStore;
   foreign?: AddressStateStore;
@@ -21,7 +20,7 @@ export function planAddressStateChecks(sample: AddressStatePortSamples): Conform
   const name = (label: string) => 'port · addressStates: ' + label;
   const href = sample.href;
   const id = addressStateId(href);
-  const conditions = { ok: true, value: { menuId: sample.menuId, href } };
+  const conditions = { ok: true, value: { href } };
   const put = () => sample.writer.put(href);
   const open = () => sample.other.open(id);
   const advance = sample.advance;

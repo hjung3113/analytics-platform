@@ -1056,7 +1056,6 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     sessionService,
     workspaceId,
     db: dbHandle.db,
-    menuSpaces: opts.menuSpaces,
     now: opts.addressStateNow,
     putTier: app.rateLimitConfig.addressStatePut,
   });

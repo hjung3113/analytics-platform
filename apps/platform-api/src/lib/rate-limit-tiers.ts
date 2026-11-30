@@ -11,7 +11,6 @@ import type { FastifyRequest } from 'fastify';
 export type AddressStatePutTier = {
   max: number;
   timeWindow: string;
-  keyGenerator: (req: FastifyRequest) => Promise<string>;
   routeGroup: string;
 };
 
@@ -29,7 +28,7 @@ export function buildRateLimitTiers(
   addressStatePut: AddressStatePutTier;
 } {
   return {
-    addressStatePut: { max: 600, timeWindow: '1 hour', keyGenerator, routeGroup: 'address_state_put' },
+    addressStatePut: { max: 600, timeWindow: '1 hour', routeGroup: 'address_state_put' },
     similarityPreview: { max: 10, timeWindow: '1 minute', keyGenerator, routeGroup: 'similarity_preview' },
     mutation: {
       max: 10,

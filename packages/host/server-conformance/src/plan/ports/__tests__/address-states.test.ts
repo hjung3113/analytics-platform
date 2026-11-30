@@ -7,7 +7,7 @@ it('detects a put implementation that accepts every claimed id and ignores the b
     put: async (_href, options) => ({ ok: true, value: { id: options?.id ?? '0000000000000000' } }),
     open: async () => ({ ok: false, reason: 'unavailable' }),
   };
-  const checks = planAddressStateChecks({ href: '/mars/report?v=1', menuId: 'report', writer: store, other: store });
+  const checks = planAddressStateChecks({ href: '/mars/report?v=1', writer: store, other: store });
   const failures = [];
   for (const check of checks.filter(check => check.mode !== 'skipped')) {
     failures.push(await check.run());

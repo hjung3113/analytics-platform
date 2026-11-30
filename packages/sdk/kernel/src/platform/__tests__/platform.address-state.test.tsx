@@ -37,11 +37,11 @@ const path = '/mars/report';
 const short = (logical: string, visible = logical.split('?')[0]) => visible + '?s=' + addressStateId(logical);
 const visible = () => window.location.pathname + window.location.search;
 const unavailable = { ok: false, reason: 'unavailable' } as const;
-const opened = (logical: string) => ({ ok: true, value: { menuId: menu.id, href: logical } } as const);
+const opened = (logical: string) => ({ ok: true, value: { href: logical } } as const);
 const stored = (logical: string) => ({ ok: true, value: { id: addressStateId(logical) } } as const);
 const session = testSession(['platform:view']);
 
-function mount(startAt: string, options: { store?: Partial<AddressStateStore>; dirty?: boolean; userId?: string; location?: PlatformLocation } = {}) {
+function mount(startAt: string, options: { store?: Partial<AddressStateStore>; dirty?: boolean; userId?: string; location?: PlatformLocation; registry?: typeof registry } = {}) {
   window.history.replaceState(null, '', startAt);
   const location = options.location ?? createBrowserLocation();
   const replace = vi.spyOn(location, 'replace');
@@ -61,7 +61,7 @@ function mount(startAt: string, options: { store?: Partial<AddressStateStore>; d
   }
   const currentSession = options.userId ? testSession(['platform:view'], { user: { id: options.userId } }) : session;
   const adapter = testAdapter({ session: () => currentSession });
-  const rendered = render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} location={location} addressMode="state" addressStates={store}>
+  const rendered = render(<I18nProvider><PlatformProvider registry={options.registry ?? registry} adapter={adapter} location={location} addressMode="state" addressStates={store}>
     <Probe />
   </PlatformProvider></I18nProvider>);
   return { ...rendered, frame: () => frame, state: () => state, leave: () => leave, menuQuery, replace, store };
@@ -112,6 +112,28 @@ it('opens a cold address with a receiver-dependent location', async () => {
   await waitFor(() => expect(frame().url).toBe(href));
   expect(state().kind).toBe('done');
   expect(window.history.state.apAddr).toEqual({ v: 1, href });
+});
+
+it('opens a cold address from an href-only response', async () => {
+  const { frame, state } = mount(short(href), { store: { open: async () => ({ ok: true, value: { href } }) } });
+  await waitFor(() => expect(state().kind).toBe('done'));
+  expect(frame().url).toBe(href);
+});
+
+it.each(['removed menu', 'inaccessible menu'])('refuses an href-only response for a %s without committing', async kind => {
+  const targetRegistry = createRegistry({
+    ...declarations,
+    menus: kind === 'removed menu' ? [menu] : [menu, { ...other, permission: 'console:access' }],
+  });
+  const logical = '/mars/other?v=1';
+  const raw = short(logical);
+  const open = vi.fn<AddressStateStore['open']>(async () => ({ ok: true, value: { href: logical } }));
+  const { frame, state, replace } = mount(raw, { registry: targetRegistry, store: { open } });
+  await waitFor(() => expect(state()).toEqual({ kind: 'unavailable', fallbackHref: undefined }));
+  expect(open).toHaveBeenCalledWith(addressStateId(logical), expect.any(AbortSignal));
+  expect(frame().route).toBeNull();
+  expect(replace).not.toHaveBeenCalled();
+  expect(visible()).toBe(raw);
 });
 
 it('resolves a browser-created popstate entry with null state through the local tier', () => {

@@ -17,7 +17,6 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('address state commands'
   let migrate: DbHandle;
   let writer: Awaited<ReturnType<typeof session>>;
   let other: Awaited<ReturnType<typeof session>>;
-  const menuId = 'test:addressReport';
   const href = '/mars/test-address-report?v=1&test=address-route-limit';
 
   async function session(externalId: string) {
@@ -34,7 +33,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('address state commands'
   beforeAll(async () => {
     db = createDb(appUrl);
     migrate = createDb(migrateUrl);
-    app = await buildServer({ config: loadConfig(), dbHandle: db, menuSpaces: new Map([[menuId, 'mars']]) });
+    app = await buildServer({ config: loadConfig(), dbHandle: db });
     writer = await session('mock-user-1');
     other = await session('mock-admin-1');
   });
@@ -56,8 +55,33 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('address state commands'
     return app.inject({ method: 'POST', url, headers, payload });
   }
 
+  it('opens an href-only put from a second session in the same workspace', async () => {
+    const put = await send(other, { version: 1, op: 'put', href });
+    expect(put.statusCode).toBe(200);
+    const { value: { id } } = put.json<{ value: { id: string } }>();
+    const open = await send(writer, { version: 1, op: 'open', id });
+    expect(open.statusCode).toBe(200);
+    expect(open.json()).toEqual({ ok: true, value: { href } });
+  });
+
+  it.each([
+    { name: 'bad CSRF', headers: () => ({ ...writer, 'x-csrf-token': 'wrong' }), status: 403, max: 100, ip: '192.0.2.10' },
+    { name: 'invalid Bearer', headers: () => ({ ...writer, authorization: 'Bearer invalid' }), status: 401, max: 50, ip: '192.0.2.11' },
+    { name: 'invalid cookie', headers: () => ({ cookie: `${SESSION_COOKIE_NAME}=invalid` }), status: 403, max: 50, ip: '192.0.2.12' },
+  ])('charges rejected puts with $name to the ordinary tier', async ({ headers, status, max, ip }) => {
+    const request = () => app.inject({
+      method: 'POST', url, headers: headers(), remoteAddress: ip, payload: { version: 1, op: 'put', href },
+    });
+    const first = await request();
+    const second = await request();
+    expect([first.statusCode, second.statusCode]).toEqual([status, status]);
+    expect(Number(first.headers['x-ratelimit-limit'])).toBe(max);
+    const remaining = Number(first.headers['x-ratelimit-remaining']);
+    expect(Number(second.headers['x-ratelimit-remaining'])).toBe(remaining - 1);
+  });
+
   it('limits only puts, per user, and preserves no-store on the domain refusal', async () => {
-    const payload = { version: 1, op: 'put', href, menuId };
+    const payload = { version: 1, op: 'put', href };
     let id = '';
     for (let i = 0; i < 600; i++) {
       const response = await send(writer, payload);
@@ -72,14 +96,15 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('address state commands'
     expect(limited.json()).toEqual({ ok: false, reason: 'conflict' });
 
     const opened = await send(writer, { version: 1, op: 'open', id });
-    expect(opened.json()).toEqual({ ok: true, value: { href, menuId } });
+    expect(opened.json()).toEqual({ ok: true, value: { href } });
     const otherPut = await send(other, payload);
     expect(otherPut.json()).toEqual({ ok: true, value: { id } });
   }, 30_000);
 
-  it('refuses a menu ID assigned to a different registered path', async () => {
-    const response = await send(other, { version: 1, op: 'put', href: '/mars/other?v=1', menuId });
-    expect(response.json()).toEqual({ ok: false, reason: 'invalid' });
+  it('rejects a legacy menu ID in the strict put body', async () => {
+    const response = await send(other, { version: 1, op: 'put', href, menuId: 'report' });
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toMatchObject({ code: 'validation.malformed_request' });
   });
 
   it('requires session and CSRF and treats a malformed open ID as unavailable', async () => {

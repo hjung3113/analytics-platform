@@ -1,5 +1,5 @@
 {
-  "id": "c2dd1439-8712-4634-aac1-1ef1d3c4636d",
+  "id": "d726d22d-e63e-4619-9dc9-0b3d058ab4f9",
   "prevId": "21f33733-936a-4f11-bb30-0e34af4829d1",
   "version": "7",
   "dialect": "postgresql",
@@ -176,12 +176,6 @@
         "id": {
           "name": "id",
           "type": "varchar(16)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "menu_id": {
-          "name": "menu_id",
-          "type": "text",
           "primaryKey": false,
           "notNull": true
         },

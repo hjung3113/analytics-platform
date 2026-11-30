@@ -4,9 +4,9 @@ import { newRequestId } from '../calls/correlation.js';
 import { isOpenResult, isPutResult } from './guards.js';
 
 const path = '/api/v1/platform/address-states/commands';
-type Command = { op: 'open'; id: string } | { op: 'put'; href: string; menuId: string; id?: string | undefined };
+type Command = { op: 'open'; id: string } | { op: 'put'; href: string; id?: string | undefined };
 
-export function createHttpAddressStates(context: CallContext, menuIdFor?: (pathname: string) => string | undefined): AddressStateStore {
+export function createHttpAddressStates(context: CallContext): AddressStateStore {
   function sessionGeneration() {
     const generation = context.store.generation();
     if (generation === null) throw new TransportError('session_expired', newRequestId());
@@ -30,10 +30,8 @@ export function createHttpAddressStates(context: CallContext, menuIdFor?: (pathn
       options?.signal?.throwIfAborted();
       const generation = sessionGeneration();
       if (!isAddressStateHref(href)) return { ok: false, reason: 'invalid' };
-      const menuId = menuIdFor?.(href.slice(0, href.indexOf('?')));
-      if (menuId === undefined) return { ok: false, reason: 'invalid' };
       const { id, signal } = options ?? {};
-      return post({ op: 'put', href, menuId, id }, isPutResult, generation, signal);
+      return post({ op: 'put', href, id }, isPutResult, generation, signal);
     },
     async open(id, signal) {
       signal?.throwIfAborted();

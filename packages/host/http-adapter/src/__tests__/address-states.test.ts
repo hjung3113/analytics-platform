@@ -11,7 +11,6 @@ async function connect(handler: Handler, bootstrap: () => Response = () => json(
   const remote = server(call => call.path.endsWith('/bootstrap') ? bootstrap() : handler(call));
   const ready = await bootstrapHttpAdapter({
     fetch: remote.fetch, timeoutMs: 500, onSessionLost,
-    addressStateMenuIdFor: pathname => pathname === '/mars/report' ? 'report' : undefined,
   });
   if (ready.kind !== 'ready') throw new Error('bootstrap failed');
   return { ...remote, store: ready.addressStates };
@@ -48,7 +47,7 @@ describe('HTTP address state store', () => {
     expect(sent()).toHaveLength(1);
   });
 
-  it('sends the registry menu ID and CSRF and preserves the typed domain refusals', async () => {
+  it('sends href-only puts with CSRF and preserves the typed domain refusals', async () => {
     const { store, sent } = await connect(call => json({
       ok: false, reason: (call.body as { op: string }).op === 'put'
         ? 'conflict' : 'unavailable',
@@ -56,9 +55,10 @@ describe('HTTP address state store', () => {
     await expect(store.put(href, { id })).resolves.toEqual({ ok: false, reason: 'conflict' });
     await expect(store.open(id)).resolves.toEqual({ ok: false, reason: 'unavailable' });
     expect(sent()).toMatchObject([
-      { path, method: 'POST', body: { version: 1, op: 'put', id, href, menuId: 'report' } },
+      { path, method: 'POST', body: { version: 1, op: 'put', id, href } },
       { path, method: 'POST', body: { version: 1, op: 'open', id } },
     ]);
+    expect(sent()[0]?.body).toEqual({ version: 1, op: 'put', id, href });
     expect(sent().map(call => new Headers(call.headers).get('x-csrf-token'))).toEqual(['t1', 't1']);
   });
 });

@@ -150,10 +150,7 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
       if (typeof destination === 'string') window.location.replace(destination);
       else void destination.then(href => window.location.replace(href));
     };
-    const result = await bootstrap({
-      onSessionLost,
-      ...(input ? { addressStateMenuIdFor: pathname => input.registry.matchRoute(pathname)?.menu.id } : {}),
-    });
+    const result = await bootstrap({ onSessionLost });
     if (result.kind === 'ready') {
       // startAppHost awaits this outcome before creating the router; normal route/Scope checks read the restored URL.
       const loginReturn = restoreLoginReturn();

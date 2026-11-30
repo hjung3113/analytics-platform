@@ -7,7 +7,6 @@ export const addressStates = platformSchema.table(
   {
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
     id: varchar('id', { length: 16 }).notNull(),
-    menuId: text('menu_id').notNull(),
     href: text('href').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull(),
