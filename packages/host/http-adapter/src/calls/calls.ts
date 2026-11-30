@@ -147,19 +147,17 @@ export function commandGeneration(context: CallContext): number {
   return generation;
 }
 
+/** One versioned `/commands` POST with the CSRF token, never resent. Transport failures reject; each store keeps its own policy. */
+export function sendCommand(context: CallContext, path: string, command: Record<string, unknown>, signal?: AbortSignal): Promise<PlainReply> {
+  return plainCall(context, { method: 'POST', path, body: { version: 1, ...command } }, { csrf: true, signal });
+}
+
 /**
- * The core every `/commands` store shares: one versioned POST with the CSRF token, never resent. A reply the caller
- * stopped waiting for is an abort, a reply that crossed a session change is `session_expired`, and a reply the guard
- * refuses is `invalid_response`. Transport failures pass through; each store keeps its own failure policy.
+ * The checks every `/commands` reply passes. Synchronous, so a store runs it right after its own last await and the
+ * public promise settles with no gap a session change could slip into: a reply the caller stopped waiting for is an
+ * abort, a reply that crossed a session change is `session_expired`, and a reply the guard refuses is `invalid_response`.
  */
-export async function postCommand<T>(
-  context: CallContext,
-  path: string,
-  command: Record<string, unknown>,
-  guard: (value: unknown) => value is T,
-  { generation, signal }: { generation: number; signal?: AbortSignal | undefined },
-): Promise<T> {
-  const reply = await plainCall(context, { method: 'POST', path, body: { version: 1, ...command } }, { csrf: true, signal });
+export function finishCommand<T>(context: CallContext, reply: PlainReply, guard: (value: unknown) => value is T, { generation, signal }: { generation: number; signal?: AbortSignal | undefined }): T {
   signal?.throwIfAborted();
   if (context.store.generation() !== generation) throw new TransportError('session_expired', reply.correlationId);
   if (!guard(reply.value)) throw new TransportError('invalid_response', reply.correlationId);

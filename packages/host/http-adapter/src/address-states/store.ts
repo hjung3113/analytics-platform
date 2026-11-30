@@ -1,5 +1,5 @@
 import { ADDRESS_STATE_ID_PATTERN, isAddressStateHref, type AddressStateStore } from '@ap/contracts';
-import { commandGeneration, postCommand, type CallContext } from '../calls/calls.js';
+import { commandGeneration, finishCommand, sendCommand, type CallContext } from '../calls/calls.js';
 import { isOpenResult, isPutResult } from './guards.js';
 
 const path = '/api/v1/platform/address-states/commands';
@@ -12,13 +12,15 @@ export function createHttpAddressStates(context: CallContext): AddressStateStore
       const generation = commandGeneration(context);
       if (!isAddressStateHref(href)) return { ok: false, reason: 'invalid' };
       const { id, signal } = options ?? {};
-      return postCommand(context, path, { op: 'put', href, id } satisfies Command, isPutResult, { generation, signal });
+      const reply = await sendCommand(context, path, { op: 'put', href, id } satisfies Command, signal);
+      return finishCommand(context, reply, isPutResult, { generation, signal });
     },
     async open(id, signal) {
       signal?.throwIfAborted();
       const generation = commandGeneration(context);
       if (!ADDRESS_STATE_ID_PATTERN.test(id)) return { ok: false, reason: 'unavailable' };
-      return postCommand(context, path, { op: 'open', id } satisfies Command, isOpenResult, { generation, signal });
+      const reply = await sendCommand(context, path, { op: 'open', id } satisfies Command, signal);
+      return finishCommand(context, reply, isOpenResult, { generation, signal });
     },
   };
 }

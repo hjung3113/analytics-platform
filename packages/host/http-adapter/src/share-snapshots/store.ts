@@ -1,5 +1,5 @@
 import { SHARE_SNAPSHOT_ID_PATTERN, type ShareSnapshotStore } from '@ap/contracts';
-import { commandGeneration, postCommand, type CallContext } from '../calls/calls.js';
+import { commandGeneration, finishCommand, sendCommand, type CallContext } from '../calls/calls.js';
 import { responseGuards } from './guards.js';
 
 const path = '/api/v1/platform/share-snapshots/commands';
@@ -12,7 +12,9 @@ export function createHttpShareSnapshots(context: CallContext): ShareSnapshotSto
     signal?: AbortSignal,
   ): Promise<T | typeof unavailable> {
     try {
-      return await postCommand(context, path, command, guard, { generation: commandGeneration(context), signal });
+      const generation = commandGeneration(context);
+      const reply = await sendCommand(context, path, command, signal);
+      return finishCommand(context, reply, guard, { generation, signal });
     } catch (error) {
       if (command.op === 'open') throw error;
       // Transport and response failures leave the write outcome unknown. Do not retry a mutation.
