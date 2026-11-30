@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { contextCapabilities, groupId, menuPermission, type ApiResponse, type MenuMeta } from '@ap/contracts';
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
-import { HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
+import { HW_TIME_CONTEXT, HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
 import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
 import { hwTimeMock } from './index';
 
 const context = {
   scopeId: 'MEM', from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00',
-  roomNames: ['PHOTO', 'ETCH', 'CVD'], prcGroups: null, condition: null, membershipBasis: null, selection: null,
+  roomNames: ['PHOTO', 'ETCH', 'CVD'], lineNames: null, prcGroups: null, condition: null, membershipBasis: null, selection: null,
 };
 
 const menu: MenuMeta = {
@@ -18,7 +18,7 @@ const menu: MenuMeta = {
   path: '/hw-time',
   permission: menuPermission('analytics:view'),
   requiresScope: true,
-  context: contextCapabilities({ time: 'apply', roomNames: 'apply', prcGroup: 'apply', condition: 'apply', selection: 'apply', ppid: 'unsupported', recipe: 'unsupported' }),
+  context: contextCapabilities({ ...HW_TIME_CONTEXT, ppid: 'unsupported', recipe: 'unsupported' }),
   pageType: 'analysis',
   features: { export: false, savedView: false, annotate: false, compare: false },
   pageKeys: [],
@@ -285,6 +285,20 @@ describe('HW Time population follows the applied Scope and Condition', () => {
   it('drops trend rows outside the narrowed population', async () => {
     const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0103.H1', 'MEM-ETCH-0138.H1'] }, narrowed);
     expect(result.rows.map(({ id }) => id)).toEqual(['MEM-PHOTO-0103.H1']);
+  });
+
+  it('narrows to the equipment of the chosen Lines, and an empty Line set to none (kernel.md §6.4, #3346)', async () => {
+    const inRooms = EQUIPMENT.filter(e => e.site === 'MEM' && context.roomNames.includes(e.room));
+    const line = inRooms[0].line;
+    const selection = inRooms.filter(e => e.line === line).map(e => e.equipmentId);
+    const full = await data<HwTimeLevelData>(hwTime.levelRows.id, {});
+    const lined = await data<HwTimeLevelData>(hwTime.levelRows.id, {}, { lineNames: [line] });
+    const fixed = await data<HwTimeLevelData>(hwTime.levelRows.id, {}, { selection });
+    expect(lined.rows.length).toBeGreaterThan(0);
+    expect(lined.rows.length).toBeLessThan(full.rows.length);
+    expect(lined.rows).toEqual(fixed.rows);
+    const none = await query<HwTimeLevelData>(hwTime.levelRows.id, {}, { lineNames: [] });
+    expect(none.outcome === 'ok' ? none.data!.rows : []).toEqual([]);
   });
 
   it('resolves PRC groups through the same population as fixed equipment IDs', async () => {
