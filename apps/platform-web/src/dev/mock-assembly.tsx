@@ -38,8 +38,6 @@ import { createMockAdapter, createLocalSavedViewStore, createLocalShareSnapshotS
 import { DevTools } from './DevTools';
 import { MockNotice } from './MockNotice';
 import { MOCK_SPACE_SYSTEMS } from './mock-space-systems';
-import { mockAddressStates } from './mock-address-state-transport';
-import { platformAddressMode } from '../address-mode';
 
 /**
  * Every menu mock endpoint the app registers — the one list (#153): the mock adapter below and the server
@@ -158,8 +156,6 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
     topBarTools: <DevTools />,
     sidebarNotice: <MockNotice />,
     savedViews,
-    addressMode: platformAddressMode(),
-    addressStates: mockAddressStates(() => adapter.session().user.id),
     shareSnapshots: createLocalShareSnapshotStore({
       getActor: () => {
         const { id: userId, permissions } = adapter.session().user;

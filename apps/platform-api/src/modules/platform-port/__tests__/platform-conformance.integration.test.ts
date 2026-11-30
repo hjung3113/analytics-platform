@@ -552,7 +552,8 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
   let foreignApp: FastifyInstance;
   let foreignAddressStates: AddressStateStore;
   let addressClock = Date.now();
-  const addressPath = `/${PREFIX}-address`;
+  const addressMenuId = `${PREFIX}-address`;
+  const addressPath = `/${addressMenuId}`;
   const addressHref = `${addressPath}?v=1&tag=B&tag=A`;
   let foreignShareSnapshots: ShareSnapshotStore;
   const actorIds: string[] = [];

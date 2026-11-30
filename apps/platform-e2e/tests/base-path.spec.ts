@@ -1,7 +1,7 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { liveContextActions } from './contract-helpers';
-import { evidence, queryBar, signInAs } from './support';
+import { evidence, signInAs } from './support';
 
 const BASE = '/analytics-platform/demo';
 const DETAIL = `${BASE}/bravo/metric-detail/cycle_time?v=1&version=3`;
@@ -49,24 +49,4 @@ test('차트 카탈로그의 /demo/ 직접 kind 링크와 새로고침 (06 §16,
   await expect(page.getByRole('tab', { name: /^파레토 / })).toHaveAttribute('aria-selected', 'true');
   expect(new URL(page.url()).pathname).toBe(`${BASE}/mars/chart-catalog`);
   await evidence(page, testInfo, 'base-path-chart-catalog');
-});
-
-test('copies a short address from a static mock preview under its deployment base', async ({ page }, testInfo) => {
-  const requests: string[] = [];
-  page.on('request', request => {
-    if (new URL(request.url()).pathname.endsWith('/__mock/address-states')) requests.push(request.url());
-  });
-  await signInAs(page, 'engineer');
-  await page.goto(`${BASE}/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00`);
-  await expect(page).toHaveURL(/\/analytics-platform\/demo\/mars\/hw-time\?s=[0-9A-Za-z]{16}$/);
-  await expect(page.getByRole('region', { name: 'HW Time 분석 영역', exact: true })).toBeVisible();
-  await queryBar(page).getByRole('button', { name: '조회 조건 동작', exact: true }).click();
-  await page.getByRole('menuitem', { name: '주소 복사', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 15_000 }).toBe(page.url());
-  expect(requests).toEqual([]);
-  const copied = page.url();
-  await page.reload();
-  await expect(page.getByRole('region', { name: 'HW Time 분석 영역', exact: true })).toBeVisible();
-  await expect(page).toHaveURL(copied);
-  await evidence(page, testInfo, 'base-path-state-preview');
 });
