@@ -2,7 +2,7 @@
   "name": "@ap/menu-log-models",
   "private": true,
   "version": "0.8.6",
-  "ap": { "sdk": ">=0.53.0 <0.54.0" },
+  "ap": { "sdk": ">=0.54.0 <0.55.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

@@ -1,3 +1,6 @@
+ADDRESS_STATE_ID_PATTERN | const | const ADDRESS_STATE_ID_PATTERN: RegExp
+ADDRESS_STATE_KEY | const | const ADDRESS_STATE_KEY: "s"
+ADDRESS_STATE_TTL_MS | const | const ADDRESS_STATE_TTL_MS: number
 APPROVAL_TRANSITIONS | const | const APPROVAL_TRANSITIONS: Readonly<Record<@ap/contracts#ApprovalAction, { from: readonly @ap/contracts#ViewApproval[]; to: readonly @ap/contracts#ViewApproval[]; }>>
 AUDIT_ACTIONS | const | const AUDIT_ACTIONS: readonly [ "create", "update", "retire", "sync", "delete" ]
 AUDIT_TYPE_TOKEN | const | const AUDIT_TYPE_TOKEN: RegExp
@@ -9,6 +12,10 @@ ActionOutcome | type | type ActionOutcome = 'conflict' | 'error' | 'forbidden' |
 ActionResponse | type | type ActionResponse<T> = { correlationId: string; data: T | null; fieldErrors: readonly @ap/contracts#FieldError[]; message?: string; outcome: @ap/contracts#ActionOutcome; replayed: boolean; version: null | string; }
 ActionResult | type | type ActionResult<T> = @ap/contracts#ActionResponse<T> & { retry?: () => Promise<@ap/contracts#ActionResult<T>>; }
 ActionSpec | type | type ActionSpec<I, T> = { readonly _types?: { data: T; input: I; }; concurrency: 'none' | 'version'; id: string; inputKeys: Readonly<Record<keyof I & string, true>>; invalidates: readonly @ap/contracts#AnyEndpointSpec[]; menuId: string; permission: @ap/contracts#Permission; requiresScope: boolean; }
+AddressMode | type | type AddressMode = 'state' | 'v1'
+AddressStateOpenResult | type | type AddressStateOpenResult = { ok: false; reason: 'unavailable'; } | { ok: true; value: @ap/contracts#AddressStateOpened; }
+AddressStateOpened | type | type AddressStateOpened = { href: string; }
+AddressStateStore | type | type AddressStateStore = { open(id: string, signal?: AbortSignal): Promise<@ap/contracts#AddressStateOpenResult>; put(href: string, options?: { id?: string; signal?: AbortSignal; }): Promise<@ap/contracts#Result<{ id: string; }>>; }
 AnalysisSelection | type | type AnalysisSelection = { readonly from: string; readonly shape: 'range'; readonly to: string; } | { readonly shape: 'set'; readonly values: readonly string[]; }
 AnalysisSelectionShape | type | type AnalysisSelectionShape = 'range' | 'set'
 AnalysisSelectionUse | type | type AnalysisSelectionUse = 'filter' | 'highlight'
@@ -300,6 +307,7 @@ ViewGroup | type | type ViewGroup = { id: string; kind: 'custom' | 'org-team'; m
 ViewGroupEntry | type | type ViewGroupEntry = { capabilities: @ap/contracts#GroupCapabilities; group: @ap/contracts#ViewGroup; members: readonly @ap/contracts#GroupMember[]; }
 ViewSharing | type | type ViewSharing = { approval: @ap/contracts#ViewApproval; approvalNote?: string; visibility: @ap/contracts#ViewVisibility; }
 ViewVisibility | type | type ViewVisibility = { groupIds: string[]; kind: 'groups'; } | { kind: 'official'; } | { kind: 'people'; userIds: string[]; } | { kind: 'private'; }
+addressStateId | function | function addressStateId(href: string): string
 assignMappingSlot | function | function assignMappingSlot(draft: @ap/contracts#ChartPanelDraft, slot: @ap/contracts#MappingSlot, chip: @ap/contracts#MappingChip): @ap/contracts#ChartPanelDraft
 beforeAfterPeriods | function | function beforeAfterPeriods(at: string, windows: { after: @ap/contracts#PeriodLength; before: @ap/contracts#PeriodLength; }, options?: { until?: string; }): @ap/contracts#BeforeAfterPeriods
 betweenOrdered | function | function betweenOrdered(kind: 'date' | 'instant' | 'number', value: [ number, number ] | { from?: string; to?: string; }): boolean
@@ -344,6 +352,7 @@ instantEpochMs | function | function instantEpochMs(instant: string): number
 invalidChartConfig | function | function invalidChartConfig(raw: unknown, path?: string): null | string
 invalidFilterText | const | const invalidFilterText: (value: unknown) => boolean
 invalidMenuViewPanels | function | function invalidMenuViewPanels(raw: unknown): null | string
+isAddressStateHref | function | function isAddressStateHref(href: unknown): href is string
 isAnswered | const | const isAnswered: (outcome: @ap/contracts#Outcome) => outcome is "empty" | "ok"
 isAppRelativePath | function | function isAppRelativePath(value: string): boolean
 isForbiddenSavedViewKey | const | const isForbiddenSavedViewKey: (key: string) => boolean

@@ -9,7 +9,7 @@
 | `{ "version": 1, "op": "put", "href": "/mars/report?v=1", "id": "<예상 ID>" }` | `{ id }` | 잘못된 주소 또는 예상 ID는 `invalid`. 쓰기 한도 초과 또는 같은 ID의 다른 주소는 `conflict`. |
 | `{ "version": 1, "op": "open", "id": "<ID>" }` | `{ href }` | 잘못된 ID, 미등록, 만료, 다른 workspace 모두 `unavailable`. |
 
-예상 ID는 선택 항목이다. 서버는 원본 href의 UTF-8 바이트에서 ID를 다시 계산한다. Kernel은 열 때 저장 경로와 표시 경로를 별칭 해석 뒤 비교하고, 앱 Registry에서 메뉴를 찾아 접근 권한을 확인한다. 메뉴 데이터 요청은 사용자의 Scope와 데이터 권한을 검사한다.
+예상 ID는 선택 항목이다. 서버는 원본 href의 UTF-8 바이트에서 ID를 다시 계산한다: SHA-256 값을 부호 없는 big-endian 정수로 읽어 `0-9A-Za-z` 순서의 base62로 바꾸고, 필요하면 왼쪽을 `0`으로 채운 뒤 처음 16자를 쓴다. 쿼리 쌍의 순서는 입력대로 유지하고 fragment는 ID와 저장 대상에서 뺀다. Kernel은 열 때 저장 경로와 표시 경로를 별칭 해석 뒤 비교하고, 앱 Registry에서 메뉴를 찾아 접근 권한을 확인한다. 메뉴 데이터 요청은 사용자의 Scope와 데이터 권한을 검사한다.
 
 성공과 도메인 거부는 모두 HTTP 200이다. 성공은 `{ "ok": true, "value": … }`, 거부는 `{ "ok": false, "reason": … }` 형식이다. 명령 형식 위반은 422, 세션 없음은 401, CSRF 검증 실패는 403이다. 일반 요청 제한에 걸리면 429다. 전송 실패와 응답 형식 오류는 두 명령에서 Promise를 reject한다. 호출자의 신호가 취소되면 fetch를 중단하고 Promise를 reject한다.
 
