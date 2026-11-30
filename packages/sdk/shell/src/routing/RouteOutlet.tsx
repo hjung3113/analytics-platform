@@ -92,6 +92,8 @@ export function ScreenOutlet() {
 
 function ShareArrivalScreen() {
   const arrival = useShareArrival();
+  const { navigate } = useHostPlatform();
+  const fallbackHref = arrival.kind === 'unavailable' ? arrival.fallbackHref : undefined;
   const home = useHomeHref();
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -102,7 +104,9 @@ function ShareArrivalScreen() {
   return <div className="grid min-h-full place-items-center p-5">
     {arrival.kind === 'unavailable'
       ? <StateMessage icon={icon} title={m('shareUnavailableTitle')} body={m('shareUnavailableBody')}
-          action={home ? <Button asChild size="sm" variant="secondary"><PlatformLink href={home}>{t('goToHome')}</PlatformLink></Button> : undefined} />
+          action={fallbackHref
+            ? <Button type="button" size="sm" variant="secondary" onClick={() => navigate(fallbackHref, { replace: true, focus: 'page' })}>{m('addressStateOpenWithoutConditions')}</Button>
+            : home && <Button asChild size="sm" variant="secondary"><PlatformLink href={home}>{t('goToHome')}</PlatformLink></Button>} />
       : <StateMessage icon={icon} tone="warning" title={m('shareErrorTitle')} body={m('shareErrorBody')}
           action={<Button type="button" size="sm" variant="secondary" onClick={event => {
             focusPageFallback(event.currentTarget);

@@ -18,3 +18,4 @@ export { DEFAULT_RANGE_TO, EQUIPMENT, PUBLISHED_METRICS, USERS, type Equipment, 
 export { ACTORS, defaultSavedViewSeed, type Actor, type DirectoryPerson, type GroupRecord, type SavedViewSeed } from './saved-view/saved-view-seed';
 export { createLocalSavedViewStore, savedViewDefaultStorageKey, savedViewGroupsStorageKey, savedViewsStorageKey } from './saved-view/saved-view-store';
 export { createLocalShareSnapshotStore } from './share-snapshot/share-snapshot-store';
+export { createMockAddressStateServer } from './address-state/address-state-store';

@@ -7,7 +7,7 @@ import { DETAIL_EXPAND_KEY } from '../links/detail-expansion';
 import { hasDotSegment } from '../context/location';
 import type { ComponentType, LazyExoticComponent, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { GLOBAL_KEYS, KERNEL_PERMISSIONS, isAppRelativePath, parseQuery, requiredContextError, RETURN_TO_KEY, menuPermissions, type CarrySetDef, type CarrySetId, type ContextKey, type GroupId, type HostFeature, type HierarchySource, type MenuMeta, type MenuPermission, type ModuleScopedId, type ModuleScreenProps, type PageType, type Permission, type SavedViewSupport, type SpaceDef, type SpaceId, type Text } from '@ap/contracts';
+import { ADDRESS_STATE_KEY, GLOBAL_KEYS, KERNEL_PERMISSIONS, isAppRelativePath, parseQuery, requiredContextError, RETURN_TO_KEY, menuPermissions, type CarrySetDef, type CarrySetId, type ContextKey, type GroupId, type HostFeature, type HierarchySource, type MenuMeta, type MenuPermission, type ModuleScopedId, type ModuleScreenProps, type PageType, type Permission, type SavedViewSupport, type SpaceDef, type SpaceId, type Text } from '@ap/contracts';
 import { isIdShape, isObjectKindShape, isPermissionShape } from './shapes';
 
 /** docs/06 §5: menus declare, the shell consumes. Metadata lives in @ap/contracts; this adds the React bindings. */
@@ -199,6 +199,8 @@ export const isSharePath = (pathname: string) => pathname === SHARE_PATH || path
  * Validates the declared IA once and returns the lookup functions the kernel and shell use
  * (docs/integration/platform-packages.md §5). Throws RegistryError on any violation.
  */
+const RESERVED_PAGE_KEYS = [DETAIL_EXPAND_KEY, ADDRESS_STATE_KEY] as const;
+
 export function createRegistry({ spaces, groups, menus: menusIn, permissions: declared = [], carrySets = [], platformHomeMenuId, reservedRoots = [], linkTargetCheck = 'enforce', endpoints = [], retiredMenus = [] }: { /** Endpoint ownership declarations used by pageConditions sources; no lookup or permission grant. */ endpoints?: readonly { id: string; menuId: string }[]; spaces: readonly SpaceDef[]; groups: readonly GroupDef[]; menus: readonly MenuEntry[]; /** The app's menu permissions. Omit when the menus use only kernel permissions. */ permissions?: readonly MenuPermission[]; /** The app's carry sets. Omit when no page key follows the user between menus. */ carrySets?: readonly CarrySetDef[]; /** Id of the menu at the platform home path. Required when a space-less menu declares `/`. */ platformHomeMenuId?: string; /** Roots the app serves outside the Registry (its menu roots, e.g. `voc`); a space id may not take one. Added to the platform's own `board`, `share`, `api` and `auth`. */ reservedRoots?: readonly string[]; /** `'report'` lists unregistered `linkTargets.required` in `missingLinkTargets` instead of rejecting them — only for a Registry that holds just its own menus (package tests, a start kit before other menus are added). A deployed assembly omits it (06 §22, ADR-0158). */ linkTargetCheck?: 'enforce' | 'report'; /** Menu ids this assembly no longer registers and the menu that opens in their place (#2330). Omit when no menu was retired. */ retiredMenus?: readonly RetiredMenu[] }): Registry {
   const fail = (message: string): never => { throw new RegistryError(message); };
   // Runtime config can hold non-strings the brand does not stop: check the shape before the namespace is taken.
@@ -223,7 +225,7 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
     const seenCarried = new Set<string>();
     for (const key of c.pageKeys) {
       if (!isIdShape(key)) fail(`Carry set "${c.id}" page key "${String(key)}" must be non-empty without whitespace or ? # & /`);
-      if (key === DETAIL_EXPAND_KEY) fail(`Carry set "${c.id}" page key "expand" is reserved for the platform`);
+      if (RESERVED_PAGE_KEYS.some(reservedKey => reservedKey === key)) fail(`Carry set "${c.id}" page key "${key}" is reserved for the platform`);
       if (GLOBAL_KEYS.has(key)) fail(`Carry set "${c.id}" page key "${key}" collides with a global Context key`);
       if (seenCarried.has(key)) fail(`Carry set "${c.id}" page key "${key}" is declared twice`);
       seenCarried.add(key);
@@ -376,7 +378,11 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
       const parentSpace = groupSpace.get(parent.group);
       if (parentSpace !== undefined && parentSpace !== groupSpace.get(m.group)) fail(`Menu "${m.id}" parent "${parent.id}" is in another space`);
     }
-    if (m.pageKeys.includes(DETAIL_EXPAND_KEY) || m.hiddenPageKeys?.includes(DETAIL_EXPAND_KEY) || m.navViews?.some(view => Object.hasOwn(view.page, DETAIL_EXPAND_KEY))) fail(`Menu "${m.id}" key "expand" is reserved for the platform`);
+    for (const key of RESERVED_PAGE_KEYS) {
+      if (m.pageKeys.includes(key) || m.hiddenPageKeys?.includes(key) || m.navViews?.some(view => Object.hasOwn(view.page, key))) {
+        fail(`Menu "${m.id}" key "${key}" is reserved for the platform`);
+      }
+    }
     if (m.defaultPeriodHours !== undefined && (!Number.isInteger(m.defaultPeriodHours) || m.defaultPeriodHours <= 0 || m.context.time !== 'apply')) fail(`Menu "${m.id}" defaultPeriodHours must be a positive integer on a time-applying menu`);
     const clash = m.pageKeys.find(k => GLOBAL_KEYS.has(k));
     if (m.features.savedView === true && m.query?.mode !== 'apply') fail(`Menu "${m.id}" savedView requires query.mode: 'apply' with time: 'apply': saved views use the Apply query toolbar; remove features.savedView for a live menu`);

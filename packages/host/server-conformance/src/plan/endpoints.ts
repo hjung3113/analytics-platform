@@ -6,6 +6,7 @@ import { planConditionChecks } from './conditions';
 import { planPortChecks } from './ports';
 import { planGrantWithdrawalCheck } from './ports/entity';
 import { SAVED_VIEW_PORT_METHODS } from './ports/saved-views';
+import { ADDRESS_STATE_PORT_METHODS } from './ports/address-states';
 import { SHARE_SNAPSHOT_PORT_METHODS } from './ports/share-snapshots';
 import { planSelectionPortChecks } from './ports/selection-ports';
 
@@ -253,7 +254,7 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
 function declareGaps(harness: ServerConformanceHarness, checks: ConformanceCheck[]): ConformanceCheck[] {
   const implemented = harness.implemented ? new Set<PortMethod>(harness.implemented) : null;
   // Injected stores are gated by their samples. The adapter's implemented list only describes adapter members.
-  const storeUses = new Set<string>([...SAVED_VIEW_PORT_METHODS, ...SHARE_SNAPSHOT_PORT_METHODS]);
+  const storeUses = new Set<string>([...SAVED_VIEW_PORT_METHODS, ...SHARE_SNAPSHOT_PORT_METHODS, ...ADDRESS_STATE_PORT_METHODS]);
   for (const check of checks) {
     // Every check declares the ports it calls where it is defined; an untagged one would dodge `implemented`.
     if (!check.uses?.length) throw new Error(`conformance check declares no port methods (uses): ${check.id}`);

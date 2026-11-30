@@ -6,7 +6,7 @@
  * from a contract declaration plus samples the granted actor can run, so the kit knows no menu and no mock internals.
  */
 export type {
-  ActionCase, ConformanceCase, ConformanceCheck, ConformanceResult, ConformanceSkipped, ConformanceUse, KnownLimitation, OptionPortSamples, PortMethod, PortSamples, SavedViewPortMethod, SavedViewPortSamples, ShareSnapshotPortMethod, ShareSnapshotPortSamples, ServerConformanceHarness,
+  AddressStatePortMethod, AddressStatePortSamples, ActionCase, ConformanceCase, ConformanceCheck, ConformanceResult, ConformanceSkipped, ConformanceUse, KnownLimitation, OptionPortSamples, PortMethod, PortSamples, SavedViewPortMethod, SavedViewPortSamples, ShareSnapshotPortMethod, ShareSnapshotPortSamples, ServerConformanceHarness,
 } from './types';
 export { planServerConformance } from './plan/endpoints';
 export { describeServerConformance, runServerConformance } from './run';

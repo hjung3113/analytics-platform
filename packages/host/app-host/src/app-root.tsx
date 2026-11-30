@@ -22,7 +22,7 @@ export function AppRoot({ assembly, registry, queryHistory, location, slots, spa
   children?: ReactNode;
 }) {
   return (
-    <PlatformProvider serverPreferences={assembly.serverPreferences} spaceIdMigrations={spaceIdMigrations} queryHistory={queryHistory} savedViews={assembly.savedViews} shareSnapshots={assembly.shareSnapshots} equipmentAxes={equipmentAxes} adapter={assembly.adapter} registry={registry} location={location} slots={slots}>
+    <PlatformProvider serverPreferences={assembly.serverPreferences} spaceIdMigrations={spaceIdMigrations} queryHistory={queryHistory} savedViews={assembly.savedViews} shareSnapshots={assembly.shareSnapshots} addressMode={assembly.addressMode} addressStates={assembly.addressStates} equipmentAxes={equipmentAxes} adapter={assembly.adapter} registry={registry} location={location} slots={slots}>
       {children}
       {assembly.invalidation && <EndpointInvalidationBridge source={assembly.invalidation} />}
       <AppShell productName={productName}><RouteOutlet /></AppShell>

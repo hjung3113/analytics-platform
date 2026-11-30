@@ -18,7 +18,7 @@ import { appliedQueryPolicy, defaultQueryPeriod, queryMissingRequired, useScreen
 import { SITE_BOUND_FIELDS } from '../context/siteBound';
 import { hasExplicitContext } from '../saved-view/restore';
 import type { InitialSavedView } from '../saved-view/useSavedViews';
-import { buildQuery, carriesReturnTo, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, menuPermissions, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef, type UsageEvent } from '@ap/contracts';
+import { ADDRESS_STATE_KEY, buildQuery, carriesReturnTo, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, menuPermissions, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef, type UsageEvent } from '@ap/contracts';
 import type { DroppedSelection, HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
 import { makeStayId, takeNavigation, takePaneNavigation, type PaneUsageTrail, type AppValue, type CommitOptions, type PageWriteOptions, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
 
@@ -141,7 +141,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   let platformScreen: ScreenState['platformScreen'] = null;
   if (mode === 'main' && !outsideDeployment) {
     if (isBoardPath(pathname)) platformScreen = 'board';
-    else if (isSharePath(pathname)) platformScreen = 'share';
+    else if (source.pendingAddressState || isSharePath(pathname)) platformScreen = 'share';
   }
   const arrivalNotice = source.arrivalNotice ?? null;
   const detailExpanded = mode === 'main' && platformScreen === null && hasDetailExpansion(url);
@@ -251,7 +251,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     const before = trail.via;
     if (mode === 'main') trail.via = options?.via ?? null;
     let restoreHidden: readonly Pair[] | undefined;
-    if (mode === 'main') {
+    if (mode === 'main' && !source.addressStateMode) {
       // The return link names only the visible address (ADR-0105): leaving with this screen as the origin parks its hidden pairs in the session, following the return link takes them back.
       const q = next.indexOf('?');
       if (q !== -1 && new URLSearchParams(next.slice(q + 1)).get(RETURN_TO_KEY) === stripDetailExpansion(visibleUrl)) { const owner = returnOwner(visibleUrl); if (owner !== null) rememberReturnHidden(stripDetailExpansion(visibleUrl), hidden ?? [], owner); }
@@ -262,7 +262,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     const moved = go(next, restoreHidden && restoreHidden.length > 0 ? { ...options, restoreHidden } : options);
     if (mode === 'main' && !moved) trail.via = before;
     return moved;
-  }, [go, mode, usageNav, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress]);
+  }, [go, mode, usageNav, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress, source.addressStateMode]);
 
   // A deliberate global-Context change drops the manifest's contextResetKeys (e.g. the result-set page index)
   // from the page pairs in the SAME navigation — one history entry, so Back returns to the pre-change URL
@@ -309,7 +309,9 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     const current = readWriteBase();
     if (!current) return;
     const { global, page, extras } = current;
-    if (Object.hasOwn(requested, DETAIL_EXPAND_KEY)) throw new RangeError('expand is a reserved platform key');
+    for (const key of [DETAIL_EXPAND_KEY, ADDRESS_STATE_KEY]) {
+      if (Object.hasOwn(requested, key)) throw new RangeError(`${key} is a reserved platform key`);
+    }
     for (const [key, value] of Object.entries(requested)) {
       if (chartChannels?.has(key) && (scopeId !== global.scopeId || !isCurrentGeneration() || readChartChannels()?.get(key) !== chartChannels.get(key))) return;
       if (typeof value === 'object' && value !== null && value.filter(v => v !== '').length > 1
@@ -537,7 +539,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   const applyMode = routeMenu?.query?.mode === 'apply';
   const draftPage = useMemo(() => applyMode && chartChannels ? page.filter(([key]) => !chartChannels.has(key)) : page, [applyMode, page, chartChannels]);
   const draftExtras = applyMode ? declared.parsed?.extras ?? extras : extras;
-  const { queryDraft, queryHistory } = useScreenDraft({ store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
+  const { queryDraft, queryHistory } = useScreenDraft({ keepPageOrder: source.addressStateMode, store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
     global, page: draftPage, extras: draftExtras, extraContextReset: chartKeys, defaultRangeTo, scope: scopeView, adapter, axes: equipmentAxes, can, invalid: routeContractError !== null || rejectedLevel >= 0, badDrillFormat,
     commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) });
   const materializeDefault = useCallback((href: string) => commitState(href, 'replace', { materialize: true }), [commitState]);

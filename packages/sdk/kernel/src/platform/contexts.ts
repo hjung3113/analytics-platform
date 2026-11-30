@@ -53,6 +53,7 @@ export type AppInternal = {
   guard: NavigationGuard;
   sessionDrafts: SessionDraftStore;
   initialUrl: string;
+  addressState?: ReturnType<typeof import('../context/address-state-location').createAddressStateLocation>;
   recordVisit: (menuId: string, url: string) => void;
   rememberScope: (scopeId: string) => void;
   /** Former space id → current id for the per-space resume store (`PlatformProvider.spaceIdMigrations`). */
@@ -106,6 +107,8 @@ export type ScreenAddress = {
 export type ScreenSource = ScreenAddress & {
   /** Fresh for each accepted My Menus visit, even if its source menu is already open. */
   arrivalNotice?: HostPlatform['arrivalNotice'];
+  addressStateMode?: boolean;
+  pendingAddressState?: boolean;
   myMenuVisit?: number;
   /** The explicit sidebar pick owns the saved-view decision for this arrival. */
   myMenuArrival?: boolean;

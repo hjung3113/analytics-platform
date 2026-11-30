@@ -1,3 +1,4 @@
+export { clearAddressStateCache } from './context/address-state-location';
 /**
  * Host entry `@ap/kernel/host` (ADR-0076): the full platform value and the shell-only Providers and helpers.
  * Only the shell, the platform components and the app import it (lint gate); menus use `usePlatform()` from `@ap/kernel`; host modules read only their injected `ModuleHost` (ADR-0053).

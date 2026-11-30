@@ -3,6 +3,7 @@ import type { PlatformAdapter } from '@ap/contracts';
 import type { ConformanceCheck, ConformanceResult, PortMethod, ServerConformanceHarness } from './types';
 import { planServerConformance } from './plan/endpoints';
 import { SAVED_VIEW_PORT_METHODS } from './plan/ports/saved-views';
+import { ADDRESS_STATE_PORT_METHODS } from './plan/ports/address-states';
 import { SHARE_SNAPSHOT_PORT_METHODS } from './plan/ports/share-snapshots';
 import { ConformanceCallTimeout } from './call-timeout';
 
@@ -93,6 +94,21 @@ export async function runServerConformance(harness: ServerConformanceHarness): P
         get clientError() { return original.clientError; },
         get otherGrantedScopeId() { return original.otherGrantedScopeId; },
         get visiblePersonId() { return original.visiblePersonId; },
+        get addressStates() {
+          const sample = original.addressStates;
+          if (!sample) return undefined;
+          const forwardStore = (store: typeof sample.writer) => Object.fromEntries(
+            ADDRESS_STATE_PORT_METHODS.map(method => [method, forwardMethod(store, method)]),
+          ) as typeof store;
+          return {
+            href: sample.href,
+            menuId: sample.menuId,
+            writer: forwardStore(sample.writer),
+            other: forwardStore(sample.other),
+            foreign: sample.foreign && forwardStore(sample.foreign),
+            advance: sample.advance?.bind(sample),
+          };
+        },
         get shareSnapshots() {
           const sample = original.shareSnapshots;
           if (!sample) return undefined;

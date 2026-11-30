@@ -1,0 +1,503 @@
+import { readFileSync } from 'node:fs';
+import { URL as FileURL } from 'node:url';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
+import { House } from 'lucide-react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { addressStateId, ADDRESS_STATE_TTL_MS, carrySetId, groupId, type AddressStateStore } from '@ap/contracts';
+import { createAddressStateLocation } from '../../context/address-state-location';
+import { createBrowserLocation, type PlatformLocation } from '../../context/location';
+import { useHostPlatform, useLeaveRequest, useShareArrival } from '../../host';
+import { I18nProvider } from '../../i18n';
+import { useUnsavedGuard } from '../../index';
+import { createRegistry } from '../../registry/registry';
+import { noContext, testAdapter, testMenu, testSession, testSpace } from '../../testing';
+import { PlatformProvider } from '../PlatformProvider';
+
+const vectors = JSON.parse(readFileSync(new FileURL('../../../../contracts/src/links/__fixtures__/address-state-vectors.json', import.meta.url), 'utf8')) as {
+  name: string; href: string; suffix: string; count: number; id: string;
+}[];
+
+const group = groupId('overview');
+const menu = testMenu({
+  id: 'report', path: '/report', aliases: ['/mars/old-report'], context: noContext,
+  pageKeys: ['tag', 'filter'], hiddenPageKeys: ['filter'], repeatedPageKeys: ['tag'],
+});
+const other = testMenu({ id: 'other', path: '/other', primary: false, context: noContext });
+const space = testSpace({ homeMenuId: menu.id });
+const declarations = {
+  spaces: [space],
+  groups: [{ id: group, label: { ko: '그룹', en: 'Group' }, icon: House, space: space.id }],
+  menus: [menu, other],
+};
+const registry = createRegistry(declarations);
+const href = '/mars/report?v=1&tag=one&filter=private';
+const path = '/mars/report';
+const short = (logical: string, visible = logical.split('?')[0]) => visible + '?s=' + addressStateId(logical);
+const visible = () => window.location.pathname + window.location.search;
+const unavailable = { ok: false, reason: 'unavailable' } as const;
+const opened = (logical: string) => ({ ok: true, value: { menuId: menu.id, href: logical } } as const);
+const stored = (logical: string) => ({ ok: true, value: { id: addressStateId(logical) } } as const);
+const session = testSession(['platform:view']);
+
+function mount(startAt: string, options: { store?: Partial<AddressStateStore>; dirty?: boolean; userId?: string; location?: PlatformLocation } = {}) {
+  window.history.replaceState(null, '', startAt);
+  const location = options.location ?? createBrowserLocation();
+  const replace = vi.spyOn(location, 'replace');
+  const store: AddressStateStore = { put: vi.fn(async logical => stored(logical)), open: vi.fn(async () => unavailable), ...options.store };
+  const menuQuery = vi.fn();
+  let frame: ReturnType<typeof useHostPlatform>;
+  let state: ReturnType<typeof useShareArrival>;
+  let leave: ReturnType<typeof useLeaveRequest>;
+  function Probe() {
+    frame = useHostPlatform();
+    state = useShareArrival();
+    leave = useLeaveRequest();
+    useUnsavedGuard(options.dirty === true && frame.route?.menu.id === 'other');
+    const target = frame.route?.menu.id;
+    useEffect(() => { if (target) menuQuery(target); }, [target]);
+    return null;
+  }
+  const currentSession = options.userId ? testSession(['platform:view'], { user: { id: options.userId } }) : session;
+  const adapter = testAdapter({ session: () => currentSession });
+  const rendered = render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} location={location} addressMode="state" addressStates={store}>
+    <Probe />
+  </PlatformProvider></I18nProvider>);
+  return { ...rendered, frame: () => frame, state: () => state, leave: () => leave, menuQuery, replace, store };
+}
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  window.history.replaceState(null, '', '/');
+});
+
+it.each(vectors)('pins the UTF-8 hash vector $name', ({ href: value, suffix, count, id }) => {
+  expect(addressStateId(value + suffix.repeat(count))).toBe(id);
+});
+
+it('commits hidden pairs in the logical address and id', () => {
+  const { frame } = mount(path + '?v=1&tag=one');
+  act(() => { frame().setPage({ filter: 'private' }); });
+  expect(frame().url).toBe(href);
+  expect(visible()).toBe(short(href));
+  expect(window.history.state.apAddr).toEqual({ v: 1, href });
+});
+
+it('waits for a cold open before alias rewrite, materialization or menu queries', async () => {
+  let answer!: (value: ReturnType<typeof opened>) => void;
+  const open = vi.fn<AddressStateStore['open']>(() => new Promise(resolve => { answer = resolve; }));
+  const raw = short(href, '/mars/old-report');
+  const { replace, frame, menuQuery, state } = mount(raw, { store: { open } });
+  expect(state().kind).toBe('loading');
+  expect(frame().route).toBeNull();
+  expect(menuQuery).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  expect(visible()).toBe(raw);
+  await waitFor(() => expect(open).toHaveBeenCalledOnce());
+  await act(async () => answer(opened(href)));
+  await waitFor(() => expect(frame().url).toBe(href));
+  expect(menuQuery).toHaveBeenCalledWith(menu.id);
+  expect(visible()).toBe(short(href));
+});
+
+it('opens a cold address with a receiver-dependent location', async () => {
+  const browser = createBrowserLocation();
+  const location: PlatformLocation = {
+    ...browser,
+    read() { return this === location ? browser.read() : null; },
+  };
+  const { frame, state } = mount(short(href), { location, store: { open: async () => opened(href) } });
+  await waitFor(() => expect(frame().url).toBe(href));
+  expect(state().kind).toBe('done');
+  expect(window.history.state.apAddr).toEqual({ v: 1, href });
+});
+
+it('resolves a browser-created popstate entry with null state through the local tier', () => {
+  const { frame, store } = mount(href);
+  act(() => { frame().navigate('/mars/other'); });
+  window.history.replaceState(null, '', short(href) + '#browser-fragment');
+  act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+  expect(frame().url).toBe(href);
+  expect(store.open).not.toHaveBeenCalled();
+});
+
+it.each(['online', 'reload', 'backoff'] as const)('retries a failed outbox put via %s and lets another browser open it', async recovery => {
+  const rows = new Map<string, string>();
+  const put = vi.fn<AddressStateStore['put']>(async logical => {
+    rows.set(addressStateId(logical), logical);
+    return stored(logical);
+  }).mockRejectedValueOnce(new Error('offline'));
+  const open = vi.fn<AddressStateStore['open']>(async id => {
+    const logical = rows.get(id);
+    return logical ? opened(logical) : unavailable;
+  });
+  const first = mount(href, { store: { put, open } });
+  await waitFor(() => expect(put).toHaveBeenCalledOnce());
+  let writer = first;
+  if (recovery === 'online') window.dispatchEvent(new Event('online'));
+  if (recovery === 'reload') {
+    first.unmount();
+    writer = mount('/board', { store: { put, open } });
+  }
+  await waitFor(() => expect(rows.get(addressStateId(href))).toBe(href), { timeout: 2000 });
+  writer.unmount();
+  const second = mount(short(href), { userId: 'second-browser', store: { put, open } });
+  await waitFor(() => expect(second.frame().url).toBe(href));
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it('only releases the copy address after the put acknowledgement', async () => {
+  let ack!: (value: ReturnType<typeof stored>) => void;
+  const put = vi.fn<AddressStateStore['put']>(() => new Promise(resolve => { ack = resolve; }));
+  const { frame } = mount(href, { store: { put } });
+  const ready = vi.fn();
+  const address = frame().ensureAddressStored?.();
+  void address?.then(ready);
+  await waitFor(() => expect(put).toHaveBeenCalledOnce());
+  expect(ready).not.toHaveBeenCalled();
+  ack(stored(href));
+  await expect(address).resolves.toContain(short(href));
+  expect(ready).toHaveBeenCalledOnce();
+});
+
+it('refuses a payload for a different visible menu path', async () => {
+  const raw = short(href, '/mars/other');
+  const { frame, state, replace } = mount(raw, { store: { open: async () => opened(href) } });
+  await waitFor(() => expect(state()).toEqual({ kind: 'unavailable', fallbackHref: '/mars/other' }));
+  expect(frame().route).toBeNull();
+  expect(replace).not.toHaveBeenCalled();
+  expect(visible()).toBe(raw);
+});
+
+it('replaces a legacy bookmark in the same entry and preserves its fragment', () => {
+  const length = history.length;
+  const { frame } = mount(href + '#chart');
+  expect(frame().url).toBe(href);
+  expect(visible()).toBe(short(href));
+  expect(history.length).toBe(length);
+  expect(window.location.hash).toBe('#chart');
+});
+
+it('preserves the history index so Back can be blocked', async () => {
+  const { frame, leave } = mount(href, { dirty: true });
+  act(() => { frame().navigate('/mars/other?v=1'); });
+  const address = visible();
+  expect(address).toBe(short('/mars/other?v=1'));
+  expect(window.history.state.apIdx).toBe(1);
+  history.back();
+  await waitFor(() => expect(leave()).not.toBeNull());
+  await waitFor(() => expect(visible()).toBe(address));
+  expect(frame().route?.menu.id).toBe('other');
+});
+
+it('sends five pushes and the last of three consecutive replaces', async () => {
+  const { frame, store } = mount(path + '?v=1');
+  await waitFor(() => expect(store.put).toHaveBeenCalledOnce());
+  act(() => {
+    for (const tag of ['a', 'b', 'c', 'd', 'e']) frame().setPage({ tag });
+    for (const tag of ['f', 'g', 'h']) frame().setPage({ tag }, { replace: true });
+  });
+  await waitFor(() => expect(store.put).toHaveBeenCalledTimes(7));
+  expect(vi.mocked(store.put).mock.calls.slice(1).map(([logical]) => new URLSearchParams(logical.split('?')[1]).get('tag')))
+    .toEqual(['a', 'b', 'c', 'd', 'e', 'h']);
+});
+
+it('reduces a 12-equipment logical address to a fixed-size visible address', () => {
+  const ids = Array.from({ length: 12 }, (_, index) => 'eq-' + String(index).padStart(32, '0'));
+  const logical = '/mars/hw-time?v=1' + ids.map(id => '&equipmentId=' + id).join('');
+  const { location } = createAddressStateLocation({
+    location: createBrowserLocation(), userId: 'measurement', canStore: () => true, samePath: (a, b) => a === b,
+    isCurrent: () => true, store: { put: async value => stored(value), open: async () => unavailable },
+  });
+  location.replace(logical);
+  expect(logical.length).toBe(593);
+  expect(visible()).toHaveLength(32);
+});
+
+it.each([
+  ['pageKeys', { ...menu, pageKeys: ['s'] }],
+  ['hiddenPageKeys', { ...menu, hiddenPageKeys: ['s'] }],
+  ['navViews', { ...menu, navViews: [{ id: 'example', label: menu.label, page: { s: 'abc' } }] }],
+] as const)('reserves s in %s', (_kind, entry) => {
+  expect(() => createRegistry({ ...declarations, menus: [entry, other] })).toThrow(/"s" is reserved/);
+});
+
+it('reserves s in carry sets', () => {
+  expect(() => createRegistry({ ...declarations, carrySets: [{ id: carrySetId('example'), pageKeys: ['s'] }] })).toThrow(/"s" is reserved/);
+});
+
+it('adopts a cold open after another tab fills the cache for the same entry', async () => {
+  let answer!: (value: ReturnType<typeof opened>) => void;
+  const open = vi.fn<AddressStateStore['open']>(() => new Promise(resolve => { answer = resolve; }));
+  const raw = short(href);
+  const { frame, state } = mount(raw + '#chart', { store: { open } });
+  await waitFor(() => expect(open).toHaveBeenCalledOnce());
+  const tab = createAddressStateLocation({
+    location: { ...createBrowserLocation(), read: () => '/mars/other', replace: () => {} }, userId: session.user.id,
+    canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
+    store: { put: async logical => stored(logical), open: async () => unavailable },
+  });
+  tab.location.replace(href);
+  expect(frame().route).toBeNull();
+  expect(window.history.state).toBeNull();
+  await act(async () => answer(opened(href)));
+  expect(frame().url).toBe(href);
+  expect(frame().route?.menu.id).toBe(menu.id);
+  expect(state().kind).toBe('done');
+  expect(window.history.state.apAddr).toEqual({ v: 1, href });
+  expect(window.location.hash).toBe('#chart');
+});
+
+it('holds stalled transport slots across retries and gives copy its own deadline', async () => {
+  vi.useFakeTimers();
+  let outstanding = 0;
+  let peak = 0;
+  const put = vi.fn<AddressStateStore['put']>(async logical => {
+    if (logical.endsWith('&tag=1')) throw new Error('offline');
+    outstanding++;
+    peak = Math.max(peak, outstanding);
+    return new Promise(() => {}); // Deliberately ignores abort.
+  });
+  const { location, start, ensureAddressStored } = createAddressStateLocation({
+    location: { ...createBrowserLocation(), push: () => {} }, userId: 'stalled',
+    canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
+    store: { put, open: async () => unavailable },
+  });
+  const stop = start();
+  try {
+    const write = (index: number) => location.push(path + '?v=1&tag=' + index);
+    write(0);
+    await vi.advanceTimersByTimeAsync(1);
+    write(1);
+    await vi.advanceTimersByTimeAsync(1);
+    for (let index = 2; index < 520; index++) write(index);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(localStorage.length).toBe(500);
+    expect(put.mock.calls).toHaveLength(5);
+    const stalled = put.mock.calls[0]?.[1]?.signal;
+    expect(stalled?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(stalled?.aborted).toBe(true);
+    for (const index of [1, 520, 521]) {
+      write(index);
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(10_001);
+    }
+    expect(peak).toBe(4);
+
+    location.replace(href);
+    const finished = vi.fn();
+    const copy = ensureAddressStored();
+    void copy.then(finished, finished);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(finished).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(finished).toHaveBeenCalledOnce();
+    await expect(copy).rejects.toThrow('Address state copy timed out');
+    expect(peak).toBe(4);
+    expect(put).toHaveBeenCalledTimes(5);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it('starts queued puts when aborted transports settle', async () => {
+  vi.useFakeTimers();
+  let outstanding = 0;
+  const put = vi.fn<AddressStateStore['put']>((logical, options) => {
+    if (logical === href) return Promise.resolve(stored(logical));
+    outstanding++;
+    return new Promise((_, reject) => {
+      const signal = options?.signal;
+      signal?.addEventListener('abort', () => {
+        outstanding--;
+        reject(signal.reason);
+      }, { once: true });
+    });
+  });
+  const { location, start, ensureAddressStored } = createAddressStateLocation({
+    location: { ...createBrowserLocation(), push: () => {} }, userId: 'cancels',
+    canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
+    store: { put, open: async () => unavailable },
+  });
+  const stop = start();
+  try {
+    for (let index = 0; index < 4; index++) location.push(path + '?v=1&tag=' + index);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outstanding).toBe(4);
+    location.replace(href);
+    const copy = ensureAddressStored();
+    void copy.catch(() => {});
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(outstanding).toBe(0);
+    expect(put).toHaveBeenCalledTimes(5);
+    await expect(copy).resolves.toContain(short(href));
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it('keeps outstanding transport slots when a location is replaced with the same store', async () => {
+  vi.useFakeTimers();
+  let settleTransport!: (value: ReturnType<typeof stored>) => void;
+  const transport = new Promise<ReturnType<typeof stored>>(resolve => { settleTransport = resolve; });
+  const put = vi.fn<AddressStateStore['put']>()
+    .mockReturnValueOnce(transport)
+    .mockImplementation(() => new Promise(() => {}));
+  const store = { put, open: async () => unavailable };
+  const makeLocation = (userId: string) => createAddressStateLocation({
+    location: { ...createBrowserLocation(), push: () => {} }, userId,
+    canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
+    store,
+  });
+  const first = makeLocation('first');
+  const stopFirst = first.start();
+  const second = makeLocation('second');
+  try {
+    for (let index = 0; index < 4; index++) first.location.push(path + '?v=1&tag=' + index);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(put).toHaveBeenCalledTimes(4);
+    stopFirst();
+    const stopSecond = second.start();
+    try {
+      second.location.push(href);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(put).toHaveBeenCalledTimes(4);
+      settleTransport(stored(path + '?v=1&tag=0'));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(put).toHaveBeenCalledTimes(5);
+      expect(put.mock.lastCall?.[0]).toBe(href);
+    } finally {
+      stopSecond();
+    }
+  } finally {
+    stopFirst();
+    vi.useRealTimers();
+  }
+});
+
+it('drops backoff when a failed address is evicted and then queued again', async () => {
+  vi.useFakeTimers();
+  const put = vi.fn<AddressStateStore['put']>(async logical => stored(logical))
+    .mockRejectedValueOnce(new Error('offline'));
+  const { location, start } = createAddressStateLocation({
+    location: { ...createBrowserLocation(), push: () => {} }, userId: 'eviction',
+    canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
+    store: { put, open: async () => unavailable },
+  });
+  const stop = start();
+  try {
+    location.push(href);
+    await vi.advanceTimersByTimeAsync(1);
+    for (let index = 0; index < 500; index++) location.push(path + '?v=1&tag=' + index);
+    location.push(href);
+    await vi.advanceTimersByTimeAsync(750);
+    expect(put.mock.calls.filter(([logical]) => logical === href)).toHaveLength(2);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it('shortens an implicit v1 bookmark after validation, preserving pair order and fragment', () => {
+  const query = 'tag=second&filter=private&tag=first';
+  const logical = path + '?v=1&' + query;
+  const length = history.length;
+  const { frame } = mount(path + '?' + query + '#chart');
+  expect(frame().pageParams('tag')).toEqual(['second', 'first']);
+  expect(frame().url).toBe(logical);
+  expect(visible()).toBe(short(logical));
+  expect(history.length).toBe(length);
+  expect(window.location.hash).toBe('#chart');
+});
+
+it('leaves an invalid implicit v1 bookmark unchanged', () => {
+  const invalid = path + '?filter=one&filter=two';
+  const { frame, store } = mount(invalid + '#chart');
+  expect(frame().contractError?.code).toBe('duplicate_page_key');
+  expect(visible()).toBe(invalid);
+  expect(window.location.hash).toBe('#chart');
+  expect(store.put).not.toHaveBeenCalled();
+});
+
+it('leaves an oversized applied address in v1 and returns it for address copy', async () => {
+  const { frame, store } = mount(path);
+  const ids = Array.from({ length: 1200 }, (_, index) => 'eq-' + String(index).padStart(50, '0'));
+  act(() => frame().setGlobal({ selection: ids }));
+  const logical = frame().url;
+  expect(frame().contractError).toBeNull();
+  expect(frame().global.selection).toEqual(ids);
+  expect(new TextEncoder().encode(logical).length).toBeGreaterThan(64 * 1024);
+  expect(visible()).toBe(logical);
+  expect(new URLSearchParams(window.location.search).has('s')).toBe(false);
+  await expect(frame().ensureAddressStored?.()).resolves.toBe(window.location.origin + logical);
+  expect(store.put).not.toHaveBeenCalled();
+});
+
+it.each(['accepted', 'rejected'] as const)('uses the %s renewal outcome for copy near expiry', async outcome => {
+  vi.useFakeTimers();
+  let expiresAt = 0;
+  const put = vi.fn<AddressStateStore['put']>(async logical => {
+    expiresAt = Date.now() + ADDRESS_STATE_TTL_MS;
+    return stored(logical);
+  });
+  const otherBrowserOpen: AddressStateStore['open'] = async id =>
+    id === addressStateId(href) && Date.now() < expiresAt ? opened(href) : unavailable;
+  try {
+    const { frame } = mount(href, { store: { put } });
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(put).toHaveBeenCalledOnce();
+    const originalExpiry = expiresAt;
+    type PutResult = Awaited<ReturnType<AddressStateStore['put']>>;
+    let finishRenewal!: (result: PutResult) => void;
+    put.mockImplementationOnce(() => new Promise<PutResult>(resolve => { finishRenewal = resolve; }).then(result => {
+      if (result.ok) expiresAt = Date.now() + ADDRESS_STATE_TTL_MS;
+      return result;
+    }));
+    act(() => { frame().navigate('/mars/other'); });
+    vi.setSystemTime(originalExpiry - 1000);
+    act(() => { frame().navigate(href); });
+    expect(visible()).toBe(short(href));
+    // Cover both starting a queued renewal and joining one the outbox already started.
+    if (outcome === 'rejected') await act(async () => vi.advanceTimersByTimeAsync(100));
+    const finished = vi.fn();
+    const copy = frame().ensureAddressStored?.();
+    void copy?.then(finished, finished);
+    await act(async () => {});
+    expect(finished).not.toHaveBeenCalled();
+    expect(put).toHaveBeenCalledTimes(2);
+    if (outcome === 'rejected') {
+      finishRenewal({ ok: false, reason: 'conflict' });
+      await expect(copy).rejects.toThrow('Address state was not stored');
+      expect(put).toHaveBeenCalledTimes(2);
+      return;
+    }
+    finishRenewal(stored(href));
+    await expect(copy).resolves.toContain(short(href));
+    vi.setSystemTime(originalExpiry);
+    expect(await otherBrowserOpen(addressStateId(href))).toEqual(opened(href));
+    const entryState = window.history.state;
+    act(() => {
+      window.history.replaceState(null, '', '/mars/other');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      window.history.replaceState(entryState, '', short(href));
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(frame().url).toBe(href);
+    expect(put).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('rejects s in the public page writer before changing history', () => {
+  const { frame } = mount(href);
+  const length = history.length;
+  expect(() => frame().setPage({ s: 'reserved' })).toThrow('s is a reserved platform key');
+  expect(visible()).toBe(short(href));
+  expect(history.length).toBe(length);
+});

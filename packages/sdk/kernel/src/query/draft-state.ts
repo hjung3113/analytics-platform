@@ -33,6 +33,7 @@ export function createDraftStore() {
 export type DraftStore = ReturnType<typeof createDraftStore>;
 
 export type DraftInputs = {
+  keepPageOrder?: boolean;
   history?: QueryHistoryStore; revision: number; currentRevision: () => number; allowed: boolean;
   store?: DraftStore; menu: MenuEntry | null; identity: string; session: Session; url: string;
   global: GlobalContext; page: Pair[]; extras: Pair[]; defaultRangeTo: string | null; scope: ScopeState;
@@ -231,7 +232,7 @@ function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active
       if (queryMissing(input.menu, next.global, next.page).length || missingRequiredContext(['time'], next.global).length || !scopeValid(input, next.global) || !validDrill(next)) return;
       if (sameGlobal(input.global, next.global) && samePage(input.page, next.page)) return;
       // Providers echo visible pairs before hidden pairs; acknowledge that order without changing repeated values.
-      const hiddenKeys = input.menu?.hiddenPageKeys ?? [];
+      const hiddenKeys = input.keepPageOrder ? [] : input.menu?.hiddenPageKeys ?? [];
       const page = [...next.page.filter(([key]) => !hiddenKeys.includes(key)), ...next.page.filter(([key]) => hiddenKeys.includes(key))];
       const extras = dropResetKeys(input.extraContextReset, input.extras, input.global, next.global);
       const target = input.url.split('?')[0] + buildQuery(next.global, page, extras);

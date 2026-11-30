@@ -1,18 +1,17 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { SHARE_SNAPSHOT_ID_PATTERN, type ShareSnapshotOpened, type ShareSnapshotStore } from '@ap/contracts';
-import { SHARE_PATH } from '../registry/registry';
+import { SHARE_SNAPSHOT_ID_PATTERN } from '@ap/contracts';
 import { ScreenContext } from './contexts';
 
 export type ShareArrivalState =
   | { kind: 'loading' }
-  | { kind: 'unavailable' }
+  | { kind: 'unavailable'; fallbackHref?: string }
   | { kind: 'error'; retry: () => void }
   | { kind: 'done' };
 
 type ShareArrivalSource = {
-  pathname: string;
-  store?: ShareSnapshotStore;
-  accept: (opened: ShareSnapshotOpened) => boolean;
+  id: string;
+  fallbackHref?: string;
+  open?: (signal: AbortSignal) => Promise<boolean>;
 };
 export const ShareArrivalContext = createContext<ShareArrivalSource | null>(null);
 
@@ -34,15 +33,14 @@ export function useShareArrival(): ShareArrivalState {
   const main = useContext(ScreenContext)?.screenMode === 'main';
   const entry = useContext(ShareArrivalContext);
   const source = main ? entry : null;
-  const id = source?.pathname.slice(SHARE_PATH.length + 1) ?? '';
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const active = attempt?.source === source ? attempt : null;
   const number = active?.number ?? 0;
-  const available = Boolean(source?.store && SHARE_SNAPSHOT_ID_PATTERN.test(id));
+  const available = Boolean(source?.open && SHARE_SNAPSHOT_ID_PATTERN.test(source.id));
 
   useEffect(() => {
-    const store = source?.store;
-    if (!source || !store || !available) return;
+    const open = source?.open;
+    if (!source || !open || !available) return;
     const controller = new AbortController();
     const settle = (phase: Exclude<Phase, 'loading'>) => {
       if (controller.signal.aborted) return;
@@ -54,16 +52,14 @@ export function useShareArrival(): ShareArrivalState {
     // Enter through a promise so a synchronous transport throw follows the same retry path.
     void Promise.resolve().then(async () => {
       if (controller.signal.aborted) return;
-      const result = await store.open(id, controller.signal);
-      if (controller.signal.aborted) return;
-      settle(result.ok && source.accept(result.value) ? 'done' : 'unavailable');
+      settle(await open(controller.signal) ? 'done' : 'unavailable');
     }).catch(() => settle('error'));
     return () => controller.abort();
-  }, [source, id, available, number]);
+  }, [source, available, number]);
 
   if (!source) return { kind: 'done' };
-  if (!available) return { kind: 'unavailable' };
-  const phase = active?.phase ?? 'loading';
+  const phase = available ? active?.phase ?? 'loading' : 'unavailable';
+  if (phase === 'unavailable' && source.fallbackHref) return { kind: phase, fallbackHref: source.fallbackHref };
   if (phase !== 'error') return { kind: phase };
   return {
     kind: 'error',
