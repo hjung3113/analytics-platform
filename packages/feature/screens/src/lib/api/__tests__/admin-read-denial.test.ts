@@ -6,6 +6,7 @@ import { ApiError } from '../types';
 
 const GRANTS = ['permission-grants', 'admin'] as const;
 const DENIES = ['permission-denies', 'admin'] as const;
+const DEPARTMENT_RULES = ['permission-department-rules'] as const;
 const ADMIN = ['permission-check', 'workspace.admin', null] as const;
 const approved = { state: 'approved', decision: { allow: true } };
 const blocked = { state: 'blocked_non_requestable', decision: { allow: false } };
@@ -109,6 +110,11 @@ describe('workspace-admin list reads', () => {
     const held = new Promise<string[]>(resolve => { release = resolve; });
     let pending!: Promise<string[]>;
     client.setQueryData(DENIES, ['old sibling']);
+    await client.fetchQuery({
+      queryKey: DEPARTMENT_RULES,
+      queryFn: () => readAdminList(client, DEPARTMENT_RULES, async () => ['settled rule']),
+    });
+    expect(client.getQueryData(DEPARTMENT_RULES)).toEqual(['settled rule']);
     const observer = new QueryObserver(client, {
       queryKey: DENIES,
       queryFn: context => {
@@ -120,6 +126,7 @@ describe('workspace-admin list reads', () => {
     try {
       expect(client.getQueryState(DENIES)?.fetchStatus).toBe('fetching');
       client.setQueryData(ADMIN, blocked);
+      expect(client.getQueryState(DEPARTMENT_RULES)).toBeUndefined();
       stopSibling();
       client.setQueryData(ADMIN, approved);
       release(['late sibling']);

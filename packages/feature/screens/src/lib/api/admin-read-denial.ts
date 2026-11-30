@@ -78,8 +78,12 @@ function ensureAdminSession(client: QueryClient): AdminSession {
       session.lastDecision = 'denied';
       session.boundary = {};
       for (const query of session.lists.keys()) {
+        if (query.getObserversCount() === 0) {
+          cache.remove(query);
+          continue;
+        }
         session.lists.set(query, 'refused');
-        // Cancel without reverting to the prefetch snapshot, then drop that snapshot.
+        // Reset the mounted observer's result without restoring its previous data.
         query.reset();
       }
     }
