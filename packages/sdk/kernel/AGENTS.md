@@ -61,6 +61,7 @@ Behavior is pinned by `adapter.test.tsx` and `platform.*.test.tsx`: change the t
 
 ## Navigation and URL helpers
 
+- `context/address-state-location.ts` — short state address boundary (`?s=`, [ADR-0180](../../../docs/adr/0180-address-bar-state-id.md), [contract/kernel.md §6.4](../../../docs/contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)). Only with host `addressMode: 'state'` and an `AddressStateStore`. It translates writes at the browser boundary (the logical main-screen address keeps full page keys; the address bar shows `?s=<id>`), queues puts in an outbox with backoff and at most 4 in flight, caches per user and deployment, and `retireAddressStateSession`/`clearAddressStateCache` end a lost session. A `?s=` arrival opens through the share screen, and the Kernel checks Registry and `canOpen` before accepting the opened address. `s` is reserved: Registry rejects it in page keys, hidden page keys, carry sets and navViews. In state mode the main screen remounts on each session notice. Test: `platform.address-state.test.tsx`.
 - `returnTo` is navigation info, not screen state, so space-last (`writeSpaceLast`) and recents (`recordVisit`) strip it before storing and query history strips it before normalizing.
 - Hidden return state fails closed: storage errors mean no hidden pairs; a return whose write failed is not restored.
 - `pageNavigation.ts` — after-navigation focus requests held by the Provider (`PageFocus`: `drill`·`return`·`page`, §26).
