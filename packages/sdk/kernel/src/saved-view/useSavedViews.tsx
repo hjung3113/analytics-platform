@@ -1,8 +1,9 @@
 import { createContext, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { buildQuery, validateSavedView, type JsonValue, type MenuView, type MenuViewPanels, type Pair, type Result, type SavedViewDraft, type SavedViewEntry, type SavedViewListItem, type SavedViewStore, type SavedViewSupport, type TableViewState } from '@ap/contracts';
+import { drillPathKeys } from '../context/drillReset';
 import { useI18n, type Text } from '../i18n';
 import { useHostPlatform } from '../platform/hooks';
-import { AppContext, LentPanelPlatformContext, PaneScreenContext, ScreenContext } from '../platform/contexts';
+import { AppContext, LentPanelPlatformContext, PaneScreenContext, SavedViewTraversalContext, ScreenContext, type SavedViewTraversal } from '../platform/contexts';
 import type { LeaveRequest } from '../platform/navigationGuard';
 import { pathFor } from '../registry/registry';
 import { MyMenuPickContext, type MyMenuPick } from './my-menus';
@@ -528,48 +529,47 @@ function useSavedViewController(
     return () => { cancelled = true; };
   }, [initial, gen, enabled, waitingForContent, loadingNow, loaded, tick, registry, menu, apply, rearmed, readLists, readDefault, settleDecision]);
 
-  // Entering a screen: a selection that no longer matches the address is dropped (the address wins), then the personal default fills a bare route once.
+  // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
+  const traversal = mode !== 'inactive' && pane === null ? use(SavedViewTraversalContext) : null;
+  // A pick or clear invalidates the comparison even when the new selection has the same ID.
+  const pendingTraversal = useRef<{ arrival: SavedViewTraversal; selection: typeof selection | null } | null>(null);
   const panelScope = useRef(host.global.scopeId);
   useEffect(() => {
+    if (traversal !== pendingTraversal.current?.arrival) {
+      pendingTraversal.current = traversal && { arrival: traversal, selection };
+    }
+    // A Scope switch hides the old list. Keep the accepted arrival until the current list can decide the selection.
     if (!enabled || !support || blocked || loaded?.status !== 'ready') return;
+    const accepted = pendingTraversal.current;
+    const traversing = accepted?.selection === selection;
+    if (accepted) pendingTraversal.current = { arrival: accepted.arrival, selection: null };
+
     const arriving = entered.current !== entryGen;
     entered.current = entryGen;
     const scopeChanged = panelScope.current !== host.global.scopeId;
     panelScope.current = host.global.scopeId;
-    const restorePanels = (view: RestorableEntry['view']) => {
-      if (view.kind !== 'menu-view' || view.menuSchemaVersion !== support.menuSchemaVersion) return;
-      // Re-entry still tracks the restored view id in the table slots, without supplying table values.
-      slots?.restore(view.id, {});
-      panelSlots?.restore(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, host.global.scopeId) });
-    };
-    // Revalidated in the same screen: a selection the store no longer allows is dropped, an edited one stays.
-    if (!arriving) {
-      if (selectedId !== null && selected === null) clearSelection();
-      // A Scope switch with the view still selected: the new Scope's screen gets the view's panels as they apply there, never the previous Scope's held sets (#2862 R2862C C1).
-      else if (scopeChanged && selected !== null) restorePanels(selected.view);
-      return;
+    if (arriving && sidebarPick) return;
+
+    let comparison = support;
+    if (traversing && accepted.arrival.departureMenuId === menuId && accepted.arrival.departureScopeId === host.global.scopeId
+      && selected?.view.kind === 'menu-view') {
+      const drillPath = drillPathKeys(menu);
+      if (drillPath.size > 0) comparison = { ...support, pageKeys: support.pageKeys.filter(key => !drillPath.has(key)) };
     }
-    if (sidebarPick) return;
-    const mismatch = selected !== null && differs(selected.view, support);
+    const mismatch = selected !== null && (arriving || traversing) && differs(selected.view, comparison);
     if (selectedId !== null && (selected === null || mismatch)) clearSelection();
     else if (selected !== null) {
-      // A reload keeps the selection through the address; the screen's panels come only from the view, so hand them over once.
-      restorePanels(selected.view);
+      const view = selected.view;
+      if ((arriving || scopeChanged) && view.kind === 'menu-view' && view.menuSchemaVersion === support.menuSchemaVersion) {
+        // Re-entry tracks the restored ID without supplying table values. Panels are projected into the new Scope.
+        slots?.restore(view.id, {});
+        panelSlots?.restore(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, host.global.scopeId) });
+      }
       return;
     }
-    if (mode === 'legacy' && !explicitEntry && loaded.defaultId !== null) void apply(loaded.defaultId, 'default');
+    if (arriving && mode === 'legacy' && !explicitEntry && loaded.defaultId !== null) void apply(loaded.defaultId, 'default');
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `differs` is rebuilt every render from `applied`/`anchor`, both listed
-  }, [enabled, support, blocked, loaded, entryGen, rearmed, selected, selectedId, applied, anchor, apply, clearSelection, mode, explicitEntry, slots, panelSlots, host.global.scopeId, sidebarPick]);
-  // Back/Forward is an address arrival too: the arrived address wins over the selected view.
-  // Fed by the Kernel's accepted-traversal signal, not the raw popstate: a Back the unsaved-edit guard cancelled (ADR-0115) is no arrival.
-  const traversed = useRef(false);
-  useEffect(() => { if (mode !== 'inactive') return guard?.onTraversal(() => { traversed.current = true; }); }, [guard, mode]);
-  useEffect(() => {
-    if (!traversed.current) return;
-    traversed.current = false;
-    if (selected && support && differs(selected.view, support)) clearSelection();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `differs` is rebuilt every render from `applied`/`anchor`, both listed
-  }, [host.appliedUrl, selected, support, applied, anchor, clearSelection]);
+  }, [enabled, support, blocked, loaded, entryGen, rearmed, selected, selectedId, applied, anchor, apply, clearSelection, mode, explicitEntry, slots, panelSlots, host.global.scopeId, sidebarPick, menu, menuId, traversal, selection]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');

@@ -100,6 +100,42 @@ describe('HW Time saved view panels', () => {
     }));
   });
 
+  it('keeps saved view A’s collapsed hierarchy and layout scope on Back and Forward (#3372)', async () => {
+    await real(createFakeSavedViewStore([saved({ id: 'A', panels: null })]));
+    await open('A');
+    await command('계층', '왼쪽으로 접기');
+    const page = () => new URLSearchParams(window.location.search);
+    const hierarchyEdge = () => document.querySelector('[data-workspace-edge-panel="tree"]');
+    const firstRow = 'MEM-PHOTO-0103';
+    const secondRow = 'MEM-PHOTO-0103 · PM1';
+
+    fireEvent.doubleClick(await screen.findByRole('button', { name: `activate hw-current ${firstRow}` }));
+    await waitFor(() => expect(page().get('moduleType')).toBe('PM'));
+    expect(page().get('row')).toBe(firstRow);
+    fireEvent.doubleClick(await screen.findByRole('button', { name: `activate hw-current ${secondRow}` }));
+    await waitFor(() => expect(page().get('drillMotion')).toBe('Chuck'));
+    expect(page().get('row')).toBe(secondRow);
+
+    act(() => window.history.back());
+    await waitFor(() => expect(page().get('drillMotion')).toBeNull());
+    expect(page().get('row')).toBe(firstRow);
+    expect.soft(views.selected?.view.id).toBe('A');
+    expect.soft(hierarchyEdge()).toBeTruthy();
+
+    act(() => window.history.forward());
+    await waitFor(() => expect(page().get('drillMotion')).toBe('Chuck'));
+    expect(page().get('row')).toBe(secondRow);
+    expect(views.selected?.view.id).toBe('A');
+    expect(hierarchyEdge()).toBeTruthy();
+    // Make a new layout edit after traversing so an old write on the chart push cannot satisfy the persistence check.
+    const previous = screen.getByRole('tab', { name: /앞 단계/ });
+    fireEvent.keyDown(previous, { key: 'F10', shiftKey: true });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
+    await settle();
+    flushLayout();
+    expect(JSON.parse(savedLayout('A')!).hidden).toContain('previous');
+  });
+
   it('isolates Save As layout edits and clearing the picker (#3080 C1)', async () => {
     await real(createFakeSavedViewStore([aliasView('A')]));
     await open('A');
@@ -1087,6 +1123,26 @@ describe('HW Time approved stepped workspace', () => {
     expect(page().get(key)).toBe(value);
     expect(chart('hw-previous').activeCategory).toBe(row);
   });
+  it('clears the picked row when a breadcrumb returns to the parent (#3372)', async () => {
+    await renderOverview('&moduleType=PM');
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103 · PM1' }));
+    await settle();
+    const page = () => new URLSearchParams(window.location.search);
+    expect(page().get('row')).toBe('MEM-PHOTO-0103 · PM1');
+    fireEvent.click(screen.getByRole('button', { name: /Module 타입: PM/ }));
+    await waitFor(() => expect(page().get('drillMotion')).toBeNull());
+    expect(page().get('row')).toBeNull();
+  });
+
+  it('clears the picked row when an unavailable basis is rejected (#3372)', async () => {
+    await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=unknown&row=MEM-PHOTO-0103', answer, { waitForData: false });
+    expect(await screen.findByText('나누기 기준을 사용할 수 없어 이전 단계로 이동했습니다.')).toBeTruthy();
+    const page = new URLSearchParams(window.location.search);
+    expect(page.get('moduleType')).toBe('PM');
+    expect(page.get('drillMotion')).toBeNull();
+    expect(page.get('row')).toBeNull();
+  });
+
   it('re-reveals the same trend target from the point menu after returning to the main tab', async () => {
     await renderOverview('&moduleType=PM');
     const open = () => fireEvent.click(screen.getByRole('button', { name: 'point action hw-current trend' }));
