@@ -44,7 +44,7 @@ describe('real assembly (#154)', () => {
   it('ready → the adapter, the server-backed SavedViewStore (ADR-0099) and the feature API, with no top-bar tools (ADR-0071)', async () => {
     const outcome = await assemblyFor(ready).create();
     // The adapter is decorated once (notice writes refresh Home, #1106): every other member is the bootstrap's own.
-    expect(outcome).toEqual({ adapter: expect.objectContaining({ session: adapter.session }), topBarTools: null, serverPreferences: true, savedViews: expect.any(Object), shareSnapshots, addressStates, featureApi: { basePath: '/api/features', onSessionLost: expect.any(Function) }, spaceSystems: expect.any(Function), invalidation: { subscribe: expect.any(Function) } });
+    expect(outcome).toEqual({ adapter: expect.objectContaining({ session: adapter.session }), topBarTools: null, serverPreferences: true, savedViews: expect.any(Object), shareSnapshots, addressMode: 'state', addressStates, featureApi: { basePath: '/api/features', onSessionLost: expect.any(Function) }, spaceSystems: expect.any(Function), invalidation: { subscribe: expect.any(Function) } });
     // The wrapped real store is injected, not the browser-local simulation: its reads reach the HTTP store.
     const injected = (outcome as { savedViews: SavedViewStore }).savedViews;
     await injected.list({ userId: 'u1', menuId: null });
@@ -117,5 +117,26 @@ describe('real assembly (#154)', () => {
     vi.stubGlobal('location', { ...window.location, replace });
     seen[0]!.onSessionLost!();
     expect(replace).toHaveBeenCalledWith(loginHref(where));
+  });
+
+  it('clears only the departing user’s local address cache and outbox before redirecting on session loss', async () => {
+    const { create, seen } = assemblyFor(ready);
+    await create();
+    const key = (userId: string) => 'platform:address-state:v1:' + JSON.stringify([window.location.origin + '/', userId]) + ':AAAAAAAAAAAAAAAA';
+    const pending = JSON.stringify({ href: '/report?v=1', usedAt: 1, acknowledgedAt: null, pending: true });
+    localStorage.setItem(key('u1'), pending);
+    localStorage.setItem(key('u2'), pending);
+    const replace = vi.fn(() => {
+      expect(localStorage.getItem(key('u1'))).toBeNull();
+      expect(localStorage.getItem(key('u2'))).toBe(pending);
+    });
+    vi.stubGlobal('location', { origin: window.location.origin, replace });
+    try {
+      seen[0]!.onSessionLost!();
+      expect(replace).toHaveBeenCalledOnce();
+    } finally {
+      localStorage.removeItem(key('u1'));
+      localStorage.removeItem(key('u2'));
+    }
   });
 });

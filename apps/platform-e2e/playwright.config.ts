@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+import { legacyAddressOrigin } from './address-mode';
 
 /** #809: concurrent checkouts pick their own port (`E2E_PORT=4290 pnpm e2e`). Whole-string integer 1..65535, else throw. */
 const parsePort = (name: string, fallback: number): number => {
@@ -9,6 +10,8 @@ const parsePort = (name: string, fallback: number): number => {
   return port;
 };
 const PORT = parsePort('E2E_PORT', 4190);
+const baseURL = `http://127.0.0.1:${PORT}`;
+const stateSpec = '**/contract-address-state.spec.ts';
 
 /**
  * Platform contract checks (#44): black-box against the assembled app on the mock adapter.
@@ -20,6 +23,10 @@ const PORT = parsePort('E2E_PORT', 4190);
 export default defineConfig({
   testDir: './tests',
   testIgnore: 'base-path.spec.ts',
+  projects: [
+    { name: 'v1', testIgnore: ['base-path.spec.ts', stateSpec], use: { storageState: { cookies: [], origins: [legacyAddressOrigin(baseURL)] } } },
+    { name: 'state', testMatch: stateSpec },
+  ],
   workers: 1,
   // #666: CI splits the suite with `--shard`. Sharding divides test groups, and without this the one spec file is one
   // group, so every test would land in shard 1. With one worker it changes nothing locally: tests still run one at a
@@ -37,7 +44,7 @@ export default defineConfig({
   outputDir: './test-results',
   reporter: [['list'], ['./contract-reporter.ts', { outputDir: './contract-report' }], ['html', { outputFolder: './playwright-report', open: 'never' }]],
   use: {
-    baseURL: `http://127.0.0.1:${PORT}`,
+    baseURL,
     viewport: { width: 1440, height: 900 },
     locale: 'ko-KR',
     trace: 'retain-on-failure',
@@ -46,7 +53,7 @@ export default defineConfig({
   },
   webServer: {
     command: `pnpm --filter @ap/platform-web exec vite --host 127.0.0.1 --port ${PORT} --strictPort`,
-    url: `http://127.0.0.1:${PORT}`,
+    url: baseURL,
     reuseExistingServer: false,
     timeout: 60_000,
   },

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import { usePlatform } from '@ap/kernel';
+import { createBasePathLocation, usePlatform } from '@ap/kernel';
+import { clearAddressStateCache } from '@ap/kernel/host';
 import { Alert, AlertDescription, AlertTitle, Button, AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction } from '@ap/ui';
 import { fetchSpaceLinks } from '@ap/feature-bridge';
 import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions } from '@ap/http-adapter';
@@ -10,6 +11,7 @@ import { afterImport, runLocalImport, type LocalImportDeps } from './local-impor
 import { createEndpointInvalidation, withNoticeInvalidation } from './endpoint-invalidation';
 import { restoreLoginReturn, saveLoginReturn } from './login-return';
 import { loginReturnMessages } from './messages';
+import { platformAddressMode } from '../address-mode';
 
 /**
  * This repo's real-server assembly (#154, http-adapter-contract §3 안 B): `vite --mode real` aliases `#platform-assembly`
@@ -135,7 +137,7 @@ function serverSavedViews(ready: Extract<BootstrapResult, { kind: 'ready' }>, en
 }
 
 /** `createAssembly` with its two environment reads injected, so the branches are testable without a server. */
-export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment }: Deps): (input?: Parameters<CreateAssembly>[0]) => Promise<AssemblyOutcome> {
+export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment }: Deps): () => Promise<AssemblyOutcome> {
   let pendingNotice: Promise<void> | undefined;
   const loginDestination = (): string | Promise<string> => {
     let saveFailed = false;
@@ -144,21 +146,30 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
     pendingNotice ??= acknowledgeLoginReturnLoss().finally(() => { pendingNotice = undefined; });
     return pendingNotice.then(() => href);
   };
-  return async (input) => {
+  return async () => {
+    let sessionAdapter: Extract<BootstrapResult, { kind: 'ready' }>['adapter'] | undefined;
     const onSessionLost = () => {
+      const clearAddressCache = () => {
+        if (sessionAdapter) clearAddressStateCache(createBasePathLocation(import.meta.env.BASE_URL), sessionAdapter.session().user.id);
+      };
+      clearAddressCache();
       const destination = loginDestination();
       if (typeof destination === 'string') window.location.replace(destination);
-      else void destination.then(href => window.location.replace(href));
+      else void destination.then(href => {
+        clearAddressCache();
+        window.location.replace(href);
+      });
     };
     const result = await bootstrap({ onSessionLost });
     if (result.kind === 'ready') {
+      sessionAdapter = result.adapter;
       // startAppHost awaits this outcome before creating the router; normal route/Scope checks read the restored URL.
       const loginReturn = restoreLoginReturn();
       // One decorated adapter per bootstrap (never per render): a notice write refreshes the Home banner (#1106).
       const invalidation = createEndpointInvalidation();
       const featureApi = { basePath: FEATURE_API_PREFIX, onSessionLost };
       // Space → system links (#1289 node j): read with the same feature API the bridge screens use; `main.tsx` loads it once per session.
-      return { adapter: withNoticeInvalidation(result.adapter, invalidation), topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, addressStates: result.addressStates, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
+      return { adapter: withNoticeInvalidation(result.adapter, invalidation), topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, addressMode: platformAddressMode(), addressStates: result.addressStates, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
     }
     if (result.kind === 'login') return { redirect: await loginDestination() };
     if (result.kind === 'throttled') return { screen: <Throttled correlationId={result.correlationId} retryAfterSeconds={result.retryAfterSeconds} /> };

@@ -1,9 +1,10 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { request } from '@playwright/test';
 import { requireSafeRealDatabaseEnv } from './database-safety';
 import { parsePort } from './port';
+import { legacyAddressOrigin } from '../address-mode';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 const STATE_DIR = resolve(import.meta.dirname, '../test-results-real/auth');
@@ -36,7 +37,7 @@ async function writeLoginState(externalId: 'mock-admin-1' | 'mock-user-1', file:
     if (!response.ok()) throw new Error(`Mock login for ${externalId} failed with HTTP ${response.status()}.`);
     const state = await context.storageState();
     if (state.cookies.length === 0) throw new Error(`Mock login for ${externalId} did not set a session cookie.`);
-    await context.storageState({ path: file });
+    await writeFile(file, JSON.stringify({ ...state, origins: [legacyAddressOrigin(ORIGIN)] }));
   } finally {
     await context.dispose();
   }
