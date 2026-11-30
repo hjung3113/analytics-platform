@@ -126,7 +126,8 @@ export type PanelWorkspaceProps = {
    * Placement when a layout already exists and a panel joins. `{ before, share }` splits off that percentage
    * immediately to the left of the named panel's group, or falls back to the usual placement if the anchor is
    * absent. Keep this entry declared when the incoming panel is absent so its width returns to the anchor
-   * when it leaves, if still directly adjacent. `{ below }` sets the starting fit share of a `placement: 'below'` row.
+   * when it leaves, if it is alone in a group and both groups still share the same horizontal branch.
+   * `{ below }` sets the starting fit share of a `placement: 'below'` row.
    */
   panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   presets: readonly PanelWorkspacePreset[];

@@ -3,7 +3,7 @@
  * Maximize is never part of it. No React, no storage.
  */
 import { isRecord } from '@ap/contracts';
-import { activatePanel, addPanel, addSplitBefore, groupOf, moveToNewRow, panelOrder, removePanel, removeSplitBefore } from '../dock/commands';
+import { activatePanel, addPanel, addSplitBefore, groupOf, moveToNewRow, panelOrder, removePanel, removeSplitToAnchor } from '../dock/commands';
 import { dockTheme } from '../dock/dockPresentation';
 import { dockGroupsInReadingOrder, isValidDockTree, normalizeDockTree, parseFloatingPanels, type DockNode, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { legacyFitShares, placeSharedRows, readSharedRowSizes, rememberSharedRowSizes, restoreSharedRowHeights, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
@@ -402,7 +402,7 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     if (splitBefore?.length) {
       let previous = normalizeDockTree(raw.layout, [...named]);
       for (const [id, split] of splitBefore) {
-        if ('before' in split) previous = removeSplitBefore(previous, id, split.before);
+        if ('before' in split) previous = removeSplitToAnchor(previous, id, split.before);
       }
       rawLayout = previous;
     }

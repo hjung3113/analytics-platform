@@ -51,7 +51,7 @@ describe('panel recipe', () => {
   it.each(['inside', 'outside'] as const)('restores the same panel root only when focus is %s the recipe', async focus => {
     window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck&pins=trend');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={recipeRegistry}><button>외부 대상</button><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
-    const panel = await screen.findByRole('region', { name: 'panel trend' });
+    const panel = await screen.findByRole('region', { name: 'panel default-trend' });
     fireEvent.click(within(panel).getByRole('button', { name: '이 패널 만든 방법' }));
     const back = await within(panel).findByRole('button', { name: '앞면으로' });
     const root = back.closest<HTMLElement>('[tabindex="-1"]');
@@ -96,12 +96,15 @@ describe('panel recipe', () => {
     const pins = Object.keys(panelDeclarations).map(id => `&pins=${id}`).join('');
     window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck${pins}`);
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={recipeRegistry}><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
-    const region = await screen.findByRole('region', { name: 'panel trend' });
+    const region = await screen.findByRole('region', { name: 'panel default-trend' });
     fireEvent.click(within(region).getByRole('button', { name: '이 패널 만든 방법' }));
     expect(await within(region).findByRole('heading', { name: '이 패널 만든 방법' })).toBeTruthy();
     fireEvent.click(within(region).getByRole('button', { name: '앞면으로' }));
     expect(within(region).queryByRole('heading', { name: '이 패널 만든 방법' })).toBeNull();
-    for (const id of Object.keys(panelDeclarations)) expect(within(screen.getByRole('region', { name: `panel ${id}` })).getByRole('button', { name: '이 패널 만든 방법' })).toBeTruthy();
+    for (const id of Object.keys(panelDeclarations)) {
+      const slot = id === 'trend' ? 'default-trend' : id;
+      expect(within(screen.getByRole('region', { name: `panel ${slot}` })).getByRole('button', { name: '이 패널 만든 방법' })).toBeTruthy();
+    }
     expect(manifests[0]!.pageKeys).not.toContain('variant');
   });
 });

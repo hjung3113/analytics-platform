@@ -9,8 +9,9 @@ const TWO_DAYS = '&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00';
 const workspace = (page: Page) => page.getByRole('region', { name: 'HW Time 분석 영역', exact: true });
 const panel = (page: Page, id: string) => workspace(page).locator(`[data-dock-panel="${id}"]`);
 // #2740 ②: «HTM 추세» opens in «나눠 보기» (one shared-axis tile per equipment); the overlaid chart is «겹쳐 보기».
-const trendGrid = (page: Page) => panel(page, 'trend').getByRole('grid');
-const showOverlay = (page: Page) => panel(page, 'trend').getByRole('radio', { name: '겹쳐 보기', exact: true }).click();
+const defaultTrend = (page: Page) => panel(page, 'default-trend');
+const trendGrid = (page: Page) => defaultTrend(page).getByRole('grid');
+const showOverlay = (page: Page) => defaultTrend(page).getByRole('radio', { name: '겹쳐 보기', exact: true }).click();
 const chartMore = (page: Page, id: string) => {
   const head = workspace(page).locator(`[data-dock-group-actions][data-dock-active="${id}"]`);
   return head.or(panel(page, id)).getByRole('button', { name: '더보기', exact: true });
@@ -277,7 +278,7 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
     await signInAs(page, 'engineer');
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions`);
     await showOverlay(page);
-    const trend = panel(page, 'trend').getByRole('region', { name: '추세', exact: true });
+    const trend = defaultTrend(page).getByRole('region', { name: '추세', exact: true });
     await expect(trend.getByRole('img', { name: /^추세:/ })).toBeVisible();
     await trend.getByRole('button', { name: '구간 선택', exact: true }).press('Enter');
     const rangeForm = page.getByRole('dialog', { name: '시작과 끝으로 구간 선택', exact: true });
@@ -417,7 +418,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
       await expectScopeValid(page, 'MEM · 메모리');
       await expect(panel(page, 'tree')).toBeVisible();
       await expect(panel(page, 'current').getByRole('img')).toBeVisible();
-      for (const id of ['previous', 'heatmap', 'motionTable', 'scatter', 'trend', 'table']) await expect(panel(page, id)).toHaveCount(0);
+      for (const id of ['previous', 'heatmap', 'motionTable', 'scatter', 'trend', 'default-trend', 'table']) await expect(panel(page, id)).toHaveCount(0);
       await drill(page, 'PM');
       await expect.poll(() => query(page).get('moduleType')).toBe('PM');
       await expect(panel(page, 'previous')).toBeVisible();
@@ -496,11 +497,11 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`);
     await expect(trendGrid(page)).toBeVisible();
     await showOverlay(page);
-    await expect(panel(page, 'trend').getByRole('img', { name: /^추세:/ })).toBeVisible();
-    await expect(panel(page, 'trend').getByRole('img', { name: /^일별 HTM 판정 건수:/ })).toBeVisible();
-    await expect(panel(page, 'trend')).not.toContainText('HTM 하한: · HTM 상한:');
+    await expect(defaultTrend(page).getByRole('img', { name: /^추세:/ })).toBeVisible();
+    await expect(defaultTrend(page).getByRole('img', { name: /^일별 HTM 판정 건수:/ })).toBeVisible();
+    await expect(defaultTrend(page)).not.toContainText('HTM 하한: · HTM 상한:');
     // The verdict bars must not squeeze the trend plot to nothing in a short below-row (#2426 capture).
-    expect((await panel(page, 'trend').getByRole('img', { name: /^추세:/ }).boundingBox())?.height ?? 0).toBeGreaterThan(100);
+    expect((await defaultTrend(page).getByRole('img', { name: /^추세:/ }).boundingBox())?.height ?? 0).toBeGreaterThan(100);
     await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
     const requests = () => page.evaluate(() => performance.getEntriesByName('platform:mock-menu-query').length);
     const before = await requests();

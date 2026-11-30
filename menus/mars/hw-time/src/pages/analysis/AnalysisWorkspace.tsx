@@ -24,7 +24,7 @@ import { DistributionPanel } from './DistributionPanel';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
 import { heatmapValues, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
 import { buildSavedPanels, defaultPanels, defaultTableInput, exceedsPanelLimit, fillsTablePin, followPanel, heldOf, heldOutput, heldSourceFor, heldTableInput, isEquipmentOutput, isHeldSource, keepHeld, newPanelInstance, newFollowingTable, instanceSlot, keepPinned, noPanels, planAdd, planTableHold, preserveFollowingTable, SAME_PANEL_MAX, withFollowingTable, withFollowingTableAt, type AddedPanel, type AddIntent, type CustomPanels, type PanelConfiguration } from './heldPanels';
-import { CATALOG_IDS, DEFAULT_TREND_SHARE, HW_TIME_WORKSPACE_KEY, PREVIOUS_CHART_SHARE, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, stepPreset, workspaceOptions, type CatalogId, type Step } from './stepped';
+import { CATALOG_IDS, DEFAULT_TREND_SHARE, DEFAULT_TREND_SLOT, HW_TIME_WORKSPACE_KEY, PREVIOUS_CHART_SHARE, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, stepPreset, workspaceOptions, type CatalogId, type Step } from './stepped';
 import { panelDeclarations, panelRunTarget, projectDisplayInputs, projectQueryInputs, workspacePanelContext } from './panelDeclaration';
 
 import { RecipePanel } from './RecipeFace';
@@ -145,7 +145,11 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
   const matrices = Object.fromEntries(Object.entries(queries).map(([id, query]) => [id, query.response?.data ?? undefined]));
   const data = typeId ? matrices[typeId] : undefined;
   const shaped = chartRows({ depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions });
-  const required = depth === 1 ? filter.types.map(type => type.id) : [typeId!];
+  const required = depth === 1 ? filter.types.map(type => queries[type.id]!) : [queries[typeId!]!];
+  // Present the first blocking result in type order, or the refresh state. One boundary keeps the chart mounted
+  // when the drill changes which matrices are required and their results are already available.
+  const gate = required.find(query => query.status === 'idle' || query.response?.outcome !== 'ok')
+    ?? required.find(query => query.status === 'refreshing') ?? required[0];
   const statuses = useMemo(() => data ? chartStatuses(data, lang) : null, [data, lang]);
   const title = barsTitle({ depth, typeId, motionId, moduleId, previous, allMotions });
   const drillLevel = previous ? undefined : HW_TIME_DRILL.levels[depth - 1]?.key;
@@ -222,7 +226,7 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
       canApplyRange={false} reaggregation="sum" pointStatus={statusOf}
       pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />
   </div>;
-  return matricesView(queries, required, body);
+  return gate ? <QueryView fill query={gate}>{() => body}</QueryView> : body;
 }
 function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null }) {
   const m = useMessages(S);
@@ -251,7 +255,7 @@ function resetConfig(state: { owner: string; query: string; config: PanelConfigu
   if (state.owner !== owner) return defaultPanels;
   if (samePopulation || state.opening) return;
   if (state.config.kind === 'custom' && state.config.connectionsEdited) return;
-  if (state.query === query) return keepHeld(state.config);
+  if (state.query === query) return { ...keepHeld(state.config), viewId: state.config.viewId };
   return keepPinned(state.config);
 }
 
@@ -601,7 +605,7 @@ function workspaceExtraPanels(config: PanelConfiguration, catalog: ReturnType<ty
     // (#2862 ②). A held table alone (kept across a drill) leaves it drawn. Other panels keep their own slot rule (R C11).
     const tableInstances = extras.filter(extra => extra.item?.id === 'table');
     const tableTaken = id === 'table' && fillsTablePin(tableInstances);
-    const slot = id === 'table' ? instanceSlot(followingTable) : catalogPinSlot(config, id);
+    const slot = id === 'table' ? instanceSlot(followingTable) : id === 'trend' && step === 4 ? id : catalogPinSlot(config, id);
     return item && !tableTaken && !taken.has(slot) ? [{ id: slot, item, instance: undefined, heldFrom: undefined }] : [];
   });
   // When the heatmap is the primary panel, keep its saved pin or slot for the default basis.
@@ -650,6 +654,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   savedPanels: ReturnType<typeof useWorkspacePanels>;
 }) {
   const { step, queries, filter, typeId, motionId, moduleId, trend, pins, onDrill, savedPanels, catalog, publisher } = props;
+  // The Module step's automatic row has its own dock identity. The catalog and saved panel instances still use the trend declaration.
+  const workspaceSlot = (id: string) => step === 4 && id === 'trend' ? DEFAULT_TREND_SLOT : id;
   const common = useMessages(HW_TIME_MESSAGES);
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { lang } = useI18n();
@@ -945,7 +951,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     // table is brought forward next, so both read at once (R C1).
     followUp.current = id === 'table' && tables.open.length === 1 && tables.open[0]!.id !== result.slot ? { ...options } : null;
     setReveal(current => ({ panelId: result.slot, seq: (current?.seq ?? 0) + 1, ...options }));
-    return result.slot;
+    return workspaceSlot(result.slot);
   };
   /** A chart made from settings keeps «추가하면 고정» on its own entry: it is not a catalog panel, so the `pins` key does not hold it. */
   const addChart = (chart: PanelInstance, pin: boolean) => {
@@ -961,7 +967,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const workspacePanels = panels.map((panel): PanelWorkspacePanel => {
     if (tables.overflow.has(panel.id)) return panel;
     const isOpenTable = tables.open.some(({ id }) => id === panel.id);
-    return { ...panel,
+    return { ...panel, id: workspaceSlot(panel.id),
       analysisSelectionDrop: isOpenTable ? {
         reason: chip => {
           const plan = savedPanels.planHold(panel.id, chip, selectionHost);
@@ -1016,13 +1022,13 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     <PanelWorkspace panels={workspacePanels} presets={[stepPreset(step, extraIds)]} initialPreset="step" compactBelow={0} initialMode="fit"
       panelSplits={{
         previous: { before: 'current', share: PREVIOUS_CHART_SHARE },
-        ...(step === 4 && { trend: { below: DEFAULT_TREND_SHARE } }),
+        ...(step === 4 && { [DEFAULT_TREND_SLOT]: { below: DEFAULT_TREND_SHARE } }),
       }}
       panelMenuItems={id => [
         ...(heldSlots.some(slot => slot.id === id) ? [{ id: 'follow', label: HW_TIME_WORKSPACE_MESSAGES.followInstead, onSelect: () => savedPanels.follow(id) }] : []),
       ]}
-      panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot) : undefined}
-      revealRequest={reveal}
+      panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
+      revealRequest={reveal && { ...reveal, panelId: workspaceSlot(reveal.panelId) }}
       toolbarActions={<PanelAddMenu items={toolbarCatalog} shown={[...panels.map(panel => panel.id === 'current' && dayPanel ? dayPanel.id : panel.id), ...(tables.open.length ? ['table'] : [])]}
         chartFields={HW_TIME_CHART_FIELDS} existingIds={[...savedInstances.map(panel => panel.id), followingTable.id]}
         onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />}

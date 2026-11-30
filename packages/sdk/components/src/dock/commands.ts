@@ -134,17 +134,16 @@ export function addSplitBefore(tree: DockNode, panelId: string, anchorId: string
   return insert(next, panelId, { panelId: anchorId, position: 'left' }, share);
 }
 
-/** A departing split gives its width back to its anchor while the groups are still adjacent. */
-export function removeSplitBefore(tree: DockNode, panelId: string, anchorId: string): DockNode {
+/** A departing split gives its width back to its anchor group anywhere in the same horizontal branch. */
+export function removeSplitToAnchor(tree: DockNode, panelId: string, anchorId: string): DockNode {
   const source = locate(tree, panelId);
   const anchor = locate(tree, anchorId);
   if (!source?.parent || source.group.panels.length !== 1 || source.parent.dir !== 'row'
-    || anchor?.parent !== source.parent || anchor.index !== source.index + 1) return tree;
+    || anchor?.parent !== source.parent || anchor.index === source.index) return tree;
   const next = clone(tree);
   const { parent, index } = require(next, panelId);
   const sizes = parent!.sizes;
-  sizes[index + 1]! += sizes[index]!;
-  sizes[index] = 0;
+  sizes[anchor.index]! += sizes[index]!;
   return detach(next, panelId)!;
 }
 

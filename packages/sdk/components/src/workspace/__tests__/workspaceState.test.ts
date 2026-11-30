@@ -110,6 +110,19 @@ describe('normalizeWorkspaceState', () => {
     expect(joined.layout).toMatchObject({ sizes: [60, 40], children: [{ sizes: [40, 60] }, {}] });
   });
 
+  it.each([
+    [['selector', 'trend', 'detail'], [25, 50, 25]],
+    [['detail', 'selector', 'trend'], [25, 25, 50]],
+  ] as const)('returns a rearranged split’s width to its anchor in row %j', (ids, sizes) => {
+    const reordered = withLayout({ type: 'branch', dir: 'row', sizes, children: ids.map(id => group([id])) });
+    const base: WorkspaceSpec = {
+      ...spec, panelIds: ['selector', 'trend'], panelSplits: { detail: { before: 'trend', share: 25 } },
+    };
+    const live = normalizeWorkspaceState(reordered, { ...base, panelIds: [...ids] });
+    expect(updateWorkspacePanels(live, base, []).layout).toMatchObject({ sizes: [25, 75] });
+    expect(normalizeWorkspaceState(reordered, base, { fromStorage: true }).layout).toMatchObject({ sizes: [25, 75] });
+  });
+
   it.each<[string, unknown]>([
     ['undefined', undefined],
     ['null', null],

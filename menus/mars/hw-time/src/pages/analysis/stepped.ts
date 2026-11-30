@@ -7,6 +7,7 @@ import { disabledReason, panelDeclarations, workspacePanelContext } from './pane
 export type Step = 1 | 2 | 3 | 4;
 export const PREVIOUS_CHART_SHARE = 34;
 export const DEFAULT_TREND_SHARE = 40;
+export const DEFAULT_TREND_SLOT = 'default-trend';
 export const HW_TIME_WORKSPACE_KEY = 'hw-time-v2';
 export const CATALOG_IDS = Object.keys(panelDeclarations) as (keyof typeof panelDeclarations)[];
 export type CatalogId = typeof CATALOG_IDS[number];
@@ -35,7 +36,7 @@ export function stepPreset(step: Step, extras: readonly string[] = []): PanelWor
     type: 'branch', dir: 'row', sizes: [20, 80], children: [{ type: 'group', panels: ['tree'] }, charts],
   } satisfies PanelWorkspacePreset['layout'];
   const layout: PanelWorkspacePreset['layout'] = step === 4
-    ? { type: 'branch', dir: 'column', sizes: [100 - DEFAULT_TREND_SHARE, DEFAULT_TREND_SHARE], children: [top, { type: 'group', panels: ['trend'] }] } : top;
+    ? { type: 'branch', dir: 'column', sizes: [100 - DEFAULT_TREND_SHARE, DEFAULT_TREND_SHARE], children: [top, { type: 'group', panels: [DEFAULT_TREND_SLOT] }] } : top;
   return { id: 'step', label: HW_TIME_WORKSPACE_MESSAGES.defaultLayout, layout };
 }
 export function workspaceOptions(step: Step): PanelOption[] {
