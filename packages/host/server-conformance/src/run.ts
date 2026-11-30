@@ -102,7 +102,6 @@ export async function runServerConformance(harness: ServerConformanceHarness): P
           ) as typeof store;
           return {
             href: sample.href,
-            menuId: sample.menuId,
             writer: forwardStore(sample.writer),
             other: forwardStore(sample.other),
             foreign: sample.foreign && forwardStore(sample.foreign),

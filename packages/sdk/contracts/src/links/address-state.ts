@@ -25,7 +25,8 @@ export function isAddressStateHref(href: unknown): href is string {
     && new URLSearchParams(href.slice(href.indexOf('?') + 1)).getAll(ADDRESS_STATE_KEY).length === 0;
 }
 
-export type AddressStateOpened = { menuId: string; href: string };
+/** The Kernel resolves the destination and checks access through its Registry. */
+export type AddressStateOpened = { href: string };
 export type AddressStateOpenResult = { ok: true; value: AddressStateOpened } | { ok: false; reason: 'unavailable' };
 
 /**

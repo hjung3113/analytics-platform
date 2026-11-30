@@ -1,9 +1,10 @@
-import type { PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
+import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import { createHttpAdapter } from '../adapter.js';
 import { newRequestId } from '../calls/correlation.js';
 import { createSessionStore, readBootstrap } from './session.js';
 import { createTransport } from '../calls/transport.js';
 import { createHttpSavedViews, type ImportLocal } from '../saved-views/store.js';
+import { createHttpAddressStates } from '../address-states/store.js';
 import { createHttpShareSnapshots } from '../share-snapshots/store.js';
 
 export type HttpAdapterOptions = {
@@ -25,7 +26,7 @@ export type BootstrapResult =
    * `store` and `importLocal` share the adapter's transport, session and CSRF token (ADR-0099). `importLocal` is not part of the
    * `SavedViewStore` port: only the real assembly's one-time browser-local import calls it.
    */
-  | { kind: 'ready'; adapter: PlatformAdapter; store: SavedViewStore; importLocal: ImportLocal; shareSnapshots: ShareSnapshotStore }
+  | { kind: 'ready'; adapter: PlatformAdapter; store: SavedViewStore; importLocal: ImportLocal; shareSnapshots: ShareSnapshotStore; addressStates: AddressStateStore }
   | { kind: 'login' }
   | { kind: 'unavailable'; correlationId: string }
   /** 429: the rate limit is full. `retryAfterSeconds` is the server's `Retry-After` when it sent a parseable delay in seconds (#1179). */
@@ -50,7 +51,11 @@ export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Pr
     const context = { transport, store, timeoutMs, fireAndForgetTimeoutMs: options.fireAndForgetTimeoutMs ?? 10_000 };
     const adapter = createHttpAdapter(context);
     const savedViews = createHttpSavedViews(context);
-    return { kind: 'ready', adapter, store: savedViews.store, importLocal: savedViews.importLocal, shareSnapshots: createHttpShareSnapshots(context) };
+    return {
+      kind: 'ready', adapter, store: savedViews.store, importLocal: savedViews.importLocal,
+      shareSnapshots: createHttpShareSnapshots(context),
+      addressStates: createHttpAddressStates(context),
+    };
   } catch {
     return { kind: 'unavailable', correlationId: newRequestId() };
   }

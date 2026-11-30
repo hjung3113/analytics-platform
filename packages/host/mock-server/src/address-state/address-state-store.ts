@@ -4,7 +4,7 @@ import {
 
 type Actor = { userId: string; workspaceId: string };
 type Row = AddressStateOpened & { createdAt: number; lastUsedAt: number };
-type Options = { now?: () => number; menuIdFor: (pathname: string) => string | undefined };
+type Options = { now?: () => number };
 
 const PUTS_PER_HOUR = 600;
 const HOUR_MS = 60 * 60 * 1000;
@@ -13,7 +13,7 @@ const invalid = { ok: false, reason: 'invalid' } as const;
 const rowKey = (workspaceId: string, id: string) => JSON.stringify([workspaceId, id]);
 
 /** One mock server instance can serve several sessions, including several browsers in the same workspace. */
-export function createMockAddressStateServer({ menuIdFor, now = Date.now }: Options) {
+export function createMockAddressStateServer({ now = Date.now }: Options = {}) {
   const rows = new Map<string, Row>();
   const usage = new Map<string, { hour: number; puts: number }>();
   let nextSweep = -Infinity;
@@ -47,13 +47,11 @@ export function createMockAddressStateServer({ menuIdFor, now = Date.now }: Opti
         if (!isAddressStateHref(href)) return invalid;
         const id = addressStateId(href);
         if (options?.id !== undefined && options.id !== id) return invalid;
-        const menuId = menuIdFor(href.slice(0, href.indexOf('?')));
-        if (!menuId) return invalid;
         const storageKey = rowKey(actor.workspaceId, id);
         const previous = rows.get(storageKey);
         const live = previous && !expired(previous, time);
         if (live && previous.href !== href) return { ok: false, reason: 'conflict' };
-        rows.set(storageKey, { menuId, href, createdAt: live ? previous.createdAt : time, lastUsedAt: time });
+        rows.set(storageKey, { href, createdAt: live ? previous.createdAt : time, lastUsedAt: time });
         return { ok: true, value: { id } };
       },
       async open(id, signal) {
@@ -70,7 +68,7 @@ export function createMockAddressStateServer({ menuIdFor, now = Date.now }: Opti
           return unavailable;
         }
         row.lastUsedAt = time;
-        return { ok: true, value: { menuId: row.menuId, href: row.href } };
+        return { ok: true, value: { href: row.href } };
       },
     };
   }

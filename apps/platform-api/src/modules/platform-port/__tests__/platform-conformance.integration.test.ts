@@ -10,6 +10,7 @@
 
 import {
   ENTITY_AUDIT_PAGE_MAX as CONTRACT_ENTITY_AUDIT_PAGE_MAX,
+  type AddressStateStore,
   type AnyActionSpec,
   type AnyEndpointSpec,
   type PlatformAdapter,
@@ -549,6 +550,11 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
   let migrateHandle: DbHandle;
   let app: FastifyInstance;
   let foreignApp: FastifyInstance;
+  let foreignAddressStates: AddressStateStore;
+  let addressClock = Date.now();
+  const addressMenuId = `${PREFIX}-address`;
+  const addressPath = `/${addressMenuId}`;
+  const addressHref = `${addressPath}?v=1&tag=B&tag=A`;
   let foreignShareSnapshots: ShareSnapshotStore;
   const actorIds: string[] = [];
   const storage = memoryStorage();
@@ -567,6 +573,12 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
   let menuAdmin: PlatformAdapter | null = null;
   /** The HTTP SavedViewStore of each signed-in account (ADR-0099; #1131 saved-view conformance sample). */
   const savedViewStores = new Map<Account, SavedViewStore>();
+  const addressStateStores = new Map<Account, AddressStateStore>();
+  const addressStoreOf = (account: Account) => {
+    const store = addressStateStores.get(account);
+    if (!store) throw new Error(`no address state store for ${account}`);
+    return store;
+  };
   const shareSnapshotStores = new Map<Account, ShareSnapshotStore>();
   const shareStoreOf = (account: Account) => {
     const store = shareSnapshotStores.get(account);
@@ -593,7 +605,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     const jar = new Map([[SESSION_COOKIE_NAME, await loginAs(app, externalId)]]);
     const boot = await bootstrapHttpAdapter({ fetch: injectFetch(app, jar) });
     if (boot.kind !== 'ready') throw new Error(`bootstrap as ${label}: ${boot.kind}`);
-    return { id, jar, adapter: boot.adapter, store: boot.store, shareSnapshots: boot.shareSnapshots };
+    return { id, jar, adapter: boot.adapter, store: boot.store, shareSnapshots: boot.shareSnapshots, addressStates: boot.addressStates };
   }
 
   async function signIn(account: Account, roleLevel: Role): Promise<string> {
@@ -602,6 +614,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     adapters.set(account, session.adapter);
     savedViewStores.set(account, session.store);
     shareSnapshotStores.set(account, session.shareSnapshots);
+    addressStateStores.set(account, session.addressStates);
     return session.id;
   }
 
@@ -656,8 +669,9 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     const foreignBoot = await bootstrapHttpAdapter({ fetch: injectFetch(foreignApp, foreignJar) });
     if (foreignBoot.kind !== 'ready') throw new Error(`bootstrap as foreign admin: ${foreignBoot.kind}`);
     foreignShareSnapshots = foreignBoot.shareSnapshots;
+    foreignAddressStates = foreignBoot.addressStates;
     // Memory storage: the upload checks must pass where no S3 runs (the backend CI job starts PostgreSQL only).
-    app = await buildServer({ config, dbHandle, storage, menuDispatch: [testActionPair] });
+    app = await buildServer({ config, dbHandle, storage, menuDispatch: [testActionPair], addressStateNow: () => addressClock });
     await app.ready();
 
     msId = await insertMsDirectly(migrateHandle, WORKSPACE_ID, `${PREFIX}-ms`, 'Conformance MS');
@@ -781,6 +795,9 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       ]) {
         await q(`delete from ${table} where ${column} = any($1)`, [actorIds]);
       }
+    }
+    if (addressStateStores.get('shareIssuer')) {
+      await q('delete from platform.address_states where workspace_id = $1 and starts_with(href, $2)', [WORKSPACE_ID, addressHref]);
     }
     if (msId) await q('delete from core.managed_systems where id = $1', [msId]);
     await migrateHandle?.pool.query('delete from core.rate_limits');
@@ -926,6 +943,22 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       get visiblePersonId() {
         return grantedPersonId;
       },
+      addressStates: {
+        href: addressHref,
+        writer: {
+          put: (href, options) => addressStoreOf('shareIssuer').put(href, options),
+          open: (id, signal) => addressStoreOf('shareIssuer').open(id, signal),
+        },
+        other: {
+          put: (href, options) => addressStoreOf('shareOther').put(href, options),
+          open: (id, signal) => addressStoreOf('shareOther').open(id, signal),
+        },
+        foreign: {
+          put: (href, options) => foreignAddressStates.put(href, options),
+          open: (id, signal) => foreignAddressStates.open(id, signal),
+        },
+        advance: durationMs => { addressClock += durationMs; },
+      },
       shareSnapshots: {
         input: { menuId: `${PREFIX}-menu`, href: '/conformance?v=1&scopeId=sample' },
         get issuer() { return shareStoreOf('shareIssuer'); },
@@ -981,6 +1014,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       ...Object.getOwnPropertyDescriptors(harness.ports),
       savedViews: { value: undefined, enumerable: true },
       shareSnapshots: { value: undefined, enumerable: true },
+      addressStates: { value: undefined, enumerable: true },
     }) as typeof harness.ports,
     implemented: ['menuAction'],
     cases: [],

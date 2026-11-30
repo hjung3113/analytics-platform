@@ -8,6 +8,12 @@ import type { FastifyRequest } from 'fastify';
 // The key generator is injected by the caller: it closes over
 // sessionService and the rate-limit actor cache, which stay in server.ts
 // (lib/ must not import modules/auth).
+export type AddressStatePutTier = {
+  max: number;
+  timeWindow: string;
+  routeGroup: string;
+};
+
 export function buildRateLimitTiers(
   keyGenerator: (req: FastifyRequest) => Promise<string>,
 ): {
@@ -19,8 +25,10 @@ export function buildRateLimitTiers(
   triage: Record<string, unknown>;
   reporterEdit: Record<string, unknown>;
   attachmentMutation: Record<string, unknown>;
+  addressStatePut: AddressStatePutTier;
 } {
   return {
+    addressStatePut: { max: 600, timeWindow: '1 hour', routeGroup: 'address_state_put' },
     similarityPreview: { max: 10, timeWindow: '1 minute', keyGenerator, routeGroup: 'similarity_preview' },
     mutation: {
       max: 10,

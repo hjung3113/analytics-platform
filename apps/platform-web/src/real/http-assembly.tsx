@@ -135,7 +135,7 @@ function serverSavedViews(ready: Extract<BootstrapResult, { kind: 'ready' }>, en
 }
 
 /** `createAssembly` with its two environment reads injected, so the branches are testable without a server. */
-export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment }: Deps): () => Promise<AssemblyOutcome> {
+export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment }: Deps): (input?: Parameters<CreateAssembly>[0]) => Promise<AssemblyOutcome> {
   let pendingNotice: Promise<void> | undefined;
   const loginDestination = (): string | Promise<string> => {
     let saveFailed = false;
@@ -144,7 +144,7 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
     pendingNotice ??= acknowledgeLoginReturnLoss().finally(() => { pendingNotice = undefined; });
     return pendingNotice.then(() => href);
   };
-  return async () => {
+  return async (input) => {
     const onSessionLost = () => {
       const destination = loginDestination();
       if (typeof destination === 'string') window.location.replace(destination);
@@ -158,7 +158,7 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
       const invalidation = createEndpointInvalidation();
       const featureApi = { basePath: FEATURE_API_PREFIX, onSessionLost };
       // Space → system links (#1289 node j): read with the same feature API the bridge screens use; `main.tsx` loads it once per session.
-      return { adapter: withNoticeInvalidation(result.adapter, invalidation), topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
+      return { adapter: withNoticeInvalidation(result.adapter, invalidation), topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, addressStates: result.addressStates, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
     }
     if (result.kind === 'login') return { redirect: await loginDestination() };
     if (result.kind === 'throttled') return { screen: <Throttled correlationId={result.correlationId} retryAfterSeconds={result.retryAfterSeconds} /> };

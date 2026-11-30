@@ -88,11 +88,13 @@ export type Authenticate = (
   touch: boolean,
 ) => Promise<LoadedSession | null>;
 
+export type BeforeSessionRejection = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+
 /** The cookie-session lookup of every platform route: no/inactive cookie → 401, other workspace → 403. */
 export function createAuthenticator(deps: {
   sessionService: SessionService;
   workspaceId: string;
-}): Authenticate {
+}, beforeReject?: BeforeSessionRejection): Authenticate {
   return async function authenticate(req, reply, touch) {
     // A Bearer API token was authenticated by the token gate (the cookie is ignored then); only a route that set
     // `tokenCallable` reaches here with one.
@@ -100,6 +102,7 @@ export function createAuthenticator(deps: {
     if (byToken) return refuseLostTokenContext(req, reply) ? null : byToken;
     const cookie = req.cookies?.[SESSION_COOKIE_NAME];
     if (!cookie) {
+      await beforeReject?.(req, reply);
       sendError(reply, 'auth.session_invalid', 'session cookie missing');
       return null;
     }
@@ -107,10 +110,12 @@ export function createAuthenticator(deps: {
       ? await deps.sessionService.loadAndTouch(cookie)
       : await deps.sessionService.loadActive(cookie);
     if (!loaded) {
+      await beforeReject?.(req, reply);
       sendError(reply, 'auth.session_invalid', 'session not active');
       return null;
     }
     if (loaded.session.workspaceId !== deps.workspaceId) {
+      await beforeReject?.(req, reply);
       sendError(reply, 'auth.workspace_mismatch', 'session is bound to a different workspace');
       return null;
     }

@@ -5,6 +5,7 @@
 import 'fastify';
 import type { PgBoss } from 'pg-boss';
 import type { Db } from '../db/client.js';
+import type { AddressStatePutTier } from '../lib/rate-limit-tiers.js';
 import type { RoleLevel } from '../modules/auth/session-service.js';
 
 declare module 'fastify' {
@@ -51,6 +52,7 @@ declare module 'fastify' {
       triage: Record<string, unknown>;
       reporterEdit: Record<string, unknown>;
       attachmentMutation: Record<string, unknown>;
+      addressStatePut: AddressStatePutTier;
     };
   }
 }
