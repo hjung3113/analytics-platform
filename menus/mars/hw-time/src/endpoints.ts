@@ -215,6 +215,7 @@ export const hwTimeOverview = {
   hierarchy: defineEndpoint<Record<string, never>, readonly HwTimeModuleType[]>({
     ...common, id: 'hwTime.hierarchy', paramKeys: {}, mergeTimeDomain: false,
   }),
+  /** A successful result includes the complete `modules` and `motions` axes for the requested Module type, including members without observations. */
   matrix: defineEndpoint<HwTimeMatrixParams, HwTimeMatrix>({
     ...common, id: 'hwTime.matrix', paramKeys: { moduleType: true },
   }),

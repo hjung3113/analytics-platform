@@ -264,11 +264,7 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
     const cells = heatmapValues(data, checks, motionId, verdict, lang);
     return <AnalysisChart chartId="hw-overview-matrix" title={m('heatmap')} unit={HW_TIME_UNIT[lang]} size="fill" legendPlacement="top" toolsReveal="always"
       spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => motionId ? checks.motionsByModule.get(id)?.includes(motionId) : checks.motionsByModule.has(id)), yLabels: data.equipment, cells,
-        valueFormat: value => formatSeconds(value, lang), onCellClick: (module, equipment) => {
-          if (data.cells.some(cell => cell.moduleId === module && cell.equipmentId === equipment)) {
-            setPage({ row: rowLabel(equipment, module) }, { replace: true });
-          }
-        },
+        valueFormat: value => formatSeconds(value, lang), onCellClick: (module, equipment) => setPage({ row: rowLabel(equipment, module) }, { replace: true }),
       }} />;
   }}</QueryView>;
 }

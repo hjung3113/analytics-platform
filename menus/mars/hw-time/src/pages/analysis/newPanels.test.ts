@@ -50,7 +50,7 @@ describe('new HW Time panels', () => {
     const data = { ...matrix, equipment: [...matrix.equipment, equipmentId] };
     const cells = heatmapValues(data, checks, 'Pump', 'unjudgeable', 'ko');
     expect(cells[0]).toMatchObject({ value: 6, category: 'over' });
-    expect(cells[1]).toEqual({ x: 'PM1', y: equipmentId, value: null });
+    expect(cells[1]).toEqual({ x: 'PM1', y: equipmentId, value: null, actionable: false });
   });
 });
 
