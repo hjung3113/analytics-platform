@@ -372,3 +372,13 @@ describe('markLines unit and metricVersion (#580d, UX-14)', () => {
     expect(screen.queryByText(/기준선은 단위가 달라/)).toBeNull();
   });
 });
+
+it('draws a complete total when the other series does not apply', async () => {
+  const a = { ...SERIES[0], notApplicable: new Set(['R3']) };
+  await mount({ series: [a, SERIES[1]], horizontal: { valueLabels: 'both' }, reaggregation: 'sum' });
+  const data = total().data as { label: { formatter: string }; tip?: string }[];
+  expect(data[2].label.formatter).toBe('200');
+  expect(data[2].tip).toBeUndefined();
+  expect(screen.queryByText(/^◇ ≥ 합계/)).toBeNull();
+  expect((await tableText())[3]).toContain('R3해당 없음200200');
+});

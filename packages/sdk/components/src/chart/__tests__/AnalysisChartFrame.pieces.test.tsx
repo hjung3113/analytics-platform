@@ -614,3 +614,100 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   });
 
 });
+
+describe('not-applicable series points', () => {
+  const applicabilitySeries = [
+    { ...series[0], unit: 's', points: [['Absent', null], ['Unmeasured', null], ['No values', null], ['Zero', 0]], notApplicable: new Set(['Absent', 'No values']) },
+    { ...series[1], unit: 's', points: [['Absent', 3], ['Unmeasured', 4], ['No values', null], ['Zero', null]] },
+  ] satisfies ChartSeries[];
+
+  it('exports structural absence separately from unmeasured values in the table and CSV', async () => {
+    await mount({ series: applicabilitySeries });
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const table = within(screen.getByRole('table'));
+    expect(within(table.getByRole('row', { name: /Absent/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Absent', '해당 없음', '3']);
+    expect(within(table.getByRole('row', { name: /Unmeasured/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Unmeasured', '—', '4']);
+    fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'One', 'Two'], [
+      ['Absent', '해당 없음', 3], ['Unmeasured', '', 4], ['No values', '해당 없음', ''], ['Zero', 0, ''],
+    ]);
+  });
+
+  it('names structural absence in the axis tooltip', async () => {
+    await mount({ series: applicabilitySeries });
+    const tooltip = plot.option.tooltip as { formatter: (points: { seriesId: string; dataIndex: number }[]) => string };
+    expect(tooltip.formatter([{ seriesId: 'one', dataIndex: 0 }, { seriesId: 'two', dataIndex: 0 }]))
+      .toBe('Absent · One: 해당 없음<br/>Absent · Two: 3 s');
+    expect(tooltip.formatter([{ seriesId: 'two', dataIndex: 0 }]))
+      .toBe('Absent · Two: 3 s<br/>Absent · One: 해당 없음');
+    expect(tooltip.formatter([{ seriesId: 'one', dataIndex: 1 }])).toBe('Unmeasured · One: 미확인');
+  });
+
+  it('refreshes returned and omitted axis tooltip entries without resetting the declared panel zoom', async () => {
+    const [one, two] = applicabilitySeries;
+    const declared = (absent: string) => <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+      {frame({ series: [{ ...one, notApplicable: new Set([absent]) }, two] })}
+    </DeclaredQueryPanelContext.Provider>;
+    window.history.replaceState(null, '', '/?v=1');
+    const view = render(declared('Absent'));
+    await screen.findByRole('img');
+    fireEvent.click(screen.getByRole('button', { name: '확대' }));
+    const installed = plot.option;
+    expect(installed.dataZoom).toEqual([expect.objectContaining({ start: 25, end: 75 })]);
+    const { formatter } = installed.tooltip as { formatter: (points: { seriesId: string; dataIndex: number }[]) => string };
+    const returned = (dataIndex: number) => formatter([{ seriesId: 'one', dataIndex }, { seriesId: 'two', dataIndex }]);
+    const omitted = (dataIndex: number) => formatter([{ seriesId: 'two', dataIndex }]);
+    expect(returned(0)).toContain('Absent · One: 해당 없음');
+    expect(omitted(0)).toContain('Absent · One: 해당 없음');
+    expect(returned(1)).toContain('Unmeasured · One: 미확인');
+
+    view.rerender(declared('Unmeasured'));
+
+    expect(plot.option).toBe(installed);
+    expect(screen.getByRole('button', { name: '축소' })).toBeEnabled();
+    expect(returned(0)).toContain('Absent · One: 미확인');
+    expect(omitted(0)).toBe('Absent · Two: 3 s');
+    expect(returned(1)).toContain('Unmeasured · One: 해당 없음');
+    expect(omitted(1)).toContain('Unmeasured · One: 해당 없음');
+  });
+
+  it('uses only applicable points in the item tooltip and picker and hides rows without values', async () => {
+    const onActivate = vi.fn();
+    const pointStatus = vi.fn<NonNullable<AnalysisChartFrameProps['pointStatus']>>();
+    await mount({ series: applicabilitySeries, orientation: 'horizontal', tooltipMode: 'item',
+      horizontal: { hideEmptyCategories: true, minMax: true, activeCategory: 'Absent' },
+      pointStatus, pointActivation: { on: 'dblclick', onActivate } });
+    const option = plot.option as { yAxis: { data: string[] }; tooltip: { formatter: (point: { seriesId: string; dataIndex: number }) => string }; series: { id: string; data: unknown[] }[] };
+    expect(option.yAxis.data).toEqual(['Absent', 'Unmeasured', 'Zero']);
+    expect(option.tooltip.formatter({ seriesId: 'one', dataIndex: 0 })).toBe('');
+    expect(option.tooltip.formatter({ seriesId: 'two', dataIndex: 0 })).toContain('Two: 3 s');
+    const picker = within(screen.getByRole('combobox', { name: '차트 지점 선택' }));
+    expect(picker.queryByRole('option', { name: /Absent · One/ })).toBeNull();
+    expect(picker.getByRole('option', { name: /Unmeasured · One/ })).toBeTruthy();
+    expect(picker.getByRole('option', { name: /Zero · One/ })).toBeTruthy();
+    act(() => plot.onEvents?.dblclick?.({ seriesId: 'one', dataIndex: 0 }, {} as never));
+    expect(onActivate).not.toHaveBeenCalled();
+    expect(option.series.find(series => series.id === 'one')?.data.slice(0, 2)).toEqual([null, null]);
+    expect(pointStatus.mock.calls.map(([point]) => point.value)).toEqual(expect.arrayContaining([0, 3, 4]));
+    expect(pointStatus).not.toHaveBeenCalledWith(expect.objectContaining({ value: null }));
+  });
+
+  it('preserves applicability and the empty row label after grouping the Top N remainder', async () => {
+    const [one, two] = applicabilitySeries;
+    await mount({
+      orientation: 'horizontal',
+      horizontal: { emptyCategoryLabel: 'No values in this row' },
+      reaggregation: 'sum',
+      categoryTopN: { count: 2, sortBy: 'original' },
+      series: [
+        { ...one, points: [['First', 2], ['Second', 0], ['A', null], ['B', null]], notApplicable: new Set(['A', 'B']) },
+        { ...two, points: [['First', 1], ['Second', 0], ['A', null], ['B', null]], notApplicable: new Set(['A']) },
+      ],
+    });
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const table = within(screen.getByRole('table'));
+    const remainder = table.getByRole('row', { name: /해당 없음/ });
+    expect(within(remainder).getAllByRole('cell').slice(1).map(cell => cell.textContent)).toEqual(['해당 없음', 'No values in this row']);
+  });
+});

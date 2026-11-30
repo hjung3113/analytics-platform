@@ -2,6 +2,7 @@ import type { EChartsCoreOption } from 'echarts/core';
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { isNotApplicable } from './chartApplicability';
 import { REMAINDER_COLOR } from './categoryTopN';
 import { chartTheme, strokeToken, token } from './EChart';
 import { boundSeries, boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
@@ -197,6 +198,8 @@ export type ChartOptionInput = {
   valueFormat: (v: number) => string;
   /** Item mode resolves the installed option's raw index to a point before reading its live metadata. */
   itemTooltipText?: (seriesId: string, x: string, value: number) => { category: string; detail: string } | undefined;
+  /** Axis mode reads membership from the current projection even when the installed drawing is retained. */
+  axisApplicability?: () => ReadonlyMap<string, ReadonlySet<string>>;
   /** Horizontal only. Set = row-pitch viewport: the frame scrolls the plot, so category zoom is off (one viewport model, 06 §16). */
   rowPitch?: number;
   /** Row-pitch plain rows only. Category-label gutter: absent = `ROW_LABEL_GUTTER`, a number = that width (px), 'auto' = the longest label, capped at `ROW_LABEL_GUTTER`. */
@@ -453,8 +456,18 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     // ECharts provides the marker HTML from the rendered item's colour. The data text is escaped.
     return `${escapeHtml(text.category)} · ${p.marker ?? ''}${escapeHtml(text.detail)}`;
   }
+  const hasNotApplicable = i.displayed.some(series => series.notApplicable?.size);
+  function tooltipRowName(x: string) {
+    if (x === other?.key) return other.groupLabel;
+    const group = groups ? `${groups.header}: ${groups.byCategory.get(x)?.group ?? ''} · ` : '';
+    return `${group}${rowLabel(groups, x)}`;
+  }
+  const notApplicableText = formatText(COMPONENTS_MESSAGES.chartNotApplicable, lang);
   function rowTooltip(params: TooltipPoint[] | TooltipPoint) {
     const items = Array.isArray(params) ? params : [params];
+    const liveApplicability = i.axisApplicability?.();
+    const hasAbsences = liveApplicability ? liveApplicability.size > 0 : hasNotApplicable;
+    const isAbsent = (s: ChartSeries, x: string) => (liveApplicability ? liveApplicability.get(s.id) : s.notApplicable)?.has(x) === true;
     let category: string | undefined;
     const rows = items.flatMap(p => {
       if (p.seriesIndex === categoryMarkSeriesIndex && Array.isArray(p.value) && typeof p.value[1] === 'string') {
@@ -467,10 +480,11 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const [x, y] = point;
       category ??= x;
       const axis = i.rightAxis && s.axis === 'right' ? i.rightAxis : i;
-      const value = y === null ? emptyLabels?.get(x) ?? unknownLabel(lang) : `${axis.valueFormat(y)} ${s.unit?.trim() || axis.unit}`;
-      const group = groups ? `${groups.header}: ${groups.byCategory.get(x)?.group ?? ''} · ` : '';
-      const name = x === other?.key ? other.groupLabel : `${group}${rowLabel(groups, x)}`;
-      const text = `${name} · ${s.name}: ${value}`;
+      let value: string;
+      if (y === null && isAbsent(s, x)) value = notApplicableText;
+      else if (y === null) value = emptyLabels?.get(x) ?? unknownLabel(lang);
+      else value = `${axis.valueFormat(y)} ${s.unit?.trim() || axis.unit}`;
+      const text = `${tooltipRowName(x)} · ${s.name}: ${value}`;
       const status = statuses.get(chartPointKey({ seriesId: s.id, x }));
       const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, i.valueFormat)}` : '';
       // The min/max outlines carry no text, so the tooltip names them (#3325).
@@ -478,6 +492,15 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const extreme = e?.min.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMin, lang)}` : e?.max.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMax, lang)}` : '';
       return [escapeHtml(`${text}${extreme}${status ? ` · ${statusText(status)}` : ''}${bound}`)];
     });
+    if (hasAbsences && category !== undefined) {
+      const x = category;
+      // ECharts can omit a series from axis params when it has no observation at this x.
+      for (const s of i.displayed) {
+        if (!isAbsent(s, x) || items.some(p => p.seriesId === s.id)) continue;
+        const value = s.points.find(([key]) => key === x)?.[1];
+        if (value == null) rows.push(escapeHtml(`${tooltipRowName(x)} · ${s.name}: ${notApplicableText}`));
+      }
+    }
     const mark = category === undefined ? undefined : categoryMarks?.byCategory.get(category);
     if (categoryMarks && mark !== undefined) rows.push(escapeHtml(`${categoryMarks.label}: ${i.valueFormat(mark)} ${i.unit}`));
     return rows.join('<br/>');
@@ -505,7 +528,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       trigger: 'item', confine: true, renderMode: 'html', textStyle: { fontSize: chartAxisFontSize() }, formatter: itemTooltip,
     } : {
       trigger: 'axis', confine: true, textStyle: { fontSize: chartAxisFontSize() },
-      ...(groups || statuses.size || bounds || categoryMarks || emptyLabels?.size || other || i.extremes?.size ? { formatter: rowTooltip } : {}),
+      ...(groups || statuses.size || bounds || categoryMarks || emptyLabels?.size || other || i.extremes?.size || hasNotApplicable ? { formatter: rowTooltip } : {}),
       valueFormatter: (v: number | null) => (v === null || v === undefined ? unknownLabel(lang) : `${i.valueFormat(v)} ${i.unit}`),
     },
     // Lane mode: ticks sit at scale intervals and cannot mark lane starts, so the numbers and the unit go; lane names are drawn by the overlay's markLine.
@@ -535,6 +558,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         const showSymbols = itemLine || i.selectedPointKeys !== undefined && (lineSymbolShown(s.points.length)
           || s.points.some(([x]) => selectedPoints.has(chartPointKey({ seriesId: s.id, x }))));
         const datum = (x: string, y: number | null) => {
+          if (isNotApplicable(s, x, y)) return null;
           if (x === other?.key) {
             const itemStyle = { color: remainderFill };
             return { value: y, itemStyle, emphasis: { itemStyle }, ...(segments ? { label: insideLabelStyle({ color: palette.totalText, chip: true }, palette.labelSurface) } : {}) };
