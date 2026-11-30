@@ -42,14 +42,15 @@ export type HwTimeExportParams = HwTimeTableFilter & { ids: string[] | null; sor
 export type HwTimeExportRow = HwTimeTableRow;
 
 /**
- * Hierarchy ID grammar (#3347): a Module type, Module or Motion ID is letters, digits, `_` and `-`, starting with a letter or digit, so it can
- * sit in a URL value, a trend path (`Module/Motion`) and a table column. The table's fixed column IDs are reserved, because a series value is
- * also a flat field of the table row and a sort selector. A reply that breaks either rule is a contract error for the whole hierarchy.
+ * Hierarchy ID rule (#3347): a Module type, Module or Motion ID is any non-blank text (spaces and non-ASCII names such as Korean allowed) that
+ * does not start with `~` (the page-key «none» marker) and contains no NUL, no `/` (the trend path separator `Module/Motion`) and no ` · `
+ * (the row label separator). The table's fixed column IDs are reserved, because a series value is also a flat field of the table row and a
+ * sort selector. A reply that breaks either rule is a contract error for the whole hierarchy.
  */
-export const HW_TIME_HIERARCHY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 export const HW_TIME_RESERVED_SERIES_IDS = ['equipmentId', 'subItem', 'judgement', 'total'] as const;
 export const isHwTimeHierarchyId = (value: string): boolean =>
-  HW_TIME_HIERARCHY_ID_PATTERN.test(value) && !(HW_TIME_RESERVED_SERIES_IDS as readonly string[]).includes(value);
+  value.trim().length > 0 && !value.startsWith('~') && !value.includes('\0') && !value.includes('/') && !value.includes(' · ') &&
+  !(HW_TIME_RESERVED_SERIES_IDS as readonly string[]).includes(value);
 
 export type HwTimeModuleType = {
   id: string;
