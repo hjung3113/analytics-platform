@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SlidersHorizontal, Target } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DetailPanelSlotProvider, FieldList, FieldRow, useDetailPanelSlotHost } from '@ap/ui';
 import { I18nProvider } from '@ap/kernel';
@@ -209,6 +209,65 @@ describe('DetailDrawer docked slot', () => {
     view.rerender(<DrawerHost removeTrigger />);
     fireEvent.click(screen.getByRole('button', { name: '상세 닫기' }));
     expect(screen.getByRole('main')).toHaveFocus();
+  });
+
+  it.each(['minimized', 'floating'] as const)('falls back to main when the drawer unmounts before its opener in the same commit with a %s board', async board => {
+    function Fixture() {
+      const [showRow, setShowRow] = useState(true);
+      const [open, setOpen] = useState(false);
+      return <I18nProvider><DetailPanelSlotProvider>
+        <section hidden={board === 'minimized'} inert={board === 'minimized'}>
+          <h1 data-page-heading tabIndex={-1}>Analysis board</h1>
+          <div data-pane-id="other" tabIndex={-1}>Board pane</div>
+        </section>
+        <main id="platform-main" tabIndex={-1}>
+          {showRow && open && <DetailDrawer title="Detail" onClose={() => setOpen(false)}
+            tabs={[{ id: 'body', label: 'Body', content: 'Selected rule' }]}
+            footer={<button onClick={() => setShowRow(false)}>Remove row</button>} />}
+          {showRow && <button onClick={() => setOpen(true)}>Open row</button>}
+        </main><SlotHost />
+      </DetailPanelSlotProvider></I18nProvider>;
+    }
+    render(<Fixture />);
+    const trigger = screen.getByRole('button', { name: 'Open row' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const remove = screen.getByRole('button', { name: 'Remove row' });
+    remove.focus();
+    fireEvent.click(remove);
+    expect(trigger).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
+  });
+
+  it.each([false, true])('retries a reconnected opener unless a successor claimed focus (%s)', async successor => {
+    function Fixture({ open, opener }: { open: boolean; opener?: HTMLElement }) {
+      useLayoutEffect(() => {
+        if (!open && opener) {
+          const parent = opener.parentElement!;
+          opener.remove();
+          parent.append(opener);
+        }
+      }, [open, opener]);
+      return <I18nProvider><DetailPanelSlotProvider>
+        <main id="platform-main" tabIndex={-1}>
+          {open && <DetailDrawer title="Original detail" onClose={() => {}} tabs={[{ id: 'body', label: 'Body', content: 'Original' }]} />}
+          <button>Open row</button>
+          {!open && opener && successor && <DetailDrawer title="Successor detail" onClose={() => {}} tabs={[{ id: 'body', label: 'Body', content: 'Successor' }]} />}
+        </main><SlotHost />
+      </DetailPanelSlotProvider></I18nProvider>;
+    }
+    const view = render(<Fixture open={false} />);
+    // Mount the original first, then simulate a commit that removes and reinserts the focused row.
+    const opener = screen.getByRole('button', { name: 'Open row' });
+    opener.focus();
+    view.rerender(<Fixture open />);
+    view.rerender(<Fixture open={false} opener={opener} />);
+    await act(async () => {});
+    if (successor) {
+      expect(within(screen.getByRole('dialog', { name: 'Successor detail' })).getByRole('button', { name: '상세 닫기' })).toHaveFocus();
+    } else {
+      expect(opener).toHaveFocus();
+    }
   });
 
   it('does not steal focus after the user returns to the list', () => {

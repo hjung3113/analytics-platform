@@ -512,7 +512,7 @@ export function PermissionRequestDecisionForm({
         setApproveIds(previous => checked ? [...previous, item.id] : previous.filter(id => id !== item.id));
       }} /><label htmlFor={`batch-approve-${item.id}`}><ReviewCapabilityName id={item.requested_capability} />{item.effective_access.decision.allow ? ` · ${PERMISSION_GROUP_COPY.held}` : ''}</label></div>)}<p className="text-xs text-text-secondary">{PERMISSION_GROUP_COPY.unchecked}</p></fieldset> : null}
       {selfApprovalBlockedByPolicy ? (
-        <p className="text-xs text-accent-danger">{captureCopy.forbidden}</p>
+        <p className="text-xs text-text-danger-label">{captureCopy.forbidden}</p>
       ) : null}
       <label
         className="flex flex-col gap-2 text-sm text-text-secondary"
@@ -539,13 +539,13 @@ export function PermissionRequestDecisionForm({
         <p
           id="permission-decision-reason-error"
           role="alert"
-          className="text-xs text-accent-danger"
+          className="text-xs text-text-danger-label"
         >
           {reasonError}
         </p>
       ) : null}
       {!staleNoticeShown && (reviewBlocked || mutation.error?.code === 'conflict.stale_write') ? (
-        <p role="alert" className="text-sm text-accent-danger">
+        <p role="alert" className="text-sm text-text-danger-label">
           {ADMIN_PERMISSIONS_COPY.reviewAgain}
         </p>
       ) : null}
@@ -678,7 +678,7 @@ export function PermissionRequestDecisionForm({
               <p
                 id="permission-approval-expiration-error"
                 role="alert"
-                className="pl-6 text-xs text-accent-danger"
+                className="pl-6 text-xs text-text-danger-label"
               >
                 {expirationDateError}
               </p>
@@ -708,7 +708,7 @@ export function PermissionRequestDecisionForm({
             className="flex flex-col gap-2 text-sm text-text-secondary"
             htmlFor="self-approval-policy-citation"
           >
-            정책 근거 <span className="text-accent-danger">· 필수 (≥ 8자)</span>
+            정책 근거 <span className="text-text-danger-label">· 필수 (≥ 8자)</span>
             <Input
               id="self-approval-policy-citation"
               disabled={mutation.isPending || reviewBlocked}
@@ -721,7 +721,7 @@ export function PermissionRequestDecisionForm({
             className="flex flex-col gap-2 text-sm text-text-secondary"
             htmlFor="self-approval-peer-reviewer-absence"
           >
-            동료 검토자 부재 사유 <span className="text-accent-danger">· 필수 (≥ 8자)</span>
+            동료 검토자 부재 사유 <span className="text-text-danger-label">· 필수 (≥ 8자)</span>
             <Textarea
               id="self-approval-peer-reviewer-absence"
               disabled={mutation.isPending || reviewBlocked}
@@ -758,7 +758,7 @@ export function PermissionRequestDecisionForm({
             </span>
           </div>
           {selfApprovalForbidden ? (
-            <p className="text-xs text-accent-danger">{captureCopy.forbidden}</p>
+            <p className="text-xs text-text-danger-label">{captureCopy.forbidden}</p>
           ) : null}
           <p className="text-xs text-text-muted">
             이 감사 기록은 관리자 감사 내역과 규정 준수 내보내기에 모두 포함됩니다.
@@ -808,7 +808,7 @@ function SiteApprovalScopeSelect({
         </SelectContent>
       </Select>
       {candidates.isError ? (
-        <span className="text-xs text-accent-danger">{PERMISSION_SCOPE_COPY.loadError}</span>
+        <span className="text-xs text-text-danger-label">{PERMISSION_SCOPE_COPY.loadError}</span>
       ) : null}
     </label>
   );

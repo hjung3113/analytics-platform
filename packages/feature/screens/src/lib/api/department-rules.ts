@@ -7,7 +7,7 @@ import {
   type DepartmentRuleItem,
 } from '@ap/feature-shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { readAdminList } from './admin-read-denial';
+import { adminWriteFence, isCurrentAdminWrite, readAdminList, type AdminWriteFence } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
 
@@ -35,7 +35,7 @@ export async function createDepartmentRule(body: CreateDepartmentRule) {
   })).data;
 }
 
-export async function deleteDepartmentRule(id: string) {
+async function deleteDepartmentRule(id: string) {
   await apiRequest('DELETE', apiPath`/permissions/department-rules/${id}`, deleteDepartmentRuleResponseSchema);
 }
 
@@ -45,5 +45,28 @@ export function useDepartmentRuleWrite<T, R>(write: (value: T) => Promise<R>) {
     mutationFn: write,
     retry: false,
     onSuccess: () => { void client.invalidateQueries({ queryKey }); },
+  });
+}
+
+/**
+ * After a confirmed DELETE, removes only that rule from the cached rows before the caller closes, so a failed refresh
+ * cannot leave the deleted row rendered. A denial or session reset since the delete started leaves the cache alone:
+ * the denial already emptied it and only an authorized read may fill it again.
+ */
+export function useDeleteDepartmentRule() {
+  const client = useQueryClient();
+  const list = { queryKey, exact: true };
+  return useMutation({
+    mutationFn: deleteDepartmentRule,
+    retry: false,
+    onMutate: (): AdminWriteFence => adminWriteFence(client),
+    onSuccess: async (_result, id, fence) => {
+      // Non-reverting: a reverted cancel would restore the rows the cancelled read started from.
+      await client.cancelQueries(list, { revert: false });
+      if (fence && isCurrentAdminWrite(client, fence)) {
+        client.setQueryData<DepartmentRuleItem[]>(queryKey, current => current?.filter(rule => rule.id !== id));
+      }
+      void client.invalidateQueries(list);
+    },
   });
 }

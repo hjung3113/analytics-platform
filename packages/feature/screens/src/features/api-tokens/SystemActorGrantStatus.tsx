@@ -8,8 +8,8 @@ import {
 
 import { getCapabilityDisplayLabel } from '../../lib/copy/capabilities';
 import { API_TOKEN_COPY as COPY } from '../../lib/copy/api-tokens';
-import { HostLink, useHostSeam } from '../../lib/host/host-seam';
 import { useAdminReadDenied } from '../../lib/api/admin-read-denial';
+import { HostLink, useHostSeam } from '../../lib/host/host-seam';
 import { ADMIN_PERMISSIONS_COPY } from '../../lib/copy/admin-permissions';
 import { permissionGrantsListQuery } from '../admin/permissions/useRevokePermission.js';
 
@@ -42,6 +42,7 @@ export function SystemActorGrantStatus({
     retry: false,
   });
   if (TOKEN_ONLY_CAPABILITIES.length === 0 || actors.length === 0) return null;
+  const failed = denied || grants.isError;
   const now = Date.now();
   const grantHeld = (actorId: string, capability: string) =>
     (grants.data ?? []).some(
@@ -70,13 +71,17 @@ export function SystemActorGrantStatus({
       data-testid="service-token-actor-status"
     >
       <p className="text-sm font-medium">{COPY.actorStatusTitle}</p>
-      <p className="text-xs text-text-secondary">{COPY.actorStatusHint}</p>
-      {denied ? <p className="text-xs text-text-danger-label">{ADMIN_PERMISSIONS_COPY.denied}</p> : null}
-      {grants.isPending && !denied ? <p className="text-xs text-text-muted">{COPY.loading}</p> : null}
-      {grants.isError && !denied ? (
-        <p className="text-xs text-text-danger-label">{COPY.actorStatusError}</p>
-      ) : null}
-      {grants.isSuccess
+      <div>
+        <p className="text-xs text-text-secondary">{COPY.actorStatusHint}</p>
+        <div role="status">
+          {!failed && grants.isPending ? <p className="mt-2 text-xs text-text-muted">{COPY.loading}</p> : null}
+          {denied ? <p className="mt-2 text-xs text-text-danger-label">{ADMIN_PERMISSIONS_COPY.denied}</p> : null}
+          {grants.isError && !denied ? (
+            <p className="mt-2 text-xs text-text-danger-label">{COPY.actorStatusError}</p>
+          ) : null}
+        </div>
+      </div>
+      {!failed && grants.isSuccess
         ? actors.map((actor) => (
             <div
               key={actor.id}

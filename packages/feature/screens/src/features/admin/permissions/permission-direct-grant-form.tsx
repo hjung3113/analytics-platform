@@ -347,7 +347,7 @@ export function PermissionDirectGrantForm({
               <p className="text-xs text-text-muted">{DIRECT_GRANT_COPY.actorLoading}</p>
             ) : null}
             {actors.isError ? (
-              <div className="flex items-center gap-2 text-xs text-accent-danger">
+              <div className="flex items-center gap-2 text-xs text-text-danger-label">
                 <p>{DIRECT_GRANT_COPY.actorError}</p>
                 <Button type="button" size="sm" variant="ghost" onClick={retryActors}>
                   {DIRECT_GRANT_COPY.retry}
@@ -361,7 +361,7 @@ export function PermissionDirectGrantForm({
               <p className="text-xs text-text-muted">{DIRECT_GRANT_COPY.optionLoading}</p>
             ) : null}
             {actorId !== '' && grantOptionsQuery.isError ? (
-              <div className="flex items-center gap-2 text-xs text-accent-danger">
+              <div className="flex items-center gap-2 text-xs text-text-danger-label">
                 <p>{DIRECT_GRANT_COPY.optionError}</p>
                 <Button type="button" size="sm" variant="ghost" onClick={retryGrantOptions}>
                   {DIRECT_GRANT_COPY.retry}
@@ -735,8 +735,8 @@ function DirectGrantFields({
           }) : null}
         </div>
         )}
-        {overLimit ? <p role="alert" className="text-sm text-text-danger">{DIRECT_GRANT_COPY.batchLimit(PERMISSION_BATCH_MAX_ITEMS)}</p> : null}
-        {rejectedCandidate && mappedError ? <div role="alert" className="flex flex-col gap-1 text-sm text-text-danger">
+        {overLimit ? <p role="alert" className="text-sm text-text-danger-label">{DIRECT_GRANT_COPY.batchLimit(PERMISSION_BATCH_MAX_ITEMS)}</p> : null}
+        {rejectedCandidate && mappedError ? <div role="alert" className="flex flex-col gap-1 text-sm text-text-danger-label">
           <p>{candidateLabel(rejectedCandidate, managedSystemNames, declared)}: {mappedError}</p>
           {/* A row refused for an open request or a deny keeps the same recovery link the single grant shows. */}
           {submitErrorDestination && canLink(submitErrorDestination.href) ? <HostLink className="w-fit text-accent-primary underline underline-offset-2"
@@ -854,10 +854,10 @@ function DirectGrantFields({
           </section>
         ) : null}
         {selfGrantForbidden ? (
-          <p className="text-sm text-accent-danger">{DIRECT_GRANT_COPY.selfForbidden}</p>
+          <p className="text-sm text-text-danger-label">{DIRECT_GRANT_COPY.selfForbidden}</p>
         ) : null}
         {selfPolicyUnconfirmed ? (
-          <p className="text-sm text-accent-danger">{DIRECT_GRANT_COPY.selfPolicyUnavailable}</p>
+          <p className="text-sm text-text-danger-label">{DIRECT_GRANT_COPY.selfPolicyUnavailable}</p>
         ) : null}
         {selfEnvelopeRequired ? (
           <section className="flex flex-col gap-3 rounded-md border border-border-selected bg-surface-field p-3">
@@ -899,7 +899,7 @@ function DirectGrantFields({
           <p className="text-xs text-text-muted">{DIRECT_GRANT_COPY.sessionLoading}</p>
         ) : null}
         {mappedError && !rejectedCandidate ? (
-          <div role="alert" className="flex flex-col gap-1 text-sm text-accent-danger">
+          <div role="alert" className="flex flex-col gap-1 text-sm text-text-danger-label">
             <p>{mappedError}</p>
             {submitErrorDestination && canLink(submitErrorDestination.href) ? (
               <HostLink

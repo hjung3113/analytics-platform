@@ -214,7 +214,9 @@ it('closing detail skips an inert or collapsed opener and focuses a visible pane
       <button type="button" onClick={() => setHidden(true)}>hide owner</button>
       <div data-pane-id="hidden-owner" tabIndex={-1} inert={hidden || undefined} hidden={hidden}>
         <button type="button" onClick={() => setOpen(true)}>opener</button>
-        {open && drawer(() => setOpen(false))}
+        <PaneScreenProvider paneId="hidden-owner" screen={{ menuId: 'home', params: {}, query: savedContext }} onChange={() => {}} onLeave={() => {}}>
+          {open && drawer(() => setOpen(false))}
+        </PaneScreenProvider>
       </div>
       <div data-pane-id="visible" tabIndex={-1}>visible pane</div>
     </>;

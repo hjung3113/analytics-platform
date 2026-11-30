@@ -230,7 +230,7 @@ export function PermissionGrantsScreen({
             <p className="p-6 text-sm text-text-muted">{ADMIN_PERMISSIONS_COPY.loading}</p>
           ) : null}
           {isDenied || isError ? (
-            <p role="alert" className="p-6 text-sm text-accent-danger">
+            <p role="alert" className="p-6 text-sm text-text-danger-label">
               {isDenied ? ADMIN_PERMISSIONS_COPY.denied : ADMIN_PERMISSIONS_COPY.error}
             </p>
           ) : null}
