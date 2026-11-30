@@ -20,7 +20,7 @@
     "@ap/kernel": "workspace:*",
     "@ap/ui": "workspace:*",
     "@ap/feature-screens": "workspace:*",
-    "lucide-react": "^1.80.0"
+    "lucide-react": "^1.82.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",
