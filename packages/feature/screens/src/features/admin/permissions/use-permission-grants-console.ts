@@ -4,7 +4,7 @@ import {
   useAdminReadDenied,
   writeAdminList,
 } from '../../../lib/api/admin-read-denial';
-import { fetchPermissionDenies, fetchPermissionGrants } from '../../../lib/api/permission-admin';
+import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,7 +16,13 @@ import {
   type PermissionGrantTab,
   validatePermissionGrantsSearch,
 } from './permission-grants-search.js';
-import { permissionDeniesListKey, permissionGrantsListKey } from './useRevokePermission.js';
+import {
+  carryReturnedGrant,
+  dropReturnedGrant,
+  permissionDeniesListKey,
+  permissionGrantsListKey,
+  permissionGrantsListQuery,
+} from './useRevokePermission.js';
 
 export type ActivePermission =
   | { kind: 'grants'; item: PermissionGrantAdminItem }
@@ -53,29 +59,13 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
 } {
   const { search, write } = useHostSearchWriter(GRANTS_PATH, validatePermissionGrantsSearch);
   const queryClient = useQueryClient();
-  const returnedGrantCarry = React.useRef(new Map<string, PermissionGrantAdminItem>());
-  const grantsQuery = useQuery({
-    queryKey: permissionGrantsListKey,
-    queryFn: async ({ signal }) => {
-      const items = await readAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, [], () =>
-        fetchPermissionGrants(signal),
-      );
-      const missingReturnedItems = [...returnedGrantCarry.current.values()].filter(
-        (item) =>
-          !items.some((current) => current.id === item.id) &&
-          (item.expires_at === null || Date.parse(item.expires_at) > Date.now()),
-      );
-      returnedGrantCarry.current.clear();
-      return [...missingReturnedItems, ...items];
-    },
-    retry: false,
-  });
+  const grantsQuery = useQuery(permissionGrantsListQuery(queryClient));
   const deniesQuery = useQuery({
     queryKey: permissionDeniesListKey,
     queryFn: ({ signal }) =>
       readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, [], () =>
         fetchPermissionDenies(signal),
-      ),
+      { signal }),
     retry: false,
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
@@ -105,14 +95,10 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const selected = visiblePermissions.find(({ item }) => item.id === selectedId) ?? null;
   const initializedTabs = React.useRef(new Set<PermissionGrantTab>());
 
-  React.useEffect(() => {
-    if (denied) returnedGrantCarry.current.clear();
-  }, [denied]);
-
   function cacheReturnedGrant(item: PermissionGrantAdminItem): void {
     // A grant that settles after a denied read must not repopulate the list before an authorized read.
     if (isAdminReadDenied(queryClient)) return;
-    returnedGrantCarry.current.set(item.id, item);
+    carryReturnedGrant(queryClient, item);
     writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) => [
       item,
       ...(current ?? []).filter((grant) => grant.id !== item.id),
@@ -120,7 +106,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   }
 
   function discardReturnedGrant(id: string): void {
-    returnedGrantCarry.current.delete(id);
+    dropReturnedGrant(queryClient, id);
     writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) =>
       current?.filter((grant) => grant.id !== id),
     );
@@ -198,7 +184,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     cacheReturnedGrant,
     discardReturnedGrant,
     handleCreatedGrant,
-    isPending: activeQuery.isPending,
+    // A sibling denial leaves this list reset and idle: the denial, not a loading state, is what to show.
+    isPending: activeQuery.isPending && !denied,
     isError: activeQuery.isError,
     isDenied: denied,
     grantCountKnown: grantsQuery.isSuccess && !grantsQuery.isError && !denied,

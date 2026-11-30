@@ -1,5 +1,6 @@
 import { type QueryClient, type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { adminWriteFence, isCurrentAdminWrite } from '../../../lib/api/admin-read-denial';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { createDirectPermissionGrant, createDirectPermissionGrantBatch } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
@@ -31,8 +32,10 @@ export function useDirectPermissionGrantBatch(cacheReturnedGrant: (item: Permiss
     mutationFn: ({ body, idempotencyKey }: { body: DirectPermissionGrantBatch; idempotencyKey: string }) =>
       createDirectPermissionGrantBatch(body, idempotencyKey),
     retry: false,
-    onSuccess: (result) => {
-      result.items.forEach(cacheReturnedGrant);
+    onMutate: () => adminWriteFence(queryClient),
+    onSuccess: (result, _args, fence) => {
+      // A late answer after a session reset or a denial must not add rows to the lists of that later state.
+      if (isCurrentAdminWrite(queryClient, fence)) result.items.forEach(cacheReturnedGrant);
       notify({ tone: 'success', message: ADMIN_PERMISSIONS_COPY.directGrant.batchSuccess(result.items.length) });
       void invalidateGrantQueries(queryClient);
     },
@@ -48,8 +51,9 @@ export function useDirectPermissionGrant(
   return useMutation({
     mutationFn: ({ body, idempotencyKey }) => createDirectPermissionGrant(body, idempotencyKey),
     retry: false,
-    onSuccess: (item) => {
-      cacheReturnedGrant(item);
+    onMutate: () => adminWriteFence(queryClient),
+    onSuccess: (item, _args, fence) => {
+      if (isCurrentAdminWrite(queryClient, fence)) cacheReturnedGrant(item);
       notify({ tone: 'success', message: ADMIN_PERMISSIONS_COPY.directGrant.success });
       void invalidateGrantQueries(queryClient);
     },

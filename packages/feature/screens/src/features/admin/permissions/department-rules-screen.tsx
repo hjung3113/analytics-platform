@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, ListShell, ObjectRow } from '@ap/ui';
 import { resolveActors } from '../../../lib/api/actors';
+import { useAdminReadDenied } from '../../../lib/api/admin-read-denial';
 import { useDepartmentRules } from '../../../lib/api/department-rules';
 import { isApiPathId } from '../../../lib/api/path';
 import { DEPARTMENT_RULE_COPY as COPY } from '../../../lib/copy/department-rules';
@@ -35,8 +36,8 @@ export function DepartmentRulesScreen({ renderDetail }: {
   const { search, write } = useHostSearchWriter(SCREEN_PATH, validateSearch);
   const [creating, setCreating] = useState(false);
   const rules = useDepartmentRules();
-  const denied = rules.data?.status === 'denied';
-  const rows = rules.data?.status === 'ok' ? rules.data.items : [];
+  const denied = useAdminReadDenied();
+  const rows = denied ? [] : rules.data ?? [];
   // A denial also drops the create intent, so a later authorized read leaves the drawer closed.
   useEffect(() => { if (denied) setCreating(false); }, [denied]);
   const actorIds = [...new Set(rows.map(rule => rule.created_by_actor_id))].sort();
@@ -69,13 +70,13 @@ export function DepartmentRulesScreen({ renderDetail }: {
   else if (search.selected) detail = <DepartmentRuleDetail key={search.selected} rule={selected}
     creator={creators.get(selected?.created_by_actor_id ?? '') ?? COPY.actorUnavailable}
     scope={selected ? departmentRuleScopeLabel(selected, systemNames) : ''}
-    pending={rules.isPending} failed={rules.isError && !denied} denied={denied} renderDetail={drawer} onClose={close} />;
+    pending={rules.isPending && !denied} failed={rules.isError && !denied} denied={denied} renderDetail={drawer} onClose={close} />;
 
   const list = <section aria-label={COPY.title}>
-    {rules.isPending ? <p role="status">{COPY.loading}</p> : null}
+    {rules.isPending && !denied ? <p role="status">{COPY.loading}</p> : null}
     {denied ? <p role="alert">{COPY.denied}</p> : null}
     {rules.isError && !denied ? <div role="alert">{COPY.loadError} <Button size="sm" variant="secondary" onClick={() => void rules.refetch()}>{COPY.retry}</Button></div> : null}
-    {rules.data?.status === 'ok' && rows.length === 0 ? <p className="px-5 py-4 text-xs text-text-secondary">{COPY.empty}</p> : null}
+    {rules.isSuccess && !denied && rows.length === 0 ? <p className="px-5 py-4 text-xs text-text-secondary">{COPY.empty}</p> : null}
     {rows.map(rule => <ObjectRow
       key={rule.id} title={rule.department}
       selected={rule.id === selected?.id}

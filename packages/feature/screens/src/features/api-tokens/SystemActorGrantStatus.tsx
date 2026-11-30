@@ -9,6 +9,8 @@ import {
 import { getCapabilityDisplayLabel } from '../../lib/copy/capabilities';
 import { API_TOKEN_COPY as COPY } from '../../lib/copy/api-tokens';
 import { HostLink, useHostSeam } from '../../lib/host/host-seam';
+import { useAdminReadDenied } from '../../lib/api/admin-read-denial';
+import { ADMIN_PERMISSIONS_COPY } from '../../lib/copy/admin-permissions';
 import { permissionGrantsListQuery } from '../admin/permissions/useRevokePermission.js';
 
 /** #1806: token-only capabilities are usable only when the Actor holds the grant
@@ -33,6 +35,7 @@ export function SystemActorGrantStatus({
 }) {
   const { canLink } = useHostSeam();
   const client = useQueryClient();
+  const denied = useAdminReadDenied();
   const grants = useQuery({
     ...permissionGrantsListQuery(client),
     enabled: TOKEN_ONLY_CAPABILITIES.length > 0 && actors.length > 0,
@@ -68,8 +71,9 @@ export function SystemActorGrantStatus({
     >
       <p className="text-sm font-medium">{COPY.actorStatusTitle}</p>
       <p className="text-xs text-text-secondary">{COPY.actorStatusHint}</p>
-      {grants.isPending ? <p className="text-xs text-text-muted">{COPY.loading}</p> : null}
-      {grants.isError ? (
+      {denied ? <p className="text-xs text-text-danger-label">{ADMIN_PERMISSIONS_COPY.denied}</p> : null}
+      {grants.isPending && !denied ? <p className="text-xs text-text-muted">{COPY.loading}</p> : null}
+      {grants.isError && !denied ? (
         <p className="text-xs text-text-danger-label">{COPY.actorStatusError}</p>
       ) : null}
       {grants.isSuccess

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
-import { writeAdminList } from '../../../lib/api/admin-read-denial';
+import { useAdminReadDenied, writeAdminList } from '../../../lib/api/admin-read-denial';
 import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../lib/api/voc-create-targets';
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { updateManagedSystem } from '../../../lib/api/registry-writes';
@@ -34,6 +34,7 @@ export function useVocPermissions() {
   const client = useQueryClient();
   const systems = useQuery({ queryKey: systemsKey, queryFn: ({ signal }) => fetchSystems(signal), retry: false });
   const grants = useQuery(permissionGrantsListQuery(client));
+  const denied = useAdminReadDenied();
   const actors = useWorkspaceActors({ retry: false });
   const [drafts, setDrafts] = useState<Record<string, VocSetting>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -175,5 +176,5 @@ export function useVocPermissions() {
     invalidate(); running.current = false; setBusy(false);
     return failed.size === 0;
   }
-  return { systems, grants, actors, ready, known, saved, scopedGrants, activeGrants, drafts, change, clearDraft, errors, busy, notice, undo, save, bulk, refresh };
+  return { systems, grants, denied, actors, ready, known, saved, scopedGrants, activeGrants, drafts, change, clearDraft, errors, busy, notice, undo, save, bulk, refresh };
 }

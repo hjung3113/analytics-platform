@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const permissionApi = vi.hoisted(() => ({
   createDirectPermissionGrant: vi.fn(),
   revokePermission: vi.fn(),
+  fetchPermissionGrants: vi.fn(),
 }));
 
 vi.mock('../../../../lib/api/permission-admin', async (importOriginal) => ({
@@ -19,7 +20,7 @@ import { ADMIN_PERMISSIONS_COPY } from '../../../../lib/copy/admin-permissions';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import type { DirectPermissionGrant, PermissionGrantAdminItem } from '@ap/feature-shared';
 import { useDirectPermissionGrant } from '../useDirectPermissionGrant';
-import { useRevokePermission } from '../useRevokePermission';
+import { carryReturnedGrant, permissionGrantsListQuery, useRevokePermission } from '../useRevokePermission';
 
 const grantResult = { id: 'grant-1' } as PermissionGrantAdminItem;
 const grantBody = {
@@ -123,5 +124,61 @@ describe('permission hooks notify through HostSeam', () => {
       tone: 'error',
       message: errorMapper(failure.envelope).message,
     });
+  });
+});
+
+describe('returned grant carry (#3305 R1)', () => {
+  const returned = { id: 'grant-1', expires_at: null } as PermissionGrantAdminItem;
+  function withClient(client: QueryClient) {
+    return function Wrapper({ children }: PropsWithChildren) {
+      return (
+        <QueryClientProvider client={client}>
+          <HostSeamProvider value={seam}>{children}</HostSeamProvider>
+        </QueryClientProvider>
+      );
+    };
+  }
+
+  it('a revoke drops the carried copy even when the screen callback only updates its list (C5)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    carryReturnedGrant(client, returned);
+    const { result } = renderHook(() => useRevokePermission(() => undefined), { wrapper: withClient(client) });
+    permissionApi.revokePermission.mockResolvedValueOnce({ id: 'grant-1' });
+    await act(async () => {
+      await result.current.mutateAsync({ kind: 'grants', id: 'grant-1', reason: 'done', idempotencyKey: 'k' });
+    });
+    const query = permissionGrantsListQuery(client);
+    permissionApi.fetchPermissionGrants.mockResolvedValueOnce([]);
+    await expect(client.fetchQuery(query)).resolves.toEqual([]);
+  });
+
+  it('a direct grant answered after a session reset does not carry its row into the next session (C2)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const cacheReturnedGrant = vi.fn();
+    const { result } = renderHook(() => useDirectPermissionGrant(cacheReturnedGrant), { wrapper: withClient(client) });
+    let answer!: (item: PermissionGrantAdminItem) => void;
+    permissionApi.createDirectPermissionGrant.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    let pending!: Promise<unknown>;
+    act(() => { pending = result.current.mutateAsync({ body: grantBody, idempotencyKey: 'grant-key' }); });
+    await vi.waitFor(() => expect(permissionApi.createDirectPermissionGrant).toHaveBeenCalled());
+    client.clear();
+    await act(async () => { answer(returned); await pending; });
+    expect(cacheReturnedGrant).not.toHaveBeenCalled();
+  });
+
+  it('keeps a returned grant past the default cache lifetime of an earlier list read (C7, R2)', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      permissionApi.fetchPermissionGrants.mockResolvedValue([]);
+      await client.fetchQuery(permissionGrantsListQuery(client));
+      client.removeQueries({ queryKey: ['permission-grants', 'admin'] });
+      vi.advanceTimersByTime(5 * 60 * 1000 - 1000);
+      carryReturnedGrant(client, returned);
+      vi.advanceTimersByTime(2000);
+      await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([returned]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -5,6 +5,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readAdminList } from '../../../../lib/api/admin-read-denial';
+import { ApiError } from '../../../../lib/api/types';
 import { HostSeamProvider, type HostSeam } from '../../../../lib/host/host-seam';
 import { DepartmentRulesScreen } from '../department-rules-screen';
 
@@ -286,11 +288,24 @@ it('keeps a denial in force across a later failed refresh until an authorized re
   expect(screen.getByRole('button', { name: '규칙 추가' })).toBeVisible();
 });
 
+it('hides the rules when a sibling admin list is denied, until its own authorized read (#3305 Q1)', async () => {
+  mount([ROW]);
+  fireEvent.click(await screen.findByRole('button', { name: /설비기술팀/ }));
+  const denial = new ApiError(403, { code: 'permission.denied', message: 'workspace.admin required' });
+  await act(async () => {
+    await readAdminList(client, ['permission-grants', 'admin'], [], () => Promise.reject(denial)).catch(() => undefined);
+  });
+  expect(await screen.findAllByText('부서 규칙을 볼 권한이 없습니다.')).not.toHaveLength(0);
+  expectRulesHidden();
+  await refreshRules(200);
+  expect(await screen.findByRole('button', { name: /설비기술팀/ })).toBeVisible();
+});
+
 it('closes the add drawer on a denial and leaves it closed after recovery', async () => {
   mount([ROW]);
   await openCreate();
   await refreshRules(403);
-  expect(screen.queryByRole('complementary', { name: '규칙 추가' })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '규칙 추가' })).not.toBeInTheDocument());
   await refreshRules(200);
   expect(await screen.findByRole('button', { name: /설비기술팀/ })).toBeVisible();
   expect(screen.queryByRole('complementary', { name: '규칙 추가' })).not.toBeInTheDocument();

@@ -1,6 +1,7 @@
 import { Button, Checkbox, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
 import { ArrowDown, ArrowUp, LockKeyhole, Search } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
+import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { PermissionGate } from '../permissions/permission-gate';
 import { VocPermissionEditor } from './VocPermissionEditor';
@@ -46,7 +47,7 @@ function VocPermissionsBody({ rows, renderDetail }: Props) {
       </Select>
       <span className="ml-auto whitespace-nowrap text-xs text-text-muted">{visible.length}개 시스템</span>
     </div>
-    {!state.ready && <div role="status" className="flex items-center gap-2 text-xs text-text-secondary"><span>{state.systems.isPending || state.grants.isPending ? 'VOC 등록 설정을 불러오는 중…' : 'VOC 등록 설정을 불러오지 못했습니다.'}</span><Button variant="subtle" size="sm" onClick={() => void state.refresh()}>설정 다시 불러오기</Button></div>}
+    {!state.ready && <div role="status" className="flex items-center gap-2 text-xs text-text-secondary"><span>{state.denied ? ADMIN_PERMISSIONS_COPY.denied : state.systems.isPending || state.grants.isPending ? 'VOC 등록 설정을 불러오는 중…' : 'VOC 등록 설정을 불러오지 못했습니다.'}</span><Button variant="subtle" size="sm" onClick={() => void state.refresh()}>설정 다시 불러오기</Button></div>}
     <section aria-label="VOC 등록 모드 일괄 변경" className="flex flex-col gap-2 border-b border-border-subtle pb-3">
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-text-secondary">일괄 변경 대상 {targets.length}개</span>
         <Button size="sm" variant="secondary" disabled={!state.ready || state.busy || targets.length === 0} onClick={() => setPreview('open')}>모두로</Button>

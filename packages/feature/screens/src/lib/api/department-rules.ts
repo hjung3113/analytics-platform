@@ -7,33 +7,24 @@ import {
   type DepartmentRuleItem,
 } from '@ap/feature-shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { readAdminList } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
-import { isPermissionDenied } from './types';
 
 const path = '/permissions/department-rules';
 const queryKey = ['permission-department-rules'] as const;
 
-export type DepartmentRulesRead =
-  | { status: 'ok'; items: DepartmentRuleItem[] }
-  | { status: 'denied' };
-
 /**
- * A typed authorization failure is stored as the query's result, replacing any rows from an earlier
- * authorized read: a later ordinary failure keeps the denial instead of resurfacing those rows. Only an
- * authorized read (or a session reset clearing the cache) lifts it.
+ * Department rules need the same workspace-admin authority as the other admin lists, so a denial on any of them
+ * hides these rows too and only an authorized read lifts it (`admin-read-denial.ts`). Read the denial with
+ * `useAdminReadDenied()`.
  */
 export function useDepartmentRules() {
+  const client = useQueryClient();
   return useQuery({
     queryKey,
-    queryFn: async ({ signal }): Promise<DepartmentRulesRead> => {
-      try {
-        return { status: 'ok', items: (await apiRequest('GET', path, departmentRulesResponseSchema, { signal })).data.items };
-      } catch (error) {
-        if (isPermissionDenied(error)) return { status: 'denied' };
-        throw error;
-      }
-    },
+    queryFn: ({ signal }): Promise<DepartmentRuleItem[]> => readAdminList(client, queryKey, [], async () =>
+      (await apiRequest('GET', path, departmentRulesResponseSchema, { signal })).data.items, { signal }),
     retry: false,
   });
 }
