@@ -118,6 +118,13 @@ export function isCurrentAdminWrite(client: QueryClient, fence: AdminWriteFence)
   return fence.epoch === epochOf(client) && fence.denial === sessionOf(client).lastDenial && !isAdminReadDenied(client);
 }
 
+export type AdminListReadOptions<T> = {
+  /** The query's signal: a cancelled read changes no shared state (a newer read owns the outcome). */
+  signal?: AbortSignal;
+  /** Applied only to a result this read accepts (not to the empty value a pre-denial read resolves to). */
+  accept?: (result: T) => T;
+};
+
 /**
  * Runs an admin list read. A denial empties every admin list's cached rows before the error reaches the query
  * (TanStack Query keeps `data` on error) and records the shared denial. A read that started before a denial resolves
@@ -128,9 +135,9 @@ export async function readAdminList<T>(
   queryKey: QueryKey,
   empty: T,
   read: () => Promise<T>,
-  /** Applied only to a result this read accepts (not to the empty value a pre-denial read resolves to). */
-  accept: (result: T) => T = (result) => result,
+  options: AdminListReadOptions<T> = {},
 ): Promise<T> {
+  const { signal, accept = (result: T) => result } = options;
   const session = sessionOf(client);
   const own = cacheId(queryKey);
   session.lists.set(own, { queryKey, empty });
@@ -138,6 +145,8 @@ export async function readAdminList<T>(
   const startedAt = sequence;
   try {
     const result = await read();
+    // A cancelled read's result is discarded by the query, so it must not lift the denial or restart other reads.
+    if (signal?.aborted) return result;
     if (startedAt < session.lastDenial) return empty;
     if (denialOf(client)) {
       client.setQueryData(ADMIN_READ_DENIAL_KEY, null);
@@ -148,7 +157,7 @@ export async function readAdminList<T>(
     }
     return accept(result);
   } catch (error) {
-    if (isPermissionDenied(error)) recordDenial(client, queryKey);
+    if (isPermissionDenied(error) && !signal?.aborted) recordDenial(client, queryKey);
     throw error;
   }
 }

@@ -154,4 +154,39 @@ describe('admin read denial (#3323)', () => {
     expect(isCurrentAdminWrite(client, beforeDenial)).toBe(false);
     expect(isCurrentAdminWrite(client, adminWriteFence(client))).toBe(true);
   });
+
+  it('a cancelled read that answers late changes no shared state (#3305 R2 C8)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let siblingReads = 0;
+    const observer = new QueryObserver<string[]>(client, {
+      queryKey: DENIES,
+      queryFn: () => readAdminList(client, DENIES, [], () => { siblingReads += 1; return Promise.resolve(['deny']); }),
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    await vi.waitFor(() => expect(client.getQueryData(DENIES)).toEqual(['deny']));
+    const readsBefore = siblingReads;
+
+    // A cancelled 403 records no denial and resets no sibling.
+    const cancelledDenial = new AbortController();
+    let answer403!: () => void;
+    const late403 = new Promise<string[]>((_, reject) => { answer403 = () => reject(denial()); });
+    const denied = readAdminList(client, GRANTS, [], () => late403, { signal: cancelledDenial.signal });
+    cancelledDenial.abort();
+    answer403();
+    await expect(denied).rejects.toBeInstanceOf(ApiError);
+    expect(isAdminReadDenied(client)).toBe(false);
+    expect(client.getQueryData(DENIES)).toEqual(['deny']);
+
+    // A real denial, then a cancelled 200: the denial stays and no sibling read restarts.
+    await expect(readAdminList(client, GRANTS, [], () => Promise.reject(denial()))).rejects.toBeInstanceOf(ApiError);
+    const cancelledRecovery = new AbortController();
+    const late200 = deferred<string[]>();
+    const recovered = readAdminList(client, GRANTS, [], () => late200.promise, { signal: cancelledRecovery.signal });
+    cancelledRecovery.abort();
+    late200.resolve(['grant']);
+    await recovered;
+    expect(isAdminReadDenied(client)).toBe(true);
+    expect(siblingReads).toBe(readsBefore);
+    unsubscribe();
+  });
 });

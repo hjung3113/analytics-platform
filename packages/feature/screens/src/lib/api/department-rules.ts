@@ -24,7 +24,7 @@ export function useDepartmentRules() {
   return useQuery({
     queryKey,
     queryFn: ({ signal }): Promise<DepartmentRuleItem[]> => readAdminList(client, queryKey, [], async () =>
-      (await apiRequest('GET', path, departmentRulesResponseSchema, { signal })).data.items),
+      (await apiRequest('GET', path, departmentRulesResponseSchema, { signal })).data.items, { signal }),
     retry: false,
   });
 }

@@ -165,4 +165,20 @@ describe('returned grant carry (#3305 R1)', () => {
     await act(async () => { answer(returned); await pending; });
     expect(cacheReturnedGrant).not.toHaveBeenCalled();
   });
+
+  it('keeps a returned grant past the default cache lifetime of an earlier list read (C7, R2)', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      permissionApi.fetchPermissionGrants.mockResolvedValue([]);
+      await client.fetchQuery(permissionGrantsListQuery(client));
+      client.removeQueries({ queryKey: ['permission-grants', 'admin'] });
+      vi.advanceTimersByTime(5 * 60 * 1000 - 1000);
+      carryReturnedGrant(client, returned);
+      vi.advanceTimersByTime(2000);
+      await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([returned]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

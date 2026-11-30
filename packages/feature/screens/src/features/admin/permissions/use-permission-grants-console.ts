@@ -65,7 +65,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     queryFn: ({ signal }) =>
       readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, [], () =>
         fetchPermissionDenies(signal),
-      ),
+      { signal }),
     retry: false,
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
@@ -184,7 +184,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     cacheReturnedGrant,
     discardReturnedGrant,
     handleCreatedGrant,
-    isPending: activeQuery.isPending,
+    // A sibling denial leaves this list reset and idle: the denial, not a loading state, is what to show.
+    isPending: activeQuery.isPending && !denied,
     isError: activeQuery.isError,
     isDenied: denied,
     grantCountKnown: grantsQuery.isSuccess && !grantsQuery.isError && !denied,

@@ -876,6 +876,22 @@ describe('/admin/permissions/grants screen', () => {
     expect(screen.queryByRole('button', { name: '차단 해제' })).not.toBeInTheDocument();
   });
 
+  test('a denies 403 shows only the denial on the grants tab, not a loading message for the reset grants list (#3305 R2 C6)', async () => {
+    const api = installApi();
+    const { queryClient } = renderScreen();
+    const list = await screen.findByTestId('permission-grants-list');
+    await within(list).findByRole('button', { name: /Actor Two · 관리자 권한/ });
+    await waitFor(() => expect(queryClient.getQueryState(permissionDeniesListKey)?.status).toBe('success'));
+
+    api.failList('denies', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+    await act(() => queryClient.refetchQueries({ queryKey: permissionDeniesListKey }));
+
+    await waitFor(() => expect(screen.getByText(ADMIN_PERMISSIONS_COPY.denied)).toBeInTheDocument());
+    expect(queryClient.getQueryState(permissionGrantsListKey)?.fetchStatus).toBe('idle');
+    expect(within(list).queryByText(ADMIN_PERMISSIONS_COPY.loading)).not.toBeInTheDocument();
+    expect(within(list).queryByRole('button')).not.toBeInTheDocument();
+  });
+
   test('selecting a row writes selected to the URL', async () => {
     installApi();
     const { router } = renderScreen();

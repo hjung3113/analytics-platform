@@ -55,17 +55,16 @@ export function permissionGrantsListQuery(client: QueryClient) {
         permissionGrantsListKey,
         [],
         () => fetchPermissionGrants(signal),
-        (items) => {
-          // A read cancelled by a newer one (a write's invalidation) leaves the carry for that newer read.
-          if (signal.aborted) return items;
+        { signal, accept: (items) => {
           const missing = returnedGrantsOf(client).filter(
             (item) =>
               !items.some((current) => current.id === item.id) &&
               (item.expires_at === null || Date.parse(item.expires_at) > Date.now()),
           );
-          client.setQueryData(returnedGrantsKey, []);
+          // Only an existing carry is emptied: `carryReturnedGrant` creates the entry with its lifetime defaults.
+          if (returnedGrantsOf(client).length > 0) client.setQueryData(returnedGrantsKey, []);
           return [...missing, ...items];
-        },
+        } },
       ),
     retry: false,
   });
