@@ -1,11 +1,10 @@
 import { isRecord } from '@ap/contracts';
-import type { HwTimeModuleType } from '../endpoints';
+import { isHwTimeHierarchyId, type HwTimeModuleType } from '../endpoints';
 
 export const NO_TYPES: readonly HwTimeModuleType[] = [];
 
-/** Slash delimits hierarchy and trend paths. The row label uses the middle-dot separator. */
-export const isHierarchyId = (value: string): boolean =>
-  value.trim().length > 0 && !value.startsWith('~') && !value.includes('\0') && !value.includes('/') && !value.includes(' · ');
+/** The declared hierarchy ID rule (`endpoints.ts`), shared by the mock and every client check. */
+export const isHierarchyId = isHwTimeHierarchyId;
 
 function isIdList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(id => typeof id === 'string' && isHierarchyId(id)) &&

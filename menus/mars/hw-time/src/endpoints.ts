@@ -41,6 +41,16 @@ export type HwTimeTableData = PageResult<HwTimeTableRow>;
 export type HwTimeExportParams = HwTimeTableFilter & { ids: string[] | null; sorting: PageSort[] };
 export type HwTimeExportRow = HwTimeTableRow;
 
+/**
+ * Hierarchy ID grammar (#3347): a Module type, Module or Motion ID is letters, digits, `_` and `-`, starting with a letter or digit, so it can
+ * sit in a URL value, a trend path (`Module/Motion`) and a table column. The table's fixed column IDs are reserved, because a series value is
+ * also a flat field of the table row and a sort selector. A reply that breaks either rule is a contract error for the whole hierarchy.
+ */
+export const HW_TIME_HIERARCHY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+export const HW_TIME_RESERVED_SERIES_IDS = ['equipmentId', 'subItem', 'judgement', 'total'] as const;
+export const isHwTimeHierarchyId = (value: string): boolean =>
+  HW_TIME_HIERARCHY_ID_PATTERN.test(value) && !(HW_TIME_RESERVED_SERIES_IDS as readonly string[]).includes(value);
+
 export type HwTimeModuleType = {
   id: string;
   modules: readonly string[];
@@ -184,6 +194,7 @@ export const hwTimeOverview = {
    * Return types, their Module and Motion lists, and each Motion's member Modules in order of first
    * appearance in the population, with no duplicate IDs within any list. `modulesByMotion` has
    * exactly one entry for each listed Motion, containing only Modules of that type.
+   * Every ID follows `isHwTimeHierarchyId` (grammar and reserved table column IDs above).
    * An empty outcome (or an empty list) means there are no Module types in the applied population.
    */
   hierarchy: defineEndpoint<Record<string, never>, readonly HwTimeModuleType[]>({

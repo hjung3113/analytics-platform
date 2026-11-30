@@ -2,7 +2,7 @@ import { MOCK_MODULE_TYPES } from './moduleTypes';
 import { describe, expect, it } from 'vitest';
 import { emptyGlobal } from '@ap/contracts';
 import { EQUIPMENT } from '@ap/mock-server';
-import { type HwTimeDistribution, type HwTimeMatrix, type HwTimeMotionStats, type HwTimeModuleType } from '../endpoints';
+import { isHwTimeHierarchyId, type HwTimeDistribution, type HwTimeMatrix, type HwTimeMotionStats, type HwTimeModuleType } from '../endpoints';
 import { hwTimeOverviewMock, overviewRuns } from './overview';
 
 const context = { ...emptyGlobal, from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' };
@@ -20,6 +20,14 @@ it('builds the mock hierarchy from the selected equipment and serves the added t
   expect(matrix.handle({ ...input, params: { moduleType: 'AL' } }) as HwTimeMatrix).toMatchObject({
     equipment: ['MEM-CVD-0150'], modules: ['AL1'], motions: [{ id: 'Equalize' }],
   });
+});
+
+it('serves only IDs the declared hierarchy rule accepts (#3347)', () => {
+  const hierarchy = hwTimeOverviewMock.find(endpoint => endpoint.spec.id === 'hwTime.hierarchy')!;
+  const reply = hierarchy.handle({ equipment: EQUIPMENT.filter(item => item.site === 'MEM'), context, actor: 'engineer', params: {} }) as HwTimeModuleType[];
+  const ids = reply.flatMap(type => [type.id, ...type.modules, ...type.motions]);
+  expect(ids.length).toBeGreaterThan(0);
+  expect(ids.filter(id => !isHwTimeHierarchyId(id))).toEqual([]);
 });
 
 it('gives all five PM Motions distinct colors in SDK categorical order', () => {

@@ -1,13 +1,13 @@
 import { formatText } from '@ap/kernel';
 import { HW_TIME_MESSAGES } from '../../messages';
 import { parseTableSort, tableExportParams, type TableExportRequest } from '@ap/components';
-import { HW_TIME_UNIT, type HwTimeDrill, type HwTimeLevelData, type HwTimeRow, type HwTimeTableFilter } from '../../endpoints';
+import { HW_TIME_RESERVED_SERIES_IDS, HW_TIME_UNIT, type HwTimeDrill, type HwTimeLevelData, type HwTimeRow, type HwTimeTableFilter } from '../../endpoints';
 import { formatSeconds, missingText } from '../../shared/format';
 
 export type TableLevel = 0 | 1 | 2;
 
 const SERIES_SORT_PREFIX = 'series_';
-const FIXED_COLUMNS = ['equipmentId', 'subItem', 'judgement', 'total'];
+const FIXED_COLUMNS: readonly string[] = HW_TIME_RESERVED_SERIES_IDS;
 
 /** Keep existing sort keys where the SDK accepts them. Escape the others in a reserved namespace. */
 export function seriesColumnId(id: string): string {
