@@ -9,7 +9,7 @@ import { FEATURE_API_PREFIX } from '../../scripts/real-dev-proxy.ts';
 import type { AssemblyOutcome, CreateAssembly } from '#platform-assembly';
 import { afterImport, runLocalImport, type LocalImportDeps } from './local-import';
 import { createEndpointInvalidation, withNoticeInvalidation } from './endpoint-invalidation';
-import { restoreLoginReturn, saveLoginReturn } from './login-return';
+import { restoreLoginReturn, saveLoginReturn, supersedeLoginReturn } from './login-return';
 import { loginReturnMessages } from './messages';
 import { platformAddressMode } from '../address-mode';
 
@@ -32,6 +32,8 @@ export const loginHref = (where: Where, onSaveFailure?: () => void, actorId?: st
     const saved = saveLoginReturn(where.pathname, where.search, actorId);
     if (saved || actorId !== undefined) returnTo = where.pathname;
     if (!saved) onSaveFailure?.();
+  } else {
+    supersedeLoginReturn();
   }
   return `/auth/login?return_to=${encodeURIComponent(returnTo)}`;
 };

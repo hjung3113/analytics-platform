@@ -175,6 +175,41 @@ describe('session loss while the current short address is still pending', () => 
     menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }],
   });
 
+  it('keeps a same-path bookmark condition-free after an interrupted state login as the same actor', async () => {
+    const route = '/mars/report';
+    const logical = route + '?v=1&filter=PHOTO';
+    const put = vi.fn<AddressStateStore['put']>(() => new Promise(() => {}));
+    const session = testSession(['platform:view'], { user: { id: 'u1' } });
+    const adapter = testAdapter({ session: () => session });
+    const { create, seen } = assemblyFor({ ...ready, adapter, addressStates: { ...addressStates, put } }, { ...empty, where: () => window.location });
+    try {
+      const outcome = await create();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      window.history.replaceState(null, '', logical);
+      const app = render(<I18nProvider><PlatformProvider registry={registry} adapter={outcome.adapter} addressMode={outcome.addressMode} addressStates={outcome.addressStates}><div /></PlatformProvider></I18nProvider>);
+      await waitFor(() => expect(put).toHaveBeenCalledWith(logical, expect.anything()));
+
+      const replace = vi.fn();
+      vi.stubGlobal('location', { ...window.location, replace });
+      await act(async () => { seen[0]!.onSessionLost!(); });
+      const redirect = '/auth/login?return_to=' + encodeURIComponent(route);
+      expect(replace).toHaveBeenCalledExactlyOnceWith(redirect);
+      app.unmount();
+      vi.unstubAllGlobals();
+
+      window.history.replaceState(null, '', route);
+      const freshLogin = await assemblyFor({ kind: 'login' }, { where: () => window.location }).create();
+      expect(freshLogin).toEqual({ redirect });
+      await create();
+      expect(window.location.pathname + window.location.search).toBe(route);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+      sessionStorage.removeItem(LOGIN_RETURN_KEY);
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
   it.each(['same actor', 'different actor', 'blocked storage'] as const)('handles login return for %s', async scenario => {
     const route = '/mars/report';
     const query = '?v=1&filter=PHOTO' + (scenario === 'blocked storage' ? 'a'.repeat(2200) : '');

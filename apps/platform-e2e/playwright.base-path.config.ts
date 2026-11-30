@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import config from './playwright.config';
+import { mockRunnerSettings } from './playwright.mock-settings';
 import { parsePort } from './tests-real/port';
 
 const PORT = parsePort('E2E_BASE_PATH_PORT', 4191);
@@ -11,16 +11,15 @@ const staticStateTest = /static mock preview/;
 
 /** Exercise both address formats with independent builds under the same deployment base. */
 export default defineConfig({
-  ...config,
+  ...mockRunnerSettings,
   projects: [
     { name: 'base-path', grepInvert: staticStateTest, use: { baseURL: origin(PORT) } },
     { name: 'base-path-state', grep: staticStateTest, use: { baseURL: origin(STATE_PORT) } },
   ],
-  testIgnore: [],
   testMatch: 'base-path.spec.ts',
   outputDir: './test-results/base-path',
   reporter: [['list'], ['./contract-reporter.ts', { outputDir: './contract-report/base-path' }]],
-  use: { ...config.use, permissions: ['clipboard-read', 'clipboard-write'] },
+  use: { ...mockRunnerSettings.use, permissions: ['clipboard-read', 'clipboard-write'] },
   webServer: [
     previewServer(PORT, 'v1', 'dist/base-path'),
     previewServer(STATE_PORT, 'state', 'dist/base-path-state'),

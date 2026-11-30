@@ -1,5 +1,6 @@
 /** One pending login per tab; never shared with other tabs or persisted across browser sessions. */
 export const LOGIN_RETURN_KEY = 'platform:login-return:v1';
+const LOGIN_RETURN_SUPERSEDED_KEY = 'platform:login-return:superseded';
 /** Ten minutes allows interactive login but prevents replay of old conditions on a later visit. */
 export const LOGIN_RETURN_MAX_AGE_MS = 10 * 60 * 1000;
 
@@ -24,14 +25,24 @@ export function isSafeLoginReturn(value: string): boolean {
 
 export function saveLoginReturn(path: string, search: string, actorId?: string): boolean {
   try {
-    window.sessionStorage.setItem(LOGIN_RETURN_KEY, JSON.stringify({ path, search, savedAt: Date.now(), actorId } satisfies LoginReturn));
+    const storage = window.sessionStorage;
+    storage.setItem(LOGIN_RETURN_KEY, JSON.stringify({ path, search, savedAt: Date.now(), actorId } satisfies LoginReturn));
+    storage.removeItem(LOGIN_RETURN_SUPERSEDED_KEY);
     return true;
   } catch {
-    // A failed save must not replay a previous tab record on the menu-only return.
-    if (actorId !== undefined) {
-      try { window.sessionStorage.removeItem(LOGIN_RETURN_KEY); } catch { /* Storage can be blocked outright. */ }
-    }
+    supersedeLoginReturn();
     return false;
+  }
+}
+
+/** A login without a saved return revokes the previous attempt. Authenticated bootstrap consumes the payload. */
+export function supersedeLoginReturn(): void {
+  try {
+    const storage = window.sessionStorage;
+    if (storage.getItem(LOGIN_RETURN_KEY) !== null) storage.setItem(LOGIN_RETURN_SUPERSEDED_KEY, '1');
+  } catch {
+    // If storage is full, deletion can still revoke the previous attempt. Storage can also be blocked outright.
+    try { window.sessionStorage.removeItem(LOGIN_RETURN_KEY); } catch { /* Leave navigation available. */ }
   }
 }
 
@@ -39,15 +50,18 @@ export function saveLoginReturn(path: string, search: string, actorId?: string):
 export function restoreLoginReturn(currentActor?: string): 'absent' | 'restored' | 'rejected' {
   try {
     const storage = window.sessionStorage;
-    let raw: string | null;
+    let raw: string | null = null;
+    let superseded = false;
     try {
       raw = storage.getItem(LOGIN_RETURN_KEY);
+      superseded = raw !== null && storage.getItem(LOGIN_RETURN_SUPERSEDED_KEY) !== null;
     } finally {
       // Delete before parsing, validation or history access; failed reads are one-time too.
       storage.removeItem(LOGIN_RETURN_KEY);
+      if (raw !== null) storage.removeItem(LOGIN_RETURN_SUPERSEDED_KEY);
     }
     // A newer explicit address wins, even over an invalid pending record; it has already been consumed.
-    if (raw === null || window.location.search !== '') return 'absent';
+    if (raw === null || superseded || window.location.search !== '') return 'absent';
     const record: unknown = JSON.parse(raw);
     if (typeof record !== 'object' || record === null) return 'rejected';
     const { path, search, savedAt, actorId } = record as Partial<LoginReturn>;
