@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { clientCorrelationId, serializeGlobal, type ApiResponse, type ColumnFilter, type GroupedPageResult, type PageGroup, type PageSort, type TableQuery, isAnswered } from '@ap/contracts';
 import { usePlatform, useQueryContext } from '@ap/kernel';
 import { isTransientReadError, useKeptAnswers } from '@ap/kernel/host';
-import type { TableUrlState } from './PlatformDataTable';
+import type { TableLoadPage, TableUrlState } from './PlatformDataTable';
+import type { LocalPageReader } from './useRowsSource';
 
 type PagedRowsInput<T> = {
-  loadPage: (query: TableQuery, signal: AbortSignal) => Promise<ApiResponse<GroupedPageResult<T>>>;
+  loadPage: TableLoadPage<T> | undefined;
+  readPage: LocalPageReader<T> | undefined;
   filterKey: string;
   urlState: TableUrlState | undefined;
   pageSize: number;
@@ -18,92 +20,120 @@ type PagedRowsInput<T> = {
   /** The table's active sort (`urlState.sorting` when controlled). */
   activeSorting: PageSort[];
   viewport: RefObject<HTMLDivElement | null>;
-  /** Runs inside the Context-change effect, after the page reset: the table clears selection and aborts export/copy there. */
-  onContextChange: () => void;
   /** Opt-in (#2380): answered pages are kept in the Kernel query engine under this key; a kept page is shown without a request or loading state. */
   cacheKey?: string | undefined;
 };
 
+type PageResult<T> = {
+  identity: string;
+  response: ApiResponse<GroupedPageResult<T>>;
+} & (
+  | { source: 'local'; reader: LocalPageReader<T> }
+  | { source: 'render-cache' | 'remote' }
+);
+
+function pageError(error: unknown, correlationId: string): ApiResponse<never> {
+  return {
+    outcome: 'error', data: null, assessments: [], trust: null,
+    correlationId, message: String(error),
+    ...(isTransientReadError(error) ? { recovery: { retryable: true } } : {}),
+  };
+}
+
 /**
- * Server paging for the table: Context identity, the effective page, the load effect with its own AbortController,
- * and the settled/loading view of the last response. Effect order matters: the Context reset runs before the load.
+ * Resolve a local page during render. Fetch remote pages with their own AbortController.
+ * In both modes a pending read retains the last settled page within the same Context.
  */
 export function usePagedRows<T>(input: PagedRowsInput<T>) {
-  const { filterKey, urlState, pageSize, activeSorting, viewport, columnFilters, groupBy, dataVersion } = input;
+  const { filterKey, urlState, pageSize, activeSorting, viewport, columnFilters, groupBy, dataVersion, loadPage, readPage } = input;
   const { user, revision } = usePlatform();
   const global = useQueryContext();
-  const [page, setPage] = useState(0);
   const [retryCount, setRetry] = useState(0);
   // Stable: the table registers it with the page's OutcomeScope, which re-publishes on every identity change.
   const retry = useCallback(() => setRetry(r => r + 1), []);
-  const [result, setResult] = useState<{ identity: string; response: ApiResponse<GroupedPageResult<T>> } | null>(null);
+  const [result, setResult] = useState<PageResult<T> | null>(null);
+  const [localRequest, setLocalRequest] = useState(() => ({ prefix: clientCorrelationId(), sequence: 0 }));
 
   // Context identity: global Context narrowed to the applied Condition preset (06 §15) + user + page filters + adapter revision. Selection never survives a Context change (DESIGN Tables).
   const contextIdentity = JSON.stringify([serializeGlobal(global), user.id, filterKey, revision, columnFilters]);
-  const lastContext = useRef(contextIdentity);
-  const hasUrlState = !!urlState;
-  const effectivePage = urlState ? (urlState.page ?? 1) - 1 : lastContext.current === contextIdentity ? page : 0;
-  const contextChangeRef = useRef(input.onContextChange);
-  contextChangeRef.current = input.onContextChange;
-  useEffect(() => {
-    if (lastContext.current !== contextIdentity) {
-      lastContext.current = contextIdentity; if (!hasUrlState) setPage(0); contextChangeRef.current();
-      if (viewport.current) viewport.current.scrollTop = 0;
-    }
-  }, [contextIdentity, hasUrlState, viewport]);
+  const [ownPage, setOwnPage] = useState({ contextIdentity, index: 0 });
+  const contextChanging = ownPage.contextIdentity !== contextIdentity;
+  if (contextChanging) setOwnPage({ contextIdentity, index: 0 });
+  const setPage = (index: number) => setOwnPage({ contextIdentity, index });
+  const effectivePage = urlState ? (urlState.page ?? 1) - 1 : contextChanging ? 0 : ownPage.index;
+  const committedContext = useRef(contextIdentity);
+  useLayoutEffect(() => {
+    if (committedContext.current === contextIdentity) return;
+    committedContext.current = contextIdentity;
+    if (viewport.current) viewport.current.scrollTop = 0;
+  }, [contextIdentity, viewport]);
   const { cacheKey } = input;
   // `cacheKey` is part of the request: a new key after a write the table cannot see reads again, keeping the same Context's rows while it loads (#2380).
-  const requestIdentity = JSON.stringify([contextIdentity, effectivePage, activeSorting, retryCount, groupBy, dataVersion, cacheKey ?? null]);
-  const loadRef = useRef(input.loadPage);
-  loadRef.current = input.loadPage;
+  const requestIdentity = JSON.stringify([contextIdentity, effectivePage, activeSorting, retryCount, groupBy, dataVersion, cacheKey ?? null, pageSize]);
+  const query: TableQuery = { page: effectivePage, pageSize, sorting: activeSorting, ...(columnFilters.length > 0 ? { filters: columnFilters } : {}), ...(groupBy ? { groupBy } : {}) };
   const kept = useKeptAnswers();
-  // The kept answer's key: the request identity (which holds `cacheKey`) and the page size (the identity omits it; a page of another size is another answer).
+  // Keep page size in the kept-answer key as well as the request identity.
   const keptKey = (identity: string) => ['table', identity, pageSize];
   type Kept = ApiResponse<GroupedPageResult<T>>;
-  // A page the engine already keeps for this exact request is the result at once: no request, no loading state (#2380).
-  const cached = cacheKey !== undefined && result?.identity !== requestIdentity ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
-  // One wrapper per kept answer, shown now and stored by the effect below: the clamp effect compares result objects, so a second wrapper would clamp twice.
-  const cachedResult = useMemo(() => (cached ? { identity: requestIdentity, response: cached } : null), [cached, requestIdentity]);
-  const cachedRef = useRef(cachedResult);
-  cachedRef.current = cachedResult;
-  const current = cachedResult ?? result;
+  let current = result;
+  if (result !== null && JSON.parse(result.identity)[0] !== contextIdentity) {
+    current = null;
+    if (!readPage) setResult(null);
+  }
+  if (readPage && (result?.identity !== requestIdentity || result.source !== 'local' || result.reader !== readPage)) {
+    const sequence = localRequest.sequence + 1;
+    const correlationId = `${localRequest.prefix}-${sequence}`;
+    let response: Kept;
+    try {
+      response = readPage(query, correlationId);
+    } catch (error) {
+      // A throwing accessor has the same visible error outcome as a rejected remote load.
+      response = pageError(error, correlationId);
+    }
+    current = { identity: requestIdentity, response, source: 'local', reader: readPage };
+    setLocalRequest({ ...localRequest, sequence });
+    setResult(current);
+  }
+  // A page already kept for this exact request appears in the same commit (#2380).
+  const cached = cacheKey !== undefined && current?.identity !== requestIdentity ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
+  if (cached) {
+    // Keep the exact page displayed now so a subsequent cache miss can retain it during refresh.
+    current = { identity: requestIdentity, response: cached, source: 'render-cache' };
+    setResult(current);
+  }
+  const remote = loadPage !== undefined;
   useEffect(() => {
-    // A kept page also becomes the settled result, so the next uncached request keeps showing it while it loads.
-    // The render's wrapper when it has one; otherwise (the settled result already had this identity) keep that result as it is.
-    const shown = cachedRef.current?.identity === requestIdentity ? cachedRef.current : null;
-    if (shown) { setResult(shown); return; }
+    if (!loadPage) return;
+    // The committed request already accepted this answer, even if the cache entry has since expired.
+    if (current?.identity === requestIdentity && current.source === 'render-cache') return;
     const hit = cacheKey !== undefined ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
-    if (hit) { setResult(previous => (previous?.identity === requestIdentity ? previous : { identity: requestIdentity, response: hit })); return; }
+    if (hit) {
+      // A different table can publish an answer between this render and the load effect.
+      if (current?.identity !== requestIdentity) setResult({ identity: requestIdentity, response: hit, source: 'remote' });
+      return;
+    }
     const controller = new AbortController();
-    loadRef.current({ page: effectivePage, pageSize, sorting: activeSorting, ...(columnFilters.length > 0 ? { filters: columnFilters } : {}), ...(groupBy ? { groupBy } : {}) }, controller.signal)
+    loadPage(query, controller.signal)
       .then(response => {
         if (controller.signal.aborted) return;
         // Only answered pages are kept: a failure is read again.
         if (cacheKey !== undefined && isAnswered(response.outcome)) kept.keep(keptKey(requestIdentity), response);
-        setResult({ identity: requestIdentity, response });
+        setResult({ identity: requestIdentity, response, source: 'remote' });
       })
       .catch(error => {
         // Only the table's own abort cancels (#186, like the Kernel #183): a menu loadPage that rejects with
         // its own DOMException('…','AbortError') (internal timeout) is an error result, never swallowed.
         if (controller.signal.aborted) return;
-        setResult({
-          identity: requestIdentity,
-          response: {
-            outcome: 'error', data: null, assessments: [], trust: null,
-            correlationId: clientCorrelationId(), message: String(error),
-            ...(isTransientReadError(error) ? { recovery: { retryable: true } } : {}),
-          },
-        });
+        setResult({ identity: requestIdentity, response: pageError(error, clientCorrelationId()), source: 'remote' });
       });
     return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- requestIdentity already encodes page, sort and page size; the effect re-runs only when it changes
-  }, [requestIdentity]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Request identity owns refetches. Capture this render's loader and query without subscribing to their reference identity.
+  }, [requestIdentity, remote]);
 
   // Same Context (page/sort/retry) keeps the last rows visible while loading; a new Context hides them.
-  const sameContext = current !== null && JSON.parse(current.identity)[0] === contextIdentity;
-  const shown = sameContext ? current!.response : null;
-  const shownPage = shown
-    ? (JSON.parse(current!.identity) as [string, number])[1]
+  const shown = current?.response ?? null;
+  const shownPage = current
+    ? (JSON.parse(current.identity) as [string, number])[1]
     : effectivePage;
   const loading = current?.identity !== requestIdentity;
   const data = shown?.outcome === 'ok' ? shown.data! : { rows: [] as T[], total: shown?.data?.total ?? 0, groups: undefined as PageGroup[] | undefined };
@@ -116,16 +146,24 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   // loading text; once that response has settled and the clamp was already notified (a consumer may ignore it),
   // it falls back to count + total pages only — never "9/3", never a page number that was not received.
   const outOfRange = success && shownPage >= pageCount;
-  // `result.identity` repeats for the same page (9 → 3 → 9). Remember the result object so this effect
-  // re-running on that same object does not clamp twice; a later response is a new object and clamps again.
-  const clampedFor = useRef<typeof current>(null);
+  if (!urlState && !loading && outOfRange) setPage(pageCount - 1);
+  // A reader can change when the URL owner rerenders. Its replacement answer belongs to the
+  // same local clamp episode, while each remote response can trigger its own clamp.
+  const localClamp = useRef<{ identity: string; pageCount: number } | null>(null);
+  const remoteClamp = useRef<typeof current>(null);
   useEffect(() => {
-    if (loading || !outOfRange || current === null) return;
-    if (clampedFor.current === current) return;
-    clampedFor.current = current;
-    if (urlState) urlState.onChange({ sorting: activeSorting, page: pageCount === 1 ? null : pageCount }, 'clamp');
-    else setPage(pageCount - 1);
+    const local = current?.source === 'local';
+    if (!local || !urlState || loading || !outOfRange) localClamp.current = null;
+    if (!urlState || loading || !outOfRange || current === null) return;
+    if (local) {
+      if (localClamp.current?.identity === current.identity && localClamp.current.pageCount === pageCount) return;
+      localClamp.current = { identity: current.identity, pageCount };
+    } else {
+      if (remoteClamp.current === current) return;
+      remoteClamp.current = current;
+    }
+    urlState.onChange({ sorting: activeSorting, page: pageCount === 1 ? null : pageCount }, 'clamp');
   }, [loading, outOfRange, current, pageCount, activeSorting, urlState]);
 
-  return { setPage, retry, effectivePage, shown, shownPage, loading, data, pageCount, success, outOfRange };
+  return { contextIdentity, setPage, retry, effectivePage, shown, shownPage, loading, data, pageCount, success, outOfRange };
 }

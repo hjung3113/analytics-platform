@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
@@ -158,4 +158,40 @@ describe('PlatformDataTable cacheKey (#2380)', () => {
     expect(loads).toHaveLength(3);
     vi.restoreAllMocks();
   });
+});
+
+it('uses a render-time kept page even when its cache entry expires before the load effect', async () => {
+  vi.useFakeTimers();
+  const loadPage = vi.fn<TableLoadPage<Row>>().mockResolvedValue(ok('a', 1));
+  function Screen({ visit }: { visit: 'first' | 'away' | 'return' }) {
+    useLayoutEffect(() => {
+      // The returning table has rendered the kept page. Evict it before passive effects.
+      if (visit === 'return') vi.advanceTimersByTime(5 * 60 * 1000);
+    }, [visit]);
+    return visit !== 'away' && <PlatformDataTable title="T" ariaLabel="table a" columns={columns}
+      getRowId={row => row.id} preferenceKey="expiring-kept-page" height={200} loadPage={loadPage} cacheKey="expiring" />;
+  }
+  const adapter = testAdapter({ session: () => session });
+  const fixture = (visit: 'first' | 'away' | 'return') => <I18nProvider>
+    <PlatformProvider adapter={adapter} registry={registry}><Screen visit={visit} /></PlatformProvider>
+  </I18nProvider>;
+  try {
+    const view = render(fixture('first'));
+    await act(async () => {});
+    expect(screen.getByText('a1')).toBeInTheDocument();
+    view.rerender(fixture('away'));
+    view.rerender(fixture('return'));
+    expect(table('a')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByText('a1')).toBeInTheDocument();
+    expect(loadPage).toHaveBeenCalledTimes(1);
+
+    // A later mount has no render hit, confirming the cache really expired.
+    view.rerender(fixture('away'));
+    view.rerender(fixture('first'));
+    expect(loadPage).toHaveBeenCalledTimes(2);
+    await act(async () => {});
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
 });
