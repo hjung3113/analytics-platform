@@ -1,5 +1,5 @@
 import { frameOverrides } from '../__fixtures__/frameOverrides';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import type { EChartProps } from '../EChart';
 import { downloadChartCsv } from '../analysisChartCsv';
 import { groupId, spaceId } from '@ap/contracts';
+import { rowPitchChartHeight } from '../analysisChartGeometry';
 vi.mock('../analysisChartCsv', () => ({ downloadChartCsv: vi.fn() }));
 
 let plot: EChartProps;
@@ -111,7 +112,6 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     fireEvent.click(screen.getByRole('button', { name: '선택 지점 실행' }));
     expect(onActivate).toHaveBeenCalledWith({ x: 'Row A | A1', seriesId: 'two', value: 5 });
   });
-  it('disables activation and actions during brush with a visible reason', async () => {
   it.each(['pointer', 'ContextMenu', 'Shift+F10', 'line via ContextMenu'])('anchors the point menu for %s and returns focus to the chart', async method => {
     const line = method === 'line via ContextMenu';
     const seriesForMenu = line ? [{ ...series[0], kind: 'line' as const }] : series;
@@ -174,6 +174,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     fireEvent.click(screen.getByRole('button', { name: '이 지점만 선택' }));
     expect(screen.getByText('Group: Row B · B1 · Two: [3] s', { selector: '[aria-live="polite"]' })).toBeVisible();
   });
+  it('disables activation and actions during brush with a visible reason', async () => {
     const onActivate = vi.fn(); const onSelect = vi.fn();
     await mount({ pointActivation: { on: 'click', onActivate }, pointActions: [{ id: 'inspect', label: 'Inspect', onSelect }] });
     fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
@@ -351,6 +352,71 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two'], [['Row B | B1', 3], ['Row A | A1', 5]]);
     expect(screen.getByText(/Test source/)).toBeTruthy();
     expect(screen.getByText(/Test coverage/)).toBeTruthy();
+  });
+  it('hides empty plot rows, compacts groups and row pitch, and skips them in the keyboard picker', async () => {
+    const onActiveCategoryChange = vi.fn();
+    const grouped = new Map([['first', { group: 'A' }], ['empty', { group: 'B' }], ['zero', { group: 'A' }]]);
+    await mount({
+      orientation: 'horizontal', visibleSeriesIds: ['one'],
+      pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }],
+      series: [
+        { ...series[0], unit: 's', points: [['first', 2], ['empty', null], ['zero', 0]] },
+        { ...series[1], unit: 's', points: [['empty', 9]] },
+      ],
+      horizontal: { hideEmptyCategories: true, activeCategory: 'empty', onActiveCategoryChange, rowGroups: { header: 'Group', byCategory: grouped }, rowPitch: 30 },
+    });
+    const option = plot.option as { yAxis: { data: string[]; axisLabel: { formatter: (value: string) => string } }; series: { id: string; data: unknown[] }[] };
+    expect(option.yAxis.data).toEqual(['first', 'zero']);
+    expect(option.yAxis.axisLabel.formatter('first')).toBe('first');
+    expect(option.series.find(s => s.id === '__rowGroups')?.data).toEqual([[0, 1]]);
+    expect(plot.height).toBe(rowPitchChartHeight(2, 30));
+    const options = within(screen.getByRole('combobox', { name: '차트 지점 선택' })).getAllByRole('option');
+    expect(options.map(option => (option as HTMLOptionElement).value)).toEqual(['["one","first"]', '["one","zero"]']);
+    expect(onActiveCategoryChange).not.toHaveBeenCalled();
+    expect(screen.getByText('값 없는 줄 1개 숨김')).toHaveAttribute('role', 'status');
+  });
+
+  it('keeps hidden rows in the table and CSV and diagnoses the empty-label conflict', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      vi.mocked(downloadChartCsv).mockClear();
+      await mount({
+        orientation: 'horizontal',
+        series: [{ ...series[0], unit: 's', points: [['first', 2], ['empty', null]] }],
+        horizontal: { hideEmptyCategories: true, emptyCategoryLabel: 'No value', categoryValueMarks: { label: 'Target', byCategory: new Map([['empty', 7]]) } },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+      const row = within(screen.getByRole('table')).getByRole('row', { name: /empty/ });
+      expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['empty', '—', '7']);
+      fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
+      fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
+      expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One', 'Target'], [['first', 2, ''], ['empty', '', 7]]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('hideEmptyCategories takes precedence over emptyCategoryLabel'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('updates the localized hidden count when the last plotted row disappears or returns', async () => {
+    const language = localStorage.getItem('platform:lang');
+    localStorage.setItem('platform:lang', 'en');
+    try {
+      const horizontal = { hideEmptyCategories: true };
+      const empty: ChartSeries = { ...series[0], unit: 's', points: [['first', null], ['second', null]] };
+      const props = { orientation: 'horizontal' as const, horizontal };
+      const view = await mount({ ...props, series: [empty] });
+      expect(plot.option.yAxis).toMatchObject({ data: [] });
+      expect(screen.getByText('2 rows with no values hidden')).toBeVisible();
+      view.rerender(frame({ ...props, series: [{ ...empty, points: [['first', 0]] }] }));
+      expect(plot.option.yAxis).toMatchObject({ data: ['first'] });
+      expect(screen.queryByText(/rows? with no values hidden/)).toBeNull();
+      view.rerender(frame({ ...props, series: [empty], visibleSeriesIds: [] }));
+      expect(screen.getByText('All series are turned off')).toBeVisible();
+      expect(screen.queryByText(/rows? with no values hidden/)).toBeNull();
+    } finally {
+      if (language === null) localStorage.removeItem('platform:lang');
+      else localStorage.setItem('platform:lang', language);
+    }
   });
   it('aligns horizontal segments by category label and keeps unknown values null', async () => {
     await mount({ orientation: 'horizontal', series: [series[0], { ...series[1], points: [['Row A | A1', null], ['Row B | B1', 8]] }] });
