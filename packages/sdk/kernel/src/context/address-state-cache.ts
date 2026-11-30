@@ -1,8 +1,9 @@
 import { ADDRESS_STATE_ID_PATTERN, isRecord } from '@ap/contracts';
 
 export type AddressCacheRow = { href: string; usedAt: number; acknowledgedAt: number | null; pending: boolean };
-const MAX_ENTRIES = 500;
-const MAX_BYTES = 1024 * 1024;
+/** Per user and deployment. Tests inject smaller limits to exercise eviction without filling the cache. */
+export type AddressCacheLimits = { entries: number; bytes: number };
+export const ADDRESS_CACHE_LIMITS: AddressCacheLimits = { entries: 500, bytes: 1024 * 1024 };
 const encoder = new TextEncoder();
 
 function decode(raw: string | null): AddressCacheRow | undefined {
@@ -18,7 +19,7 @@ function decode(raw: string | null): AddressCacheRow | undefined {
   }
 }
 
-export function createAddressStateCache(deployment: string, userId: string) {
+export function createAddressStateCache(deployment: string, userId: string, limits: AddressCacheLimits = ADDRESS_CACHE_LIMITS) {
   const prefix = 'platform:address-state:v1:' + JSON.stringify([deployment, userId]) + ':';
   // Entry-level keys let two tabs write different addresses without replacing each other's outbox.
   const fallback = new Map<string, string>();
@@ -79,7 +80,7 @@ export function createAddressStateCache(deployment: string, userId: string) {
       let count = entries.length;
       const evicted: string[] = [];
       for (const entry of entries) {
-        if (count <= MAX_ENTRIES && bytes <= MAX_BYTES) break;
+        if (count <= limits.entries && bytes <= limits.bytes) break;
         remove(entry.key);
         evicted.push(entry.id);
         bytes -= entry.bytes;
