@@ -5,7 +5,7 @@ import type { Db } from '../../db/client.js';
 import { sendError } from '../../lib/errors.js';
 import type { AddressStatePutTier } from '../../lib/rate-limit-tiers.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
-import { bearerValue } from '../api-tokens/token-format.js';
+import { bearerValue } from '../api-tokens/index.js';
 import type { SessionService } from '../auth/session-service.js';
 import { createAuthenticator, createSessionGuard, installPlatformTransport, requireCsrf } from '../platform-port/index.js';
 import { createAddressStateService } from './service.js';
