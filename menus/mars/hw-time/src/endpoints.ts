@@ -152,7 +152,6 @@ export const hwTime = {
 } as const;
 
 // W-2329: overview contracts. Kept together for the parallel View integration.
-export const HW_TIME_OVERVIEW_MAX_ROWS = 96;
 export type HwTimeMatrixParams = { moduleType: string };
 export type HwTimeMotionParams = HwTimeMatrixParams & { drillModule: string };
 export type HwTimeRunParams = HwTimeMotionParams & { drillMotion: string; verdict?: HtmStatus; date?: string };
@@ -164,7 +163,18 @@ export type HwTimePanelParams = { moduleType?: string; drillModule?: string; dri
 export type HwTimeEquipmentDays = { rows: { equipmentId: string; date: string; judgement: HtmJudgement }[] };
 export type HwTimeMatrixCell = { equipmentId: string; moduleId: string; motions: Record<string, HtmJudgement>; module: HtmJudgement };
 export type HwTimeMatrix = {
-  equipment: string[]; modules: string[];
+  /**
+   * Exactly the equipment in the applied population with the requested Module type,
+   * in first-appearance order and without duplicates. Include members without measurements
+   * or cells. Equipment absent here does not have the requested type.
+   * The row domain is this equipment membership × the Modules eligible for the current
+   * drill and checks. Motion–Module eligibility comes from `hwTime.hierarchy.modulesByMotion`.
+   * An omitted eligible cell is unmeasured. `limits.maxRows` counts equipment–Module
+   * observation cells. The adapter returns `too_large` if its cell limit or population
+   * gate is exceeded. The population gate can refuse a request below the cell limit.
+   */
+  equipment: string[];
+  modules: string[];
   motions: { id: string; color: HwTimeMotionColor }[];
   cells: HwTimeMatrixCell[]; limits: { maxRows: number };
 };
@@ -197,6 +207,8 @@ export const hwTimeOverview = {
    * Return types, their Module and Motion lists, and each Motion's member Modules in order of first
    * appearance in the population, with no duplicate IDs within any list. `modulesByMotion` has
    * exactly one entry for each listed Motion, containing only Modules of that type.
+   * A Module absent from a Motion's `modulesByMotion` entry is not applicable to that Motion.
+   * A member pair without a measurement is unmeasured.
    * Every ID follows `isHwTimeHierarchyId` (grammar and reserved table column IDs above).
    * An empty outcome (or an empty list) means there are no Module types in the applied population.
    */

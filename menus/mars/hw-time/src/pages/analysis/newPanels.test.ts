@@ -45,6 +45,13 @@ describe('new HW Time panels', () => {
     expect(selected.map(cell => cell.value)).toEqual(all.map(cell => cell.value));
     expect(selected[0]!.status?.label).toContain('정상');
   });
+  it('projects an omitted applicable heatmap cell as unmeasured without a judgement', () => {
+    const equipmentId = 'MEM-PHOTO-0105';
+    const data = { ...matrix, equipment: [...matrix.equipment, equipmentId] };
+    const cells = heatmapValues(data, checks, 'Pump', 'unjudgeable', 'ko');
+    expect(cells[0]).toMatchObject({ value: 6, category: 'over' });
+    expect(cells[1]).toEqual({ x: 'PM1', y: equipmentId, value: null });
+  });
 });
 
 describe('sparse Motion–Module membership', () => {

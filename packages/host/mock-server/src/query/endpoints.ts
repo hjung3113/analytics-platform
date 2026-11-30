@@ -47,9 +47,9 @@ export const defineMockEndpoint = <P, T>(
 /** Heterogeneous list (P invariant, see AnyEndpointSpec). */
 export type AnyMockEndpoint = MockEndpoint<any, any>;
 
-/** Thrown by a handler to answer `error` with this message — a malformed request only the data can judge. */
+/** Thrown by a handler to refuse a request for a reason only the data can judge. */
 export class MockRequestError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly outcome: 'error' | 'too_large' = 'error') {
     super(message);
     this.name = 'MockRequestError';
   }
@@ -73,8 +73,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-function requestError(message: string): ApiResponse<unknown> {
-  return { outcome: 'error', message, data: null, assessments: [], trust: null, correlationId: nextCorrelation() };
+function requestError(message: string, outcome: MockRequestError['outcome'] = 'error'): ApiResponse<unknown> {
+  return { outcome, message, data: null, assessments: [], trust: null, correlationId: nextCorrelation() };
 }
 
 /**
@@ -173,7 +173,7 @@ export async function serveEndpoint(
   } catch (error) {
     // Cancellation is control flow for callers; malformed applied Context is a request error.
     if (typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError') throw error;
-    if (error instanceof MockRequestError) return requestError(error.message);
+    if (error instanceof MockRequestError) return requestError(error.message, error.outcome);
     return requestError('invalid request context');
   }
 }

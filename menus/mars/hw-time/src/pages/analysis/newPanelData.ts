@@ -3,6 +3,7 @@ import { HTM_STATUSES, type HtmJudgement, type HtmStatus, type HwTimeMatrix } fr
 import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
 import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { matrixRows } from './matrixRows';
 import { checkedSum } from './stepped';
 
 type Checks = ReturnType<HwTimeFilter['selectionFor']>;
@@ -43,14 +44,18 @@ export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: Ht
   return htmStatusView(judgement, lang) ?? { tone: 'neutral' as const, label: `${N.verdict[lang]}: ${htmStatusText(judgement, lang)}` };
 }
 export function heatmapValues(data: HwTimeMatrix, checks: Checks, motion: string | null, verdict: HtmStatus | null, lang: 'ko' | 'en'): HeatmapCell[] {
-  return data.cells.flatMap(cell => {
-    const checked = checks.motionsByModule.get(cell.moduleId);
-    if (!checked || (motion && !checked.includes(motion))) return [];
+  const modules = new Set<string>();
+  for (const [id, checked] of checks.motionsByModule) {
+    if (!motion || checked.includes(motion)) modules.add(id);
+  }
+  return matrixRows(data, modules).map(({ equipmentId, moduleId, observation: cell }) => {
+    if (!cell) return { x: moduleId, y: equipmentId, value: null };
+    const checked = checks.motionsByModule.get(moduleId)!;
     const picked = motion ? cell.motions[motion] : undefined;
     const value = motion ? picked?.value ?? null : checkedSum(cell, checked);
     const statuses = checked.map(id => cell.motions[id]).filter((item): item is HtmJudgement => !!item);
     const worst = statuses.find(item => item.status === 'over') ?? statuses.find(item => item.status === 'under') ?? cell.module;
     const judgement = motion ? picked : worst;
-    return [{ x: cell.moduleId, y: cell.equipmentId, value, category: judgement?.status ?? 'unjudgeable', status: verdictEmphasis(judgement, verdict, lang) }];
+    return { x: moduleId, y: equipmentId, value, category: judgement?.status ?? 'unjudgeable', status: verdictEmphasis(judgement, verdict, lang) };
   });
 }

@@ -2,9 +2,9 @@ import { equipmentWithType, MOCK_MODULE_TYPES } from './moduleTypes';
 import type { GlobalContext } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint, type Equipment } from '@ap/mock-server';
 import { hwTimeOverview, type HwTimeBoundHistoryEvent, type HwTimeEquipmentDays, type HwTimePanelParams } from '../endpoints';
-import { syntheticEquipmentIds } from './syntheticEquipment';
 import { rollUp } from './htm';
 import { overviewRuns } from './overview';
+import { overviewEquipmentIds } from './syntheticEquipment';
 
 function validate(params: HwTimePanelParams): string | null {
   const type = MOCK_MODULE_TYPES.find(type => type.id === params.moduleType);
@@ -14,7 +14,7 @@ function validate(params: HwTimePanelParams): string | null {
   return null;
 }
 export function equipmentDays(equipment: readonly Equipment[], params: HwTimePanelParams, context: GlobalContext): HwTimeEquipmentDays {
-  const ids = syntheticEquipmentIds(equipment);
+  const ids = overviewEquipmentIds(equipment);
   const groups = new Map<string, { equipmentId: string; date: string; judgements: import('../endpoints').HtmJudgement[] }>();
   for (const type of MOCK_MODULE_TYPES.filter(type => !params.moduleType || type.id === params.moduleType)) {
     for (const module of type.modules.filter(id => !params.drillModule || id === params.drillModule)) {

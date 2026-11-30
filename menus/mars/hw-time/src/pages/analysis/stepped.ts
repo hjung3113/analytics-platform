@@ -1,7 +1,9 @@
 import { orderRows, type ChartSeries, type OrderableRow, type PanelAddItem, type PanelOption, type PanelOptionValues, type PanelWorkspacePreset, type RowOrderSort } from '@ap/components';
-import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMatrixCell } from '../../endpoints';
+import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMatrixCell, type HwTimeModuleType } from '../../endpoints';
 import { HW_TIME_CATALOG_MESSAGES as C, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
+import { modulesForMotion } from '../../shared/hierarchy';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { matrixRows } from './matrixRows';
 import { disabledReason, panelDeclarations, workspacePanelContext } from './panelDeclaration';
 
 export type Step = 1 | 2 | 3 | 4;
@@ -81,7 +83,7 @@ export function panelCatalog({ step, typeId, moduleId, trend }: { step: Step; ty
   }));
 }
 
-type ChartRowsArgs = { depth: Step; matrices: Readonly<Record<string, HwTimeMatrix | undefined>>; typeOrder?: readonly string[]; typeId: string | null; motionId: string | null; moduleId: string | null; selection: (type: string) => Checks; values?: PanelOptionValues; lang?: 'ko' | 'en'; allMotions?: boolean };
+type ChartRowsArgs = { depth: Step; matrices: Readonly<Record<string, HwTimeMatrix | undefined>>; typeOrder?: readonly string[]; typeId: string | null; moduleType?: HwTimeModuleType; motionId: string | null; moduleId: string | null; selection: (type: string) => Checks; values?: PanelOptionValues; lang?: 'ko' | 'en'; allMotions?: boolean; hiddenSeriesIds?: ReadonlySet<string> };
 export function projectBarData(data: HwTimeMatrix | undefined, checks: Checks, { depth, moduleId, motionId, allMotions }: Pick<ChartRowsArgs, 'depth' | 'moduleId' | 'motionId' | 'allMotions'>) {
   const motionsByModule = new Map<string, readonly string[]>();
   for (const [id, checkedMotions] of checks.motionsByModule) {
@@ -91,16 +93,15 @@ export function projectBarData(data: HwTimeMatrix | undefined, checks: Checks, {
   }
   const visibleMotions = new Set([...motionsByModule.values()].flat());
   return {
-    cells: (data?.cells ?? []).filter(cell => motionsByModule.has(cell.moduleId)),
     motions: (data?.motions ?? []).filter(motion => visibleMotions.has(motion.id)),
     motionsByModule,
   };
 }
 
-export function chartRows({ depth, matrices, typeOrder = Object.keys(matrices), typeId, motionId, moduleId, selection, values = {}, lang = 'ko', allMotions = false }: ChartRowsArgs) {
+export function chartRows({ depth, matrices, typeOrder = Object.keys(matrices), typeId, moduleType, motionId, moduleId, selection, values = {}, lang = 'ko', allMotions = false, hiddenSeriesIds }: ChartRowsArgs) {
   const data = typeId ? matrices[typeId] : undefined;
   let series: ChartSeries[];
-  let rows: OrderableRow[];
+  let rows: Omit<OrderableRow, 'total'>[];
   let moduleCount = 0;
   if (depth === 1) {
     const categories = [...new Set(typeOrder.flatMap(id => matrices[id]?.equipment ?? []))];
@@ -108,37 +109,64 @@ export function chartRows({ depth, matrices, typeOrder = Object.keys(matrices), 
       const matrix = matrices[typeId];
       if (!matrix) return [];
       const checks = selection(typeId);
+      const equipmentWithType = new Set(matrix.equipment);
+      const notApplicable = new Set(categories.filter(equipment => !equipmentWithType.has(equipment)));
       return [{ id: typeId, name: typeId, color: HW_TIME_MOTION_COLORS[index % HW_TIME_MOTION_COLORS.length]!, kind: 'bar' as const,
-        points: categories.map(equipment => {
+        ...(notApplicable.size ? { notApplicable } : {}),
+        points: categories.map((equipment): ChartSeries['points'][number] => {
+          if (notApplicable.has(equipment)) return [equipment, null];
           const sums = Array.from(checks.motionsByModule, ([module, motions]) => {
             const cell = matrix.cells.find(cell => cell.equipmentId === equipment && cell.moduleId === module);
             return cell ? checkedSum(cell, motions) : null;
           });
           const sum = completeSum(sums);
-          return [equipment, sum === null ? null : sum / sums.length] as [string, number | null];
+          return [equipment, sum === null ? null : sum / sums.length];
         }) }];
     });
-    rows = categories.map((category, index) => ({
-      category, levels: [category, ''], total: completeSum(series.map(item => item.points[index]?.[1] ?? null)),
-    }));
+    rows = categories.map(category => ({ category, levels: [category, ''] }));
   } else {
-    const { cells, motions, motionsByModule } = projectBarData(data, selection(typeId!), { depth, moduleId, motionId, allMotions });
+    const { motions, motionsByModule } = projectBarData(data, selection(typeId!), { depth, moduleId, motionId, allMotions });
+    const domain = data ? matrixRows(data, new Set(motionsByModule.keys())) : [];
     moduleCount = motionsByModule.size;
-    rows = cells.map(cell => ({
-      category: depth === 4 ? cell.equipmentId : rowLabel(cell.equipmentId, cell.moduleId),
-      levels: [cell.equipmentId, cell.moduleId],
-      total: checkedSum(cell, motionsByModule.get(cell.moduleId)!),
+    rows = domain.map(({ equipmentId, moduleId }) => ({
+      category: depth === 4 ? equipmentId : rowLabel(equipmentId, moduleId),
+      levels: [equipmentId, moduleId],
     }));
-    series = motions.map(motion => ({ id: motion.id, name: motion.id, color: motion.color, kind: 'bar',
-      points: cells.map((cell, index) => [rows[index]!.category, motionsByModule.get(cell.moduleId)!.includes(motion.id) ? cell.motions[motion.id]?.value ?? null : null]) }));
+    series = motions.map(motion => {
+      const modules = moduleType && new Set(modulesForMotion(moduleType, motion.id));
+      const notApplicable = new Set<string>();
+      const points = domain.map(({ moduleId, observation }, index): ChartSeries['points'][number] => {
+        const { category } = rows[index]!;
+        if (modules && !modules.has(moduleId)) {
+          notApplicable.add(category);
+          return [category, null];
+        }
+        const checked = motionsByModule.get(moduleId)!.includes(motion.id);
+        return [category, checked ? observation?.motions[motion.id]?.value ?? null : null];
+      });
+      return { id: motion.id, name: motion.id, color: motion.color, kind: 'bar', points,
+        ...(notApplicable.size ? { notApplicable } : {}) };
+    });
   }
-  const ordered = orderRows(rows, {
-    sort: (values.sort ?? 'original') as RowOrderSort, swap: depth > 1 && depth < 4 && values.group === 'module',
+  const sort = (values.sort ?? 'original') as RowOrderSort;
+  const shown = series.filter(item => !hiddenSeriesIds?.has(item.id));
+  const sortableRows = rows.map((row, index) => {
+    if (sort === 'original') return { ...row, total: null };
+    let total: number | null = null;
+    // Projections align at this index. Structural absence and unmeasured values both have null geometry.
+    for (const item of shown) {
+      const value = item.points[index]?.[1];
+      if (value != null) total = (total ?? 0) + value;
+    }
+    return { ...row, total };
+  });
+  const ordered = orderRows(sortableRows, {
+    sort, swap: depth > 1 && depth < 4 && values.group === 'module',
     levelLabels: depth > 1 && depth < 4 ? [HW_TIME_OVERVIEW_MESSAGES.equipment[lang], HW_TIME_OVERVIEW_MESSAGES.modules[lang]] : undefined,
   });
   series = series.map(item => {
     const byCategory = new Map(item.points);
     return { ...item, points: ordered.rows.map(row => [row.category, byCategory.get(row.category) ?? null]) };
   });
-  return { series, rowGroups: ordered.groups, equipmentCount: depth === 1 ? rows.length : data?.equipment.length ?? 0, moduleCount };
+  return { series, visibleSeriesIds: shown.map(item => item.id), rowGroups: ordered.groups, equipmentCount: depth === 1 ? rows.length : data?.equipment.length ?? 0, moduleCount };
 }

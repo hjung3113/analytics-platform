@@ -22,7 +22,11 @@ export function moduleTypesOf(equipmentId: string): readonly MockModuleType[] {
 }
 
 export function equipmentWithType(ids: readonly string[], moduleType: string): string[] {
-  return ids.filter(id => moduleTypesOf(id).some(type => type.id === moduleType));
+  return ids.filter(id => hasModuleType(id, moduleType));
+}
+
+export function hasModuleType(equipmentId: string, moduleType: string): boolean {
+  return moduleTypesOf(equipmentId).some(type => type.id === moduleType);
 }
 
 export const MOCK_MOTION_COLORS: HwTimeMotionColors = Object.fromEntries(

@@ -6,24 +6,18 @@ import { HW_TIME_UNIT, hwTimeOverview, type HwTimeEquipmentDays, type HwTimeMatr
 import { HW_TIME_CHART_FIELD as F, HW_TIME_CHART_FIELDS } from '../../chartFields';
 import { HW_TIME_CHART_MESSAGES } from '../../messages';
 import { equipmentDaysAvailable } from '../../shared/useHwTimeFilter';
+import { matrixRows } from './matrixRows';
 
 type Drill = { moduleType: string | null; drillModule: string | null; drillMotion: string | null };
+type ChartInput = HwTimePanelParams & { drillModule: string };
 
 /** The drilled population a measure reads, or nothing before the Module step (a Motion measure also needs the Motion). */
-function chartInput(measure: string, { moduleType, drillModule, drillMotion }: Drill): HwTimePanelParams | undefined {
+function chartInput(measure: string, { moduleType, drillModule, drillMotion }: Drill): ChartInput | undefined {
   if (!moduleType || !drillModule) return undefined;
   if (measure !== F.motion) return { moduleType, drillModule };
   return drillMotion ? { moduleType, drillModule, drillMotion } : undefined;
 }
 
-/** One row per equipment of the drilled Module: the server's Module or Motion mean as given. */
-function matrixRows(data: HwTimeMatrix, measure: string, input: HwTimePanelParams): ChartConfigRow[] {
-  const motion = measure === F.motion ? input.drillMotion : undefined;
-  return data.cells.filter(cell => cell.moduleId === input.drillModule).map(cell => ({
-    [F.equipment]: cell.equipmentId,
-    [measure]: motion ? cell.motions[motion]?.value ?? null : cell.module.value,
-  }));
-}
 /** One row per equipment and day, at the wall-clock day start. */
 function dayRows(data: HwTimeEquipmentDays, measure: string): ChartConfigRow[] {
   return data.rows.map(row => ({ [F.day]: `${row.date}T00:00:00`, [F.equipment]: row.equipmentId, [measure]: row.judgement.value }));
@@ -58,7 +52,7 @@ export function ChartPanel({ instance, config, read, matrix, drill, types }: {
   if (read.status === 'problem') return <Problem text={tx(read.problem.reason)} />;
   if (!input) return <Problem text={tx(HW_TIME_CHART_MESSAGES.needsModule)} />;
   if (!available) return <Problem text={tx(HW_TIME_CHART_MESSAGES.filtered)} />;
-  const draw = (rows: readonly ChartConfigRow[]) => {
+  const draw = (rows: readonly ChartConfigRow[], observedEquipment?: ReadonlySet<string>) => {
     const meta = fieldMeta(lang);
     const resolved = resolveChartConfig(config, rows, meta, lang);
     if (resolved.status === 'problem') {
@@ -66,8 +60,21 @@ export function ChartPanel({ instance, config, read, matrix, drill, types }: {
       return <Problem text={formatText(HW_TIME_CHART_MESSAGES.cannotDraw, lang, { field: meta[field]?.label ?? field })} />;
     }
     return <AnalysisChartFrame chartId={`hw-${instance.id}`} title={tx(read.title)} summary="quiet" size="fill" {...resolved.frame}
+      isPointSelectable={observedEquipment && (point => observedEquipment.has(point.x))}
       analysisSelectionOutput={isLine ? undefined : { panelId: instance.id, instanceId: instance.id, key: CHART_PANEL_OUTPUT_KEY }} />;
   };
   if (isLine) return <QueryView fill query={days}>{data => draw(dayRows(data, read.measure.id))}</QueryView>;
-  return matrix ? <QueryView fill query={matrix}>{data => draw(matrixRows(data, read.measure.id, input))}</QueryView> : null;
+  return matrix ? <QueryView fill query={matrix}>{data => {
+    const measure = read.measure.id;
+    const motion = measure === F.motion ? input.drillMotion : undefined;
+    const observedEquipment = new Set<string>();
+    const rows = matrixRows(data, new Set([input.drillModule])).map(({ equipmentId, observation }) => {
+      if (observation) observedEquipment.add(equipmentId);
+      return {
+        [F.equipment]: equipmentId,
+        [measure]: (motion ? observation?.motions[motion]?.value : observation?.module.value) ?? null,
+      };
+    });
+    return draw(rows, observedEquipment);
+  }}</QueryView> : null;
 }

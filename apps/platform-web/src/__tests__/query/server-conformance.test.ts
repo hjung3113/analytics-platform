@@ -14,7 +14,7 @@ import { createRegistry, type MenuEntry } from '@ap/kernel';
 import { buildShareLink } from '@ap/kernel/host';
 import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
 import { GROUPS, MENUS, PERMISSIONS, registry } from '../../menus';
-import { defineAction, emptyGlobal, menuPermission, menuPermissions, spaceId, type Permission } from '@ap/contracts';
+import { defineAction, emptyGlobal, menuPermission, menuPermissions, projectContext, spaceId, type Permission } from '@ap/contracts';
 
 /** Exactly what the app registers: the mock assembly's lists, not a copy. */
 const endpoints = MOCK_ENDPOINTS;
@@ -403,6 +403,117 @@ const harness: ServerConformanceHarness = {
 };
 
 describeServerConformance('server boundary conformance — mock adapter', harness);
+
+describe('HW Time matrix equipment membership', () => {
+  const broadRooms = ['PHOTO', 'ETCH', 'CVD'];
+  const alternateEquipment = 'MEM-CVD-0150';
+  const alternateDrill = { moduleType: 'AL', drillModule: 'AL1', drillMotion: 'Equalize' };
+  const read = (endpoint: string, params: Record<string, unknown>, rooms = broadRooms) => {
+    const { spec } = endpoints.find(entry => entry.spec.id === endpoint)!;
+    const global = { ...emptyGlobal, ...harness.context, roomNames: rooms };
+    return adapter.menuQuery({ endpoint, context: projectContext(spec, global), params });
+  };
+
+  it.each([
+    { moduleType: 'AL', rooms: ['CVD'] },
+    { moduleType: 'AL', rooms: broadRooms },
+    { moduleType: 'PM', rooms: broadRooms },
+  ])('measures every applied $moduleType member in $rooms', async ({ moduleType, rooms }) => {
+    const expected = EQUIPMENT.filter(item => item.site === 'MEM' && rooms.includes(item.room))
+      .map(item => item.equipmentId)
+      .filter(id => (id === alternateEquipment) === (moduleType === 'AL'));
+    const { hierarchy, matrix } = await asRole(GRANTED, async () => ({
+      hierarchy: await read('hwTime.hierarchy', {}, rooms),
+      matrix: await read('hwTime.matrix', { moduleType }, rooms),
+    }));
+    expect(hierarchy.outcome, hierarchy.message).toBe('ok');
+    expect(matrix.outcome, matrix.message).toBe('ok');
+    expect(hierarchy).toMatchObject({ outcome: 'ok', data: expect.arrayContaining([expect.objectContaining({ id: moduleType })]) });
+    expect(matrix).toMatchObject({ outcome: 'ok', data: { equipment: expected } });
+    const { cells, modules, limits } = matrix.data as {
+      cells: { equipmentId: string; moduleId: string; module: { value: number } }[];
+      modules: string[];
+      limits: { maxRows: number };
+    };
+    expect(cells.map(cell => [cell.equipmentId, cell.moduleId])).toEqual(
+      expected.flatMap(id => modules.map(moduleId => [id, moduleId])),
+    );
+    expect(cells.every(cell => Number.isFinite(cell.module.value))).toBe(true);
+    expect(cells.length).toBeLessThanOrEqual(limits.maxRows);
+  });
+
+  const pmModule = { moduleType: 'PM', drillModule: 'PM1' };
+  const pmMotion = { ...pmModule, drillMotion: 'Chuck' };
+  it('includes a post-cap chart selection in the linked PM level, page and export', async () => {
+    const equipmentId = 'MEM-CVD-0147';
+    const params = { ...pmMotion, motionEquipment: [equipmentId] };
+    await asRole(GRANTED, async () => {
+      const unselected = await read('hwTime.levelRows', pmMotion);
+      expect(unselected).toMatchObject({ outcome: 'ok', data: { rows: expect.any(Array) } });
+      const { rows } = unselected.data as { rows: { equipmentId: string }[] };
+      const population = new Set(rows.map(row => row.equipmentId));
+      expect(population.size).toBe(24);
+      expect(population.has(equipmentId)).toBe(false);
+
+      const level = await read('hwTime.levelRows', params);
+      const paged = await read('hwTime.tableRows', { ...params, ...page });
+      const exported = await read('hwTime.exportRows', { ...params, ids: null, sorting: [] });
+      const selected = expect.objectContaining({ equipmentId });
+      const detailRows = Array.from({ length: 4 }, () => selected);
+      expect.soft(level).toMatchObject({ outcome: 'ok', data: { rows: detailRows, detail: { rows: detailRows } } });
+      expect.soft(paged).toMatchObject({ outcome: 'ok', data: { rows: detailRows, total: 4 } });
+      expect.soft(exported).toMatchObject({ outcome: 'ok', data: detailRows });
+      if (paged.outcome !== 'ok') return;
+      const pageRows = (paged.data as { rows: { id: string }[] }).rows;
+      const detail = (level.data as { detail: { rows: { id: string }[] } }).detail;
+      expect(detail.rows.map(row => row.id)).toEqual(pageRows.map(row => row.id));
+      expect(exported.data).toEqual(pageRows);
+      const byRowId = await read('hwTime.exportRows', { ...params, ids: [pageRows[0]!.id], sorting: [] });
+      expect(byRowId).toMatchObject({ outcome: 'ok', data: [pageRows[0]] });
+    });
+  });
+
+  it.each([
+    ['hwTime.matrix', { moduleType: 'PM' }],
+    ['hwTime.motionStats', pmModule],
+    ['hwTime.runs', pmMotion],
+    ['hwTime.distribution', pmMotion],
+    ['hwTime.equipmentDays', pmMotion],
+  ] as const)('%s refuses 65 resolved equipment before generating observations', async (id, params) => {
+    const endpoint = endpoints.find(entry => entry.spec.id === id)!;
+    // Inject the oversized population at the grounded handler seam, after the adapter's Scope and time-domain checks.
+    const equipment = EQUIPMENT.filter(item => item.site === 'MEM');
+    const oversized = [...equipment, ...Array.from({ length: 65 - equipment.length }, (_, index) => ({
+      ...equipment[0]!, equipmentId: `MEM-PHOTO-${9000 + index}`,
+    }))];
+    const oversizedAdapter = createMockAdapter({ registry, permissions: registry.permissions, latency: 0, endpoints: [{
+      ...endpoint,
+      handle: input => endpoint.handle({ ...input, equipment: oversized }),
+    }] });
+    const global = { ...emptyGlobal, ...harness.context, roomNames: ['PHOTO'] };
+    const response = await asRole(GRANTED, () => oversizedAdapter.menuQuery({
+      endpoint: id, context: projectContext(endpoint.spec, global), params,
+    }));
+    expect(response.outcome).toBe('too_large');
+    expect(response.data).toBeNull();
+  });
+
+  const { drillMotion: _motion, ...alternateModule } = alternateDrill;
+  const alternateRow = { equipmentId: alternateEquipment };
+  it.each([
+    ['hwTime.motionStats', alternateModule, { rows: [expect.objectContaining({ judgement: expect.objectContaining({ value: expect.any(Number) }) })] }],
+    ['hwTime.runs', alternateDrill, { total: 24, daily: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
+    ['hwTime.distribution', alternateDrill, { total: 24, equipment: 1 }],
+    ['hwTime.equipmentDays', alternateDrill, { rows: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
+    ['hwTime.levelRows', { moduleType: 'AL' }, { rows: [expect.objectContaining(alternateRow)] }],
+    ['hwTime.tableRows', { moduleType: 'AL', ...page }, { rows: [expect.objectContaining(alternateRow)], total: 1 }],
+    ['hwTime.exportRows', { moduleType: 'AL', ids: null, sorting: [] }, [expect.objectContaining(alternateRow)]],
+  ] as const)('%s includes AL across PHOTO, ETCH and CVD', async (endpoint, params, data) => {
+    const response = await asRole(GRANTED, () => read(endpoint, params));
+    expect(response.outcome, response.message).toBe('ok');
+    expect(response.data).toMatchObject(data);
+  });
+});
 
 describe('SavedViewStore conformance — SDK fake', () => {
   const fake = createFakeSavedViewStore();
