@@ -4,6 +4,11 @@ import { defineConfig } from 'vitest/config';
 // one of them makes the run serial. Without them every integration suite skips and files can run in parallel (#1871).
 const databaseEnv = ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'WORKSPACE_ID'].some((name) => Boolean(process.env[name]));
 
+// Vitest 5 applies VITEST_MAX_WORKERS after `fileParallelism: false` has set one worker, so a worker cap in the caller's env
+// (a shell profile sets it for every run) would reopen parallel files against the shared database (#3315). The serial run
+// takes no cap, so drop it here, where every entry point (the integration script, CI, a bare `vitest run`) passes.
+if (databaseEnv) delete process.env.VITEST_MAX_WORKERS;
+
 export default defineConfig({
   test: {
     environment: 'node',
