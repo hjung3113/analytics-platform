@@ -208,7 +208,7 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
   const body = <div className="flex h-full min-h-0 flex-col">
-    <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" toolbarStart={toolbarStart}
+    <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item" toolbarStart={toolbarStart}
       highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
       nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
       series={shaped.series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} description={<>{overview('synthetic')}<br />{scaleText}</>}
@@ -219,6 +219,7 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
         rowPitch: BAR_ROW_PITCH,
         rowLabelWidth: 'auto',
         rowGroups: shaped.rowGroups,
+        hideEmptyCategories: true,
         activeCategory,
         revealActive: true,
         onActiveCategoryChange: (row, via) => setPage({ row }, { replace: true, preserveSelectionUndo: !!analysisSelectionOutput && via === 'pointer' }),
