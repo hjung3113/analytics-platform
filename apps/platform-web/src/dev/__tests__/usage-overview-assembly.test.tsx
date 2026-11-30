@@ -27,7 +27,7 @@ async function mountAt(url: string) {
   document.body.append(container);
   containers.push(container);
   await act(async () => {
-    await startAppHost({ container, declarations, createAssembly: () => assembly, basePath: '/', equipmentAxes: EQUIPMENT_AXES, queryHistory: undefined as never, slots: () => ({}), children: (mounted) => <SpaceSystemsSession source={mounted.spaceSystems ?? null} /> });
+    await startAppHost({ container, declarations, createAssembly: () => ({ ...assembly, addressMode: 'v1' }), basePath: '/', equipmentAxes: EQUIPMENT_AXES, queryHistory: undefined as never, slots: () => ({}), children: (mounted) => <SpaceSystemsSession source={mounted.spaceSystems ?? null} /> });
   });
 }
 

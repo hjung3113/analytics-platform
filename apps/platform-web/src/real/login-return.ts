@@ -3,7 +3,7 @@ export const LOGIN_RETURN_KEY = 'platform:login-return:v1';
 /** Ten minutes allows interactive login but prevents replay of old conditions on a later visit. */
 export const LOGIN_RETURN_MAX_AGE_MS = 10 * 60 * 1000;
 
-type LoginReturn = { path: string; search: string; savedAt: number };
+type LoginReturn = { path: string; search: string; savedAt: number; actorId?: string };
 
 /** Mirrors platform-api/modules/auth/return-to.ts, except its transport length cap: local conditions can be longer. */
 export function isSafeLoginReturn(value: string): boolean {
@@ -22,18 +22,21 @@ export function isSafeLoginReturn(value: string): boolean {
   }
 }
 
-export function saveLoginReturn(path: string, search: string): boolean {
+export function saveLoginReturn(path: string, search: string, actorId?: string): boolean {
   try {
-    window.sessionStorage.setItem(LOGIN_RETURN_KEY, JSON.stringify({ path, search, savedAt: Date.now() } satisfies LoginReturn));
+    window.sessionStorage.setItem(LOGIN_RETURN_KEY, JSON.stringify({ path, search, savedAt: Date.now(), actorId } satisfies LoginReturn));
     return true;
   } catch {
-    // Blocked/quota-limited storage retains the existing full return_to fallback.
+    // A failed save must not replay a previous tab record on the menu-only return.
+    if (actorId !== undefined) {
+      try { window.sessionStorage.removeItem(LOGIN_RETURN_KEY); } catch { /* Storage can be blocked outright. */ }
+    }
     return false;
   }
 }
 
 /** Called only after authenticated bootstrap, before the host mounts the router. Rejection gets an assembly notice. */
-export function restoreLoginReturn(): 'absent' | 'restored' | 'rejected' {
+export function restoreLoginReturn(currentActor?: string): 'absent' | 'restored' | 'rejected' {
   try {
     const storage = window.sessionStorage;
     let raw: string | null;
@@ -47,8 +50,9 @@ export function restoreLoginReturn(): 'absent' | 'restored' | 'rejected' {
     if (raw === null || window.location.search !== '') return 'absent';
     const record: unknown = JSON.parse(raw);
     if (typeof record !== 'object' || record === null) return 'rejected';
-    const { path, search, savedAt } = record as Partial<LoginReturn>;
+    const { path, search, savedAt, actorId } = record as Partial<LoginReturn>;
     if (typeof path !== 'string' || typeof search !== 'string' || typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return 'rejected';
+    if (actorId !== undefined && (typeof actorId !== 'string' || actorId !== currentActor)) return 'rejected';
     const age = Date.now() - savedAt;
     if (path !== window.location.pathname || age < 0 || age >= LOGIN_RETURN_MAX_AGE_MS) return 'rejected';
     if ((search !== '' && !search.startsWith('?')) || path.includes('?') || path.includes('#') || search.includes('#') || !isSafeLoginReturn(path + search)) return 'rejected';
