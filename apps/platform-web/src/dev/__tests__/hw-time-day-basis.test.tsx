@@ -17,16 +17,30 @@ vi.mock('@ap/components', async original => {
 const previousRole = getRole();
 afterEach(() => { cleanup(); setRole(previousRole); window.history.replaceState(null, '', '/'); });
 
-it.each(['PM1', '~none'])('recovers the day drill and closes its added panel read with Modules %s', async checked => {
+function renderDayLink(checked: string) {
   setRole('engineer');
   const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
   const query = vi.spyOn(adapter, 'menuQuery');
   window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&motionBasis=day&module=${checked}&pins=equipmentDays`);
   const Screen = registry.matchRoute('/mars/hw-time')!.menu.component!;
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}><Suspense fallback={null}><Screen params={{}} /></Suspense></PlatformProvider></I18nProvider>);
+  return (endpoint = 'hwTime.equipmentDays') => query.mock.calls.some(([request]) => request.endpoint === endpoint);
+}
+
+// #3347: a partial Module selection keeps the day drill; the hierarchy-aware panel shows it unavailable and reads nothing.
+it('keeps the day drill with a partial Module selection and withholds the day read', async () => {
+  const readDays = renderDayLink('PM1');
+  expect(await screen.findByText('현재 선택 범위로는 설비 × 날짜 히트맵을 조회할 수 없습니다.')).toBeTruthy();
+  const params = new URLSearchParams(window.location.search);
+  expect([params.get('drillMotion'), params.get('motionBasis')]).toEqual(['Pump', 'day']);
+  expect(readDays()).toBe(false);
+});
+
+it('recovers the day drill and closes its added panel read with no Module checked', async () => {
+  const readDays = renderDayLink('~none');
   expect(await screen.findByText('나누기 기준을 사용할 수 없어 이전 단계로 이동했습니다.')).toBeTruthy();
   expect(new URLSearchParams(window.location.search).has('drillMotion')).toBe(false);
   expect(within(screen.getByTestId('equipmentDays')).getByRole('status')).toBeTruthy();
-  await waitFor(() => expect(query.mock.calls.some(([request]) => request.endpoint === 'hwTime.matrix')).toBe(true));
-  expect(query.mock.calls.some(([request]) => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
+  await waitFor(() => expect(readDays('hwTime.matrix')).toBe(true));
+  expect(readDays()).toBe(false);
 });

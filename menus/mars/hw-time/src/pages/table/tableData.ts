@@ -1,20 +1,28 @@
 import { formatText } from '@ap/kernel';
 import { HW_TIME_MESSAGES } from '../../messages';
-import { tableExportParams, type TableExportRequest } from '@ap/components';
-import { HW_TIME_UNIT, MODULE_IDS, MOTION_IDS, HW_TIME_MODULE_TYPES, type HwTimeDrill, type HwTimeLevelData, type HwTimeRow, type HwTimeTableFilter } from '../../endpoints';
+import { parseTableSort, tableExportParams, type TableExportRequest } from '@ap/components';
+import { HW_TIME_RESERVED_SERIES_IDS, HW_TIME_UNIT, type HwTimeDrill, type HwTimeLevelData, type HwTimeRow, type HwTimeTableFilter } from '../../endpoints';
 import { formatSeconds, missingText } from '../../shared/format';
 
 export type TableLevel = 0 | 1 | 2;
 
-/** The columns the server sorts by; a series column sorts the flat field of the same id on the table row. */
-export const SORT_FIELDS = ['equipmentId', 'subItem', ...new Set(HW_TIME_MODULE_TYPES.flatMap(type => [...type.modules, ...type.motions])), 'total'] as const;
+const SERIES_SORT_PREFIX = 'series_';
+const FIXED_COLUMNS: readonly string[] = HW_TIME_RESERVED_SERIES_IDS;
+
+/** Keep existing sort keys where the SDK accepts them. Escape the others in a reserved namespace. */
+export function seriesColumnId(id: string): string {
+  if (!id.startsWith(SERIES_SORT_PREFIX) && !FIXED_COLUMNS.includes(id) && parseTableSort(`${id}:asc`, [id]).ok) return id;
+  return SERIES_SORT_PREFIX + Array.from(id, char => char.codePointAt(0)!.toString(16)).join('_');
+}
+
+export function sortFields(series: readonly string[], level: TableLevel): ReadonlyMap<string, string> {
+  return new Map([
+    ['equipmentId', 'equipmentId'], ...(level === 0 ? [] : [['subItem', 'subItem']] as const), ['total', 'total'],
+    ...series.map(id => [seriesColumnId(id), id] as const),
+  ]);
+}
 
 export const levelOf = (module: string | null, motion: string | null): TableLevel => (module === null ? 0 : motion === null ? 1 : 2);
-
-/** The series shown as columns: Module at L1, Motion at L2, the chosen Motion alone at L3. */
-export function seriesIds(level: TableLevel, motion: string | null): readonly string[] {
-  return level === 0 ? MODULE_IDS : level === 1 ? MOTION_IDS : motion ? [motion] : [];
-}
 
 export const drillParams = (module: string | null, motion: string | null): HwTimeDrill => ({
   ...(module ? { drillModule: module } : {}), ...(module && motion ? { drillMotion: motion } : {}),

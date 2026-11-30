@@ -37,7 +37,7 @@ export const manifests: MenuEntry[] = [
     pageKeys: [...PAGE_KEYS, MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key],
     repeatedPageKeys: [...HW_TIME_FILTER_REPEATED_KEYS, 'pins', MOTION_EQUIPMENT_KEY],
     hiddenPageKeys: [...HW_TIME_FILTER_HIDDEN_KEYS, ...OPTION_KEYS],
-    contextResetKeys: ['date', 'moduleType', 'drillMotion', MOTION_BASIS_KEY, 'drillModule', 'row', 'page', 'focus', 'trend', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key],
+    contextResetKeys: ['date', 'moduleType', 'drillMotion', MOTION_BASIS_KEY, 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key],
     drill: HW_TIME_DRILL,
     panels: Object.values(panelDeclarations),
     chartFields: HW_TIME_CHART_FIELDS,

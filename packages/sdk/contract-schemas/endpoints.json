@@ -1022,6 +1022,34 @@
     "mergeTimeDomain": true
   },
   {
+    "id": "hwTime.hierarchy",
+    "menuId": "hw-time",
+    "paramKeys": [],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
     "id": "hwTime.levelRows",
     "menuId": "hw-time",
     "paramKeys": [

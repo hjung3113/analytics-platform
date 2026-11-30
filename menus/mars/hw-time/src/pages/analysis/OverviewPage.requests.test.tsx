@@ -13,25 +13,25 @@ describe('stepped workspace adapter request boundary', () => {
     let draft: QueryDraft;
     function DraftProbe() { draft = useQueryDraft(); return null; }
     await renderOverview('', undefined, { targeted: false, waitForData: false, children: <DraftProbe /> });
-    const hierarchy = () => within(screen.getByRole('region', { name: 'panel tree' }));
-    expect(hierarchy().queryAllByRole('treeitem')).toHaveLength(0);
+    const nodes = () => screen.queryAllByRole('treeitem');
+    expect(nodes()).toHaveLength(0);
     expect(requests).toHaveLength(0);
     act(() => draft.setDraftGlobal({ roomNames: ['PHOTO'] }));
-    expect(hierarchy().queryAllByRole('treeitem')).toHaveLength(0);
+    expect(nodes()).toHaveLength(0);
     act(() => draft.apply());
     await screen.findByTestId('hw-current');
-    expect(hierarchy().getAllByRole('treeitem').length).toBeGreaterThan(0);
+    expect((await screen.findAllByRole('treeitem')).length).toBeGreaterThan(0);
   });
 
   it('loads every type once for the equipment means, and reuses matrices across steps 1–4', async () => {
     await renderOverview();
-    expect(requests.map(request => (request.params as { moduleType: string }).moduleType).sort()).toEqual(['LK', 'PM', 'TR']);
+    expect(requests.filter(request => request.endpoint === 'hwTime.matrix').map(request => (request.params as { moduleType: string }).moduleType).sort()).toEqual(['LK', 'PM', 'TR']);
     const tree = () => screen.getByRole('tree', { name: '계층' });
     for (const name of ['PM', 'Pump', 'PM1']) {
       fireEvent.click(within(tree()).getByText(name, { exact: true })); await settle();
     }
     await screen.findByTestId('hw-overview-trend');
-    expect(requests.map(request => request.endpoint)).toEqual(['hwTime.matrix', 'hwTime.matrix', 'hwTime.matrix', 'hwTime.runs']);
+    expect(requests.map(request => request.endpoint)).toEqual(['hwTime.hierarchy', 'hwTime.matrix', 'hwTime.matrix', 'hwTime.matrix', 'hwTime.runs']);
   });
 
   it.each([
@@ -40,7 +40,7 @@ describe('stepped workspace adapter request boundary', () => {
     ['&moduleType=PM&drillMotion=Pump&trend=PM2/Pump', ['hwTime.matrix', 'hwTime.runs']],
   ])('deep link %s reads only displayed data', async (search, expected) => {
     await renderOverview(search); await settle();
-    expect(requests.map(request => request.endpoint).sort()).toEqual([...expected].sort());
+    expect(requests.map(request => request.endpoint).sort()).toEqual(['hwTime.hierarchy', ...expected].sort());
   });
 
   it('all-off then one-on keeps query owners and options without widening results', async () => {
@@ -55,7 +55,13 @@ describe('stepped workspace adapter request boundary', () => {
     expect(JSON.parse(screen.getByTestId('hw-current').textContent!).startAlign).toBe(true);
   });
 
-  it.each(['&moduleType=BAD', '&module=~bad', '&motion=~none&motion=PM/Pump', '&split=recipe', '&module=PM1&module=PM1', '&drillModule=LK1', '&drillMotion=Pump'])('%s blocks every automatic read', async search => {
+  it.each(['&moduleType=BAD', '&moduleType=PM&drillMotion=Pick', '&trend=PM1/Place'])('%s warns after reading the hierarchy', async search => {
+    await renderOverview(search, undefined, { waitForData: false });
+    await screen.findByRole('button', { name: /초기화|복구|지우기/ });
+    expect(requests.map(request => request.endpoint)).toEqual(['hwTime.hierarchy']);
+  });
+
+  it.each(['&module=~bad', '&motion=~none&motion=PM/Pump', '&split=recipe', '&module=PM1&module=PM1', '&drillModule=LK1', '&drillMotion=Pump'])('%s blocks every automatic read', async search => {
     await renderOverview(search, undefined, { waitForData: false });
     expect(screen.getByRole('button', { name: /초기화|복구|지우기/ })).toBeTruthy();
     expect(requests).toHaveLength(0);

@@ -7,6 +7,7 @@ import { groupId, menuPermission } from '@ap/contracts';
 import { LayoutDashboard } from 'lucide-react';
 import { manifests } from '../../../index';
 import HwTimePage from '../../../HwTimePage';
+import { fixtureHierarchy } from '../hierarchy.fixtures';
 
 vi.mock('@ap/components', async original => {
   const actual = await original<typeof import('@ap/components')>();
@@ -21,7 +22,14 @@ function mount(search: string) {
   window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM${search}`);
   const registry = createRegistry({ permissions: [menuPermission('analytics:view')], spaces: [{ ...testSpace(), homeMenuId: 'hw-time' }], groups: [{ id: groupId('hwTime'), label: { ko: 'HW', en: 'HW' }, icon: LayoutDashboard, space: testSpace().id }], menus: manifests });
   const session = testSession(['analytics:view', 'platform:view']);
-  const adapter = testAdapter({ session: () => session, menuQuery: async () => ({ outcome: 'ok', data: { equipment: [], modules: [], motions: [], cells: [], rows: [], points: [], daily: [], total: 0, shown: 0, bounds: [], limits: { maxRows: 96 } }, assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }], trust: null, correlationId: 'chips' }) });
+  const adapter = testAdapter({ session: () => session, menuQuery: async request => ({
+    outcome: 'ok',
+    data: request.endpoint === 'hwTime.hierarchy' ? fixtureHierarchy
+      : { equipment: [], modules: [], motions: [], cells: [], rows: [], points: [], daily: [], total: 0, shown: 0, bounds: [], limits: { maxRows: 96 } },
+    assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }],
+    trust: null,
+    correlationId: 'chips',
+  }) });
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
 }
 

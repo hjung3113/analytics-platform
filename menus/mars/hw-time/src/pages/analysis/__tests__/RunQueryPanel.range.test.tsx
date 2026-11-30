@@ -9,6 +9,7 @@ import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { manifests } from '../../../index';
 import { MOTION_EQUIPMENT_KEY, type HtmJudgement, type HwTimeRuns } from '../../../endpoints';
+import { fixtureHierarchy } from '../hierarchy.fixtures';
 import { useHwTimeFilter } from '../../../shared/useHwTimeFilter';
 import { RunQueryPanel } from '../AdditionalPanels';
 
@@ -39,7 +40,7 @@ const adapter = testAdapter({ session: () => session,
 });
 
 function AnalysisTrend() {
-  const filter = useHwTimeFilter();
+  const filter = useHwTimeFilter(fixtureHierarchy);
   return <RunQueryPanel kind="trend" target="PM1/Pump" filter={filter} />;
 }
 
@@ -60,7 +61,7 @@ const splitDays = [
 ];
 
 function StepFourTrend() {
-  const filter = useHwTimeFilter();
+  const filter = useHwTimeFilter(fixtureHierarchy);
   return <RunQueryPanel kind="trend" target="PM1/Pump" filter={filter} equipmentSelectionInstanceId="trend" />;
 }
 

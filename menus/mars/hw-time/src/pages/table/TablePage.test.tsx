@@ -42,7 +42,7 @@ const subRows = (motions: string[], nullAt: (n: number) => boolean, meg: boolean
 ]);
 const block = (ids: string[], rows: HwTimeRow[]) => ({ series: ids.map(id => ({ id, name: id, color: 'chart-blue' })), rows, totals: { values: {}, total: null } });
 const levelData = (module?: string, motion?: string): HwTimeLevelData => {
-  if (!module) return { ...block(MODULES, equipmentRows()), level: 0, limits: { maxRows: 120 } };
+  if (!module) return { ...block(MODULES, equipmentRows()), level: 0, moduleType: 'PM', limits: { maxRows: 120 } };
   if (!motion) return { ...block(MOTIONS, subRows(MOTIONS, n => module === 'PM3' && n === 2, true)), level: 1, limits: { maxRows: 120 } };
   const context = block(MOTIONS, subRows(MOTIONS, () => false, false));
   const rows = module === 'PM4' && motion === 'Vent' ? [] : subRows([motion], n => module === 'PM3' && n === 2, false);
@@ -345,6 +345,16 @@ describe('HW Time table page', () => {
       fireEvent.keyDown(screen.getByRole('button', { name: /^내보내기/ }), { key: 'Enter' });
       fireEvent.click(await screen.findByRole('menuitem', { name }));
     }
+
+    it('round-trips a hyphenated Motion sort and sends the raw ID to paging and export', async () => {
+      await renderPage('&moduleType=PM&drillMotion=Door-open&drillModule=PM1');
+      fireEvent.click(within(screen.getByRole('columnheader', { name: /Door-open/ })).getByRole('button'));
+      expect(searchParams().get('sort')).toMatch(/^[A-Za-z][A-Za-z0-9_]*:(asc|desc)$/);
+      await waitFor(() => expect(tableCalls().some(p => (p.sorting as { id: string }[])[0]?.id === 'Door-open')).toBe(true));
+      expect(screen.getByRole('columnheader', { name: /Door-open/ }).getAttribute('aria-sort')).toBe('descending');
+      await exportVia(/^필터 결과 전체 \d+행을 CSV로 내보내기$/);
+      await waitFor(() => expect(exportCalls()[0]?.sorting).toEqual([{ id: 'Door-open', desc: true }]));
+    });
 
     it('sends the selected ids with the drill keys and the active sorting', async () => {
       await renderPage('&moduleType=PM&drillMotion=Pump&drillModule=PM1');

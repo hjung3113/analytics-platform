@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { contextCapabilities, groupId, menuPermission, type ApiResponse, type MenuMeta } from '@ap/contracts';
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
-import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
+import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeModuleType, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
 import { hwTimeMock } from './index';
 
 const context = {
@@ -44,9 +44,28 @@ describe('HW Time mock endpoint registration', () => {
   it('registers the level, trend, table, export and overview endpoints', () => {
     expect(() => createMockAdapter({ endpoints: hwTimeMock, registry: { menus: [menu] } })).not.toThrow();
     expect(hwTimeMock.map(({ spec }) => spec.id)).toEqual([
-      'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.matrix', 'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution',
+      'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.hierarchy', 'hwTime.matrix', 'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution',
       'hwTime.equipmentDays', 'hwTime.boundHistory',
     ]);
+  });
+
+  it('reports an empty hierarchy for an empty applied equipment selection', async () => {
+    const response = await query<HwTimeModuleType[]>(hwTimeOverview.hierarchy.id, {}, { selection: [] });
+    expect(response.outcome).toBe('empty');
+  });
+
+  it('returns hierarchy membership for the same PHOTO window the matrix refuses to aggregate', async () => {
+    const applied = { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00' };
+    const types = await query<HwTimeModuleType[]>(hwTimeOverview.hierarchy.id, {}, applied);
+    expect(types.outcome).toBe('ok');
+    expect(types.data?.map(({ id }) => id)).toEqual(['PM', 'TR', 'LK']);
+    expect(types.data?.[0]).toEqual({ id: 'PM', modules: ['PM1', 'PM2', 'PM3', 'PM4'],
+      motions: ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'],
+      modulesByMotion: Object.fromEntries(['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'].map(id => [id, ['PM1', 'PM2', 'PM3', 'PM4']])),
+    });
+    const matrix = await query(hwTimeOverview.matrix.id, { moduleType: 'PM' }, applied);
+    expect(matrix).toMatchObject({ outcome: 'error', message: 'time_domain_unverified',
+      recovery: { affectedEquipmentIds: ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'] } });
   });
 });
 

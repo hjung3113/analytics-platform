@@ -7,6 +7,8 @@ import { groupId, menuPermission } from '@ap/contracts';
 import { LayoutDashboard } from 'lucide-react';
 import { manifests } from '../../../index';
 import HwTimePage from '../../../HwTimePage';
+import { hwTimeOverview } from '../../../endpoints';
+import { fixtureHierarchy } from '../hierarchy.fixtures';
 import { panelDeclarations } from '../panelDeclaration';
 import { panelRecipe } from '../recipeModel';
 import { PanelRecipeBack } from '@ap/components';
@@ -29,6 +31,16 @@ await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).
 afterEach(cleanup);
 const recipeRegistry = createRegistry({ permissions: [menuPermission('analytics:view')], spaces: [{ ...testSpace(), homeMenuId: 'hw-time' }], groups: [{ id: groupId('hwTime'), label: { ko: 'HW', en: 'HW' }, icon: LayoutDashboard, space: testSpace().id }], menus: manifests });
 const recipeOf = (id: string, primary = false) => panelRecipe(recipeRegistry.panels('hw-time').find(panel => panel.id === id), {}, { primary });
+const session = testSession(['analytics:view', 'platform:view']);
+const adapter = testAdapter({ session: () => session, menuQuery: async request => {
+  const response = {
+    assessments: hwTimeOverview.hierarchy.kinds.map(kind => ({ kind, state: 'clear' as const })),
+    trust: null,
+    correlationId: 'recipe-test',
+  };
+  if (request.endpoint === hwTimeOverview.hierarchy.id) return { ...response, outcome: 'ok', data: fixtureHierarchy };
+  return { ...response, outcome: 'empty', data: null };
+} });
 
 describe('panel recipe', () => {
   it('counts the shared RunTrendChart source in the trend recipe', () => {
@@ -38,10 +50,7 @@ describe('panel recipe', () => {
 
   it.each(['inside', 'outside'] as const)('restores the same panel root only when focus is %s the recipe', async focus => {
     window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck&pins=trend');
-    const registry = createRegistry({ permissions: [menuPermission('analytics:view')], spaces: [{ ...testSpace(), homeMenuId: 'hw-time' }], groups: [{ id: groupId('hwTime'), label: { ko: 'HW', en: 'HW' }, icon: LayoutDashboard, space: testSpace().id }], menus: manifests });
-    const session = testSession(['analytics:view', 'platform:view']);
-    const adapter = testAdapter({ session: () => session, menuQuery: async () => ({ outcome: 'ok', data: { equipment: [], modules: [], motions: [], cells: [], rows: [], points: [], daily: [], total: 0, shown: 0, bounds: [], limits: { maxRows: 96 } }, assessments: [], trust: null, correlationId: 'recipe-focus' }) });
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><button>외부 대상</button><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={recipeRegistry}><button>외부 대상</button><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
     const panel = await screen.findByRole('region', { name: 'panel trend' });
     fireEvent.click(within(panel).getByRole('button', { name: '이 패널 만든 방법' }));
     const back = await within(panel).findByRole('button', { name: '앞면으로' });
@@ -86,10 +95,7 @@ describe('panel recipe', () => {
   it('offers the item on each declared panel and restores its front without a variant key', async () => {
     const pins = Object.keys(panelDeclarations).map(id => `&pins=${id}`).join('');
     window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck${pins}`);
-    const registry = createRegistry({ permissions: [menuPermission('analytics:view')], spaces: [{ ...testSpace(), homeMenuId: 'hw-time' }], groups: [{ id: groupId('hwTime'), label: { ko: 'HW', en: 'HW' }, icon: LayoutDashboard, space: testSpace().id }], menus: manifests });
-    const session = testSession(['analytics:view', 'platform:view']);
-    const adapter = testAdapter({ session: () => session, menuQuery: async request => ({ outcome: 'ok', data: request.endpoint === 'hwTime.boundHistory' ? [] : { equipment: [], modules: [], motions: [], cells: [], rows: [], points: [], daily: [], total: 0, shown: 0, bounds: [], limits: { maxRows: 96 } }, assessments: [], trust: null, correlationId: 'recipe-test' }) });
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={recipeRegistry}><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
     const region = await screen.findByRole('region', { name: 'panel trend' });
     fireEvent.click(within(region).getByRole('button', { name: '이 패널 만든 방법' }));
     expect(await within(region).findByRole('heading', { name: '이 패널 만든 방법' })).toBeTruthy();

@@ -3,11 +3,12 @@ import { useI18n, useMenuQuery, useMessages, usePlatform } from '@ap/kernel';
 import { PlatformDataTable, QueryView, RowAction, type PlatformColumn } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
 import { ChartScatter } from 'lucide-react';
-import { HW_TIME_MODULE_TYPES, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTimeOverview, type HtmStatus, type HwTimeMotionStats } from '../../endpoints';
+import { HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTimeOverview, type HtmStatus, type HwTimeMotionStats } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
 import { panelDeclarations, TREND_RANGE_OUTPUT } from '../../panels';
 import { formatSeconds, missingText } from '../../shared/format';
 import { htmStatusText, htmStatusView } from '../../shared/htm';
+import { typeForTrend } from '../../shared/hierarchy';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { RunPanel } from './RunPanel';
 
@@ -41,7 +42,8 @@ function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwT
 
 export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filter: HwTimeFilter }) {
   const { setPage } = usePlatform();
-  const query = useMenuQuery(hwTimeOverview.motionStats, { moduleType: filter.moduleType.id, drillModule: moduleId });
+  const type = filter.moduleType;
+  const query = useMenuQuery(hwTimeOverview.motionStats, { moduleType: type?.id ?? '', drillModule: moduleId }, { enabled: type !== undefined });
   return <QueryView query={query}>{data => <MotionTable data={data} filter={filter} moduleId={moduleId} motionId={null}
     onMotion={motion => setPage({ drillMotion: motion, trend: null, focus: null })} />}</QueryView>;
 }
@@ -49,15 +51,16 @@ export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSe
   kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null; equipmentSelectionInstanceId?: string;
 }) {
   const [moduleId, motionId] = target.split('/');
-  const type = HW_TIME_MODULE_TYPES.find(type => (type.modules as readonly string[]).includes(moduleId!))!;
-  const query = useMenuQuery(hwTimeOverview.runs, { moduleType: type.id, drillModule: moduleId!, drillMotion: motionId!,
-    ...(kind === 'scatter' && verdict ? { verdict } : {}), ...(kind === 'scatter' && date ? { date } : {}) });
-  const checks = filter.selectionFor(type.id);
+  const type = typeForTrend(filter.types, target, filter.moduleType?.id);
+  const query = useMenuQuery(hwTimeOverview.runs, { moduleType: type?.id ?? '', drillModule: moduleId!, drillMotion: motionId!,
+    ...(kind === 'scatter' && verdict ? { verdict } : {}), ...(kind === 'scatter' && date ? { date } : {}) }, { enabled: type !== undefined });
+  const checks = filter.selectionFor(type?.id ?? '');
   const hidden = !checks.modules.includes(moduleId!) || !checks.motions.includes(motionId!);
   const trendOutput = query.showingPrevious ? null : TREND_RANGE_OUTPUT;
   // Use the existing equipment channel without reporting availability on behalf of its publishing instance.
   const equipmentOutput = equipmentSelectionInstanceId === undefined ? undefined
     : { panelId: panelDeclarations.moduleMotions.id, key: MOTION_EQUIPMENT_KEY, instanceId: equipmentSelectionInstanceId };
+  if (!type) return null;
   return <div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId!} motionId={motionId!} motions={checks.motions} date={kind === 'trend' ? date : undefined}
       analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale} />}</QueryView>

@@ -1,9 +1,10 @@
+import { equipmentWithType, moduleTypesOf, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
 /** Deterministic server-side synthetic averages and runs, never real equipment names or observations. */
 import { formatDateTime, normalizeSet, parseDateTime, type GlobalContext } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
 import {
-  HW_TIME_MODULE_TYPES, HW_TIME_MOTION_COLOR_BY_ID, HW_TIME_OVERVIEW_MAX_ROWS, HW_TIME_LENT_EQUIPMENT_LIMIT, hwTimeOverview, verdictCodec, validPanelDate,
-  type HwTimeDistribution, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimeMotionParams, type HwTimeMotionStats, type HwTimeRunParams, type HwTimeRuns, type HwTimeRunObservation,
+  HW_TIME_OVERVIEW_MAX_ROWS, HW_TIME_LENT_EQUIPMENT_LIMIT, hwTimeOverview, verdictCodec, validPanelDate,
+  type HwTimeModuleType, type HwTimeDistribution, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimeMotionParams, type HwTimeMotionStats, type HwTimeRunParams, type HwTimeRuns, type HwTimeRunObservation,
 } from '../endpoints';
 import { htmBounds, judge, rollUp } from './htm';
 import { equipmentNumber as numberOfEquipment, syntheticEquipmentIds, syntheticUpperTail } from './syntheticEquipment';
@@ -37,8 +38,22 @@ function seededUnit(seed: number): number {
   return ((hash ^ (hash >>> 16)) >>> 0) / 0x100000000;
 }
 
+function hierarchy(ids: readonly string[]): HwTimeModuleType[] {
+  const types = new Map<string, HwTimeModuleType>();
+  for (const equipmentId of ids) {
+    for (const type of moduleTypesOf(equipmentId)) {
+      if (types.has(type.id)) continue;
+      // The synthetic equipment of a given type all have the same complete membership.
+      const modules = [...new Set(type.modules)];
+      const motions = [...new Set(type.motions)];
+      types.set(type.id, { id: type.id, modules, motions, modulesByMotion: Object.fromEntries(motions.map(motion => [motion, modules])) });
+    }
+  }
+  return [...types.values()];
+}
+
 function validate(params: HwTimeMatrixParams & Partial<HwTimeRunParams>, drill: 'none' | 'module' | 'motion', context?: GlobalContext): string | null {
-  const type = HW_TIME_MODULE_TYPES.find(t => t.id === params.moduleType);
+  const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType);
   if (!type) return 'moduleType must name a supported Module type';
   if (drill === 'motion' && !(type.motions as readonly unknown[]).includes(params.drillMotion)) return 'drillMotion must belong to moduleType';
   if (drill !== 'none' && !(type.modules as readonly unknown[]).includes(params.drillModule)) return 'drillModule must belong to moduleType';
@@ -49,7 +64,7 @@ function validate(params: HwTimeMatrixParams & Partial<HwTimeRunParams>, drill: 
 
 /** Caption: LK demonstrates future Recipe-split HTM judgement (over and weaker under); other types remain Recipe-unsplit. */
 function runValues(equipmentId: string, params: HwTimeRunParams): number[] {
-  const type = HW_TIME_MODULE_TYPES.find(t => t.id === params.moduleType)!;
+  const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   const motionIndex = (type.motions as readonly string[]).indexOf(params.drillMotion);
   const moduleIndex = (type.modules as readonly string[]).indexOf(params.drillModule);
   const equipmentNumber = numberOfEquipment(equipmentId);
@@ -81,10 +96,10 @@ function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
 }
 
 function matrix(ids: string[], params: HwTimeMatrixParams): HwTimeMatrix {
-  const type = HW_TIME_MODULE_TYPES.find(t => t.id === params.moduleType)!;
+  const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   return {
     equipment: ids, modules: [...type.modules],
-    motions: type.motions.map(id => ({ id, color: HW_TIME_MOTION_COLOR_BY_ID[id]! })),
+    motions: type.motions.map(id => ({ id, color: MOCK_MOTION_COLORS[id]! })),
     cells: ids.flatMap(equipmentId => type.modules.map(moduleId => {
       const motions = Object.fromEntries(type.motions.map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
       const values = Object.values(motions);
@@ -96,7 +111,7 @@ function matrix(ids: string[], params: HwTimeMatrixParams): HwTimeMatrix {
 }
 
 function motionStats(ids: string[], params: HwTimeMotionParams): HwTimeMotionStats {
-  const type = HW_TIME_MODULE_TYPES.find(t => t.id === params.moduleType)!;
+  const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   return { rows: ids.length ? type.motions.map(motion => ({ motion, judgement: motionAverage(ids, { ...params, drillMotion: motion }) })) : [] };
 }
 
@@ -125,7 +140,7 @@ function dailyMeans(points: readonly HwTimeRunObservation[], params: HwTimeRunPa
 /** Server sample retains outliers of every aligned Motion, so Module roll-up outliers also survive local value changes. */
 export function overviewRuns(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext, { sample }: { sample: boolean }): HwTimeRuns {
   const bounds = htmBounds(params.moduleType, params.drillMotion);
-  const type = HW_TIME_MODULE_TYPES.find(t => t.id === params.moduleType)!;
+  const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   const from = parseDateTime(context.from!, 'from').getTime();
   const span = parseDateTime(context.to!, 'to').getTime() - from;
   const source: HwTimeRunObservation[] = ids.flatMap(equipmentId => {
@@ -179,14 +194,18 @@ function distribution(ids: readonly string[], params: HwTimeRunParams, context: 
 }
 
 export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
+  defineMockEndpoint(hwTimeOverview.hierarchy, {
+    handle: ({ equipment }) => hierarchy(syntheticEquipmentIds(equipment)),
+    isEmpty: data => data.length === 0,
+  }),
   defineMockEndpoint(hwTimeOverview.matrix, {
     validate: ({ params }) => validate(params, 'none'),
-    handle: ({ params, equipment }) => matrix(syntheticEquipmentIds(equipment), params),
+    handle: ({ params, equipment }) => matrix(equipmentWithType(syntheticEquipmentIds(equipment), params.moduleType), params),
     isEmpty: data => data.cells.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.motionStats, {
     validate: ({ params }) => validate(params, 'module'),
-    handle: ({ params, equipment }) => motionStats(syntheticEquipmentIds(equipment), params),
+    handle: ({ params, equipment }) => motionStats(equipmentWithType(syntheticEquipmentIds(equipment), params.moduleType), params),
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.runs, {
@@ -224,13 +243,13 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
       const exact = params.equipmentIds ?? (params.equipmentId === undefined ? undefined : [params.equipmentId]);
       const ids = exact === undefined ? syntheticEquipmentIds(equipment)
         : equipment.filter(item => exact.includes(item.equipmentId)).map(item => item.equipmentId);
-      return overviewRuns(ids, params, context, { sample: true });
+      return overviewRuns(equipmentWithType(ids, params.moduleType), params, context, { sample: true });
     },
     isEmpty: data => data.points.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.distribution, {
     validate: ({ params, context }) => validate(params, 'motion', context),
-    handle: ({ params, context, equipment }) => distribution(syntheticEquipmentIds(equipment), params, context),
+    handle: ({ params, context, equipment }) => distribution(equipmentWithType(syntheticEquipmentIds(equipment), params.moduleType), params, context),
     isEmpty: data => data.total === 0,
   }),
 ];
