@@ -29,6 +29,8 @@
 //       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
 //       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the release file on <ref>, and the title from
 //       the last commit unless given. Rounds counts no pushes (only the review-round fix commits); labels are the ones you expect the PR to carry.
+//       Inputs CI has and git lacks: the docs line rule is applied as to a PR opened now (an older PR may be exempt in CI), and the CI
+//       budget compares against the merge-base, not the PR's recorded base SHA. A difference there is decided by the CI run.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -225,21 +227,40 @@ export function summarize({ size, rounds, scope, budget, labelEvents, releaseFil
   return `## PR guard\n\n| check | verdict | detail |\n| --- | --- | --- |\n${rows.join('\n')}\n\nOwner labels:\n${events}\n`;
 }
 
-/** The PR files API shape from `git diff --name-status -M` and `git diff --numstat -M` over the same range (same order).
- *  Binary files count zero lines, as GitHub reports them. `patches` maps a path to its unified diff when the caller has it. */
+/** The PR files API shape from `git diff -z --name-status -M` and `git diff -z --numstat -M` over the same range (same order).
+ *  NUL-separated output keeps paths unquoted. Binary files count zero lines, as GitHub reports them. `patches` maps a path to its
+ *  unified diff when the caller has it (see `hunks`). */
 export function gitFiles(nameStatus, numstat, patches = {}) {
-  const statuses = nameStatus.split('\n').filter(Boolean).map((line) => line.split('\t'));
-  const counts = numstat.split('\n').filter(Boolean).map((line) => line.split('\t'));
-  assert.equal(statuses.length, counts.length, 'name-status and numstat list different files');
   const kind = { A: 'added', D: 'removed', M: 'modified', T: 'modified', R: 'renamed', C: 'copied' };
-  return statuses.map(([code, first, second], i) => {
-    const filename = second ?? first;
-    const [additions, deletions] = counts[i].map((n) => (n === '-' ? 0 : Number(n)));
-    const file = { filename, status: kind[code[0]] ?? 'modified', additions, deletions };
-    if (second !== undefined) file.previous_filename = first;
+  const names = nameStatus.split('\0');
+  const statuses = [];
+  for (let i = 0; i < names.length && names[i] !== '';) {
+    const code = names[i];
+    const two = code[0] === 'R' || code[0] === 'C';
+    statuses.push(two ? { code, previous: names[i + 1], filename: names[i + 2] } : { code, filename: names[i + 1] });
+    i += two ? 3 : 2;
+  }
+  const nums = numstat.split('\0');
+  const counts = [];
+  for (let i = 0; i < nums.length && nums[i] !== '';) {
+    const [additions, deletions, path] = nums[i].split('\t');
+    counts.push([additions, deletions].map((n) => (n === '-' ? 0 : Number(n))));
+    i += path === '' ? 3 : 1; // a rename lists its two paths as the next two fields
+  }
+  assert.equal(statuses.length, counts.length, 'name-status and numstat list different files');
+  return statuses.map(({ code, previous, filename }, i) => {
+    const file = { filename, status: kind[code[0]] ?? 'modified', additions: counts[i][0], deletions: counts[i][1] };
+    if (previous !== undefined) file.previous_filename = previous;
     if (Object.hasOwn(patches, filename)) file.patch = patches[filename];
     return file;
   });
+}
+
+/** The hunks of a `git diff` text, without the `diff --git`/`---`/`+++` headers: the `patch` the PR files API returns. */
+export function hunks(diff) {
+  const lines = diff.split('\n');
+  const start = lines.findIndex((line) => line.startsWith('@@'));
+  return start < 0 ? '' : lines.slice(start).filter((line) => !line.startsWith('\\ ')).join('\n').replace(/\n$/, '');
 }
 
 function selfTest() {
@@ -377,8 +398,8 @@ function selfTest() {
   assert.match(summarize({ ...guardBase, docs: dead }), /\| docs \| FAIL \| #3135 closed unmerged/);
   assert.match(summarize({ ...guardBase, docs: docsAt('- 고친 문서: docs/a.md') }), /no `고친 문서:` line at the line start/);
   // --local reads the same file shape from git (#3355).
-  const local = gitFiles('M\tpackages/sdk/ui/src/a.ts\nA\tmenus/x/y/src/__tests__/b.test.ts\nD\tpackages/sdk/changes/12.md\nR090\told/c.png\tnew/c.png\n',
-    '10\t2\tpackages/sdk/ui/src/a.ts\n5\t0\tmenus/x/y/src/__tests__/b.test.ts\n0\t3\tpackages/sdk/changes/12.md\n-\t-\tnew/c.png\n', { 'packages/sdk/ui/src/a.ts': '@@\n-a\n+b' });
+  const local = gitFiles('M\0packages/sdk/ui/src/a.ts\0A\0menus/x/y/src/__tests__/b.test.ts\0D\0packages/sdk/changes/12.md\0R090\0old/c.png\0new/c.png\0',
+    '10\t2\tpackages/sdk/ui/src/a.ts\x005\t0\tmenus/x/y/src/__tests__/b.test.ts\x000\t3\tpackages/sdk/changes/12.md\x00-\t-\t\x00old/c.png\x00new/c.png\x00', { 'packages/sdk/ui/src/a.ts': '@@\n-a\n+b' });
   assert.deepEqual(local, [
     { filename: 'packages/sdk/ui/src/a.ts', status: 'modified', additions: 10, deletions: 2, patch: '@@\n-a\n+b' },
     { filename: 'menus/x/y/src/__tests__/b.test.ts', status: 'added', additions: 5, deletions: 0 },
@@ -386,7 +407,13 @@ function selfTest() {
     { filename: 'new/c.png', status: 'renamed', additions: 0, deletions: 0, previous_filename: 'old/c.png' },
   ]);
   assert.equal(sizeVerdict(local, []).lines, 17, 'the deleted SDK fragment is release-mechanical');
-  assert.throws(() => gitFiles('M\ta\n', ''), /different files/);
+  assert.throws(() => gitFiles('M\0a\0', ''), /different files/);
+  assert.deepEqual(gitFiles('M\0menus/한글 x/package.json\0', '1\t1\tmenus/한글 x/package.json\0').map((f) => f.filename), ['menus/한글 x/package.json'], 'NUL output keeps paths unquoted');
+  // Real `git diff` text: the headers are not changed lines, so a one-line version bump stays release-mechanical (review C2).
+  const gitBump = 'diff --git a/menus/x/y/package.json b/menus/x/y/package.json\nindex 1..2 100644\n--- a/menus/x/y/package.json\n+++ b/menus/x/y/package.json\n@@ -2,3 +2,3 @@\n   "name": "@ap/y",\n-  "version": "0.1.0",\n+  "version": "0.1.1",\n   "private": true\n';
+  assert.equal(isReleaseMechanical({ filename: 'menus/x/y/package.json', status: 'modified', additions: 1, deletions: 1, patch: hunks(gitBump) }), true);
+  assert.equal(isReleaseMechanical({ filename: 'menus/x/y/package.json', status: 'modified', additions: 1, deletions: 1, patch: gitBump }), false, 'raw headers would count');
+  assert.equal(hunks('diff --git a/x b/x\nnew mode 100755\n'), '', 'a mode-only change has no hunk');
   console.log('pr-guard self-test passed');
 }
 
@@ -471,13 +498,13 @@ function local(argv) {
   const labels = (option(argv, '--labels') ?? '').split(',').map((l) => l.trim()).filter(Boolean);
   const from = git(['merge-base', base, 'HEAD']).trim();
   const title = option(argv, '--title') ?? git(['log', '-1', '--format=%s', 'HEAD']).trim();
-  const nameStatus = git(['diff', '--name-status', '-M', from, 'HEAD']);
-  const patches = {};
-  for (const line of nameStatus.split('\n').filter(Boolean)) {
-    const path = line.split('\t').at(-1);
-    if (/(^|\/)package\.json$/.test(path) && !line.startsWith('D')) patches[path] = git(['diff', '-M', from, 'HEAD', '--', path]);
+  const files = gitFiles(git(['diff', '-z', '--name-status', '-M', from, 'HEAD']), git(['diff', '-z', '--numstat', '-M', from, 'HEAD']));
+  // Patches only where a verdict reads them (package.json); a rename diffs both paths so git pairs them as GitHub does.
+  for (const file of files) {
+    if (!/(^|\/)package\.json$/.test(file.filename) || file.status === 'removed') continue;
+    const paths = file.previous_filename ? [file.previous_filename, file.filename] : [file.filename];
+    file.patch = hunks(git(['diff', '-M', from, 'HEAD', '--', ...paths]));
   }
-  const files = gitFiles(nameStatus, git(['diff', '--numstat', '-M', from, 'HEAD']), patches);
   const show = (ref, path) => {
     const result = spawnSync('git', ['show', `${ref}:${path}`], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
     return result.status === 0 ? result.stdout : null;
