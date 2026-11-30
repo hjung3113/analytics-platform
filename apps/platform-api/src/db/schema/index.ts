@@ -20,6 +20,7 @@ export * from './platform-preferences.js';
 export * from './survey-recovery.js';
 export * from './platform-saved-views.js';
 export * from './platform-share-snapshots.js';
+export * from './platform-address-states.js';
 export * from './knowledge.js';
 export * from './improvement.js';
 export * from './log-lifecycle.js';

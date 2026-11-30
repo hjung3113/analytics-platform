@@ -6,5 +6,5 @@
     "rootDir": "../contracts/src",
     "outDir": "dist/share-snapshot-policy"
   },
-  "include": ["../contracts/src/globals.d.ts", "../contracts/src/links/share-snapshot-policy.ts"]
+  "include": ["../contracts/src/globals.d.ts", "../contracts/src/links/share-snapshot-policy.ts", "../contracts/src/links/address-state-server-policy.ts"]
 }

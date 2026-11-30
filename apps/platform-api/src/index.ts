@@ -22,6 +22,7 @@ import { createDrainState, createShutdown } from './lib/shutdown.js';
 import { getStorage } from './lib/storage/factory.js';
 import { createAuditService } from './modules/core/audit/index.js';
 import { createPlatformSystemsSync } from './modules/managed-systems/index.js';
+import { registerAddressStateRetention } from './modules/platform-address-states/index.js';
 import { registerCoreJobs } from './modules/core/jobs/index.js';
 import { registerDashboardJobs } from './modules/dashboard/jobs/index.js';
 import { registerSearchIndexJobs } from './modules/log-knowledge/index.js';
@@ -142,6 +143,7 @@ await registerJobsUnlessDisabled(config.JOBS_DISABLED, jobLog, [
       storage: getStorage(undefined, { log: jobLog }),
       log: jobLog,
     }),
+  () => registerAddressStateRetention(boss, { db: dbHandle.db, log: jobLog }),
   () => registerExcerptPurge(boss, { db: dbHandle.db, log: jobLog }),
   () => registerSearchIndexJobs(boss, { db: dbHandle.db, log: jobLog }),
   () =>

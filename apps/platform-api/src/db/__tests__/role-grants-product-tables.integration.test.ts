@@ -124,6 +124,7 @@ const EXPECTED_GRANTS: Record<string, readonly DmlPrivilege[]> = {
   'knowledge.spec_module': ['SELECT', 'INSERT'],
   'knowledge.spec_sw_change': ['SELECT', 'INSERT'],
   'knowledge.vendor': ['SELECT', 'INSERT', 'UPDATE'],
+  'platform.address_states': ['SELECT', 'INSERT', 'DELETE'],
   'platform.client_errors': ['INSERT'],
   'platform.preferences': ['SELECT', 'INSERT', 'UPDATE'],
   'platform.saved_view_imports': ['SELECT', 'INSERT'],

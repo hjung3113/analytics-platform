@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
+import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import type { BootstrapResult, HttpAdapterOptions } from '@ap/http-adapter';
 import * as bridge from '@ap/feature-bridge';
 import { createRealAssembly, loginHref } from '../http-assembly';
@@ -17,7 +17,8 @@ const adapter = { session: () => ({ user: { id: 'u1' } }) } as unknown as Platfo
 const store = { list: vi.fn(async () => []), getDefaultId: vi.fn(async () => null), save: vi.fn() } as unknown as SavedViewStore;
 const importLocal = vi.fn();
 const shareSnapshots: ShareSnapshotStore = { issue: vi.fn(), open: vi.fn(), revoke: vi.fn() };
-const ready: BootstrapResult = { kind: 'ready', adapter, store, importLocal, shareSnapshots };
+const addressStates: AddressStateStore = { put: vi.fn(), open: vi.fn() };
+const ready: BootstrapResult = { kind: 'ready', adapter, store, importLocal, shareSnapshots, addressStates };
 const empty = { importEnvironment: () => ({ storage: { length: 0, key: () => null, getItem: () => null, setItem: () => undefined }, locks: undefined }) };
 
 function assemblyFor(result: BootstrapResult, extra: Partial<Parameters<typeof createRealAssembly>[0]> = empty) {
@@ -43,7 +44,7 @@ describe('real assembly (#154)', () => {
   it('ready → the adapter, the server-backed SavedViewStore (ADR-0099) and the feature API, with no top-bar tools (ADR-0071)', async () => {
     const outcome = await assemblyFor(ready).create();
     // The adapter is decorated once (notice writes refresh Home, #1106): every other member is the bootstrap's own.
-    expect(outcome).toEqual({ adapter: expect.objectContaining({ session: adapter.session }), topBarTools: null, serverPreferences: true, savedViews: expect.any(Object), shareSnapshots, featureApi: { basePath: '/api/features', onSessionLost: expect.any(Function) }, spaceSystems: expect.any(Function), invalidation: { subscribe: expect.any(Function) } });
+    expect(outcome).toEqual({ adapter: expect.objectContaining({ session: adapter.session }), topBarTools: null, serverPreferences: true, savedViews: expect.any(Object), shareSnapshots, addressStates, featureApi: { basePath: '/api/features', onSessionLost: expect.any(Function) }, spaceSystems: expect.any(Function), invalidation: { subscribe: expect.any(Function) } });
     // The wrapped real store is injected, not the browser-local simulation: its reads reach the HTTP store.
     const injected = (outcome as { savedViews: SavedViewStore }).savedViews;
     await injected.list({ userId: 'u1', menuId: null });

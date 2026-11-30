@@ -171,6 +171,7 @@ import { createSessionState } from './modules/platform-port/session-snapshot.js'
 import type { LoadedSession } from './modules/platform-port/transport.js';
 import { createPlatformPermissionResolver, createRequestReads, holdsPlatformPermission, type RequestReads } from './modules/platform-port/permissions.js';
 import { platformSavedViewRoutes } from './modules/platform-saved-views/index.js';
+import { platformAddressStateRoutes } from './modules/platform-address-states/index.js';
 import { platformShareSnapshotRoutes } from './modules/platform-share-snapshots/index.js';
 import { createSavedViewsService, savedViewsRoutes } from './modules/saved-views/index.js';
 import {
@@ -264,6 +265,8 @@ export interface BuildServerOptions {
   /** Validated snapshot requirements, compared with this server's complete permission registry. */
   menuRequirements?: readonly { id: string; permission: string }[];
   menuSpaces?: ReadonlyMap<string, string>;
+  /** Clock for address-state persistence integration tests. */
+  addressStateNow?: () => number;
   /**
    * Site/room Scope resolver shared by session, checks and dispatch (ADR-0154). Production
    * selects the grant table with a catalog, or the optional HTTP service; synthetic resolvers are test-only.
@@ -1047,6 +1050,15 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     checkService,
     workspaceId,
     db: dbHandle.db,
+  });
+  await app.register(platformAddressStateRoutes, {
+    prefix: PLATFORM_PORT_PREFIX,
+    sessionService,
+    workspaceId,
+    db: dbHandle.db,
+    menuSpaces: opts.menuSpaces,
+    now: opts.addressStateNow,
+    putTier: app.rateLimitConfig.addressStatePut,
   });
   // The business menu ports (#1106 menu-query, #1193 menu-action): one declaration registry that
   // modules contribute to. Registration problems throw here and stop the boot.

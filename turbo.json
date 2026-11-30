@@ -76,6 +76,10 @@
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/app-relative-path.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/result.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/share-snapshot-policy.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/address-state.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/address-state-server-policy.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/menu-slug.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/values/sha256.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/saved-view-policy.ts"
       ]
     },
