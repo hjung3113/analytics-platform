@@ -5,10 +5,11 @@ import { configureApiClient } from '../../../lib/api/client';
 import { HostSeamProvider, type HostSeam } from '../../../lib/host/host-seam';
 import type { ApiTokenItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiTokensScreen, type ApiTokenTableParts, type ApiTokenDrawerParts } from '../ApiTokensScreen';
+import { permissionGrantsListKey } from '../../admin/permissions/useRevokePermission';
 
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ACTOR = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -346,6 +347,28 @@ describe('API token management', () => {
       return original(input, init);
     }));
   }
+  it('announces a failed Actor grant refresh in the same status region present during success', async () => {
+    const original = fetch;
+    let grantStatus = 200;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('/permissions/grants')) return original(input, init);
+      return Promise.resolve(grantStatus === 200
+        ? json({ items: [systemActorGrant] })
+        : json({ code: 'permission.denied', message: 'denied' }, grantStatus));
+    }));
+    mount(true);
+    const panel = within(await screen.findByTestId('service-token-actor-status'));
+    expect(await panel.findByText(/권한 grant: 보유/)).toBeVisible();
+    const status = panel.queryByRole('status');
+
+    grantStatus = 403;
+    await act(() => client.refetchQueries({ queryKey: permissionGrantsListKey }));
+
+    const message = await panel.findByText('권한 상태를 불러오지 못했습니다.');
+    expect(status).toContainElement(message);
+    expect(panel.getByRole('status')).toBe(status);
+    expect(panel.queryByText(/권한 grant: 보유/)).not.toBeInTheDocument();
+  });
   it('keeps token scope unconfirmed while the token query is pending and confirms only the result', async () => {
     rows = [row({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', kind: 'service', actorId: ACTOR, scopes: ['workspace.read'] })];
     let releaseTokens: (() => void) | undefined;

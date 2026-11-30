@@ -67,11 +67,15 @@ export function SystemActorGrantStatus({
       data-testid="service-token-actor-status"
     >
       <p className="text-sm font-medium">{COPY.actorStatusTitle}</p>
-      <p className="text-xs text-text-secondary">{COPY.actorStatusHint}</p>
-      {grants.isPending ? <p className="text-xs text-text-muted">{COPY.loading}</p> : null}
-      {grants.isError ? (
-        <p className="text-xs text-text-danger-label">{COPY.actorStatusError}</p>
-      ) : null}
+      <div>
+        <p className="text-xs text-text-secondary">{COPY.actorStatusHint}</p>
+        <div role="status">
+          {grants.isPending ? <p className="mt-2 text-xs text-text-muted">{COPY.loading}</p> : null}
+          {grants.isError ? (
+            <p className="mt-2 text-xs text-text-danger-label">{COPY.actorStatusError}</p>
+          ) : null}
+        </div>
+      </div>
       {grants.isSuccess
         ? actors.map((actor) => (
             <div
