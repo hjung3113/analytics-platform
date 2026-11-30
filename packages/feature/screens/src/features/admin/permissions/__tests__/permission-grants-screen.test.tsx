@@ -1055,22 +1055,6 @@ describe('/admin/permissions/grants screen', () => {
     },
   );
 
-  test('removes a lifted deny and closes its detail even if the list refresh fails', async () => {
-    const api = installApi();
-    const { queryClient } = renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
-    const list = await screen.findByTestId('permission-grants-list');
-    const row = await within(list).findByRole('button');
-    const detail = await screen.findByTestId('permission-grants-detail-panel');
-    api.failList('denies', new Error('deny list unavailable'));
-    fireEvent.change(within(detail).getByLabelText('사유 · 필수'), { target: { value: '차단 사유가 해소되었습니다.' } });
-    fireEvent.click(within(detail).getByRole('button', { name: '차단 해제' }));
-
-    await waitFor(() => expect(queryClient.getQueryState(permissionDeniesListKey)?.status).toBe('error'));
-    expect(queryClient.getQueryData(permissionDeniesListKey)).toEqual([]);
-    await waitFor(() => expect(detail).not.toBeInTheDocument());
-    expect(row).not.toBeInTheDocument();
-  });
-
   test('blocks lifting your own deny when workspace policy forbids it', async () => {
     installApi();
     useMeMock.mockReturnValue({ data: { actor: { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } } });

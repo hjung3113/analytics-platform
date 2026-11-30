@@ -7,7 +7,7 @@ import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { isApiPathId } from '../../../lib/api/path';
-import { fetchPermissionGroup, permissionGroupsKey, usePermissionGroups, usePermissionGroupWrite, createPermissionGroup, updatePermissionGroup, useArchivePermissionGroup } from '../../../lib/api/permission-groups';
+import { fetchPermissionGroup, permissionGroupsKey, usePermissionGroups, usePermissionGroupWrite, createPermissionGroup, updatePermissionGroup, archivePermissionGroup } from '../../../lib/api/permission-groups';
 import { PERMISSION_REQUESTS_PAGE_COPY as PERMISSION_REQUEST_COPY } from '../../../lib/copy/permission-requests';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
@@ -61,29 +61,26 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
   const [draft, setDraft] = useState(() => draftOf(group));
   const declared = useDeclaredCapabilities();
   const { key } = useIdempotencyKey(JSON.stringify({ id: group?.id, version: group?.updated_at, draft }));
-  const mutation = usePermissionGroupWrite(async () => {
+  const mutation = usePermissionGroupWrite(async (action: 'save' | 'archive') => {
+    if (group && action === 'archive') return archivePermissionGroup(group.id, { expected_updated_at: group.updated_at }, key);
     if (group) return updatePermissionGroup(group.id, updatePermissionGroupSchema.parse({ ...draft, expected_updated_at: group.updated_at }), key);
     return createPermissionGroup(createPermissionGroupSchema.parse({ ...draft, kind: 'operator' }), key);
   });
-  const archive = useArchivePermissionGroup();
-  const pending = mutation.isPending || archive.isPending;
-  const error = mutation.error ?? archive.error;
-  const onError = (failure: Error) => { if (failure instanceof ApiError && failure.code === 'conflict.stale_write') onStale?.(); };
   const body = <div className="flex flex-col gap-5 break-keep">
     {stale ? <p role="alert">{PERMISSION_REQUEST_COPY.staleWrite}</p> : null}
-    {editing ? <GroupEditorFields kind={group?.kind ?? 'operator'} draft={draft} onChange={setDraft} declared={declared} disabled={pending} /> : group ? <>
+    {editing ? <GroupEditorFields kind={group?.kind ?? 'operator'} draft={draft} onChange={setDraft} declared={declared} disabled={mutation.isPending} /> : group ? <>
       <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.kind[group.kind]}</PanelSectionTitle><FieldRow label={COPY.description} inset="none">{group.description ?? '—'}</FieldRow>
       <FieldRow label={COPY.creator} inset="none">{group.owner.display_name}</FieldRow>
       {group.kind === 'personal' ? <FieldRow label={COPY.sharedWith} inset="none">{group.shared_with.map(actor => actor.display_name).join(', ') || COPY.none}</FieldRow> : <FieldRow label={COPY.grants} inset="none">{COPY.grantValue(group.grant_count)}</FieldRow>}
       <FieldRow label={COPY.updated} inset="none">{formatDate(group.updated_at)}</FieldRow></section>
       <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.count(group.capabilities.length)}</PanelSectionTitle><ul className="flex flex-col gap-1.5 text-sm">{group.capabilities.map(capability => <li key={capability} className="flex flex-wrap items-baseline gap-2">{getCapabilityDisplayLabel(capability, declared)} <span className="font-mono text-xs text-text-muted">{capability}</span></li>)}</ul></section><p className="text-xs text-text-secondary">{COPY.nonRetroactive}</p>
     </> : null}
-    {error ? <p role="alert">{mapUnknownError(error).message}</p> : null}
+    {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error).message}</p> : null}
   </div>;
   const footer = <div className="flex justify-end gap-2">
-    <Button variant="secondary" disabled={pending} onClick={onClose}>{editing ? COPY.cancel : COPY.close}</Button>
-    {editing ? <Button disabled={pending || !draft.name.trim() || !draft.capabilities.length || draft.capabilities.length > PERMISSION_BATCH_MAX_ITEMS} onClick={() => mutation.mutate(undefined, { onSuccess: onClose, onError })}>{COPY.save}</Button> : group?.can_edit ? <><Button variant="secondary" disabled={pending} onClick={() => archive.mutate({ id: group.id, body: { expected_updated_at: group.updated_at }, idempotencyKey: key }, { onSuccess: onClose, onError })}>{COPY.archive}</Button><Button disabled={pending} onClick={() => { archive.reset(); setEditing(true); }}>{COPY.edit}</Button></> : null}
+    <Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>{editing ? COPY.cancel : COPY.close}</Button>
+    {editing ? <Button disabled={mutation.isPending || !draft.name.trim() || !draft.capabilities.length || draft.capabilities.length > PERMISSION_BATCH_MAX_ITEMS} onClick={() => mutation.mutate('save', { onSuccess: onClose, onError: error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') onStale?.(); } })}>{COPY.save}</Button> : group?.can_edit ? <><Button variant="secondary" disabled={mutation.isPending} onClick={() => mutation.mutate('archive', { onSuccess: onClose, onError: error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') onStale?.(); } })}>{COPY.archive}</Button><Button onClick={() => setEditing(true)}>{COPY.edit}</Button></> : null}
   </div>;
-  const parts = { title: group?.name ?? COPY.create, body, footer, requestClose: () => { if (!pending) onClose(); } };
+  const parts = { title: group?.name ?? COPY.create, body, footer, requestClose: () => { if (!mutation.isPending) onClose(); } };
   return renderDetail ? renderDetail(parts) : <aside className="flex flex-col gap-5 p-6"><PanelSectionTitle>{parts.title}</PanelSectionTitle>{body}{footer}</aside>;
 }
