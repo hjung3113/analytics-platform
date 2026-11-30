@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, SHARE_SNAPSHOT_TTL_MS, spaceId, type MenuViewPanels, type PanelInstance, type ShareSnapshotStore } from '@ap/contracts';
+import { addressStateId, groupId, SHARE_SNAPSHOT_TTL_MS, spaceId, type AddressStateStore, type MenuViewPanels, type PanelInstance, type ShareSnapshotStore } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
 import { createBasePathLocation, createRegistry, I18nProvider, PlatformProvider, useSavedViewPanels, useSavedViewSupport } from '@ap/kernel';
 import * as kernelHost from '@ap/kernel/host';
@@ -72,6 +72,46 @@ describe.each([
   ['query bar', '/mars/query'],
 ])('ShareControl in the %s', (_name, path) => {
   const url = `${path}?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&grain=day&returnTo=%2Forigin&variant=b&x=1`;
+
+  it('copies the address only after its put is acknowledged', async () => {
+    const user = userEvent.setup();
+    const writeText = clipboard(async () => undefined);
+    let acknowledge!: () => void;
+    const put = vi.fn<AddressStateStore['put']>(href => new Promise(resolve => {
+      acknowledge = () => resolve({ ok: true, value: { id: addressStateId(href) } });
+    }));
+    window.history.replaceState(null, '', url);
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} addressMode="state"
+      addressStates={{ put, open: vi.fn() }}><Probe /><GlobalContextBar /></PlatformProvider></I18nProvider>);
+    await user.click(chevron());
+    await user.click(screen.getByRole('menuitem', { name: /^주소 복사/ }));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(screen.getByText('주소를 저장하는 중입니다…')).toBeInTheDocument();
+    expect(writeText).not.toHaveBeenCalled();
+    act(acknowledge);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(window.location.href));
+    expect(new URL(window.location.href).searchParams.get('s')).toMatch(/^[0-9A-Za-z]{16}$/);
+  });
+
+  it('shows the failed copy feedback and can retry a refused put', async () => {
+    const user = userEvent.setup();
+    const writeText = clipboard(async () => undefined);
+    let refuse!: () => void;
+    const put = vi.fn<AddressStateStore['put']>()
+      .mockImplementationOnce(() => new Promise(resolve => { refuse = () => resolve({ ok: false, reason: 'conflict' }); }))
+      .mockImplementation(async href => ({ ok: true, value: { id: addressStateId(href) } }));
+    window.history.replaceState(null, '', url);
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} addressMode="state"
+      addressStates={{ put, open: vi.fn() }}><Probe /><GlobalContextBar /></PlatformProvider></I18nProvider>);
+    await user.click(chevron());
+    await user.click(screen.getByRole('menuitem', { name: /^주소 복사/ }));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    act(refuse);
+    const failure = await screen.findByRole('dialog', { name: '주소를 복사하지 못했습니다.' });
+    expect(writeText).not.toHaveBeenCalled();
+    await user.click(within(failure).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(window.location.href));
+  });
 
   it('is a named group with the exact button names, and the main button is described by the applied-only rule', () => {
     mount(url);

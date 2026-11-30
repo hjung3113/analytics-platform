@@ -1,30 +1,40 @@
 import { defineConfig } from '@playwright/test';
 import config from './playwright.config';
+import { parsePort } from './tests-real/port';
 
-
-/** #809: same rule as `E2E_PORT` in playwright.config.ts (`E2E_BASE_PATH_PORT`, default 4191). */
-const parsePort = (name: string, fallback: number): number => {
-  const raw = process.env[name];
-  if (raw === undefined) return fallback;
-  const port = /^[0-9]+$/.test(raw) ? Number.parseInt(raw, 10) : 0;
-  if (port < 1 || port > 65535) throw new Error(`${name} must be an integer port in 1..65535, got ${JSON.stringify(raw)}`);
-  return port;
-};
 const PORT = parsePort('E2E_BASE_PATH_PORT', 4191);
+const STATE_PORT = parsePort('E2E_BASE_PATH_STATE_PORT', 4193);
+if (PORT === STATE_PORT) throw new Error('E2E_BASE_PATH_PORT and E2E_BASE_PATH_STATE_PORT must be different ports.');
 const BASE = '/analytics-platform/demo/';
+const origin = (port: number) => `http://127.0.0.1:${port}`;
+const staticStateTest = /static mock preview/;
 
-/** Separate mock build/preview: default root-path E2E and its dev server stay unchanged. */
+/** Exercise both address formats with independent builds under the same deployment base. */
 export default defineConfig({
   ...config,
+  projects: [
+    { name: 'base-path', grepInvert: staticStateTest, use: { baseURL: origin(PORT) } },
+    { name: 'base-path-state', grep: staticStateTest, use: { baseURL: origin(STATE_PORT) } },
+  ],
   testIgnore: [],
   testMatch: 'base-path.spec.ts',
   outputDir: './test-results/base-path',
   reporter: [['list'], ['./contract-reporter.ts', { outputDir: './contract-report/base-path' }]],
-  use: { ...config.use, baseURL: `http://127.0.0.1:${PORT}`, permissions: ['clipboard-read', 'clipboard-write'] },
-  webServer: {
-    command: `AP_BASE_PATH=${BASE} pnpm --filter @ap/platform-web exec vite build --mode mock --outDir dist/base-path && AP_BASE_PATH=${BASE} pnpm --filter @ap/platform-web exec vite preview --outDir dist/base-path --host 127.0.0.1 --port ${PORT} --strictPort`,
-    url: `http://127.0.0.1:${PORT}${BASE}`,
+  use: { ...config.use, permissions: ['clipboard-read', 'clipboard-write'] },
+  webServer: [
+    previewServer(PORT, 'v1', 'dist/base-path'),
+    previewServer(STATE_PORT, 'state', 'dist/base-path-state'),
+  ],
+});
+
+function previewServer(port: number, mode: 'state' | 'v1', outDir: string) {
+  const vite = 'pnpm --config.verify-deps-before-run=false --filter @ap/platform-web exec vite';
+  return {
+    command: `${vite} build --mode mock --outDir ${outDir} && ${vite} preview --mode mock --outDir ${outDir} --host 127.0.0.1 --port ${port} --strictPort`,
+    url: origin(port) + BASE,
+    // Deliberately build the state preview under development NODE_ENV so the test catches any split with middleware activation.
+    env: { AP_BASE_PATH: BASE, AP_E2E_ADDRESS_MODE: mode, NODE_ENV: mode === 'state' ? 'development' : 'production' },
     reuseExistingServer: false,
     timeout: 120_000,
-  },
-});
+  };
+}
