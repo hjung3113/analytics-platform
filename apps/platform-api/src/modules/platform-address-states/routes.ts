@@ -28,6 +28,12 @@ interface Options {
 
 class PutLimit extends Error {}
 
+/** Fastify content-type-parser errors (`FST_ERR_CTP_*`): 415 media type, 413 body size, 400 content length. */
+const isBodyParserRefusal = (error: unknown) => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && code.startsWith('FST_ERR_CTP_');
+};
+
 export const platformAddressStateRoutes: FastifyPluginAsync<Options> = async (app, opts) => {
   const service = createAddressStateService(opts);
   const limitDefault = app.rateLimit().bind(app);
@@ -46,13 +52,15 @@ export const platformAddressStateRoutes: FastifyPluginAsync<Options> = async (ap
 
   app.post('/address-states/commands', {
     config: { rateLimit: false },
-    // Fastify refuses an oversized body before any hook below reads the command. Charge the ordinary tier on every
-    // error path; the limiter runs once per request, so a request a hook already charged is not charged again.
+    // Fastify's body parser refuses an unsupported media type or an oversized body before any hook below reads the
+    // command, so those refusals are charged here. Every other error keeps its own answer: a DB timeout stays 503.
     errorHandler: async (error, req, reply) => {
-      try {
-        await limitDefault(req, reply);
-      } catch (limited) {
-        return platformErrorHandler(limited as Error, req, reply);
+      if (isBodyParserRefusal(error)) {
+        try {
+          await limitDefault(req, reply);
+        } catch (limited) {
+          return platformErrorHandler(limited as Error, req, reply);
+        }
       }
       return platformErrorHandler(error, req, reply);
     },
