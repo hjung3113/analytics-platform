@@ -1003,28 +1003,25 @@ describe('HW Time approved stepped workspace', () => {
     expect(config().pins.moduleMotions).toBe(false);
     expect(config().ids).toContain('moduleMotions');
   });
-  it('double-click opens the selected point trend, single click only selects, and step 1 activation drills to the type', async () => {
-    await renderOverview();
-    fireEvent.click(screen.getByRole('button', { name: 'select hw-current MEM-PHOTO-0103' }));
-    expect(new URLSearchParams(window.location.search).get('row')).toBe('MEM-PHOTO-0103');
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103' })); await settle();
-    expect(new URLSearchParams(window.location.search).get('moduleType')).toBe('PM');
-    expect(chart('hw-previous').activeCategory).toBe('MEM-PHOTO-0103');
-    fireEvent.click(screen.getByRole('button', { name: 'select hw-current MEM-PHOTO-0103 · PM1' }));
-    expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull();
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103 · PM1' }));
-    await screen.findByTestId('hw-overview-trend');
-    expect(config().ids).toContain('trend'); expect(config().placement.trend).toBeUndefined();
-    expect(chart().activation).toBe('dblclick');
-    expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull();
-    expect(requests.find(request => request.endpoint === 'hwTime.runs')?.params).toMatchObject({ drillModule: 'PM1', drillMotion: 'Chuck' });
+  it.each([
+    ['type', '', 'MEM-PHOTO-0103', 'moduleType', 'PM'],
+    ['Motion', '&moduleType=PM', 'MEM-PHOTO-0103 · PM1', 'drillMotion', 'Chuck'],
+    ['Module', '&moduleType=PM&drillMotion=Pump', 'MEM-PHOTO-0103 · PM1', 'drillModule', 'PM1'],
+  ])('selects with one click and drills to %s with a double-click', async (_level, search, row, key, value) => {
+    await renderOverview(search);
+    const page = () => new URLSearchParams(window.location.search);
+    fireEvent.click(screen.getByRole('button', { name: `select hw-current ${row}` }));
+    expect(page().get('row')).toBe(row);
+    expect(page().get(key)).toBeNull();
+
+    fireEvent.doubleClick(screen.getByRole('button', { name: `activate hw-current ${row}` }));
+    await settle();
+    expect(page().get(key)).toBe(value);
+    expect(chart('hw-previous').activeCategory).toBe(row);
   });
-  it.each(['double-click', 'point action'])('re-reveals the same target after returning to the main tab via %s', async activation => {
+  it('re-reveals the same trend target from the point menu after returning to the main tab', async () => {
     await renderOverview('&moduleType=PM');
-    const open = () => {
-      if (activation === 'double-click') fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103 · PM1' }));
-      else fireEvent.click(screen.getByRole('button', { name: 'point action hw-current trend' }));
-    };
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'point action hw-current trend' }));
     open();
     await screen.findByTestId('hw-overview-trend');
     await waitFor(() => expect(screen.getByRole('tab', { name: 'trend' }).getAttribute('aria-selected')).toBe('true'));
@@ -1041,7 +1038,7 @@ describe('HW Time approved stepped workspace', () => {
   });
   it('offers the same drill and trend actions to keyboard point selection', async () => {
     await renderOverview('&moduleType=PM');
-    expect(chart().actions).toEqual(['HTM 추세 열기', 'Chuck로 내려가기']);
+    expect(chart().actions).toEqual(['Chuck로 내려가기', 'HTM 추세 열기']);
     fireEvent.click(screen.getByRole('button', { name: 'point action hw-current drill' })); await settle();
     expect(new URLSearchParams(window.location.search).get('drillMotion')).toBe('Chuck');
     expect(config().ids).not.toContain('trend');
@@ -1068,12 +1065,14 @@ describe('HW Time approved stepped workspace', () => {
       expect(search().get('trendRange')).toBe('09-23/09-25');
     });
   });
-  it.each(['double-click', 'point action'])('step 4 %s opens the previous point trend while pinned scatter follows the drill', async activation => {
+  it('step 4 point menu opens the previous point trend while pinned scatter follows the drill', async () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM2&pins=scatter');
     await screen.findByTestId('hw-overview-trend');
     await screen.findByTestId('hw-overview-scatter');
-    if (activation === 'double-click') fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-previous MEM-PHOTO-0103 · PM1' }));
-    else fireEvent.click(screen.getByRole('button', { name: 'point action hw-previous trend' }));
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-previous MEM-PHOTO-0103 · PM1' }));
+    expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM2');
+    expect(within(screen.getByTestId('hw-overview-trend')).getByRole('heading', { name: 'PM2 · Pump 일 평균' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'point action hw-previous trend' }));
     await waitFor(() => expect(within(screen.getByTestId('hw-overview-trend')).getByRole('heading', { name: 'PM1 · Pump 일 평균' })).toBeTruthy());
     expect(new URLSearchParams(window.history.state.apHidden.pairs).get('trend')).toBe('PM1/Pump');
     expect(requests.filter(request => request.endpoint === 'hwTime.runs').map(request => request.params)).toEqual([

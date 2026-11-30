@@ -113,6 +113,17 @@ it('opens under the activated bar, checks the default and excludes unavailable b
   expect(chart().querySelector('[aria-haspopup="menu"]')).toHaveStyle('--basis-left: 48px; --basis-top: 96px; --basis-height: 16px; --basis-width: 120px');
   expect(onActivate).not.toHaveBeenCalled();
 });
+it('can activate directly on a bar double-click and still offer the basis through the point picker', async () => {
+  const onActivate = vi.fn();
+  mount({ frameProps: { pointActivation: { on: 'dblclick', onActivate, skipBasisOnDoubleClick: true } } });
+  await screen.findByRole('img');
+  activate(1);
+  expect(onActivate).toHaveBeenCalledWith({ x: 'Vent', seriesId: 'duration', value: 5 });
+  expect(screen.queryByRole('menuitemradio', { name: 'Recipe' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: '선택 지점 실행' }));
+  expect(screen.getByRole('menuitemradio', { name: 'Recipe' })).toBeInTheDocument();
+});
 it('enters the selected basis with one history push', async () => {
   mount();
   await screen.findByRole('img');

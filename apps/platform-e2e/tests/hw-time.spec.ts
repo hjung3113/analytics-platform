@@ -440,7 +440,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     });
   }
 
-  test('step-1 activation drills, step-2 activation offers the basis, and pinned scatter follows the drill', async ({ page }) => {
+  test('point activation drills through steps 1–3, and the point menu opens trend', async ({ page }) => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
     const firstTools = await selectPoint(page, 'MEM-PHOTO-0103');
     await firstTools.getByRole('button', { name: '선택 지점 실행' }).click();
@@ -449,25 +449,40 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect(panel(page, 'previous')).toContainText('설비별 Module 타입 평균');
 
     const motionRow = 'MEM-PHOTO-0103 · PM1';
-    const motionTools = await selectPoint(page, motionRow);
-    await motionTools.getByRole('button', { name: '선택 지점 실행' }).click();
-    const basis = page.getByRole('menu', { name: '나누기 기준', exact: true });
-    await expect(basis.getByRole('menuitemradio', { name: '일별', exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(basis).toBeHidden();
-    expect(query(page).get('drillMotion')).toBeNull();
-    if (await motionTools.isVisible()) await page.keyboard.press('Escape');
-
     const trendTools = await selectPoint(page, motionRow);
+    expect(query(page).get('drillMotion')).toBeNull();
     await trendTools.getByRole('button', { name: '지점 동작' }).click();
-    await page.getByRole('menuitem', { name: 'HTM 추세 열기', exact: true }).click();
+    const trendAction = page.getByRole('menuitem', { name: 'HTM 추세 열기', exact: true });
+    const actions = page.getByRole('menu').filter({ has: trendAction }).getByRole('menuitem');
+    await expect(actions.nth(0)).toHaveAccessibleName('Chuck로 내려가기');
+    await expect(actions.nth(1)).toHaveAccessibleName('HTM 추세 열기');
+    await trendAction.click();
     if (await trendTools.isVisible()) await page.keyboard.press('Escape');
     await expect(panel(page, 'trend').getByRole('img', { name: /^추세:/ })).toBeVisible();
     expect(query(page).get('drillModule')).toBeNull();
     await add(page, '분포');
     await expect(panel(page, 'scatter').getByRole('img', { name: '분포', exact: true })).toBeVisible();
-    await drill(page, 'PM/Chuck');
-    await drill(page, 'PM/Chuck/PM1');
+    await workspace(page).getByRole('tab').and(page.locator('[data-tab-panel-id="current"]')).click();
+
+    const motionTools = await selectPoint(page, motionRow);
+    await motionTools.getByRole('button', { name: '선택 지점 실행' }).click();
+    const basis = page.getByRole('menu', { name: '나누기 기준', exact: true });
+    await expect(basis.getByRole('menuitemradio', { name: '일별', exact: true })).toBeVisible();
+    const mark = await panel(page, 'current').getByRole('group', { name: '차트 지점', exact: true })
+      .locator('[aria-haspopup="menu"][style*="--basis-left"]').boundingBox();
+    if (!mark) throw new Error('The selected Motion bar has no pointer target');
+    await page.keyboard.press('Escape');
+    await expect(basis).toBeHidden();
+    if (await motionTools.isVisible()) await page.keyboard.press('Escape');
+    await expect(motionTools).toBeHidden();
+    expect(query(page).get('drillMotion')).toBeNull();
+    await page.mouse.dblclick(mark.x + mark.width / 2, mark.y + mark.height / 2);
+    await expect.poll(() => query(page).get('drillMotion')).toBe('Chuck');
+
+    const moduleTools = await selectPoint(page, motionRow);
+    await moduleTools.getByRole('button', { name: '선택 지점 실행' }).click();
+    if (await moduleTools.isVisible()) await page.keyboard.press('Escape');
+    await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
     // Added and pinned panels join the main chart group as tabs (#2431 capture fix), so the pinned scatter is one tab away.
     const scatterTab = workspace(page).getByRole('tab', { name: '분포', exact: true });
     await scatterTab.click();

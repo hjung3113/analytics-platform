@@ -148,7 +148,7 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
   const required = depth === 1 ? filter.types.map(type => type.id) : [typeId!];
   const statuses = useMemo(() => data ? chartStatuses(data, lang) : null, [data, lang]);
   const title = barsTitle({ depth, typeId, motionId, moduleId, previous, allMotions });
-  const drillLevel = HW_TIME_DRILL.levels[depth - 1]?.key;
+  const drillLevel = previous ? undefined : HW_TIME_DRILL.levels[depth - 1]?.key;
   const drillValue = (point: ChartPoint) => depth === 3 ? point.x.split(' · ')[1]! : point.seriesId;
   const drill = (point: ChartPoint) => {
     if (!drillLevel) return;
@@ -156,7 +156,6 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
     setPage({ ...later, ...(depth === 1 && { [MOTION_BASIS_KEY]: null }), [drillLevel]: drillValue(point), row: point.x, trend: null, focus: null });
   };
   const openTrend = (point: ChartPoint) => {
-    if (depth === 1) { drill(point); return; }
     const module = depth === 4 ? moduleId : point.x.split(' · ')[1];
     if (module && typeForTrend(filter.types, `${module}/${point.seriesId}`, typeId)) onOpenTrend(`${module}/${point.seriesId}`, point.x);
   };
@@ -181,8 +180,8 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
   const chartOptions = options.map(option => option.id === 'group' ? { ...option, hidden: depth === 1 || depth === 4 } : option);
   const pointActions = (point: ChartPoint) => {
     const actions: ChartPointAction[] = [];
-    if (depth > 1) actions.push({ id: 'trend', label: m('openTrend'), onSelect: openTrend });
     if (drillLevel) actions.push({ id: 'drill', label: m('drillTo', { value: drillValue(point) }), onSelect: drill });
+    if (depth > 1) actions.push({ id: 'trend', label: m('openTrend'), onSelect: openTrend });
     return actions;
   };
   let chartId = previous ? 'hw-previous' : 'hw-current';
@@ -191,7 +190,7 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
   // The panel options open the chart's tool row (#2459, owner-confirmed variant B): the inline values say the state, so no chip row.
   const toolbarStart = !previous && !allMotions ? <PanelOptions options={chartOptions} values={values} onChange={onChange} /> : undefined;
-  const nextAnalysisPointDrill = !previous && drillLevel ? { level: drillLevel, value: drillValue } : undefined;
+  const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue } : undefined;
   const sourceMotion = allMotions ? null : motionId;
   const sourceColumns = useRawTableColumns(levelOf(moduleId, sourceMotion), sourceMotion, filter.motions, { projected: true });
   const sourceRows: NextAnalysisRows<HwTimeTableParams, HwTimeTableRow> | undefined = analysisSelectionOutput && moduleId ? {
@@ -221,7 +220,7 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
         valueLabels: 'both',
       }} emphasisFocus="none" size="fill" fillMin={CHART_FILL_MIN}
       canApplyRange={false} reaggregation="sum" pointStatus={statusOf}
-      pointActivation={depth < 4 ? { on: 'dblclick', onActivate: openTrend } : undefined} pointActions={pointActions} />
+      pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />
   </div>;
   return matricesView(queries, required, body);
 }
