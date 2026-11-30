@@ -2,6 +2,7 @@ import { stripDetailExpansion } from '../links/detail-expansion';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortCache } from '../scope/selection-port-cache';
 import { createScopeSelectorRequest } from '../scope/scopeSelectorRequest';
+import { addressPath, addressStateReference, clearAddressStateCache, createAddressStateLocation } from '../context/address-state-location';
 import { createBrowserLocation, type PlatformLocation } from '../context/location';
 import { createPaletteFocus, useFocusGate } from '../context/paletteFocus';
 import { createPageNavigation } from '../context/pageNavigation';
@@ -10,7 +11,7 @@ import { stripReturnToFromUrl } from '../links/return-to';
 import { createSavedViewChanges } from '../saved-view/my-menus';
 import { createRefreshEpochs } from '../query/refresh-epochs';
 import { createQueryClient, invalidateEndpoints, removeOtherGenerations, startQueryEngine, type QueryEngine } from '../query/query-engine';
-import { CUSTOM_GROUP_AXIS, menuPermissions, type EquipmentAxisDescriptor, type JsonValue, type ModuleScopedId, type Permission, type PlatformAdapter, type QueryHistoryStore, type SavedViewStore, type ShareSnapshotStore, type SpaceDef, type SpaceId } from '@ap/contracts';
+import { CUSTOM_GROUP_AXIS, menuPermissions, type AddressStateStore, type EquipmentAxisDescriptor, type JsonValue, type ModuleScopedId, type Permission, type PlatformAdapter, type QueryHistoryStore, type SavedViewStore, type ShareSnapshotStore, type SpaceDef, type SpaceId } from '@ap/contracts';
 import type { PlatformSlots, Recent, Toast, ToastOptions } from './types';
 import { PreferenceContext, usePreferenceState } from './preferenceContext';
 import { createPreferenceController } from './preferenceController';
@@ -64,7 +65,8 @@ const withoutToast = (id: number) => (held: ToastList): ToastList => held.list.s
 
 /** Fallback tab-session id when sessionStorage is unavailable (privacy mode, tests). One per JS runtime. */
 let fallbackUsageSession: string | null = null;
-export function PlatformProvider({ adapter, registry, location = browserLocation, slots = NO_SLOTS, equipmentAxes = NO_EQUIPMENT_AXES, queryHistory, savedViews, shareSnapshots, spaceIdMigrations, serverPreferences = false, children }: { serverPreferences?: boolean; spaceIdMigrations?: Readonly<Record<string, string>>; queryHistory?: QueryHistoryStore; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; equipmentAxes?: readonly EquipmentAxisDescriptor[]; location?: PlatformLocation; adapter: PlatformAdapter; registry: Registry; slots?: PlatformSlots; children: ReactNode }) {
+export function PlatformProvider({ adapter, registry, location: baseLocation = browserLocation, slots = NO_SLOTS, equipmentAxes = NO_EQUIPMENT_AXES, queryHistory, savedViews, shareSnapshots, addressMode = 'v1', addressStates, spaceIdMigrations, serverPreferences = false, children }: { addressMode?: 'state' | 'v1'; addressStates?: AddressStateStore; serverPreferences?: boolean; spaceIdMigrations?: Readonly<Record<string, string>>; queryHistory?: QueryHistoryStore; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; equipmentAxes?: readonly EquipmentAxisDescriptor[]; location?: PlatformLocation; adapter: PlatformAdapter; registry: Registry; slots?: PlatformSlots; children: ReactNode }) {
+  if (addressMode === 'state' && !addressStates) throw new Error('State address mode requires addressStates');
   if (equipmentAxes.some(axis => axis.id === CUSTOM_GROUP_AXIS)) throw new Error(`Equipment axis "${CUSTOM_GROUP_AXIS}" is reserved for platform custom groups`);
   const { menuById } = registry;
   // The Registry never sees `equipmentAxes`, so a Condition preset naming an unknown axis surfaces here (06 §6.4, ADR-0083).
@@ -103,13 +105,44 @@ export function PlatformProvider({ adapter, registry, location = browserLocation
   const queryEngine = useMemo((): QueryEngine => ({ client: queryClient, gen }), [queryClient, gen]);
   useLayoutEffect(() => { removeOtherGenerations(queryClient, gen); }, [queryClient, gen]);
   useEffect(() => startQueryEngine(queryClient), [queryClient]);
+  const can = useCallback((p: Permission | ModuleScopedId) => user.permissions.includes(p), [user]);
+  // Space entry gate (06 §9.1): a space without permission is open to every signed-in user.
+  const canEnter = useCallback((space: SpaceDef) => !space.permission || can(space.permission), [can]);
+  // A global utility menu skips space entry; a space menu still has to pass it.
+  const enters = useCallback((menu: MenuEntry) => {
+    const space = registry.spaceOf(menu);
+    return space === null || canEnter(space);
+  }, [registry, canEnter]);
+  // An unregistered id is not openable (06 §22, ADR-0158): `false`, never a throw.
+  const canOpen = useCallback((menuId: string) => {
+    if (!registry.has(menuId)) return false;
+    const menu = menuById(menuId);
+    return menuPermissions(menu).every(can) && enters(menu);
+  }, [registry, menuById, can, enters]);
+
+  const addressState = useMemo(() => {
+    if (addressMode !== 'state' || !addressStates) return undefined;
+    return createAddressStateLocation({
+      location: baseLocation, store: addressStates, userId,
+      canStore: href => { const route = registry.matchRoute(addressPath(href)); return !!route && canOpen(route.menu.id); },
+      samePath: (a, b) => addressPath(registry.canonicalHref(a)) === addressPath(registry.canonicalHref(b)),
+      isCurrent: () => revisions.get() === revision && adapter.session() === session,
+    });
+  }, [addressMode, addressStates, baseLocation, userId, registry, canOpen, revisions, revision, adapter, session]);
+  const previousAddressUser = useRef(userId);
+  useLayoutEffect(() => {
+    if (previousAddressUser.current !== userId && addressMode === 'state') clearAddressStateCache(baseLocation, previousAddressUser.current);
+    previousAddressUser.current = userId;
+  }, [baseLocation, userId, addressMode]);
+  useEffect(() => addressState?.start(), [addressState]);
+  const location = addressState?.location ?? baseLocation;
   const [initialUrl] = useState(() => location.read() ?? '');
   const [scopeSelector] = useState(createScopeSelectorRequest);
   const [{ pageNavigation, paletteFocus, switcherFocus }] = useState(() => {
     const paletteFocus = createPaletteFocus({ cancel: () => pageNavigation.cancel(), notify: () => pageNavigation.notify() });
     // Reopening the switcher must not cancel an arrival that is still resolving: it keeps its title focus.
     const switcherFocus = createPaletteFocus({ cancel: () => {}, notify: () => pageNavigation.notify() });
-    const pageNavigation = createPageNavigation(initialUrl, () => paletteFocus.isBlocked() || switcherFocus.isBlocked(), registry.canonicalHref);
+    const pageNavigation = createPageNavigation(initialUrl, () => paletteFocus.isBlocked() || switcherFocus.isBlocked(), href => addressState && addressStateReference(href) ? href : registry.canonicalHref(href));
     return { pageNavigation, paletteFocus, switcherFocus };
   });
   // Server preferences (opt-in): one controller per adapter / user / revision, so an old generation can never apply to a new one.
@@ -290,21 +323,6 @@ export function PlatformProvider({ adapter, registry, location = browserLocation
     return () => window.removeEventListener('online', retry);
   }, [failure, preferences]);
 
-  const can = useCallback((p: Permission | ModuleScopedId) => user.permissions.includes(p), [user]);
-  // Space entry gate (06 §9.1): a space without permission is open to every signed-in user.
-  const canEnter = useCallback((space: SpaceDef) => !space.permission || can(space.permission), [can]);
-  // A global utility menu skips space entry; a space menu still has to pass it.
-  const enters = useCallback((menu: MenuEntry) => {
-    const space = registry.spaceOf(menu);
-    return space === null || canEnter(space);
-  }, [registry, canEnter]);
-  // An unregistered id is not openable (06 §22, ADR-0158): `false`, never a throw.
-  const canOpen = useCallback((menuId: string) => {
-    if (!registry.has(menuId)) return false;
-    const menu = menuById(menuId);
-    return menuPermissions(menu).every(can) && enters(menu);
-  }, [registry, menuById, can, enters]);
-
   // Permission-visible menus grouped by their space; membership lives on the group, never the menu.
   const spaceMenus = useMemo(() => {
     const map = new Map<SpaceId, MenuEntry[]>();
@@ -393,13 +411,13 @@ export function PlatformProvider({ adapter, registry, location = browserLocation
   const homeTodo = slots.homeTodo ?? null;
   const value = useMemo((): AppValue => ({
     pub: {
-      registry, adapter, location, absoluteUrl, equipmentAxes, queryHistoryStore: queryHistory, savedViewStore: savedViews, shareSnapshotStore: shareSnapshots,
+      registry, adapter, location, absoluteUrl, equipmentAxes, queryHistoryStore: queryHistory, savedViewStore: savedViews, shareSnapshotStore: shareSnapshots, ...(addressState && { ensureAddressStored: addressState.ensureAddressStored }),
       session, user, revision, isCurrentGeneration, refreshEpochs, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
-    internal: { sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, recordVisit, rememberScope, spaceIdMigrations },
+    internal: { sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, recordVisit, rememberScope, spaceIdMigrations },
   }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
-    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, recordVisit, rememberScope, spaceIdMigrations]);
+    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, recordVisit, rememberScope, spaceIdMigrations]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>
@@ -407,7 +425,7 @@ export function PlatformProvider({ adapter, registry, location = browserLocation
         <OverlayContext.Provider value={overlay}>
           <RecentContext.Provider value={recent}>
             <PreferenceContext.Provider value={preferences}>
-              {preferences ? <ServerLanguage><MainScreenProvider app={value}>{children}</MainScreenProvider></ServerLanguage> : <MainScreenProvider app={value}>{children}</MainScreenProvider>}
+              {preferences ? <ServerLanguage><MainScreenProvider key={addressState ? gen : undefined} app={value}>{children}</MainScreenProvider></ServerLanguage> : <MainScreenProvider key={addressState ? gen : undefined} app={value}>{children}</MainScreenProvider>}
             </PreferenceContext.Provider>
           </RecentContext.Provider>
         </OverlayContext.Provider>

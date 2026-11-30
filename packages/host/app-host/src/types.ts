@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { PlatformAdapter, QueryHistoryStore, EquipmentAxisDescriptor, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
+import type { AddressStateStore, PlatformAdapter, QueryHistoryStore, EquipmentAxisDescriptor, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import type { PlatformSlots, Registry } from '@ap/kernel';
 import type { CreateRegistryInput } from './build-registry';
 
@@ -11,7 +11,7 @@ export type EndpointInvalidationSource = { subscribe: (listener: (endpointIds: r
  * store (browser-local or server-backed). `shareSnapshots` provides the optional short-link store. `serverPreferences: true` keeps the user's preferences on the server through the adapter's
  * preference ports (ADR-0098); `invalidation` is `EndpointInvalidationSource`. Domain-free: an app extends this type with what only it reads.
  */
-export type HostAssembly = { adapter: PlatformAdapter; topBarTools: ReactNode; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; serverPreferences?: boolean; invalidation?: EndpointInvalidationSource };
+export type HostAssembly = { adapter: PlatformAdapter; topBarTools: ReactNode; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; addressMode?: 'v1' | 'state'; addressStates?: AddressStateStore; serverPreferences?: boolean; invalidation?: EndpointInvalidationSource };
 
 /** What `createAssembly` may answer: the assembly to mount, a `redirect` target (login), or a `screen` rendered instead of the app (no Kernel, no shell). */
 export type HostAssemblyOutcome = HostAssembly | { redirect: string } | { screen: ReactNode };

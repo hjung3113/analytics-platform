@@ -8,6 +8,7 @@ import { planServiceChecks } from './services';
 import { planSiteChecks } from './sites';
 import { planSnapshotChecks } from './snapshots';
 import { planSavedViewChecks } from './saved-views';
+import { planAddressStateChecks } from './address-states';
 import { planShareSnapshotChecks } from './share-snapshots';
 import type { AtSite } from './shared';
 import { planUsageChecks } from './usage';
@@ -37,6 +38,7 @@ export function planPortChecks(harness: ServerConformanceHarness): ConformanceCh
     ...planServiceChecks(harness),
     ...planSavedViewChecks(harness),
     ...planShareSnapshotChecks(harness),
+    ...(harness.ports.addressStates ? planAddressStateChecks(harness.ports.addressStates) : []),
   ];
   const siteScopedEntity = entityRef.scopeId !== null;
   for (const check of siteEntityChecks) {

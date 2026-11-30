@@ -33,6 +33,8 @@ export { isWellFormedText, malformedTextPath } from './links/saved-view-json.js'
 export { APPROVAL_TRANSITIONS, canTransition, CUSTOM_GROUP_AXIS, CUSTOM_GROUP_FIXED_MAX, isForbiddenSavedViewKey, projectSavedViewVisibility, SAVED_SCOPE_ID_MAX, summarizeOfficialViewEdit, summarizeOfficialViewRequest, validateSavedView } from './links/saved-view.js';
 export type { CustomGroupDraft, CustomGroupTarget, CustomGroupView } from './links/saved-view.js';
 export { RESULT_FAILURE_REASONS, type Result } from './links/result.js';
+export { addressStateId, isAddressStateHref, ADDRESS_STATE_ID_PATTERN, ADDRESS_STATE_KEY, ADDRESS_STATE_TTL_MS } from './links/address-state.js';
+export type { AddressStateOpened, AddressStateOpenResult, AddressStateStore } from './links/address-state.js';
 export { isShareSnapshotHref, isShareSnapshotInput, randomShareSnapshotId, SHARE_SNAPSHOT_HREF_MAX_BYTES, SHARE_SNAPSHOT_ID_PATTERN, SHARE_SNAPSHOT_LIVE_LIMIT, SHARE_SNAPSHOT_TTL_MS } from './links/share-snapshot.js';
 export type { ShareSnapshotInput, ShareSnapshotIssued, ShareSnapshotOpened, ShareSnapshotOpenFailure, ShareSnapshotOpenResult, ShareSnapshotStore } from './links/share-snapshot.js';
 export type { ApprovalAction, ApprovalRequestInfo, ChangeLine, ConditionSetDraft, ConditionSetView, DeniedSavedView, ExpectedVersion, GroupCapabilities, GroupMember, JsonValue, MenuView, MenuViewDraft, MigrateResult, OfficialViewSummarySource, SavedView, SavedViewBase, SavedViewContext, SavedViewDraft, SavedViewEntry, SavedViewKey, SavedViewKind, SavedViewListItem, SavedViewPatch, SavedViewStore, SavedViewSupport, ViewApproval, ViewCapabilities, ViewGroup, ViewGroupEntry, ViewSharing, ViewVisibility } from './links/saved-view.js';

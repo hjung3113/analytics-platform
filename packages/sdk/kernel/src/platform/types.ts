@@ -214,6 +214,8 @@ export type HostPlatform = {
   savedViewStore?: SavedViewStore;
   /** Host-only share-snapshot port, when the assembly provides one. */
   shareSnapshotStore?: ShareSnapshotStore;
+  /** State mode only. Returns the absolute visible address after the store acknowledges it. Rejects on failure or navigation. */
+  ensureAddressStored?: () => Promise<string>;
   /** `drillGap`: a later drill step has a value while an earlier one is empty (06 §6.4 format error); menu queries stay closed.
    * `autoApplyingDefault`: an opted-in first entry is still waiting for its applied address. */
   queryPolicy: { ready: boolean; idle: boolean; drillGap: boolean; missing: readonly QueryMissing[]; autoApplyingDefault?: boolean };

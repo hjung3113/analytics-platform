@@ -1,8 +1,10 @@
 import type {
-  ActionResponse, AnyActionSpec, AnyEndpointSpec, ClientErrorReport, EntityRef, GlobalContext, Permission, PlatformAdapter, SavedViewStore, ShareSnapshotStore, UsageEvent,
+  AddressStateStore, ActionResponse, AnyActionSpec, AnyEndpointSpec, ClientErrorReport, EntityRef, GlobalContext, Permission, PlatformAdapter, SavedViewStore, ShareSnapshotStore, UsageEvent,
 } from '@ap/contracts';
 import type { OptionPortSamples } from './plan/ports/selection-ports';
 import type { SavedViewPortSamples } from './plan/ports/saved-views';
+import type { AddressStatePortSamples } from './plan/ports/address-states';
+export type { AddressStatePortSamples } from './plan/ports/address-states';
 import type { ShareSnapshotPortSamples } from './plan/ports/share-snapshots';
 export type { OptionPortSamples } from './plan/ports/selection-ports';
 export type { SavedViewPortSamples } from './plan/ports/saved-views';
@@ -12,7 +14,8 @@ export type { ShareSnapshotPortSamples } from './plan/ports/share-snapshots';
 export type SavedViewPortMethod = keyof SavedViewStore;
 export type ShareSnapshotPortMethod = keyof ShareSnapshotStore;
 /** Adapter members are gated by `implemented`; injected store members are gated by their samples. */
-export type ConformanceUse = PortMethod | SavedViewPortMethod | ShareSnapshotPortMethod;
+export type AddressStatePortMethod = keyof AddressStateStore;
+export type ConformanceUse = PortMethod | SavedViewPortMethod | ShareSnapshotPortMethod | AddressStatePortMethod;
 
 export type ConformanceCase = {
   spec: AnyEndpointSpec;
@@ -79,6 +82,8 @@ export type PortSamples = {
    */
   savedViews?: SavedViewPortSamples;
   shareSnapshots?: ShareSnapshotPortSamples;
+  /** State-mode checks are opt-in when the deployment supplies a sample. */
+  addressStates?: AddressStatePortSamples;
 };
 
 /** One `PlatformAdapter` member — the unit a server declares as implemented (#674). */

@@ -101,7 +101,7 @@ const selectionKey = (userId: string, menuId: string, paneId: string | null) => 
   ? `platform:saved-view:selected:${userId}:${menuId}`
   : `platform:saved-view:pane-selected:${JSON.stringify([userId, menuId, paneId])}`;
 
-// The main screen and each pane keep separate selections in the tab's sessionStorage (06 §21.3, `savedViewToken` stays reserved).
+// The main screen and each pane keep separate selections in the tab's sessionStorage (06 §21.3).
 const memory = new Map<string, string>();
 function readSelected(key: string): string | null {
   try { return window.sessionStorage.getItem(key); } catch { return memory.get(key) ?? null; }
@@ -112,8 +112,8 @@ function writeSelected(key: string, id: string | null) {
 const entryOf = (item: SavedViewListItem | null | undefined): RestorableEntry | null => (item && !item.denied && item.view.kind !== 'custom-group' ? item as RestorableEntry : null);
 
 /** The arrived address is rebuilt as the visible pairs, then the hidden ones (ADR-0105); the expected one must be in that order too. */
-function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global']; page: readonly (readonly [string, string])[] }, from: Pick<ReturnType<typeof useHostPlatform>, 'route' | 'pathname' | 'extras'>): string {
-  const hidden = from.route?.menu.hiddenPageKeys ?? [];
+function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global']; page: readonly (readonly [string, string])[] }, from: Pick<ReturnType<typeof useHostPlatform>, 'route' | 'pathname' | 'extras' | 'screenMode' | 'ensureAddressStored'>): string {
+  const hidden = from.screenMode === 'main' && from.ensureAddressStored ? [] : from.route?.menu.hiddenPageKeys ?? [];
   const pairs = next.page.map(([key, value]): Pair => [key, value]);
   return from.pathname + buildQuery(next.global, [...pairs.filter(([key]) => !hidden.includes(key)), ...pairs.filter(([key]) => hidden.includes(key))], from.extras);
 }

@@ -65,6 +65,8 @@
 
 ## 작은 후속 (확인된 것)
 
+- **구현 안 함 — `hiddenPageKeys`와 `apHidden` 폐기 (#3366):** v1 모드를 쓰는 배포의 히스토리 및 반환 주소 호환 때문에 기존 계약을 유지한다. 모든 배포에서 state 모드가 기본이 되면 폐기 작업을 이슈로 등록한다. [ADR-0180](../docs/adr/0180-address-bar-state-id.md)
+
 - **구현 안 함 — 차트 최소·최대 테두리 색이 판정 전용 토큰 ([#3343](https://github.com/hjung3113/analytics-platform/issues/3343), v0.53 슬라이스 Impeccable major 5):** 최소·최대 윤곽이 판정 전용 `chart-status-good`·`chart-status-critical`을 써 `DESIGN.md` 색 규칙에 어긋나고, 막대 채움과의 대비가 1.04–1.59다. 이유: 비판정 테두리 색은 소유자가 시안에서 골라야 한다. 다시 열 조건: 소유자가 비판정 테두리 색 시안을 고른 뒤.
 - **구현 안 함 — HW Time 자체 추세의 `MM-DD` 날짜가 Configuration에서 빌린 추세의 연도 있는 후보와 안 맞음 (#2763 리뷰 R2 C11):** HW Time 자체 추세의 `trendRange`(`MM-DD`)가 메뉴 간 전달로 Configuration `hwDays`에 실리면, 빌린 추세가 `YYYY-MM-DD` 후보를 보고해 가용성 불일치로 강조가 빠진다. 이유: 자체 추세를 연도 있는 값으로 바꾸면 기존 HW Time 링크·저장 값이 바뀌고(화면 시험 B), 받는 쪽 정규화는 SDK 가용성 비교 변경이라 이 PR 범위 밖이다. 다시 열 조건: HW Time → Configuration 날짜 전달이 실제로 쓰이거나, 분석 선택 날짜 값의 연도 규칙을 정할 때.
 - **미구현 — RCC 수동 Step 매칭·NonProcess View·L3/L4 (#2496, 닫힘):** v0.45 RCC 시간 비교는 같은 구성 유형만 비교하고 다른 구성은 «비교 보류»로 둔다. 이유: 매칭 승인·감사·권한과 NonProcess·하위 계층은 실데이터 구조 확인 뒤 정한다. 다시 여는 조건: [#2694](https://github.com/hjung3113/analytics-platform/issues/2694)로 실데이터가 연결되고 소유자가 다음 RCC 범위를 정할 때.

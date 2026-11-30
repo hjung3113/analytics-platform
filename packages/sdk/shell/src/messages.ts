@@ -54,6 +54,7 @@ export const SHELL_MESSAGES = {
   requestedScopeLabel: { ko: '요청 Scope (단일 선택, 서버 재검증)', en: 'Requested scope (single, server re-validated)' },
   scopeBoundaryNote: { ko: '권한 축은 Site 안의 공정입니다. Scope를 바꾸면 Site 경계를 넘는 공정·설비 조건/선택은 초기화됩니다.', en: 'Grants are Process within a Site. Changing scope clears site-bound Process/equipment context.' },
 
+  addressStateOpenWithoutConditions: { ko: '조건 없이 메뉴 열기', en: 'Open menu without conditions' },
   // Share arrival screen
   shareUnavailableTitle: { ko: '이 공유 링크는 열 수 없습니다.', en: 'This share link cannot be opened.' },
   shareUnavailableBody: { ko: '만료되었거나 폐기되었거나 권한이 없습니다.', en: 'The link expired, was revoked, or you do not have access.' },
