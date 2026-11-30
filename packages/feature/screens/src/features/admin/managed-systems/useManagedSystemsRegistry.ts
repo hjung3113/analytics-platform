@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
+import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 import { type ResolveActorsResponse, resolveActors } from '../../../lib/api/actors';
 import { fetchEveryAnalyticsAreaPage } from '../../../lib/api/analytics-areas-all';
 import {
@@ -26,7 +27,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   resolved: ResolveActorsResponse | undefined;
   listQuery: { isPending: boolean; isError: boolean; isFetching: boolean; error: unknown };
   diagnosticsQuery: ReturnType<typeof useDefaultDiagnostics>;
-  requestsCount: number;
+  requestsCount: number | undefined;
   invalidate: () => Promise<void>;
 } {
   const queryClient = useQueryClient();
@@ -41,9 +42,13 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     queryFn: ({ signal }) => fetchEveryAnalyticsAreaPage({ includeArchived, signal }),
     retry: false,
   });
+  const admin = useWorkspaceAdmin();
+  const requestsKey = ['permission-requests', 'all'] as const;
   const requestsQuery = useQuery({
-    queryKey: ['permission-requests', 'all'] as const,
-    queryFn: ({ signal }) => fetchPermissionRequestsAllViaClient(signal),
+    queryKey: requestsKey,
+    queryFn: ({ signal }) => readAdminList(queryClient, requestsKey, { requests: [], count: 0 },
+      () => fetchPermissionRequestsAllViaClient(signal), { signal }),
+    enabled: admin.allowed,
     retry: false,
   });
 
@@ -105,7 +110,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
       error: listQuery.error,
     },
     diagnosticsQuery,
-    requestsCount: requestsQuery.data?.count ?? 0,
+    requestsCount: admin.allowed && requestsQuery.isSuccess ? requestsQuery.data.count : undefined,
     invalidate,
   };
 }

@@ -13,9 +13,12 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { readAdminList } from '../../../lib/api/admin-read-denial';
+import { ApiError } from '../../../lib/api/types';
+import { useManagedSystemsRegistry } from '../../../features/admin/managed-systems/useManagedSystemsRegistry';
 import { type HostSeam, HostSeamProvider } from '../../../lib/host/host-seam';
 import { ManagedSystemsAdminPage } from '../screens';
 import { tanstackHost } from '../../host-adapters/lib/host/tanstack-host';
@@ -148,6 +151,28 @@ describe('/admin/managed-systems route', () => {
       </QueryClientProvider>,
     );
   }
+
+  test('hides a cached registry count after another admin list returns 403 and the permission check denies access', async () => {
+    const response: FetchCase = { permissionState: 'approved', managedSystems: [TABLEAU], requestsCount: 3 };
+    installFetch(response);
+    const client = new QueryClient();
+    await client.fetchQuery({
+      queryKey: ['permission-check', 'workspace.admin', null],
+      queryFn: async () => ({ state: response.permissionState, decision: { allow: response.permissionState === 'approved' } }),
+    });
+    const { result } = renderHook(() => useManagedSystemsRegistry(false), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(result.current.requestsCount).toBe(3));
+
+    response.permissionState = 'blocked_non_requestable';
+    await act(async () => {
+      await expect(readAdminList(client, ['permission-grants', 'admin'], [], () =>
+        Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
+      )).rejects.toBeInstanceOf(ApiError);
+    });
+    await waitFor(() => expect(result.current.requestsCount).toBeUndefined());
+  });
 
   test('admin sees the registry, owner chip, area pill, and requests count', async () => {
     installFetch({

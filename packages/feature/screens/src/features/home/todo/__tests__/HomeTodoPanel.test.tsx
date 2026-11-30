@@ -1,6 +1,8 @@
 // T1–T5 — the platform home `내 할 일` panel. fetch is mocked directly (house style), with the bridge's `/api/features` base path.
 
 import { surveyKeys } from '../../../surveys/hooks/useSurveys';
+import { readAdminList } from '../../../../lib/api/admin-read-denial';
+import { ApiError } from '../../../../lib/api/types';
 import { configureApiClient } from '../../../../lib/api/client';
 import { permissionRequestsMineAllKey } from '../../../../lib/api/permission-requests';
 import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
@@ -117,8 +119,8 @@ function mount(client = new QueryClient({ defaultOptions: { queries: { retry: fa
 }
 
 function installQueueFetch(data: {
-  notifications?: unknown;
   navCounts?: unknown;
+  notifications?: unknown;
   permissionCheck?: unknown;
   reviewRequests?: unknown;
 }) {
@@ -128,6 +130,9 @@ function installQueueFetch(data: {
     urls.push({ url, method: init?.method ?? 'GET' });
     const parsedUrl = new URL(url, 'http://x');
     const path = parsedUrl.pathname;
+    if (path === '/api/features/permissions/requests' && data.reviewRequests === 'forbidden') {
+      return json({ code: 'permission.denied', message: 'denied' }, 403);
+    }
     const reviewResponse = (data.reviewRequests ?? { requests: [], count: 0 }) as {
       requests: Array<{ status: string }>;
       count: number;
@@ -344,6 +349,30 @@ describe('HomeTodoPanel', () => {
     expect(line.textContent).toBe('분류할 VOC 2');
     expect(urls.some((entry) => entry.url.includes('/me/permissions/check'))).toBe(true);
     expect(urls.some((entry) => entry.url.includes('/permissions/requests'))).toBe(false);
+  });
+
+  it.each(['grants', 'pending requests'])('hides the cached review count after a 403 on %s and a denied check', async (source) => {
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: true });
+    expect(await screen.findByRole('link', { name: '검토할 권한 요청 1' })).toBeInTheDocument();
+
+    response.permissionCheck = { state: 'blocked_non_requestable', decision: { allow: false } };
+    await act(async () => {
+      if (source === 'pending requests') {
+        response.reviewRequests = 'forbidden';
+        await client.refetchQueries({ queryKey: [...permissionRequestsReviewKey, 'pending'] });
+      } else {
+        await expect(readAdminList(client, ['permission-grants', 'admin'], [], () =>
+          Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
+        )).rejects.toBeInstanceOf(ApiError);
+      }
+    });
+    await waitFor(() => expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).not.toBeInTheDocument());
+    expect(client.getQueryData(permissionCheckQueryKey({ capability: 'workspace.admin' }))).toEqual(response.permissionCheck);
   });
 
   it('rechecks workspace admin when a revocation notification arrives and deduplicates repeated reads', async () => {
