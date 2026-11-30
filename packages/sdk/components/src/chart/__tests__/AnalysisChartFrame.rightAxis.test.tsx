@@ -85,6 +85,22 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     expect(option().series.find(s => s.id === 'rate')!.tooltip!.valueFormatter(0.5)).toBe('50 %');
     expect((plotProps!.option as unknown as { tooltip: { valueFormatter: (v: number) => string } }).tooltip.valueFormatter(10)).toBe('10 s');
   });
+  it('formats item tooltips on vertical category lines with the right axis format and unit', async () => {
+    const categorySeries = SERIES.map(s => ({ ...s, points: s.points.map(([, y], n): ChartSeries['points'][number] => [`C${n}`, y]) }));
+    mount({ xType: 'category', series: categorySeries, vertical: { rightAxis }, tooltipMode: 'item' });
+    await screen.findByRole('img');
+    const tooltip = plotProps!.option.tooltip as { trigger: string; formatter: (point: { seriesId: string; dataIndex: number }) => string };
+    expect(tooltip.trigger).toBe('item');
+    expect(tooltip.formatter({ seriesId: 'rate', dataIndex: 0 })).toBe('C0 · Rate: 50 %');
+    expect(option().series.find(s => s.id === 'rate')).toMatchObject({ showSymbol: true, showAllSymbol: true });
+  });
+
+  it('keeps the time axis tooltip and diagnoses item mode', async () => {
+    mount({ vertical: { rightAxis }, tooltipMode: 'item' });
+    await screen.findByRole('img');
+    expect(plotProps!.option.tooltip).toMatchObject({ trigger: 'axis' });
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('tooltipMode="item" requires a category x axis'));
+  });
 
   it('puts the unit in table headers and formats cells per series only while the right axis is active', async () => {
     const view = mount({ vertical: { rightAxis } });

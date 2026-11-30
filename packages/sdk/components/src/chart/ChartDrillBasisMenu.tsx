@@ -41,17 +41,23 @@ export function drillBasisChoices(platform: MenuPlatform, key: string, value: st
 type BarLayout = { x: number; y: number; width: number; height: number };
 type SeriesData = {
   indexOfRawIndex: (index: number) => number;
-  getItemLayout: (index: number) => BarLayout | undefined;
+  getItemLayout: (index: number) => BarLayout | number[] | undefined;
+  getLayout?: (key: 'points') => ArrayLike<number> | undefined;
 };
 type Anchor = { left: number; top: number; width: number; height: number };
 
-export function chartBasisAnchor(chart: ECharts | null, plot: HTMLElement | null, seriesId: string, index: number, options?: { reveal: boolean; revealRow: boolean }): Anchor | undefined {
+export function chartBasisAnchor(chart: ECharts | null, plot: HTMLElement | null, seriesId: string, index: number, options?: { reveal: boolean; revealRow: boolean; viewport?: boolean }): Anchor | undefined {
   if (!chart || chart.isDisposed?.() || !plot || index < 0) return undefined;
   // Native series layout follows the rendered stack/axis and preserves the raw index across data zoom.
   const model = (chart as unknown as { getModel: () => { getSeries: () => { id: string; getData: () => SeriesData }[] } }).getModel();
   const data = model.getSeries().find(series => series.id === seriesId)?.getData();
   const visibleIndex = data?.indexOfRawIndex(index) ?? -1;
-  const rect = visibleIndex < 0 ? undefined : data?.getItemLayout(visibleIndex);
+  if (!data || visibleIndex < 0) return undefined;
+  const item = data.getItemLayout(visibleIndex);
+  // ECharts 6 stores line geometry in a packed sequence of x/y pairs (including stack offsets).
+  const linePoints = !item ? data.getLayout?.('points') : undefined;
+  const pair = linePoints ? [linePoints[2 * visibleIndex], linePoints[2 * visibleIndex + 1]] : item;
+  const rect = Array.isArray(pair) ? { x: pair[0], y: pair[1], width: 0, height: 0 } : pair;
   if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return undefined;
   const chartBox = chart.getDom().getBoundingClientRect();
   const plotBox = plot.getBoundingClientRect();
@@ -74,7 +80,7 @@ export function chartBasisAnchor(chart: ECharts | null, plot: HTMLElement | null
     const { top: containerTop } = container.getBoundingClientRect();
     if (container.clientHeight > 0 && (y + height < containerTop || y >= containerTop + container.clientHeight)) return undefined;
   }
-  return { left, top, width, height };
+  return { left: options?.viewport ? x : left, top: options?.viewport ? y : top, width, height };
 }
 
 export function ChartDrillBasisMenu({ anchor, choices, current, onPick, onClose, onCancel }: {
