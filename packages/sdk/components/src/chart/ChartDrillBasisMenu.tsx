@@ -41,11 +41,12 @@ export function drillBasisChoices(platform: MenuPlatform, key: string, value: st
 type BarLayout = { x: number; y: number; width: number; height: number };
 type SeriesData = {
   indexOfRawIndex: (index: number) => number;
-  getItemLayout: (index: number) => BarLayout | undefined;
+  getItemLayout: (index: number) => BarLayout | number[] | undefined;
+  getLayout?: (key: 'points') => ArrayLike<number> | undefined;
 };
 type Anchor = { left: number; top: number; width: number; height: number };
 
-export function chartBasisAnchor(chart: ECharts | null, plot: HTMLElement | null, seriesId: string, index: number, options?: { reveal: boolean; revealRow: boolean }): Anchor | undefined {
+export function chartBasisAnchor(chart: ECharts | null, plot: HTMLElement | null, seriesId: string, index: number, options?: { reveal: boolean; revealRow: boolean; viewport?: boolean }): Anchor | undefined {
   if (!chart || chart.isDisposed?.() || !plot || index < 0) return undefined;
   // Native series layout follows the rendered stack/axis and preserves the raw index across data zoom.
   const model = (chart as unknown as { getModel: () => { getSeries: () => { id: string; getData: () => SeriesData }[] } }).getModel();
@@ -74,7 +75,7 @@ export function chartBasisAnchor(chart: ECharts | null, plot: HTMLElement | null
     const { top: containerTop } = container.getBoundingClientRect();
     if (container.clientHeight > 0 && (y + height < containerTop || y >= containerTop + container.clientHeight)) return undefined;
   }
-  return { left, top, width, height };
+  return { left: options?.viewport ? x : left, top: options?.viewport ? y : top, width, height };
 }
 
 export function ChartDrillBasisMenu({ anchor, choices, current, onPick, onClose, onCancel }: {

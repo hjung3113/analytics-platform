@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { drillDestinationOf, paneRootOf } from '../state/pageFocus';
 
+export type PointMenuAnchor =
+  | { kind: 'pointer'; left: number; top: number }
+  | { kind: 'point'; left: number; top: number; width: number; height: number };
+
 /**
  * The point menu: the selected point's key, whether the menu is open, and the opener session that close-focus
  * handling reads. `reset` clears the target and closes the menu but keeps the session, so the close-focus handler still runs.
@@ -8,14 +12,16 @@ import { drillDestinationOf, paneRootOf } from '../state/pageFocus';
 export function usePointMenu(url: string) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<PointMenuAnchor>();
   const chartRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const session = useRef<{ opener: HTMLElement | null; url: string; stay: boolean } | null>(null);
   const currentUrl = useRef(url);
   useEffect(() => { currentUrl.current = url; }, [url]);
-  const openMenu = useCallback((opener: HTMLElement | null) => {
+  const openMenu = useCallback((opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
     session.current = { opener, url, stay: false };
+    setAnchor(anchor);
     setOpen(true);
   }, [url]);
   /** The chosen action changes the URL but stays on this chart (06 §16): close focus returns to the opener, not to the drill destination. */
@@ -45,5 +51,5 @@ export function usePointMenu(url: string) {
     closed.opener.focus({ preventScroll: true });
   };
 
-  return { selectedKey, setSelectedKey, open, openMenu, stayOnChart, close, reset, chartRef, triggerRef, contentRef, onCloseAutoFocus };
+  return { selectedKey, setSelectedKey, open, anchor: open ? anchor : undefined, openMenu, stayOnChart, close, reset, chartRef, triggerRef, contentRef, onCloseAutoFocus };
 }

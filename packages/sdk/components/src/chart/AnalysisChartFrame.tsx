@@ -8,7 +8,7 @@ import { NextAnalysisRowsDrawer, type NextAnalysisRows } from './NextAnalysisRow
 import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared';
 import { emptyCategoryLabels } from './chartEmptyCategories';
 import { BrushIcon, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { ANALYSIS_SELECTION_MAX_VALUES, useDrill, useI18n, useMessages, usePlatformOptional, type MenuPlatform } from '@ap/kernel';
@@ -30,7 +30,7 @@ import { buildChartOption, linePattern, resolveChartPalette } from './buildChart
 import { useHeldDrawing } from './chartDrawing';
 import { useAnnotationDeleteFocus, useAnnotationEditor, useNoAnnotationEditor, type AnnotationEditor } from './useAnnotationEditor';
 import { useChartRange, type ClipResult, type Selection } from './useChartRange';
-import { usePointMenu } from './usePointMenu';
+import { usePointMenu, type PointMenuAnchor } from './usePointMenu';
 import { ChartDrillBasisMenu, chartBasisAnchor, drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { equalSeriesIds, seriesExtremes } from './chartLanes';
 import { resolveRowTotals, type ValueLabels } from './chartValueLabels';
@@ -142,9 +142,9 @@ function svgDasharray(pattern: ReturnType<typeof linePattern>): string | undefin
 /** A consumer-owned point identity; activation never navigates by itself. */
 export type ChartPoint = { x: string; seriesId: string; value: number | null };
 export type ChartPointAction = { id: string; label: string; onSelect: (point: ChartPoint) => void; disabled?: boolean;
-  /** The action may change page keys but does not move the user: when the menu closes, focus returns to `지점 동작` even though the URL changed (06 §16). */
+  /** The action may change page keys while staying on the chart: close returns focus to the opener (06 §16). */
   keepsFocus?: boolean };
-type PointEvent = { seriesId?: string; value?: unknown; name?: string; dataIndex?: number; event?: { event?: { preventDefault?: () => void; metaKey?: boolean; shiftKey?: boolean } } };
+type PointEvent = { seriesId?: string; value?: unknown; name?: string; dataIndex?: number; event?: { event?: { preventDefault?: () => void; metaKey?: boolean; shiftKey?: boolean; clientX?: number; clientY?: number } } };
 
 /** A range action that can also appear in the analysis selection chip menu. */
 export type ChartSelectionAction = {
@@ -497,9 +497,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const menu = usePointMenu(url);
   const pointChart = menu.chartRef;
   const { selectedKey: selectedPointKey, setSelectedKey: setSelectedPointKey, openMenu, reset: resetPoint } = menu;
-  const openPointMenu = useCallback((opener: HTMLElement | null) => {
+  const openPointMenu = useCallback((opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
     if (compactChrome) setPanelToolsOpen(true);
-    openMenu(opener);
+    openMenu(opener, anchor);
   }, [compactChrome, openMenu]);
   // Plain wheel over the plot scrolls the page: zrender's local listener never sees it. Shift+wheel passes through to ECharts zoom (§16).
   const wheelNode = useRef<HTMLDivElement | null>(null);
@@ -629,9 +629,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (!series || (!horizontal && series.kind !== 'bar')) return -1;
     return series.points.findIndex(([x, y]) => x === point.x && Number.isFinite(y));
   }, [plotSeries, horizontal]);
-  const measureBasis = useCallback((seriesId: string, index: number, options?: { reveal: boolean }) => {
+  const measureBasis = useCallback((seriesId: string, index: number, options?: { reveal?: boolean; viewport?: boolean }) => {
     const reveal = options?.reveal === true;
-    return chartBasisAnchor(chart.current, pointChart.current, seriesId, index, { reveal, revealRow: reveal && rowPitch !== undefined });
+    return chartBasisAnchor(chart.current, pointChart.current, seriesId, index, { reveal, revealRow: reveal && rowPitch !== undefined, viewport: options?.viewport });
   }, [pointChart, rowPitch]);
   const basisTarget = basisDrill?.value;
   const basisPoint = basisActivation?.point;
@@ -1085,15 +1085,19 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       if (brushMode || !hasPointActions) return;
       const point = eventPoint(params);
       if (point) {
-        params.event?.event?.preventDefault?.();
+        const event = params.event?.event;
+        event?.preventDefault?.();
         setSelectedPointKey(chartPointKey(point));
         if (actionsFor(point).length > 0) {
-          if (compactChrome) setPanelToolsOpen(true);
-          openPointMenu(pointChart.current);
+          const { clientX, clientY } = event ?? {};
+          const anchor = typeof clientX === 'number' && typeof clientY === 'number'
+            ? { kind: 'pointer' as const, left: clientX, top: clientY }
+            : undefined;
+          openPointMenu(pointChart.current, anchor);
         }
       }
     },
-  }), [xType, horizontal, onActiveCategoryChange, realCategories, brushMode, zoomOnly, compactChrome, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, choosePoint, setOutput, outputSuspended, priorResult]);
+  }), [xType, horizontal, onActiveCategoryChange, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, choosePoint, setOutput, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));
@@ -1324,9 +1328,22 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
           <Button type="button" variant="ghost" size="toolbar" disabled={brushMode || !selectedPoint} onClick={() => { if (selectedPoint) choosePoint(selectedPoint, { add: false }); }}>{m('chartSelectOnlyPoint')}</Button>
           <Button type="button" variant="ghost" size="toolbar" disabled={brushMode || !selectedPoint} onClick={() => { if (selectedPoint) choosePoint(selectedPoint, { add: true }); }}>{m(setOutput && selectedPoint && urlSet?.values.includes(selectedPoint.x) ? 'chartRemovePoint' : 'chartAddPoint')}</Button>
           {canDrill && <Button type="button" variant="ghost" size="toolbar" disabled={brushMode || !selectedPoint} onClick={() => { if (selectedPoint && !brushMode) activatePoint(selectedPoint, { reveal: true }); }}>{m('chartActivatePoint')}</Button>}
-          {hasPointActions && <DropdownMenu open={menu.open && !brushMode && !!selectedPoint && !noActions} onOpenChange={open => { if (open) openPointMenu(menu.triggerRef.current); else menu.close(); }}>
-            <DropdownMenuTrigger asChild><Button type="button" ref={menu.triggerRef} variant="ghost" size="toolbar" disabled={brushMode || !selectedPoint || noActions}>{m('chartPointActions')}</Button></DropdownMenuTrigger>
-            <DropdownMenuContent ref={menu.contentRef} align="end" onCloseAutoFocus={menu.onCloseAutoFocus}>
+          {hasPointActions && <DropdownMenu open={menu.open && !pointActionsDisabled} onOpenChange={open => { if (open) openPointMenu(menu.triggerRef.current); else menu.close(); }}>
+            {menuAnchor ? <>
+              {pointActionsButton}
+              {createPortal(<DropdownMenuTrigger asChild>
+                <span className="pointer-events-none fixed left-(--point-menu-left) top-(--point-menu-top) h-(--point-menu-height) w-(--point-menu-width)"
+                  style={{
+                    '--point-menu-left': `${menuAnchor.left}px`, '--point-menu-top': `${menuAnchor.top}px`,
+                    '--point-menu-width': `${menuAnchor.kind === 'point' ? menuAnchor.width : 0}px`,
+                    '--point-menu-height': `${menuAnchor.kind === 'point' ? menuAnchor.height : 0}px`,
+                  } as CSSProperties}>
+                  <span className="sr-only">{m('chartPointActions')}</span>
+                </span>
+              </DropdownMenuTrigger>, document.body)}
+            </> : <DropdownMenuTrigger asChild disabled={pointActionsDisabled}>{pointActionsButton}</DropdownMenuTrigger>}
+            <DropdownMenuContent ref={menu.contentRef} align={menuAnchor ? 'start' : 'end'} side={menuAnchor?.kind === 'point' ? 'right' : 'bottom'}
+              sideOffset={menuAnchor?.kind === 'pointer' ? 0 : undefined} collisionPadding={menuAnchor ? 8 : undefined} onCloseAutoFocus={menu.onCloseAutoFocus}>
               {selectedActions.map(action => <DropdownMenuItem key={action.id} disabled={action.disabled} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring" onSelect={() => { if (selectedPoint && !brushMode) { if (action.keepsFocus) menu.stayOnChart(); action.onSelect(selectedPoint); } }}>{action.label}</DropdownMenuItem>)}
             </DropdownMenuContent>
           </DropdownMenu>}
@@ -1357,6 +1374,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   };
   const cancelPeriod = () => {
     rangeActions.setPreview(null);
+  const menuAnchor = menu.anchor;
+  const pointActionsDisabled = brushMode || !selectedPoint || noActions;
+  const pointActionsButton = <Button type="button" ref={menu.triggerRef} variant="ghost" size="toolbar" disabled={pointActionsDisabled}>{m('chartPointActions')}</Button>;
     restoreConfirmationFocus(applyRangeButton.current);
   };
   const confirmPeriod = !priorResult && preview && applyPeriod && xType === 'time' && <div role="group" aria-label={m('chartConfirmRange')}
@@ -1616,8 +1636,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && hasPointActions) {
           event.preventDefault();
           if (!brushMode && selectedPoint && !noActions) {
-            if (compactChrome) setPanelToolsOpen(true);
-            openPointMenu(pointChart.current);
+            const series = plotSeries.find(series => series.id === selectedPoint.seriesId);
+            const index = series?.points.findIndex(([x, value]) => x === selectedPoint.x && Number.isFinite(value)) ?? -1;
+            const anchor = measureBasis(selectedPoint.seriesId, index, { viewport: true });
+            openPointMenu(pointChart.current, anchor && { kind: 'point', ...anchor });
           }
         }
         if (event.key === 'Enter' && canDrill && selectedPoint && !brushMode) {
