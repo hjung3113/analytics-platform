@@ -146,10 +146,11 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
   const data = typeId ? matrices[typeId] : undefined;
   const shaped = chartRows({ depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions });
   const required = depth === 1 ? filter.types.map(type => queries[type.id]!) : [queries[typeId!]!];
-  // Present the first blocking result in type order, or the refresh state. One boundary keeps the chart mounted
-  // when the drill changes which matrices are required and their results are already available.
-  const gate = required.find(query => query.status === 'idle' || query.response?.outcome !== 'ok')
-    ?? required.find(query => query.status === 'refreshing') ?? required[0];
+  const blocking = required.find(query => query.status === 'idle' || query.response?.outcome !== 'ok');
+  const refreshing = required.find(query => query.status === 'refreshing' && query.response?.outcome === 'ok');
+  // A refreshing matrix can wrap a sibling's blocking state without borrowing its retry action.
+  const showSiblingRefresh = refreshing && blocking && blocking.status !== 'refreshing';
+  const gate = (showSiblingRefresh ? refreshing : blocking ?? refreshing) ?? required[0];
   const statuses = useMemo(() => data ? chartStatuses(data, lang) : null, [data, lang]);
   const title = barsTitle({ depth, typeId, motionId, moduleId, previous, allMotions });
   const drillLevel = previous ? undefined : HW_TIME_DRILL.levels[depth - 1]?.key;
@@ -226,7 +227,10 @@ function Bars({ depth, queries, typeId, motionId, moduleId, filter, options, val
       canApplyRange={false} reaggregation="sum" pointStatus={statusOf}
       pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />
   </div>;
-  return gate ? <QueryView fill query={gate}>{() => body}</QueryView> : body;
+  // The chart uses one boundary across drills. The inner boundary is only for a simultaneous blocking state.
+  return gate ? <QueryView fill query={gate}>{() => showSiblingRefresh
+    ? <QueryView fill query={blocking}>{() => null}</QueryView>
+    : body}</QueryView> : body;
 }
 function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null }) {
   const m = useMessages(S);
