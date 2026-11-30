@@ -30,6 +30,7 @@ export function createMockAddressStateServer({ menuIdFor, now = Date.now }: Opti
   function connect(getActor: () => Actor | null): AddressStateStore {
     return {
       async put(href, options) {
+        options?.signal?.throwIfAborted();
         const actor = getActor();
         if (!actor) return unavailable;
         const time = now();
@@ -45,7 +46,7 @@ export function createMockAddressStateServer({ menuIdFor, now = Date.now }: Opti
         counter.puts++;
         if (!isAddressStateHref(href)) return invalid;
         const id = addressStateId(href);
-        if (options && options.id !== id) return invalid;
+        if (options?.id !== undefined && options.id !== id) return invalid;
         const menuId = menuIdFor(href.slice(0, href.indexOf('?')));
         if (!menuId) return invalid;
         const storageKey = rowKey(actor.workspaceId, id);

@@ -214,7 +214,7 @@ export type HostPlatform = {
   savedViewStore?: SavedViewStore;
   /** Host-only share-snapshot port, when the assembly provides one. */
   shareSnapshotStore?: ShareSnapshotStore;
-  /** State mode only. Returns the absolute visible address after the store acknowledges it. Rejects on failure or navigation. */
+  /** State mode only. Returns the absolute short address after acknowledgement, or the absolute v1 address when it exceeds the store limit. Rejects on failure or navigation. */
   ensureAddressStored?: () => Promise<string>;
   /** `drillGap`: a later drill step has a value while an earlier one is empty (06 §6.4 format error); menu queries stay closed.
    * `autoApplyingDefault`: an opted-in first entry is still waiting for its applied address. */

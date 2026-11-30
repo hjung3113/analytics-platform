@@ -7,7 +7,7 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ACTORS, createLocalSavedViewStore, createLocalShareSnapshotStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
+import { ACTORS, createMockAddressStateServer, createLocalSavedViewStore, createLocalShareSnapshotStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
 import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
 import { stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
@@ -297,6 +297,14 @@ const localShareStore = (userId: string, { workspaceId = 'mock', admin = false }
   now: () => shareNow,
 });
 
+let addressStateNow = Date.now();
+const addressStateServer = createMockAddressStateServer({
+  menuIdFor: pathname => registry.matchRoute(pathname)?.menu.id,
+  now: () => addressStateNow,
+});
+const addressStateSession = (userId: string, workspaceId = 'mock') =>
+  addressStateServer.connect(() => ({ userId, workspaceId }));
+
 const conformanceAdapter = Object.assign(Object.create(adapter), {
   menuQuery: (req: Parameters<typeof adapter.menuQuery>[0]) => {
     if (req.endpoint !== 'logKnowledge.specDraft') return adapter.menuQuery(req);
@@ -355,6 +363,14 @@ const harness: ServerConformanceHarness = {
       admin: localShareStore('admin', { admin: true }),
       foreign: localShareStore('issuer', { workspaceId: 'foreign', admin: true }),
       expire: expiresAt => { shareNow = expiresAt; },
+    },
+    addressStates: {
+      href: shareInput.href,
+      menuId: shareMenu.id,
+      writer: addressStateSession('issuer'),
+      other: addressStateSession('other'),
+      foreign: addressStateSession('issuer', 'foreign'),
+      advance: duration => { addressStateNow += duration; },
     },
     savedViews: { user: savedViewStoreOf('engineer'), admin: savedViewStoreOf('admin'), menuId: 'productivity-overview' },
   },
@@ -455,4 +471,10 @@ describe('ShareSnapshotStore conformance — SDK fake', () => {
     expect(check.mode).not.toBe('skipped');
     expect(await check.run()).toBeNull();
   });
+});
+
+it('runs all address-state checks against the mock server', () => {
+  const checks = planServerConformance(harness).filter(check => check.id.startsWith('port · addressStates:'));
+  expect(checks).toHaveLength(7);
+  expect(checks.map(check => check.mode)).toEqual(Array(7).fill('sequential'));
 });

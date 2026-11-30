@@ -39,7 +39,8 @@ export function planAddressStateChecks(sample: AddressStatePortSamples): Conform
     } },
     { id: name('UTF-8 byte limit'), mode: 'sequential', uses: ['put'], run: async () => {
       const prefix = href + '&addressStateConformance=';
-      const long = prefix + 'a'.repeat(SHARE_SNAPSHOT_HREF_MAX_BYTES - new TextEncoder().encode(prefix).length);
+      const remaining = SHARE_SNAPSHOT_HREF_MAX_BYTES - new TextEncoder().encode(prefix).length;
+      const long = prefix + '가'.repeat(Math.floor(remaining / 3)) + 'a'.repeat(remaining % 3);
       const over = await sample.writer.put(long + 'a');
       if (over.ok || over.reason !== 'invalid') return `put accepted more than ${SHARE_SNAPSHOT_HREF_MAX_BYTES} bytes`;
       const stored = await sample.writer.put(long);

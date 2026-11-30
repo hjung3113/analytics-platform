@@ -66,7 +66,7 @@ const withoutToast = (id: number) => (held: ToastList): ToastList => held.list.s
 /** Fallback tab-session id when sessionStorage is unavailable (privacy mode, tests). One per JS runtime. */
 let fallbackUsageSession: string | null = null;
 export function PlatformProvider({ adapter, registry, location: baseLocation = browserLocation, slots = NO_SLOTS, equipmentAxes = NO_EQUIPMENT_AXES, queryHistory, savedViews, shareSnapshots, addressMode = 'v1', addressStates, spaceIdMigrations, serverPreferences = false, children }: { addressMode?: 'state' | 'v1'; addressStates?: AddressStateStore; serverPreferences?: boolean; spaceIdMigrations?: Readonly<Record<string, string>>; queryHistory?: QueryHistoryStore; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; equipmentAxes?: readonly EquipmentAxisDescriptor[]; location?: PlatformLocation; adapter: PlatformAdapter; registry: Registry; slots?: PlatformSlots; children: ReactNode }) {
-  if (addressMode === 'state' && !addressStates) throw new Error('State address mode requires addressStates');
+  const effectiveAddressMode = addressStates ? addressMode : 'v1';
   if (equipmentAxes.some(axis => axis.id === CUSTOM_GROUP_AXIS)) throw new Error(`Equipment axis "${CUSTOM_GROUP_AXIS}" is reserved for platform custom groups`);
   const { menuById } = registry;
   // The Registry never sees `equipmentAxes`, so a Condition preset naming an unknown axis surfaces here (06 §6.4, ADR-0083).
@@ -121,19 +121,19 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   }, [registry, menuById, can, enters]);
 
   const addressState = useMemo(() => {
-    if (addressMode !== 'state' || !addressStates) return undefined;
+    if (effectiveAddressMode !== 'state' || !addressStates) return undefined;
     return createAddressStateLocation({
       location: baseLocation, store: addressStates, userId,
       canStore: href => { const route = registry.matchRoute(addressPath(href)); return !!route && canOpen(route.menu.id); },
       samePath: (a, b) => addressPath(registry.canonicalHref(a)) === addressPath(registry.canonicalHref(b)),
       isCurrent: () => revisions.get() === revision && adapter.session() === session,
     });
-  }, [addressMode, addressStates, baseLocation, userId, registry, canOpen, revisions, revision, adapter, session]);
+  }, [effectiveAddressMode, addressStates, baseLocation, userId, registry, canOpen, revisions, revision, adapter, session]);
   const previousAddressUser = useRef(userId);
   useLayoutEffect(() => {
-    if (previousAddressUser.current !== userId && addressMode === 'state') clearAddressStateCache(baseLocation, previousAddressUser.current);
+    if (previousAddressUser.current !== userId && effectiveAddressMode === 'state') clearAddressStateCache(baseLocation, previousAddressUser.current);
     previousAddressUser.current = userId;
-  }, [baseLocation, userId, addressMode]);
+  }, [baseLocation, userId, effectiveAddressMode]);
   useEffect(() => addressState?.start(), [addressState]);
   const location = addressState?.location ?? baseLocation;
   const [initialUrl] = useState(() => location.read() ?? '');

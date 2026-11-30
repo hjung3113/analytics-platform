@@ -31,7 +31,6 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
       return;
     }
     const assembly = outcome;
-    if (assembly.addressMode === 'state' && !assembly.addressStates) throw new Error('State address mode requires addressStates');
     options.onAssembly?.(assembly, registry);
     const base = options.basePath;
     const location = base === undefined || base === '/' ? undefined : createBasePathLocation(base);

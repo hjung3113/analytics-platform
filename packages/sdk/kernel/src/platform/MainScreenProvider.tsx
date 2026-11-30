@@ -116,7 +116,9 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     let nextHidden = split.hidden;
     if (!stateMode && options.redirect) nextHidden = previousHidden;
     else if (!stateMode && nextHidden.length === 0 && options.restoreHidden) nextHidden = validateHidden(options.restoreHidden, menuFor(next));
-    if (split.url === (location.read() ?? '') && sameHidden(nextHidden, previousHidden)) { if (!options.materialize) pageNavigation.cancel(); return false; }
+    // The decorator can resolve a pending entry as soon as another tab fills the cache.
+    // Accepting the open still needs to publish the logical arrival to the Kernel.
+    if (!options.addressOpen && split.url === (location.read() ?? '') && sameHidden(nextHidden, previousHidden)) { if (!options.materialize) pageNavigation.cancel(); return false; }
     const moveBlocked = (how === 'push' || options.guard === true) && !options.redirect && !options.materialize && !options.bypassGuard;
     // Leaving with unsaved edits asks first (ADR-0115). Redirects, arrival materialization, `replace` and the confirmed replay are never held;
     // a host `replace` with `guard` (opening the board, #2061) is held like a push.
@@ -228,9 +230,12 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const { screen, sidebarSpace, resolveEntryLink, initialSavedView } = useScreenState(app, source);
   const { pathname, route, contractError, navigate, currentSpace } = screen;
   useEffect(() => {
-    if (!addressState || !route || route.viaAlias || contractError || latestArrival.current !== arrival || !addressState.isLegacy(url)) return;
-    location.replace(url, { keepFragment: true, state: location.readState?.() });
-  }, [addressState, route, contractError, url, arrival, location]);
+    if (!addressState || !route || route.viaAlias || contractError || latestArrival.current !== arrival) return;
+    const legacy = addressState.legacyHref(url);
+    if (legacy === undefined) return;
+    if (legacy === url) location.replace(url, { keepFragment: true, state: location.readState?.() });
+    else commit(legacy, 'replace', { materialize: true });
+  }, [addressState, route, contractError, url, arrival, location, commit]);
 
   const shareArrival = useMemo(() => {
     if (screen.platformScreen !== 'share') return null;
@@ -243,7 +248,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         fallbackHref: requested && canOpen(requested.menu.id) ? path : undefined,
         async open(signal: AbortSignal) {
           const result = await addressState.store.open(id, signal);
-          if (signal.aborted || !result.ok || !isLive()) return false;
+          if (signal.aborted || !result.ok || !isCurrentGeneration()
+            || latestArrival.current !== arrival || addressState.readVisible() !== arrival.url) return false;
           const { href, menuId } = result.value;
           if (!isAddressStateHref(href) || addressStateId(href) !== id) return false;
           const target = addressPath(href);

@@ -1,14 +1,16 @@
 import {
-  addressStateId, ADDRESS_STATE_ID_PATTERN, ADDRESS_STATE_KEY, ADDRESS_STATE_TTL_MS, isAddressStateHref, isRecord,
+  addressStateId, ADDRESS_STATE_ID_PATTERN, ADDRESS_STATE_KEY, ADDRESS_STATE_TTL_MS, isAddressStateHref, isRecord, SHARE_SNAPSHOT_HREF_MAX_BYTES,
   type AddressStateStore,
 } from '@ap/contracts';
 import { createAddressStateCache, type AddressCacheRow } from './address-state-cache';
-import type { PlatformLocation } from './location';
+import { isAppPath, type PlatformLocation } from './location';
 import { isBoardPath, isSharePath } from '../registry/registry';
 
 const COALESCE_MS = 75;
 const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 60000;
+const MAX_CONCURRENT_PUTS = 4;
+const PUT_TIMEOUT_MS = 10_000;
 
 export const addressPath = (href: string) => href.split('?')[0] ?? '';
 
@@ -32,6 +34,14 @@ type Options = {
   isCurrent: () => boolean;
 };
 
+function isOversizedV1(href: string): boolean {
+  const query = href.indexOf('?');
+  if (query < 0 || new TextEncoder().encode(href).length <= SHARE_SNAPSHOT_HREF_MAX_BYTES || !isAppPath(href)) return false;
+  const params = new URLSearchParams(href.slice(query + 1));
+  const versions = params.getAll('v');
+  return versions.length === 1 && versions[0] === '1' && !params.has(ADDRESS_STATE_KEY);
+}
+
 function isAcknowledged(row: AddressCacheRow | undefined) {
   return row?.acknowledgedAt != null && Date.now() - row.acknowledgedAt < ADDRESS_STATE_TTL_MS;
 }
@@ -46,7 +56,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   const deployment = base.absoluteUrl('/');
   const cache = createAddressStateCache(deployment, userId);
   const owner = JSON.stringify([deployment, userId]);
-  const inFlight = new Map<string, Promise<void>>();
+  const inFlight = new Map<string, { pending: Promise<void>; controller: AbortController }>();
   const retries = new Map<string, { delay: number; at: number }>();
   let active = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -70,50 +80,73 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     timer = setTimeout(flush, delay);
   }
 
-  function enqueue(id: string, href: string, { acknowledged = false } = {}) {
+  function setRow(id: string, row: AddressCacheRow) {
+    if (!row.pending) retries.delete(id);
+    for (const evicted of cache.set(id, row)) retries.delete(evicted);
+  }
+
+  function enqueue(id: string, href: string, reason: 'observe' | 'commit' | 'open') {
     const row = cache.get(id);
-    const ack = acknowledged || isAcknowledged(row);
     const usedAt = Date.now();
-    cache.set(id, { href, usedAt, acknowledgedAt: acknowledged ? usedAt : row?.acknowledgedAt ?? null, pending: !ack });
+    const pending = reason === 'commit' || (reason === 'observe' && (row?.pending === true || !isAcknowledged(row)));
+    setRow(id, { href, usedAt, acknowledgedAt: reason === 'open' ? usedAt : row?.acknowledgedAt ?? null, pending });
   }
 
   function send(id: string, href: string): Promise<void> {
-    const ongoing = inFlight.get(id);
-    if (ongoing) return ongoing;
-    const pending = Promise.resolve().then(async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const aborted = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    const timeout = setTimeout(() => controller.abort(new Error('Address state put timed out')), PUT_TIMEOUT_MS);
+    const request = Promise.resolve().then(() => {
+      signal.throwIfAborted();
       if (!active || !isCurrent()) throw new Error('Address state session ended');
-      const answer = await store.put(href, { id });
+      return store.put(href, { id, signal });
+    });
+    const pending = Promise.race([request, aborted]).then(answer => {
       if (!answer.ok || answer.value.id !== id) throw new Error('Address state was not stored');
       if (isCurrent() && active) {
         const row = cache.get(id);
-        if (row?.href === href) cache.set(id, { ...row, acknowledgedAt: Date.now(), pending: false });
-        retries.delete(id);
+        if (row?.href === href) setRow(id, { ...row, acknowledgedAt: Date.now(), pending: false });
       }
     }).catch((error: unknown) => {
-      if (isCurrent() && active) {
+      if (isCurrent() && active && cache.get(id)?.pending) {
         const previous = retries.get(id);
         const delay = previous ? Math.min(MAX_RETRY_MS, previous.delay * 2) : INITIAL_RETRY_MS;
         retries.set(id, { delay, at: Date.now() + delay });
       }
       throw error;
     }).finally(() => {
+      clearTimeout(timeout);
       inFlight.delete(id);
       schedule(0);
     });
-    inFlight.set(id, pending);
+    inFlight.set(id, { pending, controller });
     return pending;
   }
 
   function flush() {
     if (!active || !isCurrent()) return;
+    for (const id of retries.keys()) {
+      if (!cache.get(id)?.pending) retries.delete(id);
+    }
     const now = Date.now();
     if (replacement && replacement.readyAt <= now) replacement = undefined;
+    if (inFlight.size >= MAX_CONCURRENT_PUTS) return;
     let next = Infinity;
     for (const { id, row } of cache.all()) {
-      if (!row.pending || inFlight.has(id) || !isAddressStateHref(row.href) || !canStore(row.href) || id !== addressStateId(row.href)) continue;
+      if (!row.pending || inFlight.has(id)) continue;
+      if (!isAddressStateHref(row.href) || !canStore(row.href) || id !== addressStateId(row.href)) {
+        retries.delete(id);
+        continue;
+      }
       const ready = replacement?.id === id ? replacement.readyAt : retries.get(id)?.at ?? now;
       if (now < ready) next = Math.min(next, ready);
-      else void send(id, row.href).catch(() => { /* The persisted entry remains queued with backoff. */ });
+      else {
+        void send(id, row.href).catch(() => { /* The persisted entry remains queued with backoff. */ });
+        if (inFlight.size >= MAX_CONCURRENT_PUTS) return;
+      }
     }
     if (next < Infinity) schedule(next - now);
   }
@@ -130,7 +163,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     const raw = base.read();
     const entry = raw === null ? undefined : resolved(raw);
     if (!entry) return;
-    enqueue(entry.id, entry.href);
+    enqueue(entry.id, entry.href, 'observe');
     schedule(0);
   }
 
@@ -143,17 +176,21 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     }
     const id = addressStateId(href);
     const visible = addressPath(href) + '?' + ADDRESS_STATE_KEY + '=' + id;
+    const sameVisible = base.read() === visible;
     const stamped = { ...(isRecord(state) ? state : {}), apAddr: { v: 1, href }, apAddrOwner: owner };
     if (kind === 'push') base.push(visible, stamped);
     else base.replace(visible, { ...options, state: stamped });
+    // The same visible address may be restamped when bootstrapping guarded history.
+    if (sameVisible) return;
 
+    if (replacement && replacement.readyAt <= Date.now()) replacement = undefined;
     if (kind === 'replace' && replacement && replacement.id !== id && !inFlight.has(replacement.id)) {
       const old = cache.get(replacement.id);
-      if (old?.pending) cache.set(replacement.id, { ...old, pending: false });
+      if (old?.pending) setRow(replacement.id, { ...old, pending: false });
     }
     const previous = cache.get(id);
-    enqueue(id, href);
-    if (kind === 'replace' && !previous?.pending && !isAcknowledged(previous)) replacement = { id, readyAt: Date.now() + COALESCE_MS };
+    enqueue(id, href, 'commit');
+    if (kind === 'replace' && !previous?.pending) replacement = { id, readyAt: Date.now() + COALESCE_MS };
     if (kind === 'push') replacement = undefined;
     schedule(0);
   }
@@ -169,16 +206,40 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   };
 
   return {
-    location, store, observe, samePath,
-    isLegacy: (href: string) => base.read() === href && isAddressStateHref(href) && canStore(href),
-    rememberOpen(id: string, href: string) { enqueue(id, href, { acknowledged: true }); },
+    location, store, observe, samePath, readVisible: base.read,
+    legacyHref(href: string) {
+      if (base.read() !== href || !canStore(href)) return;
+      const query = href.indexOf('?');
+      if (query < 0) return;
+      const search = href.slice(query + 1);
+      const params = new URLSearchParams(search);
+      const explicit = params.size > 0 && !params.has('v') ? href.slice(0, query) + '?v=1&' + search : href;
+      if (isAddressStateHref(explicit) || (explicit !== href && isOversizedV1(explicit))) return explicit;
+    },
+    rememberOpen(id: string, href: string) { enqueue(id, href, 'open'); },
     async ensureAddressStored() {
       const raw = base.read();
       const entry = raw === null ? undefined : resolved(raw);
-      if (!entry || raw === null || !active || !isCurrent()) throw new Error('No current state address');
+      if (raw === null || !active || !isCurrent()) throw new Error('No current state address');
+      if (!entry) {
+        if (canStore(raw) && isOversizedV1(raw)) return base.absoluteUrl(raw);
+        throw new Error('No current state address');
+      }
       if (!isAcknowledged(cache.get(entry.id))) {
-        enqueue(entry.id, entry.href);
-        await send(entry.id, entry.href);
+        enqueue(entry.id, entry.href, 'observe');
+        while (active && isCurrent() && base.read() === raw) {
+          const ongoing = inFlight.get(entry.id);
+          if (ongoing) {
+            await ongoing.pending;
+            break;
+          }
+          if (isAcknowledged(cache.get(entry.id))) break;
+          if (inFlight.size < MAX_CONCURRENT_PUTS) {
+            await send(entry.id, entry.href);
+            break;
+          }
+          await Promise.race(Array.from(inFlight.values(), ({ pending }) => pending.catch(() => {})));
+        }
       }
       if (!active || !isCurrent() || base.read() !== raw) throw new Error('Address changed while storing');
       return base.absoluteUrl(raw);
@@ -192,6 +253,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
       schedule(0);
       return () => {
         active = false;
+        for (const { controller } of inFlight.values()) controller.abort();
         clearTimeout(timer);
         window.removeEventListener('online', flushNow);
         document.removeEventListener('visibilitychange', hidden);

@@ -31,6 +31,6 @@ export type AddressStateOpenResult = { ok: true; value: AddressStateOpened } | {
 /** Session-bound content-addressed storage. Transport failures reject. */
 export type AddressStateStore = {
   /** A caller may supply its predicted id. The store always recomputes and refuses a mismatch. */
-  put(href: string, options?: { id: string }): Promise<Result<{ id: string }>>;
+  put(href: string, options?: { id?: string; signal?: AbortSignal }): Promise<Result<{ id: string }>>;
   open(id: string, signal?: AbortSignal): Promise<AddressStateOpenResult>;
 };

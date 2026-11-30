@@ -170,3 +170,12 @@ it.each(['assembly', 'render'])('reports a %s startup error through the injected
   expect(screen.queryByText(problem.message)).toBeNull();
   consoleError.mockRestore();
 });
+
+it('starts in v1 when state mode is requested without an address store', async () => {
+  window.history.replaceState(null, '', '/first?v=1&fixture=one');
+  const onStartupError = vi.fn();
+  await start({ createAssembly: () => testAssembly({ addressMode: 'state' }), onStartupError });
+  expect(await screen.findByText('menu first')).toBeInTheDocument();
+  expect(window.location.search).toBe('?v=1&fixture=one');
+  expect(onStartupError).not.toHaveBeenCalled();
+});

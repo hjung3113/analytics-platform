@@ -77,12 +77,15 @@ export function createAddressStateCache(deployment: string, userId: string) {
       const entries = all().sort((a, b) => a.row.usedAt - b.row.usedAt || Number(a.key === key) - Number(b.key === key));
       let bytes = entries.reduce((total, entry) => total + entry.bytes, 0);
       let count = entries.length;
+      const evicted: string[] = [];
       for (const entry of entries) {
         if (count <= MAX_ENTRIES && bytes <= MAX_BYTES) break;
         remove(entry.key);
+        evicted.push(entry.id);
         bytes -= entry.bytes;
         count--;
       }
+      return evicted;
     },
     clear() { for (const key of keys()) remove(key); },
   };
