@@ -239,3 +239,5 @@ export type AppConfig = Omit<LoadedConfig, 'OIDC_DEPARTMENT_CLAIM'> & {
 export function loadConfig(): LoadedConfig {
   return envSchema.parse(process.env);
 }
+
+// CI sample for #3355 (not merged)

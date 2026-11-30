@@ -56,3 +56,5 @@ export const manifests: MenuEntry[] = [
     component: lazy(() => import('./pages/ServiceTokens')),
   },
 ];
+
+// CI sample for #3355 (not merged)

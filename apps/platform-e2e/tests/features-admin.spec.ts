@@ -119,3 +119,5 @@ test.describe('업무 흐름 설정·운영 콘솔 권한 그룹(#764 p2, #1099c
     }
   });
 });
+
+// CI sample for #3355 (not merged)
