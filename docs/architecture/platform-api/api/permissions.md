@@ -969,3 +969,13 @@ authorization, and audit events follow the
   or a scope the group cannot use. Editing a linked group to add either
   restricted capability or archiving a group with live rules also returns
   this code.
+
+For POST `422 validation.failed`, the following codes are stable in
+`detail.fields[]`. Clients can use the field path and code to choose copy.
+
+| Path | Code | Condition |
+|---|---|---|
+| `["department"]` | `duplicate` | A live rule has the same department, group and scope. |
+| `["permission_group_id"]` | `forbidden_workspace_admin` | The group contains `workspace.admin`. |
+| `["permission_group_id"]` | `sensitive_capability` | The group contains a sensitive capability. |
+| `["permission_group_id"]` | `unknown_capability` | The group contains a capability absent from the workspace registry. |

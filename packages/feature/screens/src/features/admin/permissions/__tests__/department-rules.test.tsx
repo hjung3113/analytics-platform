@@ -43,7 +43,11 @@ const DENIED = { code: 'permission.denied', message: 'workspace.admin required' 
 const server = { listStatus: 200, denyPost: false, adminAllowed: true };
 let client: QueryClient;
 
-function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = SITES } = {}) {
+function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = SITES, fieldError }: {
+  duplicate?: boolean;
+  sites?: typeof SITES;
+  fieldError?: { field: string; code: string };
+} = {}) {
   let rows = initial;
   const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
@@ -51,9 +55,13 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
     if (path === '/me/permissions/check') return Response.json({ state: server.adminAllowed ? 'approved' : 'blocked_non_requestable', decision: { allow: server.adminAllowed } });
     if (path === PATH && init?.method === 'POST') {
       if (server.denyPost) return Response.json(DENIED, { status: 403 });
+      if (fieldError) return Response.json({
+        code: 'validation.failed', message: 'The server rewrote this message.',
+        detail: { fields: [{ path: [fieldError.field], code: fieldError.code }] },
+      }, { status: 422 });
       if (duplicate) return Response.json({
         code: 'validation.failed', message: 'a live department rule already uses this group and scope',
-        detail: { fields: [{ path: ['department'], code: 'custom' }] },
+        detail: { fields: [{ path: ['department'], code: 'duplicate' }] },
       }, { status: 422 });
       const submitted = createDepartmentRuleSchema.parse(JSON.parse(String(init.body)));
       const group = GROUPS.find(item => item.id === submitted.permission_group_id);
@@ -224,6 +232,18 @@ it.each([
   fireEvent.click(radio);
   expect(radio).not.toBeChecked();
   expect(screen.queryByRole('radio', { name: '개인 그룹' })).not.toBeInTheDocument();
+});
+
+it.each([
+  ['department', 'duplicate', '같은 부서, 그룹, 범위의 규칙이 이미 있습니다.'],
+  ['permission_group_id', 'forbidden_workspace_admin', '관리자 권한이 있어 연결할 수 없습니다.'],
+  ['permission_group_id', 'sensitive_capability', '민감 권한이 있어 연결할 수 없습니다.'],
+  ['permission_group_id', 'unknown_capability', '현재 사용할 수 없는 권한이 있어 연결할 수 없습니다.'],
+])('uses the %s field code %s when the server message changes', async (field, code, text) => {
+  mount([], { fieldError: { field, code } });
+  await fillCreate();
+  fireEvent.click(screen.getByRole('button', { name: '저장' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(text);
 });
 
 it('shows a duplicate 422 as a form error without closing the drawer', async () => {

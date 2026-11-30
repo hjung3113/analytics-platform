@@ -498,6 +498,30 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
     expect(res.json().code).toBe('validation.failed');
   });
 
+  it.each([
+    ['workspace.admin', 'forbidden_workspace_admin'],
+    ['survey.export', 'sensitive_capability'],
+    ['ext.retired.read', 'unknown_capability'],
+  ])('returns a stable department rule field code for %s', async (capability, code) => {
+    const g = await group(['workspace.read']);
+    await db.pool.query('insert into permission.permission_group_capabilities (group_id, capability) values ($1, $2)', [g.id, capability]);
+    const res = await request('POST', endpoint, { department: randomUUID(), permission_group_id: g.id });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({
+      code: 'validation.failed', detail: { fields: [{ path: ['permission_group_id'], code }] },
+    });
+  });
+
+  it('returns a stable field code for a duplicate live department rule', async () => {
+    const department = randomUUID();
+    const linked = await rule(department);
+    const res = await request('POST', endpoint, { department, permission_group_id: linked.group.id });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({
+      code: 'validation.failed', detail: { fields: [{ path: ['department'], code: 'duplicate' }] },
+    });
+  });
+
   it('rejects an invalid body with messages in the API field order', async () => {
     // The request contract is @ap/feature-shared createDepartmentRuleSchema; its key order sets the 422 message order.
     const res = await request('POST', endpoint, {
