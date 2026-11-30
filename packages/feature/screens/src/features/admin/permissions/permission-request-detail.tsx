@@ -82,7 +82,7 @@ export function PermissionRequestDetail({
           ref={staleAlertRef}
           role="alert"
           tabIndex={-1}
-          className="text-sm text-accent-danger outline-hidden"
+          className="text-sm text-text-danger-label outline-hidden"
           data-testid="permission-request-stale-alert"
         >
           {ADMIN_PERMISSIONS_COPY.reviewAgain}

@@ -178,6 +178,36 @@ it('displays a field error for an empty department', async () => {
   expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 });
 
+it('marks the department and group required before saving and describes the invalid group', async () => {
+  const request = mount();
+  await openCreate();
+  const department = screen.getByRole('textbox', { name: '부서 이름' });
+  const group = screen.getByRole('radiogroup', { name: '권한 그룹' });
+  expect(department).toHaveAttribute('aria-required', 'true');
+  expect(group).toHaveAttribute('aria-required', 'true');
+  expect(screen.getAllByText('· 필수')).toHaveLength(2);
+
+  fireEvent.click(screen.getByRole('button', { name: '저장' }));
+  expect(group).toHaveAttribute('aria-invalid', 'true');
+  expect(group).toHaveAccessibleDescription('권한 그룹을 선택해 주세요.');
+  expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+});
+
+it('marks Site and 공정 required only for the scope that uses them', async () => {
+  mount();
+  await openCreate();
+  expect(screen.queryByRole('combobox', { name: 'Site' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('radio', { name: '공정 분석' }));
+  expect(await screen.findByRole('combobox', { name: 'Site' })).toHaveAttribute('aria-required', 'true');
+  expect(screen.getByRole('combobox', { name: '공정' })).toHaveAttribute('aria-required', 'true');
+  expect(screen.getAllByText('· 필수')).toHaveLength(4);
+
+  await pick('Site·공정 범위', 'Site 전체');
+  expect(screen.getByRole('combobox', { name: 'Site' })).toHaveAttribute('aria-required', 'true');
+  expect(screen.queryByRole('combobox', { name: '공정' })).not.toBeInTheDocument();
+  expect(screen.getAllByText('· 필수')).toHaveLength(3);
+});
+
 it.each([
   ['설문 관리', '민감 권한이 있어 연결할 수 없습니다.'],
   ['배포 민감 그룹', '민감 권한이 있어 연결할 수 없습니다.'],

@@ -86,7 +86,7 @@ it.each([
       source,
       context: {
         scopeId: { kind: 'context', key: 'scopeId' }, time: { kind: 'context', key: 'time' },
-        roomNames: { kind: 'context', key: 'roomNames' }, condition: { kind: 'context', key: 'condition' }, prcGroup: { kind: 'context', key: 'prcGroup' },
+        roomNames: { kind: 'context', key: 'roomNames' }, line: { kind: 'context', key: 'line' }, condition: { kind: 'context', key: 'condition' }, prcGroup: { kind: 'context', key: 'prcGroup' },
         selection: { kind: 'context', key: 'selection' },
       },
       page: {
@@ -172,7 +172,7 @@ it.each([
       source,
       context: {
         scopeId: { kind: 'context', key: 'scopeId' }, time: { kind: 'context', key: 'time' },
-        roomNames: { kind: 'context', key: 'roomNames' }, condition: { kind: 'context', key: 'condition' }, prcGroup: { kind: 'context', key: 'prcGroup' },
+        roomNames: { kind: 'context', key: 'roomNames' }, line: { kind: 'context', key: 'line' }, condition: { kind: 'context', key: 'condition' }, prcGroup: { kind: 'context', key: 'prcGroup' },
         selection: { kind: 'context', key: 'selection' },
       },
       page: { moduleType: { kind: 'value', key: 'moduleType' }, drillModule: { kind: 'value', key: 'module' }, drillMotion: { kind: 'value', key: 'motion' } },

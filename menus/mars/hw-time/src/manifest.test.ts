@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EQUIPMENT_SELECTION_DIMENSION, buildQuery, contextCapabilities, groupId, parseQuery, menuPermission, NO_FEATURES, spaceId, type SpaceDef } from '@ap/contracts';
 import { createRegistry, type GroupDef } from '@ap/kernel';
 import { manifests } from './index';
-import { HW_TIME_CONTEXT, hwTime } from './endpoints';
+import { HW_TIME_CONTEXT, hwTime, hwTimeOverview } from './endpoints';
 
 describe('manifest', () => {
   it('declares moduleMotions as the writer of the repeated equipment selection consumed by the raw table, and trend as the date range output', () => {
@@ -70,6 +70,13 @@ describe('manifest', () => {
     expect(menu.context).toEqual(contextCapabilities(HW_TIME_CONTEXT));
     expect(menu.features).toEqual({ ...NO_FEATURES, board: true, export: true });
   });
+});
+
+it('applies Line in HW Time so the target picker offers it, and preserves it in Saved Views (#3346)', () => {
+  const menu = manifests.find(entry => entry.id === 'hw-time')!;
+  expect(menu.context.line).toBe('apply');
+  expect(menu.savedViewSupport?.contextKeys).toContain('line');
+  for (const endpoint of [...Object.values(hwTime), ...Object.values(hwTimeOverview)]) expect(endpoint.context.line).toBe('apply');
 });
 
 it('applies PRC groups in HW Time and preserves them in Saved Views', () => {

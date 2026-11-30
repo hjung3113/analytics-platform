@@ -898,6 +898,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -924,6 +925,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -948,6 +950,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -975,6 +978,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -998,6 +1002,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -1023,6 +1028,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -1045,6 +1051,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -1068,6 +1075,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -1096,6 +1104,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -1124,6 +1133,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"
@@ -1147,6 +1157,7 @@
     "context": {
       "time": "apply",
       "roomNames": "apply",
+      "line": "apply",
       "prcGroup": "apply",
       "condition": "apply",
       "selection": "apply"

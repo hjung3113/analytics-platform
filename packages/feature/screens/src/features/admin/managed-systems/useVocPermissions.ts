@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
-import { useAdminReadDenied, writeAdminList } from '../../../lib/api/admin-read-denial';
+import { isAdminReadDenied, useAdminReadDenied, writeAdminList } from '../../../lib/api/admin-read-denial';
 import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../lib/api/voc-create-targets';
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { updateManagedSystem } from '../../../lib/api/registry-writes';
@@ -63,7 +63,7 @@ export function useVocPermissions() {
     people: [...new Set(scopedGrants(id).map(g => g.actor_id))],
   });
   const known = (id: string) => systems.data?.some(system => system.id === id) === true;
-  const ready = systems.isSuccess && !systems.isError && grants.isSuccess && !grants.isError;
+  const ready = !denied && systems.isSuccess && grants.isSuccess;
   const clearDraft = (id: string) => {
     baselines.current.delete(id);
     setDrafts(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
@@ -96,7 +96,7 @@ export function useVocPermissions() {
   };
   const editable = (id: string) => editableIn(systems.data, id);
   async function save(id: string, platform: boolean) {
-    if (running.current || !ready || platform || !editable(id)) return;
+    if (running.current || !ready || isAdminReadDenied(client) || platform || !editable(id)) return;
     const draft = drafts[id];
     if (!draft) return;
     running.current = true; setBusy(true); setNotice('');
@@ -105,7 +105,7 @@ export function useVocPermissions() {
     try {
       // Refresh before calculating the diff. A retry never repeats a confirmed add/revoke.
       const fresh = await grants.refetch();
-      if (fresh.isError || !fresh.data) throw fresh.error ?? new Error('저장된 사람을 확인하지 못했습니다');
+      if (fresh.isError || !fresh.data || isAdminReadDenied(client)) throw fresh.error ?? new Error('저장된 사람을 확인하지 못했습니다');
       const current = fresh.data.filter(g => g.capability === 'voc.create' && g.managed_system_id === id && (g.expires_at === null || Date.parse(g.expires_at) > Date.now()));
       const toAdd = draft.people.filter(actorId => !current.some(g => g.actor_id === actorId));
       const toRemove = current.filter(g => !draft.people.includes(g.actor_id));
@@ -146,7 +146,7 @@ export function useVocPermissions() {
     } finally { invalidate(); running.current = false; setBusy(false); }
   }
   async function bulk(targets: { id: string; platform: boolean }[], mode: VocMode | null) {
-    if (running.current || !ready) return false;
+    if (running.current || !ready || isAdminReadDenied(client)) return false;
     const previous: Record<string, VocMode> = {};
     const failed = new Map<string, string>();
     const changedElsewhere: string[] = [];

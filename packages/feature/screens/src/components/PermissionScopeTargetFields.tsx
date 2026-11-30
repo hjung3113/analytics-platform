@@ -4,7 +4,7 @@
 
 import {
   Button,
-  Label,
+  FieldLabel,
   Select,
   SelectContent,
   SelectGroup,
@@ -91,7 +91,7 @@ export function PermissionScopeTargetFields({
   }
   if (candidates.isError) {
     return (
-      <div className="flex items-center gap-2 text-sm text-text-danger">
+      <div className="flex items-center gap-2 text-sm text-text-danger-label">
         <p>{COPY.loadError}</p>
         <Button type="button" size="sm" variant="ghost" onClick={() => void candidates.refetch()}>
           {COPY.retry}
@@ -112,7 +112,7 @@ export function PermissionScopeTargetFields({
       {showSite && sites.length === 0 && <p className="text-sm text-text-muted">{COPY.noSites}</p>}
       {showSite && sites.length > 0 && (
         <div className="flex flex-col gap-2">
-          <Label htmlFor={siteId}>{COPY.site}</Label>
+          <FieldLabel htmlFor={siteId} required requiredMark="text">{COPY.site}</FieldLabel>
           <Select
             value={draft.site}
             onValueChange={(site) => onChange({ ...draft, site, room: '' })}
@@ -122,6 +122,7 @@ export function PermissionScopeTargetFields({
               ref={siteRef}
               id={siteId}
               aria-label={COPY.site}
+              aria-required="true"
               aria-invalid={siteError !== null}
               aria-describedby={siteError !== null ? `${siteId}-error` : undefined}
             >
@@ -138,7 +139,7 @@ export function PermissionScopeTargetFields({
             </SelectContent>
           </Select>
           {siteError !== null && (
-            <p id={`${siteId}-error`} role="alert" className="text-xs text-text-danger">
+            <p id={`${siteId}-error`} role="alert" className="text-xs text-text-danger-label">
               {siteError}
             </p>
           )}
@@ -149,7 +150,7 @@ export function PermissionScopeTargetFields({
       )}
       {draft.kind === 'site_room' && !(showSite && sites.length === 0) && !noRooms && (
         <div className="flex flex-col gap-2">
-          <Label htmlFor={roomId}>{COPY.room}</Label>
+          <FieldLabel htmlFor={roomId} required requiredMark="text">{COPY.room}</FieldLabel>
           <Select
             value={draft.room}
             onValueChange={(room) => onChange({ ...draft, room })}
@@ -159,6 +160,7 @@ export function PermissionScopeTargetFields({
               ref={roomRef}
               id={roomId}
               aria-label={COPY.room}
+              aria-required="true"
               aria-invalid={roomError !== null}
               aria-describedby={roomError !== null ? `${roomId}-error` : undefined}
             >
@@ -175,7 +177,7 @@ export function PermissionScopeTargetFields({
             </SelectContent>
           </Select>
           {roomError !== null && (
-            <p id={`${roomId}-error`} role="alert" className="text-xs text-text-danger">
+            <p id={`${roomId}-error`} role="alert" className="text-xs text-text-danger-label">
               {roomError}
             </p>
           )}

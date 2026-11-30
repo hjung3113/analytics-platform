@@ -832,6 +832,14 @@ describe('/admin/permissions/grants screen', () => {
     },
   );
 
+  test('uses the danger label token for the grants list denial', async () => {
+    const api = installApi();
+    api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+    renderScreen();
+
+    expect(await screen.findByText(ADMIN_PERMISSIONS_COPY.denied)).toHaveClass('text-text-danger-label');
+  });
+
   test('a denial recorded by another grants reader hides cached rows when the console mounts with its read pending (#3323)', async () => {
     installApi({ deferLists: true });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
