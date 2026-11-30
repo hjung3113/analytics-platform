@@ -12,6 +12,7 @@ ActionOutcome | type | type ActionOutcome = 'conflict' | 'error' | 'forbidden' |
 ActionResponse | type | type ActionResponse<T> = { correlationId: string; data: T | null; fieldErrors: readonly @ap/contracts#FieldError[]; message?: string; outcome: @ap/contracts#ActionOutcome; replayed: boolean; version: null | string; }
 ActionResult | type | type ActionResult<T> = @ap/contracts#ActionResponse<T> & { retry?: () => Promise<@ap/contracts#ActionResult<T>>; }
 ActionSpec | type | type ActionSpec<I, T> = { readonly _types?: { data: T; input: I; }; concurrency: 'none' | 'version'; id: string; inputKeys: Readonly<Record<keyof I & string, true>>; invalidates: readonly @ap/contracts#AnyEndpointSpec[]; menuId: string; permission: @ap/contracts#Permission; requiresScope: boolean; }
+AddressMode | type | type AddressMode = 'state' | 'v1'
 AddressStateOpenResult | type | type AddressStateOpenResult = { ok: false; reason: 'unavailable'; } | { ok: true; value: @ap/contracts#AddressStateOpened; }
 AddressStateOpened | type | type AddressStateOpened = { href: string; }
 AddressStateStore | type | type AddressStateStore = { open(id: string, signal?: AbortSignal): Promise<@ap/contracts#AddressStateOpenResult>; put(href: string, options?: { id?: string; signal?: AbortSignal; }): Promise<@ap/contracts#Result<{ id: string; }>>; }
