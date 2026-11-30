@@ -2,9 +2,9 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildQuery, emptyGlobal, groupId, spaceId, type MenuView, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, usePlatform, type MenuPlatform, type SavedViewPanelsOutcome } from '../../index';
-import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useSavedViews, type SavedViews } from '../../host';
+import { addressStateId, buildQuery, emptyGlobal, groupId, spaceId, type AddressStateStore, type MenuView, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, usePlatform, useUnsavedGuard, type MenuPlatform, type SavedViewPanelsOutcome } from '../../index';
+import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useLeaveRequest, useSavedViews, useShareArrival, type SavedViews } from '../../host';
 import { ScreenSavedViews, type InitialSavedView } from '../useSavedViews';
 import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities, ToastProbe, type FakeSavedViewStore as FakeStore } from '../../testing';
 import { at } from '../../test-support';
@@ -658,6 +658,182 @@ describe('saved view drill history (#3372)', () => {
     await traverse('back', () => expect(host.global.scopeId).toBe('MEM'));
     await waitFor(() => expect(views.status).toBe('ready'));
     expect(views.selected?.view.id).toBe(selectedId);
+  });
+
+  function mountTraversal({
+    url = '/?scopeId=MEM', addressStates, dirty,
+  }: { url?: string; addressStates?: AddressStateStore; dirty?: () => boolean } = {}) {
+    const store = createFakeStore([menuView({ id: 'a', context: { ...period, lineNames: ['L1'] } })]);
+    const panelOpens = vi.fn<(outcome: SavedViewPanelsOutcome, id?: string) => void>();
+    let leave: ReturnType<typeof useLeaveRequest> = null;
+    window.history.replaceState(null, '', url);
+    panelViewId = null;
+    function TraversalProbe() {
+      useSavedViewSupport(drillSupport);
+      host = useHostPlatform();
+      views = useSavedViews();
+      useShareArrival();
+      leave = useLeaveRequest();
+      useUnsavedGuard(dirty?.() === true, { leaves: 'address' });
+      useSavedViewPanels({
+        value: null,
+        onOpen: (outcome, id) => { panelViewId = id ?? null; panelOpens(outcome, id); },
+        onViewIdChange: id => { panelViewId = id; },
+      });
+      return null;
+    }
+    render(<I18nProvider><PlatformProvider registry={drillRegistry} adapter={testAdapter({ session: () => session })}
+      savedViews={store} addressMode={addressStates ? 'state' : undefined} addressStates={addressStates}><TraversalProbe /></PlatformProvider></I18nProvider>);
+    return { store, panelOpens, leave: () => leave };
+  }
+
+  async function departForFoundry() {
+    act(() => host.setGlobal({ scopeId: 'FDRY' }));
+    await waitFor(() => {
+      expect(host.global.scopeId).toBe('FDRY');
+      expect(views.status).toBe('ready');
+      expect(views.selected?.view.id).toBe('a');
+    });
+  }
+
+  it.each([
+    ['a differing filter', 'filter', 'other', null],
+    ['a drill-only difference', 'level', 'parent', 'a'],
+  ] as const)('uses the second Back with %s while the destination Scope list is held', async (_case, key, value, expected) => {
+    const { store } = mountTraversal();
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await pick('a');
+    act(() => host.setPage({ [key]: value }));
+    act(() => host.setPage({ filter: 'intermediate' }));
+    await departForFoundry();
+
+    const held = deferred();
+    store.listHold = held.promise;
+    await traverse('back', () => {
+      expect(host.global.scopeId).toBe('MEM');
+      expect(host.pageParam('filter')).toBe('intermediate');
+      expect(views.status).toBe('loading');
+    });
+    await traverse('back', () => {
+      expect(host.pageParam(key)).toBe(value);
+      expect(host.pageParam('filter')).not.toBe('intermediate');
+      expect(views.status).toBe('loading');
+    });
+    await act(async () => held.release());
+    await waitFor(() => expect(views.status).toBe('ready'));
+    expect(views.selected?.view.id ?? null).toBe(expected);
+    expect(panelViewId).toBe(expected);
+  });
+
+  it('compares the recovered basis after a same-entry replace while the Scope list is held', async () => {
+    const { store } = mountTraversal();
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await pick('a');
+    act(() => host.setPage({ level: 'parent', detail: 'child', basis: 'day' }));
+    const historical = new URL(window.location.href);
+    historical.searchParams.set('basis', 'retired');
+    window.history.replaceState(window.history.state, '', historical);
+    await departForFoundry();
+
+    const held = deferred();
+    store.listHold = held.promise;
+    await traverse('back', () => {
+      expect(host.global.scopeId).toBe('MEM');
+      expect(host.page).toEqual([['level', 'parent']]);
+      expect(window.location.search).not.toContain('retired');
+      expect(views.status).toBe('loading');
+    });
+    await act(async () => held.release());
+    await waitFor(() => expect(views.status).toBe('ready'));
+    expect(views.selected).toBeNull();
+    expect(panelViewId).toBeNull();
+  });
+
+  it.each([
+    ['matching', {}, 'a'],
+    ['differing', { level: 'parent' }, null],
+  ] as const)('delivers panels only for a matching cross-Scope Back (%s)', async (_case, page, expected) => {
+    const { store, panelOpens } = mountTraversal();
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await pick('a');
+    if ('level' in page) act(() => host.setPage(page));
+    await departForFoundry();
+    expect(panelOpens).toHaveBeenLastCalledWith(followingPanels, 'a');
+    panelOpens.mockClear();
+
+    const held = deferred();
+    store.listHold = held.promise;
+    await traverse('back', () => {
+      expect(host.global.scopeId).toBe('MEM');
+      expect(views.status).toBe('loading');
+    });
+    expect(panelOpens).not.toHaveBeenCalled();
+    await act(async () => held.release());
+    await waitFor(() => expect(views.status).toBe('ready'));
+    expect(panelOpens.mock.calls).toEqual(expected ? [[heldPanels, expected]] : []);
+    expect(views.selected?.view.id ?? null).toBe(expected);
+    expect(panelViewId).toBe(expected);
+  });
+
+  it.each(['Back', 'confirmed Back fallback', 'cross-Scope Back', 'direct open', 'superseded Back'] as const)('resolves a cold short address after %s', async arrival => {
+    // Each variant starts with the same address missing from the local tier.
+    window.localStorage.clear();
+    const full = '/' + buildQuery({ ...emptyGlobal, ...period, lineNames: ['L1'], scopeId: 'MEM' }, [['level', 'cold']]);
+    const id = addressStateId(full);
+    const short = '/?s=' + id;
+    const held = deferred();
+    const open = vi.fn<AddressStateStore['open']>(async () => {
+      await held.promise;
+      return { ok: true, value: { href: full } };
+    });
+    const addressStates: AddressStateStore = { open, put: async href => ({ ok: true, value: { id: addressStateId(href) } }) };
+    if (arrival === 'direct open') window.sessionStorage.setItem(KEY, 'a');
+    const { leave } = mountTraversal({
+      url: arrival === 'direct open' ? short : undefined, addressStates,
+      dirty: () => arrival === 'confirmed Back fallback' && host.pageParam('level') === 'departure',
+    });
+    if (arrival !== 'direct open') {
+      await waitFor(() => expect(views.status).toBe('ready'));
+      await pick('a');
+      act(() => host.setPage({ level: 'placeholder' }));
+      // Keep the guard's history stamp, but make the destination a short entry without a logical address.
+      const { apIdx, apSeg } = window.history.state;
+      window.history.replaceState({ apIdx, apSeg }, '', short);
+      if (arrival === 'cross-Scope Back') await departForFoundry();
+      else act(() => host.setPage({ level: 'departure' }));
+      if (arrival === 'confirmed Back fallback') {
+        const departure = window.location.search;
+        await traverse('back', () => {
+          expect(leave()).not.toBeNull();
+          expect(window.location.search).toBe(departure);
+        });
+        vi.spyOn(window.history, 'go').mockImplementation(() => { throw new DOMException('rate', 'SecurityError'); });
+        act(() => leave()?.confirm());
+      } else {
+        await traverse('back', () => expect(host.platformScreen).toBe('share'));
+      }
+    }
+    await waitFor(() => expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal)));
+    expect(host.route).toBeNull();
+    if (arrival === 'superseded Back') {
+      await act(async () => {
+        host.navigate(inScope('MEM', ['L1'], 'elsewhere'));
+        held.release();
+        await open.mock.results[0]?.value;
+      });
+      await waitFor(() => expect(views.status).toBe('ready'));
+      expect(host.pageParam('filter')).toBe('elsewhere');
+      expect(views.selected).toBeNull();
+      return;
+    }
+    await act(async () => held.release());
+    await waitFor(() => {
+      expect(host.pageParam('level')).toBe('cold');
+      expect(views.status).toBe('ready');
+    });
+    const expected = arrival === 'Back' || arrival === 'confirmed Back fallback' ? 'a' : null;
+    expect(views.selected?.view.id ?? null).toBe(expected);
+    expect(panelViewId).toBe(expected);
   });
 
   it('does not reselect a view after explicit clear and Back', async () => {

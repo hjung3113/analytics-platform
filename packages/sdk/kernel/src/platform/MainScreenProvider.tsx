@@ -6,7 +6,7 @@ import { stripDetailExpansion } from '../links/detail-expansion';
 import { isImplementedMenu, routeParamNames, SHARE_PATH, withPagePreset } from '../registry/registry';
 import { addressStateId, isAddressStateHref, incompleteMetricPair, menuPermissions, isAppRelativePath, isShareSnapshotHref, type ShareSnapshotOpened, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, sameParams, writeSpaceLast } from './preferences';
-import { MainBoundContext, ScreenContext, type AppValue, type CommitOptions, type MainBound, type ScreenSource } from './contexts';
+import { MainBoundContext, SavedViewTraversalContext, ScreenContext, type AppValue, type CommitOptions, type MainBound, type SavedViewTraversal, type ScreenSource } from './contexts';
 import { useScreenState } from './useScreenState';
 import { ShareArrivalContext } from './useShareArrival';
 import type { HostPlatform } from './types';
@@ -16,7 +16,8 @@ import { createOriginHistory, originPosition, recordOrigin, type OriginRecord } 
 import { readHistoryIdx, readHistorySeg, withHistoryIdx } from './navigationGuard';
 
 type ShareNotice = { value: NonNullable<HostPlatform['arrivalNotice']>; pathname: string; gen: string };
-type MainCommitOptions = CommitOptions & { myMenuPick?: MyMenuPick; shareNotice?: ShareNotice; addressOpen?: boolean };
+type MainCommitOptions = CommitOptions & { myMenuPick?: MyMenuPick; shareNotice?: ShareNotice; addressOpen?: boolean; historyTraversal?: boolean };
+type MainTraversal = SavedViewTraversal & { owner: object };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
 const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not([data-state="closed"]), [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
@@ -35,12 +36,14 @@ function isAnalysisUndo(event: KeyboardEvent) {
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
-  const { location, registry, can, canOpen, accessibleSpaces, menusInSpace, user, isCurrentGeneration } = app.pub;
+  const { location, registry, can, canOpen, accessibleSpaces, menusInSpace, user, isCurrentGeneration, savedViewStore } = app.pub;
   const { enters, mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, recordVisit, rememberScope, spaceIdMigrations, queryEngine } = app.internal;
   const { matchRoute } = registry;
   const store = app.pub.shareSnapshotStore;
   const { gen } = queryEngine;
   const userId = user.id;
+  // A pending short entry must not carry a selection decision across a store or session change.
+  const traversalOwner = useMemo(() => ({ gen, savedViewStore }), [gen, savedViewStore]);
   // Hidden page keys (ADR-0105): `url` is the visible address; the hidden pairs ride in the history entry's state and are mirrored here.
   const menuFor = useCallback((href: string) => {
     const [path = ''] = href.split('?');
@@ -58,7 +61,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [hiddenKeysFor]);
   const originHistory = useMemo(() => createOriginHistory(registry, isCurrentGeneration), [registry, isCurrentGeneration]);
   const [{ arrival, url, hidden }, setView] = useState(() => {
-    const arrival: ReturnType<typeof arrive> & { generation: symbol; shareNotice?: ShareNotice; origin?: { history: typeof originHistory; record: OriginRecord } }
+    const arrival: ReturnType<typeof arrive> & { generation: symbol; traversal?: MainTraversal; shareNotice?: ShareNotice; origin?: { history: typeof originHistory; record: OriginRecord } }
       = { ...arrive(addressState ? location.read() ?? '' : initialUrl, stateMode ? [] : readHiddenState(location.readState?.())), generation: Symbol() };
     return { arrival, url: arrival.url, hidden: arrival.hidden };
   });
@@ -206,15 +209,18 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       && previousNotice.pathname === departure.split('?')[0]) {
       shareNotice = { ...previousNotice, pathname };
     }
-    const committed = { shareNotice: shareNotice?.pathname === pathname ? shareNotice : undefined, url: writtenUrl, hidden: nextHidden, rewrite: false, generation: Symbol(), origin: record ? { history: originHistory, record } : undefined };
-    latestArrival.current = committed;
     const presentationOnly = how === 'replace' && sameHidden(nextHidden, previousHidden)
       && stripDetailExpansion(departure) === stripDetailExpansion(writtenUrl);
+    let traversal: MainTraversal | undefined;
+    if (options.historyTraversal) traversal = { departureMenuId: from?.route.menu.id ?? null, departureScopeId: from?.scopeId ?? null, owner: traversalOwner };
+    else if (options.addressOpen || options.materialize || options.redirect || presentationOnly) traversal = accepted.traversal;
+    const committed = { shareNotice: shareNotice?.pathname === pathname ? shareNotice : undefined, url: writtenUrl, hidden: nextHidden, rewrite: false, generation: Symbol(), origin: record ? { history: originHistory, record } : undefined, traversal };
+    latestArrival.current = committed;
     settlePick(options.myMenuPick, !scopeChanged && Boolean(options.materialize || options.redirect || presentationOnly));
     setView({ arrival: committed, url: writtenUrl, hidden: nextHidden });
     if (how === 'push') document.getElementById('platform-main')?.scrollTo({ top: 0 });
     return true;
-  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, stateMode, registry, originHistory, gen, admitsPick, settlePick]);
+  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, stateMode, registry, originHistory, gen, admitsPick, settlePick, traversalOwner]);
   useLayoutEffect(() => { commitRef.current = commit; }, [commit]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
@@ -311,8 +317,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       // An entry without a stamp breaks the numbering: nothing is trusted from before it (F1). A stamped one brings its own segment.
       const segment = newIdx === null ? null : readHistorySeg(location.readState?.());
       if (newIdx === null || segment !== segRef.current) selectionSteps.current.clear();
+      const from = originHistory.address(latestArrival.current.url);
+      const departureScopeId = from?.scopeId ?? null;
       if (newIdx === null || segment !== segRef.current
-        || (originHistory.address(latestArrival.current.url)?.scopeId ?? null) !== (originHistory.address(next)?.scopeId ?? null)) {
+        || departureScopeId !== (originHistory.address(next)?.scopeId ?? null)) {
         originHistory.entries.clear();
       }
       const entry = newIdx === null ? undefined : originHistory.entries.get(originPosition(segment, newIdx));
@@ -320,7 +328,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       idxRef.current = newIdx;
       segRef.current = segment;
       guard.dropRequest(); // an accepted arrival ends any request made from the entry we left (F3)
-      const traversed = { url: next, hidden: arrived.hidden, rewrite: false, generation: Symbol(), origin };
+      const traversed = { url: next, hidden: arrived.hidden, rewrite: false, generation: Symbol(), origin, traversal: { departureMenuId: from?.route.menu.id ?? null, departureScopeId, owner: traversalOwner } };
       latestArrival.current = traversed;
       dropPick();
       guard.traversed();
@@ -354,7 +362,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
               replayIdx.current = null; failOpen('NavGuardHistoryError');
               usageNav.current.via = 'history';
               // Same accepted-arrival as a normal Back: hidden pairs, page focus across menus, and the traversal signal (R2-2..R2-4).
-              if (commitRef.current?.(raw, 'push', { bypassGuard: true, skipOrigin: true, restoreHidden: destHidden, focus: crossMenu ? 'page' : undefined })) guard.traversed();
+              if (commitRef.current?.(raw, 'push', { historyTraversal: true, bypassGuard: true, skipOrigin: true, restoreHidden: destHidden, focus: crossMenu ? 'page' : undefined })) guard.traversed();
             }
           } });
           return;
@@ -379,7 +387,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('keydown', onUndo);
     };
-  }, [pageNavigation, location, usageNav, arrive, guard, menuFor, hiddenKeysFor, originHistory, dropPick, addressState, stateMode]);
+  }, [pageNavigation, location, usageNav, arrive, guard, menuFor, hiddenKeysFor, originHistory, dropPick, addressState, stateMode, traversalOwner]);
 
   // Recent visits (the main screen's own history; a pane never writes them).
   useEffect(() => {
@@ -452,9 +460,13 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
 
   // Stable while the five members are: an unrelated main Scope update must not re-render every pane consumer.
   const mainBound = useMemo<MainBound>(() => ({ visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace }), [visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace]);
+  // A cold short address is a share screen until the live open replaces it with its logical address.
+  const traversal = pendingAddress === null && arrival.traversal?.owner === traversalOwner ? arrival.traversal : null;
   return <MainBoundContext.Provider value={mainBound}><ScreenContext.Provider value={screen}>
     <ShareArrivalContext.Provider value={shareArrival}>
-      <MyMenuPickContext.Provider value={myMenus}><ScreenSavedViews initial={initialSavedView}>{children}</ScreenSavedViews></MyMenuPickContext.Provider>
+      <SavedViewTraversalContext.Provider value={traversal}>
+        <MyMenuPickContext.Provider value={myMenus}><ScreenSavedViews initial={initialSavedView}>{children}</ScreenSavedViews></MyMenuPickContext.Provider>
+      </SavedViewTraversalContext.Provider>
     </ShareArrivalContext.Provider>
   </ScreenContext.Provider></MainBoundContext.Provider>;
 });
