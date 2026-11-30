@@ -122,3 +122,74 @@ it('reads a replacement rows reference once in StrictMode', async () => {
     restore();
   }
 });
+
+it('notifies a controlled local clamp once per out-of-range episode with inline columns', async () => {
+  const restore = stubCompactTableGeometry(800);
+  const onChange = vi.fn();
+  function Table({ page }: { page: number }) {
+    const [notifications, setNotifications] = useState(0);
+    return <PlatformDataTable title="Equipment" ariaLabel="Equipment table"
+      columns={[{ id: 'rank', header: 'Rank', value: row => row.rank }]} rows={rows}
+      getRowId={row => row.id} preferenceKey="local-clamp-episode" height={300} pageSize={1}
+      urlState={{ page, sorting: [], onChange: (next, reason) => {
+        onChange(next, reason);
+        // The parent records the notification without accepting the page. Bound the faulty loop.
+        if (notifications < 2) setNotifications(notifications + 1);
+      } }} />;
+  }
+  const fixture = (page: number) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <Table page={page} />
+  </PlatformProvider></I18nProvider>;
+  try {
+    const view = render(fixture(9));
+    await act(async () => {});
+    const firstEpisode = onChange.mock.calls.slice();
+    view.rerender(fixture(2));
+    view.rerender(fixture(9));
+    expect(firstEpisode).toEqual([[{ page: 2, sorting: [] }, 'clamp']]);
+    expect(onChange.mock.calls).toEqual([
+      [{ page: 2, sorting: [] }, 'clamp'],
+      [{ page: 2, sorting: [] }, 'clamp'],
+    ]);
+  } finally {
+    cleanup();
+    restore();
+  }
+});
+
+it.each(['empty', 'error'] as const)('commits a server sort result once when Trust detaches (%s)', async outcome => {
+  const restore = stubCompactTableGeometry(800);
+  const onRender = vi.fn<ProfilerOnRenderCallback>();
+  type Result = Awaited<ReturnType<TableLoadPage<Row>>>;
+  let resolveSort!: (result: Result) => void;
+  const sorted = new Promise<Result>(resolve => { resolveSort = resolve; });
+  const loadPage = vi.fn<TableLoadPage<Row>>().mockResolvedValueOnce({
+    outcome: 'ok', data: { rows, total: rows.length }, assessments: [], correlationId: 'trusted',
+    trust: { updatedAt: '2026-10-16T09:00:00+09:00', dataThrough: '2026-10-16T08:00:00+09:00', coverage: 0.98, source: 'fixture', provisional: false },
+  }).mockReturnValueOnce(sorted);
+  try {
+    const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <Profiler id="table" onRender={onRender}>
+        <PlatformDataTable title="Equipment" ariaLabel="Equipment table" columns={columns} loadPage={loadPage}
+          getRowId={row => row.id} preferenceKey="trusted-server-sort-commits" height={300} />
+      </Profiler>
+    </PlatformProvider></I18nProvider>);
+    await act(async () => {});
+    const header = screen.getByRole('columnheader', { name: /Rank/ });
+    expect(view.container.querySelector('[data-trust-probe]')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(header.querySelector('button')!); });
+    expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+    expect(view.container.querySelector('[data-trust-probe]')).toBeInTheDocument();
+    onRender.mockClear();
+
+    await act(async () => {
+      resolveSort({ outcome, data: outcome === 'empty' ? { rows: [], total: 0 } : null, trust: null, assessments: [], correlationId: 'sort' });
+    });
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(view.container.querySelector('[data-trust-probe]')).not.toBeInTheDocument();
+    expect(onRender.mock.calls.map(([, phase]) => phase)).toEqual(['update']);
+  } finally {
+    cleanup();
+    restore();
+  }
+});

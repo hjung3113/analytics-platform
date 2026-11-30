@@ -19,7 +19,7 @@ import { createColumnGroup, materializeColumnGroups, renameColumnGroup, setColum
 import { ColumnGroupChooseView, ColumnGroupRename, ColumnGroupResizer, ColumnGroupRowMenu, useColumnGroupEditor, useColumnGroupResize } from './ColumnGroupEditor';
 import { columnGroupModel, FADE_BASE, useColumnGroupLayout } from './useColumnGroupLayout';
 import { DataTrustIndicator } from '../state/DataTrustIndicator';
-import { useElementSize } from '../state/useElementSize';
+import { useCommittedElementSize, useElementSize } from '../state/useElementSize';
 import { OutcomeContent } from '../StateView';
 import { useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { SCROLLPORT_LABEL } from '../scrollportLabel';
@@ -419,7 +419,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const columnsOutside = useRef(false);
   const countSpan = useElementSize();
   const refreshSpan = useElementSize();
-  const probe = useElementSize();
+  const probe = useCommittedElementSize();
   // Right-pinned column fade: only while the row area overflows horizontally and is not scrolled to its end.
   const [fade, setFade] = useState({ left: false, right: false });
   const lastFade = useRef(fade);
@@ -505,8 +505,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const sharedWidth = statusLine.width === null ? null : statusLine.width - FILTER_BASIS - STATUS_GAP;
   const trustRoom = mergeToolbar ? (mergedRoom === null ? null : mergedRoom - descriptionWidth) : statusLine.width === null || filterFields.length === 0 || sharedWidth === null || sharedWidth < (countSpan.width ?? 0) ? statusLine.width : sharedWidth;
   const refreshing = loading && shown !== null;
-  const statusNarrow = trustRoom !== null && trustRoom > 0 && probe.width !== null && probe.width > 0
-    && probe.width + TRUST_BUTTON_PADDING + (countSpan.width ? countSpan.width + STATUS_GAP : 0) + (refreshing && refreshSpan.width ? refreshSpan.width + STATUS_GAP : 0) > trustRoom;
+  const probeWidth = shown?.trust ? probe.width : null;
+  const statusNarrow = trustRoom !== null && trustRoom > 0 && probeWidth !== null && probeWidth > 0
+    && probeWidth + TRUST_BUTTON_PADDING + (countSpan.width ? countSpan.width + STATUS_GAP : 0) + (refreshing && refreshSpan.width ? refreshSpan.width + STATUS_GAP : 0) > trustRoom;
   // The table's result joins the page's OutcomeScope like a QueryView does; the toolbar <h2> already names it, so the grouped state hides the name line (§306).
   const { grouped: groupedOutcome, bannerId: outcomeBannerId } = useSharedOutcomeNotice(shown, retry, p.ariaLabel, loading ? (shown ? 'refreshing' : 'loading') : 'done');
   const selectionState = useTableSelection<T>({ enabled: selectable, selectAllResults: !!p.selectAllResults, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok' });
@@ -519,11 +520,13 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   });
 
   // Reset table-owned state before any response in the new Context can expose matching row IDs.
-  const [selectionContext, setSelectionContext] = useState(contextIdentity);
-  if (selectionContext !== contextIdentity) {
-    setSelectionContext(contextIdentity);
-    selectionState.clear();
-    setCollapsed(new Set());
+  const [selectionScope, setSelectionScope] = useState({ contextIdentity, grid });
+  if (selectionScope.contextIdentity !== contextIdentity || selectionScope.grid !== grid) {
+    setSelectionScope({ contextIdentity, grid });
+    if (selectionScope.contextIdentity !== contextIdentity) {
+      selectionState.clear();
+      setCollapsed(new Set());
+    }
     setSelectionFocus(null);
   }
   const transferContext = useRef(contextIdentity);
@@ -688,7 +691,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     return { mountedRows, visibleColumns: new Set(cellColumnIds), fallbackRow: cellRowIds.find(id => mountedRows.has(id)), fallbackColumn: cellColumnIds[0], focus: selectionFocus };
   };
   const cellNavigation = useTableCellNavigation({
-    viewport, rows: cellRowIds, columns: cellColumnIds,
+    viewport, contextIdentity, enabled: grid, rows: cellRowIds, columns: cellColumnIds,
     onFocusChange: hasOutputs ? setSelectionFocus : undefined,
     onSelect: hasOutputs ? coordinate => {
       if (!declarations.get(coordinate.column)?.analysisSelectionOutput) p.onSelectCell?.(coordinate);
@@ -1089,7 +1092,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
           <Loader2 className={cn('size-3', refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden />{t('refreshing')}
         </span>
         {shown && <DataTrustIndicator trust={shown.trust} assessments={shown.assessments} className="min-h-6" wrap summary={statusNarrow} />}
-        {shown && <DataTrustIndicator trust={shown.trust} assessments={shown.assessments} probe={probe.ref} />}
+        {shown?.trust && <DataTrustIndicator trust={shown.trust} assessments={shown.assessments} probe={probe.ref} />}
       </span>
     </div>
   );
@@ -1160,7 +1163,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   }
 
   // VirtualRows handles focus after its own commits. Handle grid outcomes too, when there is no virtual row area.
-  useLayoutEffect(() => { if (grid && showOutcome) cellNavigation.reconcileFocus(); });
+  useLayoutEffect(() => { if (!grid || showOutcome) cellNavigation.reconcileFocus(); });
   const outcomeContent = showOutcome ? <div ref={outcome} onFocus={event => { focusedRetry.current = event.target.hasAttribute('data-outcome-retry'); }} onBlur={() => { focusedRetry.current = false; }} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyAction={p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined)} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
 
   const columnHeaders = showOutcome ? null : headerRows.map((headers, depth) => <div role="row" key={depth} aria-rowindex={hasColumnGroups ? depth + 1 : undefined} className="flex">{renderCells(headers, item => item.header.column, ({ header: h, side }) => {

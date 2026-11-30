@@ -4,6 +4,8 @@ import type { TableCell } from './PlatformDataTable';
 
 type Options = {
   viewport: RefObject<HTMLDivElement | null>;
+  contextIdentity: string;
+  enabled: boolean;
   rows: string[];
   columns: string[];
   onFocusChange?: (cell: TableCell | null) => void;
@@ -15,7 +17,8 @@ type Options = {
   pinnedWidths: () => { left: number; right: number };
 };
 
-export function useTableCellNavigation({ viewport, rows, columns, onFocusChange, onSelect, onActivate, scrollRow, pageRows, pinnedWidths }: Options) {
+export function useTableCellNavigation({ viewport, contextIdentity, enabled, rows, columns, onFocusChange, onSelect, onActivate, scrollRow, pageRows, pinnedWidths }: Options) {
+  const committedGrid = useRef({ contextIdentity, enabled });
   const pending = useRef<TableCell | null>(null);
   const focusedCell = useRef<{ coordinate: TableCell; element: HTMLElement } | null>(null);
   const rowIndices = new Map(rows.map((id, index) => [id, index]));
@@ -52,24 +55,35 @@ export function useTableCellNavigation({ viewport, rows, columns, onFocusChange,
   }
 
   function reconcileFocus() {
-    const target = pending.current;
-    if (target && (!rowIndices.has(target.row) || !columnIndices.has(target.column) || focus(target))) pending.current = null;
+    const gridChanged = committedGrid.current.contextIdentity !== contextIdentity || committedGrid.current.enabled !== enabled;
+    if (gridChanged) {
+      committedGrid.current = { contextIdentity, enabled };
+      pending.current = null;
+    } else if (enabled) {
+      const target = pending.current;
+      if (target && (!rowIndices.has(target.row) || !columnIndices.has(target.column) || focus(target))) pending.current = null;
+    }
 
     const port = viewport.current;
     const previous = focusedCell.current;
-    if (!port || !previous) return;
+    if (!previous) return;
     const { coordinate, element } = previous;
-    if (port.contains(element) && rowIndices.has(coordinate.row) && columnIndices.has(coordinate.column)) return;
+    if (!gridChanged && port?.contains(element) && rowIndices.has(coordinate.row) && columnIndices.has(coordinate.column)) return;
 
     focusedCell.current = null;
-    onFocusChange?.(null);
+    if (!gridChanged) onFocusChange?.(null);
+    if (!port) return;
     const { activeElement, body } = port.ownerDocument;
-    if (activeElement && activeElement !== body) return;
-    pending.current = null;
+    if (activeElement && activeElement !== body && !(gridChanged && element.contains(activeElement))) return;
+    if (!gridChanged) pending.current = null;
 
     // The selected cell, when mounted and visible, already owns the roving tab stop.
-    const tabStop = port.querySelector<HTMLElement>('[data-table-focus-column][tabindex="0"]');
+    const tabStop = enabled ? port.querySelector<HTMLElement>('[data-table-focus-column][tabindex="0"]') : null;
     const replacement = tabStop && position(tabStop);
+    if (tabStop && replacement && tabStop === activeElement) {
+      focusedCell.current = { coordinate: replacement, element: tabStop };
+      return;
+    }
     if (!replacement || !focus(replacement)) port.focus({ preventScroll: true });
   }
 

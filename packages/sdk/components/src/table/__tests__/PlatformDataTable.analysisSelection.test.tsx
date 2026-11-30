@@ -275,3 +275,38 @@ it('does not render an unchanged writer cell after an unrelated binding render o
   expect(new URLSearchParams(window.location.search).getAll(lotOutput.key)).toEqual(['L-1']);
   expect(renderCell).not.toHaveBeenCalled();
 });
+
+it.each(['grid focus', 'outside focus'] as const)('reconciles a Context change with reused cells (%s)', async focusOwner => {
+  const fixture = (filterKey: string) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+    <button type="button">Outside</button>
+    <PlatformDataTable title="Runs" ariaLabel="Runs table" columns={columns} rows={rows} getRowId={row => row.id}
+      preferenceKey="table-context-focus" filterKey={filterKey} />
+  </PlatformProvider></I18nProvider>;
+  const view = render(fixture('first'));
+  const previous = await screen.findByRole('gridcell', { name: 'E-2' });
+  act(() => previous.focus());
+  const outside = screen.getByRole('button', { name: 'Outside' });
+  if (focusOwner === 'outside focus') act(() => outside.focus());
+  view.rerender(fixture('second'));
+
+  expect(equipment('E-2')).toBe(previous);
+  expect(equipment('E-1')).toHaveAttribute('tabindex', '0');
+  expect(focusOwner === 'grid focus' ? equipment('E-1') : outside).toHaveFocus();
+});
+
+it('returns grid cell focus to the scrollport when grid mode ends', async () => {
+  const plainColumns: PlatformColumn<typeof rows[number]>[] = [{ id: 'equipment', header: 'Equipment' }];
+  const selectCell = vi.fn();
+  const fixture = (grid: boolean) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+    <PlatformDataTable title="Runs" ariaLabel="Runs table" columns={plainColumns} rows={rows} getRowId={row => row.id}
+      preferenceKey="table-grid-mode-focus" onSelectCell={grid ? selectCell : undefined} />
+  </PlatformProvider></I18nProvider>;
+  const view = render(fixture(true));
+  const previous = await screen.findByRole('gridcell', { name: 'E-2' });
+  const port = screen.getByRole('grid').parentElement;
+  act(() => previous.focus());
+  view.rerender(fixture(false));
+
+  expect(screen.getByRole('table').parentElement).toBe(port);
+  expect(port).toHaveFocus();
+});

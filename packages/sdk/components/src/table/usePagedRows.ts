@@ -27,8 +27,10 @@ type PagedRowsInput<T> = {
 type PageResult<T> = {
   identity: string;
   response: ApiResponse<GroupedPageResult<T>>;
-  reader?: LocalPageReader<T>;
-};
+} & (
+  | { source: 'local'; reader: LocalPageReader<T> }
+  | { source: 'render-cache' | 'remote' }
+);
 
 function pageError(error: unknown, correlationId: string): ApiResponse<never> {
   return {
@@ -78,7 +80,7 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
     current = null;
     if (!readPage) setResult(null);
   }
-  if (readPage && (result?.identity !== requestIdentity || result.reader !== readPage)) {
+  if (readPage && (result?.identity !== requestIdentity || result.source !== 'local' || result.reader !== readPage)) {
     const sequence = localRequest.sequence + 1;
     const correlationId = `${localRequest.prefix}-${sequence}`;
     let response: Kept;
@@ -88,7 +90,7 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
       // A throwing accessor has the same visible error outcome as a rejected remote load.
       response = pageError(error, correlationId);
     }
-    current = { identity: requestIdentity, response, reader: readPage };
+    current = { identity: requestIdentity, response, source: 'local', reader: readPage };
     setLocalRequest({ ...localRequest, sequence });
     setResult(current);
   }
@@ -96,16 +98,18 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   const cached = cacheKey !== undefined && current?.identity !== requestIdentity ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
   if (cached) {
     // Keep the exact page displayed now so a subsequent cache miss can retain it during refresh.
-    current = { identity: requestIdentity, response: cached };
+    current = { identity: requestIdentity, response: cached, source: 'render-cache' };
     setResult(current);
   }
   const remote = loadPage !== undefined;
   useEffect(() => {
     if (!loadPage) return;
+    // The committed request already accepted this answer, even if the cache entry has since expired.
+    if (current?.identity === requestIdentity && current.source === 'render-cache') return;
     const hit = cacheKey !== undefined ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
     if (hit) {
       // A different table can publish an answer between this render and the load effect.
-      if (current?.identity !== requestIdentity) setResult({ identity: requestIdentity, response: hit });
+      if (current?.identity !== requestIdentity) setResult({ identity: requestIdentity, response: hit, source: 'remote' });
       return;
     }
     const controller = new AbortController();
@@ -114,13 +118,13 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
         if (controller.signal.aborted) return;
         // Only answered pages are kept: a failure is read again.
         if (cacheKey !== undefined && isAnswered(response.outcome)) kept.keep(keptKey(requestIdentity), response);
-        setResult({ identity: requestIdentity, response });
+        setResult({ identity: requestIdentity, response, source: 'remote' });
       })
       .catch(error => {
         // Only the table's own abort cancels (#186, like the Kernel #183): a menu loadPage that rejects with
         // its own DOMException('…','AbortError') (internal timeout) is an error result, never swallowed.
         if (controller.signal.aborted) return;
-        setResult({ identity: requestIdentity, response: pageError(error, clientCorrelationId()) });
+        setResult({ identity: requestIdentity, response: pageError(error, clientCorrelationId()), source: 'remote' });
       });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Request identity owns refetches. Capture this render's loader and query without subscribing to their reference identity.
@@ -143,12 +147,21 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   // it falls back to count + total pages only — never "9/3", never a page number that was not received.
   const outOfRange = success && shownPage >= pageCount;
   if (!urlState && !loading && outOfRange) setPage(pageCount - 1);
-  // A controlled clamp notifies the URL owner once per answer. A later response for that page may clamp again.
-  const clampedFor = useRef<typeof current>(null);
+  // A reader can change when the URL owner rerenders. Its replacement answer belongs to the
+  // same local clamp episode, while each remote response can trigger its own clamp.
+  const localClamp = useRef<{ identity: string; pageCount: number } | null>(null);
+  const remoteClamp = useRef<typeof current>(null);
   useEffect(() => {
+    const local = current?.source === 'local';
+    if (!local || !urlState || loading || !outOfRange) localClamp.current = null;
     if (!urlState || loading || !outOfRange || current === null) return;
-    if (clampedFor.current === current) return;
-    clampedFor.current = current;
+    if (local) {
+      if (localClamp.current?.identity === current.identity && localClamp.current.pageCount === pageCount) return;
+      localClamp.current = { identity: current.identity, pageCount };
+    } else {
+      if (remoteClamp.current === current) return;
+      remoteClamp.current = current;
+    }
     urlState.onChange({ sorting: activeSorting, page: pageCount === 1 ? null : pageCount }, 'clamp');
   }, [loading, outOfRange, current, pageCount, activeSorting, urlState]);
 
