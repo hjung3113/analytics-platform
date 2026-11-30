@@ -16,17 +16,6 @@ const COPY_TIMEOUT_MS = 10_000;
 // A provider can recreate its location while the same store still has live requests.
 type PutSlots = { used: number; onRelease: Set<() => void> };
 const storeSlots = new WeakMap<AddressStateStore, PutSlots>();
-const activeSessions = new WeakMap<AddressStateStore, Set<(actor: string) => string | null | undefined>>();
-
-/** Ends the mounted address session for this actor, returning its current resolved short address as a deployment-relative v1 href.
- * Null means the session ended with no resolved short address. Undefined means no matching session was mounted.
- */
-export function retireAddressStateSession(store: AddressStateStore, userId: string): string | null | undefined {
-  for (const retire of activeSessions.get(store) ?? []) {
-    const href = retire(userId);
-    if (href !== undefined) return href;
-  }
-}
 
 export const addressPath = (href: string) => href.split('?')[0] ?? '';
 
@@ -83,7 +72,6 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   const cancelCopies = new Set<() => void>();
   const retries = new Map<string, { delay: number; at: number }>();
   let active = false;
-  let retired = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let replacement: { id: string; readyAt: number } | undefined;
 
@@ -167,7 +155,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     }
   }
 
-  async function confirmPut(entry: { id: string; href: string }, sameAddress: () => boolean) {
+  async function confirmPut(entry: { id: string; href: string }, raw: string) {
     enqueue(entry.id, entry.href, 'observe');
     let cancel!: () => void;
     let timeout!: ReturnType<typeof setTimeout>;
@@ -177,7 +165,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     });
     cancelCopies.add(cancel);
     try {
-      while (active && isCurrent() && sameAddress()) {
+      while (active && isCurrent() && base.read() === raw) {
         if (isReadyToCopy(cache.get(entry.id))) return;
         const ongoing = inFlight.get(entry.id);
         if (ongoing && !ongoing.controller.signal.aborted) {
@@ -237,7 +225,6 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   }
 
   function write(kind: 'push' | 'replace', href: string, options?: { keepFragment?: boolean; state?: unknown }) {
-    if (retired) return;
     const state = options?.state;
     if (!isAddressStateHref(href) || !canStore(href)) {
       if (kind === 'push') base.push(href, state);
@@ -278,34 +265,10 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     absoluteUrl: url => base.absoluteUrl(url),
   };
 
-  function retire(actor: string) {
-    if (!active || !isCurrent() || actor !== userId) return;
-    const raw = base.read();
-    const entry = raw === null ? undefined : resolved(raw);
-    const href = entry ? base.href(entry.href) : null;
-    retired = true;
-    stop();
-    cache.clear();
-    return href;
-  }
-
-  const onRelease = () => schedule(0);
-  const hidden = () => { if (document.visibilityState === 'hidden') flushNow(); };
-  function stop() {
-    active = false;
-    activeSessions.get(store)?.delete(retire);
-    slots.onRelease.delete(onRelease);
-    for (const cancel of cancelCopies) cancel();
-    for (const { controller } of inFlight.values()) controller.abort();
-    clearTimeout(timer);
-    window.removeEventListener('online', flushNow);
-    document.removeEventListener('visibilitychange', hidden);
-  }
-
   return {
     location, store, observe, samePath, readVisible: () => base.read(),
     legacyHref(href: string) {
-      if (retired || base.read() !== href || !canStore(href)) return;
+      if (base.read() !== href || !canStore(href)) return;
       const query = href.indexOf('?');
       if (query < 0) return;
       const search = href.slice(query + 1);
@@ -313,33 +276,37 @@ export function createAddressStateLocation({ location: base, store, userId, canS
       const explicit = params.size > 0 && !params.has('v') ? href.slice(0, query) + '?v=1&' + search : href;
       if (isAddressStateHref(explicit) || (explicit !== href && isOversizedV1(explicit))) return explicit;
     },
-    rememberOpen(id: string, href: string) { if (!retired) enqueue(id, href, 'open'); },
+    rememberOpen(id: string, href: string) { enqueue(id, href, 'open'); },
     async ensureAddressStored() {
       const raw = base.read();
-      const fragment = base.readFragment?.() ?? '';
-      const sameAddress = () => base.read() === raw && (base.readFragment?.() ?? '') === fragment;
       const entry = raw === null ? undefined : resolved(raw);
       if (raw === null || !active || !isCurrent()) throw new Error('No current state address');
       if (!entry) {
-        if (canStore(raw) && isOversizedV1(raw)) return base.absoluteUrl(raw) + fragment;
+        if (canStore(raw) && isOversizedV1(raw)) return base.absoluteUrl(raw);
         throw new Error('No current state address');
       }
-      if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(entry, sameAddress);
-      if (!active || !isCurrent() || !sameAddress()) throw new Error('Address changed while storing');
-      return base.absoluteUrl(raw) + fragment;
+      if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(entry, raw);
+      if (!active || !isCurrent() || base.read() !== raw) throw new Error('Address changed while storing');
+      return base.absoluteUrl(raw);
     },
     start() {
-      if (retired) return stop;
       active = true;
-      const sessions = activeSessions.get(store) ?? new Set();
-      sessions.add(retire);
-      activeSessions.set(store, sessions);
+      const onRelease = () => schedule(0);
       slots.onRelease.add(onRelease);
       observe();
       window.addEventListener('online', flushNow);
+      const hidden = () => { if (document.visibilityState === 'hidden') flushNow(); };
       document.addEventListener('visibilitychange', hidden);
       schedule(0);
-      return stop;
+      return () => {
+        active = false;
+        slots.onRelease.delete(onRelease);
+        for (const cancel of cancelCopies) cancel();
+        for (const { controller } of inFlight.values()) controller.abort();
+        clearTimeout(timer);
+        window.removeEventListener('online', flushNow);
+        document.removeEventListener('visibilitychange', hidden);
+      };
     },
   };
 }

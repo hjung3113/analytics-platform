@@ -233,16 +233,6 @@ it('replaces a legacy bookmark in the same entry and preserves its fragment', ()
   expect(window.location.hash).toBe('#chart');
 });
 
-it.each(['/board?v=1&sheet=one', '/share/AAAAAAAAAAAAAAAA?v=1'])('preserves the platform address %s in state mode', async url => {
-  const length = history.length;
-  const { store } = mount(url + '#section');
-  expect(visible()).toBe(url);
-  expect(history.length).toBe(length);
-  expect(window.location.hash).toBe('#section');
-  expect(window.history.state?.apAddr).toBeUndefined();
-  expect(store.put).not.toHaveBeenCalled();
-});
-
 it('preserves the history index so Back can be blocked', async () => {
   const { frame, leave } = mount(href, { dirty: true });
   act(() => { frame().navigate('/mars/other?v=1'); });
@@ -569,20 +559,4 @@ it('rejects s in the public page writer before changing history', () => {
   expect(() => frame().setPage({ s: 'reserved' })).toThrow('s is a reserved platform key');
   expect(visible()).toBe(short(href));
   expect(history.length).toBe(length);
-});
-
-it.each(['unchanged', 'moved'] as const)('checks the %s fragment across copy acknowledgement', async fragment => {
-  let ack!: () => void;
-  const put = vi.fn<AddressStateStore['put']>(logical => new Promise(resolve => { ack = () => resolve(stored(logical)); }));
-  const { frame } = mount(href + '#chart', { store: { put } });
-  expect(window.location.href).toBe(window.location.origin + short(href) + '#chart');
-
-  const copying = frame().ensureAddressStored!();
-  const result = fragment === 'unchanged'
-    ? expect(copying).resolves.toBe(window.location.origin + short(href) + '#chart')
-    : expect(copying).rejects.toThrow('Address changed while storing');
-  await waitFor(() => expect(put).toHaveBeenCalledWith(href, expect.objectContaining({ id: addressStateId(href) })));
-  if (fragment === 'moved') window.location.hash = '#table';
-  ack();
-  await result;
 });

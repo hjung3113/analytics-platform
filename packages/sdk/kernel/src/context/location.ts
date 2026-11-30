@@ -2,8 +2,6 @@
 export type PlatformLocation = {
   /** null means the browser pathname is outside this deployment. */
   read: () => string | null;
-  /** Browser fragment, including '#', read separately from the app-relative URL. */
-  readFragment?: () => string;
   /** `state` is the new entry's `history.state`; absent = null, as before hidden page keys (ADR-0105). */
   push: (url: string, state?: unknown) => void;
   /** `keepFragment`: a kernel rewrite of the same arrival (alias redirect, default materialization) keeps the address-bar `#fragment`; the write stays one history call. `state`: as for `push`. */
@@ -20,7 +18,6 @@ export type PlatformLocation = {
 export function createBrowserLocation(): PlatformLocation {
   return {
     read: () => window.location.pathname + window.location.search,
-    readFragment: () => window.location.hash,
     push: (url, state) => window.history.pushState(state ?? null, '', url),
     replace: (url, options) => window.history.replaceState(options?.state ?? null, '', options?.keepFragment ? url + window.location.hash : url),
     readState: () => window.history.state,
@@ -49,7 +46,6 @@ export function createBasePathLocation(basePath: string): PlatformLocation {
     read: () => window.location.pathname.startsWith(base)
       ? '/' + window.location.pathname.slice(base.length) + window.location.search
       : null,
-    readFragment: () => window.location.hash,
     push: (url, state) => window.history.pushState(state ?? null, '', href(url)),
     replace: (url, options) => window.history.replaceState(options?.state ?? null, '', href(url) + (options?.keepFragment ? window.location.hash : '')),
     readState: () => window.history.state,
