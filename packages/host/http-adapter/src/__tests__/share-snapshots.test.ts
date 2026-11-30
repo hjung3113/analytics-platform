@@ -3,7 +3,8 @@ import { shareSnapshotCommandSchema, shareSnapshotResponseSchemas } from '@ap/co
 import { describe, expect, it } from 'vitest';
 import { createTransport } from '../calls/transport.js';
 import { bootstrapHttpAdapter } from '../index.js';
-import { createSessionStore } from '../session/session.js';
+import { BOOTSTRAP_PATH, createSessionStore } from '../session/session.js';
+import type { Raw, SendRequest } from '../calls/transport.js';
 import { createHttpShareSnapshots } from '../share-snapshots/store.js';
 import { toBootstrap } from '../validate.js';
 import { bootstrapBody, hang, json, server, type Handler } from './test-support.js';
@@ -123,5 +124,48 @@ describe('HTTP share snapshot store', () => {
     const { snapshots } = await connect(() => json(failure));
     await expect(snapshots.issue(input)).resolves.toEqual(failure);
     await expect(snapshots.revoke(id)).resolves.toEqual(failure);
+  });
+
+  /** A real session store and share store over a fake transport whose command and bootstrap replies the test releases. */
+  function released() {
+    const pending = new Map<'command' | 'bootstrap', (raw: Raw) => void>();
+    const send = (request: SendRequest) => new Promise<Raw>(resolve => { pending.set(request.path === BOOTSTRAP_PATH ? 'bootstrap' : 'command', resolve); });
+    const initial = toBootstrap(bootstrapBody());
+    if (!initial) throw new Error('invalid bootstrap fixture');
+    const sessionStore = createSessionStore(initial, { transport: { send }, pollMs: 300_000, timeoutMs: 30_000 });
+    const snapshots = createHttpShareSnapshots({ transport: { send }, store: sessionStore, timeoutMs: 30_000, fireAndForgetTimeoutMs: 30_000 });
+    const reply = (path: 'command' | 'bootstrap', body: unknown) => {
+      const resolve = pending.get(path);
+      if (!resolve) throw new Error(`no ${path} request in flight`);
+      resolve({ kind: 'response', status: 200, ok: true, correlationId: `srv-${path}`, text: JSON.stringify(body) });
+    };
+    return { sessionStore, snapshots, reply };
+  }
+  const opened = { ok: true, value: { ...input, issuedAt, expiresAt } };
+
+  // The store checks the reply and settles in one continuation: a session change committed right after the reply
+  // is checked must reach the caller after the snapshot, never before it (an extra await here once let it win).
+  it('open settles before a session change that commits right after its reply is checked', async () => {
+    const { sessionStore, snapshots, reply } = released();
+    let changed = (_marker: string) => {};
+    const sessionChanged = new Promise<string>(resolve => { changed = resolve; });
+    const unsubscribe = sessionStore.subscribe(() => changed('session changed'));
+    const open = snapshots.open(id);
+    const rechecked = sessionStore.recheck();
+    const first = Promise.race([open, sessionChanged]);
+    reply('command', opened);
+    queueMicrotask(() => reply('bootstrap', bootstrapBody('v2')));
+    await expect(first).resolves.toEqual(opened);
+    await rechecked;
+    unsubscribe();
+  });
+
+  it('open rejects with an abort when the caller stops waiting after the reply arrived', async () => {
+    const { snapshots, reply } = released();
+    const controller = new AbortController();
+    const open = snapshots.open(id, controller.signal);
+    reply('command', opened);
+    queueMicrotask(() => controller.abort());
+    await expect(open).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
