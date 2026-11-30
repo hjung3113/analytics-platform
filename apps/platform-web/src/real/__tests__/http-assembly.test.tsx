@@ -145,6 +145,29 @@ describe('real assembly (#154)', () => {
   });
 });
 
+describe('session loss under a sub-path deployment', () => {
+  it('clears the departing user’s cache of the injected base path, not the origin root', async () => {
+    const { create, seen } = assemblyFor(ready);
+    await create({ basePath: '/demo/' });
+    const key = (base: string) => 'platform:address-state:v1:' + JSON.stringify([window.location.origin + base, 'u1']) + ':AAAAAAAAAAAAAAAA';
+    const pending = JSON.stringify({ href: '/report?v=1', usedAt: 1, acknowledgedAt: null, pending: true });
+    localStorage.setItem(key('/demo/'), pending);
+    localStorage.setItem(key('/'), pending);
+    const replace = vi.fn(() => {
+      expect(localStorage.getItem(key('/demo/'))).toBeNull();
+      expect(localStorage.getItem(key('/'))).toBe(pending);
+    });
+    vi.stubGlobal('location', { origin: window.location.origin, replace });
+    try {
+      seen[0]!.onSessionLost!();
+      expect(replace).toHaveBeenCalledOnce();
+    } finally {
+      localStorage.removeItem(key('/demo/'));
+      localStorage.removeItem(key('/'));
+    }
+  });
+});
+
 describe('session loss while the current short address is still pending', () => {
   const menu = testMenu({ id: 'report', path: '/report', pageKeys: ['filter'] });
   const space = testSpace({ homeMenuId: menu.id });

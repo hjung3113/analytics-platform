@@ -16,8 +16,11 @@ export type HostAssembly = { adapter: PlatformAdapter; topBarTools: ReactNode; s
 /** What `createAssembly` may answer: the assembly to mount, a `redirect` target (login), or a `screen` rendered instead of the app (no Kernel, no shell). */
 export type HostAssemblyOutcome = HostAssembly | { redirect: string } | { screen: ReactNode };
 
+/** What the Host hands `createAssembly`: the built Registry and the deployment base path (`basePath` option, `'/'` when absent), so an assembly reads no build environment itself. */
+export type HostAssemblyInput = { registry: Registry; basePath: string };
+
 /** Receives the built Registry; synchronous in mock builds, the real assembly awaits its bootstrap. */
-export type CreateHostAssembly = (o: { registry: Registry }) => HostAssemblyOutcome | Promise<HostAssemblyOutcome>;
+export type CreateHostAssembly = (o: HostAssemblyInput) => HostAssemblyOutcome | Promise<HostAssemblyOutcome>;
 
 /** Options of `startAppHost`. Everything that differs per installation is injected here; the Host imports no menu, space, mock or server client. */
 export type StartAppHostOptions<A extends HostAssembly = HostAssembly> = {
@@ -25,7 +28,7 @@ export type StartAppHostOptions<A extends HostAssembly = HostAssembly> = {
   container: HTMLElement;
   /** The whole `createRegistry` input (spaces, groups, menus, permissions, carrySets, platformHomeMenuId, reservedRoots). */
   declarations: CreateRegistryInput;
-  createAssembly: (o: { registry: Registry }) => A | { redirect: string } | { screen: ReactNode } | Promise<A | { redirect: string } | { screen: ReactNode }>;
+  createAssembly: (o: HostAssemblyInput) => A | { redirect: string } | { screen: ReactNode } | Promise<A | { redirect: string } | { screen: ReactNode }>;
   /** Base path of a sub-path deployment (e.g. Vite's `BASE_URL`); `'/'` or absent keeps the browser location. */
   basePath?: string;
   /** Old space id → current space id (ADR-0093). */

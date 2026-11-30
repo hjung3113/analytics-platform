@@ -137,8 +137,8 @@ function serverSavedViews(ready: Extract<BootstrapResult, { kind: 'ready' }>, en
   return afterImport(ready.store, imported);
 }
 
-/** `createAssembly` with its two environment reads injected, so the branches are testable without a server. */
-export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment }: Deps): () => Promise<AssemblyOutcome> {
+/** `createAssembly` with its two environment reads injected, so the branches are testable without a server. The Host passes the deployment base path (production assemblies read no Vite environment). */
+export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment }: Deps): (input?: { basePath?: string }) => Promise<AssemblyOutcome> {
   let pendingNotice: Promise<void> | undefined;
   const loginDestination = (target: Where, actorId?: string): string | Promise<string> => {
     let saveFailed = false;
@@ -147,7 +147,7 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
     pendingNotice ??= acknowledgeLoginReturnLoss().finally(() => { pendingNotice = undefined; });
     return pendingNotice.then(() => href);
   };
-  return async () => {
+  return async ({ basePath = '/' } = {}) => {
     let ready: Extract<BootstrapResult, { kind: 'ready' }> | undefined;
     let redirecting = false;
     const onSessionLost = () => {
@@ -156,7 +156,7 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
       const target = where();
       const actor = ready?.adapter.session().user.id;
       const href = ready && actor !== undefined ? retireAddressStateSession(ready.addressStates, actor) : undefined;
-      if (href === undefined && actor !== undefined) clearAddressStateCache(createBasePathLocation(import.meta.env.BASE_URL), actor);
+      if (href === undefined && actor !== undefined) clearAddressStateCache(createBasePathLocation(basePath), actor);
       const query = href?.indexOf('?') ?? -1;
       const destination = href && query >= 0
         ? loginDestination({ pathname: href.slice(0, query), search: href.slice(query) }, actor)

@@ -171,6 +171,13 @@ it.each(['assembly', 'render'])('reports a %s startup error through the injected
   consoleError.mockRestore();
 });
 
+it('hands createAssembly the deployment base path, \'/\' when absent', async () => {
+  const seen: unknown[] = [];
+  await start({ basePath: '/demo/', createAssembly: (input) => { seen.push(input); return { redirect: '/login' }; }, redirect: () => undefined });
+  await start({ createAssembly: (input) => { seen.push(input); return { redirect: '/login' }; }, redirect: () => undefined });
+  expect(seen).toEqual([expect.objectContaining({ basePath: '/demo/' }), expect.objectContaining({ basePath: '/' })]);
+});
+
 it('starts in v1 when state mode is requested without an address store', async () => {
   window.history.replaceState(null, '', '/first?v=1&fixture=one');
   const onStartupError = vi.fn();
