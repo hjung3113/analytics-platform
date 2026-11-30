@@ -8,7 +8,7 @@ import { formatDateTime } from '../../../../lib/format/datetime';
 
 const state = vi.hoisted(() => ({ rows: [] as import('@ap/feature-shared').PermissionRequestAdminDetail[], focus: '' }));
 vi.mock('../../../../lib/host/useHostSearchWriter', () => ({ useHostSearchWriter: () => { const [search, write] = useState({ selected: state.focus, tab: 'all' }); return { search, write }; } }));
-vi.mock('../../../../lib/api/permission-reads', async importOriginal => ({ ...(await importOriginal<typeof import('../../../../lib/api/permission-reads')>()), fetchPermissionRequestsAllViaClient: async () => ({ requests: state.rows }) }));
+vi.mock('../../../../lib/api/permission-reads', async importOriginal => ({ ...(await importOriginal<typeof import('../../../../lib/api/permission-reads')>()), fetchPermissionCheckViaClient: async () => ({ state: 'approved', decision: { allow: true } }), fetchPermissionRequestsAllViaClient: async () => ({ requests: state.rows }) }));
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({ useWorkspaceActors: () => ({ actors: [] }) }));
 vi.mock('../../../../lib/cross-system/useManagedSystemNames', () => ({ managedSystemsCatalogQuery: () => ({ queryKey: ['test-systems'], queryFn: async () => ({ items: [] }) }) }));
 vi.mock('../permission-request-batch-detail', () => ({ PermissionRequestBatchDetail: ({ rows, id }: { rows: { id: string }[]; id: string }) => <output data-testid="batch-detail" data-batch={id}>{rows.map(row => row.id).join(',')}</output> }));

@@ -1,8 +1,9 @@
 import { useId, useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, FieldLabel, GroupedSelectionList, Input, PanelSectionTitle, useImeEnterGuard } from '@ap/ui';
 import { isCapability, isSensitiveCapability, type DeclaredCapabilityItem } from '@ap/feature-shared';
 import { PermissionScopeTargetFields, scopeTargetMissing, type PermissionScopeTargetDraft } from '../../../components/PermissionScopeTargetFields';
+import { canAcceptAdminWrite } from '../../../lib/api/admin-read-denial';
 import { declaredCapabilitiesKey, fetchDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
 import { createDepartmentRule, useDepartmentRuleWrite } from '../../../lib/api/department-rules';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
@@ -41,11 +42,18 @@ function groupChoices(groups: readonly { id: string; name: string; capabilities:
 
 function createError(error: unknown) {
   if (!(error instanceof ApiError) || error.code !== 'validation.failed') return mapUnknownError(error).message;
-  if (error.message === 'a live department rule already uses this group and scope') return COPY.duplicate;
-  if (error.message === 'department rules cannot grant workspace.admin') return COPY.admin;
-  if (error.message === 'department rules cannot grant sensitive capabilities') return COPY.sensitive;
   const fields = error.detail?.fields;
   if (Array.isArray(fields)) {
+    for (const field of fields) {
+      if (!Array.isArray(field?.path)) continue;
+      if (field.path[0] === 'department' && field.code === 'duplicate') return COPY.duplicate;
+      if (field.path[0] !== 'permission_group_id') continue;
+      switch (field.code) {
+        case 'forbidden_workspace_admin': return COPY.admin;
+        case 'sensitive_capability': return COPY.sensitive;
+        case 'unknown_capability': return COPY.unavailable;
+      }
+    }
     const names: unknown[] = fields.flatMap(field => Array.isArray(field?.path) ? field.path.slice(0, 1) : []);
     if (names.some(name => name === 'scope_kind' || name === 'scope_site' || name === 'scope_room' || name === 'managed_system_id')) return COPY.invalidScope;
     if (names.includes('permission_group_id')) return COPY.invalidGroup;
@@ -55,6 +63,7 @@ function createError(error: unknown) {
 }
 
 export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
+  const client = useQueryClient();
   const id = useId();
   const ime = useImeEnterGuard();
   const [department, setDepartment] = useState('');
@@ -111,7 +120,11 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
       managed_system_id: hasSystemScope && system !== NO_SYSTEM ? system : null,
       scope_site: hasSiteScope ? scope.site : null,
       scope_room: hasSiteScope && scope.kind === 'site_room' ? scope.room : null,
-    }, { onSuccess: onClose });
+    }, {
+      onSuccess: (_result, _args, boundary) => {
+        if (canAcceptAdminWrite(client, boundary)) onClose();
+      },
+    });
   }
 
   const body = (

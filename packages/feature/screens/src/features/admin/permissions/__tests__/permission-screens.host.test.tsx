@@ -120,6 +120,7 @@ function mount(
     return <HostSeamProvider value={seam}>{screen(seam)}</HostSeamProvider>;
   }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
   return render(
     <QueryClientProvider client={client}>
       <Host />

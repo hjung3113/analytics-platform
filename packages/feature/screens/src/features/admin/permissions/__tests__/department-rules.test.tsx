@@ -40,19 +40,30 @@ const GROUPS = [
 const SITES = [{ site: 'S1', label: 'S1', siteGranted: false, rooms: [{ room: 'PHOTO', granted: false }] }];
 const DENIED = { code: 'permission.denied', message: 'workspace.admin required' };
 /** Switches the fake server mid-test: a later list read answers this status, a create 403. */
-const server = { listStatus: 200, denyPost: false };
+const server = { listStatus: 200, denyPost: false, adminAllowed: true };
 let client: QueryClient;
 
-function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = SITES } = {}) {
+function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = SITES, fieldError, holdWrite }: {
+  duplicate?: boolean;
+  sites?: typeof SITES;
+  fieldError?: { field: string; code: string };
+  holdWrite?: Promise<void>;
+} = {}) {
   let rows = initial;
   const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const path = url.pathname.replace(/^\/api\/v1/, '');
+    if (path === '/me/permissions/check') return Response.json({ state: server.adminAllowed ? 'approved' : 'blocked_non_requestable', decision: { allow: server.adminAllowed } });
     if (path === PATH && init?.method === 'POST') {
+      if (holdWrite) await holdWrite;
       if (server.denyPost) return Response.json(DENIED, { status: 403 });
+      if (fieldError) return Response.json({
+        code: 'validation.failed', message: 'The server rewrote this message.',
+        detail: { fields: [{ path: [fieldError.field], code: fieldError.code }] },
+      }, { status: 422 });
       if (duplicate) return Response.json({
         code: 'validation.failed', message: 'a live department rule already uses this group and scope',
-        detail: { fields: [{ path: ['department'], code: 'custom' }] },
+        detail: { fields: [{ path: ['department'], code: 'duplicate' }] },
       }, { status: 422 });
       const submitted = createDepartmentRuleSchema.parse(JSON.parse(String(init.body)));
       const group = GROUPS.find(item => item.id === submitted.permission_group_id);
@@ -66,6 +77,7 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
       return Response.json(item, { status: 201 });
     }
     if (path === `${PATH}/${RULE}` && init?.method === 'DELETE') {
+      if (holdWrite) await holdWrite;
       rows = [];
       return new Response(null, { status: 204 });
     }
@@ -95,6 +107,7 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
   client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
   client.setQueryData(['managed-systems', 'all'], { items: [{ id: SYSTEM, name: '설비 운영', archived_at: null }] });
   render(<QueryClientProvider client={client}><Host>
     <DepartmentRulesScreen renderDetail={parts => <aside aria-label={String(parts.title)}>{parts.body}{parts.footer}</aside>} />
@@ -116,6 +129,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   server.listStatus = 200;
   server.denyPost = false;
+  server.adminAllowed = true;
 });
 
 function radioNames() {
@@ -223,6 +237,18 @@ it.each([
   expect(screen.queryByRole('radio', { name: '개인 그룹' })).not.toBeInTheDocument();
 });
 
+it.each([
+  ['department', 'duplicate', '같은 부서, 그룹, 범위의 규칙이 이미 있습니다.'],
+  ['permission_group_id', 'forbidden_workspace_admin', '관리자 권한이 있어 연결할 수 없습니다.'],
+  ['permission_group_id', 'sensitive_capability', '민감 권한이 있어 연결할 수 없습니다.'],
+  ['permission_group_id', 'unknown_capability', '현재 사용할 수 없는 권한이 있어 연결할 수 없습니다.'],
+])('uses the %s field code %s when the server message changes', async (field, code, text) => {
+  mount([], { fieldError: { field, code } });
+  await fillCreate();
+  fireEvent.click(screen.getByRole('button', { name: '저장' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(text);
+});
+
 it('shows a duplicate 422 as a form error without closing the drawer', async () => {
   mount([], { duplicate: true });
   await fillCreate();
@@ -241,6 +267,29 @@ it('deletes from the selected drawer, refreshes the list and closes', async () =
   await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`${PATH}/${RULE}$`)), expect.objectContaining({ method: 'DELETE' })));
   expect(await screen.findByText('표시할 부서 규칙이 없습니다.')).toBeVisible();
   expect(screen.queryByRole('complementary', { name: '설비기술팀' })).not.toBeInTheDocument();
+});
+
+it.each(['POST', 'DELETE'] as const)('keeps the drawer open for a stale %s acknowledgement', async method => {
+  let releaseWrite!: () => void;
+  const holdWrite = new Promise<void>(resolve => { releaseWrite = resolve; });
+  const request = mount([ROW], { holdWrite });
+  const creating = method === 'POST';
+  if (creating) await fillCreate();
+  else fireEvent.click(await screen.findByRole('button', { name: /설비기술팀/ }));
+  const drawer = creating ? '규칙 추가' : '설비기술팀';
+  fireEvent.click(screen.getByRole('button', { name: creating ? '저장' : '규칙 삭제' }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining(PATH), expect.objectContaining({ method })));
+
+  const adminKey = ['permission-check', 'workspace.admin', null];
+  const approval = client.getQueryData(adminKey);
+  await act(async () => {
+    client.setQueryData(adminKey, { state: 'blocked_non_requestable', decision: { allow: false } });
+    client.setQueryData(adminKey, approval);
+  });
+  await waitFor(() => expect(screen.getByRole('complementary', { name: drawer })).toBeVisible());
+  await act(async () => releaseWrite());
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(screen.getByRole('complementary', { name: drawer })).toBeVisible();
 });
 
 it('lists usable groups before restricted ones, under one heading above the search (#2409 capture check)', async () => {
@@ -299,7 +348,8 @@ function expectRulesHidden() {
 
 async function refreshRules(status: number) {
   server.listStatus = status;
-  await act(() => client.invalidateQueries({ queryKey: ['permission-department-rules'] }));
+  if (status !== 500) server.adminAllowed = status === 200;
+  await act(() => client.refetchQueries({ predicate: q => q.queryKey[0] === 'permission-department-rules' || (status === 200 && q.queryKey[0] === 'permission-check') }));
 }
 
 it('keeps a denial in force across a later failed refresh until an authorized read', async () => {
@@ -321,9 +371,10 @@ it('keeps a denial in force across a later failed refresh until an authorized re
 it('hides the rules when a sibling admin list is denied, until its own authorized read (#3305 Q1)', async () => {
   mount([ROW]);
   fireEvent.click(await screen.findByRole('button', { name: /설비기술팀/ }));
+  server.adminAllowed = false;
   const denial = new ApiError(403, { code: 'permission.denied', message: 'workspace.admin required' });
   await act(async () => {
-    await readAdminList(client, ['permission-grants', 'admin'], [], () => Promise.reject(denial)).catch(() => undefined);
+    await readAdminList(client, ['permission-grants', 'admin'], () => Promise.reject(denial)).catch(() => undefined);
   });
   expect(await screen.findAllByText('부서 규칙을 볼 권한이 없습니다.')).not.toHaveLength(0);
   expectRulesHidden();
@@ -366,4 +417,17 @@ it('asks for another system when a refresh archives the chosen one, without post
   expect(screen.getByRole('combobox', { name: '시스템' })).toHaveAttribute('aria-invalid', 'false');
   await userEvent.click(screen.getByRole('button', { name: '저장' }));
   await waitFor(() => expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
+});
+
+it('retries only the department rules list after an ordinary list error', async () => {
+  server.listStatus = 500;
+  const request = mount([ROW]);
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  request.mockClear();
+  server.listStatus = 200;
+  fireEvent.click(retry);
+  await screen.findByRole('button', { name: /설비기술팀/ });
+  const paths = request.mock.calls.map(([input]) => new URL(String(input), 'http://localhost').pathname);
+  expect(paths.filter(path => path.endsWith(PATH))).toHaveLength(1);
+  expect(paths.some(path => path.endsWith('/me/permissions/check'))).toBe(false);
 });

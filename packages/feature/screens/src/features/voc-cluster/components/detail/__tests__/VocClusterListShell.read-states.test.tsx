@@ -215,6 +215,7 @@ describe('VocClusterListShell list states (#609)', () => {
       return { data: emptyList };
     });
     const { queryClient } = renderClusterList();
+    queryClient.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
     const { result } = renderHook(() => ({
       decide: useDecidePermissionRequest(),
       grant: useDirectPermissionGrant(noop),

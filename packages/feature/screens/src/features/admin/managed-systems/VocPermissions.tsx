@@ -1,9 +1,10 @@
 import { Button, Checkbox, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, LockKeyhole, Search } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
-import { PermissionGate } from '../permissions/permission-gate';
+import { adminSessionQuery, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 import { VocPermissionEditor } from './VocPermissionEditor';
 import { sameVocSetting, useVocPermissions, vocSettingLabel, type VocMode } from './useVocPermissions';
 
@@ -15,7 +16,14 @@ type Props = { rows: SystemPermissionRow[]; fallback: ReactNode; renderDetail: (
 
 /** System connections keep their existing read gate; editing uses the console's server-side admin gate. */
 export function SystemVocPermissions(props: Props) {
-  return <PermissionGate capability="workspace.admin" fallback={props.fallback} loading={props.fallback}><VocPermissionsBody {...props} /></PermissionGate>;
+  const client = useQueryClient();
+  const admin = useWorkspaceAdmin();
+  const session = adminSessionQuery(client);
+  // Keep the connections view mounted after revocation so it can mark the settings unknown.
+  const [openedSession, setOpenedSession] = useState<typeof session>();
+  if (admin.allowed && session !== openedSession) setOpenedSession(session);
+  if (!admin.allowed && (openedSession === undefined || openedSession !== session)) return props.fallback;
+  return <VocPermissionsBody {...props} />;
 }
 function VocPermissionsBody({ rows, renderDetail }: Props) {
   const state = useVocPermissions();

@@ -11,7 +11,7 @@ import type { AuditService } from '../core/audit/audit-service.js';
 import type { NotificationNotifier } from '../notifications/index.js';
 import { getResolvedWorkspaceSettingsForUpdate } from '../workspace-settings/index.js';
 import { capabilitiesOf, type ActorContext, type CheckService } from './check-service.js';
-import { departmentRuleCapabilityError } from './department-rule-policy.js';
+import { departmentRuleCapability } from './department-rule-policy.js';
 import { directGrantPreflight } from './direct-grant-preflight.js';
 import { writePermissionGrant } from './grant-command.js';
 import { activeGrantPredicate } from './grant-predicates.js';
@@ -51,8 +51,8 @@ function item(rule: Rule, groupName: string) {
   };
 }
 
-function invalid(field: string, message: string): never {
-  throw new HttpError('validation.failed', message, { fields: [{ path: [field], code: 'custom' }] });
+function invalid(field: string, message: string, code = 'custom'): never {
+  throw new HttpError('validation.failed', message, { fields: [{ path: [field], code }] });
 }
 
 function groupNotFound(): never {
@@ -73,11 +73,9 @@ export function createDepartmentRuleService(deps: Deps) {
 
   function eligibleMembers(members: string[]): CapabilityName[] {
     return members.map((capability) => {
-      const message = departmentRuleCapabilityError(capability, registry);
-      if (!registry.has(capability) || message !== undefined) {
-        invalid('permission_group_id', message ?? 'department rules require registered capabilities');
-      }
-      return capability;
+      const result = departmentRuleCapability(capability, registry);
+      if (result.error) invalid('permission_group_id', result.error.message, result.error.code);
+      return result.capability;
     });
   }
 
@@ -156,7 +154,7 @@ export function createDepartmentRuleService(deps: Deps) {
       });
     } catch (error) {
       if (isUniqueViolation(error, 'department_rules_live_uq')) {
-        invalid('department', 'a live department rule already uses this group and scope');
+        invalid('department', 'a live department rule already uses this group and scope', 'duplicate');
       }
       throw error;
     }

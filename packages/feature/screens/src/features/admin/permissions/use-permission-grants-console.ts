@@ -1,7 +1,8 @@
 import {
-  isAdminReadDenied,
+  canReadAdminLists,
+  isAdminForbidden,
   readAdminList,
-  useAdminReadDenied,
+  useWorkspaceAdmin,
   writeAdminList,
 } from '../../../lib/api/admin-read-denial';
 import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
@@ -47,10 +48,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   cacheReturnedGrant: (item: PermissionGrantAdminItem) => void;
   discardReturnedGrant: (id: string) => void;
   handleCreatedGrant: (id: string) => void;
-  isPending: boolean;
-  isError: boolean;
-  /** An admin list read was refused and no authorized read has succeeded since; rows and selection are empty. */
-  isDenied: boolean;
+  admin: ReturnType<typeof useWorkspaceAdmin>;
+  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
   grantCountKnown: boolean;
   denyCountKnown: boolean;
   handleTabChange: (next: PermissionGrantTab) => void;
@@ -63,7 +62,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const deniesQuery = useQuery({
     queryKey: permissionDeniesListKey,
     queryFn: ({ signal }) =>
-      readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, [], () =>
+      readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, () =>
         fetchPermissionDenies(signal),
       { signal }),
     retry: false,
@@ -80,14 +79,12 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     ]),
   );
 
-  // Grants, denies and request review need the same workspace-admin authority: a denial on any of them hides all
-  // three lists, their selection and the direct grant action until an authorized read succeeds (#3323).
-  const denied = useAdminReadDenied();
+  const admin = useWorkspaceAdmin();
   const activeTab: PermissionGrantTab = search.tab ?? 'grants';
   const selectedId = search.selected ?? null;
   const activeQuery = activeTab === 'grants' ? grantsQuery : deniesQuery;
-  const grants = denied ? [] : (grantsQuery.data ?? []);
-  const denies = denied ? [] : (deniesQuery.data ?? []);
+  const grants = admin.allowed && !isAdminForbidden(grantsQuery.error) ? (grantsQuery.data ?? []) : [];
+  const denies = admin.allowed && !isAdminForbidden(deniesQuery.error) ? (deniesQuery.data ?? []) : [];
   const visiblePermissions: ActivePermission[] =
     activeTab === 'grants'
       ? grants.map((item) => ({ kind: 'grants', item }))
@@ -97,7 +94,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
 
   function cacheReturnedGrant(item: PermissionGrantAdminItem): void {
     // A grant that settles after a denied read must not repopulate the list before an authorized read.
-    if (isAdminReadDenied(queryClient)) return;
+    if (!canReadAdminLists(queryClient)) return;
     carryReturnedGrant(queryClient, item);
     writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) => [
       item,
@@ -136,6 +133,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   }
 
   function handleCreatedGrant(id: string): void {
+    if (!canReadAdminLists(queryClient)) return;
     initializedTabs.current.add('grants');
     write((prev) => {
       const { tab: _tab, selected: _selected, ...rest } = prev;
@@ -148,7 +146,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   }
 
   React.useEffect(() => {
-    if (!activeQuery.isSuccess || denied) return;
+    if (!activeQuery.isSuccess || !admin.allowed) return;
 
     const isFirstTabReconcile = !initializedTabs.current.has(activeTab);
     if (selectedId !== null && !visiblePermissions.some(({ item }) => item.id === selectedId)) {
@@ -170,7 +168,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
         write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
       }
     }
-  }, [activeQuery.isSuccess, activeTab, autoSelect, denied, selectedId, visiblePermissions, write]);
+  }, [activeQuery.isSuccess, activeTab, autoSelect, admin.allowed, selectedId, visiblePermissions, write]);
 
   return {
     grants,
@@ -184,12 +182,10 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     cacheReturnedGrant,
     discardReturnedGrant,
     handleCreatedGrant,
-    // A sibling denial leaves this list reset and idle: the denial, not a loading state, is what to show.
-    isPending: activeQuery.isPending && !denied,
-    isError: activeQuery.isError,
-    isDenied: denied,
-    grantCountKnown: grantsQuery.isSuccess && !grantsQuery.isError && !denied,
-    denyCountKnown: deniesQuery.isSuccess && !deniesQuery.isError && !denied,
+    admin,
+    listQuery: activeQuery,
+    grantCountKnown: admin.allowed && grantsQuery.isSuccess,
+    denyCountKnown: admin.allowed && deniesQuery.isSuccess,
     handleTabChange,
     handleSelect,
     handleClose,

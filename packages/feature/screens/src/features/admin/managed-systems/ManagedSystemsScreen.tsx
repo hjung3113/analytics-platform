@@ -259,22 +259,24 @@ function ManagedSystemsBody({
             </Button>
           ) : null}
         </div>
-        <div className="flex items-center gap-3.5 rounded-md border border-border-subtle bg-surface-card p-4">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-warn/10 text-accent-warn">
-            <Shield className="h-4 w-4" />
-          </span>
-          <div className="flex flex-1 flex-col gap-0.5">
-            <div
-              className="text-base font-semibold text-text-primary"
-              data-testid="ms-requests-count"
-            >
-              결정 대기 중인 요청 {requestsCount}건
-            </div>
-            <span className="text-xs text-text-muted">
-              검토 중 · 추가 정보 필요 · 고위험 · 직접 승인까지 검토 콘솔에서 확인합니다.
+        {requestsCount === undefined ? null : (
+          <div className="flex items-center gap-3.5 rounded-md border border-border-subtle bg-surface-card p-4">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-warn/10 text-accent-warn">
+              <Shield className="h-4 w-4" />
             </span>
+            <div className="flex flex-1 flex-col gap-0.5">
+              <div
+                className="text-base font-semibold text-text-primary"
+                data-testid="ms-requests-count"
+              >
+                결정 대기 중인 요청 {requestsCount}건
+              </div>
+              <span className="text-xs text-text-muted">
+                검토 중 · 추가 정보 필요 · 고위험 · 직접 승인까지 검토 콘솔에서 확인합니다.
+              </span>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       <RegisterDialog

@@ -1,5 +1,7 @@
 import { useId, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
+import { canAcceptAdminWrite } from '../../../lib/api/admin-read-denial';
 import { useMeBridge } from '../../../lib/api/me';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
@@ -23,6 +25,7 @@ export function PermissionGrantActionForm({
   onGrantRevoked: (id: string) => void;
   onSuccess: () => void;
 }) {
+  const client = useQueryClient();
   const [reason, setReason] = useState('');
   const reasonId = useId();
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
@@ -48,7 +51,8 @@ export function PermissionGrantActionForm({
     mutation.mutate(
       { kind, id, reason: reason.trim(), idempotencyKey },
       {
-        onSuccess: () => {
+        onSuccess: (_result, _args, boundary) => {
+          if (!canAcceptAdminWrite(client, boundary)) return;
           markConsumed();
           onSuccess();
         },

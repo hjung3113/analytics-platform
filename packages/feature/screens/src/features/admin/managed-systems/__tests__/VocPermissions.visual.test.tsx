@@ -1,10 +1,14 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SystemVocPermissions, type SystemPermissionRow } from '../VocPermissions';
 
 const mock = vi.hoisted(() => ({ modes: {} as Record<string, 'open' | 'restricted'>, bulk: vi.fn(), renderDetail: vi.fn(() => null) }));
-vi.mock('../../permissions/permission-gate', () => ({ PermissionGate: ({ children }: { children: ReactNode }) => children }));
+// The workspace-admin source (#3344) answers allowed; this file covers the editor body.
+vi.mock('../../../../lib/api/admin-read-denial', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../../lib/api/admin-read-denial')>(),
+  useWorkspaceAdmin: () => ({ allowed: true, pending: false, failed: false, refetch: vi.fn() }),
+}));
 vi.mock('../useVocPermissions', async importOriginal => ({
   ...await importOriginal<typeof import('../useVocPermissions')>(),
   useVocPermissions: () => ({
@@ -17,7 +21,7 @@ const rows: SystemPermissionRow[] = ['Power BI', 'Tableau', 'Looker', 'Metabase'
   key: String(i), id: String.fromCharCode(97 + i), name, kind: 'manual', platform: false, archived: false, business: '—', link: '플랫폼 밖',
 }));
 function mount() {
-  render(<SystemVocPermissions rows={rows} fallback={null} renderDetail={mock.renderDetail} />);
+  render(<QueryClientProvider client={new QueryClient()}><SystemVocPermissions rows={rows} fallback={null} renderDetail={mock.renderDetail} /></QueryClientProvider>);
 }
 function select(name: string) { fireEvent.click(screen.getByRole('checkbox', { name: `${name} 선택` })); }
 async function filterRestricted() {

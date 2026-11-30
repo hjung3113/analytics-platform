@@ -16,7 +16,7 @@ import { permissionRequestStatusLabel } from '../../../lib/copy/enum-labels';
 import { HOME_TODO_COPY as COPY } from '../../../lib/copy/home-todo';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
-import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
+import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 import { NAV_COUNTS_QUERY_KEY } from '../../../lib/query/navCounts';
 import {
   type MinePermissionRequestRow,
@@ -24,7 +24,7 @@ import {
   OPEN_PERMISSION_REQUEST_STATUSES,
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 const MAX_ROWS = 5;
@@ -42,7 +42,6 @@ const PERMISSION_REQUESTS_ALL = '/permission-requests';
 // These destinations match their exact list tabs: VOC unassigned and permission review's default pending tab.
 const TRIAGE_QUEUE_TO = '/vocs?view=triage&tab=unassigned';
 const PERMISSION_REVIEW_QUEUE_TO = '/admin/permissions/requests';
-const PERMISSION_REVIEW_CAPABILITY = 'workspace.admin';
 
 type Row = { key: string; to: string; title: string; meta: React.ReactNode };
 type QueueCount = { id: string; label: string; to: string; count: number };
@@ -97,9 +96,10 @@ function vocRows(items: readonly NotificationDto[]): Row[] {
 }
 
 function useVocGroup(): Group {
+  const client = useQueryClient();
   const query = useQuery({
     queryKey: [...notificationsQueryKey, 'home-todo'] as const,
-    queryFn: ({ signal }) => fetchNotifications({ unread: true, limit: 100, signal }),
+    queryFn: ({ signal }) => fetchNotifications({ unread: true, limit: 100, signal, client }),
     retry: false,
   });
   return {
@@ -201,18 +201,15 @@ export function HomeTodoPanel({
     enabled: canLinkTriage,
     retry: false,
   });
-  const permissionCheckQuery = usePermissionCheckBridge(
-    { capability: PERMISSION_REVIEW_CAPABILITY },
-    { enabled: canLinkPermissionReview },
-  );
-  const permissionReviewApproved =
-    canLinkPermissionReview &&
-    !permissionCheckQuery.isError &&
-    permissionCheckQuery.data?.state === 'approved';
+  const client = useQueryClient();
+  const admin = useWorkspaceAdmin({ enabled: canLinkPermissionReview });
+  const permissionReviewApproved = canLinkPermissionReview && admin.allowed;
+  const reviewKey = [...permissionRequestsReviewKey, 'pending'] as const;
   const reviewRequestsQuery = useQuery({
-    queryKey: [...permissionRequestsReviewKey, 'pending'],
-    queryFn: ({ signal }) => fetchPermissionRequestsAllViaClient({ status: 'pending', signal }),
-    enabled: permissionReviewApproved,
+    queryKey: reviewKey,
+    queryFn: ({ signal }) => readAdminList(client, reviewKey,
+      () => fetchPermissionRequestsAllViaClient({ status: 'pending', signal }), { signal }),
+    enabled: canLinkPermissionReview && admin.listEnabled,
     retry: false,
   });
   const queueCounts: QueueCount[] = [];

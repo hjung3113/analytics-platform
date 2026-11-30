@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, ListShell, ObjectRow } from '@ap/ui';
 import { resolveActors } from '../../../lib/api/actors';
-import { useAdminReadDenied } from '../../../lib/api/admin-read-denial';
+import { useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 import { useDepartmentRules } from '../../../lib/api/department-rules';
 import { isApiPathId } from '../../../lib/api/path';
 import { DEPARTMENT_RULE_COPY as COPY } from '../../../lib/copy/department-rules';
@@ -12,6 +12,7 @@ import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
+import { PermissionListNotice, permissionListState } from './permission-list-notice';
 import { DepartmentRuleCreate } from './department-rule-create';
 import { DepartmentRuleDetail, departmentRuleScopeLabel } from './department-rule-parts';
 
@@ -36,10 +37,11 @@ export function DepartmentRulesScreen({ renderDetail }: {
   const { search, write } = useHostSearchWriter(SCREEN_PATH, validateSearch);
   const [creating, setCreating] = useState(false);
   const rules = useDepartmentRules();
-  const denied = useAdminReadDenied();
-  const rows = denied ? [] : rules.data ?? [];
+  const admin = useWorkspaceAdmin();
+  const listState = permissionListState(admin, rules);
+  const rows = admin.allowed ? (rules.data ?? []) : [];
   // A denial also drops the create intent, so a later authorized read leaves the drawer closed.
-  useEffect(() => { if (denied) setCreating(false); }, [denied]);
+  useEffect(() => { if (!admin.allowed) setCreating(false); }, [admin.allowed]);
   const actorIds = [...new Set(rows.map(rule => rule.created_by_actor_id))].sort();
   const actors = useQuery({
     queryKey: ['department-rule-creators', actorIds],
@@ -66,17 +68,16 @@ export function DepartmentRulesScreen({ renderDetail }: {
     setCreating(true);
   }}>{COPY.add}</Button>;
   let detail: ReactNode;
-  if (creating && !denied) detail = <DepartmentRuleCreate renderDetail={drawer} onClose={close} />;
+  if (creating && admin.allowed) detail = <DepartmentRuleCreate renderDetail={drawer} onClose={close} />;
   else if (search.selected) detail = <DepartmentRuleDetail key={search.selected} rule={selected}
     creator={creators.get(selected?.created_by_actor_id ?? '') ?? COPY.actorUnavailable}
     scope={selected ? departmentRuleScopeLabel(selected, systemNames) : ''}
-    pending={rules.isPending && !denied} failed={rules.isError && !denied} denied={denied} renderDetail={drawer} onClose={close} />;
+    pending={listState === 'loading'} failed={listState === 'error'} denied={listState === 'denied'} renderDetail={drawer} onClose={close} />;
 
   const list = <section aria-label={COPY.title}>
-    {rules.isPending && !denied ? <p role="status">{COPY.loading}</p> : null}
-    {denied ? <p role="alert">{COPY.denied}</p> : null}
-    {rules.isError && !denied ? <div role="alert">{COPY.loadError} <Button size="sm" variant="secondary" onClick={() => void rules.refetch()}>{COPY.retry}</Button></div> : null}
-    {rules.isSuccess && !denied && rows.length === 0 ? <p className="px-5 py-4 text-xs text-text-secondary">{COPY.empty}</p> : null}
+    <PermissionListNotice admin={admin} query={rules} empty={rows.length === 0}
+      copy={{ ...COPY, error: COPY.loadError }}
+      retry={{ label: COPY.retry, run: () => { void (admin.failed ? admin.refetch() : rules.refetch()); } }} />
     {rows.map(rule => <ObjectRow
       key={rule.id} title={rule.department}
       selected={rule.id === selected?.id}
@@ -86,8 +87,8 @@ export function DepartmentRulesScreen({ renderDetail }: {
     />)}
   </section>;
   return <>
-    {hostOwnsTitle && !denied ? <HostPrimaryAction>{action}</HostPrimaryAction> : null}
-    <ListShell {...(hostOwnsTitle ? {} : { toolbar: { title: COPY.title, ...(denied ? {} : { actions: action }) } })} list={list}
+    {hostOwnsTitle && admin.allowed ? <HostPrimaryAction>{action}</HostPrimaryAction> : null}
+    <ListShell {...(hostOwnsTitle ? {} : { toolbar: { title: COPY.title, ...(admin.allowed ? { actions: action } : {}) } })} list={list}
       {...(renderDetail ? {} : { detailPanel: detail })} />
     {renderDetail ? detail : null}
   </>;

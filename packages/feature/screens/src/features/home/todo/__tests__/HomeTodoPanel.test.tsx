@@ -1,14 +1,18 @@
 // T1–T5 — the platform home `내 할 일` panel. fetch is mocked directly (house style), with the bridge's `/api/features` base path.
 
 import { surveyKeys } from '../../../surveys/hooks/useSurveys';
+import { readAdminList } from '../../../../lib/api/admin-read-denial';
+import { ApiError } from '../../../../lib/api/types';
 import { configureApiClient } from '../../../../lib/api/client';
 import { permissionRequestsMineAllKey } from '../../../../lib/api/permission-requests';
+import { useUnreadNotificationCount } from '../../../../lib/cross-system/useUnreadNotificationCount';
 import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
+import { PermissionGate } from '../../../admin/permissions/permission-gate';
 import { permissionRequestsReviewKey } from '../../../admin/permissions/useDecidePermissionRequest';
 import { NAV_COUNTS_QUERY_KEY } from '../../../../lib/query/navCounts';
 import { type HostLinkProps, type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomeTodoPanel } from '../HomeTodoPanel';
 
@@ -95,7 +99,7 @@ function installFetch() {
             ? answers.requests
             : undefined;
     if (body === undefined) return new Response('not mocked', { status: 500 });
-    return body === 'fail' ? json({ error: 'x' }, 500) : json(body);
+    return body === 'fail' ? json({ error: 'x' }, 500) : json(await body);
   }) as typeof fetch;
 }
 
@@ -118,6 +122,7 @@ function mount(client = new QueryClient({ defaultOptions: { queries: { retry: fa
 
 function installQueueFetch(data: {
   navCounts?: unknown;
+  notifications?: unknown;
   permissionCheck?: unknown;
   reviewRequests?: unknown;
 }) {
@@ -127,6 +132,9 @@ function installQueueFetch(data: {
     urls.push({ url, method: init?.method ?? 'GET' });
     const parsedUrl = new URL(url, 'http://x');
     const path = parsedUrl.pathname;
+    if (path === '/api/features/permissions/requests' && data.reviewRequests === 'forbidden') {
+      return json({ code: 'permission.denied', message: 'denied' }, 403);
+    }
     const reviewResponse = (data.reviewRequests ?? { requests: [], count: 0 }) as {
       requests: Array<{ status: string }>;
       count: number;
@@ -135,7 +143,7 @@ function installQueueFetch(data: {
       path === '/api/features/me/answerable-surveys'
         ? { items: [], page: { has_more: false } }
         : path === '/api/features/notifications'
-          ? { items: [], page: { has_more: false }, unread_count: 0 }
+          ? (data.notifications ?? { items: [], page: { has_more: false }, unread_count: 0 })
           : path === '/api/features/permission-requests/mine'
             ? { requests: [] }
             : path === '/api/features/nav/counts'
@@ -154,14 +162,15 @@ function installQueueFetch(data: {
                     }
                   : undefined;
     if (body === undefined) return new Response('not mocked', { status: 500 });
-    return body === 'fail' ? json({ error: 'x' }, 500) : json(body);
+    return body === 'fail' ? json({ error: 'x' }, 500) : json(await body);
   }) as typeof fetch;
 }
 
-function mountQueuePanel(access: { canAccessFeatures: boolean; canReviewPermissionRequests: boolean }) {
+function mountQueuePanel(access: { canAccessFeatures: boolean; canReviewPermissionRequests: boolean }, sibling?: React.ReactNode) {
   const seam = {
     canLink: () => true,
     Link: ({ to, children }: HostLinkProps) => <a href={to}>{children}</a>,
+    useHere: () => '/home',
     notifyError: vi.fn(),
     notifySuccess: vi.fn(),
   } satisfies HostSeam;
@@ -170,6 +179,7 @@ function mountQueuePanel(access: { canAccessFeatures: boolean; canReviewPermissi
     <QueryClientProvider client={client}>
       <HostSeamProvider value={seam}>
         <HomeTodoPanel {...access} />
+        {sibling}
       </HostSeamProvider>
     </QueryClientProvider>,
   );
@@ -343,6 +353,146 @@ describe('HomeTodoPanel', () => {
     expect(line.textContent).toBe('분류할 VOC 2');
     expect(urls.some((entry) => entry.url.includes('/me/permissions/check'))).toBe(true);
     expect(urls.some((entry) => entry.url.includes('/permissions/requests'))).toBe(false);
+  });
+
+  it.each(['grants', 'pending requests'])('hides the cached review count after a 403 on %s and a denied check', async (source) => {
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: true });
+    expect(await screen.findByRole('link', { name: '검토할 권한 요청 1' })).toBeInTheDocument();
+
+    response.permissionCheck = { state: 'blocked_non_requestable', decision: { allow: false } };
+    await act(async () => {
+      if (source === 'pending requests') {
+        response.reviewRequests = 'forbidden';
+        await client.refetchQueries({ queryKey: [...permissionRequestsReviewKey, 'pending'] });
+      } else {
+        await expect(readAdminList(client, ['permission-grants', 'admin'], () =>
+          Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
+        )).rejects.toBeInstanceOf(ApiError);
+      }
+    });
+    await waitFor(() => expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).not.toBeInTheDocument());
+    expect(client.getQueryData(permissionCheckQueryKey({ capability: 'workspace.admin' }))).toEqual(response.permissionCheck);
+  });
+
+  it.each(['grants 403', 'Home notification'])('hides the Home count while the check prompted by %s is held', async signal => {
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel(
+      { canAccessFeatures: true, canReviewPermissionRequests: true },
+      <PermissionGate capability="workspace.admin"><p>Protected content</p></PermissionGate>,
+    );
+    const link = await screen.findByRole('link', { name: '검토할 권한 요청 1' });
+    const protectedContent = screen.getByText('Protected content');
+    const denied = { state: 'blocked_non_requestable', decision: { allow: false } };
+    let release!: () => void;
+    response.permissionCheck = new Promise(resolve => { release = () => resolve(denied); });
+    try {
+      if (signal === 'grants 403') {
+        await act(async () => {
+          await expect(readAdminList(client, ['permission-grants', 'admin'], () =>
+            Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
+          )).rejects.toBeInstanceOf(ApiError);
+        });
+      } else {
+        response.notifications = {
+          items: [notification(1, { event_type: 'permission_grant.revoked', subject_type: 'permission_grant', subject_ref: undefined })],
+          page: { has_more: false },
+          unread_count: 1,
+        };
+        await act(() => client.refetchQueries({ queryKey: ['notifications'] }));
+      }
+      await waitFor(() => {
+        expect(link).not.toBeInTheDocument();
+        expect(protectedContent).not.toBeInTheDocument();
+      });
+    } finally {
+      await act(async () => release());
+    }
+  });
+
+  it('does not loop when the count endpoint keeps refusing an approved workspace admin', async () => {
+    const approval = { state: 'approved', decision: { allow: true } };
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: approval,
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: true });
+    const link = await screen.findByRole('link', { name: '검토할 권한 요청 1' });
+    const reviewKey = [...permissionRequestsReviewKey, 'pending'];
+    const reads = () => urls.filter(({ url }) => url.includes('/permissions/requests')).length;
+    const checks = () => urls.filter(({ url }) => url.includes('/me/permissions/check')).length;
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    response.permissionCheck = new Promise(resolve => { releaseFirst = () => resolve(approval); });
+
+    try {
+      response.reviewRequests = 'forbidden';
+      await act(() => client.refetchQueries({ queryKey: reviewKey }));
+      await waitFor(() => expect(link).not.toBeInTheDocument());
+      response.permissionCheck = new Promise(resolve => { releaseSecond = () => resolve(approval); });
+      await act(async () => releaseFirst());
+      await waitFor(() => expect(checks()).toBe(3));
+      await act(async () => releaseSecond());
+      await settleQueries(client);
+      expect(reads()).toBe(3);
+      expect(checks()).toBe(3);
+      expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).not.toBeInTheDocument();
+    } finally {
+      await act(async () => { releaseFirst(); releaseSecond?.(); });
+    }
+  });
+
+  it('uses the one-item badge response only for its unread count', async () => {
+    installQueueFetch({
+      notifications: {
+        items: [notification(1, { event_type: 'permission_grant.revoked', subject_type: 'permission_grant', subject_ref: undefined })],
+        page: { has_more: true },
+        unread_count: 2,
+      },
+    });
+    const client = new QueryClient();
+    const key = permissionCheckQueryKey({ capability: 'workspace.admin' });
+    const approval = { state: 'approved', decision: { allow: true } };
+    client.setQueryData(key, approval);
+    const { result } = renderHook(() => useUnreadNotificationCount(), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(result.current.data).toBe(2));
+    expect(client.getQueryData(key)).toEqual(approval);
+    expect(urls.some(({ url }) => url.includes('/me/permissions/check'))).toBe(false);
+  });
+
+  it('rechecks workspace admin when a revocation notification arrives and deduplicates repeated reads', async () => {
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: true });
+    expect(await screen.findByRole('link', { name: '검토할 권한 요청 1' })).toBeInTheDocument();
+
+    response.permissionCheck = { state: 'blocked_non_requestable', decision: { allow: false } };
+    response.notifications = {
+      items: [notification(1, { event_type: 'permission_grant.revoked', subject_type: 'permission_grant', subject_ref: undefined })],
+      page: { has_more: false },
+      unread_count: 1,
+    };
+    const refresh = () => act(() => client.refetchQueries({ queryKey: ['notifications'] }));
+    await refresh();
+    await waitFor(() => expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).not.toBeInTheDocument());
+    const checks = () => urls.filter(({ url }) => url.includes('/me/permissions/check')).length;
+    expect(checks()).toBe(2);
+    await refresh();
+    expect(checks()).toBe(2);
   });
 
   it('T2 hides the count line when both accessible queues are empty', async () => {

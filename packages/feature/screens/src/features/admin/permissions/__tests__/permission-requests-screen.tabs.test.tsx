@@ -29,6 +29,7 @@ const consoleState = vi.hoisted(() => {
     selectedId: null,
     actorNames: {},
     managedSystemNames: {},
+    admin: { allowed: true, pending: false, failed: false },
     isPending: false,
     isError: false,
     handleTabChange: vi.fn((next: string) => {
@@ -53,7 +54,11 @@ vi.mock('@ap/ui', async () => {
 });
 
 vi.mock('../use-permission-requests-console.js', () => ({
-  usePermissionRequestsConsole: () => consoleState,
+  usePermissionRequestsConsole: () => ({
+    ...consoleState,
+    listQuery: { isPending: consoleState.isPending, isError: consoleState.isError,
+      isSuccess: !consoleState.isPending && !consoleState.isError, error: null },
+  }),
 }));
 
 import { PermissionRequestsScreen } from '../permission-requests-screen.js';

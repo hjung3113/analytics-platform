@@ -16,6 +16,13 @@ const initial = ['workspace.read', 'finding.read'].map((capability, index) => ad
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 afterEach(() => { vi.unstubAllGlobals(); configureApiClient({ basePath: '' }); });
 
+// The batch drawer is mounted directly, outside the console's point-check observer.
+function approvedAdminClient() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
+  return client;
+}
+
 it('keeps the single-permission review layout and batch decision for a one-item group request', async () => {
   const [first] = initial;
   if (!first) throw new Error('Expected a batch fixture');
@@ -41,7 +48,7 @@ it('keeps the single-permission review layout and batch decision for a one-item 
     if (url === `/permissions/requests/${id}`) return json(item);
     throw new Error(url);
   }));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = approvedAdminClient();
   render(
     <QueryClientProvider client={client}>
       <PermissionRequestBatchDetail rows={[row]} id={batch} managedSystemNames={{}} onClose={vi.fn()}
@@ -95,7 +102,7 @@ it.each(['supported', 'unsupported'] as const)('requires a safe batch POST when 
     if (item) return json(item);
     return json({ code: 'internal.unexpected', message: 'unmocked' }, 500);
   }));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = approvedAdminClient();
   render(
     <QueryClientProvider client={client}>
       <PermissionRequestBatchDetail rows={rows} id={batch} managedSystemNames={{ [system]: 'Alpha' }}
@@ -171,7 +178,7 @@ it.each([
     if (item) return json(item);
     return json({ code: 'internal.unexpected', message: 'unmocked' }, 500);
   }));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = approvedAdminClient();
   render(
     <QueryClientProvider client={client}>
       <PermissionRequestBatchDetail rows={[surveyRow, scopeRow]} id={batch}
@@ -217,7 +224,7 @@ it.each(['background', 'conflict'] as const)('preserves same-revision drafts and
     if (item) return json(item);
     throw new Error(url);
   }));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = approvedAdminClient();
   render(<QueryClientProvider client={client}><PermissionRequestBatchDetail rows={initial.map(({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }) => ({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }))} id={batch} managedSystemNames={{}} onClose={vi.fn()} /></QueryClientProvider>);
   await screen.findByTestId('permission-decision-section');
   fireEvent.click(screen.getByRole('radio', { name: '거절' }));
@@ -254,7 +261,7 @@ it('recognizes its own successful whole-batch decision without a discarded-draft
     if (item) return json(item);
     throw new Error(url);
   }));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = approvedAdminClient();
   render(<QueryClientProvider client={client}><PermissionRequestBatchDetail rows={initial.map(({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }) => ({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }))} id={batch} managedSystemNames={{}} onClose={vi.fn()} /></QueryClientProvider>);
   await screen.findByTestId('permission-decision-section');
   fireEvent.click(screen.getByRole('radio', { name: '거절' }));
@@ -280,7 +287,7 @@ it('recognizes its own decision when an untouched closed member stays in the bat
     if (item) return json(item);
     throw new Error(url);
   }));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = approvedAdminClient();
   render(<QueryClientProvider client={client}><PermissionRequestBatchDetail rows={items.map(({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }) => ({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }))} id={batch} managedSystemNames={{}} onClose={vi.fn()} /></QueryClientProvider>);
   await screen.findByTestId('permission-decision-section');
   fireEvent.click(screen.getByRole('radio', { name: '추가 정보 요청' }));

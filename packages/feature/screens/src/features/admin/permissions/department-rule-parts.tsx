@@ -1,6 +1,8 @@
 import { useRef, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button, FieldRow, PanelSectionTitle } from '@ap/ui';
 import { isCapability, isDeclaredCapabilityId, type DeclaredCapabilityItem, type DepartmentRuleItem } from '@ap/feature-shared';
+import { canAcceptAdminWrite } from '../../../lib/api/admin-read-denial';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
 import { useDeleteDepartmentRule } from '../../../lib/api/department-rules';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
@@ -58,6 +60,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
   failed: boolean;
   denied: boolean;
 }) {
+  const client = useQueryClient();
   const { data, isPending, isError, refetch } = usePermissionGroups({ kind: 'operator' }, rule !== undefined);
   const declared = useDeclaredCapabilities(rule !== undefined);
   const group = data?.find(item => item.id === rule?.permission_group_id && item.kind === 'operator');
@@ -68,7 +71,9 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
     if (deleting.current) return;
     deleting.current = true;
     writes.mutate(id, {
-      onSuccess: onClose,
+      onSuccess: (_result, _args, boundary) => {
+        if (canAcceptAdminWrite(client, boundary)) onClose();
+      },
       onSettled: () => { deleting.current = false; },
     });
   }

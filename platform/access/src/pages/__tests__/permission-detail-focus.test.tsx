@@ -40,6 +40,7 @@ it('returns focus to main when deleting the selected department rule', async () 
   const refreshed = new Promise<void>(resolve => { releaseRefresh = resolve; });
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), 'http://localhost');
+    if (pathname.endsWith('/me/permissions/check')) return Response.json({ state: 'approved', decision: { allow: true } });
     if (pathname.endsWith(`/permissions/department-rules/${ID}`) && init?.method === 'DELETE') {
       removed = true;
       return new Response(null, { status: 204 });
@@ -76,6 +77,9 @@ it('returns focus to main when a 403 dismisses the selected grant', async () => 
   let denied = false;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const { pathname } = new URL(String(input), 'http://localhost');
+    if (pathname.endsWith('/me/permissions/check')) {
+      return Response.json({ state: denied ? 'blocked_non_requestable' : 'approved', decision: { allow: !denied } });
+    }
     if (pathname.endsWith('/permissions/grants')) {
       if (denied) return Response.json({ code: 'permission.denied', message: 'denied' }, { status: 403 });
       return Response.json({ items: [grant] });
@@ -113,6 +117,7 @@ it.each([1, 2])('closes and returns focus to main after delete confirmation desp
   let refreshes = 0;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), 'http://localhost');
+    if (pathname.endsWith('/me/permissions/check')) return Response.json({ state: 'approved', decision: { allow: true } });
     if (pathname.endsWith(`/permissions/department-rules/${ID}`) && init?.method === 'DELETE') {
       deletes += 1;
       return new Response(null, { status: 204 });

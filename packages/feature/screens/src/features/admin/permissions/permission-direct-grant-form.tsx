@@ -29,9 +29,10 @@ import {
 } from '@ap/ui';
 import { GroupedSelectionList } from '@ap/ui';
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
+import { adminDataBoundary, canAcceptAdminWrite } from '../../../lib/api/admin-read-denial';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
@@ -440,6 +441,7 @@ function DirectGrantFields({
   initialReason?: string;
   initialExpirationDate?: string;
 }) {
+  const client = useQueryClient();
   const me = useMeBridge();
   const { canLink } = useHostSeam();
   const actorId = me.data?.actor.id ?? null;
@@ -615,13 +617,16 @@ function DirectGrantFields({
     submitting.current = true;
     onPendingChange(true);
     setSubmittedCandidates(selectedCandidates);
+    const boundary = adminDataBoundary(client);
     const request = batch
       ? batchMutation.mutateAsync({ body: batchBody, idempotencyKey }).then(result => result.items[0])
       : mutation.mutateAsync({ body, idempotencyKey });
     void request
       .then((item) => {
         intent.current = null;
-        if (mounted.current && item) onCreated(item, submittedContext, batch ? null : followUp);
+        if (mounted.current && item && canAcceptAdminWrite(client, boundary)) {
+          onCreated(item, submittedContext, batch ? null : followUp);
+        }
       })
       .catch(() => {
         // The draft and its idempotency key remain available for an explicit retry.

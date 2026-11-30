@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
-import { readAdminList, useAdminReadDenied } from '../../../lib/api/admin-read-denial';
+import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 import {
   type AdminPermissionRequestRow,
   fetchPermissionRequestsAllViaClient,
@@ -37,10 +37,8 @@ export function usePermissionRequestsConsole({
   managedSystemNames: Record<string, string>;
   approvalSystemNames: Record<string, string>;
   systemNamesRead: SystemNamesRead;
-  isPending: boolean;
-  isError: boolean;
-  /** An admin list read was refused and no authorized read has succeeded since; rows and selection are empty. */
-  isDenied: boolean;
+  admin: ReturnType<typeof useWorkspaceAdmin>;
+  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
   handleTabChange: (next: ReviewTab) => void;
   handleSelect: (id: string) => void;
   handleClose: () => void;
@@ -50,7 +48,7 @@ export function usePermissionRequestsConsole({
   const query = useQuery({
     queryKey: permissionRequestsReviewKey,
     queryFn: ({ signal }) =>
-      readAdminList(queryClient, permissionRequestsReviewKey, { requests: [], count: 0 }, () =>
+      readAdminList(queryClient, permissionRequestsReviewKey, () =>
         fetchPermissionRequestsAllViaClient({ status: 'all', signal }),
       { signal }),
     retry: false,
@@ -72,9 +70,8 @@ export function usePermissionRequestsConsole({
   const activeTab: ReviewTab = search.tab ?? 'pending';
   const selectedId = search.selected ?? null;
   const hasAppliedInitialSelection = React.useRef(false);
-  // Shared with the grants console: any admin list denial hides these rows and the selection (#3323).
-  const denied = useAdminReadDenied();
-  const allRequests = aggregatePermissionRequests(denied ? NO_REQUESTS : (query.data?.requests ?? NO_REQUESTS));
+  const admin = useWorkspaceAdmin();
+  const allRequests = aggregatePermissionRequests(admin.allowed ? (query.data?.requests ?? NO_REQUESTS) : NO_REQUESTS);
   const visibleRequests =
     activeTab === 'all'
       ? allRequests
@@ -118,7 +115,7 @@ export function usePermissionRequestsConsole({
     // must never clear a deep-linked selection. Tab-change selection is decided
     // in handleTabChange (atomic push); URL-driven tab changes (Back, deep
     // links) are NOT re-selected here so history restores the exact prior UI.
-    if (!query.isSuccess || denied) return;
+    if (!query.isSuccess || !admin.allowed) return;
 
     if (selectedId !== null && !visibleRequests.some(request => request.batchItems.some(item => item.id === selectedId))) {
       // A refetch can move the selected request to another status tab. Keep its
@@ -149,7 +146,7 @@ export function usePermissionRequestsConsole({
         write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
       }
     }
-  }, [allRequests, autoSelect, denied, query.isSuccess, selectedId, visibleRequests, write]);
+  }, [allRequests, autoSelect, admin.allowed, query.isSuccess, selectedId, visibleRequests, write]);
 
   return {
     allRequests,
@@ -161,9 +158,8 @@ export function usePermissionRequestsConsole({
     managedSystemNames,
     approvalSystemNames,
     systemNamesRead: { isFetching: managedSystemsQuery.isFetching, retry: () => void managedSystemsQuery.refetch() },
-    isPending: query.isPending && !denied,
-    isError: query.isError,
-    isDenied: denied,
+    admin,
+    listQuery: query,
     handleTabChange,
     handleSelect,
     handleClose,

@@ -43,10 +43,16 @@ const seam: HostSeam = {
   dismiss: () => {},
 };
 
+function approvedClient() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
+  return client;
+}
+
 function wrapper({ children }: PropsWithChildren) {
   return (
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={approvedClient()}
     >
       <HostSeamProvider value={seam}>{children}</HostSeamProvider>
     </QueryClientProvider>
@@ -140,7 +146,7 @@ describe('returned grant carry (#3305 R1)', () => {
   }
 
   it('a revoke drops the carried copy even when the screen callback only updates its list (C5)', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = approvedClient();
     carryReturnedGrant(client, returned);
     const { result } = renderHook(() => useRevokePermission(() => undefined), { wrapper: withClient(client) });
     permissionApi.revokePermission.mockResolvedValueOnce({ id: 'grant-1' });
@@ -153,7 +159,7 @@ describe('returned grant carry (#3305 R1)', () => {
   });
 
   it('a direct grant answered after a session reset does not carry its row into the next session (C2)', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = approvedClient();
     const cacheReturnedGrant = vi.fn();
     const { result } = renderHook(() => useDirectPermissionGrant(cacheReturnedGrant), { wrapper: withClient(client) });
     let answer!: (item: PermissionGrantAdminItem) => void;
@@ -166,16 +172,48 @@ describe('returned grant carry (#3305 R1)', () => {
     expect(cacheReturnedGrant).not.toHaveBeenCalled();
   });
 
+  it('ignores a grant acknowledgement released after a confirmed loss and reapproval', async () => {
+    const client = approvedClient();
+    const adminKey = ['permission-check', 'workspace.admin', null];
+    const approval = client.getQueryData(adminKey);
+    const cacheReturnedGrant = vi.fn();
+    const { result } = renderHook(() => useDirectPermissionGrant(cacheReturnedGrant), { wrapper: withClient(client) });
+    let answer!: (item: PermissionGrantAdminItem) => void;
+    permissionApi.createDirectPermissionGrant.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    let pending!: Promise<unknown>;
+    act(() => { pending = result.current.mutateAsync({ body: grantBody, idempotencyKey: 'grant-key' }); });
+    await vi.waitFor(() => expect(permissionApi.createDirectPermissionGrant).toHaveBeenCalled());
+    client.setQueryData(adminKey, { state: 'blocked_non_requestable', decision: { allow: false } });
+    client.setQueryData(adminKey, approval);
+    await act(async () => { answer(returned); await pending; });
+    expect(cacheReturnedGrant).not.toHaveBeenCalled();
+  });
+
+  it('drops a carried grant after confirmed loss even if the next approval is identical', async () => {
+    const client = approvedClient();
+    const adminKey = ['permission-check', 'workspace.admin', null];
+    const approval = client.getQueryData(adminKey);
+    carryReturnedGrant(client, returned);
+    client.getQueryCache().find({ queryKey: adminKey })?.setOptions({ structuralSharing: false });
+    client.setQueryData(adminKey, { state: 'blocked_non_requestable', decision: { allow: false } });
+    client.setQueryData(adminKey, approval);
+    permissionApi.fetchPermissionGrants.mockResolvedValueOnce([]);
+    await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([]);
+  });
+
   it('keeps a returned grant past the default cache lifetime of an earlier list read (C7, R2)', async () => {
     vi.useFakeTimers();
     try {
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const client = approvedClient();
       permissionApi.fetchPermissionGrants.mockResolvedValue([]);
       await client.fetchQuery(permissionGrantsListQuery(client));
       client.removeQueries({ queryKey: ['permission-grants', 'admin'] });
       vi.advanceTimersByTime(5 * 60 * 1000 - 1000);
       carryReturnedGrant(client, returned);
       vi.advanceTimersByTime(2000);
+      const adminKey = ['permission-check', 'workspace.admin', null];
+      expect(client.getQueryState(adminKey)).toBeUndefined();
+      await client.fetchQuery({ queryKey: adminKey, queryFn: async () => ({ state: 'approved', decision: { allow: true } }) });
       await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([returned]);
     } finally {
       vi.useRealTimers();

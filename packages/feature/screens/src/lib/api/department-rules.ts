@@ -7,23 +7,18 @@ import {
   type DepartmentRuleItem,
 } from '@ap/feature-shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { adminWriteFence, isCurrentAdminWrite, readAdminList, type AdminWriteFence } from './admin-read-denial';
+import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, isCurrentAdminData, readAdminList } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
 
 const path = '/permissions/department-rules';
 const queryKey = ['permission-department-rules'] as const;
 
-/**
- * Department rules need the same workspace-admin authority as the other admin lists, so a denial on any of them
- * hides these rows too and only an authorized read lifts it (`admin-read-denial.ts`). Read the denial with
- * `useAdminReadDenied()`.
- */
 export function useDepartmentRules() {
   const client = useQueryClient();
   return useQuery({
     queryKey,
-    queryFn: ({ signal }): Promise<DepartmentRuleItem[]> => readAdminList(client, queryKey, [], async () =>
+    queryFn: ({ signal }): Promise<DepartmentRuleItem[]> => readAdminList(client, queryKey, async () =>
       (await apiRequest('GET', path, departmentRulesResponseSchema, { signal })).data.items, { signal }),
     retry: false,
   });
@@ -44,14 +39,19 @@ export function useDepartmentRuleWrite<T, R>(write: (value: T) => Promise<R>) {
   return useMutation({
     mutationFn: write,
     retry: false,
-    onSuccess: () => { void client.invalidateQueries({ queryKey }); },
+    onMutate: () => adminDataBoundary(client),
+    onSuccess: (_result, _args, boundary) => {
+      if (canAcceptAdminWrite(client, boundary)) void client.invalidateQueries({ queryKey });
+    },
+    onError: (error, _args, boundary) => {
+      if (isCurrentAdminData(client, boundary)) adminWriteDenied(client, queryKey, error);
+    },
   });
 }
 
 /**
  * After a confirmed DELETE, removes only that rule from the cached rows before the caller closes, so a failed refresh
- * cannot leave the deleted row rendered. A denial or session reset since the delete started leaves the cache alone:
- * the denial already emptied it and only an authorized read may fill it again.
+ * cannot leave the deleted row rendered. The cache update requires the originating session and admin approval.
  */
 export function useDeleteDepartmentRule() {
   const client = useQueryClient();
@@ -59,14 +59,17 @@ export function useDeleteDepartmentRule() {
   return useMutation({
     mutationFn: deleteDepartmentRule,
     retry: false,
-    onMutate: (): AdminWriteFence => adminWriteFence(client),
-    onSuccess: async (_result, id, fence) => {
+    onMutate: () => adminDataBoundary(client),
+    onSuccess: async (_result, id, boundary) => {
+      if (!canAcceptAdminWrite(client, boundary)) return;
       // Non-reverting: a reverted cancel would restore the rows the cancelled read started from.
       await client.cancelQueries(list, { revert: false });
-      if (fence && isCurrentAdminWrite(client, fence)) {
-        client.setQueryData<DepartmentRuleItem[]>(queryKey, current => current?.filter(rule => rule.id !== id));
-      }
+      if (!canAcceptAdminWrite(client, boundary)) return;
+      client.setQueryData<DepartmentRuleItem[]>(queryKey, current => current?.filter(rule => rule.id !== id));
       void client.invalidateQueries(list);
+    },
+    onError: (error, _args, boundary) => {
+      if (isCurrentAdminData(client, boundary)) adminWriteDenied(client, queryKey, error);
     },
   });
 }

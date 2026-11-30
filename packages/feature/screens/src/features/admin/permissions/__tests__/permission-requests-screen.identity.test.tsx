@@ -24,8 +24,8 @@ const consoleState = vi.hoisted(() => ({
     string,
     string
   >,
-  isPending: false,
-  isError: false,
+  admin: { allowed: true, pending: false, failed: false },
+  listQuery: { isPending: false, isError: false, isSuccess: true, error: null },
   handleTabChange: vi.fn(),
   handleSelect: vi.fn(),
   handleClose: vi.fn(),

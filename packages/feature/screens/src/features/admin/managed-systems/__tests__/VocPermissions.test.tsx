@@ -75,8 +75,9 @@ describe('production system VOC permissions', () => {
     const dialog = await open();
     expect(within(dialog).getByText('등록할 수 있는 사람')).toBeInTheDocument();
 
+    denied = true;
     await act(async () => {
-      await expect(readAdminList(client, permissionDeniesListKey, [], fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
+      await expect(readAdminList(client, permissionDeniesListKey, fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
     });
     expect(await screen.findByRole('status')).toHaveTextContent('권한 목록을 볼 권한이 없습니다.');
     expect(screen.getByRole('button', { name: '생산 분석 VOC 등록 설정, 현재 확인 필요' })).toBeInTheDocument();
