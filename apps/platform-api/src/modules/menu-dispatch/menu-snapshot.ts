@@ -42,6 +42,7 @@ const endpointSchema = z.strictObject({
   requiresScope: z.boolean(),
   context: appliedContext,
   requiredContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
+  requiredAnyContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
   kinds: z.array(z.enum(ASSESSMENT_KINDS)),
   limits: z.strictObject({ maxHours: z.number().optional(), maxRows: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).optional(),
   mergeTimeDomain: z.boolean(),
@@ -193,6 +194,7 @@ const ENDPOINT_FIELDS: readonly Field<DeclaredEndpoint>[] = [
   { name: 'requiresScope', bundle: (row) => row.requiresScope },
   { name: 'context', bundle: (row) => row.context },
   { name: 'requiredContext', bundle: (row) => row.requiredContext ?? [], list: true },
+  { name: 'requiredAnyContext', bundle: (row) => row.requiredAnyContext ?? [], list: true },
   { name: 'kinds', bundle: (row) => row.kinds ?? [], list: true },
   { name: 'mergeTimeDomain', bundle: (row) => row.mergeTimeDomain },
 ];
@@ -249,7 +251,7 @@ export function menuSnapshotProblems(
       problems.push(`endpoint ${row.id}: not in the menu declarations`);
       continue;
     }
-    problems.push(...fieldProblems('endpoint', row, ENDPOINT_FIELDS, { ...declared, requiredContext: declared.requiredContext ?? [] }));
+    problems.push(...fieldProblems('endpoint', row, ENDPOINT_FIELDS, { ...declared, requiredContext: declared.requiredContext ?? [], requiredAnyContext: declared.requiredAnyContext ?? [] }));
     const menu = registration('endpoint', row);
     if (!menu) continue;
     for (const [key, capability] of Object.entries(row.context)) {

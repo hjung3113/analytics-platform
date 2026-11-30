@@ -399,3 +399,24 @@ it('keeps every category flat even when an axis declares dependsOn, and shows ev
   expect(within(dialog).getByRole('button', { name: /PRC 그룹 P1/ })).toBeVisible();
   expect(within(dialog).getAllByRole('columnheader').map(node => node.textContent)).toEqual(['ID', '커스텀 조회 그룹', '공정', 'Line', 'PRC 그룹', '제조사', '팀']);
 });
+
+it('materializes the first available required alternative when all targets are explicitly applied', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const apply = vi.fn();
+  const session = testSession(['platform:view']);
+  const cap = { ...noContext, time: 'apply', roomNames: 'apply', line: 'apply', recipe: 'apply' } as const;
+  const targetRegistry = createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: registry.menus.map(menu => ({ ...menu, context: cap, query: { mode: 'apply' as const, required: { anyContext: ['recipe', 'line', 'roomNames'] } } })),
+  });
+  render(<I18nProvider><PlatformProvider registry={targetRegistry} adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}>
+    <TargetPicker global={baseGlobal} cap={cap} onChange={apply} />
+  </PlatformProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  const button = await within(dialog).findByRole('button', { name: '조건 적용 · 2대' });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  expect(apply).toHaveBeenCalledWith({ roomNames: null, lineNames: ['L1', 'L2'] });
+});

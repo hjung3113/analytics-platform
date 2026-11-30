@@ -47,6 +47,7 @@ describe('menu declaration snapshot comparison', () => {
     ['paramKeys', { paramKeys: ['q'] }, '["q"]', '["page","q"]'],
     ['context', { context: { time: 'reference' as const } }, '{"time":"reference"}', '{"time":"apply"}'],
     ['requiredContext', { requiredContext: ['time' as const] }, '["time"]', '[]'],
+    ['requiredAnyContext', { requiredAnyContext: ['selection' as const] }, '["selection"]', '[]'],
     ['kinds', { kinds: [] }, '[]', '["coverage"]'],
     ['mergeTimeDomain', { mergeTimeDomain: true }, 'true', 'false'],
   ])('names the endpoint, the field and both values when %s differs', (field, over, bundleValue, declaredValue) => {

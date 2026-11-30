@@ -226,6 +226,14 @@ function registerBinding(menu: MenuEntry, binding: PanelBinding, source: Registe
     const missing = missingRequiredContext([...requiredContext], context)[0];
     if (missing !== undefined) return missingLentPanelInput(missing);
 
+    for (const endpoint of source.endpoints) {
+      const keys = endpoint.requiredAnyContext ?? [];
+      const [first] = keys;
+      if (first !== undefined && missingRequiredContext(keys, context).length === keys.length) {
+        return missingLentPanelInput(keys.length === 1 ? first : 'required.anyContext');
+      }
+    }
+
     const page = Object.fromEntries([...pageBindings].map(([key, input]) => [key, readInput(input, values, menu)]));
     const missingPage = requiredPage.find(key => !pageInputPresent(page[key]));
     if (missingPage !== undefined) return missingLentPanelInput(missingPage, source, 'page');

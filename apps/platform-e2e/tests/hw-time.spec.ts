@@ -1,8 +1,9 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, pickTargetRoom, query, queryBar, signInAs } from './support';
+import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, query, queryBar, signInAs } from './support';
 
 const SCREEN = '/mars/hw-time?v=1&scopeId=MEM';
+const TARGETED_SCREEN = `${SCREEN}&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD`;
 // The daily trend needs at least two calendar days; the first-visit default is one day (#2586).
 const TWO_DAYS = '&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00';
 const workspace = (page: Page) => page.getByRole('region', { name: 'HW Time 분석 영역', exact: true });
@@ -35,7 +36,7 @@ async function selectPoint(page: Page, row: string) {
 test.describe('HW Time workspace layout (#701, #690k)', () => {
   test('HW Time 단계 패널: 맞춤으로 시작하고 첫 줄 패널 안이 넘치지 않는다', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(SCREEN);
+    await page.goto(TARGETED_SCREEN);
     const root = page.locator('[data-panel-workspace]');
     await expect(root).toHaveAttribute('data-workspace-mode', 'fit');
     await expect(root.locator('canvas')).not.toHaveCount(0);
@@ -48,7 +49,7 @@ test.describe('HW Time workspace layout (#701, #690k)', () => {
 
   test('1440×900 HW Time 원시 표의 행 영역이 패널 아래 끝에서 120px 안까지 닿는다', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
-    await page.goto(`${SCREEN}&pins=table`);
+    await page.goto(`${TARGETED_SCREEN}&pins=table`);
     await workspace(page).getByRole('tab', { name: '원본 표', exact: true }).click();
     const tablePanel = page.locator('[data-dock-panel="table"]');
     const rows = tablePanel.getByLabel('스크롤 가능한 행 영역');
@@ -190,7 +191,7 @@ test.describe('HW Time narrow docked chart header', () => {
 test.describe('HW Time analysis selection', () => {
   test('edits motionEquipment through the analysis selection chip', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
-    await page.goto(`${SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions&motionEquipment=MEM-PHOTO-0105`);
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions&motionEquipment=MEM-PHOTO-0105`);
     // The compact row replaces the initial query bar when the workspace registers.
     const contextLine = page.locator('[data-workspace-query-row]').filter({ has: page.locator('[data-context-chip-lane]') });
     const chip = contextLine.getByRole('button', { name: '설비 MEM-PHOTO-0105', exact: true });
@@ -206,7 +207,7 @@ test.describe('HW Time analysis selection', () => {
   test('filters the source table and restores the selection through Back and a shared URL', async ({ context, page }, testInfo) => {
     await signInAs(page, 'engineer');
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.goto(`${SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions&pins=table`);
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions&pins=table`);
     const tableTab = workspace(page).getByRole('tab', { name: '원본 표', exact: true });
     const table = panel(page, 'table').getByRole('table', { name: 'HW Time 동작시간 표' });
     const unselectedRow = table.getByRole('cell', { name: 'MEM-PHOTO-0103', exact: true });
@@ -274,7 +275,7 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
 
   test('carries the trend range to CLAS, returns with it, and clears the received range', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
-    await page.goto(`${SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions`);
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions`);
     await showOverlay(page);
     const trend = panel(page, 'trend').getByRole('region', { name: '추세', exact: true });
     await expect(trend.getByRole('img', { name: /^추세:/ })).toBeVisible();
@@ -329,7 +330,7 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
 
   test('uses neutral wording when the CLAS arrival URL is opened directly', async ({ page }) => {
     await signInAs(page, 'engineer');
-    const origin = `${SCREEN}${TWO_DAYS}&trendRange=09-24/09-24`;
+    const origin = `${TARGETED_SCREEN}${TWO_DAYS}&trendRange=09-24/09-24`;
     await page.goto(`/clas/operation-time?v=1&scopeId=MEM${TWO_DAYS}&eqp=MEM-PHOTO-0103&days=09-24/09-24&returnTo=${encodeURIComponent(origin)}`);
     await expect(returnRow(page).getByRole('link', { name: '← 이전 화면으로 돌아가기', exact: true })).toBeVisible();
     await expect(queryBar(page).getByRole('group', { name: '분석 선택' }).getByText('이전 화면에서:', { exact: true })).toBeVisible();
@@ -351,17 +352,31 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect(banners.filter({ hasText: '서버 오류' })).toHaveCount(0);
   });
 
-  test('first entry queries automatically and target edits wait for Apply', async ({ page }) => {
+  test('first entry stays idle until a target is applied', async ({ page }, testInfo) => {
+    const requests = () => page.evaluate(() => performance.getEntriesByName('platform:mock-menu-query')
+      .filter(mark => (mark as PerformanceMark).detail?.endpoint?.startsWith('hwTime.')).length);
     await page.goto(SCREEN);
-    await expect(panel(page, 'current').getByRole('img')).toBeVisible();
+    await expectScopeValid(page, 'MEM · 메모리');
+    await expect.poll(() => query(page).get('from')).toBeTruthy();
     const period = query(page).get('from');
-    expect(period).toBeTruthy();
+    const current = panel(page, 'current');
+    await expect(current.getByText('아직 조회하지 않았습니다', { exact: true })).toBeVisible();
+    expect(await requests()).toBe(0);
+    await evidence(page, testInfo, 'hw-time-waiting-for-target');
     const bar = queryBar(page);
-    await expandQueryBar(page, bar);
-    await pickTargetRoom(page, bar, 'PHOTO');
+    // An idle screen opens the query bar, whose editor covers the body; its missing-target button opens the same picker.
+    await queryEditor(page, bar).getByRole('button', { name: '대상을 선택하세요', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '대상', exact: true });
+    const process = dialog.getByRole('button', { name: /^공정 / });
+    if (await process.getAttribute('aria-expanded') !== 'true') await process.click();
+    await dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true }).click();
+    await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
     expect(query(page).get('roomNames')).toBeNull();
+    expect(await requests()).toBe(0);
     await queryEditor(page, bar).getByRole('button', { name: '적용', exact: true }).click();
     await expect.poll(() => query(page).get('roomNames')).toBe('PHOTO');
+    await expect(current.getByRole('img')).toBeVisible();
+    expect(await requests()).toBeGreaterThan(0);
     expect(query(page).get('from')).toBe(period);
   });
 
@@ -393,7 +408,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
   for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }]) {
     test(`${viewport.width}: type → Motion → Module restores four step defaults`, async ({ page }, testInfo) => {
       await page.setViewportSize(viewport);
-      await page.goto(`${SCREEN}${TWO_DAYS}`);
+      await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
       await expectScopeValid(page, 'MEM · 메모리');
       await expect(panel(page, 'tree')).toBeVisible();
       await expect(panel(page, 'current').getByRole('img')).toBeVisible();
@@ -421,7 +436,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
   }
 
   test('step-1 activation drills, step-2 activation offers the basis, and pinned scatter follows the drill', async ({ page }) => {
-    await page.goto(`${SCREEN}${TWO_DAYS}`);
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
     const firstTools = await selectPoint(page, 'MEM-PHOTO-0103');
     await firstTools.getByRole('button', { name: '선택 지점 실행' }).click();
     if (await firstTools.isVisible()) await page.keyboard.press('Escape');
@@ -458,7 +473,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
   });
 
   test('add list gives disabled reasons, and tree checks persist without new reads', async ({ page }) => {
-    await page.goto(`${SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`);
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`);
     await expect(trendGrid(page)).toBeVisible();
     await showOverlay(page);
     await expect(panel(page, 'trend').getByRole('img', { name: /^추세:/ })).toBeVisible();
@@ -476,7 +491,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     expect(await requests()).toBe(before);
     await page.reload();
     await expect(check).toHaveAttribute('aria-checked', 'false');
-    await page.goto(SCREEN);
+    await page.goto(TARGETED_SCREEN);
     await page.getByRole('button', { name: '패널 추가', exact: true }).click();
     const heatmap = page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: /설비 × Module 히트맵/ });
     await expect(heatmap).toHaveAttribute('aria-disabled', 'true');
@@ -485,7 +500,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
   });
 
   test('malformed drill is rejected before any data read', async ({ page }) => {
-    await page.goto(`${SCREEN}&drillModule=PM1`);
+    await page.goto(`${TARGETED_SCREEN}&drillModule=PM1`);
     await expect(page.getByText(/Module.*PM1.*이 화면에서 쓸 수 없/)).toBeVisible();
     await expect(panel(page, 'current')).toHaveCount(0);
     expect(await page.evaluate(() => performance.getEntriesByName('platform:mock-menu-query').length)).toBe(0);
@@ -498,7 +513,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
       localStorage.setItem('platform:board-layout-engine', 'dock');
       localStorage.setItem('platform:board:engineer', JSON.stringify({ v: 1, activeSheetId: 'hw-legacy', sheets: [{
         id: 'hw-legacy', name: 'HW legacy', layout: '1x1', selected: 0, panes: [{ menuId: 'hw-time-steps', params: {},
-          query: '?v=1&scopeId=MEM&from=2026-09-24T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&view=steps&moduleType=PM&drillMotion=Chuck&drillModule=PM1&row=MEM-PHOTO-0103%20%C2%B7%20PM1' }],
+          query: '?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-24T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&view=steps&moduleType=PM&drillMotion=Chuck&drillModule=PM1&row=MEM-PHOTO-0103%20%C2%B7%20PM1' }],
       }] }));
       sessionStorage.setItem(marker, '1');
     });
@@ -516,7 +531,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
   for (const id of ['steps', 'compare', 'overview', 'table']) {
     test(`legacy ${id} paths and obsolete view keys open step 1`, async ({ page }) => {
       for (const path of [`/hw-time/${id}`, `/mars/hw-time-${id}`, '/mars/hw-time']) {
-        await page.goto(`${path}?v=1&scopeId=MEM&view=${id}&minmax=ignored`);
+        await page.goto(`${path}?v=1&scopeId=MEM&roomNames=PHOTO&view=${id}&minmax=ignored`);
         await expect.poll(() => new URL(page.url()).pathname).toBe('/mars/hw-time');
         await expect(panel(page, 'tree')).toBeVisible();
         await expect(panel(page, 'current').getByRole('img')).toBeVisible();
@@ -529,7 +544,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
 test.describe('HW Time query history — drill steps from the SDK (#2770)', () => {
   test('two history rows that differ only in the Motion step read differently', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
-    await page.goto(`${SCREEN}${TWO_DAYS}`);
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
     await expectScopeValid(page, 'MEM · 메모리');
     const candidate = (motion: string) => '?' + new URLSearchParams([['v', '1'], ['scopeId', 'MEM'], ['roomNames', 'PHOTO'],
       ['from', '2026-09-24T00:00:00'], ['to', '2026-09-26T00:00:00'], ['moduleType', 'PM'], ['drillMotion', motion]]).toString();

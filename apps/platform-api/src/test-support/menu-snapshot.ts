@@ -36,6 +36,7 @@ export function menuSnapshotFor(bundle: unknown): MenuDeclarationSnapshot {
     requiresScope: row.requiresScope === true,
     context: (row.context !== null && typeof row.context === 'object' ? row.context : {}) as Record<string, 'apply' | 'reference'>,
     ...(Array.isArray(row.requiredContext) ? { requiredContext: strings(row.requiredContext) as MenuDeclarationSnapshot['endpoints'][number]['requiredContext'] } : {}),
+    ...(Array.isArray(row.requiredAnyContext) ? { requiredAnyContext: strings(row.requiredAnyContext) as MenuDeclarationSnapshot['endpoints'][number]['requiredAnyContext'] } : {}),
     kinds: strings(row.kinds) as MenuDeclarationSnapshot['endpoints'][number]['kinds'],
     mergeTimeDomain: row.mergeTimeDomain === true,
   })));

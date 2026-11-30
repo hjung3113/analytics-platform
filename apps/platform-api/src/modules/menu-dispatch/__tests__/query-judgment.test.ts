@@ -228,3 +228,13 @@ describe('runQuery order (steps 3–10)', () => {
     expect(await run(registryOf([declaration]), body)).toMatchObject({ outcome: 'error', data: null });
   });
 });
+
+it('requires one complete alternative and accepts an explicit empty set', () => {
+  const registry = unvalidatedRegistry(testEndpoint({
+    context: { line: 'apply', metric: 'apply' }, requiredAnyContext: ['line', 'metric'],
+  }).declaration);
+  const body = { endpoint: 'test.rows', params: { q: 'x' }, context: { lineNames: null, metricId: null, metricVersion: null } };
+  expect(judgeQueryShape(body, registry)).toMatchObject({ ok: false, message: expect.stringContaining('required context') });
+  expect(judgeQueryShape({ ...body, context: { ...body.context, metricId: 'M' } }, registry)).toMatchObject({ ok: false });
+  expect(judgeQueryShape({ ...body, context: { ...body.context, lineNames: [] } }, registry)).toMatchObject({ ok: true });
+});

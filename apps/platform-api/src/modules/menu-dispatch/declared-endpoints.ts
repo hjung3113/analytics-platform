@@ -94,7 +94,7 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
     // Carried when the bundle has a `capabilities` field. Without it the server uses the platform-only registry and still
     // syncs the audit table (to nothing) on boot.
     ...(bundle.capabilities === undefined ? {} : { capabilities }),
-    endpoints: bundle.endpoints.map(({ limits, requiredContext, ...spec }) => {
+    endpoints: bundle.endpoints.map(({ limits, requiredContext, requiredAnyContext, ...spec }) => {
       const path = bundle.endpointOwners[spec.id];
       if (path === undefined) throw new DeclarationBundleError([`endpoint ${spec.id}: no owner-table row`]);
       const routed = typeof path !== 'string';
@@ -102,6 +102,7 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
         spec: {
           ...spec,
           ...(requiredContext === undefined ? {} : { requiredContext }),
+          ...(requiredAnyContext === undefined ? {} : { requiredAnyContext }),
           ...(routed ? (limits === undefined ? {} : { limits: { ...(limits.maxHours === undefined ? {} : { maxHours: limits.maxHours }), ...(limits.maxRows === undefined ? {} : { maxRows: limits.maxRows }) } }) : (limits?.maxHours === undefined ? {} : { limits: { maxHours: limits.maxHours } })),
         },
         ...(routed ? { upstreamTimeoutMs: timeoutMs } : {}),
