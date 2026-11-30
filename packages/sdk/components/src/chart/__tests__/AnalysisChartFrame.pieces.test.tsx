@@ -1,5 +1,5 @@
 import { frameOverrides } from '../__fixtures__/frameOverrides';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,8 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import type { EChartProps } from '../EChart';
 import { downloadChartCsv } from '../analysisChartCsv';
 import { groupId, spaceId } from '@ap/contracts';
+import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
+import { rowPitchChartHeight } from '../analysisChartGeometry';
 vi.mock('../analysisChartCsv', () => ({ downloadChartCsv: vi.fn() }));
 
 let plot: EChartProps;
@@ -34,6 +36,20 @@ async function mount(props: Partial<AnalysisChartFrameProps> = {}) {
 }
 function pointEvent(name: string) {
   act(() => plot.onEvents?.[name]?.({ seriesId: 'one', name: 'Row B | B1', value: 2, dataIndex: 0 }, {} as never));
+}
+function installPointLayout(indexOfRawIndex = (index: number) => index) {
+  const image = screen.getByRole('img');
+  const bounds = vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 300, 200));
+  act(() => plot.onReady?.({
+    getWidth: () => 300, getDom: () => image, dispatchAction: vi.fn(),
+    getModel: () => ({ getSeries: () => [{
+      id: 'one', getData: () => ({
+        indexOfRawIndex,
+        getItemLayout: (index: number) => ({ x: 40, y: 80 + index * 40, width: 20, height: -30 }),
+      }),
+    }] }),
+  } as unknown as Parameters<NonNullable<EChartProps['onReady']>>[0]));
+  return bounds;
 }
 afterEach(() => { cleanup(); });
 
@@ -111,6 +127,219 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     fireEvent.click(screen.getByRole('button', { name: '선택 지점 실행' }));
     expect(onActivate).toHaveBeenCalledWith({ x: 'Row A | A1', seriesId: 'two', value: 5 });
   });
+  it.each(['pointer', 'ContextMenu', 'Shift+F10', 'line via ContextMenu'])('anchors the point menu for %s and returns focus to the chart', async method => {
+    const line = method === 'line via ContextMenu';
+    const seriesForMenu = line ? [{ ...series[0], kind: 'line' as const }] : series;
+    await mount({ series: seriesForMenu, pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }] });
+    const surface = screen.getByRole('group', { name: '차트 지점' });
+    const image = screen.getByRole('img');
+    const bounds = vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 300, 200));
+    act(() => plot.onReady?.({
+      getWidth: () => 300, getDom: () => image, dispatchAction: vi.fn(),
+      getModel: () => ({ getSeries: () => [{
+        id: 'one', getData: () => ({
+          indexOfRawIndex: () => 0,
+          getItemLayout: () => line ? undefined : { x: 40, y: 80, width: 20, height: -30 },
+          getLayout: () => line ? new Float32Array([40, 50, 60, 70]) : undefined,
+        }),
+      }] }),
+    } as unknown as Parameters<NonNullable<EChartProps['onReady']>>[0]));
+    surface.focus();
+    if (method === 'pointer') {
+      const event = new MouseEvent('contextmenu', { clientX: 123, clientY: 234, cancelable: true });
+      act(() => plot.onEvents?.contextmenu?.({ seriesId: 'one', dataIndex: 0, event: { event } }, {} as never));
+      expect(event.defaultPrevented).toBe(true);
+    } else {
+      const shift = method === 'Shift+F10';
+      fireEvent.keyDown(surface, { key: shift ? 'F10' : 'ContextMenu', shiftKey: shift });
+    }
+    const menu = await screen.findByRole('menu');
+    const anchor = document.getElementById(menu.getAttribute('aria-labelledby')!)!;
+    expect(anchor).toHaveClass('fixed');
+    expect(getComputedStyle(anchor).getPropertyValue('--point-menu-left')).toBe(method === 'pointer' ? '123px' : '60px');
+    expect(getComputedStyle(anchor).getPropertyValue('--point-menu-top')).toBe(method === 'pointer' ? '234px' : '80px');
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(surface).toHaveFocus());
+    bounds.mockRestore();
+  });
+  it.each(['removed', 'hidden', 'actions withdrawn'] as const)('closes a point menu when its opening row is %s', async update => {
+    const rows: ChartSeries = { ...series[0], points: [['A', 1], ['B', 2]] };
+    const onSelect = vi.fn();
+    const inspect = [{ id: 'inspect', label: 'Inspect', onSelect }];
+    const props = {
+      orientation: 'horizontal' as const, horizontal: { hideEmptyCategories: true },
+      series: [rows], pointActions: inspect,
+    };
+    const view = await mount(props);
+    const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
+    const surface = screen.getByRole('group', { name: '차트 지점' });
+    surface.focus();
+    act(() => plot.onEvents?.contextmenu?.({
+      seriesId: rows.id, dataIndex: 1, event: { event: new MouseEvent('contextmenu', { clientX: 45, clientY: 60 }) },
+    }, {} as never));
+    await screen.findByRole('menuitem', { name: 'Inspect' });
+
+    if (update === 'actions withdrawn') {
+      fireEvent.change(picker, { target: { value: JSON.stringify([rows.id, 'A']) } });
+    }
+    const nextRows: ChartSeries = { ...rows, points: update === 'removed' ? [['A', 1]] : [['A', 1], ['B', null]] };
+    view.rerender(frame(update === 'actions withdrawn'
+      ? { ...props, pointActions: point => point.x === 'A' ? inspect : [] }
+      : { ...props, series: [nextRows] }));
+    expect(screen.queryByRole('menuitem', { name: 'Inspect' })).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+    await waitFor(() => expect(surface).toHaveFocus());
+  });
+
+  it.each(['keyboard', 'toolbar'] as const)('keeps the %s menu bound to its opening point when the picker changes', async opener => {
+    const onSelect = vi.fn();
+    await mount({ pointActions: [{ id: 'inspect', label: 'Inspect', onSelect }] });
+    const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
+    fireEvent.change(picker, { target: { value: JSON.stringify(['one', 'Row A | A1']) } });
+    if (opener === 'keyboard') {
+      fireEvent.keyDown(screen.getByRole('group', { name: '차트 지점' }), { key: 'ContextMenu' });
+    } else {
+      fireEvent.keyDown(screen.getByRole('button', { name: '지점 동작' }), { key: 'Enter' });
+    }
+    const item = await screen.findByRole('menuitem', { name: 'Inspect' });
+    fireEvent.change(picker, { target: { value: JSON.stringify(['one', 'Row B | B1']) } });
+    fireEvent.click(item);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ x: 'Row A | A1', seriesId: 'one', value: 4 });
+  });
+
+  it.each(['keyboard resize', 'keyboard data refresh', 'pointer resize'] as const)('updates the point menu for %s and returns focus when dismissed', async change => {
+    const pointActions = [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }];
+    const view = await mount({ pointActions });
+    const surface = screen.getByRole('group', { name: '차트 지점' });
+    let markVisible = true;
+    const bounds = installPointLayout(index => markVisible ? index : -1);
+    const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
+    fireEvent.change(picker, { target: { value: JSON.stringify(['one', 'Row B | B1']) } });
+    surface.focus();
+    if (change === 'pointer resize') {
+      act(() => plot.onEvents?.contextmenu?.({
+        seriesId: 'one', dataIndex: 0, event: { event: new MouseEvent('contextmenu', { clientX: 65, clientY: 90 }) },
+      }, {} as never));
+    } else {
+      fireEvent.keyDown(surface, { key: 'ContextMenu' });
+    }
+    const menu = await screen.findByRole('menu');
+    const anchor = document.getElementById(menu.getAttribute('aria-labelledby')!)!;
+    if (change === 'keyboard data refresh') {
+      const reordered = series.map(item => ({ ...item, points: [...item.points].reverse() }));
+      view.rerender(frame({ series: reordered, pointActions }));
+      await waitFor(() => expect(anchor.style.getPropertyValue('--point-menu-top')).toBe('120px'));
+      markVisible = false;
+    } else {
+      bounds.mockReturnValue(new DOMRect(60, 50, 340, 200));
+      act(() => plot.onResize?.(340));
+      if (change === 'keyboard resize') {
+        await waitFor(() => expect(anchor.style.getPropertyValue('--point-menu-left')).toBe('100px'));
+        markVisible = false;
+      }
+    }
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(surface).toHaveFocus());
+  });
+
+  it.each(['pointer', 'keyboard'] as const)('opens a compact %s menu without opening panel tools', async opener => {
+    const user = userEvent.setup();
+    await mount({ chrome: 'standard', pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }] });
+    const more = screen.getByRole('button', { name: '더보기' });
+    const surface = screen.getByRole('group', { name: '차트 지점' });
+    surface.focus();
+    if (opener === 'keyboard') {
+      installPointLayout();
+      await user.keyboard('{ContextMenu}');
+    } else {
+      act(() => plot.onEvents?.contextmenu?.({
+        seriesId: 'one', dataIndex: 0, event: { event: new MouseEvent('contextmenu', { clientX: 45, clientY: 60 }) },
+      }, {} as never));
+    }
+    expect(await screen.findByRole('menuitem', { name: 'Inspect' })).toBeVisible();
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(surface).toHaveFocus());
+
+    await user.click(more);
+    const tools = screen.getByRole('dialog', { name: '더보기' });
+    const trigger = within(tools).getByRole('button', { name: '지점 동작' });
+    await user.click(trigger);
+    expect(await screen.findByRole('menuitem', { name: 'Inspect' })).toBeVisible();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('shows only the hovered segment with its group, colour key and formatted value', async () => {
+    const grouped = new Map([['Row B | B1', { group: '<Row B>', label: 'B1' }]]);
+    await mount({
+      orientation: 'horizontal', stacked: true, horizontal: { rowGroups: { header: 'Group', byCategory: grouped } },
+      tooltipMode: 'item', valueFormat: value => `[${value}]`,
+      series: [series[0], { ...series[1], points: [['Row B | B1', 3], ['Row A | A1', null]] }],
+    });
+    const tooltip = plot.option.tooltip as {
+      trigger: string; formatter: (point: { seriesId: string; dataIndex: number; marker: string }) => string;
+    };
+    expect(tooltip.trigger).toBe('item');
+    const marker = '<span style="background-color:#123456"></span>';
+    expect(tooltip.formatter({ seriesId: 'two', dataIndex: 0, marker })).toBe(`Group: &lt;Row B&gt; · B1 · ${marker}Two: [3] s`);
+    expect(tooltip.formatter({ seriesId: 'two', dataIndex: 1, marker })).toBe('');
+  });
+
+  it('uses the item tooltip text for keyboard point navigation', async () => {
+    await mount({
+      orientation: 'horizontal', horizontal: { rowGroups: { header: 'Group', byCategory: new Map([['Row B | B1', { group: 'Row B', label: 'B1' }]]) } },
+      tooltipMode: 'item', valueFormat: value => `[${value}]`, pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }],
+    });
+    const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
+    fireEvent.change(picker, { target: { value: JSON.stringify(['two', 'Row B | B1']) } });
+    expect((picker as HTMLSelectElement).selectedOptions[0]).toHaveTextContent('Group: Row B · B1 · Two: [3] s');
+    fireEvent.click(screen.getByRole('button', { name: '이 지점만 선택' }));
+    expect(screen.getByText('Group: Row B · B1 · Two: [3] s', { selector: '[aria-live="polite"]' })).toBeVisible();
+  });
+  it('reads live item tooltip headers from a declared panel without changing its drawing', async () => {
+    const grouped = new Map([['Row B | B1', { group: 'Row B', label: 'B1' }]]);
+    const pointActions = [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }];
+    const declared = (header: string) => <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+      {frame({ orientation: 'horizontal', horizontal: { rowGroups: { header, byCategory: grouped } }, tooltipMode: 'item', pointActions })}
+    </DeclaredQueryPanelContext.Provider>;
+    window.history.replaceState(null, '', '/?v=1');
+    const view = render(declared('Group'));
+    await screen.findByRole('img');
+    const installed = plot.option;
+    const { formatter } = installed.tooltip as { formatter: (point: { seriesId: string; dataIndex: number }) => string };
+    const hovered = { seriesId: 'one', dataIndex: 0 };
+    expect(formatter(hovered)).toBe('Group: Row B · B1 · One: 2 s');
+
+    view.rerender(declared('Equipment'));
+    expect(plot.option).toBe(installed);
+    const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: '차트 지점 선택' });
+    expect(picker.selectedOptions[0]).toHaveTextContent('Equipment: Row B · B1 · One: 2 s');
+    expect(formatter(hovered)).toBe(picker.selectedOptions[0].textContent);
+  });
+
+  it.each(['axis', 'item'] as const)('announces the percent stack in %s tooltip mode and keeps measured zero', async tooltipMode => {
+    await mount({
+      tooltipMode, stackMode: 'percent', reaggregation: 'sum',
+      pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }],
+      series: [
+        { ...series[0], points: [['Share', 2], ['Zero', 0]] },
+        { ...series[1], points: [['Share', 3], ['Zero', 0]] },
+      ],
+    });
+    const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: '차트 지점 선택' });
+    const choose = screen.getByRole('button', { name: '이 지점만 선택' });
+    const shareText = tooltipMode === 'item' ? 'Share · One: 40 %' : 'Share · One · 2 s';
+    expect(picker.selectedOptions[0]).toHaveTextContent(shareText);
+    fireEvent.click(choose);
+    expect(screen.getByText(shareText, { selector: '[aria-live="polite"]' })).toBeVisible();
+
+    fireEvent.change(picker, { target: { value: JSON.stringify(['one', 'Zero']) } });
+    expect(picker.selectedOptions[0]).toHaveTextContent('Zero · One · 0 s');
+    fireEvent.click(choose);
+    expect(screen.getByText('Zero · One · 0 s', { selector: '[aria-live="polite"]' })).toBeVisible();
+  });
+
   it('disables activation and actions during brush with a visible reason', async () => {
     const onActivate = vi.fn(); const onSelect = vi.fn();
     await mount({ pointActivation: { on: 'click', onActivate }, pointActions: [{ id: 'inspect', label: 'Inspect', onSelect }] });
@@ -289,6 +518,71 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two'], [['Row B | B1', 3], ['Row A | A1', 5]]);
     expect(screen.getByText(/Test source/)).toBeTruthy();
     expect(screen.getByText(/Test coverage/)).toBeTruthy();
+  });
+  it('hides empty plot rows, compacts groups and row pitch, and skips them in the keyboard picker', async () => {
+    const onActiveCategoryChange = vi.fn();
+    const grouped = new Map([['first', { group: 'A' }], ['empty', { group: 'B' }], ['zero', { group: 'A' }]]);
+    await mount({
+      orientation: 'horizontal', visibleSeriesIds: ['one'],
+      pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }],
+      series: [
+        { ...series[0], unit: 's', points: [['first', 2], ['empty', null], ['zero', 0]] },
+        { ...series[1], unit: 's', points: [['empty', 9]] },
+      ],
+      horizontal: { hideEmptyCategories: true, activeCategory: 'empty', onActiveCategoryChange, rowGroups: { header: 'Group', byCategory: grouped }, rowPitch: 30 },
+    });
+    const option = plot.option as { yAxis: { data: string[]; axisLabel: { formatter: (value: string) => string } }; series: { id: string; data: unknown[] }[] };
+    expect(option.yAxis.data).toEqual(['first', 'zero']);
+    expect(option.yAxis.axisLabel.formatter('first')).toBe('first');
+    expect(option.series.find(s => s.id === '__rowGroups')?.data).toEqual([[0, 1]]);
+    expect(plot.height).toBe(rowPitchChartHeight(2, 30));
+    const options = within(screen.getByRole('combobox', { name: '차트 지점 선택' })).getAllByRole('option');
+    expect(options.map(option => (option as HTMLOptionElement).value)).toEqual(['["one","first"]', '["one","zero"]']);
+    expect(onActiveCategoryChange).not.toHaveBeenCalled();
+    expect(screen.getByText('값 없는 줄 1개 숨김')).toHaveAttribute('role', 'status');
+  });
+
+  it('keeps hidden rows in the table and CSV and diagnoses the empty-label conflict', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      vi.mocked(downloadChartCsv).mockClear();
+      await mount({
+        orientation: 'horizontal',
+        series: [{ ...series[0], unit: 's', points: [['first', 2], ['empty', null]] }],
+        horizontal: { hideEmptyCategories: true, emptyCategoryLabel: 'No value', categoryValueMarks: { label: 'Target', byCategory: new Map([['empty', 7]]) } },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+      const row = within(screen.getByRole('table')).getByRole('row', { name: /empty/ });
+      expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['empty', '—', '7']);
+      fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
+      fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
+      expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One', 'Target'], [['first', 2, ''], ['empty', '', 7]]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('hideEmptyCategories takes precedence over emptyCategoryLabel'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('updates the localized hidden count when the last plotted row disappears or returns', async () => {
+    const language = localStorage.getItem('platform:lang');
+    localStorage.setItem('platform:lang', 'en');
+    try {
+      const horizontal = { hideEmptyCategories: true };
+      const empty: ChartSeries = { ...series[0], unit: 's', points: [['first', null], ['second', null]] };
+      const props = { orientation: 'horizontal' as const, horizontal };
+      const view = await mount({ ...props, series: [empty] });
+      expect(plot.option.yAxis).toMatchObject({ data: [] });
+      expect(screen.getByText('2 rows with no values hidden')).toBeVisible();
+      view.rerender(frame({ ...props, series: [{ ...empty, points: [['first', 0]] }] }));
+      expect(plot.option.yAxis).toMatchObject({ data: ['first'] });
+      expect(screen.queryByText(/rows? with no values hidden/)).toBeNull();
+      view.rerender(frame({ ...props, series: [empty], visibleSeriesIds: [] }));
+      expect(screen.getByText('All series are turned off')).toBeVisible();
+      expect(screen.queryByText(/rows? with no values hidden/)).toBeNull();
+    } finally {
+      if (language === null) localStorage.removeItem('platform:lang');
+      else localStorage.setItem('platform:lang', language);
+    }
   });
   it('aligns horizontal segments by category label and keeps unknown values null', async () => {
     await mount({ orientation: 'horizontal', series: [series[0], { ...series[1], points: [['Row A | A1', null], ['Row B | B1', 8]] }] });

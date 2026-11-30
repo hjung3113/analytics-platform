@@ -112,6 +112,26 @@ it('clears an omitted keyboard draft endpoint when the Top N ranking changes', a
   expect(new URLSearchParams(window.location.search).get(output.key)).toBe('c/a');
 });
 
+it('replaces a keyboard range draft when hiding its endpoint before Apply', async () => {
+  window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+  const frame = (middle: number | null) => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+    <AnalysisChartFrame chartId="sel" title="Sel" series={[{ ...A, points: [['a', 1], ['b', middle], ['c', 3]] }]}
+      unit="s" xType="category" orientation="horizontal" horizontal={{ hideEmptyCategories: true }} analysisSelectionOutput={output} />
+  </PlatformProvider></I18nProvider>;
+  const view = render(frame(2));
+  await screen.findByRole('img');
+  fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+  const editor = within(screen.getByRole('dialog', { name: '시작과 끝으로 구간 선택' }));
+  const start = editor.getByRole('combobox', { name: '구간 시작' });
+  fireEvent.click(start);
+  fireEvent.click(await screen.findByRole('option', { name: 'b' }));
+  expect(start).toHaveTextContent('b');
+
+  view.rerender(frame(null));
+  fireEvent.click(editor.getByRole('button', { name: '선택' }));
+  expect(new URLSearchParams(window.location.search).get(output.key)).toBe('a/c');
+});
+
 it('restores a shared wall-clock range and writes a quick range using the same bounds', () => {
   const day = '2026-09-01';
   const at = (hour: string) => `${day}T${hour}:00:00`;

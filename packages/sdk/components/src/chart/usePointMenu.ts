@@ -1,27 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { drillDestinationOf, paneRootOf } from '../state/pageFocus';
 
+type MenuRect = Pick<DOMRectReadOnly, 'left' | 'top' | 'width' | 'height'>;
+export type PointMenuAnchor =
+  | { kind: 'pointer'; left: number; top: number; plot: MenuRect }
+  | ({ kind: 'point' } & MenuRect);
+
+export function sameMenuRect(a: MenuRect, b: MenuRect) {
+  return a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
+}
+
 /**
- * The point menu: the selected point's key, whether the menu is open, and the opener session that close-focus
- * handling reads. `reset` clears the target and closes the menu but keeps the session, so the close-focus handler still runs.
+ * Keep the picker selection independent from the point that opened the menu.
+ * The focus session survives closing until Radix releases focus.
  */
 export function usePointMenu(url: string) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState<{ key: string; anchor?: PointMenuAnchor } | null>(null);
   const chartRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const session = useRef<{ opener: HTMLElement | null; url: string; stay: boolean } | null>(null);
   const currentUrl = useRef(url);
   useEffect(() => { currentUrl.current = url; }, [url]);
-  const openMenu = useCallback((opener: HTMLElement | null) => {
+  const openMenu = useCallback((key: string, opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
     session.current = { opener, url, stay: false };
-    setOpen(true);
+    setTarget({ key, anchor });
   }, [url]);
+  const movePointAnchor = useCallback((key: string, anchor: Extract<PointMenuAnchor, { kind: 'point' }>) => {
+    setTarget(previous => previous?.key === key && previous.anchor?.kind === 'point' ? { key, anchor } : previous);
+  }, []);
   /** The chosen action changes the URL but stays on this chart (06 §16): close focus returns to the opener, not to the drill destination. */
   const stayOnChart = useCallback(() => { if (session.current) session.current.stay = true; }, []);
-  const close = useCallback(() => setOpen(false), []);
-  const reset = useCallback(() => { setSelectedKey(null); setOpen(false); }, []);
+  const close = useCallback(() => setTarget(null), []);
+  const reset = useCallback(() => { setSelectedKey(null); setTarget(null); }, []);
 
   const onCloseAutoFocus = (event: Event) => {
     event.preventDefault();
@@ -45,5 +57,5 @@ export function usePointMenu(url: string) {
     closed.opener.focus({ preventScroll: true });
   };
 
-  return { selectedKey, setSelectedKey, open, openMenu, stayOnChart, close, reset, chartRef, triggerRef, contentRef, onCloseAutoFocus };
+  return { selectedKey, setSelectedKey, target, openMenu, movePointAnchor, stayOnChart, close, reset, chartRef, triggerRef, contentRef, onCloseAutoFocus };
 }

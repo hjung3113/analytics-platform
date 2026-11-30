@@ -343,6 +343,8 @@ export const COMPONENTS_MESSAGES = {
   chartStackNegativeShares: { ko: '음수 값이 있어 원래 값으로 쌓아 표시함', en: 'Stacked in original units: negative values are present' },
   chartStackTimeMismatch: { ko: '관측 시각이 달라 계열을 따로 표시함', en: 'Series shown separately: timestamps differ' },
   chartAllSeriesOff: { ko: '표시할 시리즈를 모두 껐습니다', en: 'All series are turned off' },
+  chartEmptyRowHidden: { ko: '값 없는 줄 {count}개 숨김', en: '{count} row with no values hidden' },
+  chartEmptyRowsHidden: { ko: '값 없는 줄 {count}개 숨김', en: '{count} rows with no values hidden' },
   chartShowAll: { ko: '모두 보이기', en: 'Show all' },
   chartPointsGroup: { ko: '차트 지점', en: 'Chart points' },
   chartAxisTime: { ko: '시각', en: 'Time' },

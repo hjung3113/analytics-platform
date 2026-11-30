@@ -1,4 +1,5 @@
 import type { CustomSeriesOption } from 'echarts/charts';
+import type { ChartSeries } from './AnalysisChartFrame';
 import type { ChartOptionInput } from './buildChartOption';
 import { chartMarkFontSize } from './chartMarks';
 
@@ -6,19 +7,24 @@ type EmptyCategoryInput = Pick<ChartOptionInput, 'horizontal' | 'xType' | 'categ
 const LABEL_GAP = 4;
 
 /** No visible series is the Frame's all-series-off state. Zero is a displayed value. */
-export function emptyCategoryLabels({ horizontal, xType, categories, displayed, emptyCategoryLabel }: EmptyCategoryInput) {
-  if (!horizontal || xType !== 'category' || emptyCategoryLabel === undefined || !displayed.length) return;
+export function emptyCategoryKeys(categories: readonly string[], displayed: EmptyCategoryInput['displayed']) {
+  if (!displayed.length) return [];
   const withValues = new Set<string>();
   for (const series of displayed) {
     for (const [category, value] of series.points) {
       if (value != null) withValues.add(category);
     }
   }
-  const labels = new Map<string, string>();
-  for (const category of categories) {
-    if (!withValues.has(category)) labels.set(category, emptyCategoryLabel);
-  }
-  return labels;
+  return categories.filter(category => !withValues.has(category));
+}
+
+export function emptyCategoryLabels({ horizontal, xType, categories, displayed, emptyCategoryLabel }: EmptyCategoryInput) {
+  if (!horizontal || xType !== 'category' || emptyCategoryLabel === undefined || !displayed.length) return;
+  return new Map(emptyCategoryKeys(categories, displayed).map(category => [category, emptyCategoryLabel]));
+}
+
+export function withoutCategories(series: ChartSeries[], excluded: ReadonlySet<string>) {
+  return series.map(s => ({ ...s, points: s.points.filter(([x]) => !excluded.has(x)) }));
 }
 
 export function emptyCategorySeries(categories: readonly string[], labels: ReadonlyMap<string, string>, color: string): CustomSeriesOption {
