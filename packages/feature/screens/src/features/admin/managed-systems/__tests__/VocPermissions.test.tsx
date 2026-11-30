@@ -75,6 +75,7 @@ describe('production system VOC permissions', () => {
     const dialog = await open();
     expect(within(dialog).getByText('등록할 수 있는 사람')).toBeInTheDocument();
 
+    denied = true;
     await act(async () => {
       await expect(readAdminList(client, permissionDeniesListKey, [], fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
     });

@@ -29,6 +29,7 @@ let issueError: unknown;
 let issueErrorStatus: number;
 let revokeFailure: { status: number; body: unknown } | undefined;
 let client: QueryClient;
+let adminAllowed: boolean;
 let calls: { path: string; method: string; body: unknown }[];
 const notices = vi.fn();
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -58,11 +59,13 @@ async function openIssue() {
 beforeEach(() => {
   configureApiClient({ basePath: '/api/features' });
   seamTime = undefined;
+  adminAllowed = true;
   rows = [row()]; nextCursor = null; issueError = undefined; issueErrorStatus = 422; revokeFailure = undefined; calls = []; notices.mockClear();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input); const method = init?.method ?? 'GET';
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ path, method, body });
+    if (path.includes('/me/permissions/check')) return json({ state: adminAllowed ? 'approved' : 'blocked_non_requestable', decision: { allow: adminAllowed } });
     if (path.includes('/actors?')) return json({ actors: [{ id: ACTOR, display_name: '검증 워커', email: 'system@example.test', role_level: 'user', actor_type: 'system' }] });
     if (method === 'POST' && path.endsWith('/revoke') && revokeFailure) return json(revokeFailure.body, revokeFailure.status);
     if (method === 'POST' && path.endsWith('/revoke')) { rows = rows.map(r => row({ ...r, revokedAt: '2026-11-07T00:00:00Z' })); return json({ item: rows[0] }); }
@@ -384,6 +387,7 @@ describe('API token management', () => {
     const panel = within(await screen.findByTestId('service-token-actor-status'));
     const status = panel.getByRole('status');
     expect(client.getQueryState(permissionGrantsListKey)?.fetchStatus).toBe('fetching');
+    adminAllowed = false;
     try {
       await act(async () => {
         await expect(readAdminList(client, permissionDeniesListKey, [], fetchPermissionDenies)).rejects.toMatchObject({ code: 'permission.denied' });
@@ -392,7 +396,7 @@ describe('API token management', () => {
       expect(panel.getByRole('status')).toBe(status);
       expect(panel.queryByTestId(`service-token-actor-status-${ACTOR}`)).not.toBeInTheDocument();
       expect(panel.queryByText(/권한 grant: 없음/)).not.toBeInTheDocument();
-      // #3342: the denial resets the other admin lists to pending (cancelling this read), never a confirmed empty list.
+      // The pending sibling read is still in flight while the source hides its rows.
       expect(client.getQueryState(permissionGrantsListKey)?.status).toBe('pending');
     } finally {
       await act(async () => finishGrants(json({ items: [systemActorGrant] })));

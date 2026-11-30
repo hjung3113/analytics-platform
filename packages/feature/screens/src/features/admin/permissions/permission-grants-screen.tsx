@@ -58,6 +58,7 @@ export function PermissionGrantsScreen({
     isPending,
     isError,
     isDenied,
+    canManage,
     grantCountKnown,
     denyCountKnown,
     handleTabChange,
@@ -80,8 +81,8 @@ export function PermissionGrantsScreen({
   const directGrantTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   // A refused read hides the action; an open dialog stays closed after access returns.
   React.useEffect(() => {
-    if (isDenied) setDirectGrantOpen(false);
-  }, [isDenied]);
+    if (!canManage) setDirectGrantOpen(false);
+  }, [canManage]);
   const selectionContext = `${activeTab}:${selectedId ?? ''}`;
   const currentSelectionContext = React.useRef(selectionContext);
   const screenMounted = React.useRef(false);
@@ -183,7 +184,7 @@ export function PermissionGrantsScreen({
               title: ADMIN_PERMISSIONS_COPY.activeTitle,
               subtitle: ADMIN_PERMISSIONS_COPY.listSubtitle,
             }),
-        actions: isDenied ? null : (
+        actions: !canManage ? null : (
           <>
             <HostPrimaryAction>
               <Button

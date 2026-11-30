@@ -164,6 +164,7 @@ function renderScreen(initialPath = '/admin/permissions/grants') {
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

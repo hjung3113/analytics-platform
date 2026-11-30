@@ -24,7 +24,7 @@ import {
   OPEN_PERMISSION_REQUEST_STATUSES,
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 const MAX_ROWS = 5;
@@ -97,9 +97,10 @@ function vocRows(items: readonly NotificationDto[]): Row[] {
 }
 
 function useVocGroup(): Group {
+  const client = useQueryClient();
   const query = useQuery({
     queryKey: [...notificationsQueryKey, 'home-todo'] as const,
-    queryFn: ({ signal }) => fetchNotifications({ unread: true, limit: 100, signal }),
+    queryFn: ({ signal }) => fetchNotifications({ unread: true, limit: 100, signal, client }),
     retry: false,
   });
   return {

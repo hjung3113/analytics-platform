@@ -1,169 +1,96 @@
-import {
-  type QueryClient,
-  type QueryKey,
-  type Updater,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import type { NotificationDto } from '@ap/feature-shared';
+import { type Query, type QueryClient, type QueryKey, type QueryState, type Updater } from '@tanstack/react-query';
 
-import { isPermissionDenied } from './types';
+import { permissionCheckQueryKey, usePermissionCheckBridge } from '../cross-system/usePermissionCheckBridge';
+import type { PermissionCheckResponse } from './permission-reads';
+import { ApiError } from './types';
 
-/**
- * One workspace-admin read denial per feature session, shared by every list that needs the same admin authority
- * (permission grants, denies, request review and department rules). A 403 on any of them records it; only a read of one of them that
- * started after the denial and succeeded clears it. The marker lives in the query cache, so a session reset clears
- * it with everything else.
- */
-const ADMIN_READ_DENIAL_KEY = ['permission-admin-read', 'denial'] as const;
+const workspaceAdmin = { capability: 'workspace.admin' };
+const adminKey = permissionCheckQueryKey(workspaceAdmin);
+const adminQueryFilter = { queryKey: adminKey, exact: true };
 
-type AdminReadDenial = { sequence: number };
+function isAdminApproved(check: Pick<QueryState<PermissionCheckResponse>, 'status' | 'data'> | undefined) {
+  return check?.status === 'success' && check.data?.state === 'approved';
+}
 
-// Orders read starts against denials; `Date.now()` cannot tell apart two events in the same millisecond.
-let sequence = 0;
+export function useWorkspaceAdmin({ enabled = true }: { enabled?: boolean } = {}) {
+  const check = usePermissionCheckBridge(workspaceAdmin, { enabled });
+  return {
+    allowed: isAdminApproved(check),
+    pending: check.isPending,
+    failed: check.isError,
+    refetch: check.refetch,
+  };
+}
 
-type AdminListSession = {
-  /** Every admin list read in this client, with its empty value, so one denial can empty all of them. */
-  lists: Map<string, { queryKey: QueryKey; empty: unknown }>;
-  /** The latest denial, kept after recovery: a read that started before it never caches its result. */
-  lastDenial: number;
-};
+export function canReadAdminLists(client: QueryClient): boolean {
+  return isAdminApproved(client.getQueryState<PermissionCheckResponse>(adminKey));
+}
 
-const sessions = new WeakMap<QueryClient, AdminListSession>();
+// The query itself belongs to the current session. Clearing the cache replaces it.
+export function adminSessionQuery(client: QueryClient) {
+  return client.getQueryCache().find(adminQueryFilter);
+}
 
-function sessionOf(client: QueryClient): AdminListSession {
-  let session = sessions.get(client);
-  if (!session) {
-    session = { lists: new Map(), lastDenial: 0 };
-    sessions.set(client, session);
+function recheckAdmin(client: QueryClient) {
+  const current = adminSessionQuery(client)?.state;
+  // Reuse an in-flight recheck prompted by a 403. An earlier background check cannot answer for this 403.
+  if (current?.isInvalidated && current.fetchStatus === 'fetching') return;
+  void client.cancelQueries(adminQueryFilter);
+  void client.invalidateQueries(adminQueryFilter);
+}
+
+// Inbox reads can return the same notification repeatedly. Deduplicate within the source query's session.
+const seenPermissionNotifications = new WeakMap<Query, Set<string>>();
+export function refreshAdminForNotifications(client: QueryClient, items: NotificationDto[]) {
+  const session = adminSessionQuery(client);
+  if (!session) return;
+  const seen = seenPermissionNotifications.get(session) ?? new Set<string>();
+  let changed = false;
+  for (const item of items) {
+    const changesPermission = item.event_type === 'permission_grant.revoked' ||
+      (item.event_type === 'permission_request.decided' && item.detail.status === 'approved');
+    if (!changesPermission || seen.has(item.id)) continue;
+    seen.add(item.id);
+    changed = true;
   }
-  return session;
+  if (!changed) return;
+  seenPermissionNotifications.set(session, seen);
+  recheckAdmin(client);
 }
 
-function denialOf(client: QueryClient): AdminReadDenial | undefined {
-  return client.getQueryData<AdminReadDenial | null>(ADMIN_READ_DENIAL_KEY) ?? undefined;
+export function isAdminForbidden(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 403;
 }
 
-function cacheId(queryKey: QueryKey): string {
-  return JSON.stringify(queryKey);
-}
-
-function recordDenial(client: QueryClient, deniedKey: QueryKey): void {
-  const session = sessionOf(client);
-  const denied = cacheId(deniedKey);
-  // Every admin list needs the same authority, so every cached snapshot from before the denial goes, not only the
-  // denied one: a later recovery on one list must not bring another list's old rows back. The denied read empties its
-  // own data (TanStack Query keeps `data` on error). The others go back to pending: `reset()` also cancels a read in
-  // flight without restoring its pre-read rows, and pending is not mistaken for a confirmed empty list.
-  for (const [id, { queryKey, empty }] of session.lists) {
-    if (id === denied) client.setQueryData(queryKey, empty);
-    else client.getQueryCache().find({ queryKey, exact: true })?.reset();
-  }
-  client.setQueryDefaults(ADMIN_READ_DENIAL_KEY, { gcTime: Infinity, staleTime: Infinity });
-  sequence += 1;
-  session.lastDenial = sequence;
-  client.setQueryData<AdminReadDenial | null>(ADMIN_READ_DENIAL_KEY, { sequence });
-}
-
-export function isAdminReadDenied(client: QueryClient): boolean {
-  return denialOf(client) !== undefined;
-}
-
-/** Re-renders when the denial is recorded or cleared. */
-export function useAdminReadDenied(): boolean {
-  const client = useQueryClient();
-  const marker = useQuery<AdminReadDenial | null>({
-    queryKey: ADMIN_READ_DENIAL_KEY,
-    queryFn: () => denialOf(client) ?? null,
-    initialData: () => denialOf(client) ?? null,
-    enabled: false,
-    gcTime: Infinity,
-    staleTime: Infinity,
+export function adminWriteDenied(client: QueryClient, queryKey: QueryKey, error: unknown) {
+  if (!isAdminForbidden(error)) return;
+  void client.cancelQueries({ queryKey, exact: true }, { revert: false });
+  client.getQueryCache().find({ queryKey, exact: true })?.setState({
+    data: undefined, error, status: 'error',
   });
-  return marker.data !== null && marker.data !== undefined;
+  recheckAdmin(client);
 }
 
-/**
- * Registers a cache entry that holds admin-list rows outside a list read (such as rows a write returned), so a denial
- * clears it with the lists.
- */
-export function registerAdminCache(client: QueryClient, queryKey: QueryKey, empty: unknown): void {
-  sessionOf(client).lists.set(cacheId(queryKey), { queryKey, empty });
-}
-
-const WRITE_EPOCH_KEY = ['permission-admin-read', 'epoch'] as const;
-
-/** One object per feature session: a session reset clears the cache, and the next read creates a new one. */
-function epochOf(client: QueryClient): object {
-  let epoch = client.getQueryData<object>(WRITE_EPOCH_KEY);
-  if (!epoch) {
-    epoch = {};
-    client.setQueryDefaults(WRITE_EPOCH_KEY, { gcTime: Infinity, staleTime: Infinity });
-    client.setQueryData(WRITE_EPOCH_KEY, epoch);
-  }
-  return epoch;
-}
-
-/** Taken when an admin write starts; see `isCurrentAdminWrite`. */
-export type AdminWriteFence = { epoch: object; denial: number };
-
-export function adminWriteFence(client: QueryClient): AdminWriteFence {
-  return { epoch: epochOf(client), denial: sessionOf(client).lastDenial };
-}
-
-/**
- * Whether a write's returned rows may enter the admin caches: the same feature session and no denial since the write
- * started. A late acknowledgement after a session reset or a denial would otherwise add rows to another session's list.
- */
-export function isCurrentAdminWrite(client: QueryClient, fence: AdminWriteFence): boolean {
-  return fence.epoch === epochOf(client) && fence.denial === sessionOf(client).lastDenial && !isAdminReadDenied(client);
-}
-
-export type AdminListReadOptions<T> = {
-  /** The query's signal: a cancelled read changes no shared state (a newer read owns the outcome). */
-  signal?: AbortSignal;
-  /** Applied only to a result this read accepts (not to the empty value a pre-denial read resolves to). */
-  accept?: (result: T) => T;
-};
-
-/**
- * Runs an admin list read. A denial empties every admin list's cached rows before the error reaches the query
- * (TanStack Query keeps `data` on error) and records the shared denial. A read that started before a denial resolves
- * to the empty value, so its late result cannot repopulate a list either.
- */
 export async function readAdminList<T>(
   client: QueryClient,
   queryKey: QueryKey,
   empty: T,
   read: () => Promise<T>,
-  options: AdminListReadOptions<T> = {},
+  { signal, accept }: { signal?: AbortSignal; accept?: (result: T) => T } = {},
 ): Promise<T> {
-  const { signal, accept = (result: T) => result } = options;
-  const session = sessionOf(client);
-  const own = cacheId(queryKey);
-  session.lists.set(own, { queryKey, empty });
-  sequence += 1;
-  const startedAt = sequence;
   try {
     const result = await read();
-    // A cancelled read's result is discarded by the query, so it must not lift the denial or restart other reads.
-    if (signal?.aborted) return result;
-    if (startedAt < session.lastDenial) return empty;
-    if (denialOf(client)) {
-      client.setQueryData(ADMIN_READ_DENIAL_KEY, null);
-      // The other lists were left pending (or denied) by the denial: read them again now that the authority is back.
-      for (const [id, entry] of session.lists) {
-        if (id !== own) void client.resetQueries({ queryKey: entry.queryKey, exact: true });
-      }
-    }
-    return accept(result);
+    return signal?.aborted || !accept ? result : accept(result);
   } catch (error) {
-    if (isPermissionDenied(error) && !signal?.aborted) recordDenial(client, queryKey);
+    if (isAdminForbidden(error) && !signal?.aborted) {
+      client.setQueryData(queryKey, empty);
+      recheckAdmin(client);
+    }
     throw error;
   }
 }
 
-/** A local write into an admin list (a returned or revoked row) that is dropped while reads are denied. */
 export function writeAdminList<T>(client: QueryClient, queryKey: QueryKey, updater: Updater<T | undefined, T | undefined>): void {
-  if (isAdminReadDenied(client)) return;
-  client.setQueryData<T>(queryKey, updater);
+  if (canReadAdminLists(client)) client.setQueryData<T>(queryKey, updater);
 }

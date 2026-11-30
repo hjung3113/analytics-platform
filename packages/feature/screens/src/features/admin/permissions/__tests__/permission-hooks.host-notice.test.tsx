@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,10 +43,16 @@ const seam: HostSeam = {
   dismiss: () => {},
 };
 
+function approvedClient() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
+  return client;
+}
+
 function wrapper({ children }: PropsWithChildren) {
   return (
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={approvedClient()}
     >
       <HostSeamProvider value={seam}>{children}</HostSeamProvider>
     </QueryClientProvider>
@@ -140,7 +146,7 @@ describe('returned grant carry (#3305 R1)', () => {
   }
 
   it('a revoke drops the carried copy even when the screen callback only updates its list (C5)', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = approvedClient();
     carryReturnedGrant(client, returned);
     const { result } = renderHook(() => useRevokePermission(() => undefined), { wrapper: withClient(client) });
     permissionApi.revokePermission.mockResolvedValueOnce({ id: 'grant-1' });
@@ -153,7 +159,7 @@ describe('returned grant carry (#3305 R1)', () => {
   });
 
   it('a direct grant answered after a session reset does not carry its row into the next session (C2)', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = approvedClient();
     const cacheReturnedGrant = vi.fn();
     const { result } = renderHook(() => useDirectPermissionGrant(cacheReturnedGrant), { wrapper: withClient(client) });
     let answer!: (item: PermissionGrantAdminItem) => void;
@@ -169,14 +175,16 @@ describe('returned grant carry (#3305 R1)', () => {
   it('keeps a returned grant past the default cache lifetime of an earlier list read (C7, R2)', async () => {
     vi.useFakeTimers();
     try {
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const client = approvedClient();
       permissionApi.fetchPermissionGrants.mockResolvedValue([]);
       await client.fetchQuery(permissionGrantsListQuery(client));
       client.removeQueries({ queryKey: ['permission-grants', 'admin'] });
       vi.advanceTimersByTime(5 * 60 * 1000 - 1000);
+      const stop = new QueryObserver(client, { queryKey: ['permission-check', 'workspace.admin', null], enabled: false }).subscribe(() => undefined);
       carryReturnedGrant(client, returned);
       vi.advanceTimersByTime(2000);
       await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([returned]);
+      stop();
     } finally {
       vi.useRealTimers();
     }

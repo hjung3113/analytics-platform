@@ -287,6 +287,7 @@ function installApi(
   const denies = [...DENIES];
   const requests: CapturedApiRequest[] = [];
   let grantListCalls = 0;
+  let adminAllowed = true;
   const listFailures: { grants?: Error; denies?: Error } = {};
   let directGrantCalls = 0;
   let resolveGrants: (() => void) | undefined;
@@ -333,6 +334,10 @@ function installApi(
         body: requestOptions?.body,
         idempotencyKey: requestOptions?.idempotencyKey,
       });
+
+      if (method === 'GET' && path === '/me/permissions/check?capability=workspace.admin') {
+        return { data: { state: adminAllowed ? 'approved' : 'blocked_non_requestable', decision: { allow: adminAllowed } } };
+      }
 
       if (method === 'GET' && path === '/permissions/grants') {
         grantListCalls += 1;
@@ -449,6 +454,7 @@ function installApi(
 
   return {
     requests,
+    setAdminAllowed(allowed: boolean) { adminAllowed = allowed; },
     failList(kind: 'grants' | 'denies', error: Error | undefined) {
       if (error) listFailures[kind] = error;
       else delete listFailures[kind];
@@ -800,6 +806,7 @@ describe('/admin/permissions/grants screen', () => {
       fireEvent.click(screen.getByRole('button', { name: ADMIN_PERMISSIONS_COPY.directGrant.action }));
       expect(await screen.findByRole('dialog')).toBeInTheDocument();
 
+      api.setAdminAllowed(false);
       api.failList(tab, new ApiError(403, { code: 'permission.denied', message: 'denied' }));
       await act(() => queryClient.refetchQueries({ queryKey: key }));
 
@@ -822,8 +829,9 @@ describe('/admin/permissions/grants screen', () => {
       expect(screen.queryByRole('button', { name: ADMIN_PERMISSIONS_COPY.directGrant.action })).not.toBeInTheDocument();
 
       // An authorized read restores the list and the action; the closed dialog stays closed.
+      api.setAdminAllowed(true);
       api.failList(tab, undefined);
-      await act(() => queryClient.refetchQueries({ queryKey: key }));
+      await act(() => queryClient.refetchQueries({ predicate: q => q.queryKey[0] === 'permission-check' || q.queryKey[0] === key[0] }));
 
       expect(await within(list).findByRole('button', { name: row })).toBeInTheDocument();
       expect(screen.queryByText(ADMIN_PERMISSIONS_COPY.denied)).not.toBeInTheDocument();
@@ -832,8 +840,25 @@ describe('/admin/permissions/grants screen', () => {
     },
   );
 
+  test('rechecks workspace admin once on a list 403 and keeps the sibling list when still approved', async () => {
+    const api = installApi();
+    const { queryClient } = renderScreen('/admin/permissions/grants?tab=denies');
+    const list = await screen.findByTestId('permission-grants-list');
+    await within(list).findByRole('button', { name: /Actor Two/ });
+    const checks = () => api.requests.filter(({ path }) => path === '/me/permissions/check?capability=workspace.admin');
+    const before = checks().length;
+
+    api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+    await act(() => queryClient.refetchQueries({ queryKey: permissionGrantsListKey }));
+
+    await waitFor(() => expect(checks()).toHaveLength(before + 1));
+    expect(within(list).getByRole('button', { name: /Actor Two/ })).toBeInTheDocument();
+    expect(within(list).queryByText(ADMIN_PERMISSIONS_COPY.denied)).not.toBeInTheDocument();
+  });
+
   test('uses the danger label token for the grants list denial', async () => {
     const api = installApi();
+    api.setAdminAllowed(false);
     api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
     renderScreen();
 
@@ -841,7 +866,8 @@ describe('/admin/permissions/grants screen', () => {
   });
 
   test('a denial recorded by another grants reader hides cached rows when the console mounts with its read pending (#3323)', async () => {
-    installApi({ deferLists: true });
+    const api = installApi({ deferLists: true });
+    api.setAdminAllowed(false);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(permissionGrantsListKey, GRANTS);
     queryClient.setQueryData(permissionDeniesListKey, DENIES);
@@ -854,7 +880,7 @@ describe('/admin/permissions/grants screen', () => {
     renderScreen(`/admin/permissions/grants?selected=${SECOND_GRANT_ID}`, queryClient);
 
     const list = await screen.findByTestId('permission-grants-list');
-    expect(screen.getByText(ADMIN_PERMISSIONS_COPY.denied)).toBeInTheDocument();
+    expect(await screen.findByText(ADMIN_PERMISSIONS_COPY.denied)).toBeInTheDocument();
     expect(within(list).queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '권한 취소' })).not.toBeInTheDocument();
   });
@@ -866,6 +892,7 @@ describe('/admin/permissions/grants screen', () => {
     await within(list).findByRole('button', { name: /Actor Two · 관리자 권한/ });
     await waitFor(() => expect(queryClient.getQueryState(permissionDeniesListKey)?.status).toBe('success'));
 
+    api.setAdminAllowed(false);
     api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
     api.failList('denies', new Error('deny list unavailable'));
     await act(() => queryClient.refetchQueries());
@@ -877,8 +904,9 @@ describe('/admin/permissions/grants screen', () => {
     expect(screen.getByText(ADMIN_PERMISSIONS_COPY.denied)).toBeInTheDocument();
 
     // Access returns and only grants is re-read: the denies rows from before the denial stay gone.
+    api.setAdminAllowed(true);
     api.failList('grants', undefined);
-    await act(() => queryClient.refetchQueries({ queryKey: permissionGrantsListKey }));
+    await act(() => queryClient.refetchQueries({ predicate: q => ['permission-check', 'permission-grants'].includes(String(q.queryKey[0])) }));
     await waitFor(() => expect(screen.queryByText(ADMIN_PERMISSIONS_COPY.denied)).not.toBeInTheDocument());
     expect(within(list).queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '차단 해제' })).not.toBeInTheDocument();
@@ -891,6 +919,7 @@ describe('/admin/permissions/grants screen', () => {
     await within(list).findByRole('button', { name: /Actor Two · 관리자 권한/ });
     await waitFor(() => expect(queryClient.getQueryState(permissionDeniesListKey)?.status).toBe('success'));
 
+    api.setAdminAllowed(false);
     api.failList('denies', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
     await act(() => queryClient.refetchQueries({ queryKey: permissionDeniesListKey }));
 

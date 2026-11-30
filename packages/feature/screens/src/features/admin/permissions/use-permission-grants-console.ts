@@ -1,9 +1,10 @@
 import {
-  isAdminReadDenied,
+  canReadAdminLists,
   readAdminList,
-  useAdminReadDenied,
+  useWorkspaceAdmin,
   writeAdminList,
 } from '../../../lib/api/admin-read-denial';
+import { isPermissionDenied } from '../../../lib/api/types';
 import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
@@ -49,8 +50,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   handleCreatedGrant: (id: string) => void;
   isPending: boolean;
   isError: boolean;
-  /** An admin list read was refused and no authorized read has succeeded since; rows and selection are empty. */
   isDenied: boolean;
+  canManage: boolean;
   grantCountKnown: boolean;
   denyCountKnown: boolean;
   handleTabChange: (next: PermissionGrantTab) => void;
@@ -80,14 +81,13 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     ]),
   );
 
-  // Grants, denies and request review need the same workspace-admin authority: a denial on any of them hides all
-  // three lists, their selection and the direct grant action until an authorized read succeeds (#3323).
-  const denied = useAdminReadDenied();
+  const admin = useWorkspaceAdmin();
   const activeTab: PermissionGrantTab = search.tab ?? 'grants';
   const selectedId = search.selected ?? null;
   const activeQuery = activeTab === 'grants' ? grantsQuery : deniesQuery;
-  const grants = denied ? [] : (grantsQuery.data ?? []);
-  const denies = denied ? [] : (deniesQuery.data ?? []);
+  const denied = (!admin.pending && !admin.failed && !admin.allowed) || isPermissionDenied(activeQuery.error);
+  const grants = admin.allowed && !grantsQuery.isError ? (grantsQuery.data ?? []) : [];
+  const denies = admin.allowed && !deniesQuery.isError ? (deniesQuery.data ?? []) : [];
   const visiblePermissions: ActivePermission[] =
     activeTab === 'grants'
       ? grants.map((item) => ({ kind: 'grants', item }))
@@ -97,7 +97,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
 
   function cacheReturnedGrant(item: PermissionGrantAdminItem): void {
     // A grant that settles after a denied read must not repopulate the list before an authorized read.
-    if (isAdminReadDenied(queryClient)) return;
+    if (!canReadAdminLists(queryClient)) return;
     carryReturnedGrant(queryClient, item);
     writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) => [
       item,
@@ -148,7 +148,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   }
 
   React.useEffect(() => {
-    if (!activeQuery.isSuccess || denied) return;
+    if (!activeQuery.isSuccess || !admin.allowed) return;
 
     const isFirstTabReconcile = !initializedTabs.current.has(activeTab);
     if (selectedId !== null && !visiblePermissions.some(({ item }) => item.id === selectedId)) {
@@ -170,7 +170,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
         write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
       }
     }
-  }, [activeQuery.isSuccess, activeTab, autoSelect, denied, selectedId, visiblePermissions, write]);
+  }, [activeQuery.isSuccess, activeTab, autoSelect, admin.allowed, selectedId, visiblePermissions, write]);
 
   return {
     grants,
@@ -184,12 +184,12 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     cacheReturnedGrant,
     discardReturnedGrant,
     handleCreatedGrant,
-    // A sibling denial leaves this list reset and idle: the denial, not a loading state, is what to show.
-    isPending: activeQuery.isPending && !denied,
-    isError: activeQuery.isError,
+    isPending: !denied && (admin.pending || (admin.allowed && activeQuery.isPending)),
+    isError: admin.failed || activeQuery.isError,
     isDenied: denied,
-    grantCountKnown: grantsQuery.isSuccess && !grantsQuery.isError && !denied,
-    denyCountKnown: deniesQuery.isSuccess && !deniesQuery.isError && !denied,
+    canManage: admin.allowed,
+    grantCountKnown: admin.allowed && grantsQuery.isSuccess,
+    denyCountKnown: admin.allowed && deniesQuery.isSuccess,
     handleTabChange,
     handleSelect,
     handleClose,

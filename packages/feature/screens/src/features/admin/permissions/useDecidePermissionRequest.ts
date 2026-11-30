@@ -1,3 +1,4 @@
+import { adminSessionQuery, adminWriteDenied } from '../../../lib/api/admin-read-denial';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import {
   type PermissionRequestDecisionAction,
@@ -85,7 +86,9 @@ export function useDecidePermissionRequest(
     },
     retry: false,
     onSettled: (data) => onSettled?.(data !== undefined),
-    onSuccess: async (data, args) => {
+    onMutate: () => adminSessionQuery(queryClient),
+    onSuccess: async (data, args, session) => {
+      if (session !== adminSessionQuery(queryClient)) return;
       onSucceeded?.(data);
       notify({ tone: 'success', message: args.batch && args.action === 'approve' ? PERMISSION_GROUP_COPY.decided(args.batch.approveIds.length, Object.keys(args.batch.revisions).length - args.batch.approveIds.length) : '권한 요청이 처리되었습니다.' });
       await Promise.all([
@@ -100,7 +103,9 @@ export function useDecidePermissionRequest(
         queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
       ]);
     },
-    onError: async (error: ApiError, args) => {
+    onError: async (error: ApiError, args, session) => {
+      if (session !== adminSessionQuery(queryClient)) return;
+      adminWriteDenied(queryClient, permissionRequestsReviewKey, error);
       notify({ tone: 'error', message: mapUnknownError(error).message });
       if (error.code === 'conflict.stale_write') {
         onStale?.();

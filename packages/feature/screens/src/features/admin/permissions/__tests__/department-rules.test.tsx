@@ -40,7 +40,7 @@ const GROUPS = [
 const SITES = [{ site: 'S1', label: 'S1', siteGranted: false, rooms: [{ room: 'PHOTO', granted: false }] }];
 const DENIED = { code: 'permission.denied', message: 'workspace.admin required' };
 /** Switches the fake server mid-test: a later list read answers this status, a create 403. */
-const server = { listStatus: 200, denyPost: false };
+const server = { listStatus: 200, denyPost: false, adminAllowed: true };
 let client: QueryClient;
 
 function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = SITES } = {}) {
@@ -48,6 +48,7 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
   const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const path = url.pathname.replace(/^\/api\/v1/, '');
+    if (path === '/me/permissions/check') return Response.json({ state: server.adminAllowed ? 'approved' : 'blocked_non_requestable', decision: { allow: server.adminAllowed } });
     if (path === PATH && init?.method === 'POST') {
       if (server.denyPost) return Response.json(DENIED, { status: 403 });
       if (duplicate) return Response.json({
@@ -95,6 +96,7 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
   client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
   client.setQueryData(['managed-systems', 'all'], { items: [{ id: SYSTEM, name: '설비 운영', archived_at: null }] });
   render(<QueryClientProvider client={client}><Host>
     <DepartmentRulesScreen renderDetail={parts => <aside aria-label={String(parts.title)}>{parts.body}{parts.footer}</aside>} />
@@ -116,6 +118,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   server.listStatus = 200;
   server.denyPost = false;
+  server.adminAllowed = true;
 });
 
 function radioNames() {
@@ -299,7 +302,8 @@ function expectRulesHidden() {
 
 async function refreshRules(status: number) {
   server.listStatus = status;
-  await act(() => client.invalidateQueries({ queryKey: ['permission-department-rules'] }));
+  if (status !== 500) server.adminAllowed = status === 200;
+  await act(() => client.refetchQueries({ predicate: q => q.queryKey[0] === 'permission-department-rules' || (status === 200 && q.queryKey[0] === 'permission-check') }));
 }
 
 it('keeps a denial in force across a later failed refresh until an authorized read', async () => {
@@ -321,6 +325,7 @@ it('keeps a denial in force across a later failed refresh until an authorized re
 it('hides the rules when a sibling admin list is denied, until its own authorized read (#3305 Q1)', async () => {
   mount([ROW]);
   fireEvent.click(await screen.findByRole('button', { name: /설비기술팀/ }));
+  server.adminAllowed = false;
   const denial = new ApiError(403, { code: 'permission.denied', message: 'workspace.admin required' });
   await act(async () => {
     await readAdminList(client, ['permission-grants', 'admin'], [], () => Promise.reject(denial)).catch(() => undefined);

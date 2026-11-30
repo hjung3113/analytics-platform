@@ -117,6 +117,7 @@ function mount(client = new QueryClient({ defaultOptions: { queries: { retry: fa
 }
 
 function installQueueFetch(data: {
+  notifications?: unknown;
   navCounts?: unknown;
   permissionCheck?: unknown;
   reviewRequests?: unknown;
@@ -135,7 +136,7 @@ function installQueueFetch(data: {
       path === '/api/features/me/answerable-surveys'
         ? { items: [], page: { has_more: false } }
         : path === '/api/features/notifications'
-          ? { items: [], page: { has_more: false }, unread_count: 0 }
+          ? (data.notifications ?? { items: [], page: { has_more: false }, unread_count: 0 })
           : path === '/api/features/permission-requests/mine'
             ? { requests: [] }
             : path === '/api/features/nav/counts'
@@ -343,6 +344,30 @@ describe('HomeTodoPanel', () => {
     expect(line.textContent).toBe('분류할 VOC 2');
     expect(urls.some((entry) => entry.url.includes('/me/permissions/check'))).toBe(true);
     expect(urls.some((entry) => entry.url.includes('/permissions/requests'))).toBe(false);
+  });
+
+  it('rechecks workspace admin when a revocation notification arrives and deduplicates repeated reads', async () => {
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: true });
+    expect(await screen.findByRole('link', { name: '검토할 권한 요청 1' })).toBeInTheDocument();
+
+    response.permissionCheck = { state: 'blocked_non_requestable', decision: { allow: false } };
+    response.notifications = {
+      items: [notification(1, { event_type: 'permission_grant.revoked', subject_type: 'permission_grant', subject_ref: undefined })],
+      page: { has_more: false },
+      unread_count: 1,
+    };
+    const refresh = () => act(() => client.refetchQueries({ queryKey: ['notifications'] }));
+    await refresh();
+    await waitFor(() => expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).not.toBeInTheDocument());
+    const checks = () => urls.filter(({ url }) => url.includes('/me/permissions/check')).length;
+    expect(checks()).toBe(2);
+    await refresh();
+    expect(checks()).toBe(2);
   });
 
   it('T2 hides the count line when both accessible queues are empty', async () => {

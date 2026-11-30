@@ -5,6 +5,8 @@ import {
   notificationDtoSchema,
 } from '@ap/feature-shared';
 
+import type { QueryClient } from '@tanstack/react-query';
+import { refreshAdminForNotifications } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
 
@@ -15,6 +17,7 @@ export interface FetchNotificationsOptions {
   limit?: number;
   cursor?: string;
   signal?: AbortSignal;
+  client?: QueryClient;
 }
 
 export async function fetchNotifications(
@@ -31,6 +34,7 @@ export async function fetchNotifications(
     listNotificationsResponseSchema,
     { ...(options.signal !== undefined ? { signal: options.signal } : {}) },
   );
+  if (options.client && !options.signal?.aborted) refreshAdminForNotifications(options.client, response.data.items);
   return response.data;
 }
 
@@ -44,11 +48,12 @@ export async function archiveNotification(id: string): Promise<NotificationDto> 
   return response.data;
 }
 
-export async function fetchUnreadNotificationCount(signal?: AbortSignal): Promise<number> {
+export async function fetchUnreadNotificationCount({ signal, client }: Pick<FetchNotificationsOptions, 'signal' | 'client'> = {}): Promise<number> {
   const response = await fetchNotifications({
     unread: true,
     limit: 1,
     ...(signal !== undefined ? { signal } : {}),
+    ...(client !== undefined ? { client } : {}),
   });
   return response.unread_count;
 }
