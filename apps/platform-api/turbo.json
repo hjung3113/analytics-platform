@@ -26,6 +26,7 @@
         "$TURBO_ROOT$/packages/feature/screens/src/**",
         "$TURBO_ROOT$/packages/eqv/fixtures/cluster-single/layout.json",
         "$TURBO_ROOT$/packages/eqv/assets/observations/eq-synth-02/windows/**",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/__fixtures__/address-state-vectors.json",
         "$TURBO_ROOT$/packages/eqv/assets/templates/**"
       ],
       "outputs": [
@@ -54,6 +55,7 @@
         "$TURBO_ROOT$/packages/feature/screens/src/**",
         "$TURBO_ROOT$/packages/eqv/fixtures/cluster-single/layout.json",
         "$TURBO_ROOT$/packages/eqv/assets/observations/eq-synth-02/windows/**",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/__fixtures__/address-state-vectors.json",
         "$TURBO_ROOT$/packages/eqv/assets/templates/**"
       ]
     }
