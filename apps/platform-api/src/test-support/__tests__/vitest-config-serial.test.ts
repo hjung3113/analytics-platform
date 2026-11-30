@@ -18,8 +18,9 @@ function setEnv(values: Partial<Record<(typeof touched)[number], string>>): void
 }
 
 async function resolvedWorkers(): Promise<number> {
-  // `resolveConfig` returns the Vite config; the resolved test options are on `.test`.
-  const config = await resolveConfig({ config: configFile, watch: false });
+  // `resolveConfig` returns the Vite config; the resolved test options are on `.test`. The pinned fallback (3) differs from the env
+  // cap below, so a cap dropped without a database cannot pass by matching the CPU-derived default.
+  const config = await resolveConfig({ config: configFile, watch: false, maxWorkers: 3 });
   return (config as unknown as { test: { maxWorkers: number } }).test.maxWorkers;
 }
 
