@@ -1,4 +1,5 @@
 import { isRecord, PORT_ERROR_CODES, PortError, type ActionResponse, type ApiResponse, type MenuAction, type PortErrorCode } from '@ap/contracts';
+import { newRequestId } from './correlation.js';
 import { abortError, parseJson, type Parsed, type Raw, type SendRequest, type Transport } from './transport.js';
 import type { SessionStore } from '../session/session.js';
 import { safeMessage, toActionResponse, toEnvelope } from '../validate.js';
@@ -137,6 +138,32 @@ export async function plainCall(context: CallContext, request: Omit<SendRequest,
   const raw = await send(context, request, options);
   if (raw.kind === 'aborted') throw abortError();
   return plainResult(raw);
+}
+
+/** The live session generation a command is bound to. After confirmed loss nothing is sent. */
+export function commandGeneration(context: CallContext): number {
+  const generation = context.store.generation();
+  if (generation === null) throw new TransportError('session_expired', newRequestId());
+  return generation;
+}
+
+/**
+ * The core every `/commands` store shares: one versioned POST with the CSRF token, never resent. A reply the caller
+ * stopped waiting for is an abort, a reply that crossed a session change is `session_expired`, and a reply the guard
+ * refuses is `invalid_response`. Transport failures pass through; each store keeps its own failure policy.
+ */
+export async function postCommand<T>(
+  context: CallContext,
+  path: string,
+  command: Record<string, unknown>,
+  guard: (value: unknown) => value is T,
+  { generation, signal }: { generation: number; signal?: AbortSignal | undefined },
+): Promise<T> {
+  const reply = await plainCall(context, { method: 'POST', path, body: { version: 1, ...command } }, { csrf: true, signal });
+  signal?.throwIfAborted();
+  if (context.store.generation() !== generation) throw new TransportError('session_expired', reply.correlationId);
+  if (!guard(reply.value)) throw new TransportError('invalid_response', reply.correlationId);
+  return reply.value;
 }
 
 /** A PortError `field` names an input field; anything that does not look like one is dropped (same reason as `safeMessage`). */

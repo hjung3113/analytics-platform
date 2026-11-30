@@ -4,6 +4,8 @@ import { isWellFormedText } from '../well-formed-text.js';
 import { sha256Hex } from '../values/sha256.js';
 
 export const ADDRESS_STATE_KEY = 's';
+/** How a host writes the main-screen address: `v1` keeps the full query in the URL, `state` stores it behind a short `s` address. */
+export type AddressMode = 'v1' | 'state';
 export const ADDRESS_STATE_ID_PATTERN = SHARE_SNAPSHOT_ID_PATTERN;
 export const ADDRESS_STATE_TTL_MS = 400 * 24 * 60 * 60 * 1000;
 

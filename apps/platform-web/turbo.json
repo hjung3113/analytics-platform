@@ -29,6 +29,7 @@
       "env": [
         "AP_BACKEND_ORIGIN",
         "AP_BASE_PATH",
+        "AP_E2E_ADDRESS_MODE",
         "AP_PLATFORM_ASSEMBLY"
       ]
     }

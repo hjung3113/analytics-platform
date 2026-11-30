@@ -1,6 +1,5 @@
 import { SHARE_SNAPSHOT_ID_PATTERN, type ShareSnapshotStore } from '@ap/contracts';
-import { plainCall, TransportError, type CallContext } from '../calls/calls.js';
-import { newRequestId } from '../calls/correlation.js';
+import { commandGeneration, postCommand, type CallContext } from '../calls/calls.js';
 import { responseGuards } from './guards.js';
 
 const path = '/api/v1/platform/share-snapshots/commands';
@@ -13,16 +12,7 @@ export function createHttpShareSnapshots(context: CallContext): ShareSnapshotSto
     signal?: AbortSignal,
   ): Promise<T | typeof unavailable> {
     try {
-      const generation = context.store.generation();
-      if (generation === null) throw new TransportError('session_expired', newRequestId());
-      const reply = await plainCall(context, {
-        method: 'POST', path, body: { version: 1, ...command },
-      }, { csrf: true, signal });
-      if (context.store.generation() !== generation) {
-        throw new TransportError('session_expired', reply.correlationId);
-      }
-      if (!guard(reply.value)) throw new TransportError('invalid_response', reply.correlationId);
-      return reply.value;
+      return await postCommand(context, path, command, guard, { generation: commandGeneration(context), signal });
     } catch (error) {
       if (command.op === 'open') throw error;
       // Transport and response failures leave the write outcome unknown. Do not retry a mutation.
