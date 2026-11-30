@@ -53,7 +53,7 @@ export function chartData(spec: ChartSpec, lang: Lang, unit = ''): { cells: Heat
     return { cells, total: 0, rows: cells.map(c => {
       const categoryLabel = categories && ((c.category === undefined ? undefined : categories.get(c.category)) ?? unknownLabel(lang));
       const label = [c.y, c.x, categoryLabel, c.value === null ? spec.nullLabel : undefined].filter(part => part !== undefined).join(' · ');
-      return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status ? { status: c.status } : {}), drill: spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined };
+      return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status ? { status: c.status } : {}), drill: c.actionable !== false && spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined };
     }) };
   }
   const seen = new Set<string>();

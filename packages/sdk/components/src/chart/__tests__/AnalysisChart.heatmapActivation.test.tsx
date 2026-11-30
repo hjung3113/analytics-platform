@@ -61,3 +61,38 @@ it('does not activate while rectangle selection is enabled', async () => {
   fireEvent.click(screen.getByRole('button', { name: '구간 선택' })); gesture('click');
   expect(onActivate).not.toHaveBeenCalled(); expect(screen.getByRole('button', { name: '선택 지점 실행' })).toBeDisabled();
 });
+
+const heatWithInactiveCell: HeatmapSpec = {
+  ...heat,
+  cells: [{ x: 'empty', y: 'Y', value: null, actionable: false }, { ...heat.cells[0]!, actionable: true }],
+};
+
+it.each(['click', 'dblclick'] as const)('skips a non-actionable cell and activates its sibling on canvas %s', async on => {
+  const onActivate = vi.fn();
+  mount({ ...heatWithInactiveCell, cellActivation: { on, onActivate } });
+  await screen.findByRole('img');
+  gesture(on);
+  expect(onActivate).not.toHaveBeenCalled();
+  gesture(on, { componentType: 'series', seriesIndex: 0, dataIndex: 1 });
+  expect(onActivate).toHaveBeenCalledExactlyOnceWith('X', 'Y');
+});
+
+it('omits Details for a non-actionable cell selected in the table', async () => {
+  mount({ ...heatWithInactiveCell, onCellClick: vi.fn() });
+  await screen.findByRole('img');
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  const row = screen.getByRole('row', { name: /empty/ });
+  const checkbox = within(row).getByRole('checkbox');
+  fireEvent.click(checkbox);
+  expect(checkbox).toBeChecked();
+  expect(within(row).queryByRole('button', { name: '상세' })).toBeNull();
+  expect(within(screen.getByRole('region', { name: '선택 요약' })).queryByRole('button', { name: '상세' })).toBeNull();
+});
+
+it('disables keyboard execution after selecting a non-actionable cell in the table', async () => {
+  mount({ ...heatWithInactiveCell, cellActivation: { on: 'click', onActivate: vi.fn() } });
+  await screen.findByRole('img');
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  fireEvent.click(within(screen.getByRole('row', { name: /empty/ })).getByRole('checkbox'));
+  expect(screen.getByRole('button', { name: '선택 지점 실행' })).toBeDisabled();
+});
