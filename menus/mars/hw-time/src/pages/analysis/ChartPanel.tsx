@@ -2,7 +2,7 @@ import { TriangleAlert } from 'lucide-react';
 import { CHART_PANEL_OUTPUT_KEY, chartFieldMeta, type ChartConfig, type PanelInstance, type ReadChartPanel } from '@ap/contracts';
 import { formatText, useI18n, useMenuQuery, usePlatform, type MenuQueryState } from '@ap/kernel';
 import { AnalysisChartFrame, QueryView, StateMessage, resolveChartConfig, type ChartConfigRow } from '@ap/components';
-import { HW_TIME_UNIT, hwTimeOverview, type HwTimeEquipmentDays, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams } from '../../endpoints';
+import { HW_TIME_UNIT, hwTimeOverview, type HwTimeEquipmentDays, type HwTimeMatrix, type HwTimeModuleType, type HwTimeMatrixParams, type HwTimePanelParams } from '../../endpoints';
 import { HW_TIME_CHART_FIELD as F, HW_TIME_CHART_FIELDS } from '../../chartFields';
 import { HW_TIME_CHART_MESSAGES } from '../../messages';
 import { equipmentDaysAvailable } from '../../shared/useHwTimeFilter';
@@ -45,14 +45,14 @@ function fieldMeta(lang: 'ko' | 'en') {
  * reason and is kept as saved; a bar publishes its chosen equipment as `<instance id>.selection`, registered by the workspace's
  * `AnalysisSelectionInstances`.
  */
-export function ChartPanel({ instance, config, read, matrix, drill }: {
-  instance: PanelInstance; config: ChartConfig; read: ReadChartPanel; matrix: MenuQueryState<HwTimeMatrixParams, HwTimeMatrix> | undefined; drill: Drill;
+export function ChartPanel({ instance, config, read, matrix, drill, types }: {
+  instance: PanelInstance; config: ChartConfig; read: ReadChartPanel; matrix: MenuQueryState<HwTimeMatrixParams, HwTimeMatrix> | undefined; drill: Drill; types: readonly HwTimeModuleType[];
 }) {
   const { lang, tx } = useI18n();
   const { page } = usePlatform();
   const input = read.status === 'ok' ? chartInput(read.measure.id, drill) : undefined;
   // The same eligibility as the equipment × day heatmap: a Module roll-up never includes a Module or Motion the filter leaves out.
-  const available = input !== undefined && equipmentDaysAvailable(input, page);
+  const available = input !== undefined && equipmentDaysAvailable(input, page, types);
   const isLine = read.status === 'ok' && read.kind === 'line';
   const days = useMenuQuery(hwTimeOverview.equipmentDays, input ?? {}, { enabled: available && isLine });
   if (read.status === 'problem') return <Problem text={tx(read.problem.reason)} />;

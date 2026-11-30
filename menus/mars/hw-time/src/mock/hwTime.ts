@@ -1,17 +1,20 @@
+import { equipmentWithType, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
 /** Deterministic synthetic HW Time data. The package mock never reads real equipment names or records. */
 import { bucketStart, shift, type PageSort } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
 import {
-  HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_MAX_TREND_ROWS, HW_TIME_MODULE_TYPES, HW_TIME_MOTION_COLORS, HW_TIME_MOTION_COLOR_BY_ID, SUB_ITEM_IDS, hwTime, isHwTimeTrendId,
-  type HwTimeBlock, type HwTimeDrill, type HwTimeRow, type HwTimeSeries, type HwTimeTableFilter, type HwTimeTableRow, type HwTimeModuleType,
+  HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_MAX_TREND_ROWS, HW_TIME_MOTION_COLORS, SUB_ITEM_IDS, hwTime, isHwTimeTrendId,
+  type HwTimeBlock, type HwTimeDrill, type HwTimeRow, type HwTimeSeries, type HwTimeTableFilter, type HwTimeTableRow,
 } from '../endpoints';
 import { judge, rollUp } from './htm';
 import { equipmentNumber as numberOf, syntheticEquipmentIds } from './syntheticEquipment';
 
-const typeOf = (params: { moduleType?: string }): HwTimeModuleType => HW_TIME_MODULE_TYPES.find(type => type.id === params.moduleType) ?? HW_TIME_MODULE_TYPES[0];
+type HwTimeModuleType = typeof MOCK_MODULE_TYPES[number];
+
+const typeOf = (params: { moduleType?: string }): HwTimeModuleType => MOCK_MODULE_TYPES.find(type => type.id === params.moduleType) ?? MOCK_MODULE_TYPES[0];
 const seriesOf = (ids: readonly string[], kind: 'module' | 'motion' = 'motion'): HwTimeSeries[] => ids.map((id, index) => {
-  if (kind === 'motion') return { id, name: id, color: HW_TIME_MOTION_COLOR_BY_ID[id]! };
-  const color = index === 3 ? 'chart-series-1' : HW_TIME_MOTION_COLORS[index]!;
+  if (kind === 'motion') return { id, name: id, color: MOCK_MOTION_COLORS[id]! };
+  const color = HW_TIME_MOTION_COLORS[index % HW_TIME_MOTION_COLORS.length]!;
   return { id, name: id, color };
 });
 
@@ -108,7 +111,7 @@ function detailRows(equipmentIds: readonly string[], module: string, motion: str
 
 function validateDrill(drill: HwTimeDrill): string | null {
   const type = typeOf(drill);
-  if (drill.moduleType !== undefined && !HW_TIME_MODULE_TYPES.some(type => type.id === drill.moduleType)) return 'moduleType is not supported';
+  if (drill.moduleType !== undefined && !MOCK_MODULE_TYPES.some(type => type.id === drill.moduleType)) return 'moduleType is not supported';
   if (drill.drillModule !== undefined && !(type.modules as readonly string[]).includes(drill.drillModule)) return 'drillModule is not supported by moduleType';
   if (drill.drillMotion !== undefined && !(type.motions as readonly string[]).includes(drill.drillMotion)) return 'drillMotion is not supported by moduleType';
   if (drill.drillMotion !== undefined && drill.drillModule === undefined) return 'drillMotion requires drillModule';
@@ -122,9 +125,10 @@ function validateTableFilter(params: HwTimeTableFilter) {
   return validateDrill(params);
 }
 
-function tableEquipment(equipment: Parameters<typeof syntheticEquipmentIds>[0], { motionEquipment }: HwTimeTableFilter) {
-  const ids = syntheticEquipmentIds(equipment);
-  return motionEquipment === undefined ? ids : ids.filter(id => motionEquipment.includes(id));
+function tableEquipment(equipment: Parameters<typeof syntheticEquipmentIds>[0], params: HwTimeTableFilter) {
+  const { motionEquipment } = params;
+  const matching = equipmentWithType(syntheticEquipmentIds(equipment), typeOf(params).id);
+  return motionEquipment === undefined ? matching : matching.filter(id => motionEquipment.includes(id));
 }
 
 function levelRows(equipmentIds: readonly string[], drill: HwTimeDrill) {
@@ -133,12 +137,12 @@ function levelRows(equipmentIds: readonly string[], drill: HwTimeDrill) {
   if (invalid) throw new Error(invalid);
 
   if (drill.drillModule === undefined) {
-    return { ...aggregate(equipmentRows(equipmentIds, type), seriesOf(type.modules, 'module')), level: 0 as const, limits: { maxRows: HW_TIME_MAX_ROWS.level } };
+    return { ...aggregate(equipmentRows(equipmentIds, type), seriesOf(type.modules, 'module')), level: 0 as const, moduleType: type.id, limits: { maxRows: HW_TIME_MAX_ROWS.level } };
   }
 
   const module = drill.drillModule!;
   if (drill.drillMotion === undefined) {
-    return { ...aggregate(moduleRows(equipmentIds, module, true, type), seriesOf(type.motions)), level: 1 as const, limits: { maxRows: HW_TIME_MAX_ROWS.level } };
+    return { ...aggregate(moduleRows(equipmentIds, module, true, type), seriesOf(type.motions)), level: 1 as const, moduleType: type.id, limits: { maxRows: HW_TIME_MAX_ROWS.level } };
   }
 
   const context = aggregate(moduleRows(equipmentIds, module, false, type), seriesOf(type.motions));
@@ -148,6 +152,7 @@ function levelRows(equipmentIds: readonly string[], drill: HwTimeDrill) {
   return {
     ...context,
     level: 2 as const,
+    moduleType: type.id,
     context,
     detail,
     limits: { maxRows: HW_TIME_MAX_ROWS.level },
@@ -237,7 +242,7 @@ export const hwTimeMock: readonly AnyMockEndpoint[] = [
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTime.trend, {
-    handle: ({ params, context, equipment }) => trendRows(syntheticEquipmentIds(equipment), params.rowIds, context.from!, context.to!, typeOf(params)),
+    handle: ({ params, context, equipment }) => trendRows(tableEquipment(equipment, params), params.rowIds, context.from!, context.to!, typeOf(params)),
     validate: ({ params }) => validateDrill({ moduleType: params.moduleType }) ?? validateTrend(params.rowIds),
     isEmpty: data => data.rows.length === 0,
   }),

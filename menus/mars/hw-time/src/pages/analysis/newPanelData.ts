@@ -1,5 +1,5 @@
 import type { HeatmapCategory, HeatmapCell } from '@ap/components';
-import { HTM_STATUSES, HW_TIME_MODULE_TYPES, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
+import { HTM_STATUSES, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
 import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
 import type { Checks } from './stepped';
@@ -11,23 +11,21 @@ export const VERDICT_CATEGORIES: readonly HeatmapCategory[] = [
   { id: 'unjudgeable', label: N.unjudgeable, tone: 'neutral' },
 ];
 
-function selectedJudgements(matrices: readonly HwTimeMatrix[], selection: (type: string) => Checks) {
-  return matrices.flatMap(matrix => {
-    const type = HW_TIME_MODULE_TYPES.find(type => type.modules.some(id => matrix.modules.includes(id)));
-    if (!type) return [];
-    const checks = selection(type.id);
+function selectedJudgements(matrices: Readonly<Record<string, HwTimeMatrix>>, selection: (type: string) => Checks) {
+  return Object.entries(matrices).flatMap(([typeId, matrix]) => {
+    const checks = selection(typeId);
     return matrix.cells.filter(cell => checks.modules.includes(cell.moduleId)).flatMap(cell => checks.motions.map(motion => ({
       id: `${cell.moduleId}/${motion}`, label: `${cell.moduleId} · ${motion}`, judgement: cell.motions[motion],
     })));
   });
 }
-export function verdictCounts(matrices: readonly HwTimeMatrix[], selection: (type: string) => Checks): Record<HtmStatus, number> {
+export function verdictCounts(matrices: Readonly<Record<string, HwTimeMatrix>>, selection: (type: string) => Checks): Record<HtmStatus, number> {
   const counts = Object.fromEntries(HTM_STATUSES.map(status => [status, 0])) as Record<HtmStatus, number>;
   for (const { judgement } of selectedJudgements(matrices, selection)) counts[judgement?.status ?? 'unjudgeable']++;
   return counts;
 }
 /** Counts equipment–Module–Motion aggregate judgements, never sampled raw runs. */
-export function paretoItems(matrices: readonly HwTimeMatrix[], selection: (type: string) => Checks) {
+export function paretoItems(matrices: Readonly<Record<string, HwTimeMatrix>>, selection: (type: string) => Checks) {
   const counts = new Map<string, { id: string; label: string; value: number }>();
   for (const item of selectedJudgements(matrices, selection)) {
     const entry = counts.get(item.id) ?? { id: item.id, label: item.label, value: 0 };

@@ -4,12 +4,24 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
 import { answer, renderOverview, requests } from './test-support';
 
+await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
+
 beforeEach(() => {
   requests.length = 0;
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+
+it('shows complete totals in the PHOTO overview when all equipment have PM, TR and LK', async () => {
+  await renderOverview('&roomNames=PHOTO', answer, { realChart: 'hw-current' });
+  const panel = within(screen.getByRole('region', { name: 'panel current' }));
+  fireEvent.click(panel.getByRole('button', { name: '표로 보기' }));
+  const table = await panel.findByRole('table');
+  expect(within(table).getByRole('columnheader', { name: '합계' })).toBeTruthy();
+  expect(within(table).queryByText(/≥|미측정/)).toBeNull();
+  expect(panel.queryByText(/미측정 계열이 있는 행의 합계/)).toBeNull();
+});
 
 it('opts all Bars into quiet summaries and moves scale captions into their descriptions', async () => {
   const components = await import('@ap/components');
@@ -30,7 +42,7 @@ it('declares an icon for every non-primary workspace panel (#2435)', async () =>
   const components = await import('@ap/components');
   const workspaces = vi.spyOn(components, 'PanelWorkspace');
   await renderOverview('&moduleType=PM&drillModule=PM1&drillMotion=Chuck&pins=scatter&pins=heatmap&pins=distribution&pins=donut&pins=pareto&pins=equipmentDays&pins=boundHistory&pins=motionTable&pins=moduleMotions&pins=table', request => {
-    if (['hwTime.matrix', 'hwTime.runs', 'hwTime.motionStats'].includes(request.endpoint)) return answer(request);
+    if (['hwTime.hierarchy', 'hwTime.matrix', 'hwTime.runs', 'hwTime.motionStats'].includes(request.endpoint)) return answer(request);
     return { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'icons-fixture' };
   });
   const panels = workspaces.mock.calls.at(-1)![0].panels;

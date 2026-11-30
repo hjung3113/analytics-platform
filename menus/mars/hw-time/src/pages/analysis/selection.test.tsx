@@ -158,7 +158,7 @@ it('leaves the table unfiltered when the source module has none of the selected 
 
 it('leaves the table unfiltered when every Motion is unchecked', async () => {
   await renderOverview(workspace + '&motion=~none' + selection(['MEM-PHOTO-0105']), answer, { waitForData: false });
-  expect(screen.getByText('선택한 항목 없음')).toBeTruthy();
+  expect(await screen.findByText('선택한 항목 없음')).toBeTruthy();
   expect(filter()).toEqual(['MEM-PHOTO-0105']);
   await waitFor(() => expect(tableReads()).toHaveLength(2));
   for (const endpoint of ['hwTime.levelRows', 'hwTime.tableRows']) {
@@ -223,7 +223,7 @@ it.each(['ok', 'error'] as const)('waits for an unpinned matrix (%s) before read
 
 it('keeps the table loaded when Back restores an unavailable equipment chip on a table-only link', async () => {
   await renderOverview(tableOnlyLink, answer, { waitForData: false, showSelectionChips: true });
-  const panel = within(screen.getByRole('region', { name: 'panel table' }));
+  const panel = within(await screen.findByRole('region', { name: 'panel table' }));
   const loadedTable = await panel.findByRole('table');
   expect(tableReads().map(read => read.endpoint).sort()).toEqual(['hwTime.levelRows', 'hwTime.tableRows']);
   const before = tableReads().length;

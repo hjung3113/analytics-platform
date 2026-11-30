@@ -42,7 +42,7 @@ const subRows = (motions: string[], nullAt: (n: number) => boolean, meg: boolean
 ]);
 const block = (ids: string[], rows: HwTimeRow[]) => ({ series: ids.map(id => ({ id, name: id, color: 'chart-blue' })), rows, totals: { values: {}, total: null } });
 const levelData = (module?: string, motion?: string): HwTimeLevelData => {
-  if (!module) return { ...block(MODULES, equipmentRows()), level: 0, limits: { maxRows: 120 } };
+  if (!module) return { ...block(MODULES, equipmentRows()), level: 0, moduleType: 'PM', limits: { maxRows: 120 } };
   if (!motion) return { ...block(MOTIONS, subRows(MOTIONS, n => module === 'PM3' && n === 2, true)), level: 1, limits: { maxRows: 120 } };
   const context = block(MOTIONS, subRows(MOTIONS, () => false, false));
   const rows = module === 'PM4' && motion === 'Vent' ? [] : subRows([motion], n => module === 'PM3' && n === 2, false);

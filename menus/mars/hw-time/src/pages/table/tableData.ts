@@ -1,20 +1,15 @@
 import { formatText } from '@ap/kernel';
 import { HW_TIME_MESSAGES } from '../../messages';
 import { tableExportParams, type TableExportRequest } from '@ap/components';
-import { HW_TIME_UNIT, MODULE_IDS, MOTION_IDS, HW_TIME_MODULE_TYPES, type HwTimeDrill, type HwTimeLevelData, type HwTimeRow, type HwTimeTableFilter } from '../../endpoints';
+import { HW_TIME_UNIT, type HwTimeDrill, type HwTimeLevelData, type HwTimeRow, type HwTimeTableFilter } from '../../endpoints';
 import { formatSeconds, missingText } from '../../shared/format';
 
 export type TableLevel = 0 | 1 | 2;
 
-/** The columns the server sorts by; a series column sorts the flat field of the same id on the table row. */
-export const SORT_FIELDS = ['equipmentId', 'subItem', ...new Set(HW_TIME_MODULE_TYPES.flatMap(type => [...type.modules, ...type.motions])), 'total'] as const;
+/** A series column sorts the flat field of the same id on the table row. */
+export const sortFields = (series: readonly string[]) => ['equipmentId', 'subItem', ...series, 'total'];
 
 export const levelOf = (module: string | null, motion: string | null): TableLevel => (module === null ? 0 : motion === null ? 1 : 2);
-
-/** The series shown as columns: Module at L1, Motion at L2, the chosen Motion alone at L3. */
-export function seriesIds(level: TableLevel, motion: string | null): readonly string[] {
-  return level === 0 ? MODULE_IDS : level === 1 ? MOTION_IDS : motion ? [motion] : [];
-}
 
 export const drillParams = (module: string | null, motion: string | null): HwTimeDrill => ({
   ...(module ? { drillModule: module } : {}), ...(module && motion ? { drillMotion: motion } : {}),

@@ -27,7 +27,7 @@ describe('new panel request boundaries', () => {
     expect(pareto.maxItems).toBe(pareto.items.length);
     expect(screen.queryByRole('button', { name: 'Finding/VOC 만들기' })).toBeNull();
     expect(screen.queryByText('HW Time 분석 지점에서 Finding/VOC를 만드는 목적지·입력 계약 없음')).toBeNull();
-    expect(requests.map(request => request.endpoint).sort()).toEqual(['hwTime.matrix', 'hwTime.runs']);
+    expect(requests.map(request => request.endpoint).sort()).toEqual(['hwTime.hierarchy', 'hwTime.matrix', 'hwTime.runs']);
   });
   it('queries history only when added', async () => {
     await renderOverview(`${base}&pins=boundHistory`, respond);

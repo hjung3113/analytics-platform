@@ -840,7 +840,7 @@ describe('HW Time approved stepped workspace', () => {
     fireEvent.click(within(tree()).getByRole('checkbox', { name: 'Pump' })); await settle();
     expect(chart().series.map((series: { id: string }) => series.id)).not.toContain('Pump');
     fireEvent.click(within(tree()).getByRole('button', { name: 'Pump 펼치기' }));
-    for (const name of ['PM1', 'PM2', 'PM3', 'PM4']) expect(within(tree()).getByRole('checkbox', { name }).getAttribute('aria-checked')).toBe('true');
+    for (const name of ['PM1', 'PM2']) expect(within(tree()).getByRole('checkbox', { name }).getAttribute('aria-checked')).toBe('true');
     expect(new URLSearchParams(window.location.search).has('motion')).toBe(false);
     fireEvent.click(within(tree()).getByRole('checkbox', { name: 'Pump' })); await settle();
     expect(chart().series.map((series: { id: string }) => series.id)).toContain('Pump');
@@ -900,7 +900,7 @@ describe('HW Time approved stepped workspace', () => {
     fireEvent.click(node('Pump')); await settle();
     expect(chart()).toMatchObject({ minMax: false, startAlign: false });
   });
-  it.each(['barsSort=bad', 'barsGroup=bad', 'barsMinMax=0', 'align=true', 'pins=table&pins=bad', 'trend=PM1/Place', 'row=bad', 'drillModule=PM1', 'moduleType=PM&drillMotion=Pick'])('rejects %s and reads nothing before recovery', async query => {
+  it.each(['barsSort=bad', 'barsGroup=bad', 'barsMinMax=0', 'align=true', 'pins=table&pins=bad', 'row=bad', 'drillModule=PM1'])('rejects %s and reads nothing before recovery', async query => {
     await renderOverview(`&${query}`, undefined, { waitForData: false });
     expect(screen.getByRole('button', { name: /초기화|복구|지우기/ })).toBeTruthy(); expect(requests).toHaveLength(0);
   });
@@ -1020,7 +1020,7 @@ describe('HW Time approved stepped workspace', () => {
     const dayTitle = (motion: string) => `PM · ${motion} · 설비 × 날짜 히트맵`;
     const current = () => within(screen.getByRole('region', { name: 'panel current' }));
     await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=day', answer, { children: <Navigator />, waitForData: false });
-    await current().findByTestId('hw-equipment-days');
+    await screen.findByTestId('hw-equipment-days');
     expect(config().titles.current).toBe(dayTitle('Pump'));
     expect(current().getByRole('region', { name: dayTitle('Pump') })).toBeTruthy();
     act(() => setPage!({ drillMotion: 'Vent' }));

@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import type { Pair } from '@ap/contracts';
 import { invalidValueSentence, useI18n, usePlatform } from '@ap/kernel';
-import { HW_TIME_MODULE_TYPES, type HwTimeModuleType, type HwTimePanelParams } from '../endpoints';
+import { type HwTimeModuleType, type HwTimePanelParams } from '../endpoints';
 import { HW_TIME_MESSAGES } from '../messages';
+import { modulesForMotion, NO_TYPES } from './hierarchy';
 
 /**
  * Filter page keys, shared by all linked HW Time panels (#2328, #2329) and written by the hierarchy checks (#2416).
@@ -23,13 +24,10 @@ export type HwTimeSplit = typeof HW_TIME_SPLITS[number];
 
 /** `<typeId>/<motion>`: a Motion name repeats across types (`PM/Pump`, `LK/Pump`), so the value is unique in the category (#2336 §2.2). */
 export const motionKey = (typeId: string, motion: string) => `${typeId}/${motion}`;
-const MODULE_IDS: readonly string[] = HW_TIME_MODULE_TYPES.flatMap(type => [...type.modules]);
-const MOTION_KEYS: readonly string[] = HW_TIME_MODULE_TYPES.flatMap(type => type.motions.map(motion => motionKey(type.id, motion)));
-const TYPE_IDS: readonly string[] = HW_TIME_MODULE_TYPES.map(type => type.id);
-
 export type HwTimeFilter = {
   /** Legacy single-type table projection; charts use selectionFor so step 1 includes every type. */
-  moduleType: HwTimeModuleType;
+  moduleType?: HwTimeModuleType;
+  types: readonly HwTimeModuleType[];
   selectionFor: (typeId: string) => { modules: readonly string[]; motions: readonly string[] };
   /** One atomic write for a hierarchy branch; keeps other types and unusable values. */
   setTypeChecked: (typeId: string, checks: { modules?: readonly string[]; motions?: readonly string[] }) => void;
@@ -57,13 +55,19 @@ function parseSelection(raw: readonly string[]): Parsed {
 }
 
 /** The endpoint can read all Modules of a type or the one explicitly drilled Module. */
-export function equipmentDaysAvailable({ moduleType, drillModule, drillMotion }: HwTimePanelParams, page: readonly Pair[]): boolean {
+export function equipmentDaysAvailable({ moduleType, drillModule, drillMotion }: HwTimePanelParams, page: readonly Pair[], types?: readonly HwTimeModuleType[]): boolean {
   const modules = parseSelection(page.filter(([key]) => key === HW_TIME_FILTER_KEYS.module).map(([, value]) => value));
   const motions = parseSelection(page.filter(([key]) => key === HW_TIME_FILTER_KEYS.motion).map(([, value]) => value));
-  const types = moduleType ? HW_TIME_MODULE_TYPES.filter(type => type.id === moduleType) : HW_TIME_MODULE_TYPES;
-  return modules.malformed === null && motions.malformed === null && types.length > 0 && types.every(type =>
-    type.modules.filter(id => !drillModule || id === drillModule).every(id => modules.all || modules.selected.includes(id)) &&
-    type.motions.filter(id => !drillMotion || id === drillMotion).every(id => motions.all || motions.selected.includes(motionKey(type.id, id))));
+  if (modules.malformed !== null || motions.malformed !== null) return false;
+  // The manifest runs before there is a response. With explicit checks, only a fully specified axis can be proved there.
+  if (!types) return (modules.all || !!drillModule && modules.selected.includes(drillModule)) &&
+    (motions.all || !!moduleType && !!drillMotion && motions.selected.includes(motionKey(moduleType, drillMotion)));
+  const population = moduleType ? types.filter(type => type.id === moduleType) : types;
+  return population.length > 0 && population.every(type => {
+    const moduleIds = drillMotion ? modulesForMotion(type, drillMotion) : type.modules;
+    return moduleIds.filter(id => !drillModule || id === drillModule).every(id => modules.all || modules.selected.includes(id)) &&
+      type.motions.filter(id => !drillMotion || id === drillMotion).every(id => motions.all || motions.selected.includes(motionKey(type.id, id)));
+  });
 }
 
 /** Writes a selection back: every catalog value and nothing else = absent key; nothing = `~none`; otherwise catalog order, then kept unusable values. */
@@ -80,7 +84,7 @@ function encodeSelection(catalog: readonly string[], selected: ReadonlySet<strin
  * received (no refetch, #2336 decision 6), each written with `replace`. The SDK's `usePageKeyRules` reads only the first value of a key,
  * so the repeated keys are checked here.
  */
-export function useHwTimeFilter(): HwTimeFilter {
+export function useHwTimeFilterKeys() {
   const { pageParam, pageParams, setPage } = usePlatform();
   const { lang } = useI18n();
   const rawType = pageParam(HW_TIME_FILTER_KEYS.moduleType);
@@ -91,45 +95,58 @@ export function useHwTimeFilter(): HwTimeFilter {
   const parsed = useMemo(() => ({ module: parseSelection(rawModule), motion: parseSelection(rawMotion) }), [rawModule, rawMotion]);
   const bad = useMemo(() => {
     const out: { key: string; raw: string; label: { ko: string; en: string } }[] = [];
-    if (rawType !== null && !TYPE_IDS.includes(rawType)) out.push({ key: HW_TIME_FILTER_KEYS.moduleType, raw: rawType, label: HW_TIME_MESSAGES.filterModuleType });
     if (rawSplit !== null && !(HW_TIME_SPLITS as readonly string[]).includes(rawSplit)) out.push({ key: HW_TIME_FILTER_KEYS.split, raw: rawSplit, label: HW_TIME_MESSAGES.filterSplit });
     if (parsed.module.malformed !== null) out.push({ key: HW_TIME_FILTER_KEYS.module, raw: parsed.module.malformed, label: HW_TIME_MESSAGES.filterModule });
     if (parsed.motion.malformed !== null) out.push({ key: HW_TIME_FILTER_KEYS.motion, raw: parsed.motion.malformed, label: HW_TIME_MESSAGES.filterMotion });
     return out;
-  }, [rawType, rawSplit, parsed]);
+  }, [rawSplit, parsed]);
 
-  const typeOk = !bad.some(b => b.key === HW_TIME_FILTER_KEYS.moduleType);
-  const moduleType = HW_TIME_MODULE_TYPES.find(type => typeOk && type.id === rawType) ?? HW_TIME_MODULE_TYPES[0];
-  const moduleSet = new Set(parsed.module.all ? MODULE_IDS : parsed.module.selected);
-  const motionSet = new Set(parsed.motion.all ? MOTION_KEYS : parsed.motion.selected);
-  const selectionFor = (typeId: string) => {
-    const type = HW_TIME_MODULE_TYPES.find(type => type.id === typeId)!;
-    return { modules: type.modules.filter(id => moduleSet.has(id)), motions: type.motions.filter(motion => motionSet.has(motionKey(type.id, motion))) };
+  const invalid = bad.length > 0 ? bad.map(b => invalidValueSentence(lang, 'value', b.label, b.raw)) : null;
+  const recover = () => setPage(Object.fromEntries(bad.map(b => [b.key, null])));
+  return { invalid, recover,
+    project: (types: readonly HwTimeModuleType[] = NO_TYPES): HwTimeFilter => ({
+      ...projectFilter(types, rawType, parsed, setPage), invalid, recover,
+    }),
   };
-  const { modules, motions } = selectionFor(moduleType.id);
-  const unusable = [...parsed.module.selected.filter(v => !MODULE_IDS.includes(v)), ...parsed.motion.selected.filter(v => !MOTION_KEYS.includes(v))];
+}
+
+export function useHwTimeFilter(types: readonly HwTimeModuleType[]): HwTimeFilter {
+  return useHwTimeFilterKeys().project(types);
+}
+
+function projectFilter(types: readonly HwTimeModuleType[], rawType: string | null, parsed: { module: Parsed; motion: Parsed }, setPage: ReturnType<typeof usePlatform>['setPage']): Omit<HwTimeFilter, 'invalid' | 'recover'> {
+  const moduleIds = [...new Set(types.flatMap(type => type.modules))];
+  const motionKeys = types.flatMap(type => type.motions.map(motion => motionKey(type.id, motion)));
+  const moduleType = rawType ? types.find(type => type.id === rawType) : types[0];
+  const moduleSet = new Set(parsed.module.all ? moduleIds : parsed.module.selected);
+  const motionSet = new Set(parsed.motion.all ? motionKeys : parsed.motion.selected);
+  const selectionFor = (typeId: string) => {
+    const type = types.find(type => type.id === typeId);
+    return { modules: type?.modules.filter(id => moduleSet.has(id)) ?? [],
+      motions: type?.motions.filter(motion => motionSet.has(motionKey(typeId, motion))) ?? [] };
+  };
+  const { modules, motions } = selectionFor(moduleType?.id ?? '');
+  const unusable = [...parsed.module.selected.filter(v => !moduleIds.includes(v)), ...parsed.motion.selected.filter(v => !motionKeys.includes(v))];
 
   return {
-    moduleType, modules, motions, selectionFor,
-    empty: (rawType ? [moduleType] : HW_TIME_MODULE_TYPES).every(type => {
+    moduleType, types, modules, motions, selectionFor,
+    empty: types.length > 0 && (rawType && moduleType ? [moduleType] : types).every(type => {
       const checks = selectionFor(type.id);
       return checks.modules.length === 0 || checks.motions.length === 0;
     }), split: 'none', unusable,
-    invalid: bad.length > 0 ? bad.map(b => invalidValueSentence(lang, 'value', b.label, b.raw)) : null,
-    recover: () => setPage(Object.fromEntries(bad.map(b => [b.key, null]))),
     setTypeChecked: (typeId, checks) => {
-      const type = HW_TIME_MODULE_TYPES.find(type => type.id === typeId);
+      const type = types.find(type => type.id === typeId);
       if (!type) return;
       const change: Record<string, string[] | null> = {};
       if (checks.modules) {
-        const next = new Set([...moduleSet].filter(id => !(type.modules as readonly string[]).includes(id)));
-        for (const id of checks.modules) if ((type.modules as readonly string[]).includes(id)) next.add(id);
-        change.module = encodeSelection(MODULE_IDS, next);
+        const next = new Set([...moduleSet].filter(id => !type.modules.includes(id)));
+        for (const id of checks.modules) if (type.modules.includes(id)) next.add(id);
+        change.module = encodeSelection(moduleIds, next);
       }
       if (checks.motions) {
         const next = new Set([...motionSet].filter(id => !type.motions.some(motion => motionKey(typeId, motion) === id)));
-        for (const motion of checks.motions) if ((type.motions as readonly string[]).includes(motion)) next.add(motionKey(typeId, motion));
-        change.motion = encodeSelection(MOTION_KEYS, next);
+        for (const motion of checks.motions) if (type.motions.includes(motion)) next.add(motionKey(typeId, motion));
+        change.motion = encodeSelection(motionKeys, next);
       }
       setPage(change, { replace: true });
     },

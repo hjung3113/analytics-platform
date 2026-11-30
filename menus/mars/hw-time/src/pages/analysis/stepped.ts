@@ -1,5 +1,5 @@
 import { orderRows, type ChartSeries, type PanelAddItem, type PanelOption, type PanelOptionValues, type PanelWorkspacePreset, type RowOrderSort } from '@ap/components';
-import { HW_TIME_MODULE_TYPES, HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMatrixCell } from '../../endpoints';
+import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMatrixCell } from '../../endpoints';
 import { HW_TIME_CATALOG_MESSAGES as C, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { disabledReason, panelDeclarations, workspacePanelContext } from './panelDeclaration';
 
@@ -20,10 +20,6 @@ export function checkedSum(cell: HwTimeMatrixCell, motions: readonly string[]): 
 function completeSum(values: readonly (number | null)[]): number | null {
   if (!values.length || values.some(value => value === null)) return null;
   return values.reduce<number>((sum, value) => sum + value!, 0);
-}
-export function validTrend(raw: string): boolean {
-  const [module, motion, extra] = raw.split('/');
-  return extra === undefined && HW_TIME_MODULE_TYPES.some(type => (type.modules as readonly string[]).includes(module ?? '') && (type.motions as readonly string[]).includes(motion ?? ''));
 }
 export function stepPreset(step: Step, extras: readonly string[] = []): PanelWorkspacePreset {
   // Extra panels share the largest chart group; only the step-4 default trend owns another row.
@@ -80,26 +76,26 @@ export function panelCatalog({ step, typeId, moduleId, trend }: { step: Step; ty
   }));
 }
 
-type ChartRowsArgs = { depth: Step; matrices: Readonly<Record<string, HwTimeMatrix | undefined>>; typeId: string | null; motionId: string | null; moduleId: string | null; selection: (type: string) => Checks; values?: PanelOptionValues; lang?: 'ko' | 'en'; allMotions?: boolean };
+type ChartRowsArgs = { depth: Step; matrices: Readonly<Record<string, HwTimeMatrix | undefined>>; typeOrder?: readonly string[]; typeId: string | null; motionId: string | null; moduleId: string | null; selection: (type: string) => Checks; values?: PanelOptionValues; lang?: 'ko' | 'en'; allMotions?: boolean };
 export function projectBarData(data: HwTimeMatrix | undefined, checks: Checks, { depth, moduleId, motionId, allMotions }: Pick<ChartRowsArgs, 'depth' | 'moduleId' | 'motionId' | 'allMotions'>) {
   const cells = (data?.cells ?? []).filter(cell => checks.modules.includes(cell.moduleId) && (depth < 4 || cell.moduleId === moduleId));
   const motions = (data?.motions ?? []).filter(motion => checks.motions.includes(motion.id) && (depth === 2 || allMotions || motion.id === motionId));
   return { cells, motions };
 }
 
-export function chartRows({ depth, matrices, typeId, motionId, moduleId, selection, values = {}, lang = 'ko', allMotions = false }: ChartRowsArgs) {
+export function chartRows({ depth, matrices, typeOrder = Object.keys(matrices), typeId, motionId, moduleId, selection, values = {}, lang = 'ko', allMotions = false }: ChartRowsArgs) {
   const data = typeId ? matrices[typeId] : undefined;
   let series: ChartSeries[];
   let categories: string[];
   let levels: Map<string, readonly [string, string]>;
   if (depth === 1) {
-    categories = [...new Set(Object.values(matrices).flatMap(matrix => matrix?.equipment ?? []))];
+    categories = [...new Set(typeOrder.flatMap(id => matrices[id]?.equipment ?? []))];
     levels = new Map(categories.map(id => [id, [id, '']]));
-    series = HW_TIME_MODULE_TYPES.flatMap((type, index) => {
-      const matrix = matrices[type.id];
+    series = typeOrder.flatMap((typeId, index) => {
+      const matrix = matrices[typeId];
       if (!matrix) return [];
-      const checks = selection(type.id);
-      return [{ id: type.id, name: type.id, color: HW_TIME_MOTION_COLORS[index]!, kind: 'bar' as const,
+      const checks = selection(typeId);
+      return [{ id: typeId, name: typeId, color: HW_TIME_MOTION_COLORS[index % HW_TIME_MOTION_COLORS.length]!, kind: 'bar' as const,
         points: categories.map(equipment => {
           const sums = checks.modules.map(module => {
             const cell = matrix.cells.find(cell => cell.equipmentId === equipment && cell.moduleId === module);

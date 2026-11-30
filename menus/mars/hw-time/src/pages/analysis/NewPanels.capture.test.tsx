@@ -18,11 +18,11 @@ const filter = { selectionFor: () => ({ modules: [], motions: [] }) } as unknown
 
 describe('captured donut regressions', () => {
   it('passes the URL verdict to the SDK selection', () => {
-    render(<VerdictDonut matrices={[]} filter={filter} verdict="over" />);
+    render(<VerdictDonut matrices={{}} filter={filter} verdict="over" />);
     expect(chart.mock.calls.at(-1)![0].spec.selectedId).toBe('over');
   });
   it('lets the SDK fit the ring while retaining the outer scroll fallback', () => {
-    render(<VerdictDonut matrices={[]} filter={filter} verdict={null} />);
+    render(<VerdictDonut matrices={{}} filter={filter} verdict={null} />);
     const body = screen.getByTestId('donut-chart').parentElement!;
     // The SDK owns the donut minimum; the menu must let the chart shrink.
     expect(body.classList.contains('min-h-80')).toBe(false);
@@ -31,7 +31,7 @@ describe('captured donut regressions', () => {
     expect(chart.mock.calls.at(-1)![0].size).toBe('fill');
   });
   it('uses the HTM verdict tokens for all slices, retaining every legend label', () => {
-    render(<VerdictDonut matrices={[]} filter={filter} verdict={null} />);
+    render(<VerdictDonut matrices={{}} filter={filter} verdict={null} />);
     expect(chart.mock.calls.at(-1)![0].spec.slices).toEqual([
       { id: 'normal', label: 'normal', value: 0, color: 'chart-status-good' },
       { id: 'over', label: 'over', value: 0, color: 'chart-status-critical' },
