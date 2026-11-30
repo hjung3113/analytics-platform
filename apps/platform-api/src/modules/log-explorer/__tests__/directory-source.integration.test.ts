@@ -19,6 +19,10 @@ const BODY = 'synthetic first\nsynthetic evidence row\nsynthetic third\n';
 const SHA = createHash('sha256').update(BODY).digest('hex');
 const SET = { sourceOwner: 'fixture-owner', files: [{ fileRef: 'sample.log', order: 1, sha256: SHA }, { fileRef: 'second.log', order: 2, sha256: SHA }] };
 
+// The provider answers `ok` only on Linux (it resolves the opened descriptor through /proc/self/fd; production runs in Linux Docker).
+// Elsewhere a directory Source closes as `source_absent`, so the reads that expect `ok` run on Linux and the fail-closed ones everywhere (#1829).
+const itVerified = it.runIf(process.platform === 'linux');
+
 describe.skipIf(!(APP && MIGRATE && WS))('directory Source HTTP with registered Round manifest', () => {
   let db: DbHandle; let migrate: DbHandle; let app: FastifyInstance;
   let root = ''; let grantFile = ''; let reader = ''; let admin = ''; let stranger = ''; let cookie = ''; let otherCookie = '';
@@ -65,7 +69,7 @@ describe.skipIf(!(APP && MIGRATE && WS))('directory Source HTTP with registered 
     }
     await db?.close(); await migrate?.close(); if (root) await rm(root, { recursive: true, force: true });
   });
-  it('opens EvidenceRef file/line against the registered manifest, including the second file order', async () => {
+  itVerified('opens EvidenceRef file/line against the registered manifest, including the second file order', async () => {
     const evidence = { fileRef: 'sample.log', line: 2, fileSha256: SHA };
     expect(evidence.fileSha256).toBe(SET.files[0]?.sha256);
     expect((await request({ fileRef: evidence.fileRef, line: evidence.line })).data).toMatchObject({ state: 'ok', rows: [{ line: 1, text: 'synthetic first', fileOrder: 1 }, { line: 2, text: 'synthetic evidence row' }, { line: 3, text: 'synthetic third' }] });
@@ -89,7 +93,7 @@ describe.skipIf(!(APP && MIGRATE && WS))('directory Source HTTP with registered 
     expect(audits.length).toBeGreaterThan(0);
     for (const secret of [BODY, 'replacement private body', root, 'sample.log']) expect(JSON.stringify(audits)).not.toContain(secret);
   });
-  it('requires the exact owner grant and honours revocation during a read and on the next request', async () => {
+  itVerified('requires the exact owner grant and honours revocation during a read and on the next request', async () => {
     expect((await request({}, otherCookie)).data).toMatchObject({ state: 'permission_denied', rows: [] });
     revokeDuringRead = true;
     try { expect((await request()).data).toMatchObject({ state: 'permission_denied', rows: [] }); }
