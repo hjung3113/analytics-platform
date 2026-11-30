@@ -15,6 +15,12 @@ export function drillLevelKeys({ key, basisKey }: LevelKeys): string[] {
   return basisKey === undefined ? [key] : [key, basisKey];
 }
 
+/** Page keys bound to the declared drill path. Kernel-internal. */
+export function drillPathKeys(menu: DrillRule | null): ReadonlySet<string> {
+  const drill = menu?.drill;
+  return new Set([...drill?.levels.flatMap(drillLevelKeys) ?? [], ...drill?.resetKeys ?? []]);
+}
+
 /** A retained basis key still opts in after the last alternative is removed. */
 export function hasDrillBasis(drill: MenuEntry['drill']): boolean {
   return drill?.levels.some(level => level.basisKey !== undefined) ?? false;

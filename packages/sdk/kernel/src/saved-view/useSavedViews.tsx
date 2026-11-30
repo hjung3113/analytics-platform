@@ -1,5 +1,6 @@
 import { createContext, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { buildQuery, validateSavedView, type JsonValue, type MenuView, type MenuViewPanels, type Pair, type Result, type SavedViewDraft, type SavedViewEntry, type SavedViewListItem, type SavedViewStore, type SavedViewSupport, type TableViewState } from '@ap/contracts';
+import { drillPathKeys } from '../context/drillReset';
 import { useI18n, type Text } from '../i18n';
 import { useHostPlatform } from '../platform/hooks';
 import { AppContext, LentPanelPlatformContext, PaneScreenContext, ScreenContext } from '../platform/contexts';
@@ -560,16 +561,32 @@ function useSavedViewController(
     if (mode === 'legacy' && !explicitEntry && loaded.defaultId !== null) void apply(loaded.defaultId, 'default');
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `differs` is rebuilt every render from `applied`/`anchor`, both listed
   }, [enabled, support, blocked, loaded, entryGen, rearmed, selected, selectedId, applied, anchor, apply, clearSelection, mode, explicitEntry, slots, panelSlots, host.global.scopeId, sidebarPick]);
-  // Back/Forward is an address arrival too: the arrived address wins over the selected view.
-  // Fed by the Kernel's accepted-traversal signal, not the raw popstate: a Back the unsaved-edit guard cancelled (ADR-0115) is no arrival.
-  const traversed = useRef(false);
-  useEffect(() => { if (mode !== 'inactive') return guard?.onTraversal(() => { traversed.current = true; }); }, [guard, mode]);
+  // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
+  const traversalScope = useRef(host.global.scopeId);
+  const traversalOwner = useMemo(() => ({ entryGen, selection, store, session, revision, support }), [entryGen, selection, store, session, revision, support]);
+  const traversal = useRef<{ kind: 'arrived' } | { kind: 'waiting'; url: string; owner: typeof traversalOwner } | null>(null);
+  useEffect(() => { if (mode !== 'inactive') return guard?.onTraversal(() => { traversal.current = { kind: 'arrived' }; }); }, [guard, mode]);
   useEffect(() => {
-    if (!traversed.current) return;
-    traversed.current = false;
-    if (selected && support && differs(selected.view, support)) clearSelection();
+    const scopeChanged = traversalScope.current !== host.global.scopeId;
+    traversalScope.current = host.global.scopeId;
+    const arrival = traversal.current;
+    traversal.current = null;
+    if (!arrival || !support || selectedId === null) return;
+    if (arrival.kind === 'waiting' && (arrival.url !== host.appliedUrl || arrival.owner !== traversalOwner)) return;
+    const sameScope = arrival.kind === 'arrived' && !scopeChanged;
+    // The new Scope hides the previous list while revalidating. Compare only once its current view is available.
+    if (!sameScope && status === 'loading') {
+      traversal.current = { kind: 'waiting', url: host.appliedUrl, owner: traversalOwner };
+      return;
+    }
+    if (!selected) return;
+    if (sameScope && selected.view.kind === 'menu-view') {
+      const drillPath = drillPathKeys(menu);
+      if (drillPath.size > 0 && !differs(selected.view, { ...support, pageKeys: support.pageKeys.filter(key => !drillPath.has(key)) })) return;
+    }
+    if (differs(selected.view, support)) clearSelection();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `differs` is rebuilt every render from `applied`/`anchor`, both listed
-  }, [host.appliedUrl, selected, support, applied, anchor, clearSelection]);
+  }, [host.appliedUrl, host.global.scopeId, selected, selectedId, support, applied, anchor, clearSelection, menu, status, traversalOwner]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');

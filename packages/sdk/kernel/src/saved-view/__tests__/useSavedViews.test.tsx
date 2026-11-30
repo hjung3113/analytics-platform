@@ -1,8 +1,8 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildQuery, emptyGlobal, groupId, spaceId, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildQuery, emptyGlobal, groupId, spaceId, type MenuView, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, usePlatform, type MenuPlatform, type SavedViewPanelsOutcome } from '../../index';
 import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useSavedViews, type SavedViews } from '../../host';
 import { ScreenSavedViews, type InitialSavedView } from '../useSavedViews';
@@ -553,6 +553,130 @@ it('in-page changes after picking show 수정됨 and keep the selection; Back to
   await waitFor(() => expect(host.global.lineNames).toEqual(['L2']));
   await waitFor(() => expect(views.selected).toBeNull());
   expect(window.sessionStorage.getItem(KEY)).toBeNull();
+});
+
+const drillPageKeys = ['level', 'detail', 'basis', 'row', 'filter'];
+const drillSupport = { ...support, pageKeys: drillPageKeys };
+const drillLabel = { ko: '단계', en: 'Level' };
+const drillRegistry = createRegistry({
+  spaces: registry.spaces, groups: registry.groups, menus: [{
+    ...menu('home', '/', true, true), pageKeys: drillPageKeys, contextResetKeys: drillPageKeys,
+    drill: { levels: [{ key: 'level', label: drillLabel }, { key: 'detail', label: drillLabel, basisKey: 'basis', bases: [{ id: 'day', label: 'Day' }] }], resetKeys: ['row'] },
+  }],
+});
+
+describe('saved view drill history (#3372)', () => {
+  const saved = (id: string, page: MenuView['page'] = []) => viewOf({
+    id, kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, context: { ...period, lineNames: ['L1'] },
+    page, chartOptions: {}, layout: null,
+  });
+  let panelViewId: string | null;
+  function DrillProbe() {
+    useSavedViewSupport(drillSupport);
+    useSavedViewPanels({
+      value: null,
+      onOpen: (_, id) => { panelViewId = id ?? null; },
+      onViewIdChange: id => { panelViewId = id; },
+    });
+    views = useSavedViews();
+    host = useHostPlatform();
+    return null;
+  }
+  async function pick(id: string) {
+    await act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); });
+  }
+  async function openDrill(page: MenuView['page'] = []) {
+    panelViewId = null;
+    window.history.replaceState(null, '', '/?scopeId=MEM');
+    render(<I18nProvider><PlatformProvider registry={drillRegistry} adapter={testAdapter({ session: () => session })}
+      savedViews={createFakeStore([saved('a', page), saved('b', [['filter', 'B']])])}><DrillProbe /></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await pick('a');
+  }
+  async function traverse(direction: 'back' | 'forward', arrived: () => void) {
+    act(() => window.history[direction]());
+    await waitFor(arrived);
+  }
+
+  it('keeps the selection and panel slot on Back, Back, and Forward through two drill levels', async () => {
+    await openDrill();
+    const check = (modified: boolean) => {
+      expect(views.selected?.view.id).toBe('a');
+      expect(panelViewId).toBe('a');
+      expect(views.state).toEqual({ modified, unsaved: modified, unapplied: false });
+    };
+    act(() => host.setPage({ level: 'parent' }));
+    act(() => host.setPage({ detail: 'child' }));
+    check(true);
+    await traverse('back', () => expect(host.page).toEqual([['level', 'parent']]));
+    check(true);
+    await traverse('back', () => expect(host.page).toEqual([]));
+    check(false);
+    await traverse('forward', () => expect(host.page).toEqual([['level', 'parent']]));
+    check(true);
+  });
+
+  it.each([['basis', 'day'], ['row', 'picked']])('keeps a view when only %s differs', async (key, value) => {
+    await openDrill([['level', 'parent'], ['detail', 'child']]);
+    act(() => host.setPage({ [key]: value }));
+    await traverse('back', () => expect(host.page.some(([name]) => name === key)).toBe(false));
+    await traverse('forward', () => expect(host.page).toContainEqual([key, value]));
+    expect(views.selected?.view.id).toBe('a');
+    expect(views.state.modified).toBe(true);
+  });
+
+  it('clears on a non-drill page difference even within the drill path', async () => {
+    await openDrill();
+    act(() => host.setPage({ level: 'parent', filter: 'other' }));
+    await traverse('back', () => expect(host.page).toEqual([]));
+    await traverse('forward', () => expect(host.page).toContainEqual(['filter', 'other']));
+    expect(views.selected).toBeNull();
+  });
+
+  it('clears on an applied Context difference even with a drill path', async () => {
+    await openDrill();
+    act(() => host.setGlobal({ lineNames: ['L2'] }));
+    act(() => host.setPage({ level: 'parent' }));
+    act(() => host.setPage({ detail: 'child' }));
+    await traverse('back', () => expect(host.page).toEqual([['level', 'parent']]));
+    expect(host.global.lineNames).toEqual(['L2']);
+    expect(views.selected).toBeNull();
+  });
+
+  it.each([
+    ['matching', {}, 'a'],
+    ['differing', { level: 'parent' }, undefined],
+  ] as const)('uses the full comparison for a %s projection across Scope', async (_match, patch, selectedId) => {
+    await openDrill();
+    if ('level' in patch) act(() => host.setPage(patch));
+    act(() => host.setGlobal({ scopeId: 'FDRY' }));
+    await waitFor(() => {
+      expect(host.global.scopeId).toBe('FDRY');
+      expect(views.status).toBe('ready');
+      expect(views.selected?.view.id).toBe('a');
+    });
+    await traverse('back', () => expect(host.global.scopeId).toBe('MEM'));
+    await waitFor(() => expect(views.status).toBe('ready'));
+    expect(views.selected?.view.id).toBe(selectedId);
+  });
+
+  it('does not reselect a view after explicit clear and Back', async () => {
+    await openDrill();
+    act(() => host.setPage({ level: 'parent' }));
+    act(() => views.clearSelection());
+    await traverse('back', () => expect(host.page).toEqual([]));
+    expect(views.selected).toBeNull();
+    expect(panelViewId).toBeNull();
+  });
+
+  it('compares against B after switching from A and going Back', async () => {
+    await openDrill();
+    act(() => host.setPage({ level: 'parent' }));
+    await pick('b');
+    expect(views.selected?.view.id).toBe('b');
+    await traverse('back', () => expect(host.page).toEqual([['level', 'parent']]));
+    expect(views.selected).toBeNull();
+  });
 });
 
 it.each([
