@@ -260,6 +260,7 @@ const EXPECTED_GRANTS: Record<string, readonly DmlPrivilege[]> = {
   'log_lifecycle.vf_review_item': ['SELECT', 'INSERT'],
   'log_lifecycle.vf_item_decision': ['SELECT', 'INSERT'],
   'log_lifecycle.vf_item_decision_current': ['SELECT', 'INSERT'],
+  'log_lifecycle.vf_followup_request': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue_occurrence': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue_evidence_ref': ['SELECT', 'INSERT'],
@@ -759,6 +760,20 @@ describe.skipIf(!runIntegration)('FO ADR-0008 role grants — product tables (Sl
       [table],
     );
     expect(rows.map((row) => row.column_name)).toEqual([...columns].sort());
+  });
+
+  it('platform_app UPDATE on VF follow-up requests is limited to transition columns', async () => {
+    const { rows } = await migrateHandle.pool.query<{ column_name: string }>(
+      `select column_name from information_schema.column_privileges
+        where grantee = 'platform_app' and table_schema = 'log_lifecycle'
+          and table_name = 'vf_followup_request' and privilege_type = 'UPDATE'
+        order by column_name`,
+    );
+    expect(rows.map((row) => row.column_name)).toEqual([
+      'attempt_no', 'cancel_reason', 'cancelled_at', 'cancelled_by_actor_id', 'export_digest', 'failure_code',
+      'late', 'lease_expires_at', 'report_ref', 'result_digest', 'result_outcome', 'result_response', 'state',
+      'unchanged', 'worker_actor_id',
+    ]);
   });
 
   it('platform_app UPDATE on outcome follow-up decisions is limited to transition columns', async () => {

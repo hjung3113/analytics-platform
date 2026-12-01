@@ -169,6 +169,11 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'lifecycle.diagnostic.recorded',
   'lifecycle.vf_snapshot.recorded',
   'lifecycle.item.decided',
+  'lifecycle.vf_followup.requested',
+  'lifecycle.vf_followup.cancelled',
+  'lifecycle.vf_followup.claimed',
+  'lifecycle.vf_followup.lease_expired',
+  'lifecycle.vf_followup.completed',
   'lifecycle.diagnostic.read',
   'lifecycle.excerpt.read',
   'lifecycle.queue_settings.updated',
@@ -244,7 +249,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
 describe('audit event registry', () => {
   it('locks event-type order, uniqueness, and detail-map key coverage', () => {
     expect([...AUDIT_EVENT_TYPES]).toEqual([...EXPECTED_AUDIT_EVENT_TYPES]);
-    expect(new Set(AUDIT_EVENT_TYPES).size).toBe(224);
+    expect(new Set(AUDIT_EVENT_TYPES).size).toBe(EXPECTED_AUDIT_EVENT_TYPES.length);
     expect(Object.keys(AUDIT_EVENT_DETAIL_SCHEMAS)).toEqual([...EXPECTED_AUDIT_EVENT_TYPES]);
   });
 });

@@ -1,11 +1,10 @@
 // Log lifecycle audit detail schemas (#1444 c, design docs/design/features/log-lifecycle/README.md §4). Non-sensitive
-// and body-free: ids, stage names, counts and the names of the fields a write changed — never a reason, a file location
-// or a hash, which live in `log_lifecycle.development_event` / `validation_round` (read through their endpoints).
+// and body-free: ids, stage names, counts, changed field names and the pinned VF decision-set digest.
 // Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
 
-import { VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
+import { VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
 
 export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.project.created',
@@ -27,6 +26,11 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.diagnostic.recorded',
   'lifecycle.vf_snapshot.recorded',
   'lifecycle.item.decided',
+  'lifecycle.vf_followup.requested',
+  'lifecycle.vf_followup.cancelled',
+  'lifecycle.vf_followup.claimed',
+  'lifecycle.vf_followup.lease_expired',
+  'lifecycle.vf_followup.completed',
   'lifecycle.diagnostic.read',
   'lifecycle.excerpt.read',
   'lifecycle.queue_settings.updated',
@@ -44,7 +48,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
 ] as const;
 
 /** Subject id of the project events is the project id; of the round events the round id. */
-export const LOG_LIFECYCLE_SUBJECT_TYPES = ['development_project', 'validation_round', 'execution_request', 'queue_settings', 'excerpt_reader', 'validation_issue'] as const;
+export const LOG_LIFECYCLE_SUBJECT_TYPES = ['development_project', 'validation_round', 'execution_request', 'queue_settings', 'excerpt_reader', 'validation_issue', 'vf_followup_request'] as const;
 
 const STAGE = z.enum(['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled']);
 const OPEN_STAGE = z.enum(['registered', 'kickoff', 'alpha', 'beta']);
@@ -216,6 +220,21 @@ const lifecycleItemDecidedDetailSchema = z.object({
   decisionVersion: z.number().int().safe().positive(),
 }).strict();
 
+const followupTarget = {
+  followupId: z.string().uuid(),
+  verdictRevision: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
+};
+const followupHumanDetail = z.discriminatedUnion('kind', [
+  z.object({ ...followupTarget, kind: z.literal('apply'), decisionSetDigest: z.string().regex(VF_DIGEST_PATTERN) }).strict(),
+  z.object({ ...followupTarget, kind: z.literal('remerge') }).strict(),
+]);
+const followupAttempt = { kind: z.enum(VF_FOLLOWUP_KINDS), attemptNo: z.number().int().positive().safe() };
+const followupClaimedDetail = z.object(followupAttempt).strict();
+const followupLeaseExpiredDetail = z.object({ ...followupAttempt, state: z.enum(['queued', 'expired']) }).strict();
+const followupCompletedDetail = z.object({
+  ...followupAttempt, state: z.enum(['succeeded', 'failed']), late: z.boolean(), unchanged: z.literal(true).optional(),
+}).strict().refine(({ unchanged, kind, state }) => !unchanged || (kind === 'remerge' && state === 'succeeded'));
+
 export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.project.created': lifecycleProjectCreatedDetailSchema,
   'lifecycle.project.updated': lifecycleProjectUpdatedDetailSchema,
@@ -236,6 +255,11 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.diagnostic.recorded': lifecycleDiagnosticRecordedDetailSchema,
   'lifecycle.vf_snapshot.recorded': lifecycleVfSnapshotRecordedDetailSchema,
   'lifecycle.item.decided': lifecycleItemDecidedDetailSchema,
+  'lifecycle.vf_followup.requested': followupHumanDetail,
+  'lifecycle.vf_followup.cancelled': followupHumanDetail,
+  'lifecycle.vf_followup.claimed': followupClaimedDetail,
+  'lifecycle.vf_followup.lease_expired': followupLeaseExpiredDetail,
+  'lifecycle.vf_followup.completed': followupCompletedDetail,
   'lifecycle.diagnostic.read': lifecycleDiagnosticReadDetailSchema,
   'lifecycle.excerpt.read': lifecycleExcerptReadDetailSchema,
   'lifecycle.queue_settings.updated': lifecycleQueueSettingsUpdatedDetailSchema,

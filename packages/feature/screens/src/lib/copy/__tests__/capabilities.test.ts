@@ -30,6 +30,7 @@ const EXPECTED_LABELS: Record<Capability, string> = {
   'lifecycle.issue.triage': '로그 검증 등록 항목 처리',
   'lifecycle.gate.decide': '로그 개발 건 Gate 결정',
   'lifecycle.item.decide': 'VF 검토 항목 결정',
+  'lifecycle.followup.request': 'VF 후속 처리 요청',
   'knowledge.draft.create': '지식 초안 작성',
   'explorer.source.read': '로그 원본 열람',
   'validation.catalog.report': '규칙 카탈로그 보고(토큰 전용)',

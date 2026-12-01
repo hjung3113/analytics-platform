@@ -1,4 +1,5 @@
 import { vfItemDecisionAction, VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
+import { vfFollowupActions, VF_FOLLOWUP_REQUEST_PERMISSION } from './vf-followup-actions.js';
 import { validationIssueActions, VALIDATION_ISSUE_PERMISSIONS } from './validation-issue-actions.js';
 import { withLifecycleReplayAccess } from './replay-access.js';
 import type { MenuDispatchContribution } from '../menu-dispatch/types.js';
@@ -13,13 +14,19 @@ import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION, roundActio
 export function logLifecycleContribution(deps: LogLifecycleDeps): MenuDispatchContribution {
   return {
     endpoints: [...lifecycleEndpoints(deps), ...requestEndpoints(deps)],
-    actions: [...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess).concat(validationIssueActions(deps), vfItemDecisionAction(deps)),
+    actions: [
+      ...[...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess),
+      ...validationIssueActions(deps),
+      vfItemDecisionAction(deps),
+      ...vfFollowupActions(deps),
+    ],
     permissions: [
       { permission: LIFECYCLE_PROJECT_MENU_PERMISSION, capability: LIFECYCLE_PROJECT_PERMISSION },
       { permission: LIFECYCLE_ROUND_MENU_PERMISSION, capability: LIFECYCLE_ROUND_PERMISSION },
       { permission: LIFECYCLE_GATE_MENU_PERMISSION, capability: LIFECYCLE_GATE_PERMISSION },
       ...VALIDATION_ISSUE_PERMISSIONS,
       VF_ITEM_DECIDE_PERMISSION,
+      VF_FOLLOWUP_REQUEST_PERMISSION,
     ],
   };
 }
@@ -60,4 +67,6 @@ export { createVfReviewSnapshotService } from './vf-review-snapshot-service.js';
 export { currentVfReviewSnapshot, vfReviewItemsById } from './repositories/vf-review-snapshots.js';
 export type { VfReviewSnapshotRow, VfReviewItemRow } from './repositories/vf-review-snapshots.js';
 export type { VfArtifactRef, VfReviewItem, VfReviewSnapshotBody, VfReviewSnapshotReceipt } from './domain/vf-review-snapshot.js';
-export { currentVfItemDecisions } from './repositories/vf-item-decisions.js';
+export { currentVfDecisionBindings, currentVfItemDecisions } from './repositories/vf-item-decisions.js';
+export { readVfFollowups } from './repositories/vf-followups.js';
+export { applicableVfDecisions, vfDecisionSetDigest } from './domain/vf-followup.js';

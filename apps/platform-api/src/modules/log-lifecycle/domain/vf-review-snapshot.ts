@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '@ap/feature-shared';
+import { VF_DIGEST_PATTERN, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import { UUID_REGEX } from '../../../lib/http-headers.js';
@@ -18,7 +18,6 @@ const MEDIA_TYPE_LIMIT = 100;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\s\S])/;
 const LOCATOR = /^artifact:[A-Za-z0-9][A-Za-z0-9._:-]*(?![\s\S])/;
 const MEDIA_TYPE = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+\/[A-Za-z0-9!#$%&'*+.^_`|~-]+(?![\s\S])/;
-const DIGEST = /^[0-9a-f]{64}(?![\s\S])/;
 
 type FieldPath = (string | number)[];
 type FieldError = { path: FieldPath; code: string };
@@ -48,7 +47,7 @@ function boundedArray<S extends z.ZodType<unknown>>(entry: S, max: number, { min
 }
 
 const identifier = workerString(IDENTIFIER, ID_LIMIT);
-const digest = workerString(DIGEST, 64);
+const digest = workerString(VF_DIGEST_PATTERN, 64);
 const revision = workerString(VF_REVISION_PATTERN, VF_REVISION_MAX_LENGTH);
 
 export const vfBindingFields = {

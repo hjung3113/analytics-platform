@@ -34,6 +34,7 @@ export const PERMISSION_DECLARATIONS: Record<Capability | TokenOnlyScope, { cate
   'lifecycle.issue.link': { category: '로그 개발·검증', description: '로그 검증 항목에 Round의 결과와 근거를 연결합니다.' },
   'lifecycle.issue.triage': { category: '로그 개발·검증', description: '로그 검증 등록 항목의 처리 상태와 담당자를 바꿉니다.' },
   'lifecycle.item.decide': { category: '로그 개발·검증', description: 'VF 검토 항목에 확인, 거절 또는 미확인 종료를 기록합니다.' },
+  'lifecycle.followup.request': { category: '로그 개발·검증', description: '검토 묶음 적용이나 재병합을 요청하고 취소합니다.' },
   'lifecycle.gate.decide': { category: '로그 개발·검증', description: '로그 개발 단계의 Gate를 승인하거나 반려합니다.' },
   'knowledge.draft.create': { category: '로그 지식 허브', description: '새 지식이나 지식 개정 초안을 작성합니다.' },
   'explorer.source.read': { category: '로그 탐색', description: 'Source 소유자의 접근 규칙에 따라 로그 원문을 읽습니다.' },

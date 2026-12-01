@@ -3,30 +3,17 @@ import { createHash } from 'node:crypto';
 import { VF_ITEM_DECISION_CHOICES } from '@ap/feature-shared';
 import { z } from 'zod';
 
-import { uuid } from '../../../lib/input/fields.js';
-import { unsafeText } from '../../../lib/text-safety.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { canonicalJson } from '../../platform-port/index.js';
-import { looksSecret } from './result-payload.js';
-import { vfBindingFields, vfInputFieldErrors, vfItemIdField } from './vf-review-snapshot.js';
-
-const REASON_MAX = 1_000;
-const LINE_BREAK_OR_CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
-const reason = z.string()
-  .refine((value) => !unsafeText(value) && !LINE_BREAK_OR_CONTROL.test(value), 'malformed')
-  .transform((value) => value.trim())
-  .refine((value) => value !== '', 'required')
-  .refine((value) => [...value].length <= REASON_MAX, 'too_long')
-  .refine((value) => !looksSecret(value), 'secret_detected');
-
-export const vfDecisionRequestId = uuid.refine((value) => value.length === 36, 'malformed').transform((value) => value.toLowerCase());
+import { parseVfHumanInput, vfHumanReason, vfRowId } from './vf-human-input.js';
+import { vfBindingFields, vfItemIdField } from './vf-review-snapshot.js';
 const schema = z.object({
-  requestId: vfDecisionRequestId,
+  requestId: vfRowId,
   itemId: vfItemIdField,
   ...vfBindingFields,
   expectedVersion: z.number().int('malformed').nonnegative('malformed').safe('malformed'),
   choice: z.enum(VF_ITEM_DECISION_CHOICES),
-  reason,
+  reason: vfHumanReason,
 }).strict();
 
 export const VF_DECISION_INPUT_KEYS = Object.keys(schema.shape);
@@ -42,12 +29,7 @@ export interface VfDecisionReceipt {
   recordedAt: string;
 }
 
-export function parseVfDecisionInput(input: Record<string, unknown>) {
-  const parsed = schema.safeParse(input);
-  if (parsed.success) return parsed;
-  const fields = parsed.error.issues.flatMap(vfInputFieldErrors).map(({ path, code }) => ({ path: path.map(String), code }));
-  return { success: false as const, fields };
-}
+export const parseVfDecisionInput = (input: Record<string, unknown>) => parseVfHumanInput(schema, input);
 
 type BindingField = keyof typeof vfBindingFields;
 const BINDING_FIELDS = Object.keys(vfBindingFields) as BindingField[];
