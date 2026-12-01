@@ -2214,3 +2214,94 @@ it('returns focus to the merged chart More trigger after closing panel settings 
   expect(drawer).not.toBeInTheDocument();
   await waitFor(() => { expect(trigger).toHaveFocus(); });
 });
+
+describe('#3451 workspace commands', () => {
+  const initialPreset = 'kept';
+  const presets = [{ id: initialPreset, label: { ko: '기본', en: 'Base' }, layout: group(['trend', 'chart']) }];
+  const trend = PANELS[0]!;
+  const chart = { id: 'chart', title: { ko: '분석 차트', en: 'Chart' }, render: () => null };
+  const common = [trend, chart];
+  const peer = { id: 'peer', title: { ko: '다른 분석', en: 'Other analysis' }, render: () => null };
+  const distribution = { id: 'distribution', title: { ko: '분포 · 히스토그램', en: 'Distribution' }, render: () => null };
+
+  function Scenario({ withPeer = false }: { withPeer?: boolean }) {
+    const [stage, setStage] = useState<'full' | 'away' | 'partial'>('full');
+    const removable = { ...distribution, onRemove: () => setStage('away') };
+    const declared = stage === 'away' ? [...common] : [...common, removable];
+    if (withPeer && stage === 'full') declared.push(peer);
+    return <>
+      <button onClick={() => setStage('away')}>Motion: Chuck</button>
+      <button onClick={() => setStage('full')}>PM1 단계로 이동</button>
+      {withPeer && <button onClick={() => setStage('partial')}>PM1 분포만 이동</button>}
+      <PanelWorkspace {...BASE} initialPreset={initialPreset} presets={presets} panels={declared} />
+    </>;
+  }
+
+  async function splitDistribution() {
+    await ready();
+    await userEvent.click(screen.getByRole('tab', { name: '분포 · 히스토그램' }));
+    await chooseFromMenu('분포 · 히스토그램 동작', '아래로 나누기');
+    await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
+  }
+
+  it.each(['path', 'URL'])('keeps an explicit menu split through a %s round trip', async route => {
+    const view = render(shell(<Scenario />));
+    await splitDistribution();
+    if (route === 'URL') {
+      view.unmount();
+      const away = mountWorkspace({ panels: common, initialPreset, presets });
+      await ready();
+      await userEvent.click(screen.getByRole('tab', { selected: false }));
+      await settle();
+      away.unmount();
+      expect(JSON.parse(storage.getItem(KEY())!).layout.panels).toEqual(['trend', 'chart']);
+      render(shell(<Scenario />));
+    } else {
+      await userEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
+      await waitFor(() => expect(groups()).toEqual([['chart', 'trend']]));
+      await userEvent.click(screen.getByRole('button', { name: 'PM1 단계로 이동' }));
+    }
+    await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
+  });
+
+  it('marks a Dockview drop in fit mode and restores the dropped panel on return', async () => {
+    render(shell(<Scenario />));
+    await ready();
+    const dock = dockProps.current as NonNullable<typeof dockProps.current> & { onPanelDrop?: (id: string, anchor: string) => void };
+    act(() => {
+      dock.onPanelDrop?.('distribution', 'trend');
+      dock.onLayoutChange({ type: 'branch', dir: 'row', sizes: [50, 50], children: [
+        { type: 'group', panels: ['trend', 'chart'], active: 'trend' },
+        { type: 'group', panels: ['distribution'], active: 'distribution' },
+      ] });
+    });
+    await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
+    await userEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
+    await waitFor(() => expect(groups()).toEqual([['chart', 'trend']]));
+    await userEvent.click(screen.getByRole('button', { name: 'PM1 단계로 이동' }));
+    await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
+  });
+
+  it('SDK Delete clears the remembered placement and mark before the panel ID is reused', async () => {
+    const view = render(shell(<Scenario withPeer />));
+    await ready();
+    await userEvent.click(screen.getByRole('tab', { name: '분포 · 히스토그램' }));
+    await chooseFromMenu('분포 · 히스토그램 동작', '아래로 나누기');
+    await userEvent.click(screen.getByRole('tab', { name: '다른 분석' }));
+    await chooseFromMenu('다른 분석 동작', '아래로 나누기');
+    await userEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
+    await userEvent.click(screen.getByRole('button', { name: 'PM1 분포만 이동' }));
+    await userEvent.click(screen.getByRole('tab', { name: '분포 · 히스토그램' }));
+    await chooseFromMenu('분포 · 히스토그램 동작', '삭제');
+    await waitFor(() => expect(groups()).toEqual([['chart', 'trend']]));
+    view.unmount();
+    const persisted = JSON.parse(storage.getItem(KEY())!);
+    expect(persisted.movedPanels ?? {}).not.toHaveProperty('distribution');
+    expect(persisted.movedPanels).toHaveProperty('peer');
+    expect(JSON.stringify(persisted.keptPlacements)).toContain('peer');
+    expect(JSON.stringify(persisted.keptPlacements)).not.toContain('distribution');
+    render(shell(<Scenario />));
+    await ready();
+    expect(groups()).toEqual([['chart', 'distribution', 'trend']]);
+  });
+});
