@@ -1,11 +1,13 @@
-// #1445 d — the pure domain of the validation request queue: state table,
+// #1445 d — the pure domain of the validation request queue: state table (and its drift against the guard trigger SQL),
 // verdict, run window, result payload checks, read params and action inputs. No DB.
+
+import { readFileSync, readdirSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
 import { parseExcerptParams, parseRequestListParams, parseRuleResultParams } from '../domain/queue-params.js';
 import { parseQueueInput } from '../domain/queue-input.js';
-import { REQUEST_STATES, canMoveRequest, isTerminalRequest, stateAfterLeaseExpiry } from '../domain/request-states.js';
+import { LEGAL_REQUEST_PAIRS, REQUEST_STATES, canMoveRequest, isTerminalRequest, stateAfterLeaseExpiry } from '../domain/request-states.js';
 import { parseResultBody } from '../domain/result-payload.js';
 import { DEFAULT_RUN_WINDOW, isWithinRunWindow, parseRunWindow } from '../domain/run-window.js';
 import { type RULE_RESULTS, computeVerdict } from '../domain/verdict.js';
@@ -51,6 +53,20 @@ describe('request state table', () => {
     expect(stateAfterLeaseExpiry(1, 3)).toBe('queued');
     expect(stateAfterLeaseExpiry(2, 3)).toBe('queued');
     expect(stateAfterLeaseExpiry(3, 3)).toBe('expired');
+  });
+
+  it('LEGAL_REQUEST_PAIRS equals the guard trigger SQL (drift)', () => {
+    const dir = new URL('../../../../migrations/', import.meta.url);
+    const file = readdirSync(dir).sort().reverse().find((f) => f.endsWith('.sql') && readFileSync(new URL(f, dir), 'utf8').includes('log_lifecycle.request_guard()'));
+    expect(file).toBeDefined();
+    const sql = readFileSync(new URL(file as string, dir), 'utf8');
+    const block = /-- LEGAL_REQUEST_PAIRS begin\n([\s\S]*?)-- LEGAL_REQUEST_PAIRS end/.exec(sql)?.[1] ?? '';
+    const fromSql: Record<string, string[]> = {};
+    for (const m of block.matchAll(/OLD\.state = '(\w+)' AND NEW\.state IN \(([^)]*)\)/g)) {
+      fromSql[m[1] as string] = [...(m[2] as string).matchAll(/'(\w+)'/g)].map((x) => x[1] as string);
+    }
+    expect(Object.keys(fromSql).sort()).toEqual(REQUEST_STATES.filter((s) => LEGAL_REQUEST_PAIRS[s].length > 0).sort());
+    for (const s of REQUEST_STATES) if (LEGAL_REQUEST_PAIRS[s].length > 0) expect(fromSql[s], s).toEqual([...LEGAL_REQUEST_PAIRS[s]]);
   });
 });
 

@@ -1,5 +1,5 @@
 // #1808 H3: the issue state table, its required inputs, the derivation of the current state, the single permission rule,
-// and the drift between the domain states and the CHECK SQL of its migration.
+// and the drift between LEGAL_ISSUE_PAIRS and the guard trigger / CHECK SQL of its migration.
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseValidationIssueInput } from '../domain/validation-issue-input.js';
@@ -97,13 +97,22 @@ describe('changeState input', () => {
   });
 });
 
-describe('validation issue states vs the migration CHECK', () => {
+describe('LEGAL_ISSUE_PAIRS vs the migration SQL (drift)', () => {
   const dir = new URL('../../../../migrations/', import.meta.url);
   const file = readdirSync(dir).find((f) => f.endsWith('.sql') && readFileSync(new URL(f, dir), 'utf8').includes('log_lifecycle.validation_issue_transition_guard()'));
   const text = () => readFileSync(new URL(file as string, dir), 'utf8');
 
   it('finds the migration', () => {
     expect(file).toBeDefined();
+  });
+  it('the guard trigger lists exactly the same from -> to pairs', () => {
+    const block = /-- LEGAL_ISSUE_PAIRS begin\n([\s\S]*?)-- LEGAL_ISSUE_PAIRS end/.exec(text())?.[1] ?? '';
+    const fromSql: Record<string, string[]> = {};
+    for (const m of block.matchAll(/NEW\.from_state = '(\w+)' AND NEW\.to_state IN \(([^)]*)\)/g)) {
+      fromSql[m[1] as string] = [...(m[2] as string).matchAll(/'(\w+)'/g)].map((x) => x[1] as string);
+    }
+    expect(Object.keys(fromSql).sort()).toEqual(ISSUE_STATES.filter((s) => LEGAL_ISSUE_PAIRS[s].length > 0).sort());
+    for (const state of ISSUE_STATES) expect(fromSql[state] ?? [], state).toEqual([...LEGAL_ISSUE_PAIRS[state]]);
   });
   it('the state CHECK lists the states in the domain order', () => {
     const list = /"validation_issue_transition_state_check" CHECK \([^)]*?in \(([^)]*)\)/.exec(text())?.[1] ?? '';
