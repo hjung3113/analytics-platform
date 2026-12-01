@@ -26,7 +26,6 @@ import {
 } from './domain/lifecycle-input.js';
 import { canSetStage, isOpenStage, reopenTarget } from './domain/stage-transitions.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
-import { requireStillAuthorized } from './post-lock-recheck.js';
 import {
   OPEN_PROJECT_CONSTRAINT,
   type ProjectPatch,
@@ -131,6 +130,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
   const projectCreate: MenuActionDeclaration = {
     spec: base('projectCreate', 'none'),
     authorize,
+    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('projectCreate', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
@@ -140,10 +140,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
       if (!model.active) throw invalid({ path: ['modelId'], code: 'inactive' });
       const softwareId = value.softwareId ?? null;
       if (softwareId !== null) await checkSoftware(tx, ws, value.modelId, softwareId, actor.actor_id);
-      const ownerVisible = await lockOwnerAccess(tx, viewerOf(actor), { ownerModelId: value.modelId, ownerSoftwareId: softwareId });
-      // The owner share lock can wait on a catalog writer.
-      await requireStillAuthorized(authorize, actor, tx);
-      if (!ownerVisible) throw invalid({ path: [softwareId ? 'softwareId' : 'modelId'], code: 'not_found' });
+      if (!(await lockOwnerAccess(tx, viewerOf(actor), { ownerModelId: value.modelId, ownerSoftwareId: softwareId }))) throw invalid({ path: [softwareId ? 'softwareId' : 'modelId'], code: 'not_found' });
       if (!(await actorInWorkspace(tx, ws, value.ownerActorId))) throw invalid({ path: ['ownerActorId'], code: 'not_found' });
 
       const project = await mapUnique(
@@ -189,6 +186,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
   const projectSetStage: MenuActionDeclaration = {
     spec: base('projectSetStage', 'version'),
     authorize,
+    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('projectSetStage', input),
     currentVersion,
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
@@ -224,6 +222,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
   const projectReopen: MenuActionDeclaration = {
     spec: base('projectReopen', 'version'),
     authorize,
+    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('projectReopen', input),
     currentVersion,
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
@@ -258,6 +257,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
   const projectUpdate: MenuActionDeclaration = {
     spec: base('projectUpdate', 'version'),
     authorize,
+    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('projectUpdate', input),
     currentVersion,
     async handle(tx, actor, input): Promise<ActionHandlerResult> {

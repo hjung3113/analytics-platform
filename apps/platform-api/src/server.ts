@@ -1211,6 +1211,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     db: dbHandle.db,
     registry: menuRegistry,
     sessionVersionOf: menuSessionVersionOf,
+    tokenIsActive: apiTokenService.isActive,
   });
   // The validation request queue worker REST (#1445 d, ADR-0117): token-only, `validation.worker` scope.
   await app.register(workerRoutes, {

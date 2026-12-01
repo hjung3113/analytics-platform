@@ -17,6 +17,7 @@ import { loginAs } from '../../../test-support/auth.js';
 import { devLogExplorerServerOptions } from '../../../test-support/log-explorer-dev-assembly.js';
 import { hashToken } from '../../api-tokens/token-format.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
+import { afterLockWait } from '../../log-lifecycle/__tests__/vf-test-locks.js';
 import { createSyntheticScenario, sampleSetOf, syntheticFixture } from '../adapters/synthetic/index.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -925,4 +926,28 @@ describe.skipIf(!runIntegration)('log explorer evidence handoff (#1474 X-h)', ()
     });
   });
 
+  // #3431 F7: the Round intake re-judges only the receiver right after the Round wait; the handoff's own right is judged at commit.
+  describe('a right revoked while the handoff waits for the Round row (#3431)', () => {
+    it.each([
+      ['explorer.handoff', 'forbidden', []],
+      ['lifecycle.round.manage', 'invalid', ['target:forbidden']],
+    ] as const)('revoking %s answers %s and writes nothing on either side', async (capability, outcome, errors) => {
+      const who = await person(['explorer.investigate', 'explorer.handoff', 'lifecycle.round.manage']);
+      const s = await seed([REF(31)], who);
+      const roundId = await makeRound();
+      const before = await inv(s.id);
+      const res = await afterLockWait(
+        migrate.pool,
+        ['select 1 from log_lifecycle.validation_round where id = $1 for update', [roundId]],
+        () => act('evidenceHandoff', { id: s.id, refs: KEYS(s.refs), target: toRound(roundId) }, { who, expectedVersion: s.version }),
+        () => sql('delete from permission.permission_grants where actor_id = $1 and capability = $2', [who.id, capability]),
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe(outcome);
+      expect(fe(res)).toEqual(errors);
+      expect(await roundRefs(roundId)).toEqual([]);
+      expect(await inv(s.id)).toEqual(before);
+      expect(await handoffAudit(s.id)).toEqual([]);
+      expect((await sql("select 1 from core.audit_log where subject_id = $1 and event_type like 'lifecycle.%'", [roundId])).rows).toEqual([]);
+    });
+  });
 });

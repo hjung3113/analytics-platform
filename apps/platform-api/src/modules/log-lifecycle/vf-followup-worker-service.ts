@@ -15,13 +15,15 @@ import {
   admitVfFollowupResult, completeVfFollowup, lockVfWorkerFollowup, requireVfAttemptOwner,
   requireVfFollowupTarget, requireVfRemergeBase, requireVfWorkerWriteAccess, vfWorkerTargetNotFound,
 } from './vf-followup-admission.js';
-import { requireActiveWorkerToken, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
+import { createWorkerWrite, requireActiveWorkerToken, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
 
 const invalidOutcome = (code: string) =>
   new HttpError('validation.failed', 'VF result refused', { fields: [{ path: ['outcome'], code }] });
 
 export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
   const audit = createAuditService();
+  // Each transaction ends with the token judgment as its last statement (#3431); see `createWorkerWrite`.
+  const workerWrite = createWorkerWrite(deps);
 
   async function claim(caller: TokenWorkerCaller, raw: unknown) {
     const parsed = parseVfFollowupClaim(raw);
@@ -39,7 +41,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
   }
 
   async function claimAvailable(caller: TokenWorkerCaller) {
-    return deps.db.transaction(async (tx) => {
+    return workerWrite(caller, async (tx) => {
       const { workspaceId, actorId, tokenId } = caller;
       const writtenRequestIds = new Set<string>();
       for (const { id } of await expiredVfFollowupIds(tx, caller)) {
@@ -94,7 +96,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     const parsed = parseVfFollowupHeartbeat(raw);
     if (!parsed.success) throw new HttpError('validation.failed', 'VF heartbeat refused', { fields: parsed.fields });
     const { attemptNo } = parsed.data;
-    return deps.db.transaction(async (tx) => {
+    return workerWrite(caller, async (tx) => {
       const { requestId } = await requireVfFollowupTarget(tx, caller, id);
       const row = await lockVfWorkerFollowup(tx, caller, id, requestId, deps.tokenIsActive);
       requireVfAttemptOwner(row, caller.actorId, attemptNo);
@@ -114,7 +116,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     const { attemptNo, outcome } = input;
     const resultDigest = vfFollowupResultDigest(input);
 
-    return deps.db.transaction(async (tx) => {
+    return workerWrite(caller, async (tx) => {
       const { requestId } = await requireVfFollowupTarget(tx, caller, id);
       if (outcome === 'unchanged') {
         const request = await lockVfOriginalRequest(tx, caller, requestId);

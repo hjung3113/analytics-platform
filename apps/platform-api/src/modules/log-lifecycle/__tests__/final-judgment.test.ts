@@ -1,0 +1,125 @@
+// #3431: every log-lifecycle write transaction ends with one authority judgment. Worker writes run through `workerWrite`
+// (token judged as the last statement); menu actions declare `authorizeAtCommit` (judged by the dispatcher after the
+// idempotency record). These tests pin the wrapper, the opt-in of every declaration, and that no worker service opens its
+// own transaction around the wrapper.
+import { readFileSync } from 'node:fs';
+
+import { describe, expect, it, vi } from 'vitest';
+
+import { HttpError } from '../../../lib/errors.js';
+import { logDatasetsContribution } from '../../log-datasets/index.js';
+import { investigationContribution } from '../../log-explorer/index.js';
+import type { MenuActionDeclaration } from '../../menu-dispatch/types.js';
+import { logLifecycleContribution } from '../index.js';
+import { AttemptNotSucceededError } from '../opinion-service.js';
+import { LeaseLostError } from '../queue-service.js';
+import { createWorkerWrite, untouched } from '../worker-token.js';
+
+const caller = { workspaceId: 'w', actorId: 'a', tokenId: 't' };
+
+function harness(active: boolean) {
+  const events: string[] = [];
+  let rolledBack = false;
+  const tx = { marker: 'tx' };
+  const db = {
+    transaction: async (fn: (handle: typeof tx) => Promise<unknown>) => {
+      try {
+        return await fn(tx);
+      } catch (error) {
+        rolledBack = true;
+        throw error;
+      }
+    },
+  };
+  const tokenIsActive = vi.fn(async (tokenId: string, handle: unknown) => {
+    events.push(`token:${tokenId}:${handle === tx ? 'tx' : 'other'}`);
+    return active;
+  });
+  const workerWrite = createWorkerWrite({ db: db as never, tokenIsActive });
+  return { workerWrite, events, tokenIsActive, rolledBack: () => rolledBack };
+}
+
+describe('workerWrite (#3431)', () => {
+  it('judges the token on the transaction after the work, as its last statement', async () => {
+    const h = harness(true);
+    const out = await h.workerWrite(caller, async () => {
+      h.events.push('work');
+      return 7;
+    });
+    expect(out).toBe(7);
+    expect(h.events).toEqual(['work', 'token:t:tx']);
+  });
+
+  it('an inactive token after the work answers 401 auth.token_invalid and rolls the work back', async () => {
+    const h = harness(false);
+    await expect(h.workerWrite(caller, async () => 'written')).rejects.toMatchObject({ code: 'auth.token_invalid' });
+    expect(h.rolledBack()).toBe(true);
+  });
+
+  it.each([
+    ['HttpError', () => new HttpError('not_found.record', 'gone')],
+    ['LeaseLostError', () => new LeaseLostError()],
+    ['AttemptNotSucceededError', () => new AttemptNotSucceededError()],
+  ])('a domain refusal (%s) is answered 401 when the token is no longer active', async (_name, refusal) => {
+    const h = harness(false);
+    await expect(h.workerWrite(caller, async () => { throw refusal(); })).rejects.toMatchObject({ code: 'auth.token_invalid' });
+  });
+
+  it('a domain refusal with an active token is rethrown as it was', async () => {
+    const h = harness(true);
+    const refusal = new LeaseLostError();
+    await expect(h.workerWrite(caller, async () => { throw refusal; })).rejects.toBe(refusal);
+  });
+
+  it('a domain refusal mapped from a database error keeps its answer: the aborted transaction cannot be judged', async () => {
+    const h = harness(true);
+    h.tokenIsActive.mockRejectedValueOnce(Object.assign(new Error('current transaction is aborted'), { code: '25P02' }));
+    const refusal = new HttpError('conflict.stale_write', 'duplicate');
+    await expect(h.workerWrite(caller, async () => { throw refusal; })).rejects.toBe(refusal);
+    expect(h.rolledBack()).toBe(true);
+  });
+
+  it('any other error is rethrown untouched, without a token lookup (the transaction may be aborted)', async () => {
+    const h = harness(false);
+    const broken = new Error('deadlock detected');
+    await expect(h.workerWrite(caller, async () => { throw broken; })).rejects.toBe(broken);
+    expect(h.tokenIsActive).not.toHaveBeenCalled();
+  });
+
+  it('untouched(value) skips the judgment: a poll that wrote nothing and waited on nothing', async () => {
+    const h = harness(false);
+    expect(await h.workerWrite(caller, async () => untouched(null))).toBeNull();
+    expect(h.tokenIsActive).not.toHaveBeenCalled();
+  });
+});
+
+describe('every log-lifecycle action, suiteRun and evidenceHandoff declare authorizeAtCommit (#3431)', () => {
+  // Contribution factories only build declarations; none touches its deps until a request runs.
+  const stubDeps = { db: {}, checkService: {} } as never;
+  const actionsOf = (contribution: { actions?: readonly MenuActionDeclaration[] }) => contribution.actions ?? [];
+  const lifecycle = actionsOf(logLifecycleContribution(stubDeps));
+  const opted = [
+    ...lifecycle,
+    ...actionsOf(logDatasetsContribution(stubDeps)).filter((a) => a.spec.id === 'logDataset.suiteRun'),
+    ...actionsOf(investigationContribution({ db: {}, checkService: {}, handoff: {} } as never)).filter((a) => a.spec.id === 'logExplorer.evidenceHandoff'),
+  ];
+
+  it('covers the two public-port callers', () => {
+    expect(opted.map((a) => a.spec.id)).toEqual(expect.arrayContaining(['logDataset.suiteRun', 'logExplorer.evidenceHandoff']));
+    expect(lifecycle.length).toBeGreaterThan(10);
+  });
+
+  it.each(opted.map((a) => [a.spec.id, a] as const))('%s', (_id, declaration) => {
+    expect(typeof declaration.authorizeAtCommit).toBe('function');
+  });
+});
+
+describe('worker services open no transaction of their own (#3431)', () => {
+  const services = ['queue-service.ts', 'opinion-service.ts', 'diagnostic-service.ts', 'vf-followup-worker-service.ts', 'vf-review-snapshot-service.ts'];
+
+  it.each(services)('%s writes only through workerWrite', (file) => {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    expect(source).not.toMatch(/\.db\.transaction\(/);
+    expect(source).toMatch(/workerWrite\(/);
+  });
+});

@@ -39,15 +39,17 @@ export async function expectVfResponseBeforeLock<T>(pool: Pool, [sql, args]: Loc
 /** Run a scenario while the named PostgreSQL row lock is held, with observable handoffs. */
 export async function whileVfLockHeld<T>(
   pool: Pool, [sql, args]: Lock,
-  run: (lock: { client: PoolClient; waitForBlocked: (count: number) => Promise<void>; release: () => Promise<void> }) => Promise<T>,
+  run: (lock: { client: PoolClient; waitForBlocked: (count: number) => Promise<void>; release: () => Promise<void>; commit: () => Promise<void> }) => Promise<T>,
 ): Promise<T> {
   const client = await pool.connect();
   let released = false;
-  const release = async () => {
+  const end = async (statement: 'commit' | 'rollback') => {
     if (released) return;
     released = true;
-    await client.query('rollback');
+    await client.query(statement);
   };
+  const release = () => end('rollback');
+  const commit = () => end('commit');
   try {
     await client.query('begin');
     const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
@@ -62,7 +64,7 @@ export async function whileVfLockHeld<T>(
         expect(defined(waiting.rows[0]).count, 'requests blocked on the held row').toBe(count);
       }, { timeout: LOCK_OBSERVATION_MS, interval: 20 });
     };
-    return await run({ client, waitForBlocked, release });
+    return await run({ client, waitForBlocked, release, commit });
   } finally {
     try {
       await release();
@@ -74,16 +76,21 @@ export async function whileVfLockHeld<T>(
 
 /**
  * Start `call` behind the held lock, run `whileBlocked` once PostgreSQL shows the call waiting on it (a revoke, a hide),
- * then release the lock and return the call's answer: the shape of every post-lock re-check test (#3431).
+ * then end the holder and return the call's answer: the shape of every post-lock re-check test (#3431). The holder rolls back
+ * by default; `holder: 'commit'` commits it after `whileBlocked`, for a wait that only ends in the caller's favour when the
+ * holder's write lands (a partial unique index slot freed by a close).
  */
-export async function afterLockWait<T>(pool: Pool, lock: Lock, call: () => Promise<T>, whileBlocked: () => Promise<unknown>): Promise<T> {
-  return whileVfLockHeld(pool, lock, async ({ waitForBlocked, release }) => {
+export async function afterLockWait<T>(
+  pool: Pool, lock: Lock, call: () => Promise<T>, whileBlocked: () => Promise<unknown>, opts: { holder?: 'commit' | 'rollback' } = {},
+): Promise<T> {
+  return whileVfLockHeld(pool, lock, async ({ waitForBlocked, release, commit }) => {
     const pending = call();
     // Observed below; this only keeps a refusal from surfacing as unhandled while the lock is still held.
     pending.catch(() => undefined);
     try {
       await waitForBlocked(1);
       await whileBlocked();
+      if (opts.holder === 'commit') await commit();
     } finally {
       await release();
     }

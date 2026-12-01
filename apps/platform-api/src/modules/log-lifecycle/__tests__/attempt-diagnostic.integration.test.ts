@@ -425,5 +425,24 @@ describe.skipIf(!runIntegration)('attempt diagnostics (#1815 B1)', { timeout: 30
       expect(res.json().code).toBe('not_found.record');
       expect(await written(s.requestId, s.attemptId)).toEqual(before);
     });
+
+    it('F1: a write waiting on the worker actor row (diagnostic insert) is 401 when the token is revoked meanwhile', async () => {
+      const s = await succeeded();
+      const actorId = (
+        await sql(`insert into core.actors (workspace_id, external_id, email, display_name, role_level, actor_type) values ($1,$2,$3,$2,'user','system') returning id`, [WORKSPACE_ID, `${TAG}-sys-f1`, `${TAG}-sys-f1@local`])
+      ).rows[0].id as string;
+      actorIds.push(actorId);
+      const token = await issueServiceToken(actorId, ['validation.worker']);
+      const before = await written(s.requestId, s.attemptId);
+      const res = await afterLockWait(
+        migrate.pool,
+        rowLock('core.actors', 'id', actorId),
+        () => write(s.requestId, document(), token),
+        () => sql('update core.api_tokens set revoked_at = now() where secret_hash = $1', [hashToken(token)]),
+      );
+      expect(res.statusCode, res.body).toBe(401);
+      expect(res.json().code).toBe('auth.token_invalid');
+      expect(await written(s.requestId, s.attemptId)).toEqual(before);
+    });
   });
 });

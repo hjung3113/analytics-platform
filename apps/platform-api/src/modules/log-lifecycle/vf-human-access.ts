@@ -28,6 +28,8 @@ export function vfHumanAccess(
   }
 
   return {
+    /** The capability and human part alone, without the target read: the action's `authorizeAtCommit` (#3431). */
+    canAct,
     async authorize(actor: PlatformActor, tx: Tx, input?: Record<string, unknown>) {
       if (!await canAct(tx, actor)) return false;
       const id = vfRowId.safeParse(input?.[target.idKey]);

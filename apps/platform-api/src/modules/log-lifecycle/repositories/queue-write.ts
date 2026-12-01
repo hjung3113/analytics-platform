@@ -175,9 +175,10 @@ export interface ExpiredLease {
 /**
  * Lease expiry (decision 4), run on every claim call: each claimed request whose lease ended goes back to `queued`
  * (attempt_count / max_attempts left) or to `expired`; its running attempt ends `lease_expired`. `skip locked`, so two
- * claim calls never wait on each other and never expire a row twice.
+ * claim calls never wait on each other and never expire a row twice. `candidates` counts the due rows found: with none, the call
+ * locked nothing and waited on nothing (the per-row Round owner lock runs only for a found row).
  */
-export async function requeueExpiredLeases(tx: Tx, workspaceId: string, viewer: Viewer, limit = 50): Promise<ExpiredLease[]> {
+export async function requeueExpiredLeases(tx: Tx, workspaceId: string, viewer: Viewer, limit = 50): Promise<{ candidates: number; expired: ExpiredLease[] }> {
   const due = await tx
     .select()
     .from(q)
@@ -206,7 +207,7 @@ export async function requeueExpiredLeases(tx: Tx, workspaceId: string, viewer: 
       .where(and(eq(a.requestId, row.id), eq(a.attemptNo, row.attemptCount), eq(a.outcome, 'running')));
     out.push({ requestId: row.id, attemptNo: row.attemptCount, to });
   }
-  return out;
+  return { candidates: due.length, expired: out };
 }
 
 /** What a request is for, with the sample list the worker must use: a Round's, or the one pinned on a suite subject. */
@@ -244,15 +245,15 @@ export async function subjectOf(tx: Tx, workspaceId: string, request: RequestRow
 /**
  * The claim (decision 3): lock the highest-priority, oldest `queued` request that is due, whose round is still open and
  * that may run now (`windowOpen`, or the request is `immediate`) with `for update skip locked`; move it to `claimed`,
- * set the lease, and open the attempt. Null = nothing claimable. A request cannot hold two leases: the state is the
- * judge and the row is locked.
+ * set the lease, and open the attempt. `claimed` null = nothing claimable. A request cannot hold two leases: the state is the
+ * judge and the row is locked. `candidate` false = no row was found, so the call locked nothing and waited on nothing.
  */
 export async function claimNext(
   tx: Tx,
   workspaceId: string,
   worker: { actorId: string; tokenId: string | null },
   opts: { windowOpen: boolean; leaseSeconds: number },
-): Promise<Claimed | null> {
+): Promise<{ candidate: boolean; claimed: Claimed | null }> {
   // Lock only the request row: Postgres rejects the schema-qualified name Drizzle writes after `for update of`, and a
   // plain `for update` over the join would also lock the round row (blocking a round close). The open-round test is
   // an `exists`, so the round row is read without a lock.
@@ -272,9 +273,9 @@ export async function claimNext(
     .orderBy(desc(q.priority), asc(q.createdAt), asc(q.id))
     .limit(1)
     .for('update', { skipLocked: true });
-  if (!locked) return null;
+  if (!locked) return { candidate: false, claimed: null };
   const subject = await subjectOf(tx, workspaceId, locked, { workspaceId, actorId: worker.actorId });
-  if (!subject) return null;
+  if (!subject) return { candidate: true, claimed: null };
   const found = { request: locked, subject };
   const attemptNo = found.request.attemptCount + 1;
   const [request] = await tx
@@ -303,7 +304,7 @@ export async function claimNext(
     })
     .returning();
   if (!request || !attempt) throw new Error('claim wrote no row');
-  return { request, attempt, subject: found.subject };
+  return { candidate: true, claimed: { request, attempt, subject: found.subject } };
 }
 
 export async function getAttempt(tx: Tx, requestId: string, attemptNo: number): Promise<AttemptRow | null> {

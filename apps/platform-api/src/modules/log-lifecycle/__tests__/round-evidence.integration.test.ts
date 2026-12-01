@@ -455,4 +455,30 @@ describe.skipIf(!runIntegration)('log lifecycle manual validation attachment (#1
     expect((await sql("select 1 from core.entity_links where target_type = 'validation_round' and target_id = $1", [round.roundId])).rows).toEqual([]);
     expect((await sql("select 1 from core.audit_log where event_type = 'lifecycle.round.evidence_attached' and subject_id = $1", [round.roundId])).rows).toEqual([]);
   });
+
+  // Review round 1 (F2): after the Round row the attach still waits on the attachment row and on the Entity Link tuple lock.
+  it.each(['attachment row', 'entity link lock'] as const)('a round right revoked while the attach waits on the %s is forbidden; nothing is linked or audited (#3431)', async (wait) => {
+    const round = await makeRound();
+    const who = await person('developer');
+    await sql(
+      `insert into permission.permission_grants (workspace_id, actor_id, capability, managed_system_id, granted_by_actor_id) values ($1,$2,'lifecycle.round.manage',null,$3)`,
+      [WORKSPACE_ID, who.id, admin.id],
+    );
+    const id = await upload(who);
+    const tuple = JSON.stringify([WORKSPACE_ID, 'manual_validation_attachment', id, 'validation_round', round.roundId, 'evidence_of'].map((v) => v.toLowerCase()));
+    const lock = wait === 'attachment row'
+      ? (['select 1 from voc.voc_attachments where id = $1 for update', [id]] as const)
+      : (['select pg_advisory_xact_lock(hashtextextended($1::text, 740))', [tuple]] as const);
+    const res = await afterLockWait(
+      migrate.pool,
+      lock,
+      () => act('roundEvidenceAttach', { roundId: round.roundId, attachmentIds: [id] }, who),
+      () => sql("update permission.permission_grants set revoked_at = now(), revoked_by_actor_id = $2 where actor_id = $1 and capability = 'lifecycle.round.manage'", [who.id, admin.id]),
+    );
+    expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+    expect((await attachmentRow(id)).parent_kind).toBeNull();
+    expect((await sql("select 1 from core.entity_links where target_type = 'validation_round' and target_id = $1", [round.roundId])).rows).toEqual([]);
+    expect((await sql("select 1 from core.audit_log where event_type = 'lifecycle.round.evidence_attached' and subject_id = $1", [round.roundId])).rows).toEqual([]);
+    expect((await sql('select 1 from core.idempotency_keys where actor_id = $1', [who.id])).rows).toEqual([]);
+  });
 });

@@ -6,19 +6,19 @@ import { AttemptNotSucceededError } from './opinion-service.js';
 import { diagnosticDocument, diagnosticTotals, insertDiagnostic } from './repositories/diagnostic-write.js';
 import { ruleResultIdsByRuleId } from './repositories/opinion-write.js';
 import { getAttempt, lockRequest, subjectOf } from './repositories/queue-write.js';
-import { requireActiveWorkerToken, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
+import { createWorkerWrite, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
 import { ruleResults } from '../../db/schema/log-lifecycle.js';
 import { and, eq } from 'drizzle-orm';
 
 export function createDiagnosticService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
   const audit = createAuditService();
+  // The token is judged as the transaction's last statement: a revocation during any wait answers 401 and writes nothing (#3431).
+  const workerWrite = createWorkerWrite(deps);
   return { async record(caller: TokenWorkerCaller, requestId: string, attemptNo: number, raw: unknown) {
-    return deps.db.transaction(async (tx) => {
+    return workerWrite(caller, async (tx) => {
       const request = await lockRequest(tx, caller.workspaceId, requestId, caller, true);
       if (!request) throw new HttpError('not_found.record', 'validation request not found');
       const attempt = await getAttempt(tx, request.id, attemptNo);
-      // The attempt row is the last lock: a token revoked during either wait answers 401 and writes nothing (#3431).
-      await requireActiveWorkerToken(deps.tokenIsActive, caller.tokenId, tx);
       if (!attempt) throw new HttpError('not_found.record', 'attempt not found');
       if (attempt.outcome !== 'succeeded') throw new AttemptNotSucceededError('diagnostics attach to a succeeded attempt only');
       const subject = await subjectOf(tx, caller.workspaceId, request, caller);
