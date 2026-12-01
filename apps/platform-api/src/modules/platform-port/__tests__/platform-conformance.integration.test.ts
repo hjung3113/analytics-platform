@@ -153,6 +153,8 @@ const INLINE_SPECS: AnyEndpointSpec[] = [
   serverSpec('logExplorer.evidenceLinks', 'log-explorer', 'platform:view', ['fileRef', 'line', 'fileSha256', 'page', 'pageSize']),
   serverSpec('logExplorer.usage', 'log-explorer', 'console:access', ['day']),
   serverSpec('logLifecycle.vfReviewItems', 'log-model-round', 'platform:view', ['roundId', 'requestId', 'attemptId', 'itemId', 'filter', 'exceptions', 'limit', 'cursor']),
+  serverSpec('logLifecycle.vfDefects', 'log-defects', 'platform:view', ['limit', 'cursor', 'modelId', 'period', 'order', 'reconfirmCursor']),
+  serverSpec('logLifecycle.vfMyQueue', 'log-my-queue', 'platform:view', ['limit', 'cursor', 'order']),
 ];
 /** Reads only an admin session passes (`console:access` is the workspace-admin rule); the pool's developers cannot. */
 const ADMIN_ONLY_ENDPOINTS: readonly string[] = ['logExplorer.usage'];
@@ -246,6 +248,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.validationIssueHistory': { issueId: NO_ROW },
   'logLifecycle.roundDiscussion': { roundId: NO_ROW },
   'logLifecycle.vfReviewItems': { roundId: NO_ROW, requestId: NO_ROW, attemptId: NO_ROW },
+  'logLifecycle.vfDefects': {},
   'logLifecycle.diagnostics': { attemptId: NO_ROW, page: 0, pageSize: 25 },
   'logLifecycle.diagnosticItem': { attemptId: NO_ROW, producer: 'conformance', itemKey: 'item-0' },
   'logLifecycle.evidenceStates': { ruleResultId: NO_ROW },
@@ -304,6 +307,9 @@ const MENU_LEFT_OUT: Readonly<Record<string, string>> = {
   // The picker is judged by `knowledge.catalog.manage` (it lists Revisions only for a catalog manager); the kit's granted account holds
   // platform:view only and is answered `forbidden`, where the kit expects `ok` or `empty`.
   'logKnowledge.topViewRevisionOptions': 'the picker needs knowledge.catalog.manage; the kit\'s platform:view-only granted account answers forbidden, the kit wants ok or empty',
+  // The entry check is the declared platform:view; the handler then requires a human session holding `lifecycle.item.decide`
+  // (ADR-0181 decision 7). The kit's granted account holds platform:view only and is answered `forbidden`.
+  'logLifecycle.vfMyQueue': 'the queue needs lifecycle.item.decide; the kit\'s platform:view-only granted account answers forbidden, the kit wants ok or empty',
   'logKnowledge.importDetail': 'a succeeding sample needs a staged import job (an unknown job answers error not_found, the kit wants ok or empty)',
 };
 
