@@ -34,3 +34,33 @@ it.each(['Panel option', 'Zoom'])('scrolls the docked row to reveal %s on focus'
   expect(button).toHaveFocus();
   expect(row.scrollLeft).toBe(38);
 });
+
+it('uses clipped focus only while the docked chart tools overflow', () => {
+  let notifyResize: (() => void) | undefined;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { notifyResize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+
+  try {
+    mount();
+    const row = screen.getByRole('button', { name: 'Zoom' }).closest<HTMLElement>('[data-dock-chart-tools]')!;
+    let width = 100;
+    Object.defineProperties(row, { clientWidth: { get: () => width }, scrollWidth: { value: 100 } });
+    const clippedFocus = '[&_button:focus-visible]:ring-inset';
+
+    act(() => notifyResize?.());
+    expect(row).not.toHaveClass(clippedFocus);
+
+    width = 60;
+    act(() => notifyResize?.());
+    expect(row).toHaveClass(clippedFocus);
+
+    width = 120;
+    act(() => notifyResize?.());
+    expect(row).not.toHaveClass(clippedFocus);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

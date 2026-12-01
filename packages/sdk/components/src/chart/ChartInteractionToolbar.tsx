@@ -2,7 +2,7 @@ import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { FocusEvent, ReactNode, Ref } from 'react';
 import { Download, MoreHorizontal, Table2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope, useIsTruncated } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DockChartCloseMore, DockChartToolbarWidth, type DockChartLayoutActions } from '../dock/DockChartHead';
 import { useElementSize } from '../state/useElementSize';
@@ -40,6 +40,8 @@ export function ChartInteractionToolbar(p: Props) {
   const handedOffFocus = useRef(false);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const docked = p.dockMaximize !== undefined;
+  const dockToolsRow = useRef<HTMLDivElement>(null);
+  const dockToolsOverflow = useIsTruncated(dockToolsRow);
   const inQueryPanel = useInQueryPanel();
   const layoutActions = p.dockLayoutActions;
   // The pane trigger this ⋯ replaced held focus: take it over unless the user already moved it elsewhere (#3095).
@@ -61,7 +63,7 @@ export function ChartInteractionToolbar(p: Props) {
     {p.heading}
     {/* Docked, the strip scrolls one max-content row: its controls keep their one-line width behind any layout-transparent wrapper (#3312). */}
     {p.start != null && <div data-chart-toolbar-start data-reveal-x={docked ? '' : undefined} inert={p.startInert || undefined}
-      onFocus={docked ? revealDockedTool : undefined} className={cn('flex items-center gap-1', p.compact ? 'min-w-0 flex-1' : 'flex-auto', docked && DOCK_SCROLL_ROW)}>
+      onFocus={docked ? revealDockedTool : undefined} className={cn('flex items-center gap-1', p.compact ? 'min-w-0 flex-1' : 'flex-auto', docked && DOCK_SCROLL_ROW, docked && CLIPPED_FOCUS)}>
       {docked ? <div data-chart-toolbar-row className="flex w-max shrink-0 items-center gap-1">{p.start}</div> : p.start}
     </div>}
     <div role="toolbar" aria-label={m('chartActions')} data-reveal-x={p.compact && !docked ? '' : undefined} className={cn(
@@ -70,10 +72,11 @@ export function ChartInteractionToolbar(p: Props) {
       !p.compact && 'flex-wrap justify-end',
       docked && 'ml-0 grid h-full grid-cols-[minmax(0,1fr)_minmax(min-content,max-content)] grid-rows-1 px-1',
     )}>
-      <div data-reveal-x={docked ? '' : undefined} data-dock-chart-tools={docked ? '' : undefined} data-revealed={docked && p.dockToolsRevealed ? '' : undefined}
+      <div ref={docked ? dockToolsRow : undefined} data-reveal-x={docked ? '' : undefined} data-dock-chart-tools={docked ? '' : undefined} data-revealed={docked && p.dockToolsRevealed ? '' : undefined}
         onFocus={docked ? revealDockedTool : undefined} className={cn('flex items-center gap-1',
           p.compact && !docked && 'shrink-0', !p.compact && 'min-w-0 flex-wrap',
-          docked && DOCK_SCROLL_ROW, docked && 'pointer-events-none min-w-0 p-1 opacity-0 focus-within:opacity-100 [&>*]:shrink-0')}>
+          docked && DOCK_SCROLL_ROW, docked && dockToolsOverflow && CLIPPED_FOCUS,
+          docked && 'pointer-events-none min-w-0 p-1 opacity-0 focus-within:opacity-100 [&>*]:shrink-0')}>
         {p.zoom}{p.brush}{p.reset}{p.compare}{p.annotate}{docked && exportMenu}
       </div>
       {(p.table || p.exportCsv || p.secondary) && <div data-chart-toolbar-tail className={cn(!docked && 'ml-auto', 'flex shrink-0 items-center gap-1')}>
@@ -115,7 +118,7 @@ function ChartMoreScope({ detached, children }: { detached: boolean; children: R
 
 /** Buttons inside a clipping box draw focus inside themselves: the ring inset, and the forced-colors fallback outline (shadows are dropped there) pulled in. */
 const CLIPPED_FOCUS = '[&_button:focus-visible]:ring-inset [&_button:focus-visible]:ring-offset-0 forced-colors:[&_button:focus-visible]:-outline-offset-2';
-const DOCK_SCROLL_ROW = `h-full self-stretch overflow-x-auto overflow-y-hidden scrollbar-none ${CLIPPED_FOCUS}`;
+const DOCK_SCROLL_ROW = 'h-full self-stretch overflow-x-auto overflow-y-hidden scrollbar-none';
 
 function revealDockedTool({ currentTarget, target }: FocusEvent<HTMLDivElement>) {
   if (target instanceof HTMLElement && currentTarget.contains(target)) revealHorizontally(target);
