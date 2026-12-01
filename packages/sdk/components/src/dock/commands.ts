@@ -223,3 +223,71 @@ export function resizeBoundary(tree: DockNode, branchPath: readonly number[], in
   node.sizes[index + 1] = round(total - moved);
   return next;
 }
+
+/**
+ * Replaces the same dock block after a one-child branch has collapsed. A flattened block may be a
+ * consecutive slice of a branch. Match the whole shape and group membership before taking its space.
+ */
+export function replaceDockBlock(tree: DockNode, expected: DockNode, replace: (matched: DockNode) => DockNode): DockNode | undefined {
+  const sameBlock = (node: DockNode, target: DockNode): boolean => {
+    if (node.type === 'group' && target.type === 'group') {
+      return node.panels.length === target.panels.length && target.panels.every(id => node.panels.includes(id));
+    }
+    return node.type === 'branch' && target.type === 'branch' && node.dir === target.dir
+      && node.children.length === target.children.length && node.children.every((child, index) => sameBlock(child, target.children[index]!));
+  };
+  const walk = (node: DockNode): DockNode | undefined => {
+    if (sameBlock(node, expected)) return replace(node);
+    if (node.type === 'group') return undefined;
+    if (expected.type === 'branch' && expected.dir === node.dir) {
+      const length = expected.children.length;
+      const start = node.children.findIndex((_, index) =>
+        expected.children.every((child, offset) => node.children[index + offset] !== undefined && sameBlock(node.children[index + offset]!, child)));
+      if (start >= 0) {
+        const end = start + length;
+        const sizes = node.sizes.slice(start, end);
+        const total = sum(sizes);
+        const matched = { ...node, sizes: sizes.map(size => (size * 100) / total), children: node.children.slice(start, end) };
+        return {
+          ...node,
+          sizes: [...node.sizes.slice(0, start), total, ...node.sizes.slice(end)],
+          children: [...node.children.slice(0, start), replace(matched), ...node.children.slice(end)],
+        };
+      }
+    }
+    for (const [index, child] of node.children.entries()) {
+      const next = walk(child);
+      if (next) return { ...node, children: node.children.map((item, at) => at === index ? next : item) };
+    }
+    return undefined;
+  };
+  const next = walk(tree);
+  return next && canonicalDockTree(next);
+}
+
+/** Put reinserted siblings in branch order without changing the space of any child. */
+export function restoreSiblingOrder(tree: DockNode, dir: Branch['dir'], order: readonly (readonly string[])[]): DockNode {
+  const rank = new Map(order.flatMap((ids, index) => ids.map(id => [id, index] as const)));
+  const present = panelOrder(tree).filter(id => rank.has(id)).length;
+  const walk = (node: DockNode): DockNode => {
+    if (node.type === 'group') return node;
+    const slots = node.children.flatMap((child, index) => {
+      const ids = panelOrder(child).filter(id => rank.has(id));
+      return ids.length ? [{ ids, rank: rank.get(ids[0]!)!, index }] : [];
+    });
+    if (node.dir === dir && slots.length > 1 && slots.reduce((count, slot) => count + slot.ids.length, 0) === present
+      && slots.every(slot => slot.ids.every(id => rank.get(id) === slot.rank))) {
+      const children = [...node.children];
+      const sizes = [...node.sizes];
+      const ordered = [...slots].sort((a, b) => a.rank - b.rank);
+      slots.forEach(({ index }, at) => {
+        const from = ordered[at]!.index;
+        children[index] = node.children[from]!;
+        sizes[index] = node.sizes[from]!;
+      });
+      return { ...node, children, sizes };
+    }
+    return { ...node, children: node.children.map(walk) };
+  };
+  return walk(tree);
+}

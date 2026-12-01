@@ -42,6 +42,7 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'onLay
   mergeChartHead: boolean;
   /** Row mode (see `DockRows`); absent = the layout fills its container. */
   rows?: DockRows;
+  onPanelDrop?: (panelId: string | null, anchor?: string) => void;
   floating?: DockFloating;
 };
 
@@ -266,7 +267,7 @@ function readEngine(api: DockviewApi, stored: DockNode): { tree: DockNode; measu
 
 export default function DockEngine({
   panels, layout, display, interactive, readOnly, maximizedPanelId, visible, minPanelSize, onLayoutChange, onActivate, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, separatorLabel, canDropAt,
-  containerRef, instanceId, rows, floating,
+  containerRef, instanceId, rows, floating, onPanelDrop: trackPanelDrop,
 }: DockEngineProps) {
   const [api, setApi] = useState<DockviewApi | null>(null);
   const apiRef = useRef(api);
@@ -647,14 +648,16 @@ export default function DockEngine({
 
   // A drag from another instance, or one that is not a panel, is refused (the engine already ignores foreign payloads, `viewId` mismatch at
   // main.esm.mjs:11510/11538; this makes the refusal explicit). `onUnhandledDragOver` is never accepted.
-  const onPanelDrop = rows?.onPanelDrop;
+  const onRowPanelDrop = rows?.onPanelDrop;
   const onWillDrop = useCallback((event: DockviewWillDropEvent) => {
     const data = event.getData();
     if (!data || data.viewId !== event.api.id) { event.preventDefault(); return; }
     if (refused(event)) event.preventDefault();
-    // The drop is reported as a layout right after this (before any other drop); the row model needs to know which panel moved.
-    onPanelDrop?.(event.defaultPrevented ? null : data.panelId);
-  }, [onPanelDrop, refused]);
+    // The next layout report needs the moved tab and the group it was dropped beside.
+    const panelId = event.defaultPrevented ? null : data.panelId;
+    if (trackPanelDrop) trackPanelDrop(panelId, event.group?.panels.find(panel => panel.id !== panelId)?.id);
+    else onRowPanelDrop?.(panelId);
+  }, [onRowPanelDrop, trackPanelDrop, refused]);
 
   // A cancelled native drag (Escape) ends with `dragend` on the dragged tab, which is not inside the group showing the preview, so the engine's own
   // `dragend` listeners never hear it and its in-place overlay stays visible. The tab's `dragend` reaches this container (and the window), so every
