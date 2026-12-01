@@ -8,13 +8,18 @@ import { HW_TIME_FILTER_KEYS, HW_TIME_FILTER_NONE } from './useHwTimeFilter';
 export const MOTION_BASIS_KEY = 'motionBasis';
 export const DAY_BASIS_ID = 'day';
 
-/** Drill steps (06 §6.4). The day basis stays addressable while display checks block its endpoint read. */
+/** Drill steps (06 §6.4). Partial Module selections keep the day drill so its panel can offer filter recovery. */
 export const HW_TIME_DRILL = { levels: [
   { key: 'moduleType', label: { ko: 'Module 타입', en: 'Module type' } },
   { key: 'drillMotion', label: { ko: 'Motion', en: 'Motion' }, basisKey: MOTION_BASIS_KEY,
     bases: [{ id: DAY_BASIS_ID, label: (lang: keyof Text) => HW_TIME_NEW_PANEL_MESSAGES.dayBasis[lang] }] },
   { key: 'drillModule', label: { ko: 'Module', en: 'Module' } },
-], resetKeys: ['row', 'focus', 'sort', 'page', 'trend', TREND_RANGE_OUTPUT.key] } satisfies NonNullable<MenuMeta['drill']>;
+], isBasisAvailable: (_key, id, _context, _can, page) => {
+  if (id !== DAY_BASIS_ID) return true;
+  const modules = page.filter(([key]) => key === HW_TIME_FILTER_KEYS.module);
+  // An explicit empty Module selection returns to the previous step (#3347).
+  return modules.length !== 1 || modules[0]?.[1] !== HW_TIME_FILTER_NONE;
+}, resetKeys: ['row', 'focus', 'sort', 'page', 'trend', TREND_RANGE_OUTPUT.key] } satisfies NonNullable<MenuMeta['drill']>;
 
 type SummaryItem = { key: string; label: string; value: string };
 

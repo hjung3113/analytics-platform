@@ -30,7 +30,7 @@ function renderDayLink(checked: string) {
 // #3347: a partial Module selection keeps the day drill; the hierarchy-aware panel shows it unavailable and reads nothing.
 it('keeps the day drill with a partial Module selection and withholds the day read', async () => {
   const readDays = renderDayLink('PM1');
-  expect(await screen.findByText('현재 선택 범위로는 설비 × 날짜 히트맵을 조회할 수 없습니다.')).toBeTruthy();
+  expect(await screen.findByText('PM2 · PM3 · PM4이 표시 조건에서 빠져 있음')).toBeTruthy();
   const params = new URLSearchParams(window.location.search);
   expect([params.get('drillMotion'), params.get('motionBasis')]).toEqual(['Pump', 'day']);
   expect(readDays()).toBe(false);
