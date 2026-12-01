@@ -59,7 +59,8 @@ export async function archiveNotification(id: string): Promise<NotificationDto> 
  * or badge issued it: the client's query defaults give those queries a `meta` hook, and `fetchNotifications` calls it once per
  * response (each page of an infinite list), unless its read was cancelled. Per response, not per cached result: a refetch whose
  * later page fails keeps the old pages in the cache, and the revocation on its first page would otherwise be lost. Registered once
- * per feature client.
+ * per feature client. The `meta` of notification queries is reserved for this hook: a query that sets its own `meta` (even `{}`)
+ * replaces the default and its responses skip the recheck, so a notification query passes the context's `meta` through and adds none.
  */
 export function registerNotificationAdminRecheck(client: QueryClient): void {
   const onRead: NotificationReadHook = (items) => refreshAdminForNotifications(client, items);
