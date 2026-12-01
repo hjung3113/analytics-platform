@@ -29,11 +29,8 @@ describe('app home launcher assembly (#1109)', () => {
     // Cards inside a category follow SPACES (Registry) order, not the membership array order (ADR-0102 decision 1).
     const categoryPaths = HOME_LAUNCHER_GROUPS.map(group => SPACES
       .filter(space => (group.spaces as readonly string[]).includes(space.id))
-      .map(space => {
-        // #2535 picked Models for fresh Log-dev entry while My validation queue is planned.
-        const entryMenuId = space.id === 'log-dev' ? 'log-models' : space.homeMenuId;
-        return registry.menuById(entryMenuId)!.path;
-      }));
+      // #3428 implemented the Log-dev home (My validation queue), so #2535's Models fallback no longer applies.
+      .map(space => registry.menuById(space.homeMenuId)!.path));
     localStorage.setItem('platform:lang', lang);
     const session = testSession([...registry.permissions]);
     const adapter = testAdapter({ session: () => session, menuQuery: async () => ({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' }) });
