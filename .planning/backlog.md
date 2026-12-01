@@ -1,5 +1,6 @@
 # 백로그 — 이슈로 올리지 않은 것
 
+- **미구현 — 메뉴 디스패처의 일반 사후 잠금 재판정 (#3431 T6):** 디스패처는 권리를 처리기 잠금 전(그리고 concurrency `version` 동작은 `currentVersion` 뒤)에만 판정한다. 처리기가 스스로 잡은 잠금 뒤 재판정은 디스패처가 아니라 log-lifecycle 처리기마다 `requireStillAuthorized`(`apps/platform-api/src/modules/log-lifecycle/post-lock-recheck.ts`)로 넣었다. 이유: 디스패처가 `handle` 뒤에 일반적으로 다시 판정하면 모듈마다 다른 거절 형태(예: 근거 위치 접수의 `['target'] forbidden`)와 잠금 순서를 표현할 수 없고, 지금 이 틈이 확인된 모듈은 log-lifecycle 하나다. 다시 열 조건: 두 번째 모듈에서 같은 틈(처리기 자체 잠금 대기 중 잃은 권리로 쓰기)이 보일 때.
 - **미구현 — 부서 규칙 화면의 SDK Consumer 이전 (#2409):** [소유자 결정](https://github.com/hjung3113/analytics-platform/issues/2409#issuecomment-7256389595)에 따라 ADR-0133 예외로 화면 본문은 `packages/feature/screens`에 둔다. 다시 열 조건은 권한 화면을 SDK Consumer로 `platform/`에 옮길 때이며, 부서 규칙 화면도 함께 옮긴다.
 
 - **미구현 — 패널 설정 서랍 «데이터» 구역 (#2762 ⑤):** 설계(시안 A)는 데이터·매핑·모양·연결 네 구역이지만 «데이터» 구역이 무엇을 고치는지 정의가 없다. 정의 없이 칸을 만들면 매핑·연결과 겹치거나 저장 형식을 추측하게 되므로 만들지 않음. 다시 열 조건: 팀장이 정의 추천을 소유자에게 가져갈 때.

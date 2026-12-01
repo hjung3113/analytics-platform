@@ -18,6 +18,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
+import { afterLockWait } from './vf-test-locks.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -433,5 +434,25 @@ describe.skipIf(!runIntegration)('log lifecycle manual validation attachment (#1
       expect(res.body, url).not.toContain(id);
       expect(res.body, url).not.toContain(round.roundId);
     }
+  });
+
+  it('a round right revoked while the attach waits for the Round row is forbidden; nothing is linked or audited (#3431)', async () => {
+    const round = await makeRound();
+    const who = await person('developer');
+    await sql(
+      `insert into permission.permission_grants (workspace_id, actor_id, capability, managed_system_id, granted_by_actor_id) values ($1,$2,'lifecycle.round.manage',null,$3)`,
+      [WORKSPACE_ID, who.id, admin.id],
+    );
+    const id = await upload(who);
+    const res = await afterLockWait(
+      migrate.pool,
+      ['select 1 from log_lifecycle.validation_round where id = $1 for update', [round.roundId]],
+      () => act('roundEvidenceAttach', { roundId: round.roundId, attachmentIds: [id] }, who),
+      () => sql("update permission.permission_grants set revoked_at = now(), revoked_by_actor_id = $2 where actor_id = $1 and capability = 'lifecycle.round.manage'", [who.id, admin.id]),
+    );
+    expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+    expect((await attachmentRow(id)).parent_kind).toBeNull();
+    expect((await sql("select 1 from core.entity_links where target_type = 'validation_round' and target_id = $1", [round.roundId])).rows).toEqual([]);
+    expect((await sql("select 1 from core.audit_log where event_type = 'lifecycle.round.evidence_attached' and subject_id = $1", [round.roundId])).rows).toEqual([]);
   });
 });

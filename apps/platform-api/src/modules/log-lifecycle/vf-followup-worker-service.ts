@@ -15,7 +15,7 @@ import {
   admitVfFollowupResult, completeVfFollowup, lockVfWorkerFollowup, requireVfAttemptOwner,
   requireVfFollowupTarget, requireVfRemergeBase, requireVfWorkerWriteAccess, vfWorkerTargetNotFound,
 } from './vf-followup-admission.js';
-import { requireActiveVfWorkerToken, type VfWorkerCaller, type WorkerTokenCheck } from './vf-worker-token.js';
+import { requireActiveWorkerToken, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
 
 const invalidOutcome = (code: string) =>
   new HttpError('validation.failed', 'VF result refused', { fields: [{ path: ['outcome'], code }] });
@@ -23,7 +23,7 @@ const invalidOutcome = (code: string) =>
 export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
   const audit = createAuditService();
 
-  async function claim(caller: VfWorkerCaller, raw: unknown) {
+  async function claim(caller: TokenWorkerCaller, raw: unknown) {
     const parsed = parseVfFollowupClaim(raw);
     if (!parsed.success) throw new HttpError('validation.failed', 'VF claim refused', { fields: parsed.fields });
 
@@ -38,13 +38,13 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     }
   }
 
-  async function claimAvailable(caller: VfWorkerCaller) {
+  async function claimAvailable(caller: TokenWorkerCaller) {
     return deps.db.transaction(async (tx) => {
       const { workspaceId, actorId, tokenId } = caller;
       const writtenRequestIds = new Set<string>();
       for (const { id } of await expiredVfFollowupIds(tx, caller)) {
         const row = await lockExpiredVfFollowup(tx, caller, id);
-        await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
+        await requireActiveWorkerToken(deps.tokenIsActive, tokenId, tx);
         if (!row || !(await vfRequestVisible(tx, caller, row.requestId))) continue;
         const state = await expireVfFollowup(tx, row);
         await audit.record(tx, {
@@ -63,13 +63,13 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
           await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, writtenRequestIds);
           return null;
         }
-        await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
+        await requireActiveWorkerToken(deps.tokenIsActive, tokenId, tx);
         const target = await visibleVfFollowupTarget(tx, caller, row.id);
         if (!target) continue;
         const { roundId } = target;
         // Serialize delivery with closing the Round, including when close was uncommitted in the candidate query.
         const round = await lockVfReviewRound(tx, workspaceId, roundId);
-        await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
+        await requireActiveWorkerToken(deps.tokenIsActive, tokenId, tx);
         if (round?.status !== 'open' || !(await vfRequestVisible(tx, caller, row.requestId))) continue;
         const { id, kind, requestId, verdictRevision } = row;
         const applyDelivery = kind === 'apply' ? await readFrozenVfApplyDelivery(tx, caller, row) : {};
@@ -90,7 +90,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     });
   }
 
-  async function heartbeat(caller: VfWorkerCaller, id: string, raw: unknown) {
+  async function heartbeat(caller: TokenWorkerCaller, id: string, raw: unknown) {
     const parsed = parseVfFollowupHeartbeat(raw);
     if (!parsed.success) throw new HttpError('validation.failed', 'VF heartbeat refused', { fields: parsed.fields });
     const { attemptNo } = parsed.data;
@@ -107,7 +107,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     });
   }
 
-  async function submitResult(caller: VfWorkerCaller, id: string, raw: unknown): Promise<VfFollowupReceipt> {
+  async function submitResult(caller: TokenWorkerCaller, id: string, raw: unknown): Promise<VfFollowupReceipt> {
     const parsed = parseVfFollowupResult(raw);
     if (!parsed.success) throw new HttpError('validation.failed', 'VF result refused', { fields: parsed.fields });
     const input = parsed.data;
@@ -118,7 +118,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
       const { requestId } = await requireVfFollowupTarget(tx, caller, id);
       if (outcome === 'unchanged') {
         const request = await lockVfOriginalRequest(tx, caller, requestId);
-        await requireActiveVfWorkerToken(deps.tokenIsActive, caller.tokenId, tx);
+        await requireActiveWorkerToken(deps.tokenIsActive, caller.tokenId, tx);
         if (!request || !(await vfRequestVisible(tx, caller, requestId))) throw vfWorkerTargetNotFound();
       }
       const row = await lockVfWorkerFollowup(tx, caller, id, requestId, deps.tokenIsActive);

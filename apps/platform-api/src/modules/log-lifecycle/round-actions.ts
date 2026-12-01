@@ -23,6 +23,7 @@ import { LIFECYCLE_INPUT_KEYS, parseLifecycleInput, parseRoundOpen, validateLife
 import { sampleManifestDigest } from './domain/sample-set.js';
 import { isOpenStage } from './domain/stage-transitions.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
+import { requireStillAuthorized } from './post-lock-recheck.js';
 import {
   OPEN_ROUND_CONSTRAINT,
   closeRound,
@@ -77,6 +78,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
       const value = result.value;
       // The project row lock orders concurrent opens of one project: the second waits, then sees the first's open round.
       const project = await lockProject(tx, ws, value.projectId, viewerOf(actor));
+      await requireStillAuthorized(authorize, actor, tx);
       if (!project) throw invalid({ path: ['projectId'], code: 'not_found' });
       if (!isOpenStage(project.stage)) throw invalid({ path: ['projectId'], code: 'project_not_open' });
       // The pin is server-computed from the model's effective spec; null = no published revision (shown as 미고정).
@@ -162,6 +164,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
       if (!parsed.ok) throw new Error('action roundEvidenceAttach: validate passed but parse failed');
       const { roundId, attachmentIds } = parsed.value;
       const round = await lockRound(tx, ws, roundId, viewerOf(actor));
+      await requireStillAuthorized(authorize, actor, tx);
       if (!round) throw invalid({ path: ['roundId'], code: 'not_found' });
       if (round.status !== 'open') throw invalid({ path: ['roundId'], code: 'illegal_transition' });
       try {

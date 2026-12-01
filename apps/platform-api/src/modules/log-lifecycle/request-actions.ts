@@ -21,6 +21,7 @@ import { DEFAULT_MAX_ATTEMPTS, parseQueueInput, QUEUE_INPUT_KEYS, type QueueOp, 
 import { readOpinionScale } from './domain/opinion-input.js';
 import { parseRunWindow } from './domain/run-window.js';
 import { LOG_VALIDATION_REQUESTS_MENU_ID } from './menu.js';
+import { requireStillAuthorized } from './post-lock-recheck.js';
 import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION } from './round-actions.js';
 import {
   attemptOwner,
@@ -85,12 +86,15 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       if (!parsed.ok) throw new Error('action requestCreate: validate passed but parse failed');
       const v = parsed.value;
       const round = await getRound(tx, ws, v.roundId, viewerOf(actor));
+      // The Round owner share lock can wait on a catalog writer.
+      await requireStillAuthorized(authorizeManage, actor, tx);
       if (!round) throw invalid({ path: ['roundId'], code: 'not_found' });
       if (round.status !== 'open') throw invalid({ path: ['roundId'], code: 'round_closed' });
       const immediate = v.immediate === true;
       if (immediate) {
         // The per-user count and the insert that follows it are one critical section (advisory lock per workspace + user).
         await lockImmediateQuota(tx, ws, actor.actor_id);
+        await requireStillAuthorized(authorizeManage, actor, tx);
         const settings = await getQueueSettings(tx, ws);
         if ((await countActiveImmediate(tx, ws, actor.actor_id)) >= settings.immediateLimit) {
           throw invalid({ path: ['immediate'], code: IMMEDIATE_LIMIT_CODE });
@@ -163,6 +167,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       if (!parsed.ok) throw new Error('action queueSettingsUpdate: validate passed but parse failed');
       const v = parsed.value;
       const current = await lockQueueSettings(tx, ws);
+      await requireStillAuthorized(authorizeAdmin, actor, tx);
       const next = {
         runWindow: v.runWindow === undefined ? current.runWindow : (parseRunWindow(v.runWindow) ?? current.runWindow),
         leaseSeconds: v.leaseSeconds ?? current.leaseSeconds,
@@ -225,6 +230,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       let count = 0;
       if (v.scope === 'round') {
         const round = await getRound(tx, ws, v.id, viewerOf(actor));
+        await requireStillAuthorized(authorizeAdmin, actor, tx);
         if (!round) throw invalid({ path: ['id'], code: 'not_found' });
         subject = { type: 'validation_round', id: round.id };
         for (;;) {

@@ -1217,7 +1217,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     prefix: VALIDATION_QUEUE_ROUTE_PREFIX,
     sessionService,
     workspaceId,
-    queue: createQueueService({ db: dbHandle.db, ...(opts.validationQueueClock ? { now: opts.validationQueueClock } : {}) }),
+    queue: createQueueService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive, ...(opts.validationQueueClock ? { now: opts.validationQueueClock } : {}) }),
     vfSnapshots: createVfReviewSnapshotService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive }),
     vfFollowups: createVfFollowupWorkerService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive }),
   });

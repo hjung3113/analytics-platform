@@ -3,7 +3,7 @@ import { expect, vi } from 'vitest';
 
 import { defined } from '../../../test-support/defined.js';
 
-type Lock = readonly [sql: string, args: readonly unknown[]];
+export type Lock = readonly [sql: string, args: readonly unknown[]];
 const LOCK_OBSERVATION_MS = 3_000;
 
 /** Keep the next lock held until the action responds or PostgreSQL proves it reached that lock. */
@@ -70,4 +70,23 @@ export async function whileVfLockHeld<T>(
       client.release();
     }
   }
+}
+
+/**
+ * Start `call` behind the held lock, run `whileBlocked` once PostgreSQL shows the call waiting on it (a revoke, a hide),
+ * then release the lock and return the call's answer: the shape of every post-lock re-check test (#3431).
+ */
+export async function afterLockWait<T>(pool: Pool, lock: Lock, call: () => Promise<T>, whileBlocked: () => Promise<unknown>): Promise<T> {
+  return whileVfLockHeld(pool, lock, async ({ waitForBlocked, release }) => {
+    const pending = call();
+    // Observed below; this only keeps a refusal from surfacing as unhandled while the lock is still held.
+    pending.catch(() => undefined);
+    try {
+      await waitForBlocked(1);
+      await whileBlocked();
+    } finally {
+      await release();
+    }
+    return pending;
+  });
 }

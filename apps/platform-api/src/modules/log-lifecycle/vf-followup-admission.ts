@@ -7,7 +7,7 @@ import { vfRequestsVisible, vfRequestVisible } from './repositories/access-visib
 import { finishVfFollowup, visibleVfFollowupTarget, type VfFollowupCompletion } from './repositories/vf-followup-worker.js';
 import { lockVfFollowup, type VfFollowupRow } from './repositories/vf-followups.js';
 import { currentVfReviewSnapshot } from './repositories/vf-review-snapshots.js';
-import { requireActiveVfWorkerToken, type VfWorkerCaller, type WorkerTokenCheck } from './vf-worker-token.js';
+import { requireActiveWorkerToken, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
 
 const audit = createAuditService();
 export const vfWorkerTargetNotFound = () => new HttpError('not_found.record', 'VF review target not found');
@@ -15,23 +15,23 @@ export const staleVfRemergeBase = () => new HttpError('conflict.stale_write', 'V
 
 /** UPDATEs and audit inserts can wait after the explicit admission locks have been taken. */
 export async function requireVfWorkerWriteAccess(
-  tx: Tx, caller: VfWorkerCaller, tokenIsActive: WorkerTokenCheck, requestIds: Iterable<string>,
+  tx: Tx, caller: TokenWorkerCaller, tokenIsActive: WorkerTokenCheck, requestIds: Iterable<string>,
 ): Promise<void> {
-  await requireActiveVfWorkerToken(tokenIsActive, caller.tokenId, tx);
+  await requireActiveWorkerToken(tokenIsActive, caller.tokenId, tx);
   if (!(await vfRequestsVisible(tx, caller, requestIds))) throw vfWorkerTargetNotFound();
 }
 
-export async function requireVfFollowupTarget(tx: Tx, caller: VfWorkerCaller, id: string) {
+export async function requireVfFollowupTarget(tx: Tx, caller: TokenWorkerCaller, id: string) {
   const target = await visibleVfFollowupTarget(tx, caller, id);
   if (!target) throw vfWorkerTargetNotFound();
   return target;
 }
 
 export async function lockVfWorkerFollowup(
-  tx: Tx, caller: VfWorkerCaller, id: string, requestId: string, tokenIsActive: WorkerTokenCheck,
+  tx: Tx, caller: TokenWorkerCaller, id: string, requestId: string, tokenIsActive: WorkerTokenCheck,
 ): Promise<VfFollowupRow> {
   const row = await lockVfFollowup(tx, caller.workspaceId, id);
-  await requireActiveVfWorkerToken(tokenIsActive, caller.tokenId, tx);
+  await requireActiveWorkerToken(tokenIsActive, caller.tokenId, tx);
   if (!row || row.requestId !== requestId || !(await vfRequestVisible(tx, caller, requestId))) throw vfWorkerTargetNotFound();
   return row;
 }
@@ -60,14 +60,14 @@ export function admitVfFollowupResult(row: VfFollowupRow, actorId: string, attem
   }
 }
 
-export async function requireVfRemergeBase(tx: Tx, caller: VfWorkerCaller, row: VfFollowupRow, revision: string) {
+export async function requireVfRemergeBase(tx: Tx, caller: TokenWorkerCaller, row: VfFollowupRow, revision: string) {
   const current = await currentVfReviewSnapshot(tx, caller, row.requestId);
   if (!current) throw vfWorkerTargetNotFound();
   if (revision !== row.verdictRevision || revision !== current.verdictRevision) throw staleVfRemergeBase();
 }
 
 export async function completeVfFollowup(
-  tx: Tx, caller: VfWorkerCaller, row: VfFollowupRow, completion: VfFollowupCompletion,
+  tx: Tx, caller: TokenWorkerCaller, row: VfFollowupRow, completion: VfFollowupCompletion,
 ) {
   await finishVfFollowup(tx, row, completion);
   const { resultOutcome, late } = completion;

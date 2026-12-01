@@ -1,6 +1,8 @@
 // The worker side of the validation request queue (#1445 d, ADR-0117 decisions 1-7): claim, heartbeat, result, fail.
 // One transaction per call: row changes, the attempt, rule results and the `core.audit_log` row commit together. The
-// caller (worker-routes.ts) has already judged that the call is a token call carrying `validation.worker`.
+// caller (worker-routes.ts) has already judged that the call is a token call carrying `validation.worker`; each call judges
+// the token again after the last lock it waited on (`requireActiveWorkerToken`, #3431), so a revocation during the wait
+// answers 401 and writes nothing.
 //
 // Lease rules (decision 4), in short:
 //   * a call for the CURRENT attempt of a claimed request is accepted, even when the lease ran out and no claim call has
@@ -41,6 +43,7 @@ import { countRuleResults } from './repositories/queue-read.js';
 import type { SampleSet } from './domain/sample-set.js';
 import { createDiagnosticService } from './diagnostic-service.js';
 import { createOpinionService } from './opinion-service.js';
+import { requireActiveWorkerToken, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
 
 export class LeaseLostError extends Error {
   constructor(message = 'the lease of this attempt is gone') {
@@ -90,6 +93,8 @@ export interface FailBody {
 
 export interface QueueServiceDeps {
   db: Db;
+  /** Whether the worker's token is still active, read on the call's transaction. Required: a caller cannot skip the re-check. */
+  tokenIsActive: WorkerTokenCheck;
   /** The clock of the run-window judgment only; leases use the database clock. */
   now?: () => Date;
 }
@@ -102,11 +107,16 @@ export function createQueueService(deps: QueueServiceDeps) {
   const audit = createAuditService();
   const now = deps.now ?? (() => new Date());
 
-  /** The request + attempt a heartbeat / result / fail names, locked; 404 when either is unknown, lease_lost for another worker's. */
-  async function locate(tx: Parameters<typeof lockRequest>[0], caller: WorkerCaller, requestId: string, attemptNo: number) {
+  /**
+   * The request + attempt a heartbeat / result / fail names, locked; 404 when either is unknown, lease_lost for another worker's.
+   * The attempt row is the last lock these calls wait on, so the token is judged again right after it. Object access needs no
+   * second look: `lockRequest` re-judged the Round owner after the request-row wait and holds it shared until commit.
+   */
+  async function locate(tx: Parameters<typeof lockRequest>[0], caller: TokenWorkerCaller, requestId: string, attemptNo: number) {
     const request = await lockRequest(tx, caller.workspaceId, requestId, caller, true);
     if (!request) throw new HttpError('not_found.record', 'validation request not found');
     const attempt = await getAttempt(tx, request.id, attemptNo);
+    await requireActiveWorkerToken(deps.tokenIsActive, caller.tokenId, tx);
     if (!attempt) throw new HttpError('not_found.record', 'attempt not found');
     if (attempt.workerActorId !== caller.actorId) throw new LeaseLostError('this attempt belongs to another worker');
     return { request, attempt };
@@ -119,7 +129,7 @@ export function createQueueService(deps: QueueServiceDeps) {
     (request.state === 'queued' || request.state === 'expired') &&
     request.attemptCount === attempt.attemptNo && attempt.outcome === 'lease_expired';
 
-  async function claim(caller: WorkerCaller): Promise<ClaimBody | null> {
+  async function claim(caller: TokenWorkerCaller): Promise<ClaimBody | null> {
     return deps.db.transaction(async (tx) => {
       const expired = await requeueExpiredLeases(tx, caller.workspaceId, caller);
       for (const e of expired) {
@@ -140,6 +150,8 @@ export function createQueueService(deps: QueueServiceDeps) {
         { actorId: caller.actorId, tokenId: caller.tokenId },
         { windowOpen: isWithinRunWindow(settings.runWindow, now()), leaseSeconds: settings.leaseSeconds },
       );
+      // The expiry and the claim may each have waited on a Round owner lock: a token revoked meanwhile rolls both back.
+      await requireActiveWorkerToken(deps.tokenIsActive, caller.tokenId, tx);
       if (!claimed) return null;
       const { request, attempt, subject } = claimed;
       await audit.record(tx, {
@@ -173,7 +185,7 @@ export function createQueueService(deps: QueueServiceDeps) {
     });
   }
 
-  async function heartbeat(caller: WorkerCaller, requestId: string, attemptNo: number): Promise<{ leaseExpiresAt: string }> {
+  async function heartbeat(caller: TokenWorkerCaller, requestId: string, attemptNo: number): Promise<{ leaseExpiresAt: string }> {
     return deps.db.transaction(async (tx) => {
       const { request, attempt } = await locate(tx, caller, requestId, attemptNo);
       const settings = await getQueueSettings(tx, caller.workspaceId);
@@ -188,7 +200,7 @@ export function createQueueService(deps: QueueServiceDeps) {
     });
   }
 
-  async function submitResult(caller: WorkerCaller, requestId: string, rawBody: unknown): Promise<ResultBody> {
+  async function submitResult(caller: TokenWorkerCaller, requestId: string, rawBody: unknown): Promise<ResultBody> {
     const attemptNo = (rawBody as { attemptNo?: unknown } | null)?.attemptNo;
     if (typeof attemptNo !== 'number' || !Number.isInteger(attemptNo) || attemptNo < 1) {
       throw invalidField(['attemptNo'], typeof attemptNo === 'undefined' ? 'required' : 'malformed');
@@ -245,7 +257,7 @@ export function createQueueService(deps: QueueServiceDeps) {
     });
   }
 
-  async function fail(caller: WorkerCaller, requestId: string, rawBody: unknown): Promise<FailBody> {
+  async function fail(caller: TokenWorkerCaller, requestId: string, rawBody: unknown): Promise<FailBody> {
     const body = (rawBody ?? {}) as Record<string, unknown>;
     for (const key of Object.keys(body)) if (key !== 'attemptNo' && key !== 'reason') throw invalidField([key], 'malformed');
     const attemptNo = body.attemptNo;
@@ -283,8 +295,8 @@ export function createQueueService(deps: QueueServiceDeps) {
   }
 
   // Opinions on a succeeded attempt (#1778): their own service and axis; exposed here so the worker routes keep one handle.
-  const recordOpinions = createOpinionService({ db: deps.db }).record;
-  const recordDiagnostics = createDiagnosticService({ db: deps.db }).record;
+  const recordOpinions = createOpinionService({ db: deps.db, tokenIsActive: deps.tokenIsActive }).record;
+  const recordDiagnostics = createDiagnosticService({ db: deps.db, tokenIsActive: deps.tokenIsActive }).record;
   return { claim, heartbeat, submitResult, fail, recordOpinions, recordDiagnostics };
 }
 

@@ -23,6 +23,7 @@ import { hashToken } from '../../api-tokens/token-format.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { purgeExpiredExcerpts } from '../excerpt-purge-job.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
+import { afterLockWait } from './vf-test-locks.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -1117,6 +1118,24 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
           expect((await stored(ruleId))[0], scope).toMatchObject({ excerpt: EXCERPT, deleted_at: null, deleted_reason: null });
         }
       });
+
+      it('an admin right withdrawn while a Round-scope deletion waits for the Round owner is forbidden and erases nothing (#3431)', async () => {
+        const { ruleId, round } = await failedRequestWithExcerpt();
+        const who = await person('admin');
+        try {
+          const res = await afterLockWait(
+            migrate.pool,
+            ['select 1 from knowledge.equipment_model where id = $1 for update', [round.modelId]],
+            () => act('excerptDelete', { scope: 'round', id: round.roundId, reason: 'privacy' }, { who }),
+            () => sql("insert into permission.permission_denies (workspace_id, actor_id, capability, reason, created_by_actor_id) values ($1, $2, 'workspace.admin', 'synthetic', $3)", [WORKSPACE_ID, who.id, admin.id]),
+          );
+          expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+        } finally {
+          await sql('delete from permission.permission_denies where actor_id = $1', [who.id]);
+        }
+        expect((await stored(ruleId))[0]).toMatchObject({ excerpt: EXCERPT, deleted_at: null, deleted_reason: null });
+        expect((await sql("select 1 from core.audit_log where event_type = 'lifecycle.excerpt.deleted' and subject_id = $1", [round.roundId])).rows).toEqual([]);
+      });
     });
 
     it('the runtime role cannot UPDATE or DELETE the excerpt table directly; even the owner may only erase a live row once', async () => {
@@ -1551,6 +1570,106 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       const round = await makeRound();
       const request = await makeRequest(round.roundId);
       await expect(sql("update log_lifecycle.execution_request set state = 'claimed', attempt_count = 1, row_version = row_version + 1 where id = $1", [request.id])).rejects.toThrow(/lease_check/);
+    });
+  });
+
+  // #3431: every write re-judges its token or grant after the last lock it waited on, and a refusal writes nothing.
+  describe('re-check after the lock wait (#3431)', () => {
+    type ClaimJson = Parameters<typeof resultBody>[0];
+    const rowLock = (table: string, column: string, id: string) => [`select 1 from ${table} where ${column} = $1 for update`, [id]] as const;
+    const revokeToken = (token: string) => sql('update core.api_tokens set revoked_at = now(), revoked_by = $2 where secret_hash = $1', [hashToken(token), admin.id]);
+    const revokeGrant = (who: Person) => sql("update permission.permission_grants set revoked_at = now(), revoked_by_actor_id = $2 where actor_id = $1 and capability = 'lifecycle.round.manage'", [who.id, admin.id]);
+    const denyAdmin = (who: Person) =>
+      sql("insert into permission.permission_denies (workspace_id, actor_id, capability, reason, created_by_actor_id) values ($1, $2, 'workspace.admin', 'synthetic', $3)", [WORKSPACE_ID, who.id, admin.id]);
+    /** Everything a worker call may write for one request. */
+    const written = async (requestId: string) => ({
+      request: await requestRow(requestId),
+      attempts: await attempts(requestId),
+      ruleResults: (await sql('select r.id from log_lifecycle.rule_result r join log_lifecycle.execution_attempt a on a.id = r.attempt_id where a.request_id = $1', [requestId])).rows,
+      audit: await audit(requestId),
+    });
+    /** A request of a fresh Round claimed with its own worker token (revoking it leaves the shared tokens alone). */
+    async function claimedWithOwnToken() {
+      const round = await makeRound();
+      const request = await makeRequest(round.roundId);
+      const token = await issueServiceToken(systemA, ['validation.worker']);
+      const claimed = await claim(token);
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      return { round, request, token, claimed: claimed.json<ClaimJson>(), before: await written(request.id) };
+    }
+    async function roundManager() {
+      const who = await person('developer');
+      await sql(
+        `insert into permission.permission_grants (workspace_id, actor_id, capability, managed_system_id, granted_by_actor_id) values ($1, $2, 'lifecycle.round.manage', null, $3)`,
+        [WORKSPACE_ID, who.id, admin.id],
+      );
+      return who;
+    }
+    const requestsOf = async (roundId: string) => (await sql('select id from log_lifecycle.execution_request where round_id = $1', [roundId])).rows;
+    const workerCalls = {
+      heartbeat: (token: string, id: string) => post(token, `/requests/${id}/heartbeat`, { attemptNo: 1 }),
+      result: (token: string, id: string, claimed: ClaimJson) => post(token, `/requests/${id}/result`, resultBody(claimed, [rule('R1', 'PASS')])),
+      fail: (token: string, id: string) => post(token, `/requests/${id}/fail`, { attemptNo: 1 }),
+    };
+    const routes = Object.keys(workerCalls) as (keyof typeof workerCalls)[];
+
+    it.each(routes)('%s: a token revoked while the call waits for the attempt row is 401 and writes nothing', async (route) => {
+      const { request, token, claimed, before } = await claimedWithOwnToken();
+      const res = await afterLockWait(migrate.pool, rowLock('log_lifecycle.execution_attempt', 'request_id', request.id), () => workerCalls[route](token, request.id, claimed), () => revokeToken(token));
+      expect(res.statusCode, res.body).toBe(401);
+      expect(res.json().code).toBe('auth.token_invalid');
+      expect(await written(request.id)).toEqual(before);
+    });
+
+    // Characterization (passes without #3431): `lockRequest` re-judges the owner after the request-row wait and holds it shared.
+    it.each(routes)('%s: a Round hidden while the call waits for the request row is 404 and writes nothing', async (route) => {
+      const { round, request, token, claimed, before } = await claimedWithOwnToken();
+      const hide = () => sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [round.modelId]);
+      const res = await afterLockWait(migrate.pool, rowLock('log_lifecycle.execution_request', 'id', request.id), () => workerCalls[route](token, request.id, claimed), hide);
+      expect(res.statusCode, res.body).toBe(404);
+      expect(res.json().code).toBe('not_found.record');
+      expect(await written(request.id)).toEqual(before);
+    });
+
+    it('claim: a token revoked while the claim waits for the Round owner is 401 and hands out nothing', async () => {
+      const round = await makeRound();
+      const request = await makeRequest(round.roundId);
+      const token = await issueServiceToken(systemA, ['validation.worker']);
+      const before = await written(request.id);
+      const res = await afterLockWait(migrate.pool, rowLock('knowledge.equipment_model', 'id', round.modelId), () => claim(token), () => revokeToken(token));
+      expect(res.statusCode, res.body).toBe(401);
+      expect(res.json().code).toBe('auth.token_invalid');
+      expect(await written(request.id)).toEqual(before);
+    });
+
+    it('requestCreate: a grant revoked while the registration waits for the Round owner is forbidden and registers nothing', async () => {
+      const round = await makeRound();
+      const who = await roundManager();
+      const res = await afterLockWait(migrate.pool, rowLock('knowledge.equipment_model', 'id', round.modelId), () => act('requestCreate', { roundId: round.roundId, priority: 1 }, { who }), () => revokeGrant(who));
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect(await requestsOf(round.roundId)).toEqual([]);
+    });
+
+    it('requestCreate: a grant revoked while an immediate registration waits for the quota lock is forbidden and registers nothing', async () => {
+      const round = await makeRound();
+      const who = await roundManager();
+      const quota = ['select pg_advisory_xact_lock(hashtextextended($1, 0))', [`immediate:${WORKSPACE_ID}:${who.id}`]] as const;
+      const res = await afterLockWait(migrate.pool, quota, () => act('requestCreate', { roundId: round.roundId, priority: 1, immediate: true }, { who }), () => revokeGrant(who));
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect(await requestsOf(round.roundId)).toEqual([]);
+    });
+
+    it('queueSettingsUpdate: an admin right withdrawn while the update waits for the settings lock is forbidden and changes nothing', async () => {
+      const who = await person('admin');
+      const settingsLock = ['select pg_advisory_xact_lock(hashtextextended($1, 0))', [`queue_settings:${WORKSPACE_ID}`]] as const;
+      try {
+        const res = await afterLockWait(migrate.pool, settingsLock, () => act('queueSettingsUpdate', { immediateLimit: 2 }, { who }), () => denyAdmin(who));
+        expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      } finally {
+        await sql('delete from permission.permission_denies where actor_id = $1', [who.id]);
+      }
+      expect((await sql('select 1 from log_lifecycle.queue_settings where workspace_id = $1', [WORKSPACE_ID])).rows).toEqual([]);
+      expect((await sql("select 1 from core.audit_log where event_type = 'lifecycle.queue_settings.updated' and actor_id = $1", [who.id])).rows).toEqual([]);
     });
   });
 });

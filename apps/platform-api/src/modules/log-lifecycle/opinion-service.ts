@@ -1,15 +1,16 @@
 // The worker opinion write (#1778, ADR-0117 amendment 2): one transaction per call, the opinion rows and the
 // `lifecycle.opinion.recorded` audit row commit together. The caller (worker-routes.ts) has already judged that the call is a token
-// call carrying `validation.worker`. Any worker token of the workspace may write; it need not hold the attempt's lease.
+// call carrying `validation.worker`, and the token is judged again after the attempt-row wait (#3431). Any worker token of the
+// workspace may write; it need not hold the attempt's lease.
 // Opinions have their own axis: this file never reads or writes a verdict, a rule result, a request state or a Gate decision.
 
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { checkOpinionScale, judgeAttemptTotals, noteBytes, opinionFingerprint, parseOpinionBody } from './domain/opinion-input.js';
-import type { WorkerCaller } from './queue-service.js';
 import { attemptOpinionTotals, insertOpinions, opinionsOfSubmission, ruleResultIdsByRuleId } from './repositories/opinion-write.js';
 import { getAttempt, getQueueSettings, lockRequest, subjectOf } from './repositories/queue-write.js';
+import { requireActiveWorkerToken, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
 
 /** The attempt did not end `succeeded`: answered by the route as `409 conflict.attempt_not_succeeded` (a queue-local code). */
 export class AttemptNotSucceededError extends Error {
@@ -26,15 +27,16 @@ export interface OpinionResultBody {
   duplicate: number;
 }
 
-export function createOpinionService(deps: { db: Db }) {
+export function createOpinionService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
   const audit = createAuditService();
 
-  async function record(caller: WorkerCaller, requestId: string, attemptNo: number, rawBody: unknown): Promise<OpinionResultBody> {
+  async function record(caller: TokenWorkerCaller, requestId: string, attemptNo: number, rawBody: unknown): Promise<OpinionResultBody> {
     return deps.db.transaction(async (tx) => {
       const request = await lockRequest(tx, caller.workspaceId, requestId, caller, true);
       if (!request) throw new HttpError('not_found.record', 'validation request not found');
       // The attempt row lock serialises concurrent writers: the resend check and the per-attempt totals below are read under it.
       const attempt = await getAttempt(tx, request.id, attemptNo);
+      await requireActiveWorkerToken(deps.tokenIsActive, caller.tokenId, tx);
       if (!attempt) throw new HttpError('not_found.record', 'attempt not found');
       if (attempt.outcome !== 'succeeded') throw new AttemptNotSucceededError();
       const subject = await subjectOf(tx, caller.workspaceId, request, caller);

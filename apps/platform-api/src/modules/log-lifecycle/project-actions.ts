@@ -26,6 +26,7 @@ import {
 } from './domain/lifecycle-input.js';
 import { canSetStage, isOpenStage, reopenTarget } from './domain/stage-transitions.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
+import { requireStillAuthorized } from './post-lock-recheck.js';
 import {
   OPEN_PROJECT_CONSTRAINT,
   type ProjectPatch,
@@ -139,7 +140,10 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
       if (!model.active) throw invalid({ path: ['modelId'], code: 'inactive' });
       const softwareId = value.softwareId ?? null;
       if (softwareId !== null) await checkSoftware(tx, ws, value.modelId, softwareId, actor.actor_id);
-      if (!(await lockOwnerAccess(tx, viewerOf(actor), { ownerModelId: value.modelId, ownerSoftwareId: softwareId }))) throw invalid({ path: [softwareId ? 'softwareId' : 'modelId'], code: 'not_found' });
+      const ownerVisible = await lockOwnerAccess(tx, viewerOf(actor), { ownerModelId: value.modelId, ownerSoftwareId: softwareId });
+      // The owner share lock can wait on a catalog writer.
+      await requireStillAuthorized(authorize, actor, tx);
+      if (!ownerVisible) throw invalid({ path: [softwareId ? 'softwareId' : 'modelId'], code: 'not_found' });
       if (!(await actorInWorkspace(tx, ws, value.ownerActorId))) throw invalid({ path: ['ownerActorId'], code: 'not_found' });
 
       const project = await mapUnique(

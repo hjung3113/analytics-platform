@@ -39,6 +39,7 @@ import {
   succeededAttempts,
 } from './repositories/gate.js';
 import { actorInWorkspace, insertEvent, lockRound, patchProject } from './repositories/lifecycle-write.js';
+import { requireStillAuthorized } from './post-lock-recheck.js';
 import { readRoundEvidenceLinks } from './round-evidence-links.js';
 
 export const LIFECYCLE_GATE_PERMISSION = 'lifecycle.gate.decide';
@@ -103,6 +104,8 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
       const projectId = await projectIdOfRound(tx, ws, value.roundId, viewerOf(actor));
       const project = projectId ? await lockGateProject(tx, ws, projectId, value.roundId, viewerOf(actor)) : null;
       const round = project ? await lockRound(tx, ws, value.roundId, viewerOf(actor)) : null;
+      // The dispatcher's re-check ran before this Round wait.
+      await requireStillAuthorized(authorize, actor, tx);
       if (!project || !round) throw new Error('action gateDecide: currentVersion judged not_found first');
 
       // The decision rests on the project's current Round and the stage it was opened for.
