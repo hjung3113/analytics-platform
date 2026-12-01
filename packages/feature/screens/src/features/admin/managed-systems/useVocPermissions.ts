@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
-import { canReadAdminLists, isAdminForbidden, useWorkspaceAdmin, writeAdminList } from '../../../lib/api/admin-read-denial';
+import { adminListDenied, canReadAdminLists, useWorkspaceAdmin, writeAdminList } from '../../../lib/api/admin-read-denial';
 import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../lib/api/voc-create-targets';
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { updateManagedSystem } from '../../../lib/api/registry-writes';
@@ -12,6 +12,7 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { envelopeMessage } from '../lib/envelopeMessage';
 import { useDirectPermissionGrant } from '../permissions/useDirectPermissionGrant';
 import { permissionGrantsListKey, permissionGrantsListQuery, useRevokePermission } from '../permissions/useRevokePermission';
+import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 
 export type VocMode = 'open' | 'restricted';
 export type VocSetting = { mode: VocMode; people: string[] };
@@ -35,7 +36,7 @@ export function useVocPermissions() {
   const systems = useQuery({ queryKey: systemsKey, queryFn: ({ signal }) => fetchSystems(signal), retry: false });
   const grants = useQuery(permissionGrantsListQuery(client));
   const admin = useWorkspaceAdmin();
-  const denied = (!admin.pending && !admin.failed && !admin.allowed) || isAdminForbidden(grants.error);
+  const denied = adminListDenied(admin, grants.error);
   const actors = useWorkspaceActors({ retry: false });
   const [drafts, setDrafts] = useState<Record<string, VocSetting>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -87,7 +88,7 @@ export function useVocPermissions() {
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: ['platform', 'systems-overview'] });
     void client.invalidateQueries({ queryKey: VOC_CREATE_TARGETS_QUERY_KEY });
-    void client.invalidateQueries({ queryKey: ['permission-check'] });
+    void client.invalidateQueries({ queryKey: permissionCheckRootKey });
     void client.invalidateQueries({ queryKey: systemsKey });
     void client.invalidateQueries({ queryKey: permissionGrantsListKey });
   };

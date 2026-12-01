@@ -14,6 +14,7 @@ import type { ApiError } from '../../../lib/api/types';
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
 import { useHostNotice } from '../../../lib/host/host-seam';
 import type { PermissionGrantAdminItem, RevokePermissionResult } from '@ap/feature-shared';
+import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 
 export const permissionGrantsListKey = ['permission-grants', 'admin'] as const;
 export const permissionDeniesListKey = ['permission-denies', 'admin'] as const;
@@ -110,7 +111,7 @@ export function useRevokePermission(
         queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }),
         queryClient.invalidateQueries({ queryKey: permissionDeniesListKey }),
         queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
-        queryClient.invalidateQueries({ queryKey: ['permission-check'] }),
+        queryClient.invalidateQueries({ queryKey: permissionCheckRootKey }),
       ]);
     },
     onError: async (error: ApiError, args, boundary) => {

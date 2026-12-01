@@ -75,7 +75,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
     pending={listState === 'loading'} failed={listState === 'error'} denied={listState === 'denied'} renderDetail={drawer} onClose={close} />;
 
   const list = <section aria-label={COPY.title}>
-    <PermissionListNotice admin={admin} query={rules} empty={rows.length === 0}
+    <PermissionListNotice layout="inline" admin={admin} query={rules} empty={rows.length === 0}
       copy={{ ...COPY, error: COPY.loadError }}
       retry={{ label: COPY.retry, run: () => { void (admin.failed ? admin.refetch() : rules.refetch()); } }} />
     {rows.map(rule => <ObjectRow

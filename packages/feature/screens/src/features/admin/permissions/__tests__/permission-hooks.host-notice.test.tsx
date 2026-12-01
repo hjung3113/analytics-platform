@@ -21,6 +21,7 @@ import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam'
 import type { DirectPermissionGrant, PermissionGrantAdminItem } from '@ap/feature-shared';
 import { useDirectPermissionGrant } from '../useDirectPermissionGrant';
 import { carryReturnedGrant, permissionGrantsListQuery, useRevokePermission } from '../useRevokePermission';
+import { WORKSPACE_ADMIN_CHECK_KEY, approveWorkspaceAdmin } from '../../../../test/workspace-admin';
 
 const grantResult = { id: 'grant-1' } as PermissionGrantAdminItem;
 const grantBody = {
@@ -45,7 +46,7 @@ const seam: HostSeam = {
 
 function approvedClient() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
+  approveWorkspaceAdmin(client);
   return client;
 }
 
@@ -174,7 +175,7 @@ describe('returned grant carry (#3305 R1)', () => {
 
   it('ignores a grant acknowledgement released after a confirmed loss and reapproval', async () => {
     const client = approvedClient();
-    const adminKey = ['permission-check', 'workspace.admin', null];
+    const adminKey = WORKSPACE_ADMIN_CHECK_KEY;
     const approval = client.getQueryData(adminKey);
     const cacheReturnedGrant = vi.fn();
     const { result } = renderHook(() => useDirectPermissionGrant(cacheReturnedGrant), { wrapper: withClient(client) });
@@ -191,7 +192,7 @@ describe('returned grant carry (#3305 R1)', () => {
 
   it('drops a carried grant after confirmed loss even if the next approval is identical', async () => {
     const client = approvedClient();
-    const adminKey = ['permission-check', 'workspace.admin', null];
+    const adminKey = WORKSPACE_ADMIN_CHECK_KEY;
     const approval = client.getQueryData(adminKey);
     carryReturnedGrant(client, returned);
     client.getQueryCache().find({ queryKey: adminKey })?.setOptions({ structuralSharing: false });
@@ -211,7 +212,7 @@ describe('returned grant carry (#3305 R1)', () => {
       vi.advanceTimersByTime(5 * 60 * 1000 - 1000);
       carryReturnedGrant(client, returned);
       vi.advanceTimersByTime(2000);
-      const adminKey = ['permission-check', 'workspace.admin', null];
+      const adminKey = WORKSPACE_ADMIN_CHECK_KEY;
       expect(client.getQueryState(adminKey)).toBeUndefined();
       await client.fetchQuery({ queryKey: adminKey, queryFn: async () => ({ state: 'approved', decision: { allow: true } }) });
       await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([returned]);

@@ -160,6 +160,18 @@ export function isAdminForbidden(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 403;
 }
 
+/**
+ * The one «admin read denied» rule for list screens: the settled workspace-admin
+ * check refused, or the list endpoint itself answered 403. Rows are gated by
+ * `admin.allowed` alone, because a 403 read already clears the list's data.
+ */
+export function adminListDenied(
+  admin: Pick<ReturnType<typeof useWorkspaceAdmin>, 'allowed' | 'pending' | 'failed'>,
+  listError: unknown,
+): boolean {
+  return (!admin.pending && !admin.failed && !admin.allowed) || isAdminForbidden(listError);
+}
+
 function refuseAdminList(client: QueryClient, session: AdminSession, query: Query | undefined, error: ApiError) {
   if (query) {
     // A persistent endpoint refusal triggers a fresh point check each time,

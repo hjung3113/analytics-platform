@@ -18,6 +18,7 @@ import { fetchPermissionRequestAdminDetail } from '../../../lib/api/permission-a
 import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
 import type { ApprovePermissionRequest, PermissionDecisionResult } from '@ap/feature-shared';
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
+import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 
 export const permissionRequestsReviewKey = ['permission-requests', 'review'] as const;
 type ReviewDecisionResult = PermissionDecisionResult & { reviewRevisions?: Record<string, number> };
@@ -99,7 +100,7 @@ export function useDecidePermissionRequest(
         queryClient.invalidateQueries({ queryKey: permissionRequestOwnerDetailKey(args.id) }),
         ...(args.batch ? [queryClient.invalidateQueries({ queryKey: ['permission-requests'] }), queryClient.invalidateQueries({ queryKey: ['permission-grants'] }), queryClient.invalidateQueries({ queryKey: ['permission-grant-options'] })] : []),
         queryClient.invalidateQueries({ queryKey: permissionRequestsMineKey }),
-        queryClient.invalidateQueries({ queryKey: ['permission-check'] }),
+        queryClient.invalidateQueries({ queryKey: permissionCheckRootKey }),
         invalidateRecovery(queryClient),
         queryClient.invalidateQueries({ queryKey: ['managed-system-scope'] }),
         queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
@@ -117,7 +118,7 @@ export function useDecidePermissionRequest(
           ...(args.batch ? Object.keys(args.batch.revisions).flatMap(id => [queryClient.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(id) }), queryClient.invalidateQueries({ queryKey: permissionRequestOwnerDetailKey(id) })]) : []),
           queryClient.invalidateQueries({ queryKey: permissionRequestOwnerDetailKey(args.id) }),
           queryClient.invalidateQueries({ queryKey: permissionRequestsMineKey }),
-          queryClient.invalidateQueries({ queryKey: ['permission-check'] }),
+          queryClient.invalidateQueries({ queryKey: permissionCheckRootKey }),
           queryClient.invalidateQueries({ queryKey: ['managed-system-scope'] }),
           queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
           invalidateRecovery(queryClient),

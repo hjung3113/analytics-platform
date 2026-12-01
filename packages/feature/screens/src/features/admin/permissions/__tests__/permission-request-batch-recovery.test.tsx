@@ -6,6 +6,7 @@ import { scopeAdminDetailBody, scopeAdminRowBody } from '../../../../test/fixtur
 import { configureApiClient } from '../../../../lib/api/client';
 import { permissionRequestAdminDetailKey } from '../../../../lib/api/permission-admin';
 import { PermissionRequestBatchDetail } from '../permission-request-batch-detail';
+import { approveWorkspaceAdmin } from '../../../../test/workspace-admin';
 
 const batch = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const initial = ['workspace.read', 'finding.read'].map((capability, index) => adminDetailFixture({
@@ -19,7 +20,7 @@ afterEach(() => { vi.unstubAllGlobals(); configureApiClient({ basePath: '' }); }
 // The batch drawer is mounted directly, outside the console's point-check observer.
 function approvedAdminClient() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
+  approveWorkspaceAdmin(client);
   return client;
 }
 

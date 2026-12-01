@@ -12,11 +12,12 @@ import type { DirectPermissionGrant, DirectPermissionGrantBatch, PermissionGrant
 
 import { permissionRequestsReviewKey } from './useDecidePermissionRequest.js';
 import { permissionDeniesListKey, permissionGrantsListKey } from './useRevokePermission.js';
+import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 
 function invalidateGrantQueries(queryClient: QueryClient) {
   return Promise.all([
     permissionGrantsListKey, permissionDeniesListKey, permissionRequestsMineKey, permissionRequestsReviewKey,
-    ['permission-check'], ['managed-system-scope'], permissionScopeKey, ['permission-grant-options'],
+    permissionCheckRootKey, ['managed-system-scope'], permissionScopeKey, ['permission-grant-options'],
   ].map(queryKey => queryClient.invalidateQueries({ queryKey })));
 }
 

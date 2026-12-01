@@ -9,6 +9,7 @@ import { readAdminList } from '../../../../lib/api/admin-read-denial';
 import { ApiError } from '../../../../lib/api/types';
 import { HostSeamProvider, type HostSeam } from '../../../../lib/host/host-seam';
 import { DepartmentRulesScreen } from '../department-rules-screen';
+import { WORKSPACE_ADMIN_CHECK_KEY, approveWorkspaceAdmin } from '../../../../test/workspace-admin';
 
 const RULE = '11111111-1111-4111-8111-111111111111';
 const GROUP = '22222222-2222-4222-8222-222222222222';
@@ -107,7 +108,7 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
   client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
+  approveWorkspaceAdmin(client);
   client.setQueryData(['managed-systems', 'all'], { items: [{ id: SYSTEM, name: '설비 운영', archived_at: null }] });
   render(<QueryClientProvider client={client}><Host>
     <DepartmentRulesScreen renderDetail={parts => <aside aria-label={String(parts.title)}>{parts.body}{parts.footer}</aside>} />
@@ -280,7 +281,7 @@ it.each(['POST', 'DELETE'] as const)('keeps the drawer open for a stale %s ackno
   fireEvent.click(screen.getByRole('button', { name: creating ? '저장' : '규칙 삭제' }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining(PATH), expect.objectContaining({ method })));
 
-  const adminKey = ['permission-check', 'workspace.admin', null];
+  const adminKey = WORKSPACE_ADMIN_CHECK_KEY;
   const approval = client.getQueryData(adminKey);
   await act(async () => {
     client.setQueryData(adminKey, { state: 'blocked_non_requestable', decision: { allow: false } });
