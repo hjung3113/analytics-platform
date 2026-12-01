@@ -208,12 +208,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         subtitle={level === 2 ? undefined : (m('tablePageUseTheArrowBesideAValueTo'))}
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
-        loadPage={async (query, signal) => {
-          const result = await pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal);
-          // A confirmed zero total uses the table's SDK empty state. An out-of-range page can have no rows and a positive total.
-          if (result.outcome === 'ok' && result.data?.total === 0 && result.data.rows.length === 0) return { ...result, outcome: 'empty' };
-          return result;
-        }}
+        loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}
         rowAction={(row, { compact }) => row.auxiliary ? null
           : <RowAction compact={compact} icon={PanelRight} label={m('tablePageView', { value: String(rowIdLabel(row.id)) })} text={m('tablePageView2')} onClick={() => setFocus(row.id)} />}
         export={panelDeclarations.table.csvExport ? {
