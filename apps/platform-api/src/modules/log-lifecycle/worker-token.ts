@@ -1,7 +1,6 @@
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
-import { isTransactionAborted } from '../../lib/pg-unique-violation.js';
 
 import type { WorkerCaller } from './queue-service.js';
 import { AttemptNotSucceededError, LeaseLostError } from './worker-refusals.js';
@@ -37,7 +36,9 @@ const isDomainRefusal = (error: unknown) =>
  * stays READ COMMITTED: the final read sees a revocation committed while the work waited.
  *
  * - A domain refusal of the work is answered 401 instead when the token is no longer active; any other error (a database error,
- *   after which the transaction is aborted) is rethrown untouched, and so is a refusal the work mapped from a database error.
+ *   after which the transaction is aborted) is rethrown untouched. No worker write maps a database error to a domain refusal; one
+ *   that starts to must write inside a savepoint (as the menu dispatcher does, #3431 F11), because a refusal is never answered
+ *   unjudged: on an aborted transaction the judgment fails and the call fails closed, writing nothing.
  * - `untouched(value)` skips the judgment. Only for a transaction that executed no DML, waited on no lock and returns no object
  *   data: an empty claim poll.
  */
@@ -48,15 +49,7 @@ export function createWorkerWrite(deps: { db: Db; tokenIsActive: WorkerTokenChec
       try {
         result = await work(tx);
       } catch (error) {
-        if (isDomainRefusal(error)) {
-          try {
-            await requireActiveWorkerToken(deps.tokenIsActive, caller.tokenId, tx);
-          } catch (judgment) {
-            // A refusal mapped from a database error left the transaction aborted: it writes nothing, so its answer stands.
-            if (isTransactionAborted(judgment)) throw error;
-            throw judgment;
-          }
-        }
+        if (isDomainRefusal(error)) await requireActiveWorkerToken(deps.tokenIsActive, caller.tokenId, tx);
         throw error;
       }
       if (isUntouched(result)) return result.value;

@@ -1025,6 +1025,59 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
     });
 
+    // Review round 2 (F11): the holder rolls back, so the slot stays taken and the write ends in the unique violation. The
+    // dispatcher rolls back to its savepoint and judges: a grant revoked meanwhile is `forbidden` (no state of the open duplicate);
+    // a grant kept is the original `invalid`. Nothing is written either way.
+    const keep = async () => undefined;
+    const duplicateCases = [['revoked', 'forbidden'], ['kept', 'invalid']] as const;
+
+    it.each(duplicateCases)('F11: projectCreate hitting the open project of its model after the slot wait, grant %s, answers %s', async (grant, outcome) => {
+      const open = await makeProject();
+      const who = await granted('lifecycle.project.manage');
+      const res = await afterLockWait(
+        migrate.pool,
+        cancelProject(open.id),
+        () => act('projectCreate', { modelId: open.modelId, kind: 'redevelopment', ownerActorId: owner.id }, { who }),
+        grant === 'revoked' ? () => revoke(who, 'lifecycle.project.manage') : keep,
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe(outcome);
+      expect(fe(res)).toEqual(outcome === 'invalid' ? ['modelId:open_project_exists'] : []);
+      expect((await sql('select id from log_lifecycle.development_project where model_id = $1 and id <> $2', [open.modelId, open.id])).rows).toEqual([]);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
+    });
+
+    it.each(duplicateCases)('F11: projectReopen hitting the open project after the slot wait, grant %s, answers %s', async (grant, outcome) => {
+      const first = await makeProject();
+      const who = await granted('lifecycle.project.manage');
+      const v = await setStage(first.id, first.version, 'cancelled', 'stop');
+      const second = await act('projectCreate', { modelId: first.modelId, kind: 'redevelopment', ownerActorId: owner.id });
+      expect(second.outcome, JSON.stringify(second)).toBe('ok');
+      const res = await afterLockWait(
+        migrate.pool,
+        cancelProject(second.data.projectId as string),
+        () => act('projectReopen', { id: first.id, reason: 'back' }, { who, expectedVersion: v }),
+        grant === 'revoked' ? () => revoke(who, 'lifecycle.project.manage') : keep,
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe(outcome);
+      expect(fe(res)).toEqual(outcome === 'invalid' ? ['id:open_project_exists'] : []);
+      expect((await projectRow(first.id)).stage).toBe('cancelled');
+      expect((await events(first.id)).map((e) => e.kind)).toEqual(['created', 'cancelled']);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
+    });
+
+    it.each(duplicateCases)('F11: roundOpen hitting the open Round after the slot wait, grant %s, answers %s', async (grant, outcome) => {
+      const project = await makeProject();
+      const first = await openRound(project.id);
+      expect(first.outcome, JSON.stringify(first)).toBe('ok');
+      const who = await granted('lifecycle.round.manage');
+      const closeRound = ['update log_lifecycle.validation_round set status = \'closed\', closed_at = now(), closed_by = $2, row_version = row_version + 1 where id = $1', [first.data.roundId, admin.id]] as const;
+      const res = await afterLockWait(migrate.pool, closeRound, () => openRound(project.id, {}, who), grant === 'revoked' ? () => revoke(who, 'lifecycle.round.manage') : keep);
+      expect(res.outcome, JSON.stringify(res)).toBe(outcome);
+      expect(fe(res)).toEqual(outcome === 'invalid' ? ['projectId:open_round_exists'] : []);
+      expect((await rounds(project.id)).map((r) => r.id)).toEqual([first.data.roundId]);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
+    });
+
     // F6: the role is read again at commit; a demotion by role only (no grant or deny row) must refuse a versioned write too,
     // and the refusal must not leak the current version (`forbidden`, not `conflict`).
     it.each([['the current', true], ['a stale', false]] as const)('F6: projectUpdate with %s version by an admin demoted during the project-row wait is forbidden', async (_name, current) => {

@@ -17,7 +17,6 @@ import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
-import { isTransactionAborted } from '../../lib/pg-unique-violation.js';
 import { type PlatformActor, currentPlatformActor } from '../platform-port/permissions.js';
 import { resolveRequestScopes } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
@@ -45,6 +44,9 @@ export const fitsReplayRecord = (answer: unknown): boolean =>
   Buffer.byteLength(JSON.stringify(answer) ?? 'null', 'utf8') <= MENU_ACTION_REPLAY_MAX_BYTES;
 
 class ReplayTooLargeError extends Error {}
+
+/** The savepoint a declaration with `authorizeAtCommit` writes inside (#3431 F11). */
+const WRITE_SAVEPOINT = 'menu_action_write';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -246,36 +248,37 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
           }
         }
 
-        // Step 8: the write.
-        let written: Awaited<ReturnType<MenuActionDeclaration['handle']>>;
+        // Step 8: the write. A hooked declaration writes inside a savepoint (#3431 F11): a database error that aborts the
+        // transaction (a unique violation the handler maps to `invalid`) is rolled back to it, so the pre-commit judgment still
+        // runs on a live transaction and a right lost while the write waited is answered `forbidden`, never with the state of
+        // the object the write collided with. A declaration without the hook pays nothing.
+        const hooked = declaration.authorizeAtCommit !== undefined;
+        if (hooked) await tx.execute(sql.raw(`SAVEPOINT ${WRITE_SAVEPOINT}`));
+        let result: ActionAnswer;
         try {
-          written = await declaration.handle(tx, actor, input, actionContext);
+          const written = await declaration.handle(tx, actor, input, actionContext);
+          if (spec.concurrency === 'version' && typeof written.version !== 'string') {
+            throw new Error(`action ${spec.id}: a versioned write must return the new version`);
+          }
+          result = answer(correlationId, 'ok', { data: written.data ?? null, version: written.version });
+          // Never answer `ok` for a write that cannot replay: roll the whole transaction back instead.
+          if (!fitsReplayRecord(result)) throw new ReplayTooLargeError();
+          await idempotency.record(tx, actor.actor_id, key, requestHash, 200, result, {
+            responseBodyMaxBytes: MENU_ACTION_REPLAY_MAX_BYTES,
+          });
         } catch (error) {
-          // A refusal judged after a wait: an actor who lost the right meanwhile is answered `forbidden`, not about the object.
-          // A refusal mapped from a database error (a unique violation) left the transaction aborted: it cannot be judged, and
-          // it writes nothing either way, so its own answer stands.
-          if (error instanceof MenuActionInvalidError) {
-            try {
-              await judgeAtCommit(declaration, tx, actor, input);
-            } catch (judgment) {
-              if (isTransactionAborted(judgment)) throw error;
-              throw judgment;
-            }
+          // Any failure of a hooked write is judged before it is answered: a lost right (`forbidden`) or token (401) wins;
+          // otherwise the original failure stands. Nothing is written either way: the transaction rolls back.
+          if (hooked) {
+            await tx.execute(sql.raw(`ROLLBACK TO SAVEPOINT ${WRITE_SAVEPOINT}`));
+            await judgeAtCommit(declaration, tx, actor, input);
           }
           throw error;
         }
-        if (spec.concurrency === 'version' && typeof written.version !== 'string') {
-          throw new Error(`action ${spec.id}: a versioned write must return the new version`);
-        }
-        const result = answer(correlationId, 'ok', { data: written.data ?? null, version: written.version });
-        // Never answer `ok` for a write that cannot replay: roll the whole transaction back instead.
-        if (!fitsReplayRecord(result)) throw new ReplayTooLargeError();
-        await idempotency.record(tx, actor.actor_id, key, requestHash, 200, result, {
-          responseBodyMaxBytes: MENU_ACTION_REPLAY_MAX_BYTES,
-      });
-        // Last statement before COMMIT: nothing the write waited on can come after this judgment.
+        // Last statement before COMMIT: nothing the write waited on can come after this judgment. The savepoint is left
+        // open (COMMIT releases it), so the success path pays one extra statement only.
         await judgeAtCommit(declaration, tx, actor, input);
-      return result;
+        return result;
       });
     } catch (error) {
       if (error instanceof ReplayTooLargeError) {

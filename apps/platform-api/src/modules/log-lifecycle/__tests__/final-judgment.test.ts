@@ -71,11 +71,14 @@ describe('workerWrite (#3431)', () => {
     await expect(h.workerWrite(caller, async () => { throw refusal; })).rejects.toBe(refusal);
   });
 
-  it('a domain refusal mapped from a database error keeps its answer: the aborted transaction cannot be judged', async () => {
-    const h = harness(true);
-    h.tokenIsActive.mockRejectedValueOnce(Object.assign(new Error('current transaction is aborted'), { code: '25P02' }));
+  // Review round 2 (F11): no worker write maps a database error to a refusal. Should one do so without a savepoint, the
+  // refusal is never answered unjudged: the failed judgment fails the call closed, and nothing is written.
+  it('a domain refusal whose judgment cannot run (aborted transaction) is not answered with the refusal', async () => {
+    const h = harness(false);
+    const abortedTx = Object.assign(new Error('current transaction is aborted'), { code: '25P02' });
+    h.tokenIsActive.mockRejectedValueOnce(abortedTx);
     const refusal = new HttpError('conflict.stale_write', 'duplicate');
-    await expect(h.workerWrite(caller, async () => { throw refusal; })).rejects.toBe(refusal);
+    await expect(h.workerWrite(caller, async () => { throw refusal; })).rejects.toBe(abortedTx);
     expect(h.rolledBack()).toBe(true);
   });
 
