@@ -764,3 +764,99 @@ describe('VF item decisions — review 3 (#3426 part b: Round-owned drafts, afte
     expect(panel().getByRole('link', { name: '내 검증 대기로 돌아가기' })).toHaveAttribute('href', '/log-dev/log-my-queue');
   });
 });
+
+describe('VF item decisions — review 4 (#3426 part b: generation action slot, refused recheck, kept drawer)', () => {
+  const fillAndSave = (choice: string, reason: string) => {
+    fireEvent.click(drawer().getByRole('radio', { name: choice }));
+    fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: reason } });
+    fireEvent.click(drawer().getByRole('button', { name: '결정 기록' }));
+  };
+  const reopen = (itemId: string) => {
+    fireEvent.click(drawer().getByRole('button', { name: '상세 닫기' }));
+    fireEvent.click(panel().getByRole('button', { name: itemId }));
+  };
+  const forbiddenWrite: WriteResult = { outcome: 'forbidden', data: null, version: null, fieldErrors: [] };
+
+  it.each([
+    { origin: 'initial write', sends: 1 },
+    { origin: 'conflict re-record', sends: 2 },
+  ])('C8: after an unknown $origin, a same-key recheck refused for the write right keeps the write unconfirmed until a recheck confirms it', async ({ origin, sends }) => {
+    let phase: 'initial' | 'conflict' | 'landed' = 'initial';
+    let rightLost = false;
+    let calls = 0;
+    const landedVersion = sends;
+    const recheck = vi.fn(async (): Promise<WriteResult> => rightLost ? forbiddenWrite : okWrite({ decisionVersion: landedVersion, replayed: true }));
+    const current = () => {
+      if (phase === 'initial') return makeDetail('VF-002');
+      if (phase === 'conflict') return makeDetail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: decision('reject', '박검토', 1), reason: '먼저 거절함' });
+      return makeDetail('VF-002', { pending: false, waitingReason: null, decisionVersion: landedVersion, currentDecision: decision('confirm', '나검토', landedVersion), reason: '내 확인 사유' });
+    };
+    const { itemDecide } = setup({
+      sessionGeneration: `gen-r4-c8-${sends}`,
+      read: params => done(makeReview({ rows: [current()], selected: params.itemId ? current() : null, canDecide: !rightLost })),
+      write: async () => {
+        calls++;
+        if (calls < sends) { phase = 'conflict'; return invalidWrite('expectedVersion', 'supersedes_mismatch'); }
+        // The write lands on the server, but its reply is lost.
+        phase = 'landed';
+        return { outcome: 'unknown', data: null, version: null, fieldErrors: [], message: 'timeout', retry: recheck };
+      },
+    });
+    fillAndSave('확인', '내 확인 사유');
+    if (origin === 'conflict re-record') {
+      await waitFor(() => expect(drawer().getByText(/박검토가 먼저 ‘거절’로 결정했습니다\./)).toBeVisible());
+      fireEvent.click(drawer().getByRole('button', { name: '내 결정으로 다시 기록' }));
+    }
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+
+    // The decide right is withdrawn (read kept): the recheck is refused before the server looks up the receipt.
+    rightLost = true;
+    fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
+    await waitFor(() => expect(drawer().getByText('이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.')).toBeVisible());
+    expect(drawer().getByText('처리 결과를 확인하지 못했습니다. 같은 요청으로 결과를 확인해 주세요.')).toBeVisible();
+    expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled();
+    expect(drawer().queryByRole('button', { name: '결정 기록' })).toBeNull();
+    expect(drawer().queryByRole('button', { name: '내 결정으로 다시 기록' })).toBeNull();
+
+    // The right returns in the same generation: only the same request may be rechecked; a new decision stays locked.
+    rightLost = false;
+    reopen('VF-002');
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    expect(drawer().queryByText('이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.')).toBeNull();
+    fireEvent.click(drawer().getByRole('button', { name: '결정 바꾸기' }));
+    fireEvent.click(drawer().getByRole('radio', { name: '확인' }));
+    fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: '새 키 시도' } });
+    fireEvent.click(drawer().getByRole('button', { name: '결정 기록' }));
+    expect(drawer().getByRole('button', { name: '결정 기록' })).toBeDisabled();
+    expect(itemDecide).toHaveBeenCalledTimes(sends);
+
+    fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
+    await waitFor(() => expect(drawer().queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
+    expect(recheck).toHaveBeenCalledTimes(2);
+    expect(itemDecide).toHaveBeenCalledTimes(sends);
+    expect(drawer().getByRole('button', { name: '결정 바꾸기' })).toBeVisible();
+    expect(drawer().getByText('내 확인 사유')).toBeVisible();
+  });
+
+  it('C9: a decision refused because the Round closed keeps its reason beside the read-only summary after the re-read hides the form', async () => {
+    let closed = false;
+    const { vfRead, rerender } = setup({
+      sessionGeneration: 'gen-r4-c9',
+      read: params => {
+        const detail = makeDetail('VF-002');
+        return done(makeReview({ rows: [detail], selected: params.itemId ? detail : null, canDecide: !closed }));
+      },
+      write: async () => { closed = true; return invalidWrite('itemId', 'round_closed'); },
+    });
+    const before = vfRead.mock.calls.length;
+    fillAndSave('확인', '닫히기 직전');
+    await waitFor(() => expect(vfRead.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() => expect(drawer().queryByRole('button', { name: '결정 기록' })).toBeNull());
+    expect(drawer().getByText('종료된 Round의 항목은 결정할 수 없습니다.')).toBeVisible();
+    expect(drawer().queryByRole('button', { name: '결정 바꾸기' })).toBeNull();
+    expect(drawer().queryByRole('radio')).toBeNull();
+    rerender();
+    expect(drawer().getByText('종료된 Round의 항목은 결정할 수 없습니다.')).toBeVisible();
+    expect(drawer().queryByRole('button', { name: '결정 기록' })).toBeNull();
+  });
+});

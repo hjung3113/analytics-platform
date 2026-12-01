@@ -111,6 +111,9 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
   const nonConflictError = writeResult && writeResult.outcome !== 'ok' && writeResult.outcome !== 'unknown' && !vfConflictCode(writeResult) ? writeResult : null;
   const roundClosedError = nonConflictError?.outcome === 'invalid' && nonConflictError.fieldErrors[0]?.code === 'round_closed';
   const locked = pending || unconfirmed || nonConflictError?.outcome === 'error';
+  // The answered failure stays visible whether or not the re-read still offers the form (a closed Round or a lost right hides it).
+  const failure = roundClosedError ? <p role="alert" className="text-xs text-text-danger-label">{copy.roundClosed}</p>
+    : nonConflictError ? <WriteError result={nonConflictError} {...(onRetryWrite ? { onRetry: onRetryWrite } : {})} retryDisabled={pending} /> : null;
 
   const updateDraft = (patch: Partial<VfDraft>) => {
     onChangeDraft?.({
@@ -142,6 +145,7 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
         <FieldRow label={item.previousDecision ? copy.previousDecision : copy.decision}><VfDecisionBadges item={item} /></FieldRow>
       </FieldList>
       {decision ? <DecisionRecord decision={decision} reason={item.reason} /> : null}
+      {showForm ? null : failure}
     </section>
     <section className="grid gap-2 text-xs" aria-label={copy.evidence}>
       <h3 className="font-semibold">{copy.evidence}</h3>
@@ -185,8 +189,7 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
       </fieldset>
       <DecisionReasonField kind="judgment" id={`${formId}-reason`} value={input.reason} disabled={locked}
         onChange={reason => updateDraft({ reason })} error={checked || reasonTooLong(input.reason) ? reasonError : undefined} messages={{ reasonLabel: copy.reasonOneLine }} />
-      {roundClosedError ? <p role="alert" className="text-xs text-text-danger-label">{copy.roundClosed}</p> : null}
-      {nonConflictError && !roundClosedError ? <WriteError result={nonConflictError} {...(onRetryWrite ? { onRetry: onRetryWrite } : {})} retryDisabled={pending} /> : null}
+      {failure}
       <Button type="submit" size="toolbar" variant="primary" className="w-full" disabled={locked}>{pending ? copy.saving : copy.save}</Button>
     </form> : null}
     {item.decisions.length ? <Disclosure label={copy.decisionHistory}>

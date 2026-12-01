@@ -478,3 +478,166 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     expect(version).toBe(2);
   });
 });
+
+describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)', () => {
+  const unknownReply: ActionResponse<unknown> = { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'lost', message: 'timeout' } as ActionResponse<unknown>;
+  const conflictReply: ActionResponse<unknown> = { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['expectedVersion'], code: 'supersedes_mismatch' }], replayed: false, correlationId: 'c1' };
+  const forbiddenReply = { outcome: 'forbidden', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'refused' } as unknown as ActionResponse<unknown>;
+  const drawerHost = () => document.querySelector('aside') as HTMLElement;
+
+  it('C6: a write still in flight from an ended generation neither locks nor settles into the next one', async () => {
+    let hidden = false;
+    let answer: ((response: ActionResponse<unknown>) => void) | undefined;
+    const host = mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        if (hidden && !q.params.itemId) return ok(null);
+        return ok(review({ selected: q.params.itemId ? detail('VF-002') : null }));
+      },
+      () => host.actions.length === 1
+        ? new Promise<ActionResponse<unknown>>(resolve => { answer = resolve; })
+        : { outcome: 'ok', data: { decisionVersion: 1 }, version: null, fieldErrors: [], replayed: false, correlationId: 'c2' },
+    );
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '첫 세대 결정');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(button('기록 중…').disabled).toBe(true);
+
+    // The summary read withdraws access (the first reply is still held), then access is restored and the item reopened.
+    hidden = true;
+    activateTab('결과·결함');
+    await waitFor(() => expect(document.body.textContent).not.toContain('VF 결정 필요'));
+    hidden = false;
+    activateTab('VF 검토 항목');
+    await waitFor(() => expect(button('VF-002')).toBeTruthy());
+    act(() => button('VF-002').click());
+    await waitFor(() => expect(button('결정 기록').disabled).toBe(false));
+    expect(document.body.textContent).not.toContain('기록 중…');
+    expect(reasonInput().disabled).toBe(false);
+
+    act(() => radio('거절').click());
+    setInput(reasonInput(), '새 세대 결정');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(host.actions).toHaveLength(2));
+    expect(host.actions[1]?.input).toMatchObject({ choice: 'reject', reason: '새 세대 결정' });
+    expect(host.actions[1]?.idempotencyKey).not.toBe(host.actions[0]?.idempotencyKey);
+
+    // The ended generation's reply arrives late: no draft, conflict or write state appears.
+    await act(async () => { answer?.(conflictReply); });
+    await waitFor(() => expect(document.querySelector('[data-testid="vf-review-drawer"]')).not.toBeNull());
+    expect(document.body.textContent).not.toContain('내가 고른 결정');
+    expect(document.body.textContent).not.toContain('같은 요청 다시 확인');
+    expect(document.body.textContent).not.toContain('기록 중…');
+    expect(host.actions).toHaveLength(2);
+  });
+
+  it('C8: a same-key recheck refused for the write right keeps the lost re-record unconfirmed; once the right returns only that request replays', async () => {
+    let phase: 'initial' | 'conflict' | 'landed' = 'initial';
+    let rightLost = false;
+    let version = 0;
+    const host = mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        const current = phase === 'initial'
+          ? detail('VF-002')
+          : phase === 'conflict'
+            ? detail('VF-002', {
+              pending: false, waitingReason: null, decisionVersion: 1,
+              currentDecision: { decisionId: OTHER_USER, choice: 'reject', actor: { id: OTHER_USER, displayName: '이검토' }, recordedAt: AT, version: 1 },
+              reason: '먼저 거절',
+            })
+            : detail('VF-002', {
+              pending: false, waitingReason: null, decisionVersion: 2,
+              currentDecision: { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 2 },
+              reason: '내 확인 사유',
+            });
+        return ok(review({ counts: { all: 1, pending: phase === 'initial' ? 1 : 0, stale: 0, hold: 0, missing: 0 }, rows: [current], selected: q.params.itemId ? current : null, canDecide: !rightLost }));
+      },
+      req => {
+        if (host.actions.length === 1) { phase = 'conflict'; version = 1; return conflictReply; }
+        if (host.actions.length === 2) { phase = 'landed'; version = 2; return unknownReply; }
+        // The right check runs before the receipt lookup.
+        if (rightLost) return forbiddenReply;
+        if (req.idempotencyKey !== host.actions[1]?.idempotencyKey) version++;
+        return { outcome: 'ok', data: { decisionId: req.idempotencyKey, decisionVersion: version }, version: null, fieldErrors: [], replayed: true, correlationId: 'c3' };
+      },
+    );
+
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '내 확인 사유');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(document.body.textContent).toContain('이검토가 먼저 ‘거절’로 결정했습니다.'));
+    act(() => button('내 결정으로 다시 기록').click());
+    await waitFor(() => expect(button('같은 요청 다시 확인')).toBeTruthy());
+
+    rightLost = true;
+    act(() => button('같은 요청 다시 확인').click());
+    await waitFor(() => expect(document.body.textContent).toContain('이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.'));
+    expect(host.actions).toHaveLength(3);
+    expect(document.body.textContent).toContain('처리 결과를 확인하지 못했습니다.');
+    expect(button('같은 요청 다시 확인').disabled).toBe(true);
+    expect(() => button('결정 기록')).toThrow();
+    expect(() => button('결정 바꾸기')).toThrow();
+
+    // The right returns in the same generation (a tab round-trip re-reads it): still no new key, only the same request.
+    rightLost = false;
+    activateTab('결과·결함');
+    activateTab('VF 검토 항목');
+    await waitFor(() => expect(button('VF-002')).toBeTruthy());
+    act(() => button('VF-002').click());
+    await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+    act(() => button('결정 바꾸기').click());
+    await waitFor(() => expect(button('결정 기록').disabled).toBe(true));
+    act(() => button('결정 기록').click());
+    expect(host.actions).toHaveLength(3);
+
+    act(() => button('같은 요청 다시 확인').click());
+    await waitFor(() => expect(host.actions).toHaveLength(4));
+    await waitFor(() => expect(() => button('같은 요청 다시 확인')).toThrow());
+    expect(host.actions[2]?.idempotencyKey).toBe(host.actions[1]?.idempotencyKey);
+    expect(host.actions[3]?.idempotencyKey).toBe(host.actions[1]?.idempotencyKey);
+    expect(host.actions[3]?.input).toEqual(host.actions[1]?.input);
+    expect(version).toBe(2);
+  });
+
+  it('C7: after a save the same item drawer stays open while its detail re-read is held, fails and is retried inside it', async () => {
+    let saved = false;
+    let mode: 'answer' | 'hold' = 'answer';
+    const held: ((response: ApiResponse<never>) => void)[] = [];
+    const failed = { outcome: 'unknown', data: null, assessments: [], trust: null, correlationId: 'read-timeout', message: 'timeout' } as unknown as ApiResponse<never>;
+    const current = () => saved
+      ? detail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 1 }, reason: '저장한 사유' })
+      : detail('VF-002');
+    mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        if (q.params.itemId && mode === 'hold') return new Promise<ApiResponse<never>>(resolve => { held.push(resolve); }) as unknown as ApiResponse<never>;
+        return ok(review({ counts: { all: 1, pending: saved ? 0 : 1, stale: 0, hold: 0, missing: 0 }, rows: [current()], selected: q.params.itemId ? current() : null }));
+      },
+      () => { saved = true; mode = 'hold'; return { outcome: 'ok', data: { decisionVersion: 1 }, version: null, fieldErrors: [], replayed: false, correlationId: 'c1' }; },
+    );
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '저장한 사유');
+    act(() => button('결정 기록').click());
+
+    // Held: the drawer stays, with its loading inside.
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    await waitFor(() => expect(drawerHost().textContent).toContain('불러오는 중…'));
+    expect(drawerHost().textContent).toContain('VF 항목 상세');
+    expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
+
+    // Failed: the read error and its retry stay inside the same drawer.
+    mode = 'answer';
+    await act(async () => { held.splice(0).forEach(resolve => resolve(failed)); });
+    await waitFor(() => expect(drawerHost().textContent).toContain('데이터를 불러오지 못했습니다.'));
+    expect(drawerHost().textContent).toContain('VF 항목 상세');
+    act(() => button('다시 시도', drawerHost()).click());
+    await waitFor(() => expect(button('결정 바꾸기', drawerHost())).toBeTruthy());
+    expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')?.getAttribute('data-vf-item')).toBe('VF-002');
+    expect(drawerHost().textContent).toContain('저장한 사유');
+  });
+});

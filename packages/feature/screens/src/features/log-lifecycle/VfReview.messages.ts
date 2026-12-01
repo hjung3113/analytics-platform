@@ -24,6 +24,7 @@ export const vfCopy = {
   conflictDraft: (choice: string, reason: string) => `내가 고른 결정 ${choice} · 사유 ${reason}`,
   reRecord: '내 결정으로 다시 기록', dismiss: '취소', otherUser: '다른 사용자',
   roundClosed: '종료된 Round의 항목은 결정할 수 없습니다.',
+  recheckRefused: '기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.',
   drawerTitle: 'VF 항목 상세', drawerSubtitle: (round: number, attempt?: number) => attempt === undefined ? `Round ${round}` : `Round ${round} · 시도 #${attempt}`,
   evidence: 'VF 근거', evidenceRef: '산출물 위치', candidateReason: '후보 사유', ruleResult: '연결 규칙 결과',
   openRule: (label: string) => `${label} 열기`,
