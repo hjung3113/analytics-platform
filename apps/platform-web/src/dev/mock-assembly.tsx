@@ -13,6 +13,7 @@ import { logAnalysisMock } from '@ap/menu-log-analysis/mock';
 import { logRulesMock } from '@ap/menu-log-rules/mock';
 import { logModelsMock } from '@ap/menu-log-models/mock';
 import { logCrossMock } from '@ap/menu-log-cross/mock';
+import { logMyWorkMock } from '@ap/menu-log-my-work/mock';
 import { topviewMock } from '@ap/menu-topview/mock';
 import { topviewStudioMock } from '@ap/menu-topview-studio/mock';
 import { configurationMock } from '@ap/menu-configuration/mock';
@@ -61,6 +62,7 @@ export const MOCK_ENDPOINTS: readonly AnyMockEndpoint[] = [
   ...logRulesMock,
   ...logModelsMock,
   ...logCrossMock,
+  ...logMyWorkMock,
   ...topviewMock,
   ...topviewStudioMock,
   ...configurationMock,

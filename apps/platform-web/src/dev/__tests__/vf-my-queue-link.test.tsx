@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { Suspense } from 'react';
+import { cleanup, render, screen } from '@testing-library/react';
+import { I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { stubCompactTableGeometry } from '../../__tests__/dev/test-support';
+import { EQUIPMENT_AXES } from '../../equipmentAxes';
+import { registry } from '../../menus';
+import { MOCK_ENDPOINTS } from '../mock-assembly';
+
+function DetailHost() {
+  const slot = useDetailPanelSlotHost();
+  return <aside ref={slot.ref} />;
+}
+
+const previousRole = getRole();
+let restoreGeometry: () => void;
+
+beforeEach(() => {
+  setRole('engineer');
+  restoreGeometry = stubCompactTableGeometry(1200);
+});
+
+afterEach(() => {
+  cleanup();
+  restoreGeometry();
+  setRole(previousRole);
+  window.history.replaceState(null, '', '/');
+});
+
+it('opens the log-models mock Round and VF-002 detail drawer from the log-my-queue item link with returnTo', async () => {
+  const adapter = createMockAdapter({
+    equipmentAxes: EQUIPMENT_AXES,
+    endpoints: MOCK_ENDPOINTS,
+    registry,
+    permissions: registry.permissions,
+    latency: 0,
+  });
+
+  window.history.replaceState(null, '', '/log/my-queue?v=1');
+  const MyQueueScreen = registry.matchRoute('/log/my-queue')!.menu.component!;
+  const queueView = render(
+    <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+        <Suspense fallback={null}>
+          <MyQueueScreen params={{}} />
+        </Suspense>
+      </PlatformProvider>
+    </I18nProvider>,
+  );
+
+  const itemLink = await screen.findByRole<HTMLAnchorElement>('link', { name: 'VF-002 Round 항목 열기' });
+  const href = itemLink.getAttribute('href')!;
+  const targetUrl = new URL(href, 'http://localhost');
+  const matched = registry.matchRoute(targetUrl.pathname);
+  expect(matched).toMatchObject({
+    menu: { id: 'log-model-round' },
+    params: {
+      projectId: '14470000-0000-4000-8000-000000000101',
+      roundId: '14470000-0000-4000-8000-000000000201',
+    },
+  });
+  expect(targetUrl.searchParams.get('request')).toBe('14470000-0000-4000-8000-000000000301');
+  expect(targetUrl.searchParams.get('attempt')).toBe('14470000-0000-4000-8000-000000000401');
+  expect(targetUrl.searchParams.get('vfItem')).toBe('VF-002');
+  expect(targetUrl.searchParams.get('returnTo')).toContain('/log-dev/log-my-queue');
+
+  queueView.unmount();
+
+  window.history.replaceState(null, '', href);
+  const RoundScreen = matched!.menu.component!;
+  render(
+    <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+        <DetailPanelSlotProvider>
+          <Suspense fallback={null}>
+            <RoundScreen params={matched!.params} />
+          </Suspense>
+          <DetailHost />
+        </DetailPanelSlotProvider>
+      </PlatformProvider>
+    </I18nProvider>,
+  );
+
+  const drawer = await screen.findByRole('dialog', { name: 'VF 항목 상세' });
+  expect(drawer.textContent).toContain('VF-002');
+}, 30_000);
+
+it('renders the denied panel instead of empty state on log-my-queue for viewer without lifecycle:item-decide', async () => {
+  setRole('viewer');
+  const adapter = createMockAdapter({
+    equipmentAxes: EQUIPMENT_AXES,
+    endpoints: MOCK_ENDPOINTS,
+    registry,
+    permissions: registry.permissions,
+    latency: 0,
+  });
+
+  window.history.replaceState(null, '', '/log/my-queue?v=1');
+  const MyQueueScreen = registry.matchRoute('/log/my-queue')!.menu.component!;
+  render(
+    <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+        <Suspense fallback={null}>
+          <MyQueueScreen params={{}} />
+        </Suspense>
+      </PlatformProvider>
+    </I18nProvider>,
+  );
+
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('VF 검토 항목 결정');
+  expect(document.body.textContent).not.toContain('결정할 VF 검토 항목이 없습니다.');
+  expect(document.body.textContent).not.toContain('VF-002');
+}, 30_000);
