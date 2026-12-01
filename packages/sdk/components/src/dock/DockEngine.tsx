@@ -209,7 +209,7 @@ function GroupActions({ activePanel, panels }: IDockviewHeaderActionsProps) {
   }, [chart.singleChart, actions]);
   if (!drawn) return null;
   return <div ref={slot} data-dock-group-actions data-dock-active={group?.active ?? anchor} data-dock-chart-head={chart.singleChart ? '' : undefined} className="flex h-full min-w-0 items-center">
-    {chart.singleChart && <div ref={chart.ref} data-dock-chart-toolbar-slot className="min-w-0 flex-1" />}
+    {chart.singleChart && <div ref={chart.ref} data-dock-chart-toolbar-slot className="min-w-0 flex-1 self-stretch" />}
     <DockChartMaximizeTarget.Provider value={chart.singleChart ? chart.maximize : undefined}>
       <DockChartLayoutActionsSlot.Provider value={chart.singleChart ? chart.registerLayoutActions : undefined}>
         {actions}
