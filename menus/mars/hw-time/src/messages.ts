@@ -146,6 +146,35 @@ export const HW_TIME_WORKSPACE_MESSAGES = {
   /** The minimized 표시 조건 chip: the current conditions in one line. */
   filterSummary: { ko: '{type} · Module {modules}/{moduleTotal} · Motion {motions}/{motionTotal}', en: '{type} · Module {modules}/{moduleTotal} · Motion {motions}/{motionTotal}' },
 } satisfies Record<string, Text>;
+export const HW_TIME_PANEL_MESSAGES = {
+  shortType: { ko: 'Module 타입 필요', en: 'Module type needed' },
+  shortMotion: { ko: 'Motion 필요', en: 'Motion needed' },
+  shortModule: { ko: 'Module 필요', en: 'Module needed' },
+  shortPair: { ko: 'Module·Motion 필요', en: 'Module and Motion needed' },
+  chooseType: { ko: 'Module 타입 고르기', en: 'Choose a Module type' },
+  chooseMotion: { ko: 'Motion 고르기', en: 'Choose a Motion' },
+  chooseModule: { ko: 'Module 고르기', en: 'Choose a Module' },
+  needType: { ko: 'Module 타입이 필요합니다', en: 'A Module type is needed' },
+  needMotion: { ko: 'Motion이 필요합니다', en: 'A Motion is needed' },
+  needModule: { ko: 'Module이 필요합니다', en: 'A Module is needed' },
+  typeMotionModule: { ko: 'Module 타입, Motion, Module을 차례로 고르면 볼 수 있음', en: 'Choose a Module type, a Motion, then a Module to view' },
+  motionOnly: { ko: 'Motion을 고르면 볼 수 있음', en: 'Choose a Motion to view' },
+  motionModule: { ko: 'Motion, Module을 차례로 고르면 볼 수 있음', en: 'Choose a Motion, then a Module to view' },
+  alternateTrend: { ko: "막대의 'HTM 추세 열기'로도 열 수 있음", en: 'You can also use Open HTM trend on a bar' },
+  noMotion: { ko: '선택할 Motion 없음', en: 'No Motion available to select' },
+  noModule: { ko: '선택할 Module 없음', en: 'No Module available to select' },
+  noTarget: { ko: '계층에서 이 Module·Motion 조합을 찾을 수 없음', en: 'This Module and Motion pair is absent from the hierarchy' },
+  noPanelInput: { ko: '이 패널에 연결된 입력 없음', en: 'No input connected to this panel' },
+  noTypeData: { ko: '이 패널에 연결된 Module 타입 결과 없음', en: 'No Module type result connected to this panel' },
+  filtered: { ko: '필터로 가려진 결과', en: 'Results hidden by filters' },
+  filteredValues: { ko: '{values}이 표시 조건에서 빠져 있음', en: 'Hidden by display filters: {values}' },
+  showInFilter: { ko: '필터에서 다시 표시', en: 'Show in filters' },
+  localFilterEmpty: { ko: '패널 필터에 맞는 결과 없음', en: 'No results match the panel filters' },
+  resetPanelFilter: { ko: '패널 필터 초기화', en: 'Reset panel filters' },
+  noExceedance: { ko: '상한 초과 0건', en: 'No upper-limit exceedances' },
+  noHtm: { ko: '판정 가능한 HTM 없음', en: 'No judgeable HTM results' },
+} satisfies Record<string, Text>;
+
 export const HW_TIME_STEPPED_MESSAGES = {
   tree: { ko: '계층', en: 'Hierarchy' },
   treeHint: { ko: '이름: 단계 이동 · 체크: 포함/제외', en: 'Name: drill · Check: include/exclude' },

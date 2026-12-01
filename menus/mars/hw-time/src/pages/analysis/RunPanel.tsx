@@ -5,11 +5,12 @@ import type { ColumnFilter } from '@ap/contracts';
 import { useAnalysisSelectionOutput, useI18n, useMessages } from '@ap/kernel';
 import { Button, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
 import { HW_TIME_UNIT, type HtmJudgement, type HwTimeRunObservation, type HwTimeRuns } from '../../endpoints';
-import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
+import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
 import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
 import { applyRunPanelFilters, changeRunPanelFilters, runPanelFilterFields, validatePanelFilters } from './runPanelFilters';
 import { runValue, shapeRunScatter, type RunScatterSettings } from './runScatterData';
 import { DEFAULT_RUN_TREND_SETTINGS, shapeRunTrend } from './runTrendData';
+import { ConditionsPanelNotice, EmptyPanelNotice, PanelNotice } from './PanelNotice';
 import { RunTrendChart } from './RunTrendChart';
 
 // The scatter starts in one colour (24 equipment colours and a 24-entry legend were the noise); the trend keeps one line per equipment.
@@ -46,7 +47,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
 }) {
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const n = useMessages(N);
-  const { lang } = useI18n();
+  const { lang, tx } = useI18n();
   const [settings, setSettings] = useState<RunScatterSettings>(DEFAULT_SETTINGS[kind]);
   // Module time sums the checked Motions under the server's Module judgement, so the trend title must not name one Motion (#3096).
   const moduleTrend = kind === 'trend' && settings.value === 'module';
@@ -98,7 +99,12 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   const change = <K extends keyof RunScatterSettings>(key: K, value: RunScatterSettings[K]) => setSettings(current => ({ ...current, [key]: value }));
   const hasTrendDates = kind === 'trend' && projected.trend.categories.length >= 2;
   const canSplit = kind === 'trend' && equipmentSelectionOutput !== undefined;
-  const splitTrend = canSplit && trendView === 'split';
+  const serverRows = kind === 'trend' ? data.daily : data.points;
+  const splitTrend = canSplit && trendView === 'split' && observations.length > 0;
+  const resetFilters = { label: P.resetPanelFilter, focusFallback: true, run: () => setFilters([]) };
+  const localEmpty = observations.length === 0 && serverRows.length > 0 && filters.length > 0;
+  const emptyContent = localEmpty ? <PanelNotice title={tx(P.localFilterEmpty)} action={resetFilters} /> : <EmptyPanelNotice />;
+  const trendNotice = serverRows.length === 0 || localEmpty ? emptyContent : <ConditionsPanelNotice title={m('trendNeedsDays')} />;
   const multiples = useMemo(() => splitTrend ? projected.trend.smallMultiples() : null, [projected.trend, splitTrend]);
   const joinTrendHeader = hasTrendDates && !splitTrend;
   const viewToggle = canSplit && <div ref={viewControl} className="shrink-0">
@@ -148,7 +154,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
     <p className="sr-only">{contextNote}</p>
     {!joinTrendHeader && !splitTrend && panelHeader}
     {kind === 'scatter' && <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex min-h-0 flex-1 flex-col"><AnalysisChart legendPlacement="bottom" toolsReveal="always" legendCaption={contextNote} description={contextNote} chartId="hw-overview-runs-scatter" title={m('distribution')} spec={scatter} unit={HW_TIME_UNIT[lang]} size="fill" /></div>
+        <div className="flex min-h-0 flex-1 flex-col"><AnalysisChart legendPlacement="bottom" toolsReveal="always" legendCaption={contextNote} description={contextNote} chartId="hw-overview-runs-scatter" emptyContent={emptyContent} title={m('distribution')} spec={scatter} unit={HW_TIME_UNIT[lang]} size="fill" /></div>
       </div>}
       {kind === 'trend' && (hasTrendDates || multiples) && <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         {multiples && <div className="flex min-h-48 flex-1 flex-col">
@@ -163,7 +169,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
           series={projected.trend.verdictSeries} xType="category" stacked unit={m('equipmentCount')} size="fill" fillMin={VERDICT_HEIGHT}
           legendPlacement="side" toolsReveal="hover" canApplyRange={false} emphasisFocus="none" /></div>}
       </div>}
-    {kind === 'trend' && !hasTrendDates && !splitTrend && <p className="t-caption px-2 text-text-secondary">{m('trendNeedsDays')}</p>}
+    {kind === 'trend' && !hasTrendDates && !splitTrend && trendNotice}
     {analysisSelectionOutput !== undefined && joinTrendHeader && <div ref={setNextAnalysisTarget} className="shrink-0" />}
   </section>;
 }

@@ -20,7 +20,7 @@ const trendInputs = { ...runInputs, page: [
 ] };
 /** Run panels that read the same linked population as the scatter: drill plus verdict/date. */
 const linkedRunInputs = { ...runInputs, page: [...runInputs.page, { key: 'verdict' }, { key: 'date' }] } as const;
-const pointAvailability = { requires: [{ anyOf: ['drillModule', 'trend'] }], disabledReason: S.needsPoint } as const;
+const pointAvailability = { requires: [{ anyOf: ['drillModule', 'trend'] }, { anyOf: ['drillMotion', 'trend'] }], disabledReason: S.needsPoint } as const;
 
 /** Menu-owned declarations shared by the manifest and workspace. */
 export const panelDeclarations = {

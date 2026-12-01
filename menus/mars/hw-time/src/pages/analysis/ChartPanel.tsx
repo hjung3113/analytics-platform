@@ -1,11 +1,11 @@
-import { TriangleAlert } from 'lucide-react';
 import { CHART_PANEL_OUTPUT_KEY, chartFieldMeta, type ChartConfig, type PanelInstance, type ReadChartPanel } from '@ap/contracts';
 import { formatText, useI18n, useMenuQuery, usePlatform, type MenuQueryState } from '@ap/kernel';
-import { AnalysisChartFrame, QueryView, StateMessage, resolveChartConfig, type ChartConfigRow } from '@ap/components';
+import { AnalysisChartFrame, QueryView, resolveChartConfig, type ChartConfigRow } from '@ap/components';
 import { HW_TIME_UNIT, hwTimeOverview, type HwTimeEquipmentDays, type HwTimeMatrix, type HwTimeModuleType, type HwTimeMatrixParams, type HwTimePanelParams } from '../../endpoints';
 import { HW_TIME_CHART_FIELD as F, HW_TIME_CHART_FIELDS } from '../../chartFields';
-import { HW_TIME_CHART_MESSAGES } from '../../messages';
+import { HW_TIME_CHART_MESSAGES, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
 import { equipmentDaysAvailable } from '../../shared/useHwTimeFilter';
+import { EmptyPanelNotice, PanelNotice } from './PanelNotice';
 import { matrixRows } from './matrixRows';
 
 type Drill = { moduleType: string | null; drillModule: string | null; drillMotion: string | null };
@@ -21,10 +21,6 @@ function chartInput(measure: string, { moduleType, drillModule, drillMotion }: D
 /** One row per equipment and day, at the wall-clock day start. */
 function dayRows(data: HwTimeEquipmentDays, measure: string): ChartConfigRow[] {
   return data.rows.map(row => ({ [F.day]: `${row.date}T00:00:00`, [F.equipment]: row.equipmentId, [measure]: row.judgement.value }));
-}
-
-function Problem({ text }: { text: string }) {
-  return <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={text} />;
 }
 
 /** Field meta with HW Time's unit in the reader's language: the declaration's `unit` is one string, so it holds the English symbol. */
@@ -49,15 +45,16 @@ export function ChartPanel({ instance, config, read, matrix, drill, types }: {
   const available = input !== undefined && equipmentDaysAvailable(input, page, types);
   const isLine = read.status === 'ok' && read.kind === 'line';
   const days = useMenuQuery(hwTimeOverview.equipmentDays, input ?? {}, { enabled: available && isLine });
-  if (read.status === 'problem') return <Problem text={tx(read.problem.reason)} />;
-  if (!input) return <Problem text={tx(HW_TIME_CHART_MESSAGES.needsModule)} />;
-  if (!available) return <Problem text={tx(HW_TIME_CHART_MESSAGES.filtered)} />;
+  if (read.status === 'problem') return <PanelNotice title={tx(read.problem.reason)} />;
+  if (!input) return <PanelNotice title={tx(HW_TIME_CHART_MESSAGES.needsModule)} />;
+  if (!available) return <PanelNotice title={tx(HW_TIME_CHART_MESSAGES.filtered)} />;
   const draw = (rows: readonly ChartConfigRow[], observedEquipment?: ReadonlySet<string>) => {
+    if (rows.length === 0) return <EmptyPanelNotice />;
     const meta = fieldMeta(lang);
     const resolved = resolveChartConfig(config, rows, meta, lang);
     if (resolved.status === 'problem') {
       const { field } = resolved.problem;
-      return <Problem text={formatText(HW_TIME_CHART_MESSAGES.cannotDraw, lang, { field: meta[field]?.label ?? field })} />;
+      return <PanelNotice title={formatText(HW_TIME_CHART_MESSAGES.cannotDraw, lang, { field: meta[field]?.label ?? field })} />;
     }
     return <AnalysisChartFrame chartId={`hw-${instance.id}`} title={tx(read.title)} summary="quiet" size="fill" {...resolved.frame}
       isPointSelectable={observedEquipment && (point => observedEquipment.has(point.x))}
@@ -76,5 +73,5 @@ export function ChartPanel({ instance, config, read, matrix, drill, types }: {
       };
     });
     return draw(rows, observedEquipment);
-  }}</QueryView> : null;
+  }}</QueryView> : <PanelNotice title={tx(P.noTypeData)} />;
 }

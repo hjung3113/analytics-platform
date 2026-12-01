@@ -16,7 +16,7 @@ vi.mock('@ap/kernel', async importOriginal => ({ ...await importOriginal<typeof 
 vi.mock('@ap/components', async importOriginal => ({
   ...await importOriginal<typeof import('@ap/components')>(),
   QueryView: ({ children }: { children: (data: HwTimeDistribution) => React.ReactNode }) => children(fixture),
-  AnalysisChart: (props: AnalysisChartProps) => <div data-testid="chart">{JSON.stringify({
+  AnalysisChart: ({ emptyContent: _emptyContent, ...props }: AnalysisChartProps) => <div data-testid="chart">{JSON.stringify({
     ...props, spec: { ...props.spec, statuses: props.spec.kind === 'histogram' ? props.spec.bins?.map(bin => props.spec.kind === 'histogram' && props.spec.binStatus?.(bin)) : [] },
   })}</div>,
 }));
@@ -44,6 +44,7 @@ describe('distribution panel', () => {
   it.each([[[], ['Pump']], [['PM2'], []]])('hides a target unchecked in %j / %j', (modules, motions) => {
     const { container } = render(<I18nProvider><DistributionPanel input={input} filter={filter(modules, motions)} /></I18nProvider>);
     expect(container.querySelector('[hidden]')).toBeTruthy();
+    expect(screen.getByText(/표시 조건에서 빠져 있음/)).toBeTruthy();
   });
   it('uses trend when no drill is present and shows no chart without any target', () => {
     const { rerender } = render(<I18nProvider><DistributionPanel input={{ trend: 'PM2/Pump' }} filter={filter()} /></I18nProvider>);

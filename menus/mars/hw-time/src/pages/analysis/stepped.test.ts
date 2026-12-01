@@ -43,7 +43,7 @@ describe('HW Time stepped declarations', () => {
     expect(chartRows({ ...args, depth: 4 }).series[0]?.points).toEqual([['MEM-PHOTO-0103', 6]]);
   });
   it.each([1, 2, 3, 4] as const)('gates the step-%s add list with explicit reasons', step => {
-    const items = panelCatalog({ step, typeId: step > 1 ? 'PM' : null, moduleId: step === 4 ? 'PM2' : null, trend: null });
+    const items = panelCatalog({ step, typeId: step > 1 ? 'PM' : null, motionId: step > 2 ? 'Pump' : null, moduleId: step === 4 ? 'PM2' : null, trend: null });
     expect(items.map(item => item.id)).toEqual(['heatmap', 'trend', 'scatter', 'distribution', 'motionTable', 'moduleMotions', 'table', 'donut', 'pareto', 'equipmentDays', 'boundHistory']);
     for (const item of items) {
       const available = ['table', 'donut', 'pareto', 'equipmentDays', 'boundHistory'].includes(item.id) || (item.id === 'heatmap' && step > 1) || step === 4;

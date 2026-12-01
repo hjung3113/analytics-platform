@@ -77,7 +77,7 @@ describe('panel declarations', () => {
     for (const panel of panelCatalog(args)) {
       const id = panel.id as keyof typeof panelDeclarations;
       expect(disabledReason(panelDeclarations[id], state)).toEqual(expected[id]);
-      expect(panel.disabledReason).toEqual(expected[id]);
+      expect(panel.disabledReason === undefined).toBe(expected[id] === undefined);
     }
   });
   it.each([
@@ -90,12 +90,10 @@ describe('panel declarations', () => {
     expect(panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, state))).toBe(trendTarget);
     expect(panelRunTarget('scatter', projectQueryInputs(panelDeclarations.scatter, state))).toBe(scatterTarget);
   });
-  it('permits explicit trend without drill and preserves the legacy module-only gate', () => {
-    for (const args of [{ moduleId: null, trend: 'PM1/Pump' }, { moduleId: 'PM2', trend: null }]) {
-      const state = workspacePanelContext({ step: 2, typeId: 'PM', motionId: null, ...args });
-      expect(disabledReason(panelDeclarations.trend, state)).toBeUndefined();
-      expect(disabledReason(panelDeclarations.scatter, state)).toBeUndefined();
-    }
+  it.each(['trend', 'scatter', 'distribution'] as const)('permits an explicit target and requires a Motion alongside a drilled Module for %s', id => {
+    const state = workspacePanelContext({ step: 2, typeId: 'PM', motionId: null, moduleId: 'PM2', trend: null });
+    expect(disabledReason(panelDeclarations[id], { ...state, trend: 'PM1/Pump' })).toBeUndefined();
+    expect(disabledReason(panelDeclarations[id], state)).toEqual(S.needsPoint);
   });
   it('declares distribution with the scatter run inputs (verdict/date links), display-only checks and run grain', () => {
     const declaration = panelDeclarations.distribution;

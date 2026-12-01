@@ -33,6 +33,26 @@ it.each([
   for (const cell of cells) expect(cell).toHaveClass('text-right', 'tabular-nums');
 });
 
+it('renders the empty-content slot only when the chart is empty and retains the default without it', async () => {
+  const empty: ChartSpec = { ...heat, cells: [] };
+  const renderChart = (spec: ChartSpec, emptyContent?: React.ReactNode) => render(<I18nProvider>
+    <AnalysisChart chartId="empty-slot" title="Chart" unit="ea" spec={spec} emptyContent={emptyContent} />
+  </I18nProvider>);
+  const { unmount } = renderChart(empty);
+  expect(screen.getByText('데이터 없음')).toBeVisible();
+  unmount();
+
+  const emptyContent = <button type="button">Open filters</button>;
+  const { unmount: unmountCustom } = renderChart(empty, emptyContent);
+  expect(screen.getByRole('button', { name: 'Open filters' })).toBeVisible();
+  expect(screen.queryByText('데이터 없음')).toBeNull();
+  unmountCustom();
+
+  renderChart(heat, emptyContent);
+  expect(await screen.findByRole('img')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Open filters' })).toBeNull();
+});
+
 describe('AnalysisChart heatmap', () => {
   it('distinguishes zero, unknown and missing in plot, summary and same-data table', async () => {
     mount(heat);

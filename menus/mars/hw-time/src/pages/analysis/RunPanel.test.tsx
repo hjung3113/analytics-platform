@@ -37,9 +37,13 @@ it('passes daily categories and stacked verdict bars, and omits empty bounds for
     ['over', 'bar', [['09-19', 1], ['09-20', 0]]], ['under', 'bar', [['09-19', 0], ['09-20', 1]]],
   ]);
 });
-it.each([{ daily: [] }, { daily: data.daily.slice(0, 1) }])('shows only the short empty-state line for fewer than two dates', ({ daily }) => {
+it.each([
+  { daily: [], title: '조건에 맞는 결과가 없습니다' },
+  { daily: data.daily.slice(0, 1), title: '일 평균 추세는 2일 이상 기간에서 보임' },
+])('shows a state notice for fewer than two dates ($title)', ({ daily, title }) => {
   mount({ ...data, daily });
-  expect(screen.getByText('일 평균 추세는 2일 이상 기간에서 보임')).toBeTruthy();
+  expect(screen.getByText(title)).toBeTruthy();
+  expect(screen.getByRole('button', { name: '조건 열기' })).toBeTruthy();
   expect(frames).not.toHaveBeenCalled();
 });
 

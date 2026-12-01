@@ -1,6 +1,6 @@
 import { orderRows, type ChartSeries, type OrderableRow, type PanelAddItem, type PanelOption, type PanelOptionValues, type PanelWorkspacePreset, type RowOrderSort } from '@ap/components';
 import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMatrixCell, type HwTimeModuleType } from '../../endpoints';
-import { HW_TIME_CATALOG_MESSAGES as C, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
+import { HW_TIME_CATALOG_MESSAGES as C, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { modulesForMotion } from '../../shared/hierarchy';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { matrixRows } from './matrixRows';
@@ -69,18 +69,50 @@ const CATALOG_PRESENTATION: Record<CatalogId, { category: CatalogCategory; kind:
   pareto: { category: 'composition', kind: 'pareto', description: 'paretoDescription' },
 };
 
-export function panelCatalog({ step, typeId, moduleId, trend }: { step: Step; typeId: string | null; moduleId: string | null; trend: string | null }): PanelAddItem[] {
-  const context = workspacePanelContext({ step, typeId, moduleId, trend });
-  return Object.values(panelDeclarations).map(panel => ({
-    id: panel.id,
-    category: { id: CATALOG_PRESENTATION[panel.id].category, title: C[CATALOG_PRESENTATION[panel.id].category] },
-    kind: CATALOG_PRESENTATION[panel.id].kind,
-    description: C[CATALOG_PRESENTATION[panel.id].description],
-    title: panel.id === 'moduleMotions'
-      ? { ko: panel.title.ko.replace('{module}', moduleId ?? 'Module'), en: panel.title.en.replace('{module}', moduleId ?? 'Module') }
-      : panel.title,
-    disabledReason: disabledReason(panel, context),
-  }));
+type CatalogContext = { step: Step; typeId: string | null; motionId: string | null; moduleId: string | null; trend: string | null };
+export type HierarchyInput = 'type' | 'motion' | 'module';
+type PanelRequirement = {
+  next: HierarchyInput;
+  short: NonNullable<PanelAddItem['disabledReason']>;
+  full: NonNullable<PanelAddItem['disabledReason']>;
+  alternateTrend?: boolean;
+};
+
+export const hierarchyChoice = { type: P.chooseType, motion: P.chooseMotion, module: P.chooseModule };
+const needsType: PanelRequirement = { next: 'type', short: P.shortType, full: S.needsType };
+const needsMotion = { next: 'motion', short: P.shortMotion, full: P.motionOnly } as const;
+const needsModule = { next: 'module', short: P.shortModule, full: S.needsModule } as const;
+
+export function pointRequirement({ typeId, motionId, moduleId }: Pick<CatalogContext, 'typeId' | 'motionId' | 'moduleId'>): PanelRequirement {
+  if (!typeId) return { ...needsType, full: P.typeMotionModule };
+  if (motionId) return needsModule;
+  return moduleId ? needsMotion : { ...needsMotion, short: P.shortPair, full: P.motionModule, alternateTrend: true };
+}
+
+export function unavailableHierarchyInput(next: HierarchyInput, type: HwTimeModuleType | undefined, motionId: string | null) {
+  if (!type) return undefined;
+  if (next === 'motion' && type.motions.length === 0) return P.noMotion;
+  if (next === 'module' && motionId && modulesForMotion(type, motionId).length === 0) return P.noModule;
+}
+
+export function panelCatalog(input: CatalogContext) {
+  const context = workspacePanelContext(input);
+  return Object.values(panelDeclarations).map(panel => {
+    const missing = disabledReason(panel, context);
+    const requirement = missing && (panel.id === 'heatmap' ? needsType : pointRequirement(input));
+    return {
+      id: panel.id,
+      category: { id: CATALOG_PRESENTATION[panel.id].category, title: C[CATALOG_PRESENTATION[panel.id].category] },
+      kind: CATALOG_PRESENTATION[panel.id].kind,
+      description: C[CATALOG_PRESENTATION[panel.id].description],
+      title: panel.id === 'moduleMotions'
+        ? { ko: panel.title.ko.replace('{module}', input.moduleId ?? 'Module'), en: panel.title.en.replace('{module}', input.moduleId ?? 'Module') }
+        : panel.title,
+      disabledReason: requirement?.full,
+      shortDisabledReason: requirement?.short,
+      requirement,
+    };
+  });
 }
 
 type ChartRowsArgs = { depth: Step; matrices: Readonly<Record<string, HwTimeMatrix | undefined>>; typeOrder?: readonly string[]; typeId: string | null; moduleType?: HwTimeModuleType; motionId: string | null; moduleId: string | null; selection: (type: string) => Checks; values?: PanelOptionValues; lang?: 'ko' | 'en'; allMotions?: boolean; hiddenSeriesIds?: ReadonlySet<string> };

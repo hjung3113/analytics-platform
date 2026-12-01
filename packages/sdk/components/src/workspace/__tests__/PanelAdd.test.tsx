@@ -202,6 +202,40 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
   }
   const row = (name: string) => screen.getByRole('button', { name });
 
+  it('shows a short row reason while retaining the full accessible reason', async () => {
+    const user = userEvent.setup();
+    const disabledReason = text('Module과 Motion을 고르면 볼 수 있음', 'Choose Module and Motion');
+    const shortDisabledReason = text('Module·Motion 필요', 'Module and Motion needed');
+    const panels = [{ ...items[0]!, disabledReason, shortDisabledReason }, ...items.slice(1)];
+    const { rerender } = render(<I18nProvider><PanelAddMenu items={panels} onAdd={vi.fn()} /></I18nProvider>);
+    await user.click(row('패널 추가'));
+    expect(row('장비 비교')).toHaveTextContent('사용할 수 없음');
+    rerender(<I18nProvider><PanelAddMenu items={panels} onAdd={vi.fn()} reasonDisplay="row" /></I18nProvider>);
+    expect(row('장비 비교')).toHaveTextContent('Module·Motion 필요');
+    expect(row('장비 비교')).toHaveAccessibleDescription(expect.stringContaining(disabledReason.ko));
+  });
+
+  it('tabs from the disabled row to its preview action and closes on activation', async () => {
+    const user = userEvent.setup();
+    const recover = vi.fn();
+    const add = vi.fn();
+    const disabledReason = text('Motion 필요', 'Motion needed');
+    render(<I18nProvider><PanelAddMenu items={items.map(item => ({ ...item, disabledReason }))} onAdd={add}
+      reasonAction={item => item.id === 'bars' ? { label: text('Motion 고르기', 'Choose Motion'), onSelect: recover } : undefined} /></I18nProvider>);
+    await user.click(row('패널 추가'));
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(row('산점도')).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Motion 고르기' })).toBeNull();
+    await user.keyboard('{ArrowUp}{Enter} ');
+    expect(row('장비 비교')).toHaveAttribute('aria-disabled', 'true');
+    expect(add).not.toHaveBeenCalled();
+    await user.tab();
+    expect(row('Motion 고르기')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(recover).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('groups localized rows under category headings with counts', async () => {
     await open();
     expect(within(screen.getByRole('region', { name: /비교/ })).getAllByRole('button')).toEqual([row('장비 비교'), row('산점도')]);

@@ -37,7 +37,7 @@ vi.mock('@ap/components', async importOriginal => {
       {p.panels.map(panel => <section key={panel.id} aria-label={`panel ${panel.id}`}>{panel.pin && <button onClick={panel.pin.onToggle}>{`pin ${panel.id}`}</button>}{panel.onRemove && <button onClick={panel.onRemove}>{`remove ${panel.id}`}</button>}{panel.render()}</section>)}
     </div>;
     },
-    AnalysisChart: (p: import('@ap/components').AnalysisChartProps) => <section aria-label={String(p.title)}>
+    AnalysisChart: (p: import('@ap/components').AnalysisChartProps) => useContext(RealChart) === p.chartId ? <actual.AnalysisChart {...p} /> : <section aria-label={String(p.title)}>
       <pre data-testid={p.chartId}>{JSON.stringify(p.spec, (_key, value: unknown) => value instanceof Map ? [...value] : value)}</pre>
       {p.spec.kind === 'heatmap' && p.spec.cells.map(cell => <button key={`${cell.x}/${cell.y}`} onClick={() => {
         if (p.spec.kind === 'heatmap') p.spec.onCellClick?.(cell.x, cell.y);
