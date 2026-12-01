@@ -282,6 +282,16 @@ describe('commands', () => {
     expect(shown.layout.type === 'branch' && shown.layout.children[1]!.type === 'branch' && shown.layout.children[1]!.sizes).toEqual([30, 70]);
   });
 
+  it('showPanel gives a collapsed panel its preset width back from the whole row, not only from its neighbour (#3450)', () => {
+    const row: WorkspacePreset = { id: 'row', layout: { type: 'branch', dir: 'row', sizes: [20, 27, 53], children: [group(['T']), group(['M']), group(['R'])] } };
+    const away = presetTree(row.layout, ['M', 'R']);
+    const collapsed = { v: 1 as const, preset: 'row', layout: away, hidden: ['T'], collapsed: { T: 'left' as const } };
+    const shown = showPanel(collapsed, 'T', 'R', row);
+    expect(groupsOf(shown.layout)).toEqual([['T'], ['M'], ['R']]);
+    const sizes = shown.layout.type === 'branch' ? shown.layout.sizes.map(size => Math.round(size * 100) / 100) : [];
+    expect(sizes).toEqual([20, 27, 53]);
+  });
+
   it('showPanel splits to the right of the primary when only its group exists', () => {
     const alone = { ...initial, layout: presetTree(group(['trend']), ['trend']), hidden: ['detail'] };
     const shown = showPanel(alone, 'detail', 'trend', balanced);

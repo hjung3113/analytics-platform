@@ -127,8 +127,12 @@ export function addPanel(tree: DockNode, panelId: string, near: { panelId: strin
   return insert(next, panelId, near);
 }
 
-/** A split beside one anchor group: the new group takes `share` percent of the anchor group's size on `position`. */
-export type SplitBeside = { anchor: string; position: DockEdge; share: number };
+/**
+ * A split beside one anchor group: the new group takes `share` percent of the anchor group's size on `position`. With `branchShare`,
+ * when the anchor already sits in a branch of the split's direction, the new group takes that percent of the whole branch instead and
+ * every sibling gives up width in proportion, so a panel restored from a preset gets its preset size back (#3450).
+ */
+export type SplitBeside = { anchor: string; position: DockEdge; share: number; branchShare?: number };
 
 /**
  * Where the lone group of `panelId` sits in `tree`, as a split beside its nearest sibling that holds a panel in `present`: that sibling's
@@ -146,17 +150,29 @@ export function splitBesideOf(tree: DockNode, panelId: string, present: Readonly
       const anchor = sibling && panelOrder(sibling).find(id => present.has(id));
       if (anchor === undefined) continue;
       const size = parent.sizes[index]!;
-      return { anchor, position: neighbour < index ? after : before, share: (size / (size + parent.sizes[neighbour]!)) * 100 };
+      return { anchor, position: neighbour < index ? after : before, share: (size / (size + parent.sizes[neighbour]!)) * 100, branchShare: (size / sum(parent.sizes)) * 100 };
     }
   }
   return undefined;
 }
 
 /** Splits the anchor's group with a new group holding `panelId`, without changing the anchor group's active tab. */
-export function addSplitBeside(tree: DockNode, panelId: string, { anchor, position, share }: SplitBeside): DockNode {
+export function addSplitBeside(tree: DockNode, panelId: string, { anchor, position, share, branchShare }: SplitBeside): DockNode {
   const next = clone(tree);
   if (locate(next, panelId)) throw new RangeError(`dock: panel "${panelId}" already exists`);
-  return insert(next, panelId, { panelId: anchor, position }, share);
+  const inserted = insert(next, panelId, { panelId: anchor, position }, share);
+  const placed = branchShare === undefined ? undefined : locate(inserted, panelId);
+  const dir: Branch['dir'] = position === 'left' || position === 'right' ? 'row' : 'column';
+  if (!placed?.parent || placed.parent.dir !== dir || placed.parent.children.length < 3) return inserted;
+  // The anchor already had siblings in this direction: undo the split of the anchor's width, then size the new group against the whole
+  // branch and scale every sibling by the same factor, so the siblings keep their ratios to each other.
+  const { parent, index } = placed;
+  const anchorAt = parent.children.findIndex(child => panelOrder(child).includes(anchor));
+  const before = parent.sizes.map((size, at) => (at === anchorAt ? size + parent.sizes[index]! : size));
+  const total = sum(parent.sizes);
+  const target = (total * branchShare!) / 100;
+  parent.sizes = before.map((size, at) => (at === index ? target : (size * (total - target)) / total));
+  return inserted;
 }
 
 /** Splits off part of the anchor group's width without changing its active tab. */
