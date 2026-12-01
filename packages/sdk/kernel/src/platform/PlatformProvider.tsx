@@ -120,21 +120,40 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     return menuPermissions(menu).every(can) && enters(menu);
   }, [registry, menuById, can, enters]);
 
+  const currentAddressGeneration = useCallback(() => revisions.get() === revision && adapter.session() === session, [revisions, revision, adapter, session]);
+  const addressPolicy = useRef({ registry, canOpen, userId, currentAddressGeneration });
+  useLayoutEffect(() => {
+    addressPolicy.current = { registry, canOpen, userId, currentAddressGeneration };
+  }, [registry, canOpen, userId, currentAddressGeneration]);
   const addressState = useMemo(() => {
     if (effectiveAddressMode !== 'state' || !addressStates) return undefined;
+    const isCurrent = () => addressPolicy.current.userId === userId && addressPolicy.current.currentAddressGeneration();
     return createAddressStateLocation({
       location: baseLocation, store: addressStates, userId,
-      canStore: href => { const route = registry.matchRoute(addressPath(href)); return !!route && canOpen(route.menu.id); },
-      samePath: (a, b) => addressPath(registry.canonicalHref(a)) === addressPath(registry.canonicalHref(b)),
-      isCurrent: () => revisions.get() === revision && adapter.session() === session,
+      canStore: href => {
+        const policy = addressPolicy.current;
+        const route = policy.registry.matchRoute(addressPath(href));
+        return policy.userId === userId && !!route && policy.canOpen(route.menu.id);
+      },
+      samePath: (a, b) => {
+        const currentRegistry = addressPolicy.current.registry;
+        return addressPath(currentRegistry.canonicalHref(a)) === addressPath(currentRegistry.canonicalHref(b));
+      },
+      isCurrent,
+      captureCurrent: () => {
+        const generation = addressPolicy.current.currentAddressGeneration;
+        return () => generation === addressPolicy.current.currentAddressGeneration && isCurrent();
+      },
     });
-  }, [effectiveAddressMode, addressStates, baseLocation, userId, registry, canOpen, revisions, revision, adapter, session]);
+  }, [effectiveAddressMode, addressStates, baseLocation, userId]);
   const previousAddressUser = useRef(userId);
   useLayoutEffect(() => {
     if (previousAddressUser.current !== userId && effectiveAddressMode === 'state') clearAddressStateCache(baseLocation, previousAddressUser.current);
     previousAddressUser.current = userId;
   }, [baseLocation, userId, effectiveAddressMode]);
-  useEffect(() => addressState?.start(), [addressState]);
+  useEffect(() => {
+    if (addressState && currentAddressGeneration()) return addressState.start();
+  }, [addressState, currentAddressGeneration]);
   const location = addressState?.location ?? baseLocation;
   const [initialUrl] = useState(() => location.read() ?? '');
   const [scopeSelector] = useState(createScopeSelectorRequest);
@@ -411,7 +430,8 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   const homeTodo = slots.homeTodo ?? null;
   const value = useMemo((): AppValue => ({
     pub: {
-      registry, adapter, location, absoluteUrl, equipmentAxes, queryHistoryStore: queryHistory, savedViewStore: savedViews, shareSnapshotStore: shareSnapshots, ...(addressState && { ensureAddressStored: addressState.ensureAddressStored }),
+      registry, adapter, location, absoluteUrl, equipmentAxes, queryHistoryStore: queryHistory, savedViewStore: savedViews, shareSnapshotStore: shareSnapshots,
+      addressStateMode: addressState !== undefined, ...(addressState && { ensureAddressStored: addressState.ensureAddressStored }),
       session, user, revision, isCurrentGeneration, refreshEpochs, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
@@ -425,7 +445,7 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
         <OverlayContext.Provider value={overlay}>
           <RecentContext.Provider value={recent}>
             <PreferenceContext.Provider value={preferences}>
-              {preferences ? <ServerLanguage><MainScreenProvider key={addressState ? gen : undefined} app={value}>{children}</MainScreenProvider></ServerLanguage> : <MainScreenProvider key={addressState ? gen : undefined} app={value}>{children}</MainScreenProvider>}
+              {preferences ? <ServerLanguage><MainScreenProvider app={value}>{children}</MainScreenProvider></ServerLanguage> : <MainScreenProvider app={value}>{children}</MainScreenProvider>}
             </PreferenceContext.Provider>
           </RecentContext.Provider>
         </OverlayContext.Provider>

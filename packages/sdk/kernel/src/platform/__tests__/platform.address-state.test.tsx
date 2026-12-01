@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { URL as FileURL } from 'node:url';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -71,6 +71,101 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   window.history.replaceState(null, '', '/');
+});
+
+function mountWithNotices(options: { mode: 'v1' | 'state'; put?: AddressStateStore['put']; open?: AddressStateStore['open'] }) {
+  window.history.replaceState(null, '', href);
+  let currentSession = session;
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({
+    session: () => currentSession,
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  });
+  const store: AddressStateStore = {
+    put: options.put ?? vi.fn(async logical => stored(logical)),
+    open: options.open ?? vi.fn(async () => unavailable),
+  };
+  const mounted = vi.fn();
+  let host!: ReturnType<typeof useHostPlatform>;
+  function Screen() {
+    host = useHostPlatform();
+    useShareArrival();
+    useEffect(() => { mounted(); }, []);
+    return <input aria-label="Local draft" defaultValue="" />;
+  }
+  const rendered = render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}
+    addressMode={options.mode} addressStates={store}><Screen /></PlatformProvider></I18nProvider>);
+  return {
+    host: () => host, mounted, input: () => rendered.getByRole('textbox'),
+    notice(next = currentSession) {
+      act(() => {
+        currentSession = next;
+        for (const listener of listeners) listener();
+      });
+    },
+  };
+}
+
+it.each(['v1', 'state'] as const)('keeps the main screen and its local draft after a session notice in %s mode', mode => {
+  const screen = mountWithNotices({ mode });
+  const location = screen.host().location;
+  fireEvent.change(screen.input(), { target: { value: 'draft' } });
+  screen.notice(testSession(['platform:view']));
+  expect(screen.host().revision).toBe(1);
+  expect(screen.mounted).toHaveBeenCalledOnce();
+  expect(screen.host().location).toBe(location);
+  expect(screen.input()).toHaveValue('draft');
+});
+
+it('does not acknowledge a put or release its copy across a session notice', async () => {
+  let finishOldPut!: () => void;
+  let finishNewPut!: () => void;
+  const put = vi.fn<AddressStateStore['put']>()
+    .mockImplementationOnce(logical => new Promise(resolve => { finishOldPut = () => resolve(stored(logical)); }))
+    .mockImplementationOnce(logical => new Promise(resolve => { finishNewPut = () => resolve(stored(logical)); }));
+  const screen = mountWithNotices({ mode: 'state', put });
+  const oldCopy = screen.host().ensureAddressStored!();
+  const rejected = expect(oldCopy).rejects.toThrow('Address changed while storing');
+  await waitFor(() => expect(put).toHaveBeenCalledOnce());
+  screen.notice();
+  await rejected;
+  const newCopy = screen.host().ensureAddressStored!();
+  const copied = vi.fn();
+  void newCopy.then(copied, copied);
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+  await act(async () => finishOldPut());
+  expect(copied).not.toHaveBeenCalled();
+  finishNewPut();
+  await expect(newCopy).resolves.toContain(short(href));
+});
+
+it('rechecks permission before sending a queued address after a grant change', async () => {
+  vi.useFakeTimers();
+  try {
+    const put = vi.fn<AddressStateStore['put']>(async logical => stored(logical));
+    const screen = mountWithNotices({ mode: 'state', put });
+    expect(visible()).toBe(short(href));
+    screen.notice(testSession([]));
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(put).not.toHaveBeenCalled();
+    screen.notice(testSession(['platform:view']));
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(put).toHaveBeenCalledWith(href, expect.objectContaining({ id: addressStateId(href) }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('opens a short address anew for a different user without reusing the previous user’s cache', async () => {
+  const open = vi.fn<AddressStateStore['open']>(async () => unavailable);
+  const screen = mountWithNotices({ mode: 'state', open });
+  expect(screen.host().url).toBe(href);
+  screen.notice(testSession(['platform:view'], { user: { id: 'other-user' } }));
+  expect(screen.host().url).toBe(short(href));
+  await waitFor(() => expect(open).toHaveBeenCalledWith(addressStateId(href), expect.any(AbortSignal)));
 });
 
 it.each(vectors)('pins the UTF-8 hash vector $name', ({ href: value, suffix, count, id }) => {

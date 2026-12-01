@@ -48,6 +48,8 @@ type Options = {
   canStore: (href: string) => boolean;
   samePath: (a: string, b: string) => boolean;
   isCurrent: () => boolean;
+  /** Capture the issuing generation when the location outlives a session notice. */
+  captureCurrent?: () => () => boolean;
   cacheLimits?: AddressCacheLimits;
 };
 
@@ -73,7 +75,7 @@ export function clearAddressStateCache(location: PlatformLocation, userId: strin
 }
 
 /** Translate writes at the browser boundary. Admission and all menus see logical addresses. */
-export function createAddressStateLocation({ location: base, store, userId, canStore, samePath, isCurrent, cacheLimits }: Options) {
+export function createAddressStateLocation({ location: base, store, userId, canStore, samePath, isCurrent, captureCurrent = () => isCurrent, cacheLimits }: Options) {
   const deployment = base.absoluteUrl('/');
   const cache = createAddressStateCache(deployment, userId, cacheLimits);
   const owner = JSON.stringify([deployment, userId]);
@@ -118,6 +120,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   }
 
   function send(id: string, href: string): Promise<void> {
+    const current = captureCurrent();
     slots.used++;
     const controller = new AbortController();
     const { signal } = controller;
@@ -127,17 +130,16 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     const timeout = setTimeout(() => controller.abort(new Error('Address state put timed out')), PUT_TIMEOUT_MS);
     const request = Promise.resolve().then(() => {
       signal.throwIfAborted();
-      if (!active || !isCurrent()) throw new Error('Address state session ended');
+      if (!active || !current()) throw new Error('Address state session ended');
       return store.put(href, { id, signal });
     });
     const pending = Promise.race([request, aborted]).then(answer => {
       if (!answer.ok || answer.value.id !== id) throw new Error('Address state was not stored');
-      if (isCurrent() && active) {
-        const row = cache.get(id);
-        if (row?.href === href) setRow(id, { ...row, acknowledgedAt: Date.now(), pending: false });
-      }
+      if (!current() || !active) throw new Error('Address changed while storing');
+      const row = cache.get(id);
+      if (row?.href === href) setRow(id, { ...row, acknowledgedAt: Date.now(), pending: false });
     }).catch((error: unknown) => {
-      if (isCurrent() && active && cache.get(id)?.pending) {
+      if (current() && active && cache.get(id)?.pending) {
         const previous = retries.get(id);
         const delay = previous ? Math.min(MAX_RETRY_MS, previous.delay * 2) : INITIAL_RETRY_MS;
         retries.set(id, { delay, at: Date.now() + delay });
@@ -146,10 +148,11 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     }).finally(() => {
       clearTimeout(timeout);
     });
-    inFlight.set(id, { pending, controller });
+    const attempt = { pending, controller };
+    inFlight.set(id, attempt);
     // The logical put can fail before an uncooperative store settles its transport.
     void Promise.allSettled([request, pending]).then(() => {
-      inFlight.delete(id);
+      if (inFlight.get(id) === attempt) inFlight.delete(id);
       slots.used--;
       for (const notify of slots.onRelease) notify();
     });
@@ -167,7 +170,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     }
   }
 
-  async function confirmPut(entry: { id: string; href: string }, sameAddress: () => boolean) {
+  async function confirmPut(entry: { id: string; href: string }, sameAddress: () => boolean, current: () => boolean) {
     enqueue(entry.id, entry.href, 'observe');
     let cancel!: () => void;
     let timeout!: ReturnType<typeof setTimeout>;
@@ -177,7 +180,7 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     });
     cancelCopies.add(cancel);
     try {
-      while (active && isCurrent() && sameAddress()) {
+      while (active && current() && sameAddress()) {
         if (isReadyToCopy(cache.get(entry.id))) return;
         const ongoing = inFlight.get(entry.id);
         if (ongoing && !ongoing.controller.signal.aborted) {
@@ -293,10 +296,13 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   const hidden = () => { if (document.visibilityState === 'hidden') flushNow(); };
   function stop() {
     active = false;
+    retries.clear();
     activeSessions.get(store)?.delete(retire);
     slots.onRelease.delete(onRelease);
     for (const cancel of cancelCopies) cancel();
     for (const { controller } of inFlight.values()) controller.abort();
+    // The next generation can issue its own put for this ID. The old transport still owns its shared slot.
+    inFlight.clear();
     clearTimeout(timer);
     window.removeEventListener('online', flushNow);
     document.removeEventListener('visibilitychange', hidden);
@@ -315,17 +321,18 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     },
     rememberOpen(id: string, href: string) { if (!retired) enqueue(id, href, 'open'); },
     async ensureAddressStored() {
+      const current = captureCurrent();
       const raw = base.read();
       const fragment = base.readFragment?.() ?? '';
       const sameAddress = () => base.read() === raw && (base.readFragment?.() ?? '') === fragment;
       const entry = raw === null ? undefined : resolved(raw);
-      if (raw === null || !active || !isCurrent()) throw new Error('No current state address');
+      if (raw === null || !active || !current()) throw new Error('No current state address');
       if (!entry) {
         if (canStore(raw) && isOversizedV1(raw)) return base.absoluteUrl(raw) + fragment;
         throw new Error('No current state address');
       }
-      if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(entry, sameAddress);
-      if (!active || !isCurrent() || !sameAddress()) throw new Error('Address changed while storing');
+      if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(entry, sameAddress, current);
+      if (!active || !current() || !sameAddress()) throw new Error('Address changed while storing');
       return base.absoluteUrl(raw) + fragment;
     },
     start() {

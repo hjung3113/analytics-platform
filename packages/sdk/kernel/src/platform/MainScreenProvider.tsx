@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addressPath, addressStateReference } from '../context/address-state-location';
 import { hasDotSegment, isAppPath } from '../context/location';
-import { readHiddenState, sameHidden, splitHidden, validateHidden, withHiddenState } from '../context/hiddenState';
+import { hiddenKeysOf, readHiddenState, sameHidden, splitHidden, validateHidden, withHiddenState } from '../context/hiddenState';
 import { stripDetailExpansion } from '../links/detail-expansion';
 import { isImplementedMenu, routeParamNames, SHARE_PATH, withPagePreset } from '../registry/registry';
 import { addressStateId, isAddressStateHref, incompleteMetricPair, menuPermissions, isAppRelativePath, isShareSnapshotHref, type ShareSnapshotOpened, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, type SpaceId } from '@ap/contracts';
@@ -37,7 +37,7 @@ function isAnalysisUndo(event: KeyboardEvent) {
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
-  const { location, registry, can, canOpen, accessibleSpaces, menusInSpace, user, isCurrentGeneration, savedViewStore } = app.pub;
+  const { location, registry, can, canOpen, accessibleSpaces, menusInSpace, user, isCurrentGeneration, savedViewStore, addressStateMode } = app.pub;
   const { enters, mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, recordVisit, rememberScope, spaceIdMigrations, queryEngine } = app.internal;
   const { matchRoute } = registry;
   const store = app.pub.shareSnapshotStore;
@@ -50,29 +50,39 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const [path = ''] = href.split('?');
     return matchRoute(path)?.menu;
   }, [matchRoute]);
-  const stateMode = addressState !== undefined;
-  const pendingAddressFor = useCallback((href: string) => stateMode ? addressStateReference(href) : null, [stateMode]);
-  const hiddenKeysFor = useCallback((href: string): readonly string[] => stateMode ? [] : menuFor(href)?.hiddenPageKeys ?? [], [menuFor, stateMode]);
+  const pendingAddressFor = useCallback((href: string) => addressStateMode ? addressStateReference(href) : null, [addressStateMode]);
+  const hiddenKeysFor = useCallback((href: string) => hiddenKeysOf(menuFor(href), { mode: 'main', addressStateMode }), [menuFor, addressStateMode]);
   // An address that still carries hidden keys (share link, load, Back to an old entry) is split; otherwise the entry's own state decides.
-  const arrive = useCallback((raw: string, fromState: Pair[]): { url: string; hidden: Pair[]; rewrite: boolean } => {
+  const arrive = useCallback((raw: string): { url: string; hidden: Pair[]; rewrite: boolean } => {
     const keys = hiddenKeysFor(raw);
     if (keys.length === 0) return { url: raw, hidden: [], rewrite: false };
     const split = splitHidden(raw, keys);
     if (split.hidden.length > 0) return { url: split.url, hidden: split.hidden, rewrite: true };
-    return { url: raw, hidden: fromState.filter(([key]) => keys.includes(key)), rewrite: false };
-  }, [hiddenKeysFor]);
+    return { url: raw, hidden: readHiddenState(location.readState?.()).filter(([key]) => keys.includes(key)), rewrite: false };
+  }, [hiddenKeysFor, location]);
   const originHistory = useMemo(() => createOriginHistory(registry, isCurrentGeneration), [registry, isCurrentGeneration]);
   const traversalFrom = useCallback((href: string, from: OriginAddress): MainTraversal => {
     const resolved = pendingAddressFor(href) === null ? from : undefined;
     return { departureMenuId: resolved?.route.menu.id ?? null, departureScopeId: resolved?.scopeId ?? null, owner: traversalOwner };
   }, [pendingAddressFor, traversalOwner]);
-  const [{ arrival, url, hidden }, setView] = useState(() => {
+  const readView = (raw: string) => {
     const arrival: ReturnType<typeof arrive> & { generation: symbol; traversal?: MainTraversal; shareNotice?: ShareNotice; origin?: { history: typeof originHistory; record: OriginRecord } }
-      = { ...arrive(addressState ? location.read() ?? '' : initialUrl, stateMode ? [] : readHiddenState(location.readState?.())), generation: Symbol() };
-    return { arrival, url: arrival.url, hidden: arrival.hidden };
-  });
+      = { ...arrive(raw), generation: Symbol() };
+    return { owner: addressState, arrival, url: arrival.url, hidden: arrival.hidden };
+  };
+  const [heldView, setView] = useState(() => readView(addressStateMode ? location.read() ?? '' : initialUrl));
+  // A new address owner must read the visible entry with its own cache before publishing a logical URL.
+  const view = heldView.owner === addressState ? heldView : readView(location.read() ?? '');
+  if (view !== heldView) setView(view);
+  const { arrival, url, hidden } = view;
   // Writes and traversals publish here before React renders. A newer arrival also supersedes a pending rewrite.
   const latestArrival = useRef(arrival);
+  const latestOwner = useRef(addressState);
+  useLayoutEffect(() => {
+    if (latestOwner.current === addressState) return;
+    latestOwner.current = addressState;
+    latestArrival.current = arrival;
+  }, [addressState, arrival]);
   // The sidebar pick (saved-view/my-menus.ts): this provider only calls it at its write points.
   const isOnMenu = useCallback((menuId: string) => {
     const [path = ''] = latestArrival.current.url.split('?');
@@ -119,12 +129,12 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     }
     // Hidden keys of the destination leave the address and travel in the entry's state; an alias redirect keeps the hidden pairs of the entry it replaces.
     const keys = hiddenKeysFor(next);
-    const split = stateMode ? { url: next, hidden: [] } : splitHidden(next, keys);
+    const split = splitHidden(next, keys);
     // A return trip restores the hidden pairs the origin held, checked against what the destination declares (F1).
     const previousHidden = latestArrival.current.hidden;
     let nextHidden = split.hidden;
-    if (!stateMode && options.redirect) nextHidden = previousHidden;
-    else if (!stateMode && nextHidden.length === 0 && options.restoreHidden) nextHidden = validateHidden(options.restoreHidden, menuFor(next));
+    if (!addressStateMode && options.redirect) nextHidden = previousHidden;
+    else if (keys.length > 0 && nextHidden.length === 0 && options.restoreHidden) nextHidden = validateHidden(options.restoreHidden, keys, menuFor(next)?.repeatedPageKeys);
     // The decorator can resolve a pending entry as soon as another tab fills the cache.
     // Accepting the open still needs to publish the logical arrival to the Kernel.
     if (!options.addressOpen && split.url === (location.read() ?? '') && sameHidden(nextHidden, previousHidden)) { if (!options.materialize) pageNavigation.cancel(); return false; }
@@ -223,10 +233,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const committed = { shareNotice: shareNotice?.pathname === pathname ? shareNotice : undefined, url: writtenUrl, hidden: nextHidden, rewrite: false, generation: Symbol(), origin: record ? { history: originHistory, record } : undefined, traversal };
     latestArrival.current = committed;
     settlePick(options.myMenuPick, !scopeChanged && Boolean(options.materialize || options.redirect || presentationOnly));
-    setView({ arrival: committed, url: writtenUrl, hidden: nextHidden });
+    setView({ owner: addressState, arrival: committed, url: writtenUrl, hidden: nextHidden });
     if (how === 'push') document.getElementById('platform-main')?.scrollTo({ top: 0 });
     return true;
-  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, stateMode, registry, originHistory, gen, admitsPick, settlePick, traversalFrom]);
+  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, addressStateMode, registry, originHistory, gen, admitsPick, settlePick, traversalFrom, addressState]);
   useLayoutEffect(() => { commitRef.current = commit; }, [commit]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
@@ -238,7 +248,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const shareNotice = arrival.shareNotice;
   const arrivalNotice = shareNotice?.gen === gen ? shareNotice.value : null;
   const pendingAddress = useMemo(() => pendingAddressFor(url), [pendingAddressFor, url]);
-  const source: ScreenSource = { addressStateMode: stateMode, pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
+  const source: ScreenSource = { pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
   const { screen, sidebarSpace, resolveEntryLink, initialSavedView } = useScreenState(app, source);
   const { pathname, route, contractError, navigate, currentSpace } = screen;
   useEffect(() => {
@@ -312,7 +322,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const arrivePop = (newIdx: number | null) => {
       addressState?.observe();
       const raw = location.read() ?? '';
-      const arrived = arrive(raw, stateMode ? [] : readHiddenState(location.readState?.()));
+      const arrived = arrive(raw);
       const next = arrived.url;
       // An old entry that still carries hidden keys in its address is tidied in place (same entry).
       if (arrived.rewrite) location.replace(next, { keepFragment: true, state: withHiddenState(location.readState?.(), arrived.hidden) });
@@ -339,7 +349,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       latestArrival.current = traversed;
       dropPick();
       guard.traversed();
-      setView({ arrival: traversed, url: next, hidden: arrived.hidden });
+      setView({ owner: addressState, arrival: traversed, url: next, hidden: arrived.hidden });
     };
     const onPop = () => {
       selectionUndoPending.current = false;
@@ -357,7 +367,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         if (newIdx !== null && cur !== null && sameSegment && newIdx !== cur && location.go !== undefined) {
           const delta = newIdx - cur;
           // The destination's hidden pairs live in ITS entry state: read them before the compensation moves away (R2-2).
-          const destHidden = stateMode ? [] : arrive(raw, readHiddenState(location.readState?.())).hidden;
+          const destHidden = arrive(raw).hidden;
           const crossMenu = raw.split('?')[0] !== latestArrival.current.url.split('?')[0];
           compensatingTo.current = cur;
           try { location.go(-delta); } catch { compensatingTo.current = null; failOpen('NavGuardHistoryError'); arrivePop(newIdx); return; }
@@ -394,7 +404,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('keydown', onUndo);
     };
-  }, [pageNavigation, location, usageNav, arrive, guard, menuFor, hiddenKeysFor, originHistory, dropPick, addressState, stateMode, traversalFrom]);
+  }, [pageNavigation, location, usageNav, arrive, guard, menuFor, hiddenKeysFor, originHistory, dropPick, addressState, traversalFrom]);
 
   // Recent visits (the main screen's own history; a pane never writes them).
   useEffect(() => {
