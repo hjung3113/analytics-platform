@@ -105,7 +105,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never>, onAction: (req: MenuAction) => ActionResponse<unknown>) {
+function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>) {
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const actions: MenuAction[] = [];
   const listeners = new Set<() => void>();
@@ -201,10 +201,57 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     setInput(reasonInput(), '확인 완료');
     act(() => button('결정 기록').click());
 
-    await waitFor(() => expect(document.body.textContent).toContain('이 Round에서 결정할 항목을 모두 처리했습니다.'));
+    // After the save the same item shows its decided summary (after-save automation is part c); the return link stays.
+    await waitFor(() => expect(button('결정 바꾸기')).toBeTruthy());
     const link = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(a => a.textContent?.trim() === '내 검증 대기로 돌아가기');
     expect(link).toBeTruthy();
     expect(link?.getAttribute('href')).toBe('/logDev/log-my-queue');
+  });
+
+  it('hides 내 검증 대기로 돌아가기 when returnTo is another screen', async () => {
+    mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002&returnTo=${encodeURIComponent('/logDev/log-models')}`,
+      q => ok(review({ selected: q.params.itemId ? detail('VF-002') : null })),
+      () => ({ outcome: 'ok', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c1' }),
+    );
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    expect(document.body.textContent).not.toContain('내 검증 대기로 돌아가기');
+  });
+
+  it('C2 (review 3): a conflict reply that arrives after the summary read withdrew access recreates no draft, conflict or write state', async () => {
+    let hidden = false;
+    let answer: ((response: ActionResponse<unknown>) => void) | undefined;
+    const host = mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        // The tab-external summary (limit 1, no item) reports the target gone while access is withdrawn.
+        if (hidden && !q.params.itemId) return ok(null);
+        return ok(review({ selected: q.params.itemId ? detail('VF-002') : null }));
+      },
+      () => new Promise<ActionResponse<unknown>>(resolve => { answer = resolve; }),
+    );
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '철회 전 초안');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(answer).toBeDefined());
+
+    hidden = true;
+    activateTab('결과·결함');
+    await waitFor(() => expect(document.body.textContent).not.toContain('VF 결정 필요'));
+    expect(document.querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
+
+    await act(async () => {
+      answer?.({ outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['expectedVersion'], code: 'supersedes_mismatch' }], replayed: false, correlationId: 'late' });
+    });
+    hidden = false;
+    activateTab('VF 검토 항목');
+    await waitFor(() => expect(button('VF-002')).toBeTruthy());
+    act(() => button('VF-002').click());
+    await waitFor(() => expect(reasonInput().value).toBe(''));
+    expect(document.body.textContent).not.toContain('내가 고른 결정');
+    expect(document.body.textContent).not.toContain('같은 요청 다시 확인');
+    expect(host.actions).toHaveLength(1);
   });
 
   it('retains draft across tab switch, drops on session change and forbidden, and re-reads explicitly on conflict with a new idempotencyKey', async () => {

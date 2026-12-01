@@ -3,7 +3,7 @@ import { Button, Callout, DecisionReasonField, FieldList, FieldRow, RadioGroup, 
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { WriteResult } from './contracts';
 import { Disclosure, WriteError } from './presentation';
-import { sameVfBinding, vfConflictCode } from './VfReviewDrafts';
+import { sameVfBinding, vfConflictCode } from './VfReviewConflict';
 import { vfCopy as copy } from './VfReview.messages';
 import { VF_REASON_MAX_LENGTH } from '@ap/feature-shared';
 import { VF_CHOICES, type VfBinding, type VfChoice, type VfConflictCode, type VfDecision, type VfDetail, type VfDraft, type VfRow } from './VfReview.types';

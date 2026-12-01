@@ -9,8 +9,7 @@ export const VF_CHOICES = VF_ITEM_DECISION_CHOICES;
 export type VfChoice = typeof VF_CHOICES[number];
 export const VF_CONFLICT_CODES = ['decision_id_reused', 'item_not_decidable', 'binding_stale', 'supersedes_mismatch'] as const;
 export type VfConflictCode = typeof VF_CONFLICT_CODES[number];
-/** One target's draft owner: drafts are keyed by session, Workspace, Round, request and attempt (and item), and die with the target. */
-export type VfDraftScope = { sessionGeneration: string; workspaceId: string; roundId: string; requestId: string; attemptId: string };
+/** A memory-only draft, held by the Round's VF write controller for one generation (K6). */
 export type VfDraft = { choice: VfChoice | ''; reason: string; baseVersion: number; baseBinding: VfBinding | null; conflict?: VfConflictCode | undefined };
 export type VfDecision = { decisionId: string; choice: VfChoice; actor: { id: string; displayName: string }; recordedAt: string; version: number };
 export type VfBinding = {

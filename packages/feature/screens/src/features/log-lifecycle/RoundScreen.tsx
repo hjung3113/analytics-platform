@@ -16,7 +16,6 @@ import { Diagnostics } from './Diagnostics';
 import { diagnosticCopy } from './Diagnostics.messages';
 import { pageCopy } from './messages';
 import { VfReviewPanel, VfWithdrawn, overviewOf, useVfAccess, withdrawal } from './VfReviewPanel';
-import { clearVfDraftsForRequest, pruneVfDraftsForSession, retainVfDrafts } from './VfReviewDrafts';
 import { useVfWriteController } from './VfWriteController';
 import { vfCopy } from './VfReview.messages';
 import type { VfOverview, VfReview } from './VfReview.types';
@@ -123,25 +122,12 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const vfScope = JSON.stringify(vfTarget);
   const vfTabOpen = view === 'vf-review' && canReadVf;
   const vfAccess = useVfAccess(vfScope, vfTabOpen);
-  const vfSessionGen = props.sessionGeneration ?? props.actorId;
-  const vfWorkspaceId = props.workspaceId ?? 'default';
-  const vfDraftScope = useMemo(
-    () => ({ sessionGeneration: vfSessionGen, workspaceId: vfWorkspaceId, roundId: r.id, requestId, attemptId: vfTarget.attemptId }),
-    [vfSessionGen, vfWorkspaceId, r.id, requestId, vfTarget.attemptId],
-  );
-  useLayoutEffect(() => { pruneVfDraftsForSession(vfSessionGen); }, [vfSessionGen]);
-  // This Round owner outlives the VF tab and sees every Round/request/attempt change, readable or not: each one ends the
-  // drafts of every other target (A → B → A restores none). The parts not known yet (an attempt still loading, or none)
-  // keep their drafts, so a same-target refresh, tab switch or drawer close discards nothing.
-  useLayoutEffect(() => {
-    retainVfDrafts({
-      sessionGeneration: vfSessionGen, workspaceId: vfWorkspaceId, roundId: r.id,
-      ...(requestId ? { requestId } : {}), ...(vfTarget.attemptId ? { attemptId: vfTarget.attemptId } : {}),
-    });
-  }, [vfSessionGen, vfWorkspaceId, r.id, requestId, vfTarget.attemptId]);
-  // The VF write owner lives as long as this Round, like the Gate write owner; a new target or access epoch releases it.
-  const vfWrites = useVfWriteController({ api, target: vfTarget, draftScope: vfDraftScope, epoch: vfAccess.epoch, onWithdraw: vfAccess.withdraw });
-  useLayoutEffect(() => { if (vfAccess.withdrawn && requestId) clearVfDraftsForRequest(vfDraftScope); }, [vfAccess.withdrawn, requestId, vfDraftScope]);
+  // The VF draft and write owner lives in this Round workbench, like the Gate write owner. Its generation is the session,
+  // Workspace, Round, request, attempt and access epoch; a withdrawal ends the epoch, and leaving the Round unmounts it.
+  const vfWrites = useVfWriteController({
+    api, target: vfTarget, sessionGeneration: props.sessionGeneration ?? props.actorId, workspaceId: props.workspaceId ?? 'default',
+    epoch: vfAccess.epoch, onWithdraw: vfAccess.withdraw,
+  });
   // Outside the VF tab one small protected read feeds the badge and summaries; inside it they show the tab's own answer, so
   // they always match the table. Leaving the tab re-enables this read, which then starts with no prior answer.
   const vfSummaryOn = canReadVf && !vfTabOpen && !vfAccess.withdrawn;
@@ -202,7 +188,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const overlay = registering || closing || issueComposing;
   const vfReview = vfAccess.withdrawn ? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
     <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui} writes={vfWrites}
-      target={vfTarget} draftScope={vfDraftScope} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo}
+      target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo}
       ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} drawerAvailable={!overlay}
       QueueReturnLink={props.QueueReturnLink}
       onItem={openVfItem} onOpenRule={openVfRule} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
