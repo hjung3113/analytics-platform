@@ -152,7 +152,6 @@ const INLINE_SPECS: AnyEndpointSpec[] = [
   serverSpec('logKnowledge.searchIndexStatus', 'log-knowledge-access', 'knowledge:access-manage', []),
   serverSpec('logExplorer.evidenceLinks', 'log-explorer', 'platform:view', ['fileRef', 'line', 'fileSha256', 'page', 'pageSize']),
   serverSpec('logExplorer.usage', 'log-explorer', 'console:access', ['day']),
-  serverSpec('logLifecycle.vfReviewItems', 'log-model-round', 'platform:view', ['roundId', 'requestId', 'attemptId', 'itemId', 'filter', 'exceptions', 'limit', 'cursor']),
   serverSpec('logLifecycle.vfDefects', 'log-defects', 'platform:view', ['limit', 'cursor', 'modelId', 'period', 'order', 'reconfirmCursor']),
   serverSpec('logLifecycle.vfMyQueue', 'log-my-queue', 'platform:view', ['limit', 'cursor', 'order']),
 ];
@@ -853,8 +852,8 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       // A snapshot endpoint no module registers is answered `Unknown endpoint`; once one is registered it needs a case.
       expect(registered.filter((id) => NOT_REGISTERED.includes(id))).toEqual([]);
       expect(registered.filter((id) => registry.endpoint(id)?.spec.requiresScope)).toEqual([]);
-      // The inline specs carry what the server declares (the snapshot rows are the contract's, not compared here).
-      for (const spec of [...INLINE_SPECS, ...menuSpecs.filter((s) => s.id.startsWith('eqv.'))]) {
+      // Check inline server specs and the EQV and VF review contracts backed by the SDK snapshot.
+      for (const spec of [...INLINE_SPECS, ...menuSpecs.filter((s) => s.id.startsWith('eqv.') || s.id === 'logLifecycle.vfReviewItems')]) {
         const declared = registry.endpoint(spec.id)?.spec;
         expect({ id: spec.id, permission: declared?.permission, paramKeys: [...(declared?.paramKeys ?? [])].sort() }).toEqual({
           id: spec.id,

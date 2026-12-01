@@ -2203,6 +2203,25 @@
     "mergeTimeDomain": false
   },
   {
+    "id": "logLifecycle.vfReviewItems",
+    "menuId": "log-model-round",
+    "paramKeys": [
+      "roundId",
+      "requestId",
+      "attemptId",
+      "itemId",
+      "filter",
+      "exceptions",
+      "limit",
+      "cursor"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
     "id": "logRules.catalogStatus",
     "menuId": "log-rules",
     "paramKeys": [],

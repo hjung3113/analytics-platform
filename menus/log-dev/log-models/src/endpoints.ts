@@ -7,6 +7,9 @@ export const GATE_DECIDE = menuPermission('lifecycle:gate-decide');
 /** Human validation records (#1808): explicit session-only grants; neither widens Round management or Source rights. */
 export const ISSUE_CONTRIBUTE = menuPermission('lifecycle:issue-contribute');
 export const ISSUE_LINK = menuPermission('lifecycle:issue-link');
+export const ITEM_DECIDE = menuPermission('lifecycle:item-decide');
+export const FOLLOWUP_REQUEST = menuPermission('lifecycle:followup-request');
+export const isVfItemId = (value: string) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}(?![\s\S])/u.test(value);
 export const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 /** API producer/item grammars; the item key itself may contain colons. */
 export const isDiagnosticProducer = (value: string) => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value);
@@ -26,6 +29,12 @@ const reads = {
 };
 const queue = new Set(['diagnostics', 'diagnosticItem', 'requests', 'requestDetail', 'ruleResults', 'excerpt', 'evidenceStates', 'queueStatus', 'opinionScale', 'opinions']);
 export const endpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(Object.entries(reads).map(([name, params]) => [name, defineEndpoint<Params, unknown>({ id: `logLifecycle.${name}`, menuId: queue.has(name) ? 'log-validation-requests' : 'log-models', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: keys(params) })]));
+const vfReviewItems = defineEndpoint<Params, unknown>({
+  id: 'logLifecycle.vfReviewItems', menuId: 'log-model-round', permission: 'platform:view', requiresScope: false,
+  context: {}, kinds: [], mergeTimeDomain: false,
+  paramKeys: keys(['roundId', 'requestId', 'attemptId', 'itemId', 'filter', 'exceptions', 'limit', 'cursor']),
+});
+endpoints.vfReviewItems = vfReviewItems;
 const actionInputs: Record<string, string[]> = {
   projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
 };
@@ -43,7 +52,21 @@ export function endpointNamed(name: string): EndpointSpec<Params, unknown> {
 }
 const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueThread', 'validationIssueHistory', 'roundDiscussion'].map(endpointNamed);
 for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: 'log-models', permission: name.startsWith('validationIssueLink') ? ISSUE_LINK : ISSUE_CONTRIBUTE, requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: issueReads });
+export const VF_BINDING_KEYS = ['verdictRevision', 'snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const;
+const vfInputs = {
+  itemDecide: ['requestId', 'itemId', ...VF_BINDING_KEYS, 'expectedVersion', 'choice', 'reason'],
+  vfFollowupCreate: ['requestId', 'verdictRevision', 'kind', 'decisionSetDigest'],
+  vfFollowupCancel: ['followupId', 'reason'],
+};
+for (const [name, input] of Object.entries(vfInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({
+  id: `logLifecycle.${name}`, menuId: 'log-model-round', permission: name === 'itemDecide' ? ITEM_DECIDE : FOLLOWUP_REQUEST,
+  requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: [vfReviewItems],
+});
 export const endpointSpecs = Object.values(endpoints);
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
+export {
+  VF_EXCEPTIONS, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
+  type VfFollowup, type VfFrozenDecision, type VfReview, type VfRow,
+} from '@ap/feature-screens/operator-screens/log-lifecycle';
 

@@ -92,6 +92,7 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.projectEvents': { projectId: '14470000-0000-4000-8000-000000000101', page: 0, pageSize: 25 },
   'logLifecycle.rounds': { projectId: '14470000-0000-4000-8000-000000000101' },
   'logLifecycle.roundDetail': { roundId: '14470000-0000-4000-8000-000000000201' },
+  'logLifecycle.vfReviewItems': { roundId: '14470000-0000-4000-8000-000000000201', requestId: '14470000-0000-4000-8000-000000000301', attemptId: '14470000-0000-4000-8000-000000000401' },
   'logLifecycle.roundEvidence': { roundId: '14470000-0000-4000-8000-000000000201' },
   'logLifecycle.requests': { page: 0, pageSize: 25 },
   'logLifecycle.requestDetail': { requestId: '14470000-0000-4000-8000-000000000301' },

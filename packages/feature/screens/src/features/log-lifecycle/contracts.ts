@@ -53,7 +53,12 @@ export type DiagnosticTable = { tableKey: string; title: string | null; columns:
 export type DiagnosticItem = DiagnosticIdentity & { title: string | null; explanation: string | null; evidenceRefs: OpinionEvidence[]; tables: DiagnosticTable[] };
 export type QueueStatus = { runWindow: { timezone: string; weekday: { fromHour: number; toHour: number }; weekendAllDay: boolean }; immediateLimit: number; serverAt: string; withinWindow: boolean };
 export type Params = Record<string, unknown>;
-export type ReadState<T> = { completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean; retry(): void };
+export type ReadState<T> = {
+  completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean;
+  /** The failed answer's short code (`cursor_invalid`, `client_timeout`, `http_429`, …); absent unless `status` is `error`. */
+  code?: string | undefined;
+  retry(): void;
+};
 export type WriteResult = { outcome: string; data: Record<string, unknown> | null; version: string | null; fieldErrors: readonly { path: readonly string[]; code: string }[]; retry?: () => Promise<WriteResult> };
 export type Action = { pending: boolean; run(input: Params, options?: { expectedVersion?: string }): Promise<WriteResult> };
 /** Host supplies Kernel query/action hooks, so native menu dispatch owns session, idempotency and invalidation. */

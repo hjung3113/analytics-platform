@@ -6,6 +6,8 @@ import { isBareUuid } from '../access/uuid';
 
 type ActionInput<I> = {
   input: I; actor: RoleId; scopeId: string | null;
+  /** Validated envelope key for handlers that use it as a domain record ID. Direct calls may omit it. */
+  idempotencyKey?: string;
   /**
    * Reads a file the actor stored with `uploadFile` by its id, like the real server reads an unlinked upload (ADR-0140 §6): null for an
    * unknown id or a file another user uploaded. The engine always passes it; a direct call in a test may omit it.
@@ -160,7 +162,7 @@ export async function serveAction(
   try {
     const fieldErrors = action.validate?.(req.input) ?? [];
     if (fieldErrors.length > 0) return answer('invalid', { fieldErrors });
-    const input = { input: req.input, actor, scopeId };
+    const input = { input: req.input, actor, scopeId, idempotencyKey: key.toLowerCase() };
     if (versioned) {
       const current = action.version!(input);
       if (current === null) return answer('not_found');
