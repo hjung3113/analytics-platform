@@ -58,7 +58,7 @@ describe('freezeVocContext (ADR-0070 decision 5)', () => {
   });
 
   it.each([
-    [{ route: null }],
+    [{ platformScreen: 'board' as const, route: null }],
     [{ platformScreen: 'board' as const }],
   ])('freezes only the analysis board on the board screen (%j)', over => {
     expect(freezeVocContext(input(over))).toEqual({ items: [{ id: 'menu', label: '화면', value: '분석 보드' }], href: null, spaceId: null, menuId: null, carried: {}, traceId: null, errorMenuId: null });
@@ -135,6 +135,13 @@ describe('freezeVocContext repro link', () => {
 
 describe('freezeVocContext from an error view (#606)', () => {
   const error = { traceId: 'client-abc-123', menuId: 'prod', menuLabel: '생산성' };
+
+  it('keeps only the trace when the menu route is gone', () => {
+    expect(freezeVocContext(input({ route: null, error }))).toEqual({
+      items: [{ id: 'trace', label: '추적 번호', value: error.traceId }],
+      href: null, spaceId: null, menuId: null, carried: {}, traceId: error.traceId, errorMenuId: null,
+    });
+  });
 
   it('adds the trace and menu chips after the screen chips and attaches their ids', () => {
     const context = freezeVocContext(input({ error }));

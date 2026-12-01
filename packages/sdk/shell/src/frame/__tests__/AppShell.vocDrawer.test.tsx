@@ -138,15 +138,24 @@ describe('chips and the frozen Context (S2, S4)', () => {
       </PlatformProvider></I18nProvider>;
     const mounted = render(tree(registry));
     openDrawer();
+    expect(within(drawer()).getByRole('button', { name: '화면: 분석 · 홈 제거' })).toBeInTheDocument();
     expect(last().context.href).toContain('q=private');
     fireEvent.change(within(drawer()).getByLabelText('내용'), { target: { value: 'draft' } });
     mounted.rerender(tree(restricted));
+    expect(within(drawer()).queryAllByRole('button', { name: /^화면: / })).toHaveLength(0);
     expect(within(drawer()).queryByText('private')).toBeNull();
     expect(last().context.href).toBeNull();
     expect(last().context.items).not.toContainEqual(expect.objectContaining({ id: 'page:q' }));
     mounted.rerender(tree(registry));
+    expect(within(drawer()).queryAllByRole('button', { name: /^화면: / })).toHaveLength(0);
     expect(last().context.href).toBeNull();
     expect(within(drawer()).getByLabelText('내용')).toHaveValue('draft');
+  });
+
+  it('shows the board source chip when opened on the analysis board', () => {
+    mount('/board');
+    openDrawer();
+    expect(within(drawer()).getByRole('button', { name: '화면: 분석 보드 제거' })).toBeInTheDocument();
   });
 
   it('removing chips drops them from items and from the attached address, which is built from the frozen Context', async () => {
