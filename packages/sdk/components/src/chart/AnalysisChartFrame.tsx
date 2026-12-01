@@ -6,7 +6,7 @@ import { DeclaredQueryPanelContext, QueryPanelContentContext, useEmbeddedChrome,
 import { NextAnalysisActionButton, NextAnalysisItems, type DirectNextAnalysisAction } from './NextAnalysisItems';
 import { NextAnalysisRowsDrawer, type NextAnalysisRows } from './NextAnalysisRowsDrawer';
 import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared';
-import { emptyCategoryKeys, emptyCategoryLabels, withoutCategories } from './chartEmptyCategories';
+import { projectCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { isNotApplicable } from './chartApplicability';
 import { BrushIcon, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
@@ -35,9 +35,9 @@ import { useChartRange, type ClipResult, type Selection } from './useChartRange'
 import { sameMenuRect, usePointMenu, type PointMenuAnchor } from './usePointMenu';
 import { ChartDrillBasisMenu, chartBasisAnchor, drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { equalSeriesIds, seriesExtremes } from './chartLanes';
-import { resolveRowTotals, type ValueLabels } from './chartValueLabels';
-import { categoryOtherBlocked, categoryOtherWarning, projectCategoryBars, validCategoryTopN, type CategoryTopN } from './categoryTopN';
-import { clampRowPitch, projectStackShares, projectTimeStack, revealScrollTop, rowFocusDiagnostic, rowPitchChartHeight, ROW_PITCH_MIN, SHARE_UNIT } from './analysisChartGeometry';
+import type { ValueLabels } from './chartValueLabels';
+import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
+import { clampRowPitch, projectTimeStack, revealScrollTop, rowFocusDiagnostic, rowPitchChartHeight, ROW_PITCH_MIN, SHARE_UNIT } from './analysisChartGeometry';
 import { CHART_HEIGHTS, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS } from './chartMarks';
 
 import { ChartBoundsLegend } from './ChartBoundsLegend';
@@ -608,41 +608,25 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const basisDrill = priorResult ? undefined : host.basisDrill;
   const canDrill = !priorResult && (!!basisDrill || !!pointActivation || !!onPointClick);
   const isPointSelectable = p.isPointSelectable;
-  const sourceCategories = useMemo(() => xType === 'category' ? [...new Set(p.series[0]?.points.map(([x]) => x) ?? [])] : [], [xType, p.series]);
-  const categoryProjection = useMemo(() => xType === 'category' ? projectCategoryBars(sourceCategories, visible, categoryTopN, lang) : undefined,
-    [xType, sourceCategories, visible, categoryTopN, lang]);
-  const { categories: tableCategories, realCategories: tableRealCategories, other: categoryOther } = categoryProjection ?? { categories: sourceCategories, realCategories: sourceCategories };
-  const tableRawSeries = categoryProjection?.displayed ?? timeStack?.displayed ?? visible;
-  const hiddenCategories = useMemo(() => {
-    if (!hideEmptyCategories) return undefined;
-    const empty = emptyCategoryKeys(tableCategories, tableRawSeries);
-    return empty.length ? new Set(empty) : undefined;
-  }, [hideEmptyCategories, tableCategories, tableRawSeries]);
-  const plotProjection = useMemo(() => {
-    if (!hiddenCategories) return { categories: tableCategories, realCategories: tableRealCategories, displayed: tableRawSeries };
-    return {
-      categories: tableCategories.filter(x => !hiddenCategories.has(x)),
-      realCategories: tableRealCategories.filter(x => !hiddenCategories.has(x)),
-      displayed: withoutCategories(tableRawSeries, hiddenCategories),
-    };
-  }, [hiddenCategories, tableCategories, tableRealCategories, tableRawSeries]);
-  const { categories, realCategories, displayed } = plotProjection;
-  const plotOther = categoryOther && !hiddenCategories?.has(categoryOther.key) ? categoryOther : undefined;
-  const activeCategory = horizontal && (rawActive == null || !hiddenCategories?.has(rawActive)) ? rawActive : undefined;
+  const sourcePoints = p.series[0]?.points;
+  const visibleSeries = timeStack?.displayed ?? visible;
+  const anyHidden = allSeries.some(s => !visible.includes(s));
+  const wantsShares = stackMode === 'percent' && explicitStack;
+  const wantsStartAlign = !!rawStartAlign;
+  const markDeclaration = horizontalOptions?.categoryValueMarks;
+  const { serverTotals } = p;
+  const { table, plot } = useMemo(() => projectCategoryVisibility({
+    xType, horizontal, lang, sourcePoints, visibleSeries, categoryTopN, hideEmptyCategories,
+    emptyCategoryLabel: rawEmptyLabel, wantsShares, stacked, wantsStartAlign, categoryValueMarks: markDeclaration,
+    valueLabels: rawValueLabels, mayClientSum, allShown: !anyHidden, serverTotals,
+  }), [xType, horizontal, lang, sourcePoints, visibleSeries, categoryTopN, hideEmptyCategories, rawEmptyLabel, wantsShares,
+    stacked, wantsStartAlign, markDeclaration, rawValueLabels, mayClientSum, anyHidden, serverTotals]);
+  const { categories: tableCategories, series: tableSeries, other: categoryOther, categoryValueMarks, totals, wantsTotal, emptyLabels } = table;
+  const { categories, realCategories, rawSeries: displayed, realSeries, series: plotSeries, other: plotOther, hiddenCategories,
+    percent, negativeShares, categoryValueMarks: plotCategoryValueMarks, totals: plotTotals, startAlign, valueLabels, emptyCategoryLabel } = plot;
+  const activeCategory = plot.activeCategory(rawActive);
   // With a row pitch the chart is as tall as its rows and `viewportHeight` is only the window the plot box scrolls in.
   const height = rowPitch !== undefined ? rowPitchChartHeight(categories.length, rowPitch) : viewportHeight;
-  // Synthetic rows have no consumer point judgment or measured extreme.
-  const realSeries = useMemo(() => plotOther ? displayed.map(s => ({ ...s, points: s.points.slice(0, -1) })) : displayed,
-    [plotOther, displayed]);
-  const wantsShares = stackMode === 'percent' && explicitStack;
-  const shares = useMemo(() => wantsShares ? projectStackShares(tableRawSeries) : undefined, [wantsShares, tableRawSeries]);
-  const percent = shares?.kind === 'shares';
-  const negativeShares = shares?.kind === 'negative';
-  const tableSeries = shares?.kind === 'shares' ? shares.displayed : tableRawSeries;
-  const plotSeries = useMemo(() => {
-    if (!percent) return displayed;
-    return hiddenCategories ? withoutCategories(tableSeries, hiddenCategories) : tableSeries;
-  }, [displayed, hiddenCategories, percent, tableSeries]);
   const itemPercentSeries = itemTooltipMode && percent ? plotSeries : undefined;
   const pointEntries = useMemo(() => {
     if (zoomOnly) return [];
@@ -724,9 +708,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   useEffect(() => {
     if (negativeShares) rowFocusDiagnostic('stackMode="percent" cannot normalize negative values; drawing a raw stack.');
   }, [negativeShares]);
-  const emptyCategoryLabel = horizontal && !hideEmptyCategories ? rawEmptyLabel : undefined;
-  const emptyLabels = useMemo(() => emptyCategoryLabels({ horizontal, xType, categories, displayed, emptyCategoryLabel }),
-    [horizontal, xType, categories, displayed, emptyCategoryLabel]);
   const plotPointControls = !zoomOnly && (canDrill || hasPointActions || !!p.pointStatus || host.outputShape === 'set' || (verticalOptions?.bounds !== undefined && !percent));
   const boundsProp = percent ? undefined : verticalOptions?.bounds; const boundLabels = verticalOptions?.boundLabels;
   const bounds = useMemo(() => projectChartBounds({ bounds: boundsProp, boundLabels, lang, displayed, previousIds, xType, horizontal, categories }), [boundsProp, boundLabels, lang, displayed, previousIds, xType, horizontal, categories]);
@@ -774,24 +755,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     closeEditor();
   }, [rangeOutput, outputSuspended, output?.panelId, output?.key, urlFrom, urlTo, rangeActions, closeEditor]);
   const statusParts = (x: string) => displayed.flatMap(s => { const status = statuses.get(chartPointKey({ seriesId: s.id, x })); return status ? [{ id: s.id, name: s.name, status, csvLabel: frameStatusCsvLabel(s, horizontal, status) }] : []; });
-  // One visible series has nothing to align to: StartAlign then does nothing (normal value axis, Brush stays); hiding series is a normal user action, so no diagnostic.
-  const startAlign = !percent && !negativeShares && horizontal && !!stacked && !!horizontalOptions?.startAlign && displayed.length >= 2;
-  const markDeclaration = !percent && horizontal && xType === 'category' && !startAlign && displayed.length > 0
-    ? horizontalOptions?.categoryValueMarks : undefined;
-  const categoryValueMarks = useMemo(() => {
-    if (!markDeclaration) return undefined;
-    const byCategory = new Map<string, number>();
-    for (const category of tableCategories) {
-      const value = markDeclaration.byCategory.get(category);
-      if (value != null && Number.isFinite(value)) byCategory.set(category, value);
-    }
-    return { label: markDeclaration.label, byCategory };
-  }, [markDeclaration, tableCategories]);
-  const plotCategoryValueMarks = useMemo(() => {
-    if (!hiddenCategories || !categoryValueMarks) return categoryValueMarks;
-    const byCategory = new Map([...categoryValueMarks.byCategory].filter(([x]) => !hiddenCategories.has(x)));
-    return byCategory.size ? { ...categoryValueMarks, byCategory } : undefined;
-  }, [categoryValueMarks, hiddenCategories]);
   // StartAlign turns Brush off: x is no longer one value scale, so a dragged range would not mean seconds.
   const brushMode = !priorResult && range.brushMode && !startAlign && !outputSuspended;
   // revealActive: an outside change of the active row scrolls it into the plot window (grid top + index × pitch). Focus never moves.
@@ -1058,11 +1021,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const valueFormat = useCallback((v: number) => formatRef.current(v), []);
   const rightValueFormat = useCallback((v: number) => rightFormatRef.current(v), []);
   const rightAxisOption = useMemo(() => (rightActive && rightUnit !== undefined ? { unit: rightUnit, valueFormat: rightValueFormat } : undefined), [rightActive, rightUnit, rightValueFormat]);
-  // Value labels exist for horizontal stacked bars only. Totals: the client adds the shown segments only for an additive measure; a server total needs every series shown.
-  let valueLabels = horizontal && stacked ? horizontalOptions?.valueLabels : undefined;
-  if (percent && valueLabels === 'total') valueLabels = undefined;
-  if (percent && valueLabels === 'both') valueLabels = 'segment';
-  const wantsTotal = valueLabels === 'total' || valueLabels === 'both';
   // The all-off notice's button unmounts once a series shows again: focus moves to the plot only if the button still held it.
   const showAllButton = useRef<HTMLButtonElement | null>(null);
   const showAllHadFocus = useRef(false);
@@ -1080,12 +1038,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     showAllHadFocus.current = false;
     if (document.activeElement === document.body) pointChart.current?.focus({ preventScroll: true });
   });
-  const anyHidden = allSeries.some(s => !visible.includes(s));
-  const { serverTotals } = p;
-  const totals = useMemo(() => (wantsTotal ? resolveRowTotals({ displayed: tableRawSeries, categories: tableCategories, mayClientSum, allShown: !anyHidden, serverTotals }) : undefined), [wantsTotal, tableRawSeries, tableCategories, mayClientSum, anyHidden, serverTotals]);
-  const plotTotals = useMemo(() => hiddenCategories && totals
-    ? new Map([...totals].filter(([x]) => !hiddenCategories.has(x)))
-    : totals, [hiddenCategories, totals]);
   // The total text and its grid room come from this render's formatter (the lazy one lags a layout effect); keyed by the text so an unchanged text keeps the option.
   const totalTextKey = plotTotals ? JSON.stringify([...plotTotals].map(([x, t]) => [x, format(t.value)])) : '';
   const totalText = useMemo(() => (totalTextKey ? new Map<string, string>(JSON.parse(totalTextKey) as [string, string][]) : undefined), [totalTextKey]);
