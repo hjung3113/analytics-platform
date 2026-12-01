@@ -1,8 +1,8 @@
 {
   "name": "@ap/menu-access",
   "private": true,
-  "version": "0.3.0",
-  "ap": { "sdk": ">=0.54.0 <0.55.0" },
+  "version": "0.3.1",
+  "ap": { "sdk": ">=0.55.0 <0.56.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
