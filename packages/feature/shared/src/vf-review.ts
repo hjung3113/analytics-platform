@@ -1,0 +1,3 @@
+export const VF_REVISION_MAX_LENGTH = 200;
+export const VF_REVISION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\s\S])/;
+export const VF_SNAPSHOT_MAX_ITEMS = 500;

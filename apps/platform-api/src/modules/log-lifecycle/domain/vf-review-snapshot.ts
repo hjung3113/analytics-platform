@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+
+import { VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import { UUID_REGEX } from '../../../lib/http-headers.js';
@@ -7,7 +9,6 @@ import { looksSecret } from './result-payload.js';
 
 export const VF_SNAPSHOT_BODY_LIMIT = 1024 * 1024;
 const NORMALIZED_BYTE_LIMIT = 512 * 1024;
-const ITEM_LIMIT = 500;
 const CHECK_LIMIT = 100;
 const REFERENCE_LIMIT = 20;
 const RULE_LINK_LIMIT = 20;
@@ -99,9 +100,9 @@ const reviewItem = z.object({
 
 const snapshotBody = z.object({
   schemaVersion: z.literal(1),
-  verdictRevision: identifier,
+  verdictRevision: workerString(VF_REVISION_PATTERN, VF_REVISION_MAX_LENGTH),
   snapshotDigest: digest,
-  items: boundedArray(reviewItem, ITEM_LIMIT),
+  items: boundedArray(reviewItem, VF_SNAPSHOT_MAX_ITEMS),
 }).strict().superRefine((body, ctx) => {
   checkUnique(body.items.map((item) => item.itemId), ctx, (i) => ['items', i, 'itemId']);
 });

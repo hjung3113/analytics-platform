@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
-import { ruleResults, vfReviewItems, vfReviewSnapshots } from '../../../db/schema/log-lifecycle.js';
+import { executionRequests, ruleResults, vfReviewItems, vfReviewSnapshots } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
 import type { VfReviewSnapshotBody } from '../domain/vf-review-snapshot.js';
@@ -12,12 +12,32 @@ const items = vfReviewItems;
 export type VfReviewSnapshotRow = typeof snapshots.$inferSelect;
 export type VfReviewItemRow = typeof items.$inferSelect;
 
-/** Caller holds the original request lock and has stabilized the Round ACL. */
-export async function findVfReviewPublication(tx: Tx, workspaceId: string, requestId: string, verdictRevision: string) {
-  const [row] = await tx.select().from(snapshots).where(and(
-    eq(snapshots.workspaceId, workspaceId), eq(snapshots.requestId, requestId), eq(snapshots.verdictRevision, verdictRevision),
-  ));
-  return row ?? null;
+type VfReviewAdmission =
+  | { kind: 'access_lost' }
+  | { kind: 'unpublished' }
+  | { kind: 'published'; snapshot: VfReviewSnapshotRow };
+
+/** Under the request lock, judge Round access and publication in the same statement.
+ * Prefer the requested revision for replay. The root witnesses any other publication.
+ */
+export async function readVfReviewAdmission(
+  tx: Tx, viewer: Viewer, requestId: string, verdictRevision: string | null,
+): Promise<VfReviewAdmission> {
+  const matchesRevision = sql`${snapshots.verdictRevision} = ${verdictRevision}`;
+  const [row] = await tx.select({ snapshot: snapshots }).from(executionRequests)
+    .leftJoin(snapshots, and(
+      eq(snapshots.workspaceId, executionRequests.workspaceId), eq(snapshots.requestId, executionRequests.id),
+      or(matchesRevision, isNull(snapshots.predecessorVerdictRevision)),
+    ))
+    .where(and(
+      eq(executionRequests.workspaceId, viewer.workspaceId), eq(executionRequests.id, requestId),
+      requestVisibleSql(viewer, ref(executionRequests.id)),
+    ))
+    .orderBy(desc(matchesRevision))
+    .limit(1);
+  if (!row) return { kind: 'access_lost' };
+  if (!row.snapshot) return { kind: 'unpublished' };
+  return { kind: 'published', snapshot: row.snapshot };
 }
 
 /** The tip of the publication chain, under the original Round's current ACL. */

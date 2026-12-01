@@ -20,6 +20,7 @@ const workspaceId = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && workspaceId);
 const digest = 'a'.repeat(64);
 const TEST_LEASE_MS = 300_000;
+const ATTEMPT_LOCK_WAIT_MS = 3_000;
 const tag = `vf3422-${randomUUID()}`;
 const sampleSet = { files: [{ fileRef: 'synthetic-sample.log', order: 1, sha256: digest }], sourceOwner: tag };
 const ref = { artifactId: 'artifact-1', sha256: digest, mediaType: 'application/json', locator: 'artifact:artifact-1', contentClass: 'synthetic' };
@@ -54,6 +55,34 @@ describe.skipIf(!runIntegration)('VF first snapshot worker REST (#3422)', { time
   const post = (id: string, payload: object | string = body, token = worker, attempt: number | string = 1) =>
     app.inject({ method: 'POST', url: path(id, attempt), headers: { ...bearer(token), 'content-type': 'application/json' }, payload });
   const auditRows = (id: string) => sql("select actor_id, subject_type, detail from core.audit_log where subject_id = $1 and event_type = 'lifecycle.vf_snapshot.recorded'", [id]);
+
+  async function publicationCounts(requestId: string) {
+    const { rows } = await sql(`select
+      (select count(*)::int from log_lifecycle.vf_review_snapshot where request_id = $1) as snapshots,
+      (select count(*)::int from log_lifecycle.vf_review_item where request_id = $1) as items`, [requestId]);
+    return { ...defined(rows[0]), audits: (await auditRows(requestId)).rows.length };
+  }
+
+  async function postWhileAttemptLocked(requestId: string, submit: () => ReturnType<typeof post>, whileBlocked: () => Promise<void>) {
+    const lock = await migrate.pool.connect();
+    let pending: ReturnType<typeof post> | undefined;
+    try {
+      await lock.query('begin');
+      const held = await lock.query('select id, pg_backend_pid() as pid from log_lifecycle.execution_attempt where request_id = $1 and attempt_no = 1 for update', [requestId]);
+      const holderPid = defined(held.rows[0]).pid;
+      pending = submit();
+      await vi.waitFor(async () => {
+        const blocked = await sql('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [holderPid]);
+        expect(blocked.rowCount).toBe(1);
+      }, { timeout: ATTEMPT_LOCK_WAIT_MS, interval: 20 });
+      await whileBlocked();
+    } finally {
+      await lock.query('rollback');
+      lock.release();
+      await pending;
+    }
+    return defined(pending);
+  }
 
   async function issue(actorId: string, name: string, scopes: string[]) {
     const res = await app.inject({ method: 'POST', url: '/api-tokens/service', headers: { cookie }, payload: { name: `${tag}-${name}`, scopes, actorId } });
@@ -280,6 +309,60 @@ describe.skipIf(!runIntegration)('VF first snapshot worker REST (#3422)', { time
     expect(silentReplay.statusCode, silentReplay.body).toBe(401);
     expect(silentReplay.json().code).toBe('auth.token_invalid');
     expect((await auditRows(requestId)).rows).toHaveLength(1);
+  });
+
+  it('rejects a worker token revoked during the attempt lock wait without publishing', async () => {
+    const { requestId } = await fixture();
+    const dedicatedToken = await issue(workerId, 'revoked-at-attempt-lock', ['validation.worker']);
+    const tokenId = defined(issuedTokenIds.at(-1));
+    const res = await postWhileAttemptLocked(requestId, () => post(requestId, body, dedicatedToken), async () => {
+      await sql('update core.api_tokens set revoked_at = now(), revoked_by = $2 where id = $1', [tokenId, adminId]);
+    });
+    expect(res.statusCode, res.body).toBe(401);
+    expect(res.json().code).toBe('auth.token_invalid');
+    expect(await publicationCounts(requestId)).toEqual({ snapshots: 0, items: 0, audits: 0 });
+  });
+
+  it.each(['rev-1', 'rev-2'])('hides a published request when a time-limited Round allow expires before admission of %s', async (verdictRevision) => {
+    const { requestId, modelId } = await fixture();
+    expect((await post(requestId)).statusCode).toBe(200);
+    await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+    const { rows } = await sql(`insert into knowledge.object_access_rule
+      (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, valid_until, created_by)
+      values ($1, 'model', $2, 'actor', $3, 'allow', statement_timestamp() + interval '1 hour', $4)
+      returning rule_id`, [workspaceId, modelId, workerId, adminId]);
+    const ruleId = defined(rows[0]).rule_id;
+    try {
+      const res = await postWhileAttemptLocked(requestId, () => post(requestId, { ...body, verdictRevision }), async () => {
+        // Advance this allow's deadline while the POST waits, keeping the ACL evaluation in PostgreSQL.
+        await sql('update knowledge.object_access_rule set valid_until = statement_timestamp() where rule_id = $1', [ruleId]);
+      });
+      expect(res.statusCode, res.body).toBe(404);
+      expect(res.json().code).toBe('not_found.record');
+      expect(await publicationCounts(requestId)).toEqual({ snapshots: 1, items: 1, audits: 1 });
+    } finally {
+      await sql('delete from knowledge.object_access_rule where rule_id = $1', [ruleId]);
+    }
+  });
+
+  it('rolls back the snapshot and items when its success audit fails and accepts the same submission as first', async () => {
+    const { requestId } = await fixture();
+    await sql(`create function core.test_vf_snapshot_audit_fail() returns trigger language plpgsql as $f$
+      begin raise exception 'VF success audit insert refused'; end $f$`);
+    try {
+      await sql(`create trigger test_vf_snapshot_audit_fail before insert on core.audit_log for each row
+        when (new.event_type = 'lifecycle.vf_snapshot.recorded' and new.subject_id = '${requestId}'::uuid)
+        execute function core.test_vf_snapshot_audit_fail()`);
+      const refused = await post(requestId);
+      expect(refused.statusCode, refused.body).toBe(500);
+      expect(await publicationCounts(requestId)).toEqual({ snapshots: 0, items: 0, audits: 0 });
+    } finally {
+      await sql('drop trigger if exists test_vf_snapshot_audit_fail on core.audit_log; drop function core.test_vf_snapshot_audit_fail()');
+    }
+    const first = await post(requestId);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({ requestId, verdictRevision: 'rev-1', itemCount: 1 });
+    expect(await publicationCounts(requestId)).toEqual({ snapshots: 1, items: 1, audits: 1 });
   });
 
   it.each(['vf_review_snapshot', 'vf_review_item'])('enforces insert-only storage on %s', async (table) => {

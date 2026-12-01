@@ -5,6 +5,8 @@
 
 import { z } from 'zod';
 
+import { VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
+
 export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.project.created',
   'lifecycle.project.updated',
@@ -139,14 +141,14 @@ export const lifecycleRequestLeaseExpiredDetailSchema = z
   .strict();
 /** Opinions written on a succeeded attempt (#1778): the attempt number and the count of new rows only, never a note or any other text. */
 export const lifecycleOpinionRecordedDetailSchema = z.object({ attemptNo: ATTEMPT_NO, recorded: z.number().int().min(0) }).strict();
-/** Diagnostic audit receipts contain shape identity and counts only (ADR-0159). */
 const lifecycleVfSnapshotRecordedDetailSchema = z.object({
   attemptNo: ATTEMPT_NO,
-  verdictRevision: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}(?![\s\S])/),
-  itemCount: z.number().int().min(0).max(500),
+  verdictRevision: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
+  itemCount: z.number().int().min(0).max(VF_SNAPSHOT_MAX_ITEMS),
   followupId: z.string().uuid().nullable(),
 }).strict();
 
+/** Diagnostic audit receipts contain shape identity and counts only (ADR-0159). */
 export const lifecycleDiagnosticRecordedDetailSchema = z.object({ attemptNo: ATTEMPT_NO, producer: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/), itemCount: z.number().int().min(1).max(500) }).strict();
 export const lifecycleDiagnosticReadDetailSchema = z.discriminatedUnion('scope', [
   z.object({ attemptId: z.string().uuid(), scope: z.literal('list'), count: z.number().int().min(1).max(100) }).strict(),

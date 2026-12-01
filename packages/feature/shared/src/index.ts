@@ -31,6 +31,7 @@ export * from './audit/eqv.js';
 export * from './entity-links.js';
 export * from './platform-systems.js';
 export * from './validation-issue-limits.js';
+export * from './vf-review.js';
 export * from './findings/index.js';
 export * from './task-requests/index.js';
 export * from './tasks/index.js';
