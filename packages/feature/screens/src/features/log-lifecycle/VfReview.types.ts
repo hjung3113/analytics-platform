@@ -2,7 +2,13 @@ export const VF_EXCEPTIONS = ['stale', 'hold', 'missing'] as const;
 export type VfException = typeof VF_EXCEPTIONS[number];
 export type VfFilter = 'all' | 'pending';
 export type VfTarget = { roundId: string; requestId: string; attemptId: string };
-export type VfChoice = 'confirm' | 'reject' | 'close_unverified';
+export const VF_CHOICES = ['confirm', 'reject', 'close_unverified'] as const;
+export type VfChoice = typeof VF_CHOICES[number];
+export const VF_CONFLICT_CODES = ['decision_id_reused', 'item_not_decidable', 'binding_stale', 'supersedes_mismatch'] as const;
+export type VfConflictCode = typeof VF_CONFLICT_CODES[number];
+export type VfDraftScope = { sessionGeneration: string; workspaceId: string; requestId: string };
+export type VfDraft = { choice: VfChoice | ''; reason: string; baseVersion: number; baseBinding: VfBinding | null; conflict?: VfConflictCode | undefined };
+export type VfCompletion = { itemId: string; status: 'next' | 'done' };
 export type VfDecision = { decisionId: string; choice: VfChoice; actor: { id: string; displayName: string }; recordedAt: string; version: number };
 export type VfBinding = {
   verdictRevision: string; snapshotDigest: string; claimDigest: string; membershipDigest: string; evidenceDigest: string; ruleDigest: string;

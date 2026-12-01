@@ -16,6 +16,7 @@ import { Diagnostics } from './Diagnostics';
 import { diagnosticCopy } from './Diagnostics.messages';
 import { pageCopy } from './messages';
 import { VfReviewPanel, VfWithdrawn, overviewOf, useVfAccess, withdrawal } from './VfReviewPanel';
+import { clearVfDraftsForRequest, pruneVfDraftsForSession } from './VfReviewDrafts';
 import { vfCopy } from './VfReview.messages';
 import type { VfOverview, VfReview } from './VfReview.types';
 
@@ -121,6 +122,14 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const vfScope = JSON.stringify(vfTarget);
   const vfTabOpen = view === 'vf-review' && canReadVf;
   const vfAccess = useVfAccess(vfScope, vfTabOpen);
+  const vfSessionGen = props.sessionGeneration ?? props.actorId;
+  const vfWorkspaceId = props.workspaceId ?? 'default';
+  const vfDraftScope = useMemo(
+    () => ({ sessionGeneration: vfSessionGen, workspaceId: vfWorkspaceId, requestId }),
+    [vfSessionGen, vfWorkspaceId, requestId],
+  );
+  useLayoutEffect(() => { pruneVfDraftsForSession(vfSessionGen); }, [vfSessionGen]);
+  useLayoutEffect(() => { if (vfAccess.withdrawn && requestId) clearVfDraftsForRequest(vfDraftScope); }, [vfAccess.withdrawn, requestId, vfDraftScope]);
   // Outside the VF tab one small protected read feeds the badge and summaries; inside it they show the tab's own answer, so
   // they always match the table. Leaving the tab re-enables this read, which then starts with no prior answer.
   const vfSummaryOn = canReadVf && !vfTabOpen && !vfAccess.withdrawn;
@@ -181,8 +190,9 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const overlay = registering || closing || issueComposing;
   const vfReview = vfAccess.withdrawn ? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
     <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui}
-      target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo}
+      target={vfTarget} draftScope={vfDraftScope} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo}
       ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} drawerAvailable={!overlay}
+      QueueReturnLink={props.QueueReturnLink}
       onItem={openVfItem} onOpenRule={openVfRule} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
