@@ -17,6 +17,8 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 const CURSOR_MAX_LENGTH = 4096;
 const DAY_MS = 24 * 60 * 60 * 1_000;
+/** Server cursor lifetime from the anchor (`VF_CURSOR_TTL_MS`, apps/platform-api log-lifecycle/vf-review-cursor.ts). */
+const CURSOR_TTL_MS = 30 * 60 * 1_000;
 const PERIOD_DAYS: Record<Exclude<VfDefectsPeriod, 'all'>, number> = { '7d': 7, '30d': 30 };
 
 // Literal IDs matching menus/log-dev/log-models/src/mock/fixtures.ts so cross-menu links open the mock Round.
@@ -285,6 +287,8 @@ export function readVfDefects(params: VfDefectsParams, actor: RoleId): VfDefects
   }
 
   const anchor = prior?.anchor ?? priorReconfirm?.anchor ?? Date.now();
+  // Same lifetime as the server's cursors (vf-review-cursor.ts): rejected from 30 minutes after the anchor on.
+  if ((prior || priorReconfirm) && Date.now() >= anchor + CURSOR_TTL_MS) throw new MockRequestError('cursor_invalid');
   const inPeriod = (time: number) =>
     period === 'all' || (time >= anchor - PERIOD_DAYS[period] * DAY_MS && time <= anchor);
 

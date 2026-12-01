@@ -98,6 +98,21 @@ describe('logCrossMock vfDefects', () => {
     }, 'engineer')).toThrow(MockRequestError);
   });
 
+  it('accepts both cursors until 30 minutes after the anchor and rejects them at the boundary, like the server', () => {
+    const page1 = readVfDefects({ limit: 1 }, 'engineer');
+    const cursors = { limit: 1, cursor: page1.nextCursor!, reconfirmCursor: page1.reconfirm.nextCursor! };
+
+    vi.advanceTimersByTime(30 * 60 * 1000 - 1);
+    expect(readVfDefects(cursors, 'engineer').rows).toHaveLength(1);
+    expect(readVfDefects({ limit: 1, cursor: cursors.cursor }, 'engineer').rows).toHaveLength(1);
+    expect(readVfDefects({ limit: 1, reconfirmCursor: cursors.reconfirmCursor }, 'engineer').reconfirm.rows).toHaveLength(1);
+
+    vi.advanceTimersByTime(1);
+    expect(() => readVfDefects(cursors, 'engineer')).toThrow(MockRequestError);
+    expect(() => readVfDefects({ limit: 1, cursor: cursors.cursor }, 'engineer')).toThrow(MockRequestError);
+    expect(() => readVfDefects({ limit: 1, reconfirmCursor: cursors.reconfirmCursor }, 'engineer')).toThrow(MockRequestError);
+  });
+
   it('validates parameters like the server schema', () => {
     expect(validateVfDefects({})).toBeNull();
     expect(validateVfDefects({ modelId: MODEL_ETCH, period: '7d', order: 'oldest', limit: 50 })).toBeNull();

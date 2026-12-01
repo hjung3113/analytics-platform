@@ -394,7 +394,7 @@ describe('DefectsPage', () => {
     await waitFor(() => expect(host.queries.at(-1)?.params.period).toBe('7d'));
     expect(host.queries.at(-1)?.params.cursor).toBeUndefined();
     expect(host.queries.at(-1)?.params.reconfirmCursor).toBeUndefined();
-    expect(element('[role="combobox"][aria-label="모델"]').textContent).toContain('MODEL-B · 0건');
+    expect(element('[role="combobox"][aria-label="모델"]').textContent).toContain('선택한 모델 · 0건');
 
     // Change back to 전체 기간, advance cursor, then change order → both cursors reset
     await selectOption('확인 기간', '전체 기간');
@@ -579,5 +579,138 @@ describe('DefectsPage', () => {
       await settleQueries();
     });
     await waitFor(() => expect(document.body.textContent).toContain('새로고침 후 사유'));
+  });
+
+  it('labels a selected model only from the current response: generic 0건 label while absent, its code once a response includes it again', async () => {
+    const host = mount(q => {
+      if (q.params.period === '7d') {
+        return ok(makeResponse({ rows: [], total: 0, modelCounts: [{ modelId: ID_1, modelCode: 'ETCH-300', count: 1 }] }));
+      }
+      return ok(makeResponse({ rows: [makeDefect({ itemId: q.params.modelId === ID_2 ? 'VF-007' : 'VF-001' })] }));
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    await selectOption('모델', 'MODEL-B · 2건');
+    await waitFor(() => expect(document.body.textContent).toContain('VF-007'));
+
+    await selectOption('확인 기간', '최근 7일');
+    await waitFor(() => expect(host.queries.at(-1)?.params).toMatchObject({ period: '7d', modelId: ID_2 }));
+    await waitFor(() => expect(document.body.textContent).toContain('확인된 결함이 없습니다.'));
+    const trigger = () => element('[role="combobox"][aria-label="모델"]');
+    expect(trigger().textContent).toContain('선택한 모델 · 0건');
+    expect(trigger().textContent).not.toContain('MODEL-B');
+    click(trigger());
+    await waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull());
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')].map(node => node.textContent?.trim());
+    expect(options).toEqual(['모든 모델', '선택한 모델 · 0건', 'ETCH-300 · 1건']);
+    act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    await waitFor(() => expect(document.querySelector('[role="option"]')).toBeNull());
+
+    await selectOption('확인 기간', '전체 기간');
+    await waitFor(() => expect(host.queries.at(-1)?.params).toMatchObject({ period: 'all', modelId: ID_2 }));
+    await waitFor(() => expect(trigger().textContent).toContain('MODEL-B · 2건'));
+    expect(trigger().textContent).not.toContain('선택한 모델');
+  });
+
+  it('shows the cursor-reset notice only with the first page answer, not while that page loads', async () => {
+    let resolveFirst: ((value: ApiResponse<never>) => void) | null = null;
+    let invalid = false;
+    const page = (cursor: unknown) => ok(makeResponse({
+      rows: [makeDefect({ itemId: cursor ? 'VF-002' : 'VF-001' })],
+      total: 2,
+      nextCursor: cursor ? null : 'page-2',
+    }));
+    const host = mount(q => {
+      if (q.params.cursor && invalid) return errorResponse('cursor_invalid', 'error');
+      if (!q.params.cursor && invalid) return new Promise<ApiResponse<never>>(resolve => { resolveFirst = resolve; });
+      return page(q.params.cursor);
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    invalid = true;
+    click(button('다음', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2', undefined]));
+    expect(document.body.textContent).toContain('불러오는 중');
+    expect(document.body.textContent).not.toContain('목록 기준이 바뀌어');
+
+    await act(async () => {
+      resolveFirst!(page(undefined));
+      await settleQueries();
+    });
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('목록 기준이 바뀌어 첫 페이지부터 다시 불러왔습니다.');
+      expect(document.body.textContent).toContain('VF-001');
+    });
+  });
+
+  it('shows only the error and same-page retry when the first page after cursor_invalid fails, then the notice with its answer', async () => {
+    let mode: 'ok' | 'invalid' | 'firstFails' = 'ok';
+    const host = mount(q => {
+      if (q.params.cursor && mode !== 'ok') return errorResponse('cursor_invalid', 'error');
+      if (!q.params.cursor && mode === 'firstFails') return errorResponse('client_timeout', 'timeout');
+      return ok(makeResponse({
+        rows: [makeDefect({ itemId: q.params.cursor ? 'VF-002' : 'VF-001' })],
+        total: 2,
+        nextCursor: q.params.cursor ? null : 'page-2',
+      }));
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    mode = 'firstFails';
+    click(button('다음', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다.'));
+    expect(document.body.textContent).not.toContain('목록 기준이 바뀌어');
+    expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2', undefined]);
+
+    mode = 'ok';
+    click(button('다시 시도'));
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('목록 기준이 바뀌어 첫 페이지부터 다시 불러왔습니다.');
+      expect(document.body.textContent).toContain('VF-001');
+    });
+    expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2', undefined, undefined]);
+  });
+
+  it('hides every protected surface when a same-page invalidation pauses offline and shows the denied state on reconnect', async () => {
+    let revoked = false;
+    const host = mount(() => (revoked ? forbidden : ok(makeResponse({
+      rows: [makeDefect({ reason: '오프라인 보호 사유', confirmation: { decisionId: 'd1', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '보호 확인자' }, recordedAt: '2026-12-01T00:20:00Z' } })],
+      total: 7,
+      reconfirm: { rows: [makeReconfirm({ itemId: 'VF-004', reason: '재확인 보호 사유' })], total: 3, nextCursor: null, closedTotal: 1 },
+    }))));
+
+    await waitFor(() => expect(document.body.textContent).toContain('오프라인 보호 사유'));
+    expect(document.body.textContent).toContain('보호 확인자');
+    expect(document.body.textContent).toContain('7건 · 1페이지');
+    expect(document.body.textContent).toContain('근거 변경으로 재확인 대기 3건');
+
+    revoked = true;
+    network(false);
+    try {
+      const before = host.queries.length;
+      await act(async () => {
+        void host.triggerRefresh();
+        await settleQueries();
+      });
+      await act(async () => { await settleQueries(); });
+      expect(host.queries).toHaveLength(before);
+      const text = document.body.textContent ?? '';
+      expect(text).not.toContain('오프라인 보호 사유');
+      expect(text).not.toContain('재확인 보호 사유');
+      expect(text).not.toContain('보호 확인자');
+      expect(text).not.toContain('ETCH-300');
+      expect(text).not.toContain('7건');
+      expect(text).not.toContain('근거 변경으로 재확인 대기');
+      expect(text).not.toContain('닫힌 Round');
+      expect(text).not.toContain('VF-004');
+      expect(document.querySelector('[role="combobox"][aria-label="모델"]')).toBeNull();
+
+      network(true);
+      await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+      expect(host.queries).toHaveLength(before + 1);
+      expect(document.body.textContent).not.toContain('오프라인 보호 사유');
+    } finally {
+      network(true);
+    }
   });
 });

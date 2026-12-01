@@ -31,6 +31,8 @@ export const copy = {
   model: '모델',
   allModels: '모든 모델',
   modelOption: (code: string, count: number) => `${code} · ${count}건`,
+  /** The selected model is absent from the current response; no code from an earlier response is shown (#3427 F2). */
+  selectedModelEmpty: '선택한 모델 · 0건',
   period: '확인 기간',
   periodOption: {
     all: '전체 기간',
