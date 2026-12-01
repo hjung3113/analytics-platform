@@ -152,6 +152,7 @@ const INLINE_SPECS: AnyEndpointSpec[] = [
   serverSpec('logKnowledge.searchIndexStatus', 'log-knowledge-access', 'knowledge:access-manage', []),
   serverSpec('logExplorer.evidenceLinks', 'log-explorer', 'platform:view', ['fileRef', 'line', 'fileSha256', 'page', 'pageSize']),
   serverSpec('logExplorer.usage', 'log-explorer', 'console:access', ['day']),
+  serverSpec('logLifecycle.vfReviewItems', 'log-model-round', 'platform:view', ['roundId', 'requestId', 'attemptId', 'itemId', 'filter', 'exceptions', 'limit', 'cursor']),
 ];
 /** Reads only an admin session passes (`console:access` is the workspace-admin rule); the pool's developers cannot. */
 const ADMIN_ONLY_ENDPOINTS: readonly string[] = ['logExplorer.usage'];
@@ -244,6 +245,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.validationIssueThread': { issueId: NO_ROW },
   'logLifecycle.validationIssueHistory': { issueId: NO_ROW },
   'logLifecycle.roundDiscussion': { roundId: NO_ROW },
+  'logLifecycle.vfReviewItems': { roundId: NO_ROW, requestId: NO_ROW, attemptId: NO_ROW },
   'logLifecycle.diagnostics': { attemptId: NO_ROW, page: 0, pageSize: 25 },
   'logLifecycle.diagnosticItem': { attemptId: NO_ROW, producer: 'conformance', itemKey: 'item-0' },
   'logLifecycle.evidenceStates': { ruleResultId: NO_ROW },
