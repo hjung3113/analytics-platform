@@ -15,8 +15,9 @@ import { RuleEvidence } from './EvidenceRows';
 import { Diagnostics } from './Diagnostics';
 import { diagnosticCopy } from './Diagnostics.messages';
 import { pageCopy } from './messages';
-import { VfReviewPanel, useVfReview } from './VfReviewPanel';
+import { VfReviewPanel, VfWithdrawn, overviewOf, useVfAccess, withdrawal } from './VfReviewPanel';
 import { vfCopy } from './VfReview.messages';
+import type { VfOverview, VfReview } from './VfReview.types';
 
 function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenProps, 'api' | 'ui'> & { ruleResultId: string; evidenceIndex: number; onClose(): void }) {
   // Only mounted after the person's explicit read; every mount starts a fresh read with no prior answer. A deleted excerpt has no
@@ -117,8 +118,21 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const { latest, latestDetail, latestAttempt, request, requestId, attempt } = useRoundExecution(api, r, selected, attemptId);
   const vfTarget = { roundId: r.id, requestId, attemptId: attemptId || attempt?.id || '' };
   const canReadVf = !!(vfTarget.requestId && vfTarget.attemptId);
-  const vf = useVfReview(api, vfTarget, { enabled: canReadVf, active: view === 'vf-review', itemId: props.vfItem });
-  const vfSnapshot = vf.overview;
+  const vfScope = JSON.stringify(vfTarget);
+  const vfTabOpen = view === 'vf-review' && canReadVf;
+  const vfAccess = useVfAccess(vfScope, vfTabOpen);
+  // Outside the VF tab one small protected read feeds the badge and summaries; inside it they show the tab's own answer, so
+  // they always match the table. Leaving the tab re-enables this read, which then starts with no prior answer.
+  const vfSummaryOn = canReadVf && !vfTabOpen && !vfAccess.withdrawn;
+  const vfSummary = api.useRead<VfReview>('vfReviewItems', { ...vfTarget, limit: 1 }, vfSummaryOn);
+  const vfSummaryBlock = vfSummaryOn ? withdrawal(vfSummary) : null;
+  if (vfSummaryBlock) vfAccess.withdraw(vfSummaryBlock);
+  const [vfTabAnswer, setVfTabAnswer] = useState<VfOverview | null>(null);
+  const reportVfTab = useCallback((next: VfOverview | null) => setVfTabAnswer(old => JSON.stringify(old) === JSON.stringify(next) ? old : next), []);
+  // A withdrawn target draws no VF surface at all (`vfSummaryOn` is off too).
+  let vfSnapshot: VfOverview | null = null;
+  if (vfTabOpen && !vfAccess.withdrawn) vfSnapshot = vfTabAnswer;
+  else if (vfSummaryOn) vfSnapshot = overviewOf(vfSummary.status, vfSummary.data);
   const openVf = () => { setGateOpen(false); setView('vf-review'); };
   const openVfItem = (itemId: string) => {
     if (props.setState && itemId) props.setState({ request: requestId, attempt: vfTarget.attemptId, view: 'vf-review', vfItem: itemId, rule: undefined, issue: undefined });
@@ -165,6 +179,11 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const resultsVisible = view === 'verify';
   const canShowGate = props.canGate === true;
   const overlay = registering || closing || issueComposing;
+  const vfReview = vfAccess.withdrawn ? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
+    <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui}
+      target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo}
+      ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} drawerAvailable={!overlay}
+      onItem={openVfItem} onOpenRule={openVfRule} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       <FieldList layout="inline"><FieldRow label={pageCopy.software}>{project.softwareLabel ?? pageCopy.unassigned}</FieldRow><FieldRow label={pageCopy.attempt}><span aria-label="선택 시도 서버 판정" className="inline-flex flex-wrap items-center gap-1">{attempt ? <><span>시도 #{attempt.attemptNo}<span className="font-mono text-xs" title={requestId}> · 요청 {requestId.slice(0, 8)}</span></span><StateBadge value={attempt.verdict ?? 'none'} /></> : pageCopy.noCompletedAttempt}</span></FieldRow><FieldRow label={pageCopy.latestExecution}><ReadView query={latest}>{() => latest.data?.rows.length ? <ReadView query={latestDetail}>{() => <span aria-label="최신 실행 상태" className="text-xs text-text-secondary">{latestAttempt ? `시도 #${latestAttempt.attemptNo} · ` : ''}{STATE_LABEL[latest.data?.rows[0]?.state ?? ''] ?? pageCopy.unknownState} · <FeatureTimestamp at={latestAttempt?.endedAt ?? latest.data?.rows[0]?.createdAt} notation="summary" />{attempt?.outcome === 'succeeded' && latestAttempt?.id !== attempt.id ? ` · ${pageCopy.completedResult(attempt.attemptNo)}` : ''}</span>}</ReadView> : pageCopy.noRequests}</ReadView></FieldRow></FieldList>
@@ -183,10 +202,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
         </Section></div>
       </div></TabsContent>
       <TabsContent value="vf-review" className="min-w-0">
-        {view === 'vf-review' && (canReadVf ? <VfReviewPanel key={JSON.stringify(vfTarget)} api={api} ui={ui} source={vf}
-          target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo}
-          ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} drawerAvailable={!overlay}
-          onItem={openVfItem} onOpenRule={openVfRule} /> : requestId ?
+        {view === 'vf-review' && (canReadVf ? vfReview : requestId ?
           <ReadView query={request} empty={vfCopy.notFound}>{detail => <p role="status" className="text-sm text-text-secondary">{detail.roundId === r.id && !props.vfItem ? vfCopy.noSnapshot : vfCopy.notFound}</p>}</ReadView> :
           <ReadView query={latest} empty={vfCopy.noSnapshot}>{() => <p role="status" className="text-sm text-text-secondary">{vfCopy.noSnapshot}</p>}</ReadView>)}
       </TabsContent>

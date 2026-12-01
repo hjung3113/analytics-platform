@@ -36,5 +36,5 @@ export type VfReview = {
   apply: { included: (Classification & { decision: VfDecision | null })[]; excluded: (Classification & { reason: VfException | 'pending' })[]; missingCount: number };
   canDecide: boolean; canRequestFollowup: boolean;
 };
-/** What the badge and the header/Gate summaries draw: one answered snapshot revision of the table's own read. */
+/** What the badge and the header/Gate summaries draw: one answered revision, of the VF tab's own read while it is open, else of the summary read. */
 export type VfOverview = { verdictRevision: string; counts: VfCounts; updateNeeded: boolean };
