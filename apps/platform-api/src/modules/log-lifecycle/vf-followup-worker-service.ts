@@ -1,0 +1,130 @@
+import type { Db } from '../../db/client.js';
+import { HttpError } from '../../lib/errors.js';
+import { createAuditService } from '../core/audit/audit-service.js';
+import type { VfFollowupReceipt, VfFollowupResultReceipt } from './domain/vf-followup.js';
+import { parseVfFollowupClaim, parseVfFollowupHeartbeat, parseVfFollowupResult, vfFollowupResultDigest } from './domain/vf-followup-worker-input.js';
+import { LeaseLostError } from './queue-service.js';
+import { vfRequestVisible } from './repositories/access-visibility.js';
+import { getQueueSettings } from './repositories/queue-write.js';
+import {
+  expiredVfFollowupIds, expireVfFollowup, lockExpiredVfFollowup, lockNextVfFollowup, readFrozenVfApplyDelivery,
+  setVfFollowupLease, visibleVfFollowupTarget,
+} from './repositories/vf-followup-worker.js';
+import { lockVfOriginalRequest, lockVfReviewRound } from './repositories/vf-review-snapshots.js';
+import {
+  admitVfFollowupResult, completeVfFollowup, lockVfWorkerFollowup, requireVfAttemptOwner,
+  requireVfFollowupTarget, requireVfRemergeBase, vfWorkerTargetNotFound,
+} from './vf-followup-admission.js';
+import { requireActiveVfWorkerToken, type VfWorkerCaller, type WorkerTokenCheck } from './vf-worker-token.js';
+
+const invalidOutcome = (code: string) =>
+  new HttpError('validation.failed', 'VF result refused', { fields: [{ path: ['outcome'], code }] });
+
+export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
+  const audit = createAuditService();
+
+  async function claim(caller: VfWorkerCaller, raw: unknown) {
+    const parsed = parseVfFollowupClaim(raw);
+    if (!parsed.success) throw new HttpError('validation.failed', 'VF claim refused', { fields: parsed.fields });
+
+    return deps.db.transaction(async (tx) => {
+      const { workspaceId, actorId, tokenId } = caller;
+      for (const { id } of await expiredVfFollowupIds(tx, caller)) {
+        const row = await lockExpiredVfFollowup(tx, caller, id);
+        await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
+        if (!row || !(await vfRequestVisible(tx, caller, row.requestId))) continue;
+        const state = await expireVfFollowup(tx, row);
+        await audit.record(tx, {
+          workspace_id: workspaceId, actor_id: actorId, subject_type: 'vf_followup_request', subject_id: id,
+          event_type: 'lifecycle.vf_followup.lease_expired', summary: 'VF follow-up lease expired',
+          detail: { kind: row.kind, attemptNo: row.attemptNo, state },
+        });
+      }
+
+      const { leaseSeconds } = await getQueueSettings(tx, workspaceId);
+      while (true) {
+        const row = await lockNextVfFollowup(tx, caller);
+        await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
+        if (!row) return null;
+        const target = await visibleVfFollowupTarget(tx, caller, row.id);
+        if (!target) continue;
+        const { roundId } = target;
+        // Serialize delivery with closing the Round, including when close was uncommitted in the candidate query.
+        const round = await lockVfReviewRound(tx, workspaceId, roundId);
+        await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
+        if (round?.status !== 'open' || !(await vfRequestVisible(tx, caller, row.requestId))) continue;
+        const { id, kind, requestId, verdictRevision } = row;
+        const applyDelivery = kind === 'apply' ? await readFrozenVfApplyDelivery(tx, caller, row) : {};
+        if (!applyDelivery) continue;
+        const attemptNo = row.attemptNo + 1;
+        const leaseExpiresAt = await setVfFollowupLease(tx, row, { attemptNo, actorId, leaseSeconds });
+        await audit.record(tx, {
+          workspace_id: workspaceId, actor_id: actorId, subject_type: 'vf_followup_request', subject_id: id,
+          event_type: 'lifecycle.vf_followup.claimed', summary: 'VF follow-up claimed', detail: { kind, attemptNo },
+        });
+        return {
+          request: { id, kind, requestId, roundId, runId: requestId, verdictRevision, ...applyDelivery },
+          attemptNo, leaseExpiresAt,
+        };
+      }
+    });
+  }
+
+  async function heartbeat(caller: VfWorkerCaller, id: string, raw: unknown) {
+    const parsed = parseVfFollowupHeartbeat(raw);
+    if (!parsed.success) throw new HttpError('validation.failed', 'VF heartbeat refused', { fields: parsed.fields });
+    const { attemptNo } = parsed.data;
+    return deps.db.transaction(async (tx) => {
+      const { requestId } = await requireVfFollowupTarget(tx, caller, id);
+      const row = await lockVfWorkerFollowup(tx, caller, id, requestId, deps.tokenIsActive);
+      requireVfAttemptOwner(row, caller.actorId, attemptNo);
+      const recoverable = row.state === 'queued' && row.attemptNo < row.maxAttempts;
+      if (row.state !== 'claimed' && !recoverable) throw new LeaseLostError();
+      const { leaseSeconds } = await getQueueSettings(tx, caller.workspaceId);
+      const leaseExpiresAt = await setVfFollowupLease(tx, row, { attemptNo, actorId: caller.actorId, leaseSeconds });
+      return { leaseExpiresAt };
+    });
+  }
+
+  async function submitResult(caller: VfWorkerCaller, id: string, raw: unknown): Promise<VfFollowupReceipt> {
+    const parsed = parseVfFollowupResult(raw);
+    if (!parsed.success) throw new HttpError('validation.failed', 'VF result refused', { fields: parsed.fields });
+    const input = parsed.data;
+    const { attemptNo, outcome } = input;
+    const resultDigest = vfFollowupResultDigest(input);
+
+    return deps.db.transaction(async (tx) => {
+      const { requestId } = await requireVfFollowupTarget(tx, caller, id);
+      if (outcome === 'unchanged') {
+        const request = await lockVfOriginalRequest(tx, caller, requestId);
+        await requireActiveVfWorkerToken(deps.tokenIsActive, caller.tokenId, tx);
+        if (!request || !(await vfRequestVisible(tx, caller, requestId))) throw vfWorkerTargetNotFound();
+      }
+      const row = await lockVfWorkerFollowup(tx, caller, id, requestId, deps.tokenIsActive);
+      const admission = admitVfFollowupResult(row, caller.actorId, attemptNo, resultDigest);
+      if (admission.kind === 'replay') return admission.response;
+
+      if (input.outcome === 'unchanged') {
+        if (row.kind !== 'remerge') throw invalidOutcome('unsupported_for_kind');
+        await requireVfRemergeBase(tx, caller, row, input.verdictRevision);
+      }
+      if (input.outcome === 'succeeded') {
+        if (row.kind !== 'apply') throw invalidOutcome('snapshot_required');
+        if (row.decisionSetDigest !== input.decisionSetDigest) {
+          throw new HttpError('conflict.stale_write', 'VF apply decision set changed');
+        }
+      }
+      const resultResponse: VfFollowupResultReceipt = {
+        followupId: id, attemptNo, state: outcome === 'failed' ? 'failed' : 'succeeded', resultDigest,
+      };
+      await completeVfFollowup(tx, caller, row, {
+        resultDigest, resultResponse, resultOutcome: outcome, late: admission.late,
+        ...(input.outcome === 'succeeded' && { exportDigest: input.exportDigest, reportRef: input.reportRef }),
+        ...(input.outcome === 'failed' && { failureCode: input.failureCode }),
+      });
+      return resultResponse;
+    });
+  }
+
+  return { claim, heartbeat, submitResult };
+}

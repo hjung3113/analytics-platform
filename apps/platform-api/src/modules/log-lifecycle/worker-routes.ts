@@ -9,7 +9,7 @@
 //   POST /requests/:id/attempts/:attemptNo/opinions  { submissionId, opinions } -> 200 | 404 | 409 conflict.attempt_not_succeeded | 409 conflict.stale_write | 422
 // The mutation judgments live in `queue-service.ts`; this file is authentication, the scope check and the wire shape.
 
-import type { FastifyPluginAsync, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
+import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
 
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError, sendError } from '../../lib/errors.js';
@@ -20,9 +20,12 @@ import { refuseLostTokenContext } from '../api-tokens/gate.js';
 import { tokenSessionOf } from '../api-tokens/request-state.js';
 import type { SessionService } from '../auth/session-service.js';
 import { VF_SNAPSHOT_BODY_LIMIT } from './domain/vf-review-snapshot.js';
+import type { createVfFollowupWorkerService } from './vf-followup-worker-service.js';
 import type { createVfReviewSnapshotService } from './vf-review-snapshot-service.js';
 import { AttemptNotSucceededError } from './opinion-service.js';
 import { LeaseLostError, type QueueService, type WorkerCaller } from './queue-service.js';
+
+const VF_FOLLOWUP_BODY_LIMIT = 16 * 1024;
 
 export const VALIDATION_QUEUE_ROUTE_PREFIX = '/api/v1/validation-queue';
 /** The token scope the worker routes need; token-only by design (ADR-0117 decision 9). */
@@ -32,6 +35,7 @@ export interface WorkerRoutesOptions {
   sessionService: SessionService;
   queue: QueueService;
   vfSnapshots: ReturnType<typeof createVfReviewSnapshotService>;
+  vfFollowups: ReturnType<typeof createVfFollowupWorkerService>;
   workspaceId: string;
 }
 
@@ -109,6 +113,27 @@ export const workerRoutes: FastifyPluginAsync<WorkerRoutesOptions> = async (app,
       if (attemptNo < 1) throw new HttpError('validation.failed', 'attemptNo must be a positive integer', { fields: [{ path: ['attemptNo'], code: 'malformed' }] });
       return opts.queue.recordDiagnostics(callerOf(req), idOf(req), attemptNo, req.body);
     }),
+  );
+  const vfFollowupOptions = {
+    preHandler: pre,
+    config,
+    bodyLimit: VF_FOLLOWUP_BODY_LIMIT,
+    errorHandler(error: FastifyError, _req: FastifyRequest, reply: FastifyReply) {
+      if (error.code !== 'FST_ERR_CTP_BODY_TOO_LARGE') throw error;
+      return reply.code(413).send({ code: 'validation.failed', message: 'VF follow-up body exceeds its transport limit' });
+    },
+  };
+  app.post('/vf-followups/claim', vfFollowupOptions, async (req, reply) =>
+    guard(reply, async () => {
+      const claimed = await opts.vfFollowups.claim(callerOf(req), req.body);
+      return claimed ?? reply.code(204).send();
+    }),
+  );
+  app.post('/vf-followups/:id/heartbeat', vfFollowupOptions, async (req, reply) =>
+    guard(reply, () => opts.vfFollowups.heartbeat(callerOf(req), idOf(req), req.body)),
+  );
+  app.post('/vf-followups/:id/result', vfFollowupOptions, async (req, reply) =>
+    guard(reply, () => opts.vfFollowups.submitResult(callerOf(req), idOf(req), req.body)),
   );
   app.post('/requests/:id/attempts/:attemptNo/vf-review-snapshots', {
     preHandler: pre,

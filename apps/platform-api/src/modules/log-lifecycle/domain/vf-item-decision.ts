@@ -46,10 +46,12 @@ export function judgeVfDecision(
   return null;
 }
 
-export function vfDecisionDigest(
-  input: VfDecisionInput, identity: { decisionId: string; actorId: string; previousDecisionId: string | null },
-): string {
-  const decision = {
+type VfDecisionIdentity = { decisionId: string; actorId: string; previousDecisionId: string | null };
+
+export function vfReviewDecision(
+  input: Pick<VfDecisionInput, BindingField | 'requestId' | 'itemId' | 'choice' | 'reason'>, identity: VfDecisionIdentity,
+) {
+  return {
     contract_version: '0.1.0',
     run_id: input.requestId,
     item_id: input.itemId,
@@ -65,5 +67,8 @@ export function vfDecisionDigest(
     reason: input.reason,
     ...(identity.previousDecisionId === null ? {} : { supersedes_decision_id: identity.previousDecisionId }),
   };
-  return createHash('sha256').update(canonicalJson(decision), 'utf8').digest('hex');
+}
+
+export function vfDecisionDigest(input: VfDecisionInput, identity: VfDecisionIdentity): string {
+  return createHash('sha256').update(canonicalJson(vfReviewDecision(input, identity)), 'utf8').digest('hex');
 }
