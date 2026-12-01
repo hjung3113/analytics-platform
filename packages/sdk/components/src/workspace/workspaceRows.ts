@@ -78,7 +78,7 @@ export function enterRows(layout: DockNode, baseline: number, minimum: RowMinimu
  * is always new, even when its panels equal an old row's, so the net change is the new row less the row the panel left. A drag the layout alone
  * cannot explain (rows swapped by a drop at the top or bottom) has no `created`: a row that keeps its panels keeps its px wherever it went.
  */
-export function reconcileRows(prevLayout: DockNode, prevRows: readonly number[], nextLayout: DockNode, minimum: RowMinimum, maximum: number, created?: string, preferred?: PreferredHeight, restored?: PreferredHeight): number[] {
+export function reconcileRows(prevLayout: DockNode, prevRows: readonly number[], nextLayout: DockNode, minimum: RowMinimum, maximum: number, created?: string, preferred?: PreferredHeight): number[] {
   const before = topLevelRows(prevLayout).map(panelOrder);
   const next = topLevelRows(nextLayout);
   const after = next.map(panelOrder);
@@ -98,7 +98,7 @@ export function reconcileRows(prevLayout: DockNode, prevRows: readonly number[],
     .filter(candidate => candidate.overlap > 0 && !taken.has(candidate.index) && prevRows[candidate.index] !== undefined)
     .sort((x, y) => y.overlap - x.overlap || x.at - y.at || x.index - y.index);
   for (const { at, index } of candidates) if (heights[at] === undefined && !taken.has(index)) give(at, index);
-  return heights.map((height, at) => height ?? clampRow(restored?.(next[at]!) ?? preferred?.(next[at]!) ?? NEW_ROW_HEIGHT, minimum(next[at]!), maximum));
+  return heights.map((height, at) => height ?? clampRow(preferred?.(next[at]!) ?? NEW_ROW_HEIGHT, minimum(next[at]!), maximum));
 }
 
 /** The same layout with its top-level shares set to the rows' px proportions (a layout that is not a column of `rows.length` rows is returned as it is). */

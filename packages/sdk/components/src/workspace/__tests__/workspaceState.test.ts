@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { groupOf, movePanel, moveToNewRow, panelOrder } from '../../dock/commands';
+import { groupOf, panelOrder } from '../../dock/commands';
 import { dockGroups, isValidDockTree, type DockNode } from '../../dock/schema';
-import { applyPreset, changeMode, editWorkspaceLayout, hidePanel, initialWorkspaceState, normalizeWorkspaceState, PARKED_PLACEMENT_LIMIT, presetTree, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withRows, type PanelWorkspaceLayout, type WorkspacePreset, type WorkspaceSpec } from '../workspaceState';
+import { applyPreset, changeMode, hidePanel, initialWorkspaceState, normalizeWorkspaceState, presetTree, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withRows, type PanelWorkspaceLayout, type WorkspacePreset, type WorkspaceSpec } from '../workspaceState';
 import { topLevelRows } from '../workspaceRows';
 import { readWorkspaceState, writeWorkspaceState } from '../workspaceStorage';
 
@@ -88,312 +88,6 @@ describe('normalizeWorkspaceState', () => {
 
   it('keeps a valid state as it is', () => {
     expect(normalizeWorkspaceState(JSON.parse(JSON.stringify(good)), spec)).toEqual(good);
-  });
-
-  describe('parked panel placements', () => {
-    const stage = { ...spec, panelIds: ['trend', 'selector', 'd'] };
-    const away = { ...stage, panelIds: ['trend', 'selector'] };
-    const saved = { ...good, layout: presetTree(group([...stage.panelIds]), stage.panelIds) };
-    const split = { ...saved, layout: moveToNewRow(saved.layout, 'd', 35) };
-
-    it('restores a panel to its split below after a stage round trip', () => {
-      const parked = normalizeWorkspaceState(split, away);
-      expect(panelOrder(parked.layout)).toEqual(away.panelIds);
-      expect(normalizeWorkspaceState(parked, stage).layout).toEqual(split.layout);
-    });
-
-    it('restores a relative split beside its anchor without resizing another column', () => {
-      const joined = presetTree({ type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend', 'd'])] }, stage.panelIds);
-      const moved = movePanel(joined, 'd', { panelId: 'trend', position: 'right' });
-      const parked = normalizeWorkspaceState({ ...saved, layout: moved }, away);
-      expect(parked.layout).toMatchObject({ sizes: [40, 60] });
-      expect(normalizeWorkspaceState(parked, stage).layout).toEqual(moved);
-    });
-
-    it('reads a v1 preference written before parked placements as-is', () => {
-      const result = readWorkspaceState('workspace', stage, { getItem: () => JSON.stringify(split), setItem: vi.fn() });
-      expect(JSON.parse(JSON.stringify(result))).toEqual(split);
-    });
-
-    it('round-trips a parked placement through storage and restores it on a return stage', () => {
-      let stored: string | null = null;
-      const storage = { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } };
-      const parked = normalizeWorkspaceState(split, away);
-      writeWorkspaceState('workspace', parked, storage);
-      expect(JSON.parse(stored!).parked).toHaveProperty('d');
-      expect(readWorkspaceState('workspace', away, storage)).toEqual(parked);
-      expect(readWorkspaceState('workspace', stage, storage)?.layout).toEqual(split.layout);
-    });
-
-    it('keeps the placement when a stage without the panel is opened from a URL (stored state read first)', () => {
-      // A direct URL load of another stage reads the stored layout under a spec without the panel; the first save then overwrites the slot.
-      let stored: string | null = JSON.stringify(split);
-      const storage = { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } };
-      const loaded = readWorkspaceState('workspace', away, storage);
-      if (!loaded) throw new Error('stored state did not load');
-      writeWorkspaceState('workspace', loaded, storage);
-      expect(normalizeWorkspaceState(JSON.parse(stored!), stage).layout).toEqual(split.layout);
-    });
-
-    it.each(['selector', 'kpi'])('joins the primary %s tabs if the parked anchor is absent on return', primaryId => {
-      const anchored = normalizeWorkspaceState(split, away);
-      const returning = {
-        ...stage, primaryId, panelIds: [primaryId, 'd'],
-        presets: [{ ...focus, layout: { type: 'branch', dir: 'row', sizes: [1, 1], children: [group([primaryId]), group(['d'])] } }] satisfies WorkspacePreset[],
-      };
-      expect(groupsOf(normalizeWorkspaceState(anchored, returning).layout)).toEqual([[primaryId, 'd']]);
-    });
-
-    it('keeps an unmoved panel as a tab across stage changes', () => {
-      expect(normalizeWorkspaceState(normalizeWorkspaceState(saved, away), stage).layout).toEqual(saved.layout);
-    });
-
-    it('C1: restores a nested sibling block after canonicalisation, falls back when context changes, and pin-open matches', () => {
-      const nestedSpec: WorkspaceSpec = {
-        ...spec,
-        panelIds: ['a', 'b', 'c', 'd', 'e'],
-        primaryId: 'a',
-        presets: [{
-          id: 'nested',
-          layout: {
-            type: 'branch', dir: 'column', sizes: [20, 60, 20],
-            children: [
-              group(['a']),
-              {
-                type: 'branch', dir: 'row', sizes: [30, 70],
-                children: [
-                  group(['d']),
-                  { type: 'branch', dir: 'column', sizes: [40, 60], children: [group(['b']), group(['c'])] },
-                ],
-              },
-              group(['e']),
-            ],
-          },
-        }],
-        initialPreset: 'nested',
-        initialMode: 'fit',
-      };
-      const nestedAway: WorkspaceSpec = { ...nestedSpec, panelIds: ['a', 'b', 'c', 'e'] };
-      const initialNested = initialWorkspaceState(nestedSpec);
-
-      // Only d leaves: b/c flattens into the root column [a, b, c, e].
-      const awayState = normalizeWorkspaceState(initialNested, nestedAway);
-      expect(topLevelRows(awayState.layout).map(groupsOf)).toEqual([[['a']], [['b']], [['c']], [['e']]]);
-
-      // d returns: wraps only [b, c], never unrelated rows a and e.
-      const returned = normalizeWorkspaceState(awayState, nestedSpec);
-      expect(returned.layout).toEqual(initialNested.layout);
-
-      // Context changed while d was away (e moved between b and c): fall back to surviving anchor b's group only.
-      const dockGroup = (id: string): DockNode => ({ type: 'group', panels: [id], active: id });
-      const scrambledLayout: DockNode = {
-        type: 'branch', dir: 'column', sizes: [20, 24, 20, 36],
-        children: [dockGroup('a'), dockGroup('b'), dockGroup('e'), dockGroup('c')],
-      };
-      const fallback = normalizeWorkspaceState({ ...awayState, layout: scrambledLayout }, nestedSpec);
-      expect(topLevelRows(fallback.layout).map(groupsOf)).toEqual([[['a']], [['d'], ['b']], [['e']], [['c']]]);
-
-      // Pin-open from collapsed d with the same preset also wraps only [b, c], never a or e.
-      const collapsed = { ...awayState, hidden: ['d'], collapsed: { d: 'left' as const } };
-      const pinned = showPanel(collapsed, 'd', 'a', nestedSpec.presets[0]!);
-      expect(pinned.layout).toEqual(initialNested.layout);
-    });
-
-    it('C2: restores several siblings leaving the same branch in original order and ratios (live, storage, staged)', () => {
-      const multiStage: WorkspaceSpec = { ...spec, panelIds: ['trend', 'b', 'c'], primaryId: 'trend', initialMode: 'fit' };
-      const multiReverse: WorkspaceSpec = { ...multiStage, panelIds: ['trend', 'c', 'b'] };
-      const multiAway: WorkspaceSpec = { ...multiStage, panelIds: ['trend'] };
-      const dockGroup = (id: string): DockNode => ({ type: 'group', panels: [id], active: id });
-      const multiLayout: DockNode = {
-        type: 'branch', dir: 'row', sizes: [50, 30, 20],
-        children: [dockGroup('trend'), dockGroup('b'), dockGroup('c')],
-      };
-      const start = { ...saved, v: 1 as const, layout: multiLayout };
-      const parkedBoth = normalizeWorkspaceState(start, multiAway);
-
-      // Simultaneous return in declaration order [trend, b, c] and reverse [trend, c, b].
-      const liveReturn = normalizeWorkspaceState(parkedBoth, multiStage);
-      expect(groupsOf(liveReturn.layout)).toEqual([['trend'], ['b'], ['c']]);
-      expect(liveReturn.layout).toMatchObject({ dir: 'row', sizes: [50, 30, 20] });
-      const reverseReturn = normalizeWorkspaceState(parkedBoth, multiReverse);
-      expect(groupsOf(reverseReturn.layout)).toEqual([['trend'], ['b'], ['c']]);
-      expect(reverseReturn.layout).toMatchObject({ dir: 'row', sizes: [50, 30, 20] });
-
-      // Storage round-trip.
-      let raw: string | null = null;
-      const storage = { getItem: () => raw, setItem: (_key: string, value: string) => { raw = value; } };
-      writeWorkspaceState('workspace', parkedBoth, storage);
-      const fromStorage = readWorkspaceState('workspace', multiStage, storage);
-      expect(groupsOf(fromStorage!.layout)).toEqual([['trend'], ['b'], ['c']]);
-      expect(fromStorage!.layout).toMatchObject({ dir: 'row', sizes: [50, 30, 20] });
-
-      // Staged returns: b then c, and c then b.
-      const onlyB = normalizeWorkspaceState(parkedBoth, { ...multiStage, panelIds: ['trend', 'b'] });
-      expect(groupsOf(onlyB.layout)).toEqual([['trend'], ['b']]);
-      expect(onlyB.layout).toMatchObject({ dir: 'row', sizes: [62.5, 37.5] });
-      const bThenC = normalizeWorkspaceState(onlyB, multiStage);
-      expect(groupsOf(bThenC.layout)).toEqual([['trend'], ['b'], ['c']]);
-      expect(bThenC.layout).toMatchObject({ dir: 'row', sizes: [50, 30, 20] });
-
-      const onlyC = normalizeWorkspaceState(parkedBoth, { ...multiStage, panelIds: ['trend', 'c'] });
-      const cThenB = normalizeWorkspaceState(onlyC, multiStage);
-      expect(groupsOf(cThenB.layout)).toEqual([['trend'], ['b'], ['c']]);
-      expect(cThenB.layout).toMatchObject({ dir: 'row', sizes: [50, 30, 20] });
-    });
-
-    it('C3: runs chained declared panelSplits width transfers in declaration order before parked removals (live and storage)', () => {
-      const dockGroup = (id: string): DockNode => ({ type: 'group', panels: [id], active: id });
-      const rowLayout: DockNode = {
-        type: 'branch', dir: 'row', sizes: [20, 10, 50, 20],
-        children: [dockGroup('a'), dockGroup('b'), dockGroup('trend'), dockGroup('other')],
-      };
-      const chainedSpec: WorkspaceSpec = {
-        ...spec,
-        panelIds: ['trend', 'other'],
-        primaryId: 'trend',
-        initialMode: 'fit',
-        panelSplits: {
-          b: { before: 'a', share: 33 },
-          a: { before: 'trend', share: 37.5 },
-        },
-      };
-      const start = { ...saved, v: 1 as const, layout: rowLayout };
-      const live = updateWorkspacePanels(start, chainedSpec, []);
-      expect(groupsOf(live.layout)).toEqual([['trend'], ['other']]);
-      expect(live.layout).toMatchObject({ dir: 'row', sizes: [80, 20] });
-
-      const loaded = normalizeWorkspaceState(start, chainedSpec, { fromStorage: true });
-      expect(groupsOf(loaded.layout)).toEqual([['trend'], ['other']]);
-      expect(loaded.layout).toMatchObject({ dir: 'row', sizes: [80, 20] });
-    });
-
-    it('C4: keeps a parked lone stack row px across an away state within row limits and preferred-height policy', () => {
-      const stackStage: WorkspaceSpec = { ...stage, initialMode: 'stack' };
-      const stackAway: WorkspaceSpec = { ...away, initialMode: 'stack' };
-      const twoRows = withRows({ ...saved, v: 1 as const, layout: moveToNewRow(saved.layout, 'd', 35) }, 'stack', [800, 500]);
-
-      // Live round-trip.
-      const awayLive = updateWorkspacePanels(twoRows, stackAway, []);
-      expect(awayLive.rows).toEqual([800]);
-      const backLive = updateWorkspacePanels(awayLive, stackStage, []);
-      expect(backLive.rows).toEqual([800, 500]);
-
-      // Storage round-trip.
-      let raw: string | null = null;
-      const storage = { getItem: () => raw, setItem: (_key: string, value: string) => { raw = value; } };
-      writeWorkspaceState('workspace', awayLive, storage);
-      const backLoad = readWorkspaceState('workspace', stackStage, storage);
-      expect(backLoad?.rows).toEqual([800, 500]);
-
-      // Respects rowMinimum and maxRow limits, and preferred-height policy.
-      expect(updateWorkspacePanels(awayLive, { ...stackStage, rowMinimum: () => 560 }, []).rows).toEqual([800, 560]);
-      expect(updateWorkspacePanels(awayLive, stackStage, [], 450).rows).toEqual([800, 450]);
-      const withPreferred: WorkspaceSpec = {
-        ...stackStage,
-        preferredHeights: new Map([['d', 620]]),
-        rowPreferred: row => (panelOrder(row).includes('d') ? 620 : undefined),
-      };
-      expect(updateWorkspacePanels(awayLive, withPreferred, []).rows).toEqual([800, 620]);
-      expect(updateWorkspacePanels({ ...awayLive, preferredSeen: { d: 620 } }, withPreferred, []).rows).toEqual([800, 500]);
-    });
-
-    it('C5: does not park an untouched declared default below row on URL load; live and load match; user edits are parked', () => {
-      const topPreset: PanelWorkspaceLayout = {
-        type: 'branch', dir: 'row', sizes: [20, 80],
-        children: [
-          group(['tree']),
-          { type: 'branch', dir: 'row', sizes: [34, 66], children: [group(['previous']), group(['current'])] },
-        ],
-      };
-      const step4: WorkspaceSpec = {
-        panelIds: ['tree', 'previous', 'current', 'default-trend'],
-        primaryId: 'current',
-        presets: [{
-          id: 'step',
-          layout: { type: 'branch', dir: 'column', sizes: [60, 40], children: [topPreset, group(['default-trend'])] },
-        }],
-        initialPreset: 'step',
-        initialMode: 'fit',
-        below: ['default-trend'],
-        panelSplits: { previous: { before: 'current', share: 34 }, 'default-trend': { below: 40 } },
-      };
-      const step3: WorkspaceSpec = {
-        panelIds: ['tree', 'previous', 'current'],
-        primaryId: 'current',
-        presets: [{ id: 'step', layout: topPreset }],
-        initialPreset: 'step',
-        initialMode: 'fit',
-        below: [],
-        panelSplits: { previous: { before: 'current', share: 34 } },
-      };
-
-      // Untouched Step 4 fixture: live and URL load classify it identically (neither parks default-trend).
-      const untouched = initialWorkspaceState(step4);
-      const liveAway = updateWorkspacePanels(untouched, step3, ['default-trend']);
-      let raw: string | null = null;
-      const storage = { getItem: () => raw, setItem: (_key: string, value: string) => { raw = value; } };
-      writeWorkspaceState('workspace', untouched, storage);
-      const loadAway = readWorkspaceState('workspace', step3, storage)!;
-      expect(liveAway.parked).toBeUndefined();
-      expect(loadAway.parked).toBeUndefined();
-      expect(JSON.parse(JSON.stringify(loadAway))).toEqual(JSON.parse(JSON.stringify(liveAway)));
-
-      // Hide tree while on Step 3, then return to Step 4: both paths restore default-trend as a 40% bottom row.
-      const liveReturned = updateWorkspacePanels(hidePanel(liveAway, 'tree', 'current'), step4, []);
-      const loadReturned = updateWorkspacePanels(hidePanel(loadAway, 'tree', 'current'), step4, []);
-      expect(topLevelRows(liveReturned.layout).map(groupsOf)).toEqual([[['previous'], ['current']], [['default-trend']]]);
-      expect(liveReturned.layout).toMatchObject({ dir: 'column', sizes: [60, 40] });
-      expect(loadReturned.layout).toEqual(liveReturned.layout);
-
-      // Legacy Step 4 JSON (no provenance field): live and load classify identically, and returning with tree hidden still honors below.
-      const legacy = { v: 1 as const, preset: 'step', layout: untouched.layout, hidden: [] as string[] };
-      raw = JSON.stringify(legacy);
-      const legacyLoadAway = readWorkspaceState('workspace', step3, storage)!;
-      const legacyLiveAway = updateWorkspacePanels(legacy, step3, ['default-trend']);
-      expect(JSON.parse(JSON.stringify(legacyLoadAway))).toEqual(JSON.parse(JSON.stringify(legacyLiveAway)));
-      const legacyReturned = updateWorkspacePanels(hidePanel(legacyLoadAway, 'tree', 'current'), step4, []);
-      expect(topLevelRows(legacyReturned.layout).map(groupsOf)).toEqual([[['previous'], ['current']], [['default-trend']]]);
-      expect(legacyReturned.layout).toMatchObject({ dir: 'column', sizes: [60, 40] });
-
-      // User-modified placement of default-trend (moved right of current, or resized bottom row): both live and load park and restore it.
-      const moved = editWorkspaceLayout(untouched, movePanel(untouched.layout, 'default-trend', { panelId: 'current', position: 'right' }));
-      raw = JSON.stringify(moved);
-      const movedLiveAway = updateWorkspacePanels(moved, step3, ['default-trend']);
-      const movedLoadAway = readWorkspaceState('workspace', step3, storage)!;
-      expect(movedLiveAway.parked?.['default-trend']?.position).toBe('right');
-      expect(movedLoadAway.parked?.['default-trend']?.position).toBe('right');
-      expect(groupsOf(updateWorkspacePanels(movedLoadAway, step4, []).layout)).toEqual([['tree'], ['previous'], ['current'], ['default-trend']]);
-
-      if (untouched.layout.type !== 'branch') throw new Error('Expected column branch');
-      const resized = editWorkspaceLayout(untouched, { ...untouched.layout, sizes: [75, 25] });
-      raw = JSON.stringify(resized);
-      const resizedLiveAway = updateWorkspacePanels(resized, step3, ['default-trend']);
-      const resizedLoadAway = readWorkspaceState('workspace', step3, storage)!;
-      expect(resizedLiveAway.parked?.['default-trend']).toMatchObject({ position: 'below', share: 25 });
-      expect(resizedLoadAway.parked?.['default-trend']).toMatchObject({ position: 'below', share: 25 });
-      expect(updateWorkspacePanels(resizedLoadAway, step4, []).layout).toMatchObject({ dir: 'column', sizes: [75, 25] });
-    });
-
-    it('C6: bounds parked entries deterministically when panels leave permanently and evicted IDs do not revive old placements', () => {
-      const baseSpec: WorkspaceSpec = { ...spec, panelIds: ['trend'], primaryId: 'trend', initialMode: 'fit' };
-      let current = initialWorkspaceState(baseSpec);
-      const total = PARKED_PLACEMENT_LIMIT + 8;
-      for (let i = 0; i < total; i++) {
-        const id = `ephemeral-${i}`;
-        const withPanel: WorkspaceSpec = { ...baseSpec, panelIds: ['trend', id] };
-        const joined = normalizeWorkspaceState(current, withPanel);
-        const splitPanel = { ...joined, layout: moveToNewRow(joined.layout, id, 30) };
-        current = normalizeWorkspaceState(splitPanel, baseSpec);
-      }
-      const keys = Object.keys(current.parked ?? {});
-      expect(keys).toHaveLength(PARKED_PLACEMENT_LIMIT);
-      // Oldest absent IDs were evicted; newest PARKED_PLACEMENT_LIMIT IDs are retained in order.
-      expect(current.parked?.['ephemeral-0']).toBeUndefined();
-      expect(current.parked?.[`ephemeral-${total - 1}`]).toBeDefined();
-      // Reusing an evicted ID starts fresh as a tab instead of reviving an old split.
-      const reused = normalizeWorkspaceState(current, { ...baseSpec, panelIds: ['trend', 'ephemeral-0'] });
-      expect(groupsOf(reused.layout)).toEqual([['trend', 'ephemeral-0']]);
-    });
   });
 
   it('splits only the anchor width when a panel joins and returns the width when it leaves', () => {
@@ -568,6 +262,24 @@ describe('commands', () => {
   it('showPanel without a sibling goes to the first group in reading order that is not the primary\'s', () => {
     const shown = showPanel(hidePanel(initial, 'detail', 'trend'), 'detail', 'trend', balanced);
     expect(groupsOf(shown.layout)).toEqual([['selector', 'detail'], ['kpi'], ['trend']]);
+  });
+
+  it('showPanel returns a collapsed panel beside its preset neighbour, never wrapping unrelated rows (#3450)', () => {
+    // Preset: row A; then D left of a B/C stack; then row E. Without D the middle branch flattens, so the live layout has rows A, B, C, E.
+    const nested: WorkspacePreset = { id: 'nested', layout: {
+      type: 'branch', dir: 'column', sizes: [25, 50, 25], children: [group(['A']), {
+        type: 'branch', dir: 'row', sizes: [30, 70], children: [group(['D']), { type: 'branch', dir: 'column', sizes: [50, 50], children: [group(['B']), group(['C'])] }],
+      }, group(['E'])],
+    } };
+    const away = presetTree(nested.layout, ['A', 'B', 'C', 'E']);
+    expect(groupsOf(away)).toEqual([['A'], ['B'], ['C'], ['E']]);
+    const collapsed = { v: 1 as const, preset: 'nested', layout: away, hidden: ['D'], collapsed: { D: 'left' as const } };
+    const shown = showPanel(collapsed, 'D', 'A', nested);
+    expect(shown.collapsed).toEqual({ D: 'left' });
+    expect(shown.layout).toMatchObject({ type: 'branch', dir: 'column', children: [
+      { panels: ['A'] }, { type: 'branch', dir: 'row', children: [{ panels: ['D'] }, { panels: ['B'] }] }, { panels: ['C'] }, { panels: ['E'] },
+    ] });
+    expect(shown.layout.type === 'branch' && shown.layout.children[1]!.type === 'branch' && shown.layout.children[1]!.sizes).toEqual([30, 70]);
   });
 
   it('showPanel splits to the right of the primary when only its group exists', () => {
@@ -873,10 +585,8 @@ describe('shared lower rows (#2490)', () => {
     if (loaded === null) throw new Error('Expected the legacy preference');
     expect(panelOrder(loaded.layout)).toEqual(['matrix']);
     writeWorkspaceState('workspace', loaded, storage);
-    // #3451: a panel that leaves on load keeps its placement too; the shared row still restores it first when it joins.
     expect(JSON.parse(setItem.mock.calls[0]![1])).toEqual({
       v: 1, preset: 'matrix', layout: group(['matrix'], 'matrix'), hidden: [],
-      parked: { settings: { anchor: 'matrix', position: 'below', share: 37 } },
     });
 
     const spec = { ...only('settings'), sharedRows: [{ id: 'trends', panels: ['settings'] }] };

@@ -2078,28 +2078,6 @@ it.each(['settings', 'runs'])('joins the shared trend row after %s without remou
   expect(screen.getByTestId(`probe-${first}`)).toBe(survivor);
 });
 
-it('forgets a split placement when the user deletes the panel', async () => {
-  const primary = PANELS[0]!;
-  const added = PANELS[1]!;
-  function StagedWorkspace() {
-    const [opened, setOpened] = useState(true);
-    return <><button onClick={() => setOpened(true)}>add again</button><PanelWorkspace {...BASE}
-      presets={[{ ...PRESETS[2]!, layout: group([primary.id]) }]} initialPreset="stack"
-      panels={opened ? [primary, { ...added, onRemove: () => setOpened(false) }] : [primary]} /></>;
-  }
-  storage.setItem(KEY(), JSON.stringify({
-    v: 1, preset: 'stack', hidden: [],
-    layout: { type: 'branch', dir: 'column', sizes: [65, 35], children: [group(['trend']), group(['selector'])] },
-  }));
-  render(shell(<StagedWorkspace />)); await ready();
-  expect(groups()).toEqual([['trend'], ['selector']]);
-  await chooseFromMenu('선택기 동작', '삭제');
-  await sleep(400);
-  expect(JSON.parse(written().at(-1)![1]).parked?.selector).toBeUndefined();
-  await userEvent.click(screen.getByRole('button', { name: 'add again' }));
-  await waitFor(() => expect(groups()).toEqual([['selector', 'trend']]));
-});
-
 async function openMergedChartActions(keep?: PanelWorkspaceProps['panels'][number]['keep']) {
   const user = userEvent.setup();
   function WorkspaceWithChart() {
