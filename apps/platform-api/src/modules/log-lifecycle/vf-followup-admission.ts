@@ -3,7 +3,7 @@ import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { VfFollowupReceipt } from './domain/vf-followup.js';
 import { LeaseLostError } from './queue-service.js';
-import { vfRequestVisible } from './repositories/access-visibility.js';
+import { vfRequestsVisible, vfRequestVisible } from './repositories/access-visibility.js';
 import { finishVfFollowup, visibleVfFollowupTarget, type VfFollowupCompletion } from './repositories/vf-followup-worker.js';
 import { lockVfFollowup, type VfFollowupRow } from './repositories/vf-followups.js';
 import { currentVfReviewSnapshot } from './repositories/vf-review-snapshots.js';
@@ -12,6 +12,14 @@ import { requireActiveVfWorkerToken, type VfWorkerCaller, type WorkerTokenCheck 
 const audit = createAuditService();
 export const vfWorkerTargetNotFound = () => new HttpError('not_found.record', 'VF review target not found');
 export const staleVfRemergeBase = () => new HttpError('conflict.stale_write', 'VF remerge base revision changed');
+
+/** UPDATEs and audit inserts can wait after the explicit admission locks have been taken. */
+export async function requireVfWorkerWriteAccess(
+  tx: Tx, caller: VfWorkerCaller, tokenIsActive: WorkerTokenCheck, requestIds: Iterable<string>,
+): Promise<void> {
+  await requireActiveVfWorkerToken(tokenIsActive, caller.tokenId, tx);
+  if (!(await vfRequestsVisible(tx, caller, requestIds))) throw vfWorkerTargetNotFound();
+}
 
 export async function requireVfFollowupTarget(tx: Tx, caller: VfWorkerCaller, id: string) {
   const target = await visibleVfFollowupTarget(tx, caller, id);

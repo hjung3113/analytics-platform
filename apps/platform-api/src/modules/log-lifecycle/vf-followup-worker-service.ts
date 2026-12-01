@@ -13,7 +13,7 @@ import {
 import { lockVfOriginalRequest, lockVfReviewRound } from './repositories/vf-review-snapshots.js';
 import {
   admitVfFollowupResult, completeVfFollowup, lockVfWorkerFollowup, requireVfAttemptOwner,
-  requireVfFollowupTarget, requireVfRemergeBase, vfWorkerTargetNotFound,
+  requireVfFollowupTarget, requireVfRemergeBase, requireVfWorkerWriteAccess, vfWorkerTargetNotFound,
 } from './vf-followup-admission.js';
 import { requireActiveVfWorkerToken, type VfWorkerCaller, type WorkerTokenCheck } from './vf-worker-token.js';
 
@@ -27,8 +27,20 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     const parsed = parseVfFollowupClaim(raw);
     if (!parsed.success) throw new HttpError('validation.failed', 'VF claim refused', { fields: parsed.fields });
 
+    while (true) {
+      try {
+        return await claimAvailable(caller);
+      } catch (error) {
+        // Roll back the whole claim and reselect in a fresh transaction with current Round visibility.
+        if (!(error instanceof HttpError && error.code === 'not_found.record')) throw error;
+      }
+    }
+  }
+
+  async function claimAvailable(caller: VfWorkerCaller) {
     return deps.db.transaction(async (tx) => {
       const { workspaceId, actorId, tokenId } = caller;
+      const writtenRequestIds = new Set<string>();
       for (const { id } of await expiredVfFollowupIds(tx, caller)) {
         const row = await lockExpiredVfFollowup(tx, caller, id);
         await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
@@ -39,13 +51,18 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
           event_type: 'lifecycle.vf_followup.lease_expired', summary: 'VF follow-up lease expired',
           detail: { kind: row.kind, attemptNo: row.attemptNo, state },
         });
+        await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, [row.requestId]);
+        writtenRequestIds.add(row.requestId);
       }
 
       const { leaseSeconds } = await getQueueSettings(tx, workspaceId);
       while (true) {
         const row = await lockNextVfFollowup(tx, caller);
+        if (!row) {
+          await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, writtenRequestIds);
+          return null;
+        }
         await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
-        if (!row) return null;
         const target = await visibleVfFollowupTarget(tx, caller, row.id);
         if (!target) continue;
         const { roundId } = target;
@@ -62,6 +79,8 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
           workspace_id: workspaceId, actor_id: actorId, subject_type: 'vf_followup_request', subject_id: id,
           event_type: 'lifecycle.vf_followup.claimed', summary: 'VF follow-up claimed', detail: { kind, attemptNo },
         });
+        writtenRequestIds.add(requestId);
+        await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, writtenRequestIds);
         return {
           request: { id, kind, requestId, roundId, runId: requestId, verdictRevision, ...applyDelivery },
           attemptNo, leaseExpiresAt,
@@ -82,6 +101,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
       if (row.state !== 'claimed' && !recoverable) throw new LeaseLostError();
       const { leaseSeconds } = await getQueueSettings(tx, caller.workspaceId);
       const leaseExpiresAt = await setVfFollowupLease(tx, row, { attemptNo, actorId: caller.actorId, leaseSeconds });
+      await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, [requestId]);
       return { leaseExpiresAt };
     });
   }
@@ -122,6 +142,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
         ...(input.outcome === 'succeeded' && { exportDigest: input.exportDigest, reportRef: input.reportRef }),
         ...(input.outcome === 'failed' && { failureCode: input.failureCode }),
       });
+      await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, [requestId]);
       return resultResponse;
     });
   }

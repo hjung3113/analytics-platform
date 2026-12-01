@@ -784,4 +784,148 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
     expect(replay).toEqual(receipt);
     if (process.env.VF_FOLLOWUP_CAPTURE === '1') process.stdout.write(`VF_FOLLOWUP_CAPTURE ${JSON.stringify({ address, exchanges })}\n`);
   });
+
+  describe('write-time authorization', () => {
+    const actorLock = () => ['select id from core.actors where id = $1 for update', [worker.actorId]] as const;
+    const revoke = () => sql('update core.api_tokens set revoked_at = now() where id = $1', [worker.tokenId]);
+    const hideModel = (id: string) => sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [id]);
+
+    async function duringWriteWait<T>(
+      lock: Parameters<typeof whileVfLockHeld>[1], send: () => Promise<T>, change: () => Promise<unknown>,
+    ) {
+      return whileVfLockHeld(migrate.pool, lock, async ({ waitForBlocked, release }) => {
+        const pending = send();
+        try {
+          await waitForBlocked(1);
+          await change();
+        } finally {
+          await release();
+          await pending;
+        }
+        return pending;
+      });
+    }
+
+    async function persisted(id: string, requestId: string) {
+      const followup = await sql('select * from log_lifecycle.vf_followup_request where id = $1', [id]);
+      const snapshots = await sql('select * from log_lifecycle.vf_review_snapshot where request_id = $1 order by verdict_revision', [requestId]);
+      return { followup: followup.rows, snapshots: snapshots.rows, followupAudit: await audit(id), snapshotAudit: await audit(requestId) };
+    }
+
+    async function withHeartbeatWriteLock<T>(id: string, run: (lock: Parameters<typeof whileVfLockHeld>[1]) => Promise<T>) {
+      // The follow-up row is already locked before UPDATE, and its unchanged Actor FK takes no new lock.
+      // Put a PostgreSQL wait inside the actual UPDATE so it occurs after the admission checks.
+      await sql(`create function log_lifecycle.test_vf3424b_heartbeat_wait() returns trigger language plpgsql as $fn$
+        begin perform pg_advisory_xact_lock(hashtextextended(new.id::text, 0)); return new; end $fn$`);
+      try {
+        await sql(`create trigger test_vf3424b_heartbeat_wait after update of lease_expires_at
+          on log_lifecycle.vf_followup_request for each row when (new.id = '${id}'::uuid)
+          execute function log_lifecycle.test_vf3424b_heartbeat_wait()`);
+        return await run(['select pg_advisory_xact_lock(hashtextextended($1::text, 0))', [id]]);
+      } finally {
+        await sql('drop trigger if exists test_vf3424b_heartbeat_wait on log_lifecycle.vf_followup_request; drop function log_lifecycle.test_vf3424b_heartbeat_wait()');
+      }
+    }
+
+    it.each(['claim', 'heartbeat', 'result', 'remerge'] as const)('rolls back %s on token revocation during a write', async (route) => {
+      const target = await fixture();
+      const id = await remerge(target.requestId);
+      if (route !== 'claim') await claim(id);
+      const before = await persisted(id, target.requestId);
+      const send = {
+        claim: () => post('/vf-followups/claim', {}),
+        heartbeat: () => post(heartbeatPath(id), { attemptNo: 1 }),
+        result: () => post(resultPath(id), failed(1)),
+        remerge: () => post(snapshotPath(target.requestId), remergeSnapshot(id)),
+      }[route];
+
+      const response = route === 'heartbeat'
+        ? await withHeartbeatWriteLock(id, (lock) => duringWriteWait(lock, send, revoke))
+        : await duringWriteWait(actorLock(), send, revoke);
+      expect(response.statusCode, response.body).toBe(401);
+      expect(response.json()).toMatchObject({ code: 'auth.token_invalid' });
+      expect(await persisted(id, target.requestId)).toEqual(before);
+    });
+
+    it('rolls back claim expiry on token revocation before reading queue settings', async () => {
+      const target = await fixture();
+      const id = await remerge(target.requestId);
+      await claim(id);
+      await expireLease(id);
+      const before = await persisted(id, target.requestId);
+
+      // A later token check after the settings read would also roll back, but must never reach that wait.
+      const response = await expectVfResponseBeforeLock(migrate.pool, ['lock table log_lifecycle.queue_settings in access exclusive mode', []],
+        () => duringWriteWait(actorLock(), () => post('/vf-followups/claim', {}), revoke));
+      expect(response.statusCode, response.body).toBe(401);
+      expect(response.json()).toMatchObject({ code: 'auth.token_invalid' });
+      expect(await persisted(id, target.requestId)).toEqual(before);
+    });
+
+    it('skips an apply claim when original Round access is withdrawn during its lease write', async () => {
+      const target = await fixture();
+      const { input } = await prepareApply(target.requestId);
+      const { followupId: id } = await human('vfFollowupCreate', input);
+      followups.push(id);
+      const before = await persisted(id, target.requestId);
+
+      const response = await duringWriteWait(actorLock(), () => post('/vf-followups/claim', {}), () => hideModel(target.modelId));
+      expect(response.statusCode, response.body).toBe(204);
+      expect(response.body).toBe('');
+      expect(await persisted(id, target.requestId)).toEqual(before);
+    });
+
+    it('rolls back a now-hidden expiry and still delivers the next visible claim', async () => {
+      const expired = await fixture();
+      const expiredId = await remerge(expired.requestId);
+      await claim(expiredId);
+      await expireLease(expiredId);
+      await closeRound(expired.roundId);
+      const before = await persisted(expiredId, expired.requestId);
+      const target = await fixture();
+      const id = await remerge(target.requestId);
+
+      const response = await duringWriteWait(roundLock(target.roundId), () => post('/vf-followups/claim', {}), () => hideModel(expired.modelId));
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ request: { id }, attemptNo: 1 });
+      expect(await persisted(expiredId, expired.requestId)).toEqual(before);
+      expect((await audit(id)).map(({ event_type }) => event_type)).toEqual(['lifecycle.vf_followup.claimed']);
+    });
+
+    it('rolls back a now-hidden expiry when there is no visible claim', async () => {
+      const target = await fixture();
+      const id = await remerge(target.requestId);
+      await claim(id);
+      await expireLease(id);
+      await closeRound(target.roundId);
+      const before = await persisted(id, target.requestId);
+
+      const response = await duringWriteWait(
+        ['lock table log_lifecycle.queue_settings in access exclusive mode', []],
+        () => post('/vf-followups/claim', {}),
+        () => hideModel(target.modelId),
+      );
+      expect(response.statusCode, response.body).toBe(204);
+      expect(await persisted(id, target.requestId)).toEqual(before);
+    });
+
+    it.each(['heartbeat', 'result', 'remerge'] as const)('rejects the same Actor’s stale attempt on %s', async (route) => {
+      const target = await fixture();
+      const id = await remerge(target.requestId);
+      await claim(id);
+      await expireLease(id);
+      await claim(id, 2);
+      const before = await persisted(id, target.requestId);
+      expect(before.followup[0]).toMatchObject({ worker_actor_id: worker.actorId, attempt_no: 2, state: 'claimed' });
+
+      const response = await {
+        heartbeat: () => post(heartbeatPath(id), { attemptNo: 1 }),
+        result: () => post(resultPath(id), failed(1)),
+        remerge: () => post(snapshotPath(target.requestId), remergeSnapshot(id)),
+      }[route]();
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'queue.lease_lost' });
+      expect(await persisted(id, target.requestId)).toEqual(before);
+    });
+  });
 });

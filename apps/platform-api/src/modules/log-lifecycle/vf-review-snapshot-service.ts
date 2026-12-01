@@ -11,7 +11,7 @@ import {
 import type { VfFollowupRow } from './repositories/vf-followups.js';
 import {
   admitVfFollowupResult, completeVfFollowup, lockVfWorkerFollowup, requireVfAttemptOwner,
-  requireVfFollowupTarget, requireVfRemergeBase, vfWorkerTargetNotFound,
+  requireVfFollowupTarget, requireVfRemergeBase, requireVfWorkerWriteAccess, vfWorkerTargetNotFound,
 } from './vf-followup-admission.js';
 import { requireActiveVfWorkerToken, type VfWorkerCaller, type WorkerTokenCheck } from './vf-worker-token.js';
 
@@ -103,6 +103,7 @@ export function createVfReviewSnapshotService(deps: { db: Db; tokenIsActive: Wor
         summary: 'VF review snapshot recorded',
         detail: { attemptNo, verdictRevision, itemCount: receipt.itemCount, followupId: receipt.followupId },
       });
+      if (completion) await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, [request.id]);
       return receipt;
     });
   }
