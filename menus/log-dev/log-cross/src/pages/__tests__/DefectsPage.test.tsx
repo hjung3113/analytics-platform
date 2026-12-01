@@ -1,0 +1,583 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AlertTriangle, Cpu } from 'lucide-react';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, type MenuEntry } from '@ap/kernel';
+import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
+import { stubCompactTableGeometry } from '@ap/components/testing';
+import { defineAction, groupId, NO_FEATURES, contextCapabilities, spaceId, type ActionResponse, type ApiResponse, type MenuQuery, type Permission } from '@ap/contracts';
+import { vfDefects, type VfDefectRow, type VfDefectsResponse, type VfReconfirmRow } from '../../endpoints';
+import { manifests } from '../../index';
+import DefectsPage from '../DefectsPage';
+
+vi.setConfig({ testTimeout: 30_000 });
+
+const ID_1 = '14470000-0000-4000-8000-000000000001';
+const ID_2 = '14470000-0000-4000-8000-000000000002';
+const PROJECT_1 = '14470000-0000-4000-8000-000000000101';
+const ROUND_1 = '14470000-0000-4000-8000-000000000201';
+const REQUEST_1 = '14470000-0000-4000-8000-000000000301';
+const ATTEMPT_1 = '14470000-0000-4000-8000-000000000401';
+const ACTOR_1 = '14470000-0000-4000-8000-000000342641';
+
+const ok = (data: VfDefectsResponse): ApiResponse<never> => ({
+  outcome: 'ok', data: data as unknown, assessments: [], trust: null, correlationId: 'fixture',
+}) as ApiResponse<never>;
+
+const forbidden: ApiResponse<never> = {
+  outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture',
+} as ApiResponse<never>;
+
+const errorResponse = (message: string, outcome: 'error' | 'timeout' = 'error'): ApiResponse<never> => ({
+  outcome, data: null, message, assessments: [], trust: null, correlationId: 'fixture',
+}) as ApiResponse<never>;
+
+function makeDefect(overrides: Partial<VfDefectRow> = {}): VfDefectRow {
+  return {
+    requestId: REQUEST_1,
+    projectId: PROJECT_1,
+    roundId: ROUND_1,
+    attemptId: ATTEMPT_1,
+    modelId: ID_1,
+    modelCode: 'ETCH-300',
+    softwareId: '14470000-0000-4000-8000-000000000031',
+    softwareLabel: '3.2.1',
+    roundSeq: 3,
+    itemId: 'VF-001',
+    itemKind: 'single',
+    reviewKind: 'defect_candidate',
+    reviewState: 'decidable',
+    reason: '두 이벤트의 순서가 명세와 다릅니다. 전체 사유를 툴팁으로 확인합니다.',
+    applyState: 'applied',
+    validationIssueId: null,
+    confirmation: {
+      decisionId: '14470000-0000-4000-8000-000000342651',
+      choice: 'confirm',
+      version: 1,
+      actor: { id: ACTOR_1, displayName: '검토자 A' },
+      recordedAt: '2026-12-01T00:20:00Z',
+    },
+    ...overrides,
+  };
+}
+
+function makeReconfirm(overrides: Partial<VfReconfirmRow> = {}): VfReconfirmRow {
+  return {
+    requestId: REQUEST_1,
+    projectId: PROJECT_1,
+    roundId: ROUND_1,
+    attemptId: ATTEMPT_1,
+    modelId: ID_1,
+    modelCode: 'ETCH-300',
+    softwareId: '14470000-0000-4000-8000-000000000031',
+    softwareLabel: '3.2.1',
+    roundSeq: 3,
+    itemId: 'VF-004',
+    itemKind: 'single',
+    reviewKind: 'defect_candidate',
+    reviewState: 'decidable',
+    reason: '필드 값이 허용 범위를 벗어납니다.',
+    applyState: 'changed',
+    validationIssueId: null,
+    previousDecision: {
+      decisionId: '14470000-0000-4000-8000-000000342654',
+      choice: 'confirm',
+      version: 1,
+      actor: { id: ACTOR_1, displayName: '검토자 A' },
+      recordedAt: '2026-12-01T00:20:00Z',
+    },
+    roundClosed: false,
+    ...overrides,
+  };
+}
+
+function makeResponse(overrides: Partial<VfDefectsResponse> = {}): VfDefectsResponse {
+  const rows = overrides.rows ?? [makeDefect()];
+  return {
+    rows,
+    total: overrides.total ?? rows.length,
+    nextCursor: overrides.nextCursor ?? null,
+    modelCounts: overrides.modelCounts ?? [
+      { modelId: ID_1, modelCode: 'ETCH-300', count: 1 },
+      { modelId: ID_2, modelCode: 'MODEL-B', count: 2 },
+    ],
+    reconfirm: overrides.reconfirm ?? {
+      rows: [],
+      total: 0,
+      nextCursor: null,
+      closedTotal: 0,
+    },
+  };
+}
+
+const modelsMenu: MenuEntry = {
+  id: 'log-models',
+  primary: true,
+  group: groupId('logModels'),
+  label: { ko: '모델 목록', en: 'Models' },
+  description: { ko: '모델 목록', en: 'Models' },
+  path: '/log/models',
+  icon: Cpu,
+  permission: 'platform:view',
+  requiresScope: false,
+  pageType: 'management',
+  context: contextCapabilities(),
+  features: NO_FEATURES,
+  pageKeys: [],
+};
+
+const roundMenu = (permission: Permission = 'platform:view'): MenuEntry => ({
+  id: 'log-model-round',
+  parent: 'log-models',
+  navHidden: true,
+  group: groupId('logModels'),
+  label: { ko: 'Round 상세', en: 'Round detail' },
+  description: { ko: 'Round 상세', en: 'Round detail' },
+  path: '/log/models/:projectId/rounds/:roundId',
+  icon: Cpu,
+  permission,
+  requiresScope: false,
+  pageType: 'management',
+  context: contextCapabilities(),
+  features: NO_FEATURES,
+  pageKeys: ['request', 'attempt', 'vfItem', 'issue', 'returnTo'],
+});
+
+let restoreGeometry: () => void;
+let root: Root;
+let container: HTMLDivElement;
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  restoreGeometry = stubCompactTableGeometry(1200);
+  Element.prototype.scrollIntoView = vi.fn();
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  restoreGeometry();
+  vi.restoreAllMocks();
+});
+
+const testInvalidateAction = defineAction<Record<string, unknown>, Record<string, unknown>>({
+  id: 'logLifecycle.testRefreshVfDefects',
+  menuId: 'log-defects',
+  permission: 'platform:view',
+  requiresScope: false,
+  inputKeys: {},
+  concurrency: 'none',
+  invalidates: [vfDefects],
+});
+
+function mount(
+  handler: (q: MenuQuery<Record<string, unknown>>) => Promise<ApiResponse<never>> | ApiResponse<never>,
+  options: { includeRoundMenu?: boolean; roundPermission?: Permission; permissions?: Permission[] } = {},
+) {
+  const { includeRoundMenu = true, roundPermission = 'platform:view', permissions = ['platform:view'] } = options;
+  const menus: MenuEntry[] = [
+    ...manifests,
+    ...(includeRoundMenu ? [modelsMenu, roundMenu(roundPermission)] : []),
+  ];
+  const registry = createRegistry({
+    permissions: [],
+    spaces: [{ id: spaceId('log-dev'), label: { ko: '표준 로그 개발', en: 'Log dev' }, description: { ko: '표준 로그 개발', en: 'Log dev' }, homeMenuId: 'log-defects' }],
+    groups: [
+      { id: groupId('logCross'), label: { ko: '전체 모아 보기', en: 'Across models' }, icon: AlertTriangle, space: spaceId('log-dev') },
+      ...(includeRoundMenu ? [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('log-dev') }] : []),
+    ],
+    menus,
+  });
+  const queries: MenuQuery<Record<string, unknown>>[] = [];
+  const listeners = new Set<() => void>();
+  const session = testSession(permissions, { user: { id: ACTOR_1 } });
+  const adapter = testAdapter({
+    session: () => session,
+    subscribe: l => { listeners.add(l); return () => listeners.delete(l); },
+    menuQuery: async q => {
+      const typed = q as MenuQuery<Record<string, unknown>>;
+      queries.push(typed);
+      return handler(typed);
+    },
+    menuAction: async () => ({ outcome: 'ok', data: {}, version: '1', fieldErrors: [], replayed: false, correlationId: 'fixture' } as ActionResponse<unknown>),
+  });
+  let triggerRefresh: () => Promise<unknown> = async () => undefined;
+  function RefreshDriver() {
+    const action = useMenuAction(testInvalidateAction);
+    triggerRefresh = () => action.run({});
+    return null;
+  }
+  window.history.replaceState(null, '', '/log/defects?v=1');
+  act(() => root.render(
+    <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry}>
+        <RefreshDriver />
+        <DefectsPage params={{}} />
+      </PlatformProvider>
+    </I18nProvider>,
+  ));
+  return { queries, registry, triggerRefresh: () => triggerRefresh() };
+}
+
+function element(selector: string, parent: ParentNode = document): HTMLElement {
+  const found = parent.querySelector<HTMLElement>(selector);
+  if (!found) throw new Error(`Missing ${selector}`);
+  return found;
+}
+
+function button(name: string | RegExp, parent: ParentNode = document): HTMLButtonElement {
+  const found = [...parent.querySelectorAll<HTMLButtonElement>('button')].find(
+    b => typeof name === 'string' ? b.textContent?.trim() === name : name.test(b.textContent ?? ''),
+  );
+  if (!found) throw new Error(`Missing button ${name}`);
+  return found;
+}
+
+const click = (node: HTMLElement) => act(() => node.click());
+const network = (online: boolean) => act(() => { window.dispatchEvent(new Event(online ? 'online' : 'offline')); });
+
+async function waitFor(assertion: () => void) {
+  for (let i = 0; i < 60; i++) {
+    await act(async () => { await settleQueries(); });
+    try { assertion(); return; } catch (error) { if (i === 59) throw error; }
+  }
+}
+
+async function selectOption(ariaLabel: string, optionText: string) {
+  click(element(`[role="combobox"][aria-label="${ariaLabel}"]`));
+  await waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull());
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    node => node.textContent?.trim() === optionText,
+  );
+  if (!option) throw new Error(`Missing option ${optionText}`);
+  click(option);
+}
+
+describe('DefectsPage', () => {
+  it('renders every column from fixture rows including fallback actor, null SW, apply badges, reason tooltip and null validationIssueId', async () => {
+    const row1 = makeDefect({
+      itemId: 'VF-001',
+      softwareLabel: '3.2.1',
+      applyState: 'applied',
+      reason: '두 이벤트의 순서가 명세와 다릅니다.',
+      validationIssueId: null,
+      confirmation: { decisionId: 'd1', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '검토자 A' }, recordedAt: '2026-12-01T00:20:00Z' },
+    });
+    const row2 = makeDefect({
+      requestId: '14470000-0000-4000-8000-000000000302',
+      itemId: 'VF-007',
+      modelId: ID_2,
+      modelCode: 'MODEL-B',
+      roundSeq: 1,
+      softwareLabel: null,
+      applyState: 'changed',
+      reason: '동일한 이벤트가 두 번 기록됐습니다.',
+      validationIssueId: '14470000-0000-4000-8000-000000000501',
+      confirmation: { decisionId: 'd2', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '' }, recordedAt: '2026-11-21T09:32:00Z' },
+    });
+    const row3 = makeDefect({
+      requestId: '14470000-0000-4000-8000-000000000303',
+      itemId: 'VF-012',
+      applyState: 'unapplied',
+    });
+
+    mount(() => ok(makeResponse({ rows: [row1, row2, row3], total: 3 })));
+
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+    expect(document.body.textContent).toContain('결함 큐');
+    expect(document.body.textContent).toContain('ETCH-300');
+    expect(document.body.textContent).toContain('Round 3');
+    expect(document.body.textContent).toContain('3.2.1');
+    expect(document.body.textContent).toContain('적용됨');
+    expect(document.body.textContent).toContain('적용 뒤 변경');
+    expect(document.body.textContent).toContain('미적용');
+    expect(document.body.textContent).toContain('검토자 A');
+    expect(document.body.textContent).toContain('이름 확인 불가');
+    expect(document.body.textContent).toContain('—');
+    expect(document.querySelector('[title="두 이벤트의 순서가 명세와 다릅니다."]')).not.toBeNull();
+    expect(document.querySelector('time[dateTime="2026-12-01T00:20:00Z"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('검증 항목 열기');
+  });
+
+  it('builds Round and item links through resolveLink (item carries vfItem, Round does not, no returnTo) and falls back to plain text when target is absent', async () => {
+    const host = mount(() => ok(makeResponse({ rows: [makeDefect()] })), { includeRoundMenu: true });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')];
+    const roundAnchor = links.find(a => a.textContent?.includes('ETCH-300'));
+    const itemAnchor = links.find(a => a.textContent?.trim() === 'VF-001');
+    expect(roundAnchor).toBeDefined();
+    expect(itemAnchor).toBeDefined();
+
+    const roundUrl = new URL(roundAnchor!.getAttribute('href')!, 'http://localhost');
+    expect(host.registry.matchRoute(roundUrl.pathname)).toMatchObject({
+      menu: { id: 'log-model-round' },
+      params: { projectId: PROJECT_1, roundId: ROUND_1 },
+    });
+    expect(roundUrl.searchParams.get('request')).toBe(REQUEST_1);
+    expect(roundUrl.searchParams.get('attempt')).toBe(ATTEMPT_1);
+    expect(roundUrl.searchParams.get('vfItem')).toBeNull();
+    expect(roundUrl.searchParams.get('returnTo')).toBeNull();
+
+    const itemUrl = new URL(itemAnchor!.getAttribute('href')!, 'http://localhost');
+    expect(host.registry.matchRoute(itemUrl.pathname)).toMatchObject({
+      menu: { id: 'log-model-round' },
+      params: { projectId: PROJECT_1, roundId: ROUND_1 },
+    });
+    expect(itemUrl.searchParams.get('request')).toBe(REQUEST_1);
+    expect(itemUrl.searchParams.get('attempt')).toBe(ATTEMPT_1);
+    expect(itemUrl.searchParams.get('vfItem')).toBe('VF-001');
+    expect(itemUrl.searchParams.get('returnTo')).toBeNull();
+
+    // Re-mount without log-model-round in registry → resolveLink returns kind: 'none' → plain text
+    act(() => root.unmount());
+    root = createRoot(container);
+    mount(() => ok(makeResponse({ rows: [makeDefect()] })), { includeRoundMenu: false });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+    expect(document.querySelectorAll('a[href]')).toHaveLength(0);
+
+    // Re-mount with log-model-round present but lacking permission → allowed: false → plain text
+    act(() => root.unmount());
+    root = createRoot(container);
+    mount(() => ok(makeResponse({ rows: [makeDefect()] })), { includeRoundMenu: true, roundPermission: 'console:access' });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+    expect(document.querySelectorAll('a[href]')).toHaveLength(0);
+  });
+
+  it('uses modelCounts, keeps selected model at 0건 when omitted, and resets both cursors when model, period or order changes', async () => {
+    const host = mount(q => {
+      const p = q.params;
+      if (p.period === '7d') {
+        return ok(makeResponse({
+          rows: [],
+          total: 0,
+          modelCounts: [{ modelId: ID_1, modelCode: 'ETCH-300', count: 1 }],
+        }));
+      }
+      return ok(makeResponse({
+        rows: [makeDefect({ itemId: p.cursor ? 'VF-002' : 'VF-001' })],
+        total: 2,
+        nextCursor: p.cursor ? null : 'defect-c2',
+        reconfirm: {
+          rows: [makeReconfirm({ itemId: p.reconfirmCursor ? 'VF-005' : 'VF-004' })],
+          total: 2,
+          nextCursor: p.reconfirmCursor ? null : 'reconfirm-c2',
+          closedTotal: 0,
+        },
+      }));
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+    // Advance both cursors to page 2
+    click(button('다음', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
+    click(button('다음', element('[data-testid="vf-defects-reconfirm"]')));
+    await waitFor(() => expect(document.body.textContent).toContain('VF-005'));
+    expect(host.queries.at(-1)?.params).toMatchObject({ cursor: 'defect-c2', reconfirmCursor: 'reconfirm-c2' });
+
+    // Select MODEL-B from modelCounts → both cursors reset
+    await selectOption('모델', 'MODEL-B · 2건');
+    await waitFor(() => expect(host.queries.at(-1)?.params.modelId).toBe(ID_2));
+    expect(host.queries.at(-1)?.params.cursor).toBeUndefined();
+    expect(host.queries.at(-1)?.params.reconfirmCursor).toBeUndefined();
+
+    // Advance cursor again, then change period to 7d → both cursors reset and MODEL-B kept as 0건
+    click(button('다음', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => expect(host.queries.at(-1)?.params.cursor).toBe('defect-c2'));
+    await selectOption('확인 기간', '최근 7일');
+    await waitFor(() => expect(host.queries.at(-1)?.params.period).toBe('7d'));
+    expect(host.queries.at(-1)?.params.cursor).toBeUndefined();
+    expect(host.queries.at(-1)?.params.reconfirmCursor).toBeUndefined();
+    expect(element('[role="combobox"][aria-label="모델"]').textContent).toContain('MODEL-B · 0건');
+
+    // Change back to 전체 기간, advance cursor, then change order → both cursors reset
+    await selectOption('확인 기간', '전체 기간');
+    await waitFor(() => expect(host.queries.at(-1)?.params.period).toBe('all'));
+    click(button('다음', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => expect(host.queries.at(-1)?.params.cursor).toBe('defect-c2'));
+    await selectOption('정렬', '확인 시각 오래된 순');
+    await waitFor(() => expect(host.queries.at(-1)?.params.order).toBe('oldest'));
+    expect(host.queries.at(-1)?.params.cursor).toBeUndefined();
+    expect(host.queries.at(-1)?.params.reconfirmCursor).toBeUndefined();
+  });
+
+  it('renders reconfirm section with total, closedTotal, read-only closed-Round rows, and independent reconfirmCursor paging', async () => {
+    const openRow = makeReconfirm({ itemId: 'VF-004', roundClosed: false });
+    const closedRow = makeReconfirm({
+      requestId: '14470000-0000-4000-8000-000000000399',
+      itemId: 'VF-009',
+      modelId: ID_2,
+      modelCode: 'MODEL-B',
+      roundSeq: 1,
+      roundClosed: true,
+    });
+    const host = mount(q => ok(makeResponse({
+      rows: [makeDefect()],
+      total: 1,
+      reconfirm: {
+        rows: q.params.reconfirmCursor ? [closedRow] : [openRow],
+        total: 2,
+        nextCursor: q.params.reconfirmCursor ? null : 'reconfirm-page-2',
+        closedTotal: 1,
+      },
+    })));
+
+    await waitFor(() => expect(document.body.textContent).toContain('근거 변경으로 재확인 대기 2건'));
+    const reconfirmSection = () => element('[data-testid="vf-defects-reconfirm"]');
+    expect(reconfirmSection().textContent).toContain('닫힌 Round 1건');
+    expect(reconfirmSection().textContent).toContain('VF-004');
+
+    click(button('다음', reconfirmSection()));
+    await waitFor(() => expect(reconfirmSection().textContent).toContain('VF-009'));
+    expect(reconfirmSection().textContent).toContain('읽기 전용');
+    expect(host.queries.at(-1)?.params.reconfirmCursor).toBe('reconfirm-page-2');
+    expect(host.queries.at(-1)?.params.cursor).toBeUndefined();
+  });
+
+  it('shows empty state without table when no confirmed defects or reconfirm rows exist', async () => {
+    mount(() => ok(makeResponse({ rows: [], total: 0, modelCounts: [], reconfirm: { rows: [], total: 0, nextCursor: null, closedTotal: 0 } })));
+    await waitFor(() => expect(document.body.textContent).toContain('확인된 결함이 없습니다.'));
+    expect(document.querySelector('[role="table"]')).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    mount(() => ({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>);
+    await waitFor(() => expect(document.body.textContent).toContain('확인된 결함이 없습니다.'));
+    expect(document.querySelector('[role="table"]')).toBeNull();
+  });
+
+  it('withdraws every surface on forbidden after a prior ok read until retry answers ok', async () => {
+    let denied = false;
+    mount(q => {
+      if (denied) return forbidden;
+      return ok(makeResponse({
+        rows: [makeDefect({ itemId: q.params.cursor ? 'VF-002' : 'VF-001', reason: '민감 확인 사유' })],
+        total: 2,
+        nextCursor: q.params.cursor ? null : 'page-2',
+        reconfirm: { rows: [makeReconfirm({ itemId: 'VF-004' })], total: 1, nextCursor: null, closedTotal: 0 },
+      }));
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('민감 확인 사유'));
+    expect(document.body.textContent).toContain('근거 변경으로 재확인 대기 1건');
+
+    denied = true;
+    click(button('다음', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    expect(document.body.textContent).not.toContain('민감 확인 사유');
+    expect(document.body.textContent).not.toContain('VF-001');
+    expect(document.body.textContent).not.toContain('VF-004');
+    expect(document.body.textContent).not.toContain('ETCH-300');
+    expect(document.body.textContent).not.toContain('근거 변경으로 재확인 대기');
+    expect(document.body.textContent).not.toContain('확인된 결함이 없습니다.');
+
+    denied = false;
+    click(button('다시 시도'));
+    await waitFor(() => expect(document.body.textContent).toContain('민감 확인 사유'));
+  });
+
+  it('never replays a cached page offline when paging back and reads afresh on reconnect', async () => {
+    let revoked = false;
+    const host = mount(q => {
+      if (revoked) return forbidden;
+      return ok(makeResponse({
+        rows: [makeDefect({ itemId: q.params.cursor ? 'VF-002' : 'VF-001', reason: q.params.cursor ? '2페이지 사유' : '1페이지 사유' })],
+        total: 2,
+        nextCursor: q.params.cursor ? null : 'page-2',
+      }));
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('1페이지 사유'));
+    click(button('다음', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => expect(document.body.textContent).toContain('2페이지 사유'));
+
+    revoked = true;
+    network(false);
+    try {
+      const before = host.queries.length;
+      click(button('이전', element('[data-testid="vf-defects-table"]')));
+      await act(async () => { await settleQueries(); });
+      expect(document.body.textContent).not.toContain('1페이지 사유');
+      expect(document.body.textContent).not.toContain('2페이지 사유');
+      expect(host.queries).toHaveLength(before);
+
+      network(true);
+      await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+      expect(host.queries).toHaveLength(before + 1);
+      expect(document.body.textContent).not.toContain('1페이지 사유');
+    } finally {
+      network(true);
+    }
+  });
+
+  it('restarts at page 1 with exactly one extra request and a notice on cursor_invalid, while keeping page 2 on timeout/other errors', async () => {
+    let mode: 'ok' | 'timeout' | 'cursor_invalid' = 'ok';
+    const host = mount(q => {
+      if (q.params.cursor && mode === 'timeout') return errorResponse('client_timeout', 'timeout');
+      if (q.params.cursor && mode === 'cursor_invalid') return errorResponse('cursor_invalid', 'error');
+      return ok(makeResponse({
+        rows: [makeDefect({ itemId: q.params.cursor ? 'VF-002' : 'VF-001' })],
+        total: 2,
+        nextCursor: q.params.cursor ? null : 'page-2',
+      }));
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    // Timeout on page 2 keeps page 2 cursor and retries page 2
+    mode = 'timeout';
+    click(button('다음', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다.'));
+    expect(document.body.textContent).not.toContain('확인된 결함이 없습니다.');
+    expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2']);
+
+    // Retry sends the same page-2 cursor
+    mode = 'ok';
+    click(button('다시 시도'));
+    await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
+    expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2', 'page-2']);
+
+    // Go back to page 1, then trigger cursor_invalid on page 2 → lands on page 1 with 1 extra request + notice
+    click(button('이전', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+    const beforeInvalid = host.queries.length;
+    mode = 'cursor_invalid';
+    click(button('다음', element('[data-testid="vf-defects-table"]')));
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('목록 기준이 바뀌어 첫 페이지부터 다시 불러왔습니다.');
+      expect(document.body.textContent).toContain('VF-001');
+    });
+    expect(host.queries.slice(beforeInvalid).map(q => q.params.cursor)).toEqual(['page-2', undefined]);
+  });
+
+  it('drops prior response while refreshing instead of keeping stale data visible', async () => {
+    let call = 0;
+    let resolveSecond!: (value: ApiResponse<never>) => void;
+    const host = mount(() => {
+      call++;
+      if (call === 1) return ok(makeResponse({ rows: [makeDefect({ reason: '초기 확인 사유' })] }));
+      return new Promise<ApiResponse<never>>(resolve => { resolveSecond = resolve; });
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('초기 확인 사유'));
+    await act(async () => {
+      await host.triggerRefresh();
+      await settleQueries();
+    });
+    expect(host.queries).toHaveLength(2);
+    expect(document.body.textContent).not.toContain('초기 확인 사유');
+    expect(document.body.textContent).toContain('불러오는 중');
+
+    await act(async () => {
+      resolveSecond(ok(makeResponse({ rows: [makeDefect({ reason: '새로고침 후 사유' })] })));
+      await settleQueries();
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('새로고침 후 사유'));
+  });
+});

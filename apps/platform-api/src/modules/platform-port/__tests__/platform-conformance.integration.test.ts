@@ -152,7 +152,6 @@ const INLINE_SPECS: AnyEndpointSpec[] = [
   serverSpec('logKnowledge.searchIndexStatus', 'log-knowledge-access', 'knowledge:access-manage', []),
   serverSpec('logExplorer.evidenceLinks', 'log-explorer', 'platform:view', ['fileRef', 'line', 'fileSha256', 'page', 'pageSize']),
   serverSpec('logExplorer.usage', 'log-explorer', 'console:access', ['day']),
-  serverSpec('logLifecycle.vfDefects', 'log-defects', 'platform:view', ['limit', 'cursor', 'modelId', 'period', 'order', 'reconfirmCursor']),
   serverSpec('logLifecycle.vfMyQueue', 'log-my-queue', 'platform:view', ['limit', 'cursor', 'order']),
 ];
 /** Reads only an admin session passes (`console:access` is the workspace-admin rule); the pool's developers cannot. */
@@ -853,7 +852,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       expect(registered.filter((id) => NOT_REGISTERED.includes(id))).toEqual([]);
       expect(registered.filter((id) => registry.endpoint(id)?.spec.requiresScope)).toEqual([]);
       // Check inline server specs and the EQV and VF review contracts backed by the SDK snapshot.
-      for (const spec of [...INLINE_SPECS, ...menuSpecs.filter((s) => s.id.startsWith('eqv.') || s.id === 'logLifecycle.vfReviewItems')]) {
+      for (const spec of [...INLINE_SPECS, ...menuSpecs.filter((s) => s.id.startsWith('eqv.') || s.id.startsWith('logLifecycle.vf'))]) {
         const declared = registry.endpoint(spec.id)?.spec;
         expect({ id: spec.id, permission: declared?.permission, paramKeys: [...(declared?.paramKeys ?? [])].sort() }).toEqual({
           id: spec.id,
