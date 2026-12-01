@@ -495,15 +495,8 @@ export function showPanel(state: WorkspaceState, panelId: string, primaryId: str
   const primaryActive = groupActive(state.layout, primaryId);
   let layout = addPanel(state.layout, panelId, into !== undefined ? { panelId: into, position: 'center' } : { panelId: primaryId, position: 'right' });
   if (into !== undefined && groupOf(layout, panelId)?.panels.includes(primaryId) && primaryActive) layout = activatePanel(layout, primaryActive);
-  if (appendBelow) layout = moveToNewRow(layout, panelId, presetRowShare(presetLayout, panelId));
+  if (appendBelow) layout = moveToNewRow(layout, panelId);
   return { ...after, layout };
-}
-
-/** The share of the top-level row a preset gives `panelId` alone, or undefined when the preset has no such row (#3450 review R3-1). */
-function presetRowShare(preset: DockNode, panelId: string): number | undefined {
-  if (preset.type !== 'branch' || preset.dir !== 'column') return undefined;
-  const at = preset.children.findIndex(child => child.type === 'group' && child.panels.length === 1 && child.panels[0] === panelId);
-  return at < 0 ? undefined : (preset.sizes[at]! / preset.sizes.reduce((total, size) => total + size, 0)) * 100;
 }
 
 /** The tab that should take focus after `panelId` was hidden: the one now active in the group it left, else the primary's. */

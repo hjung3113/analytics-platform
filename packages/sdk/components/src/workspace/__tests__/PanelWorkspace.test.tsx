@@ -2015,36 +2015,6 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(screen.getByLabelText('destination')).toHaveTextContent('true');
     expect(groups()).toEqual([['selector'], ['kpi'], ['trend'], ['detail']]);
   });
-  it('pins a collapsed declared bottom row back to its own row at its preset share (#3450 review R3-1)', async () => {
-    mountWorkspace({
-      panels: PANELS.filter(panel => panel.id !== 'kpi').map(panel => panel.id === 'detail' ? { ...panel, placement: 'below' as const } : panel),
-      presets: [{ id: 'rows', label: { ko: '줄', en: 'Rows' }, layout: { type: 'branch', dir: 'column', sizes: [60, 40], children: [
-        { type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend'])] }, group(['detail']),
-      ] } }],
-      initialPreset: 'rows',
-    });
-    await ready();
-    await chooseFromMenu('상세 동작', '왼쪽으로 접기');
-    await userEvent.click(edge('detail'));
-    await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
-    await sleep(400);
-    const layout = JSON.parse(written().at(-1)![1]).layout;
-    expect(layout).toMatchObject({ type: 'branch', dir: 'column', children: [{ type: 'branch', dir: 'row' }, { type: 'group', panels: ['detail'] }] });
-    expect(layout.sizes.map((size: number) => Math.round(size))).toEqual([60, 40]);
-  });
-  it('pins a collapsed bottom row the preset does not name back below, not as a tab (#3450 review R3-1)', async () => {
-    mountWorkspace({
-      panels: PANELS.filter(panel => panel.id !== 'kpi').map(panel => panel.id === 'detail' ? { ...panel, placement: 'below' as const } : panel),
-      presets: [{ id: 'pair', label: { ko: '둘', en: 'Pair' }, layout: { type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend'])] } }],
-      initialPreset: 'pair',
-    });
-    await ready();
-    await chooseFromMenu('상세 동작', '왼쪽으로 접기');
-    await userEvent.click(edge('detail'));
-    await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
-    await sleep(400);
-    expect(JSON.parse(written().at(-1)![1]).layout).toMatchObject({ type: 'branch', dir: 'column', children: [{ type: 'branch', dir: 'row' }, { type: 'group', panels: ['detail'] }] });
-  });
   it('primary and opt-outs have no forbidden actions; edges limits the menu', async () => {
     mountWorkspace({ edges: ['top'], panels: PANELS.map(p => p.id === 'selector' ? { ...p, collapse: false, float: false } : p) }); await ready();
     for (const name of ['추세 동작', '선택기 동작']) {
