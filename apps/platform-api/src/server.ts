@@ -91,6 +91,7 @@ import {
 import {
   VALIDATION_QUEUE_ROUTE_PREFIX,
   createQueueService,
+  createVfReviewSnapshotService,
   logLifecycleContribution,
   roundAttachmentParent,
   workerRoutes,
@@ -1216,6 +1217,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     sessionService,
     workspaceId,
     queue: createQueueService({ db: dbHandle.db, ...(opts.validationQueueClock ? { now: opts.validationQueueClock } : {}) }),
+    vfSnapshots: createVfReviewSnapshotService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive }),
   });
   await app.register(navRoutes, {
     sessionService,

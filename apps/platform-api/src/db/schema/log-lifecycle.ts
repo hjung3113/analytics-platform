@@ -16,6 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { VfArtifactRef, VfReviewItem } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
 import { actors, workspaces } from './core.js';
 
 // Log lifecycle (#1444 node c, design docs/design/features/log-lifecycle/README.md §3, ADR-0117): the development
@@ -832,4 +833,83 @@ export const attemptDiagnosticItems = logLifecycleSchema.table('attempt_diagnost
   resultFk: foreignKey({ name: 'attempt_diagnostic_item_result_fk', columns: [t.workspaceId, t.attemptId, t.ruleResultId], foreignColumns: [ruleResults.workspaceId, ruleResults.attemptId, ruleResults.id] }).onDelete('restrict'),
   liveIdx: index('attempt_diagnostic_item_live_idx').on(t.workspaceId, t.attemptId).where(sql`${t.erasedAt} is null`),
   shapeCheck: check('attempt_diagnostic_item_shape_check', sql`${t.itemKey} ~ '^[A-Za-z0-9._:-]{1,200}$' and ${t.ordinal} between 0 and 499 and ${t.origin} in ('rule','analysis') and (${t.origin} <> 'rule' or ${t.ruleResultId} is not null) and jsonb_typeof(${t.evidence}) = 'array' and jsonb_array_length(${t.evidence}) <= 20 and jsonb_typeof(${t.tables}) = 'array' and jsonb_array_length(${t.tables}) <= 4 and coalesce(char_length(${t.explanation}),0) <= 4000 and ((${t.erasedAt} is null and ${t.erasedCause} is null and ${t.title} is not null and char_length(${t.title}) between 1 and 200) or (${t.erasedAt} is not null and ${t.erasedCause} is not null and ${t.erasedCause} in ('retention','admin') and ${t.title} is null and ${t.explanation} is null))`),
+}));
+
+/** One immutable publication in the original request's linear VF review history. */
+export const vfReviewSnapshots = logLifecycleSchema.table('vf_review_snapshot', {
+  workspaceId: uuid('workspace_id').notNull(),
+  requestId: uuid('request_id').notNull(),
+  verdictRevision: text('verdict_revision').notNull(),
+  attemptId: uuid('attempt_id').notNull(),
+  predecessorVerdictRevision: text('predecessor_verdict_revision'),
+  // #3424 adds the same-workspace, same-original-request FK when the follow-up table exists.
+  followupId: uuid('followup_id'),
+  snapshotDigest: text('snapshot_digest').notNull(),
+  payloadDigest: text('payload_digest').notNull(),
+  itemCount: integer('item_count').notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => ({
+  pk: primaryKey({ name: 'vf_review_snapshot_pk', columns: [t.workspaceId, t.requestId, t.verdictRevision] }),
+  attemptFk: foreignKey({
+    name: 'vf_review_snapshot_attempt_fk',
+    columns: [t.workspaceId, t.requestId, t.attemptId],
+    foreignColumns: [executionAttempts.workspaceId, executionAttempts.requestId, executionAttempts.id],
+  }).onDelete('restrict'),
+  predecessorFk: foreignKey({
+    name: 'vf_review_snapshot_predecessor_fk',
+    columns: [t.workspaceId, t.requestId, t.predecessorVerdictRevision],
+    foreignColumns: [t.workspaceId, t.requestId, t.verdictRevision],
+  }).onDelete('restrict'),
+  rootUq: uniqueIndex('vf_review_snapshot_root_uq').on(t.workspaceId, t.requestId).where(sql`${t.predecessorVerdictRevision} is null`),
+  successorUq: unique('vf_review_snapshot_successor_uq').on(t.workspaceId, t.requestId, t.predecessorVerdictRevision),
+  predecessorCheck: check('vf_review_snapshot_predecessor_check', sql`
+    (${t.predecessorVerdictRevision} is null) = (${t.followupId} is null)
+    and ${t.predecessorVerdictRevision} is distinct from ${t.verdictRevision}`),
+  digestsCheck: check('vf_review_snapshot_digests_check', sql`${t.snapshotDigest} ~ '^[0-9a-f]{64}$' and ${t.payloadDigest} ~ '^[0-9a-f]{64}$'`),
+  itemCountCheck: check('vf_review_snapshot_count_check', sql`${t.itemCount} between 0 and 500`),
+}));
+
+export const vfReviewItems = logLifecycleSchema.table('vf_review_item', {
+  workspaceId: uuid('workspace_id').notNull(),
+  requestId: uuid('request_id').notNull(),
+  verdictRevision: text('verdict_revision').notNull(),
+  itemId: text('item_id').notNull(),
+  ordinal: integer('ordinal').notNull(),
+  itemKind: text('item_kind').$type<VfReviewItem['itemKind']>().notNull(),
+  reviewKind: text('review_kind').$type<VfReviewItem['reviewKind']>().notNull(),
+  reviewState: text('review_state').$type<VfReviewItem['reviewState']>().notNull(),
+  holdReasonCode: text('hold_reason_code'),
+  candidateReasonCode: text('candidate_reason_code'),
+  checkIds: text('check_ids').array().notNull(),
+  memberCount: bigint('member_count', { mode: 'number' }).notNull(),
+  claimDigest: text('claim_digest').notNull(),
+  membershipDigest: text('membership_digest').notNull(),
+  evidenceDigest: text('evidence_digest').notNull(),
+  ruleDigest: text('rule_digest').notNull(),
+  contentRef: jsonb('content_ref').$type<VfArtifactRef>().notNull(),
+  membersRef: jsonb('members_ref').$type<VfArtifactRef>().notNull(),
+  evidenceRefs: jsonb('evidence_refs').$type<VfArtifactRef[]>().notNull(),
+  ruleResultIds: uuid('rule_result_ids').array(),
+}, (t) => ({
+  pk: primaryKey({ name: 'vf_review_item_pk', columns: [t.workspaceId, t.requestId, t.verdictRevision, t.itemId] }),
+  snapshotFk: foreignKey({
+    name: 'vf_review_item_snapshot_fk',
+    columns: [t.workspaceId, t.requestId, t.verdictRevision],
+    foreignColumns: [vfReviewSnapshots.workspaceId, vfReviewSnapshots.requestId, vfReviewSnapshots.verdictRevision],
+  }).onDelete('restrict'),
+  ordinalUq: unique('vf_review_item_ordinal_uq').on(t.workspaceId, t.requestId, t.verdictRevision, t.ordinal),
+  boundsCheck: check('vf_review_item_bounds_check', sql`
+    ${t.ordinal} between 0 and 499
+    and cardinality(${t.checkIds}) between 1 and 100
+    and jsonb_array_length(${t.evidenceRefs}) between 1 and 20
+    and coalesce(cardinality(${t.ruleResultIds}), 0) <= 20`),
+  kindsCheck: check('vf_review_item_kinds_check', sql`
+    ((${t.itemKind} = 'single' and ${t.memberCount} = 1)
+      or (${t.itemKind} = 'group' and ${t.memberCount} between 2 and 9007199254740991))
+    and ${t.reviewKind} in ('defect_candidate', 'review_candidate')
+    and ${t.reviewState} in ('decidable', 'hold')
+    and (${t.reviewState} = 'hold') = (${t.holdReasonCode} is not null)`),
+  digestsCheck: check('vf_review_item_digests_check', sql`
+    ${t.claimDigest} ~ '^[0-9a-f]{64}$' and ${t.membershipDigest} ~ '^[0-9a-f]{64}$'
+    and ${t.evidenceDigest} ~ '^[0-9a-f]{64}$' and ${t.ruleDigest} ~ '^[0-9a-f]{64}$'`),
 }));

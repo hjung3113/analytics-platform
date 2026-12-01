@@ -256,6 +256,8 @@ const EXPECTED_GRANTS: Record<string, readonly DmlPrivilege[]> = {
   'permission.permission_group_shares': ['SELECT', 'INSERT', 'DELETE'],
   'log_lifecycle.attempt_diagnostic': ['SELECT', 'INSERT'],
   'log_lifecycle.attempt_diagnostic_item': ['SELECT', 'INSERT'],
+  'log_lifecycle.vf_review_snapshot': ['SELECT', 'INSERT'],
+  'log_lifecycle.vf_review_item': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue_occurrence': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue_evidence_ref': ['SELECT', 'INSERT'],

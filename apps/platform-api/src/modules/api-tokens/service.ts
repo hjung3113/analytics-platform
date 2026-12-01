@@ -7,6 +7,7 @@ import { and, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { actors, apiTokens } from '../../db/schema/core.js';
 import { sqlTextArray } from '../../db/sql-arrays.js';
+import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { type ActorRecord, summarizeIp } from '../auth/session-service.js';
 import type { AuditService } from '../core/audit/index.js';
@@ -376,8 +377,8 @@ export function createApiTokenService(deps: ApiTokenServiceDeps) {
    * Whether a token that authenticated earlier may still be used: not revoked, not expired, same workspace. A long call (a streamed
    * export, #1472) asks this at its chunk boundaries so a revocation takes effect before the next chunk; the lookup is by id, no secret.
    */
-  async function isActive(tokenId: string): Promise<boolean> {
-    const found = await deps.db
+  async function isActive(tokenId: string, tx: Tx = deps.db): Promise<boolean> {
+    const found = await tx
       .select({ revokedAt: apiTokens.revokedAt, expiresAt: apiTokens.expiresAt, workspaceId: apiTokens.workspaceId })
       .from(apiTokens)
       .where(eq(apiTokens.id, tokenId))

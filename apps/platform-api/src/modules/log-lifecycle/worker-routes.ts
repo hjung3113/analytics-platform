@@ -19,6 +19,8 @@ import { requireWorkspace } from '../../middleware/require-workspace.js';
 import { refuseLostTokenContext } from '../api-tokens/gate.js';
 import { tokenSessionOf } from '../api-tokens/request-state.js';
 import type { SessionService } from '../auth/session-service.js';
+import { VF_SNAPSHOT_BODY_LIMIT } from './domain/vf-review-snapshot.js';
+import type { createVfReviewSnapshotService } from './vf-review-snapshot-service.js';
 import { AttemptNotSucceededError } from './opinion-service.js';
 import { LeaseLostError, type QueueService, type WorkerCaller } from './queue-service.js';
 
@@ -29,6 +31,7 @@ export const VALIDATION_WORKER_SCOPE = 'validation.worker';
 export interface WorkerRoutesOptions {
   sessionService: SessionService;
   queue: QueueService;
+  vfSnapshots: ReturnType<typeof createVfReviewSnapshotService>;
   workspaceId: string;
 }
 
@@ -46,7 +49,7 @@ export const workerRoutes: FastifyPluginAsync<WorkerRoutesOptions> = async (app,
   const pre = [requireSession(opts.sessionService), requireWorkspace(opts.workspaceId), requireWorker];
   const config = { tokenCallable: true };
 
-  const callerOf = (req: FastifyRequest): WorkerCaller => {
+  const callerOf = (req: FastifyRequest): WorkerCaller & { tokenId: string } => {
     const loaded = tokenSessionOf(req);
     const ctx = currentAuthContext();
     if (!loaded || ctx.kind !== 'token') throw new HttpError('internal.unexpected', 'worker route reached without a token');
@@ -107,4 +110,23 @@ export const workerRoutes: FastifyPluginAsync<WorkerRoutesOptions> = async (app,
       return opts.queue.recordDiagnostics(callerOf(req), idOf(req), attemptNo, req.body);
     }),
   );
+  app.post('/requests/:id/attempts/:attemptNo/vf-review-snapshots', {
+    preHandler: pre,
+    config,
+    bodyLimit: VF_SNAPSHOT_BODY_LIMIT,
+    errorHandler(error, _req, reply) {
+      if (error.code !== 'FST_ERR_CTP_BODY_TOO_LARGE') throw error;
+      return reply.code(413).send({ code: 'validation.failed', message: 'VF snapshot body exceeds its transport limit' });
+    },
+  }, async (req, reply) => guard(reply, () => {
+    if (tokenSessionOf(req)?.actor.actorType !== 'system') {
+      throw new HttpError('permission.denied', 'VF snapshots require a service token');
+    }
+    const params = req.params as { id: string; attemptNo: string };
+    const attemptNo = Number(params.attemptNo);
+    if (!/^[1-9][0-9]*(?![\s\S])/.test(params.attemptNo) || !Number.isSafeInteger(attemptNo)) {
+      throw new HttpError('validation.failed', 'attemptNo must be a positive safe integer', { fields: [{ path: ['attemptNo'], code: 'malformed' }] });
+    }
+    return opts.vfSnapshots.record(callerOf(req), idOf(req), attemptNo, req.body);
+  }));
 };
