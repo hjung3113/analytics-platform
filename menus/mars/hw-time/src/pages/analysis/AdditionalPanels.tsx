@@ -49,7 +49,7 @@ export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filte
   const exclusion = type && filterExclusion(filter, type.id, moduleId, null);
   const query = useMenuQuery(hwTimeOverview.motionStats, { moduleType: type?.id ?? '', drillModule: moduleId }, { enabled: type !== undefined });
   if (!type) return <PanelNotice title={tx(P.noTypeData)} />;
-  if (exclusion) return <FilteredPanelNotice exclusion={exclusion} />;
+  if (exclusion) return <FilteredPanelNotice exclusions={exclusion} />;
   return <QueryView query={query}>{data => <MotionTable data={data} filter={filter} moduleId={moduleId} motionId={null}
     onMotion={motion => setPage({ drillMotion: motion, trend: null, focus: null })} />}</QueryView>;
 }
@@ -69,7 +69,7 @@ export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSe
   const equipmentOutput = equipmentSelectionInstanceId === undefined ? undefined
     : { panelId: panelDeclarations.moduleMotions.id, key: MOTION_EQUIPMENT_KEY, instanceId: equipmentSelectionInstanceId };
   if (!type) return <PanelNotice title={tx(P.noTarget)} />;
-  return <>{exclusion && <FilteredPanelNotice exclusion={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
+  return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId!} motionId={motionId!} motions={checks.motions} date={kind === 'trend' ? date : undefined}
       analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale} />}</QueryView>
   </div></>;

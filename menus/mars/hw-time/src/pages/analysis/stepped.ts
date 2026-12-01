@@ -89,9 +89,19 @@ export function pointRequirement({ typeId, motionId, moduleId }: Pick<CatalogCon
   return moduleId ? needsMotion : { ...needsMotion, short: P.shortPair, full: P.motionModule, alternateTrend: true };
 }
 
-export function unavailableHierarchyInput(next: HierarchyInput, type: HwTimeModuleType | undefined, motionId: string | null) {
+export function pointMotions(type: HwTimeModuleType, moduleId: string | null) {
+  return type.motions.filter(motion => {
+    const modules = modulesForMotion(type, motion);
+    return moduleId ? modules.includes(moduleId) : modules.length > 0;
+  });
+}
+
+export function unavailableHierarchyInput(next: HierarchyInput, type: HwTimeModuleType | undefined, motionId: string | null, moduleId: string | null) {
   if (!type) return undefined;
-  if (next === 'motion' && type.motions.length === 0) return P.noMotion;
+  if (next === 'motion') {
+    if (type.motions.length === 0) return P.noMotion;
+    if (pointMotions(type, moduleId).length === 0) return P.noPair;
+  }
   if (next === 'module' && motionId && modulesForMotion(type, motionId).length === 0) return P.noModule;
 }
 

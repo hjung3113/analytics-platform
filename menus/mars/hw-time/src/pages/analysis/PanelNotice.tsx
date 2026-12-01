@@ -4,7 +4,7 @@ import { focusPageFallback, OUTCOME_OPEN_CONDITIONS, StateMessage, useFocusConte
 import { useI18n, useMessages, type Text } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { HW_TIME_PANEL_MESSAGES as P } from '../../messages';
-import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { excludedChecks, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { hierarchyChoice, type HierarchyInput } from './stepped';
 
 type PanelAction = { label: Text; run: () => void; focusFallback?: boolean };
@@ -47,42 +47,41 @@ export function PanelSelectionNotice({ next, alternateTrend, choose }: {
     action={choose && { label: hierarchyChoice[next], run: () => choose(next) }} />;
 }
 
-type FilterExclusion = { typeId: string; module: string | null; motion: string | null };
-const exclusionKey = ({ typeId, module, motion }: FilterExclusion) => JSON.stringify([typeId, module, motion]);
+type Exclusions = readonly FilterExclusion[];
+const exclusionKey = (exclusions: Exclusions) => JSON.stringify(exclusions);
+const exclusionValues = (exclusions: Exclusions) => [...new Set(exclusions.flatMap(({ modules, motions }) => [...modules, ...motions]))].join(' · ');
 
-export function filterExclusion(filter: Pick<HwTimeFilter, 'selectionFor'>, typeId: string, module: string | null, motion: string | null): FilterExclusion | undefined {
-  const checks = filter.selectionFor(typeId);
-  const hiddenModule = module && !checks.modules.includes(module) ? module : null;
-  const hiddenMotion = motion && !checks.motions.includes(motion) ? motion : null;
-  if (hiddenModule || hiddenMotion) return { typeId, module: hiddenModule, motion: hiddenMotion };
+export function filterExclusion(filter: Pick<HwTimeFilter, 'selectionFor'>, typeId: string, module: string | null, motion: string | null): Exclusions | undefined {
+  const exclusion = excludedChecks(typeId, { modules: module ? [module] : [], motions: motion ? [motion] : [] }, filter.selectionFor(typeId));
+  if (exclusion) return [exclusion];
 }
 
-type Group = { id: string; exclusion: FilterExclusion };
+type Group = { id: string; exclusions: Exclusions };
 const FilterNotices = createContext<{
   groups: ReadonlyMap<string, Group>;
   shared: boolean;
-  register: (id: string, exclusion: FilterExclusion) => () => void;
-  action: (exclusion: FilterExclusion) => PanelAction;
+  register: (id: string, exclusions: Exclusions) => () => void;
+  action: (exclusions: Exclusions) => PanelAction;
 } | null>(null);
 
-export function FilteredPanelNotice({ exclusion }: { exclusion: FilterExclusion }) {
+export function FilteredPanelNotice({ exclusions }: { exclusions: Exclusions }) {
   const scope = useContext(FilterNotices);
   const m = useMessages(P);
   const id = useId();
-  const { typeId, module, motion } = exclusion;
+  const key = exclusionKey(exclusions);
   const register = scope?.register;
-  useLayoutEffect(() => register?.(id, { typeId, module, motion }), [id, module, motion, register, typeId]);
-  const group = scope?.groups.get(exclusionKey(exclusion));
-  const title = m('filteredValues', { values: [module, motion].filter(Boolean).join(' · ') });
+  useLayoutEffect(() => register?.(id, JSON.parse(key) as Exclusions), [id, key, register]);
+  const group = scope?.groups.get(key);
+  const title = m('filteredValues', { values: exclusionValues(exclusions) });
   if (scope?.shared && group) return <p aria-describedby={group.id} className="min-w-0 rounded-md bg-surface-sunken p-3 text-xs text-text-secondary break-keep wrap-anywhere">{title}</p>;
-  return <PanelNotice title={title} action={scope?.action(exclusion)} />;
+  return <PanelNotice title={title} action={scope?.action(exclusions)} />;
 }
 
 export function FilterNoticeScope({ filter, children }: { filter: HwTimeFilter; children: ReactNode }) {
   const m = useMessages(P);
-  const [notices, setNotices] = useState<ReadonlyMap<string, FilterExclusion>>(() => new Map());
-  const register = useCallback((id: string, exclusion: FilterExclusion) => {
-    setNotices(current => new Map(current).set(id, exclusion));
+  const [notices, setNotices] = useState<ReadonlyMap<string, Exclusions>>(() => new Map());
+  const register = useCallback((id: string, exclusions: Exclusions) => {
+    setNotices(current => new Map(current).set(id, exclusions));
     return () => setNotices(current => {
       const next = new Map(current);
       next.delete(id);
@@ -91,33 +90,27 @@ export function FilterNoticeScope({ filter, children }: { filter: HwTimeFilter; 
   }, []);
   const groups = useMemo(() => {
     const result = new Map<string, Group>();
-    for (const [id, exclusion] of notices) {
-      const key = exclusionKey(exclusion);
-      if (!result.has(key)) result.set(key, { id: `${id}-filter-recovery`, exclusion });
+    for (const [id, exclusions] of notices) {
+      const key = exclusionKey(exclusions);
+      if (!result.has(key)) result.set(key, { id: `${id}-filter-recovery`, exclusions });
     }
     return result;
   }, [notices]);
   const shared = notices.size > 1;
   const sharedGroups = shared ? [...groups.values()] : [];
-  const action = ({ typeId, module, motion }: FilterExclusion): PanelAction => ({
-    label: P.showInFilter, focusFallback: true, run: () => {
-      const { modules, motions } = filter.selectionFor(typeId);
-      filter.setTypeChecked(typeId, {
-        ...(module && { modules: [...modules, module] }),
-        ...(motion && { motions: [...motions, motion] }),
-      });
-    },
+  const action = (exclusions: Exclusions): PanelAction => ({
+    label: P.showInFilter, focusFallback: true, run: () => filter.restoreExcluded(exclusions),
   });
   return <FilterNotices value={{ groups, shared, register, action }}>
-    <div aria-live="polite" aria-atomic="true" className="sr-only">{sharedGroups.map(({ id, exclusion }) =>
-      <p key={id}>{m('filteredValues', { values: [exclusion.module, exclusion.motion].filter(Boolean).join(' · ') })}</p>)}</div>
-    {sharedGroups.map(({ id, exclusion }) =>
+    <div aria-live="polite" aria-atomic="true" className="sr-only">{sharedGroups.map(({ id, exclusions }) =>
+      <p key={id}>{m('filteredValues', { values: exclusionValues(exclusions) })}</p>)}</div>
+    {sharedGroups.map(({ id, exclusions }) =>
       <section key={id} id={id} aria-label={m('filtered')} role="group"
         className="flex flex-wrap items-center gap-2 rounded-md border border-border-control bg-accent-warn-soft px-3 py-1.5 text-xs text-text-warning-label break-keep">
         <TriangleAlert className="size-4 shrink-0" aria-hidden />
         <span className="font-semibold">{m('filtered')}</span>
-        <p className="min-w-0 flex-1 wrap-anywhere">{m('filteredValues', { values: [exclusion.module, exclusion.motion].filter(Boolean).join(' · ') })}</p>
-        <NoticeAction action={action(exclusion)} />
+        <p className="min-w-0 flex-1 wrap-anywhere">{m('filteredValues', { values: exclusionValues(exclusions) })}</p>
+        <NoticeAction action={action(exclusions)} />
       </section>)}
     {children}
   </FilterNotices>;

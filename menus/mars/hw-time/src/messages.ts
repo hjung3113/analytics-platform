@@ -163,6 +163,7 @@ export const HW_TIME_PANEL_MESSAGES = {
   alternateTrend: { ko: "막대의 'HTM 추세 열기'로도 열 수 있음", en: 'You can also use Open HTM trend on a bar' },
   noMotion: { ko: '선택할 Motion 없음', en: 'No Motion available to select' },
   noModule: { ko: '선택할 Module 없음', en: 'No Module available to select' },
+  noPair: { ko: '선택할 Module·Motion 조합 없음', en: 'No applicable Module–Motion pair' },
   noTarget: { ko: '계층에서 이 Module·Motion 조합을 찾을 수 없음', en: 'This Module and Motion pair is absent from the hierarchy' },
   noPanelInput: { ko: '이 패널에 연결된 입력 없음', en: 'No input connected to this panel' },
   noTypeData: { ko: '이 패널에 연결된 Module 타입 결과 없음', en: 'No Module type result connected to this panel' },

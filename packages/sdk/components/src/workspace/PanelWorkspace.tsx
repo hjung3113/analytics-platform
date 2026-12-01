@@ -153,11 +153,12 @@ export type PanelWorkspaceProps = {
    * changes for an existing panel: a hidden panel stays hidden, another panel's maximize is kept (it is a no-op, not queued)
    * and focus never moves. A panel added with the reveal request becomes active, ending maximize if it joins a different group.
    * An explicit user action can opt into `restoreHidden` to show a hidden panel, ending another panel's maximize so the restored
-   * panel is visible. It uses its declared placement when it has no preset sibling to rejoin. Collapsed and
+   * panel is visible. Use `exitMaximize` to end another panel's maximize for an already placed target. A restored panel
+   * uses its declared placement when it has no preset sibling to rejoin. Collapsed and
    * floating panels keep their placement. An unknown `panelId`, a repeated `seq` and `null` do nothing. A request present on
    * mount is not applied.
    */
-  revealRequest?: { panelId: string; seq: number; restoreHidden?: boolean } | null;
+  revealRequest?: { panelId: string; seq: number; restoreHidden?: boolean; exitMaximize?: boolean } | null;
   /**
    * Local preference of a standalone workspace (no `PlatformProvider`, #1953). Without it a standalone workspace keeps its layout in memory.
    * Inside a `PlatformProvider` it is ignored: the platform key names the session user and the routed menu, so one person's layout never
@@ -423,6 +424,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const revealSeq = revealRequest?.seq;
   const revealId = revealRequest?.panelId;
   const restoreHidden = revealRequest?.restoreHidden;
+  const exitMaximize = revealRequest?.exitMaximize;
   const addedWithReveal = revealId !== undefined && !seenPanels.ids.includes(revealId);
   const [dockReveal, setDockReveal] = useState<{ panelId: string; seq: number } | null>(null);
   useEffect(() => {
@@ -433,12 +435,14 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       return;
     }
     const { primaryId, presets, below, sharedRows } = live.current;
-    const restoring = restoreHidden === true && state.hidden.includes(revealId)
-      && !state.collapsed?.[revealId] && !state.floating?.some(panel => panel.panelId === revealId);
+    const offDock = state.collapsed?.[revealId] !== undefined || state.floating?.some(panel => panel.panelId === revealId);
+    const hidden = state.hidden.includes(revealId) && !offDock;
+    const restoring = restoreHidden === true && hidden;
     const targetGroup = groupOf(state.layout, revealId);
     if (maximizedId !== null && maximizedId !== revealId) {
-      if (!restoring && !(addedWithReveal && targetGroup)) return;
-      if (restoring || !targetGroup?.panels.includes(maximizedId)) setMaximized(null);
+      const explicitlyRevealing = exitMaximize === true && (!hidden || restoring);
+      if (!restoring && !explicitlyRevealing && !(addedWithReveal && targetGroup)) return;
+      if (restoring || explicitlyRevealing || !targetGroup?.panels.includes(maximizedId)) setMaximized(null);
     }
     update(current => {
       const next = restoring
@@ -449,7 +453,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     }, restoring ? 'keep' : 'raw');
     // The one-group narrow display has its own selection.
     if (restoring || targetGroup) setDockReveal({ panelId: revealId, seq: revealSeq });
-  }, [revealSeq, revealId, restoreHidden, knownIds, addedWithReveal, maximizedId, state, update]);
+  }, [revealSeq, revealId, restoreHidden, exitMaximize, knownIds, addedWithReveal, maximizedId, state, update]);
   const setMode = useCallback((mode: 'fit' | 'stack') => {
     if (live.current.narrow) return;
     if (mode === 'stack' && fitSlot.current && !live.current.stackActive) { const height = fitSlot.current.getBoundingClientRect().height; if (height > 0) lastFit.current = height; }

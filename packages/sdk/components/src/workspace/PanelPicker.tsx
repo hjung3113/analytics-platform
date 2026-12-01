@@ -69,9 +69,9 @@ function CategorizedPanels({ rows, close }: { rows: readonly PanelPickerRow[]; c
   const matches = columns.flatMap(([, group]) => group.rows);
   const hoveredRow = matches.find(row => row.id === hovered);
   if (hovered !== undefined && !hoveredRow) setHovered(undefined);
-  // With nothing pointed at, the preview shows the first row that can be added (or the first row) instead of an empty box.
-  const preview = hoveredRow ?? matches.find(row => row.id === focused)
-    ?? matches.find(row => row.id === actionRow && row.previewAction) ?? matches.find(row => row.reason === undefined) ?? matches[0];
+  // Keep a pointed recovery action while crossing the gap to the preview, even if another row still has focus.
+  const preview = hoveredRow ?? matches.find(row => row.id === actionRow && row.previewAction)
+    ?? matches.find(row => row.id === focused) ?? matches.find(row => row.reason === undefined) ?? matches[0];
   const previewAction = preview?.previewAction;
   const hasRowReasons = rows.some(row => row.wrapReason || row.previewAction);
   // Keep an actionable preview mounted between pointer targets and while focus travels from the row to the button.
@@ -83,6 +83,7 @@ function CategorizedPanels({ rows, close }: { rows: readonly PanelPickerRow[]; c
     if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
     if (!(event.target instanceof HTMLButtonElement) || !event.target.matches(PANEL_ROW_SELECTOR)) return;
     setHovered(undefined);
+    retainAction(event.target.dataset.panelRow);
     const key = event.key;
     if (key !== '/' && key !== 'ArrowLeft' && key !== 'ArrowRight') return;
     event.preventDefault();

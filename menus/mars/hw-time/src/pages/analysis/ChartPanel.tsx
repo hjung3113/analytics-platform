@@ -1,11 +1,11 @@
 import { CHART_PANEL_OUTPUT_KEY, chartFieldMeta, type ChartConfig, type PanelInstance, type ReadChartPanel } from '@ap/contracts';
-import { formatText, useI18n, useMenuQuery, usePlatform, type MenuQueryState } from '@ap/kernel';
+import { formatText, useI18n, useMenuQuery, type MenuQueryState } from '@ap/kernel';
 import { AnalysisChartFrame, QueryView, resolveChartConfig, type ChartConfigRow } from '@ap/components';
-import { HW_TIME_UNIT, hwTimeOverview, type HwTimeEquipmentDays, type HwTimeMatrix, type HwTimeModuleType, type HwTimeMatrixParams, type HwTimePanelParams } from '../../endpoints';
+import { HW_TIME_UNIT, hwTimeOverview, type HwTimeEquipmentDays, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams } from '../../endpoints';
 import { HW_TIME_CHART_FIELD as F, HW_TIME_CHART_FIELDS } from '../../chartFields';
 import { HW_TIME_CHART_MESSAGES, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
-import { equipmentDaysAvailable } from '../../shared/useHwTimeFilter';
-import { EmptyPanelNotice, PanelNotice } from './PanelNotice';
+import { equipmentDaysDisplay, type HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice } from './PanelNotice';
 import { matrixRows } from './matrixRows';
 
 type Drill = { moduleType: string | null; drillModule: string | null; drillMotion: string | null };
@@ -35,19 +35,19 @@ function fieldMeta(lang: 'ko' | 'en') {
  * reason and is kept as saved; a bar publishes its chosen equipment as `<instance id>.selection`, registered by the workspace's
  * `AnalysisSelectionInstances`.
  */
-export function ChartPanel({ instance, config, read, matrix, drill, types }: {
-  instance: PanelInstance; config: ChartConfig; read: ReadChartPanel; matrix: MenuQueryState<HwTimeMatrixParams, HwTimeMatrix> | undefined; drill: Drill; types: readonly HwTimeModuleType[];
+export function ChartPanel({ instance, config, read, matrix, drill, filter }: {
+  instance: PanelInstance; config: ChartConfig; read: ReadChartPanel; matrix: MenuQueryState<HwTimeMatrixParams, HwTimeMatrix> | undefined; drill: Drill; filter: HwTimeFilter;
 }) {
   const { lang, tx } = useI18n();
-  const { page } = usePlatform();
   const input = read.status === 'ok' ? chartInput(read.measure.id, drill) : undefined;
   // The same eligibility as the equipment × day heatmap: a Module roll-up never includes a Module or Motion the filter leaves out.
-  const available = input !== undefined && equipmentDaysAvailable(input, page, types);
+  const display = input && equipmentDaysDisplay(input, filter);
   const isLine = read.status === 'ok' && read.kind === 'line';
-  const days = useMenuQuery(hwTimeOverview.equipmentDays, input ?? {}, { enabled: available && isLine });
+  const days = useMenuQuery(hwTimeOverview.equipmentDays, input ?? {}, { enabled: display?.kind === 'available' && isLine });
   if (read.status === 'problem') return <PanelNotice title={tx(read.problem.reason)} />;
   if (!input) return <PanelNotice title={tx(HW_TIME_CHART_MESSAGES.needsModule)} />;
-  if (!available) return <PanelNotice title={tx(HW_TIME_CHART_MESSAGES.filtered)} />;
+  if (display?.kind === 'filtered') return <FilteredPanelNotice exclusions={display.exclusions} />;
+  if (display?.kind !== 'available') return <PanelNotice title={tx(HW_TIME_CHART_MESSAGES.filtered)} />;
   const draw = (rows: readonly ChartConfigRow[], observedEquipment?: ReadonlySet<string>) => {
     if (rows.length === 0) return <EmptyPanelNotice />;
     const meta = fieldMeta(lang);

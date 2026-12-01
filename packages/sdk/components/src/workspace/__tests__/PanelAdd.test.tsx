@@ -236,6 +236,24 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('keeps the hovered recovery action while the pointer crosses from the row to its preview', async () => {
+    const user = userEvent.setup();
+    const recover = vi.fn();
+    const disabledReason = text('Motion 필요', 'Motion needed');
+    const panels = items.map(item => item.id === 'bars' ? { ...item, disabledReason } : item);
+    render(<I18nProvider><PanelAddMenu items={panels} onAdd={vi.fn()} reasonDisplay="row"
+      reasonAction={item => item.id === 'bars' ? { label: text('Motion 고르기', 'Choose Motion'), onSelect: recover } : undefined} /></I18nProvider>);
+    await user.click(row('패널 추가'));
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(row('산점도')).toHaveFocus();
+    await user.hover(row('장비 비교'));
+    const action = row('Motion 고르기');
+    await user.pointer({ target: action });
+    expect(row('Motion 고르기')).toBe(action);
+    await user.click(action);
+    expect(recover).toHaveBeenCalledOnce();
+  });
+
   it('groups localized rows under category headings with counts', async () => {
     await open();
     expect(within(screen.getByRole('region', { name: /비교/ })).getAllByRole('button')).toEqual([row('장비 비교'), row('산점도')]);

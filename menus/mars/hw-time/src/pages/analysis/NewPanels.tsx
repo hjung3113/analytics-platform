@@ -6,8 +6,8 @@ import { HTM_STATUSES, HW_TIME_UNIT, hwTimeOverview, verdictCodec, type HtmStatu
 import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
 import { formatSeconds } from '../../shared/format';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
-import { paretoItems, VERDICT_CATEGORIES, verdictCounts, verdictEmphasis } from './newPanelData';
-import { EmptyPanelNotice, PanelNotice } from './PanelNotice';
+import { hiddenMatrixPopulation, paretoItems, VERDICT_CATEGORIES, verdictCounts, verdictEmphasis } from './newPanelData';
+import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice } from './PanelNotice';
 import { runColor } from './runScatterData';
 
 /** A page-key filter shown as «label: value» with an X; the chip leaves with its button, so focus moves to the page fallback first. */
@@ -21,6 +21,8 @@ export function VerdictDonut({ matrices, filter, verdict }: { matrices: Readonly
   const m = useMessages(N);
   const { setPage } = usePlatform();
   const counts = verdictCounts(matrices, filter.selectionFor);
+  const exclusions = HTM_STATUSES.every(status => counts[status] === 0) ? hiddenMatrixPopulation(matrices, filter) : [];
+  if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
   // The SDK fits the ring and owns its readable minimum; the panel scrolls only below that minimum.
   return <div className="flex h-full min-h-0 flex-col overflow-auto">
     {verdict && <div className="flex shrink-0 flex-wrap items-center gap-2 px-2 py-1">
@@ -36,11 +38,13 @@ export function ParetoPanel({ matrices, filter }: { matrices: Readonly<Record<st
   const m = useMessages(N);
   const { tx } = useI18n();
   const items = paretoItems(matrices, filter.selectionFor);
+  const exclusions = items.length === 0 ? hiddenMatrixPopulation(matrices, filter) : [];
+  if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
   let emptyContent = <EmptyPanelNotice />;
-  if (items.length === 0) {
+  if (items[0]?.value === 0) {
     const counts = verdictCounts(matrices, filter.selectionFor);
-    if (counts.normal + counts.under > 0) emptyContent = <PanelNotice neutral title={tx(P.noExceedance)} />;
-    else if (counts.unjudgeable > 0) emptyContent = <PanelNotice title={tx(P.noHtm)} />;
+    const hasJudgeable = counts.normal + counts.under > 0;
+    emptyContent = hasJudgeable ? <PanelNotice neutral title={tx(P.noExceedance)} /> : <PanelNotice title={tx(P.noHtm)} />;
   }
   return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChart chartId="hw-pareto" emptyContent={emptyContent} title={m('pareto')} unit={m('count')} size="fill" description={m('paretoNote')}

@@ -21,8 +21,10 @@ export function DistributionPanel({ input, filter, choose }: {
   const typeId = input.moduleType ?? filter.moduleType?.id ?? null;
   if (!target) {
     const motionId = projected.drillMotion ?? null;
-    const need = pointRequirement({ typeId, motionId, moduleId: projected.drillModule ?? null });
-    const fact = unavailableHierarchyInput(need.next, filter.moduleType, motionId);
+    const moduleId = projected.drillModule ?? null;
+    const need = pointRequirement({ typeId, motionId, moduleId });
+    const type = filter.types.find(item => item.id === typeId);
+    const fact = unavailableHierarchyInput(need.next, type, motionId, moduleId);
     return fact ? <PanelNotice title={tx(fact)} /> : <PanelSelectionNotice next={need.next} alternateTrend={need.alternateTrend} choose={choose} />;
   }
   const type = typeForTrend(filter.types, target, typeId);
@@ -37,7 +39,7 @@ function DistributionQuery({ target, typeId, link, filter }: { target: string; t
   const { lang } = useI18n();
   const exclusion = filterExclusion(filter, typeId, moduleId ?? null, motionId ?? null);
   const hidden = exclusion !== undefined;
-  return <>{exclusion && <FilteredPanelNotice exclusion={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
+  return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{data => {
       const { lower, upper } = data.bounds;
       const referenceLines: NonNullable<HistogramSpec['referenceLines']> = [];
