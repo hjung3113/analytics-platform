@@ -4,11 +4,10 @@
 import { checkSampleWindowImport, type SampleWindowImportCheck } from '@eqv/core';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
-import { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN, isEquipmentId, isUuid } from './mapping-checks.js';
+import { isEquipmentId, isUuid } from './mapping-checks.js';
 
 const ISSUES_MAX = 20;
 export const WINDOW_HEX_PATTERN = /^[0-9a-f]{64}$/;
-export { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN as REGISTER_EQUIPMENT_ID_PATTERN };
 export const EQUIPMENT_LABEL_MAX = 120;
 // eslint-disable-next-line no-control-regex -- a Fleet label is printable text; control characters are refused
 const CONTROL = /[\u0000-\u001f\u007f]/;

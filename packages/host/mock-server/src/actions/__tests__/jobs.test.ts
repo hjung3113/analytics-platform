@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { parseDateTime } from '@ap/contracts';
 import { EQUIPMENT } from '../../world';
-import { findJobByAnchor, jobsForEquipmentDay } from '../jobs';
+import { findJobByAnchor, jobsForEquipmentDay, jobsInPeriod, round1 } from '../jobs';
 
 const DAYS = ['2026-09-24', '2026-09-25'];
 
@@ -54,5 +55,40 @@ describe('job anchor is a RecordSequence', () => {
     for (const job of jobsForEquipmentDay(EQUIPMENT[0], DAYS[0])) {
       expect(job.startedAt).toMatch(/^2026-09-24T\d{2}:\d{2}:\d{2}$/);
     }
+  });
+});
+
+/** Seconds between two `YYYY-MM-DDTHH:mm:ss` stamps. */
+const secondsBetween = (from: string, to: string) => Math.round((parseDateTime(to, 'end').getTime() - parseDateTime(from, 'start').getTime()) / 1000);
+
+describe('jobs on the last representable day keep exact intervals', () => {
+  it.each(['9999-12-31', '2026-09-25'])('every segment of %s spans its duration and the job span matches its reported cycle', day => {
+    for (const equipment of EQUIPMENT) {
+      for (const job of jobsForEquipmentDay(equipment, day)) {
+        let cursor = job.startedAt;
+        for (const segment of job.segments) {
+          expect(segment.start).toBe(cursor);
+          // `durationMin` is stored at 0.1 min; the span is exact at that precision.
+          expect(round1(secondsBetween(segment.start, segment.end) / 60)).toBe(segment.durationMin);
+          cursor = segment.end;
+        }
+        // Segments cover the process time; the queue wait follows them up to the job end.
+        expect(secondsBetween(job.startedAt, cursor) / 60).toBeCloseTo(job.cycleMinV3, 10);
+        expect(secondsBetween(job.startedAt, job.end) / 60).toBeCloseTo(job.cycleMinV4, 10);
+        expect(job.end <= '9999-12-31T23:59:59').toBe(true);
+      }
+    }
+  });
+
+  it('round-trips every anchor of the terminal day through findJobByAnchor', () => {
+    for (const equipment of EQUIPMENT.slice(0, 6)) {
+      const jobs = jobsForEquipmentDay(equipment, '9999-12-31');
+      expect(jobs.length).toBeGreaterThan(0);
+      for (const job of jobs) expect(findJobByAnchor(equipment, job.anchor)).toBe(job);
+    }
+  });
+
+  it('iterates a period that ends on the terminal day without throwing', () => {
+    expect(() => jobsInPeriod(EQUIPMENT.slice(0, 2), '9999-12-31', '9999-12-31T23:59:59')).not.toThrow();
   });
 });
