@@ -19,6 +19,7 @@ import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
+import { memoryStorage } from '../../../test-support/memory-storage.js';
 import { MAX_ATTACHMENT_BYTES } from '../routes.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -108,7 +109,10 @@ describe.skipIf(!runIntegration)('POST /attachments — PLAN-22 C3a validation',
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     dbHandle = createDb(APP_URL);
-    app = await buildServer({ config: loadConfig(), dbHandle });
+    // In-memory storage: the accepted uploads of the rate-limit case must not reach the configured S3 endpoint. Where nothing
+    // listens there, a connect is refused at once in CI but hangs until the 5 s connect timeout under WSL mirrored networking,
+    // so the case timed out before its 21st request (#3381).
+    app = await buildServer({ config: loadConfig(), dbHandle, storage: memoryStorage() });
     await app.ready();
   });
 
