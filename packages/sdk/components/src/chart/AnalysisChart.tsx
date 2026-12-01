@@ -165,6 +165,8 @@ export type AnalysisChartProps = ChartChromeOptions & {
   chartId: string; title: ReactNode; description?: ReactNode; metricVersion?: string; unit: string;
   /** Trust footer: the response `Trust` (formatted by the SDK, viewer time zone), `null` (no footer), or an already formatted `{ source, updated, coverage }` text triple (shown as given). */
   trust?: ChartTrust; height?: number; size?: ChartSize; emptyText?: string; spec: ChartSpec;
+  /** Overrides the default empty text in the plot body and hides the legend while shown. */
+  emptyContent?: ReactNode;
   /** Adds a `이미지 복사` button (PNG to the clipboard, or a download when the clipboard is unavailable), shown only when the current menu manifest enables `features.export`. */
   imageCopy?: boolean;
   /** Adds a `인쇄` button: the same image as `imageCopy`, printed under the chart's title. Shown only when the current menu manifest enables `features.export`. */
@@ -242,6 +244,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, p.unit), [spec, lang, p.unit]);
   const empty = extended ? extended.empty : spec.kind === 'heatmap' ? !cells.length : total === 0;
+  const showLegend = !(empty && p.emptyContent != null);
   const statusLegend = useMemo(() => distinctStatuses(cells.map(c => c.status)), [cells]);
   const hasStatuses = statusLegend.length > 0;
   // `fill`: the plot box takes the height its container leaves; a top-N bar keeps its row-count height only until that is measured.
@@ -529,7 +532,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       {p.imagePrint && <ChartImagePrintButton standalone={p.exportActions} onOutcome={exportGate.say} title={() => document.getElementById(titleId)?.textContent ?? ''} capture={() => echartImageBlob(chart.current)} />}
     </>}
     secondary={<>
-      {chrome === 'minimal' && kindLegend}
+      {showLegend && chrome === 'minimal' && kindLegend}
       {rowDrill && <div className="flex flex-wrap items-center gap-1">
         <select aria-label={m('chartSelectPoint')} className="max-w-56 rounded-md border border-border-control bg-surface-card px-2 py-1 text-xs"
           value={lastSelected?.key ?? ''} onChange={event => setSelected([event.target.value])}>
@@ -540,6 +543,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       </div>}
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
+  const emptyBody = empty ? (p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? m('chartNoData')}</p>) : null;
   const rendered = !(spec.kind === 'topNBar' && spec.hideWhenEmpty && empty);
   useDockChartHead(titleId, { mounted: rendered, acceptsHead: false });
   if (!rendered) return null;
@@ -559,15 +563,15 @@ export function AnalysisChart(p: AnalysisChartProps) {
       {p.imagePrint && <ChartImagePrintButton standalone={p.exportActions} onOutcome={exportGate.say} title={() => document.getElementById(titleId)?.textContent ?? ''} capture={() => echartImageBlob(chart.current)} />}
     </>}
     secondary={compactChrome && <>
-      {chrome === 'minimal' && kindLegend}
+      {showLegend && chrome === 'minimal' && kindLegend}
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
   return <section ref={chartRoot} role="region" aria-labelledby={titleId} aria-describedby={summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-0' : FILL_CARD_CLASS), fittedDonut && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
-      {topN ? <>{rankingToolbar}{chrome === 'full' && kindLegend}
+      {topN ? <>{rankingToolbar}{showLegend && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
       </> : <>{categoryToolbar}
-        {chrome === 'full' && kindLegend}
+        {showLegend && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
       </>}
       {(topN || !compactChrome) && <ImageActionStatus text={exportGate.status} />}
@@ -576,8 +580,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
     </AnalysisChartPart>
     <ChartCollapseBody enabled={spec.kind === 'topNBar'} bodyRef={collapsibleBody} id={bodyId} expanded={expanded}>
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
-      <ChartLegendLayout enabled={chrome === 'standard'} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={p.legendCaption}>
-      {!expanded ? null : empty ? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? m('chartNoData')}</p> : <div ref={fill.ref} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
+      <ChartLegendLayout enabled={showLegend && chrome === 'standard'} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={p.legendCaption}>
+      {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
         aria-label={canDrill ? m('chartPointsGroup') : undefined} aria-labelledby={rowFloor && !canDrill ? titleId : undefined}
         tabIndex={rowFloor || canDrill ? 0 : undefined} onKeyDown={canDrill ? event => {
           if (event.key !== 'Enter' || brushMode) return;

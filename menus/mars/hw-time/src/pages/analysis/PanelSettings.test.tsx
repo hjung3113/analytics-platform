@@ -300,7 +300,7 @@ it('protects an unavailable source and saves the input held through panel settin
   expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull();
   const source = await screen.findByRole('tab', { name: 'Module · Motion별' });
   fireEvent.click(source);
-  expect(await screen.findByText('Module 단계에서 볼 수 있음')).toBeTruthy();
+  expect(await screen.findByText('Module이 필요합니다')).toBeTruthy();
   fireEvent.keyDown(source, { key: 'F10', shiftKey: true });
   const menu = await screen.findByRole('menu');
   const reason = '이 차트에서 붙잡은 패널이 있습니다';

@@ -89,6 +89,8 @@ export function usePinnedPanels(pageKey: string, known: readonly string[]): {
  */
 export type PanelAddItem = {
   id: string; title: Text; description?: Text; disabledReason?: Text;
+  /** Localized short form for `reasonDisplay="row"`. The full disabled reason remains accessible and appears in the preview. */
+  shortDisabledReason?: Text;
   /** Flat group in the picker, in first declaration order. */
   category?: { id: string; title: Text };
   /** Kind shown in the row icon and preview. */
@@ -123,23 +125,32 @@ export type PanelAddMenuProps = {
   existingIds?: readonly string[];
   /** Initial state of «추가하면 고정». Default true. The choice is kept while the menu stays mounted, not stored. */
   pinByDefault?: boolean;
+  /** Shows the actual disabled reason in categorized rows. Omit to show the generic status. */
+  reasonDisplay?: 'row';
+  /** Optional action in a disabled item’s categorized preview. Already shown items do not offer an action. */
+  reasonAction?: (item: PanelAddItem) => { label: Text; onSelect: () => void } | undefined;
   className?: string;
 };
 
 /**
  * «+ 패널 추가» (#2398, #2761): declared panels and, when opted in, a chart picker with the same pin choice.
  */
-export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingIds = [], pinByDefault = true, className }: PanelAddMenuProps) {
+export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingIds = [], pinByDefault = true, reasonDisplay, reasonAction, className }: PanelAddMenuProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { lang } = useI18n();
   const [pinOnAdd, setPinOnAdd] = useState(pinByDefault);
   const categorized = hasCategorizedPanels(items);
-  const rows = items.map(({ id, title, description, disabledReason, category, kind }) => {
+  const rows = items.map(item => {
+    const { id, title, description, disabledReason, shortDisabledReason, category, kind } = item;
     const isShown = shown.includes(id);
     const reason = isShown ? m('panelAddShown') : disabledReason?.[lang];
-    // In narrow category columns the row shows a one-line status; the full reason goes to the preview and the row's description.
-    const status = categorized && reason !== undefined ? m(isShown ? 'panelAddShown' : 'panelAddUnavailable') : undefined;
-    return { id, label: title[lang], reason, status, category, kind, description: categorized ? description?.[lang] : undefined,
+    const canExplain = categorized && !isShown && reason !== undefined;
+    const wrapReason = canExplain && reasonDisplay === 'row';
+    const defaultStatus = categorized && reason !== undefined ? m(isShown ? 'panelAddShown' : 'panelAddUnavailable') : undefined;
+    const status = wrapReason ? shortDisabledReason?.[lang] : defaultStatus;
+    const action = canExplain ? reasonAction?.(item) : undefined;
+    return { id, label: title[lang], reason, status, wrapReason, category, kind,
+      previewAction: action && { label: action.label[lang], onSelect: action.onSelect }, description: categorized ? description?.[lang] : undefined,
       note: !categorized && reason === undefined ? description?.[lang] : undefined, onSelect: () => onAdd(id, pinOnAdd) };
   });
   const trigger = <Button type="button" variant="ghost" size="toolbar" className={className} data-panel-add><Plus className="size-3.5" aria-hidden />{m('panelAdd')}</Button>;

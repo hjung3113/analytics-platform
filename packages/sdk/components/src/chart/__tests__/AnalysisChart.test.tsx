@@ -33,6 +33,54 @@ it.each([
   for (const cell of cells) expect(cell).toHaveClass('text-right', 'tabular-nums');
 });
 
+it('renders the empty-content slot only when the chart is empty and retains the default without it', async () => {
+  const empty: ChartSpec = { ...heat, cells: [] };
+  const renderChart = (spec: ChartSpec, emptyContent?: React.ReactNode) => render(<I18nProvider>
+    <AnalysisChart chartId="empty-slot" title="Chart" unit="ea" spec={spec} emptyContent={emptyContent} />
+  </I18nProvider>);
+  const { unmount } = renderChart(empty);
+  expect(screen.getByText('데이터 없음')).toBeVisible();
+  unmount();
+
+  const emptyContent = <button type="button">Open filters</button>;
+  const { unmount: unmountCustom } = renderChart(empty, emptyContent);
+  expect(screen.getByRole('button', { name: 'Open filters' })).toBeVisible();
+  expect(screen.queryByText('데이터 없음')).toBeNull();
+  unmountCustom();
+
+  renderChart(heat, emptyContent);
+  expect(await screen.findByRole('img')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Open filters' })).toBeNull();
+});
+
+it('hides the legend and its caption when custom empty content replaces the plot', async () => {
+  const spec: ChartSpec = {
+    kind: 'scatter', xUnit: 's', xLabel: 'X', yLabel: 'Y',
+    groups: [{ id: 'runs', label: 'Runs' }], points: [],
+  };
+  const chart = (next: ChartSpec, emptyContent?: React.ReactNode) => <I18nProvider>
+    <AnalysisChart chartId="empty-legend" title="Chart" unit="ea" chrome="standard" legendPlacement="bottom"
+      legendCaption="Run population" spec={next} emptyContent={emptyContent} />
+  </I18nProvider>;
+  const legend = () => screen.queryByRole('group', { name: '범례' });
+  const { rerender } = render(chart(spec));
+  expect(screen.getByText('데이터 없음')).toBeVisible();
+  expect(legend()).toHaveTextContent('Runs');
+  expect(legend()).toHaveTextContent('Run population');
+
+  const emptyContent = <p>No runs match</p>;
+  rerender(chart(spec, emptyContent));
+  expect(screen.getByText('No runs match')).toBeVisible();
+  expect(legend()).toBeNull();
+  expect(screen.queryByText('Run population')).toBeNull();
+
+  rerender(chart({ ...spec, points: [{ id: 'one', x: 1, y: 2, group: 'runs' }] }, emptyContent));
+  expect(await screen.findByRole('img')).toBeVisible();
+  expect(screen.queryByText('No runs match')).toBeNull();
+  expect(legend()).toHaveTextContent('Runs');
+  expect(legend()).toHaveTextContent('Run population');
+});
+
 describe('AnalysisChart heatmap', () => {
   it('distinguishes zero, unknown and missing in plot, summary and same-data table', async () => {
     mount(heat);

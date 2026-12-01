@@ -5,10 +5,10 @@ const TYPEAHEAD_MS = 500;
 export const PANEL_ROW_SELECTOR = 'button[data-panel-row]';
 
 export type PanelListRowDrag = { id: string; onPointerDown: PointerEventHandler<HTMLElement> };
-type Row = { id: string; label: string; reason?: string; status?: string; note?: string; description?: string; kindLabel?: string; icon?: ReactNode;
+type Row = { id: string; label: string; reason?: string; status?: string; wrapReason?: boolean; note?: string; description?: string; kindLabel?: string; icon?: ReactNode;
   onSelect?: () => void; drag?: PanelListRowDrag };
 
-function PanelListRow({ id: rowId, label, reason, status, note, onSelect, drag, presentation = 'menu', singleLine = false, tabIndex, onFocus, onHover, icon, description: detail, kindLabel }: Row & {
+function PanelListRow({ id: rowId, label, reason, status, wrapReason, note, onSelect, drag, presentation = 'menu', singleLine = false, tabIndex, onFocus, onHover, icon, description: detail, kindLabel }: Row & {
   presentation?: 'menu' | 'named-menu' | 'popover'; singleLine?: boolean; tabIndex?: number; onFocus?: () => void; onHover?: (id: string | undefined) => void;
 }) {
   const id = useId();
@@ -27,7 +27,7 @@ function PanelListRow({ id: rowId, label, reason, status, note, onSelect, drag, 
     : 'h-auto min-h-7 w-full justify-start text-start whitespace-normal';
   const content = <span className={cn('flex min-w-0 flex-col', singleLine ? 'flex-1' : 'break-keep')}>
     <span className={cn(singleLine && 'truncate', reason !== undefined && presentation !== 'named-menu' && 'text-text-muted')}>{label}</span>
-    {(visible || extra) && <span id={id} className={cn('text-xs text-text-muted', singleLine && visible && 'truncate')}>{visible}
+    {(visible || extra) && <span id={id} className={cn('text-xs text-text-muted', wrapReason && 'whitespace-normal break-keep wrap-anywhere', singleLine && visible && !wrapReason && 'truncate')}>{visible}
       {extra && <span className="sr-only">{visible ? ' · ' : ' '}{extra}</span>}
     </span>}
   </span>;

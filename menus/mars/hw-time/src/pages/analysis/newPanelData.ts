@@ -2,7 +2,8 @@ import type { HeatmapCategory, HeatmapCell } from '@ap/components';
 import { HTM_STATUSES, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
 import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
-import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { modulesForMotion } from '../../shared/hierarchy';
+import { excludedChecks, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { matrixRows } from './matrixRows';
 import { checkedSum } from './stepped';
 
@@ -38,6 +39,34 @@ export function paretoItems(matrices: Readonly<Record<string, HwTimeMatrix>>, se
   }
   return [...counts.values()].sort((a, b) => b.value - a.value || a.id.localeCompare(b.id));
 }
+/** A display exclusion is recoverable only when a returned cell belongs to a hidden applicable pair. */
+export function hiddenMatrixPopulation(matrices: Readonly<Record<string, HwTimeMatrix>>, filter: HwTimeFilter, motion: string | null = null): FilterExclusion[] {
+  const exclusions: FilterExclusion[] = [];
+  for (const [typeId, matrix] of Object.entries(matrices)) {
+    const type = filter.types.find(item => item.id === typeId);
+    if (!type || matrix.cells.length === 0) continue;
+    const checks = filter.selectionFor(typeId);
+    const hasVisibleCell = matrix.cells.some(cell => {
+      const motions = checks.motionsByModule.get(cell.moduleId);
+      return motion ? motions?.includes(motion) : motions?.length;
+    });
+    if (hasVisibleCell) return [];
+    const observedModules = new Set(matrix.cells.map(cell => cell.moduleId));
+    const modules = new Set<string>();
+    const motions = new Set<string>();
+    for (const id of motion ? [motion] : type.motions) {
+      for (const module of modulesForMotion(type, id)) {
+        if (!observedModules.has(module)) continue;
+        modules.add(module);
+        motions.add(id);
+      }
+    }
+    const hidden = excludedChecks(typeId, { modules: [...modules], motions: [...motions] }, checks);
+    if (hidden) exclusions.push(hidden);
+  }
+  return exclusions;
+}
+
 export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: HtmStatus | null, lang: 'ko' | 'en') {
   if (!verdict) return htmEmphasisStatus(htmStatusView(judgement, lang));
   if (judgement?.status !== verdict) return undefined;

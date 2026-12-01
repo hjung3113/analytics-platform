@@ -4,13 +4,14 @@ import { PlatformDataTable, QueryView, RowAction, type PlatformColumn } from '@a
 import { StatusBadge } from '@ap/ui';
 import { ChartScatter } from 'lucide-react';
 import { HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTimeOverview, type HtmStatus, type HwTimeMotionStats } from '../../endpoints';
-import { HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
+import { HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
 import { panelDeclarations, TREND_RANGE_OUTPUT } from '../../panels';
 import { formatSeconds, missingText } from '../../shared/format';
 import { htmStatusText, htmStatusView } from '../../shared/htm';
 import { typeForTrend } from '../../shared/hierarchy';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { RunPanel } from './RunPanel';
+import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice, filterExclusion } from './PanelNotice';
 
 type MotionRow = HwTimeMotionStats['rows'][number];
 function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwTimeMotionStats; filter: HwTimeFilter; moduleId: string; motionId: string | null; onMotion: (motionId: string) => void }) {
@@ -35,6 +36,7 @@ function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwT
     } },
   ]; }, [m, lang]);
   const title = m('table', { module: moduleId });
+  if (data.rows.length === 0) return <EmptyPanelNotice />;
   return <PlatformDataTable title={title} ariaLabel={title} columns={columns} rows={rows} getRowId={row => row.motion}
       activeRowId={motionId} preferenceKey="hw-time-overview:motions:v1" pageSize={10} />;
 }
@@ -42,28 +44,34 @@ function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwT
 
 export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filter: HwTimeFilter }) {
   const { setPage } = usePlatform();
+  const { tx } = useI18n();
   const type = filter.moduleType;
+  const exclusion = type && filterExclusion(filter, type.id, moduleId, null);
   const query = useMenuQuery(hwTimeOverview.motionStats, { moduleType: type?.id ?? '', drillModule: moduleId }, { enabled: type !== undefined });
+  if (!type) return <PanelNotice title={tx(P.noTypeData)} />;
+  if (exclusion) return <FilteredPanelNotice exclusions={exclusion} />;
   return <QueryView query={query}>{data => <MotionTable data={data} filter={filter} moduleId={moduleId} motionId={null}
     onMotion={motion => setPage({ drillMotion: motion, trend: null, focus: null })} />}</QueryView>;
 }
 export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId }: {
   kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null; equipmentSelectionInstanceId?: string;
 }) {
+  const { tx } = useI18n();
   const [moduleId, motionId] = target.split('/');
   const type = typeForTrend(filter.types, target, filter.moduleType?.id);
   const query = useMenuQuery(hwTimeOverview.runs, { moduleType: type?.id ?? '', drillModule: moduleId!, drillMotion: motionId!,
     ...(kind === 'scatter' && verdict ? { verdict } : {}), ...(kind === 'scatter' && date ? { date } : {}) }, { enabled: type !== undefined });
   const checks = filter.selectionFor(type?.id ?? '');
-  const hidden = !checks.modules.includes(moduleId!) || !checks.motions.includes(motionId!);
+  const exclusion = type && filterExclusion(filter, type.id, moduleId ?? null, motionId ?? null);
+  const hidden = exclusion !== undefined;
   const trendOutput = query.showingPrevious ? null : TREND_RANGE_OUTPUT;
   // Use the existing equipment channel without reporting availability on behalf of its publishing instance.
   const equipmentOutput = equipmentSelectionInstanceId === undefined ? undefined
     : { panelId: panelDeclarations.moduleMotions.id, key: MOTION_EQUIPMENT_KEY, instanceId: equipmentSelectionInstanceId };
-  if (!type) return null;
-  return <div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
+  if (!type) return <PanelNotice title={tx(P.noTarget)} />;
+  return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId!} motionId={motionId!} motions={checks.motions} date={kind === 'trend' ? date : undefined}
       analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale} />}</QueryView>
-  </div>;
+  </div></>;
 }
 

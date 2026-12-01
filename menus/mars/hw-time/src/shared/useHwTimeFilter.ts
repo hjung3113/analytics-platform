@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import type { Pair } from '@ap/contracts';
 import { invalidValueSentence, useI18n, usePlatform } from '@ap/kernel';
 import { type HwTimeModuleType, type HwTimePanelParams } from '../endpoints';
 import { HW_TIME_MESSAGES } from '../messages';
@@ -24,6 +23,14 @@ export type HwTimeSplit = typeof HW_TIME_SPLITS[number];
 
 /** `<typeId>/<motion>`: a Motion name repeats across types (`PM/Pump`, `LK/Pump`), so the value is unique in the category (#2336 §2.2). */
 export const motionKey = (typeId: string, motion: string) => `${typeId}/${motion}`;
+export type FilterExclusion = CheckedAxes & { typeId: string };
+
+export function excludedChecks(typeId: string, required: CheckedAxes, checked: CheckedAxes): FilterExclusion | undefined {
+  const modules = required.modules.filter(id => !checked.modules.includes(id)).sort();
+  const motions = required.motions.filter(id => !checked.motions.includes(id)).sort();
+  if (modules.length || motions.length) return { typeId, modules, motions };
+}
+
 export type HwTimeFilter = {
   /** Legacy single-type table projection; charts use selectionFor so step 1 includes every type. */
   moduleType?: HwTimeModuleType;
@@ -31,6 +38,8 @@ export type HwTimeFilter = {
   selectionFor: (typeId: string) => CheckedAxes & { motionsByModule: ReadonlyMap<string, readonly string[]> };
   /** One atomic write for a hierarchy branch; keeps other types and unusable values. */
   setTypeChecked: (typeId: string, checks: { modules?: readonly string[]; motions?: readonly string[] }) => void;
+  /** Add back only the named display exclusions, in one URL write. */
+  restoreExcluded: (exclusions: readonly FilterExclusion[]) => void;
   /** Checked Modules and Motions of the active type, in catalog order. */
   modules: readonly string[];
   motions: readonly string[];
@@ -54,20 +63,24 @@ function parseSelection(raw: readonly string[]): Parsed {
   return { all: false, selected: raw, malformed: malformed ?? null };
 }
 
-/** The endpoint can read all Modules of a type or the one explicitly drilled Module. */
-export function equipmentDaysAvailable({ moduleType, drillModule, drillMotion }: HwTimePanelParams, page: readonly Pair[], types?: readonly HwTimeModuleType[]): boolean {
-  const modules = parseSelection(page.filter(([key]) => key === HW_TIME_FILTER_KEYS.module).map(([, value]) => value));
-  const motions = parseSelection(page.filter(([key]) => key === HW_TIME_FILTER_KEYS.motion).map(([, value]) => value));
-  if (modules.malformed !== null || motions.malformed !== null) return false;
-  // A nonempty explicit Module list may cover the whole Motion branch. Only the reply can resolve that membership.
-  if (!types) return (modules.all || modules.selected.length > 0) &&
-    (motions.all || !moduleType || !drillMotion || motions.selected.includes(motionKey(moduleType, drillMotion)));
-  const population = moduleType ? types.filter(type => type.id === moduleType) : types;
-  return population.length > 0 && population.every(type => {
+type EquipmentDaysDisplay =
+  | { kind: 'available' }
+  | { kind: 'unavailable' }
+  | { kind: 'filtered'; exclusions: readonly FilterExclusion[] };
+
+/** The endpoint reads the full applicable branch or one drilled Module, so partial display checks also block the read. */
+export function equipmentDaysDisplay({ moduleType, drillModule, drillMotion }: HwTimePanelParams, filter: HwTimeFilter): EquipmentDaysDisplay {
+  const population = moduleType ? filter.types.filter(type => type.id === moduleType) : filter.types;
+  if (filter.invalid || population.length === 0) return { kind: 'unavailable' };
+  const exclusions = population.flatMap(type => {
     const moduleIds = drillMotion ? modulesForMotion(type, drillMotion) : type.modules;
-    return moduleIds.filter(id => !drillModule || id === drillModule).every(id => modules.all || modules.selected.includes(id)) &&
-      type.motions.filter(id => !drillMotion || id === drillMotion).every(id => motions.all || motions.selected.includes(motionKey(type.id, id)));
+    const required = {
+      modules: drillModule ? moduleIds.filter(id => id === drillModule) : moduleIds,
+      motions: drillMotion ? type.motions.filter(id => id === drillMotion) : type.motions,
+    };
+    return excludedChecks(type.id, required, filter.selectionFor(type.id)) ?? [];
   });
+  return exclusions.length ? { kind: 'filtered', exclusions } : { kind: 'available' };
 }
 
 /** Writes a selection back: every catalog value and nothing else = absent key; nothing = `~none`; otherwise catalog order, then kept unusable values. */
@@ -137,6 +150,20 @@ function projectFilter(types: readonly HwTimeModuleType[], rawType: string | nul
       const checks = selectionFor(type.id);
       return checks.modules.length === 0 || checks.motions.length === 0;
     }), split: 'none', unusable,
+    restoreExcluded: exclusions => {
+      const modules = new Set(moduleSet);
+      const motions = new Set(motionSet);
+      for (const exclusion of exclusions) {
+        const type = types.find(item => item.id === exclusion.typeId);
+        if (!type) continue;
+        for (const id of exclusion.modules) if (type.modules.includes(id)) modules.add(id);
+        for (const id of exclusion.motions) if (type.motions.includes(id)) motions.add(motionKey(type.id, id));
+      }
+      const change: Record<string, string[] | null> = {};
+      if (modules.size !== moduleSet.size) change.module = encodeSelection(moduleIds, modules);
+      if (motions.size !== motionSet.size) change.motion = encodeSelection(motionKeys, motions);
+      if (Object.keys(change).length) setPage(change, { replace: true });
+    },
     setTypeChecked: (typeId, checks) => {
       const type = types.find(type => type.id === typeId);
       if (!type) return;

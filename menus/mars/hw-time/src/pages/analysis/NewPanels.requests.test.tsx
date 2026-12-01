@@ -2,7 +2,9 @@
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
-import { renderOverview, requests, settle, answer } from './test-support';
+import { renderOverview, requests, settle, answer, fixtureMatrix } from './test-support';
+
+await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
 beforeEach(() => { requests.length = 0; vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
@@ -54,4 +56,64 @@ describe('new panel request boundaries', () => {
     expect(page.get('from')).toBe('2026-09-19T09:00:00');
     expect(requests.slice(before).map(request => request.endpoint).sort()).toEqual(['hwTime.boundHistory', 'hwTime.equipmentDays']);
   });
+});
+
+it.each(['normal', 'unjudgeable'] as const)('shows the factual Pareto empty state for %s observations', async status => {
+  await renderOverview('&moduleType=PM&pins=pareto', request => {
+    if (request.endpoint !== 'hwTime.matrix') return answer(request);
+    const matrix = fixtureMatrix('PM');
+    return { ...answer(request), data: { ...matrix, cells: matrix.cells.map(cell => ({
+      ...cell, motions: Object.fromEntries(Object.entries(cell.motions).map(([id, value]) => [id, { ...value, status }])),
+    })) } };
+  }, { realChart: 'hw-pareto' });
+  const body = within(screen.getByRole('region', { name: 'panel pareto' }));
+  expect(body.getByText(status === 'normal' ? '상한 초과 0건' : '판정 가능한 HTM 없음')).toBeTruthy();
+  expect(body.queryByRole('button', { name: '조건 열기' })).toBeNull();
+});
+
+it.each([
+  ['current', '&moduleType=PM&drillMotion=Pump&motionBasis=day'],
+  ['equipmentDays', `${base}&pins=equipmentDays`],
+])('recovers the filtered Motion from the %s day heatmap', async (id, page) => {
+  await renderOverview(`${page}&motion=PM/Chuck&date=2026-09-20`, respond, { waitForData: id !== 'current' });
+  const body = within(await screen.findByRole('region', { name: `panel ${id}` }));
+  expect(await body.findByText('Pump이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
+  const recovery = id === 'current' ? body : within(screen.getByRole('group', { name: '필터로 가려진 결과' }));
+  fireEvent.click(body.getByRole('button', { name: '날짜 09-20 필터 해제' }));
+  await settle();
+  const params = new URLSearchParams(window.location.search);
+  expect(params.has('date')).toBe(false);
+  expect(body.getByText('Pump이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
+  fireEvent.click(recovery.getByRole('button', { name: '필터에서 다시 표시' }));
+  expect(await body.findByTestId('hw-equipment-days')).toBeTruthy();
+});
+
+it.each([
+  ['heatmap', 'hw-overview-matrix', '설비 × Module 히트맵'],
+  ['donut', 'hw-verdict-donut', '판정 비율 도넛'],
+  ['pareto', 'hw-pareto', '상한 초과 파레토'],
+])('recovers a populated %s whose Modules were all unchecked', async (id, chart, title) => {
+  const verdict = id === 'donut' ? '&verdict=over' : '';
+  await renderOverview(`&moduleType=PM&module=~none&pins=${id}${verdict}`, respond, { realChart: chart, waitForData: false });
+  const body = within(await screen.findByRole('region', { name: `panel ${id}` }));
+  expect(await body.findByText('PM1 · PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(body.queryByText(/조회는 성공했고 결과가 0건입니다/)).toBeNull();
+  if (id === 'donut') {
+    const expectedPage = new URLSearchParams(window.location.search);
+    expect(expectedPage.get('verdict')).toBe('over');
+    expectedPage.delete('verdict');
+    const clearVerdict = body.getByRole('button', { name: '판정 상한 초과 필터 해제' });
+    fireEvent.click(clearVerdict);
+    await settle();
+    const page = new URLSearchParams(window.location.search);
+    page.sort();
+    expectedPage.sort();
+    expect(page.toString()).toBe(expectedPage.toString());
+    expect(body.queryByRole('button', { name: '판정 상한 초과 필터 해제' })).toBeNull();
+    expect(body.getByText('PM1 · PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
+  }
+  fireEvent.click(body.getByRole('button', { name: '필터에서 다시 표시' }));
+  expect(await body.findAllByRole('region', { name: title })).not.toHaveLength(0);
 });
