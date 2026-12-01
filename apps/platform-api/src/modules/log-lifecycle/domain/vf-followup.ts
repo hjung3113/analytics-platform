@@ -51,19 +51,33 @@ type ItemBinding = Pick<VfReviewItem, 'itemId' | 'reviewState' | 'claimDigest' |
 type SnapshotBinding = Pick<VfReviewSnapshotBody, 'verdictRevision' | 'snapshotDigest'>;
 type DecisionBinding = VfFrozenDecision & SnapshotBinding & Omit<ItemBinding, 'reviewState'>;
 
+type ItemDigests = Omit<ItemBinding, 'itemId' | 'reviewState'>;
+
+export function sameVfReviewBinding(
+  snapshot: Pick<SnapshotBinding, 'snapshotDigest'>, item: ItemDigests, decision: ItemDigests & Pick<SnapshotBinding, 'snapshotDigest'>,
+): boolean {
+  return snapshot.snapshotDigest === decision.snapshotDigest && item.claimDigest === decision.claimDigest &&
+    item.membershipDigest === decision.membershipDigest && item.evidenceDigest === decision.evidenceDigest &&
+    item.ruleDigest === decision.ruleDigest;
+}
+
 /** Apply freezes only decisions submitted against the current revision and all five matching digests. */
+export function applicableVfDecision(
+  snapshot: SnapshotBinding, item: ItemBinding, decision: DecisionBinding | null | undefined,
+): VfFrozenDecision | null {
+  if (item.reviewState !== 'decidable' || !decision || decision.verdictRevision !== snapshot.verdictRevision ||
+    !sameVfReviewBinding(snapshot, item, decision)) return null;
+  const { itemId, decisionId, decisionVersion, decisionDigest } = decision;
+  return { itemId, decisionId, decisionVersion, decisionDigest };
+}
+
 export function applicableVfDecisions(
   snapshot: SnapshotBinding, items: readonly ItemBinding[], decisions: readonly DecisionBinding[],
 ): VfFrozenDecision[] {
   const byItem = new Map(decisions.map((decision) => [decision.itemId, decision]));
   return items.flatMap((item) => {
-    const decision = byItem.get(item.itemId);
-    if (item.reviewState !== 'decidable' || !decision ||
-      decision.verdictRevision !== snapshot.verdictRevision || decision.snapshotDigest !== snapshot.snapshotDigest ||
-      decision.claimDigest !== item.claimDigest || decision.membershipDigest !== item.membershipDigest ||
-      decision.evidenceDigest !== item.evidenceDigest || decision.ruleDigest !== item.ruleDigest) return [];
-    const { itemId, decisionId, decisionVersion, decisionDigest } = decision;
-    return [{ itemId, decisionId, decisionVersion, decisionDigest }];
+    const frozen = applicableVfDecision(snapshot, item, byItem.get(item.itemId));
+    return frozen ? [frozen] : [];
   });
 }
 
