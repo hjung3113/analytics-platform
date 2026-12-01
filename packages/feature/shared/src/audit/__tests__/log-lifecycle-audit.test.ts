@@ -76,3 +76,31 @@ describe('human validation issue audit details', () => {
     }
   });
 });
+
+describe('VF follow-up audit detail schemas', () => {
+  it.each([
+    ['lifecycle.vf_followup.requested', { followupId: ID, kind: 'apply', verdictRevision: 'rev-1', decisionSetDigest: 'a'.repeat(64) }],
+    ['lifecycle.vf_followup.cancelled', { followupId: ID, kind: 'remerge', verdictRevision: 'rev-1' }],
+    ['lifecycle.vf_followup.claimed', { kind: 'apply', attemptNo: 1 }],
+    ['lifecycle.vf_followup.lease_expired', { kind: 'apply', attemptNo: 3, state: 'expired' }],
+    ['lifecycle.vf_followup.completed', { kind: 'remerge', state: 'succeeded', attemptNo: 3, late: true, unchanged: true }],
+  ] as const)('%s accepts its detail and refuses a reason', (event, detail) => {
+    const schema = AUDIT_EVENT_DETAIL_SCHEMAS[event];
+    expect(schema.safeParse(detail).success).toBe(true);
+    expect(schema.safeParse({ ...detail, reason: 'synthetic free text' }).success).toBe(false);
+  });
+
+  it('requires the pinned decision digest for apply audit and rejects it for remerge', () => {
+    const schema = AUDIT_EVENT_DETAIL_SCHEMAS['lifecycle.vf_followup.requested'];
+    const common = { followupId: ID, verdictRevision: 'rev-1' };
+    expect(schema.safeParse({ ...common, kind: 'apply' }).success).toBe(false);
+    expect(schema.safeParse({ ...common, kind: 'remerge', decisionSetDigest: 'a'.repeat(64) }).success).toBe(false);
+  });
+
+  it('accepts unchanged only on a successful remerge', () => {
+    const schema = AUDIT_EVENT_DETAIL_SCHEMAS['lifecycle.vf_followup.completed'];
+    const common = { kind: 'remerge', state: 'succeeded', attemptNo: 1, late: false, unchanged: true };
+    expect(schema.safeParse({ ...common, kind: 'apply' }).success).toBe(false);
+    expect(schema.safeParse({ ...common, state: 'failed' }).success).toBe(false);
+  });
+});

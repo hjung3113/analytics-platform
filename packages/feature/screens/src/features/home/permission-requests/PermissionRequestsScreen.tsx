@@ -88,6 +88,7 @@ const NO_MANAGED_SYSTEM: ReadonlySet<string> = new Set<Capability>([
   'lifecycle.round.manage',
   'lifecycle.gate.decide',
   'lifecycle.item.decide',
+  'lifecycle.followup.request',
   'knowledge.draft.create',
   'explorer.source.read',
   'explorer.export',

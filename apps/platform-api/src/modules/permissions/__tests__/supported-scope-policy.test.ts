@@ -94,9 +94,8 @@ describe('knowledge.access.manage recipient', () => {
   });
 });
 
-describe('VF item decision grant scope', () => {
-  const capability = 'lifecycle.item.decide';
-  it('supports a Workspace-only grant for a User', async () => {
+describe('VF human grant scope', () => {
+  it.each(['lifecycle.item.decide', 'lifecycle.followup.request'] as const)('supports a Workspace-only grant of %s for a User', async (capability) => {
     const tx = {} as Tx;
     await expect(validateSupportedScope(tx, 'ws', capability, null, null, null, { recipientRole: 'user' })).resolves.toBeUndefined();
     await expect(validateSupportedScope(tx, 'ws', capability, 'managed-system', null, null, { recipientRole: 'user' }))

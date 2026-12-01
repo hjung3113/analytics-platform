@@ -344,7 +344,7 @@ log-dev (기존 Space)
 | --- | --- |
 | `vf_review_snapshot`과 종속 항목 `vf_review_item` | `(workspace_id, request_id, verdict_revision)`마다 불변인 VF 병합 결과 한 판. 게시한 성공 시도, 선행 revision, 접수 시각과 [입력 매니페스트 및 게시 본문 digest](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)를 남긴다. 항목은 같은 판의 `item_id`마다 하나이며 종류, 분류, 결정 가능·보류, 항목 binding과 근거 참조를 고정한다. 재병합은 같은 요청의 현재 판을 따라 이어지는 새 판을 추가한다. |
 | `vf_item_decision`과 `vf_item_decision_current` | 결정 행은 `(workspace_id, decision_id)`마다 추가 전용이다. 원 요청·항목·제출 binding, 사람·시각, 결정·사유, 직전 결정 ID, 새 버전, 결정 digest 및 원래 접수 결과를 남긴다. 현재 포인터와 증가하는 버전은 `(workspace_id, request_id, item_id)`마다 하나다. 첫 기록 전은 버전 0이다. 새 결정·포인터 갱신·감사는 한 트랜잭션이다. |
-| `vf_followup_request` | 원 검증 요청마다 `queued`·`claimed`를 합쳐 열린 요청이 하나다. 명령 ID·종류(`apply`, `remerge`)·요청자·시각·고정 기준 revision, 작업자 lease·전달 시도·종료 결과를 남긴다. `apply`는 결정 ID·버전·digest의 집합도 고정한다. `remerge`는 새 스냅샷의 접수로 종료된다. |
+| `vf_followup_request` | 원 검증 요청마다 `queued`·`claimed`를 합쳐 열린 요청이 하나다. 생성 명령 ID·정규화된 입력·요청자·시각·종류(`apply`, `remerge`)·고정 기준 revision과 취소 사람·시각·사유를 남긴다. `apply`는 결정 ID·버전·digest의 집합도 고정한다. 같은 행에서 작업자 Actor·lease·전달 번호와 단일 결과 영수증(정규화 digest·응답·outcome·`unchanged`·`late`)을 관리한다. 재병합 성공은 새 스냅샷 접수 또는 `unchanged`로 기록한다. 새 스냅샷은 같은 Workspace·원 요청의 후속 요청을 FK로 참조한다. |
 
 스냅샷 게시, 항목 결정, 후속 요청 생성은 원 검증 요청 단위로 직렬화한다. [API 잠금 순서](../../../architecture/platform-api/api/log-lifecycle.md#human-actions)를 따른다. 관계는 동일 Workspace에서만 성립한다. Gate 결정, 규칙 결과·verdict, 의견과 사람이 등록한 검증 항목은 각각 기존 기록을 사용한다.
 
@@ -352,7 +352,7 @@ log-dev (기존 Space)
 
 ### Round 상태와 VF 검토
 
-새 항목 결정, 후속 요청 생성, 후속 요청 claim은 `open` Round에서만 허용한다. 기존 검증 큐의 요청 생성·claim과 Gate의 단계 전환 경계에 맞춘다. 성공 시도의 최초 스냅샷, 수락 조건을 충족한 후속 결과와 재병합 스냅샷은 Round가 닫힌 뒤에도 받는다. 기존 큐의 결과 수락과 시도 뒤 진단 게시처럼 이미 전달된 작업을 마칠 수 있게 한다. 권한을 통과한 조회·재생과 열린 후속 요청의 취소도 허용한다. 발췌 삭제 시계는 기존 Round 보존 규칙을 따른다.
+새 항목 결정, 후속 요청 생성, 후속 요청 claim은 `open` Round에서만 허용한다. 기존 검증 큐의 요청 생성·claim과 Gate의 단계 전환 경계에 맞춘다. 성공 시도의 최초 스냅샷, 수락 조건을 충족한 후속 결과와 재병합 스냅샷은 Round가 닫힌 뒤에도 받는다. 기존 큐의 결과 수락과 시도 뒤 진단 게시처럼 이미 전달된 작업을 마칠 수 있게 한다. 닫힌 Round의 `queued` 요청은 새 작업자에게 전달하지 않으며 시간만 지나서는 만료되지 않는다. 사람의 취소 전까지 열린 요청으로 남는다. 전달 이력이 있는 시도의 heartbeat 회복과 늦은 결과는 아래 상태 규칙을 따른다. 권한을 통과한 조회·재생과 열린 후속 요청의 취소도 허용한다. 발췌 삭제 시계는 기존 Round 보존 규칙을 따른다.
 
 ### 상태 전이
 
@@ -360,14 +360,14 @@ log-dev (기존 Space)
 
 | 현재 상태 | 다음 상태 | 조건 |
 | --- | --- | --- |
-| `queued` | `claimed` | 새 claim 또는 최신 만료 시도의 인수 전 heartbeat로 lease 회복 |
+| `queued` | `claimed` | 열린 Round의 새 claim 또는 최신 만료 시도의 인수 전 heartbeat로 lease 회복. 닫힌 Round에서도 기존 시도의 회복은 가능 |
 | `queued` | `cancelled` | 권한 있는 사람이 취소 |
-| `claimed` | `succeeded`, `failed` | 현재 시도의 결과를 수락 |
+| `claimed` | `succeeded`, `failed` | 현재 시도의 결과를 수락. 재병합의 `unchanged`도 성공으로 종료 |
 | `claimed` | `queued`, `expired` | lease 만료. `maxAttempts`에 도달하면 `expired`, 그 전에는 `queued` |
 | `claimed` | `cancelled` | 권한 있는 사람이 취소하고 lease를 해제 |
 | `queued`, `expired` | `succeeded`, `failed` | 인수되지 않은 최신 만료 시도의 늦은 결과를 수락하고 `late: true` 감사 |
 
-`succeeded`, `failed`, `cancelled`에서 나가는 전이는 없다. `failureCode`는 `failed` 결과에 필요한 작업자 식별자다. [API의 사유 코드 형식](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)을 만족하는 값의 집합이며 등록되지 않은 값도 받는다. 화면은 미등록 코드에 일반 안내와 식별자를 표시한다.
+`succeeded`, `failed`, `cancelled`에서 나가는 전이는 없다. 재병합은 고정 기준과 현재 revision이 일치할 때 `unchanged`로 성공할 수 있다. 이 경우 판을 추가하지 않고 완료 감사에 `unchanged: true`를 기록한다. 앞선 늦은 재병합이 먼저 판을 추가해 기준이 지난 요청은 새 스냅샷 접수가 거절되고 실패 결과로 끝난다. `failureCode`는 `failed` 결과에 필요한 작업자 식별자다. [API의 사유 코드 형식](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)을 만족하는 값의 집합이며 등록되지 않은 값도 받는다. 화면은 미등록 코드에 일반 안내와 식별자를 표시한다.
 
 ### 유효성 및 목록 파생
 
@@ -376,7 +376,7 @@ log-dev (기존 Space)
 - VF-018 V1은 병합 결과의 `ReviewItem`에 항목별 원천 분류 `review_kind`(`defect_candidate` 또는 `review_candidate`)를 추가해야 한다. 도메인 병합이 해당 항목을 명시적으로 결함 후보로 분류한 경우의 `defect_candidate`를 작업자 어댑터가 AP의 `reviewKind: 'defect_candidate'`로 옮긴다. 기타 검토 후보와 미분류 항목(기존 계약에서 필드가 없는 경우 포함)은 `review_candidate`로 제출하며 «결함 큐»와 재확인 요약에서 제외한다. `item_kind`는 구성 단위, `review_state`는 결정 가능 여부다.
 - «확인된 결함»은 현재 판에서 결정 가능한 결함 후보에 유효한 현재 `confirm`이 있는 경우다. «결함 큐»는 확인된 결함만 내보낸다. `open` Round에서 다시 결정할 수 있는 결함 후보의 `stale` 상태인 이전 `confirm`은 별도 재확인 요약에만 센다. 사람이 등록한 검증 항목 링크는 명시적 관계가 있고 그 대상도 조회할 수 있을 때만 나타난다.
 - «내 검증 대기»는 `open` Round에 접근할 수 있고 사람 세션의 항목 결정 권한을 가진 사용자에게 «결정 필요» 항목을 보여 준다. 이 목록은 배정을 두지 않는다. 두 목록의 행·건수·정렬은 요청별 현재 판과 현재 결정에서 파생한다. 이전 원 요청도 그 요청의 현재 판을 읽는다. 요청이 달라도 이름이 같은 항목은 각각의 행이다.
-- 적용 집합은 현재 판의 결정 가능한 항목에서 유효한 결정 전체를 모은다. 세 결정 종류를 모두 포함한다. 제외 이유는 빠진 항목, 보류, `stale`, 미결정 순으로 하나다. 성공한 적용 중 생성 시각·ID 기준 최신 요청을 기준으로 한다. 이 요청의 고정 revision 또는 집합 digest가 현재 값과 달라지면 전체 결과는 갱신 필요다. 항목별로는 마지막 성공 적용에 없으면 «미적용», 현재 적용 집합에 같은 결정 ID·버전이 있으면 «적용됨», 마지막 성공 적용에는 있었지만 현재 집합에서 그 결정이 빠지거나 달라졌으면 «적용 뒤 변경»이다.
+- 적용 집합은 현재 판의 결정 가능한 항목에서 revision과 다섯 binding digest가 모두 일치하는 현재 결정을 모은다. 세 결정 종류를 모두 포함한다. 제외 이유는 빠진 항목, 보류, `stale`, 미결정 순으로 하나다. 이전 판의 결정은 적용 집합에서 `stale`로 분류하며 항목 표시와 결함 큐의 결정 효력에는 위 binding 규칙을 적용한다. 성공한 적용 중 생성 시각·ID 기준 최신 요청을 기준으로 한다. 이 요청의 고정 revision 또는 집합 digest가 현재 값과 달라지면 전체 결과는 갱신 필요다. 항목별로는 마지막 성공 적용에 없으면 «미적용», 현재 적용 집합에 같은 결정 ID·버전이 있으면 «적용됨», 마지막 성공 적용에는 있었지만 현재 집합에서 그 결정이 빠지거나 달라졌으면 «적용 뒤 변경»이다.
 
 ### 화면 동작
 

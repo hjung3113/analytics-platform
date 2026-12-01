@@ -40,6 +40,7 @@ export const CAPABILITIES = [
   'lifecycle.issue.triage',
   'lifecycle.gate.decide',
   'lifecycle.item.decide',
+  'lifecycle.followup.request',
   'knowledge.draft.create',
   'explorer.source.read',
   'validation.catalog.report',
@@ -168,10 +169,12 @@ export const CAPABILITY_META: Readonly<Record<Capability, CapabilityMeta>> = {
   'lifecycle.issue.link': { sensitive: false, adminModuleBypass: 'none', sessionOnly: true },
   // Issue state changes (#1808 H3): explicit grant, no role bypass; unlike the two above, a User recipient is refused (supported-scope policy).
   'lifecycle.issue.triage': { sensitive: false, adminModuleBypass: 'none', sessionOnly: true },
+  // ADR-0181: explicit human Workspace grants for VF review decisions and follow-up requests.
+  'lifecycle.item.decide': { sensitive: true, adminModuleBypass: 'none', sessionOnly: true },
+  'lifecycle.followup.request': { sensitive: true, adminModuleBypass: 'none', sessionOnly: true },
   // Log lifecycle Gate (#1446 e, ADR-0116 decision 4): the business approval of a stage. A human decision: sensitive (a request states a reason, and the
   // permission rows stay out of the audit projection allow-list) and session-only (a token, personal or service, is refused before any write).
   // Admin passes through the module bypass; a User role is refused by the supported-scope policy; Developer holds it only by an explicit grant.
-  'lifecycle.item.decide': { sensitive: true, adminModuleBypass: 'none', sessionOnly: true },
   'lifecycle.gate.decide': { sensitive: true, adminModuleBypass: 'always', sessionOnly: true },
   // Log knowledge drafts (#1198 a): workspace-scoped, not sensitive; a human submits a draft of a new or revised item. Admin always; Developer and User by grant (owner answer #1198 Q2).
   'knowledge.draft.create': { sensitive: false, adminModuleBypass: 'always' },

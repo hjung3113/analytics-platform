@@ -64,6 +64,7 @@ describe('menu permissions the modules declare (#1667)', () => {
     ['lifecycle:issue-triage', 'lifecycle.issue.triage'],
     ['lifecycle:gate-decide', 'lifecycle.gate.decide'],
     ['lifecycle:item-decide', 'lifecycle.item.decide'],
+    ['lifecycle:followup-request', 'lifecycle.followup.request'],
     ['knowledge:draft-create', 'knowledge.draft.create'],
     ['explorer:investigate', 'explorer.investigate'],
     ['explorer:handoff', 'explorer.handoff'],
@@ -84,8 +85,8 @@ describe('menu permissions the modules declare (#1667)', () => {
     expect(kernelPermissions()).not.toContain(permission);
   });
 
-  it('declares exactly the 26 menu permissions and none twice', () => {
-    expect(declared()).toHaveLength(26);
+  it('declares exactly the 27 menu permissions and none twice', () => {
+    expect(declared()).toHaveLength(27);
   });
 
   it('lists the kernel permissions first, then the declared ones in registration order', () => {

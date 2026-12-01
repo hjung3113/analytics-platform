@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
-import { executionRequests, ruleResults, vfReviewItems, vfReviewSnapshots } from '../../../db/schema/log-lifecycle.js';
+import { executionRequests, ruleResults, validationRounds, vfReviewItems, vfReviewSnapshots } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
 import type { VfReviewSnapshotBody } from '../domain/vf-review-snapshot.js';
@@ -11,6 +11,14 @@ const items = vfReviewItems;
 
 export type VfReviewSnapshotRow = typeof snapshots.$inferSelect;
 export type VfReviewItemRow = typeof items.$inferSelect;
+
+/** Keep the Round open until the transaction finishes. Round close updates this row. */
+export async function lockVfReviewRound(tx: Tx, workspaceId: string, roundId: string) {
+  const [round] = await tx.select({ status: validationRounds.status }).from(validationRounds)
+    .where(and(eq(validationRounds.workspaceId, workspaceId), eq(validationRounds.id, roundId)))
+    .for('share');
+  return round;
+}
 
 type VfReviewAdmission =
   | { kind: 'access_lost' }

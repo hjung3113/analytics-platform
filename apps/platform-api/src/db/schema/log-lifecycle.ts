@@ -16,6 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupResultReceipt, VfFollowupState, VfFrozenDecision } from '../../modules/log-lifecycle/domain/vf-followup.js';
 import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfArtifactRef, VfReviewItem } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
 import { actors, workspaces } from './core.js';
@@ -836,6 +837,76 @@ export const attemptDiagnosticItems = logLifecycleSchema.table('attempt_diagnost
   shapeCheck: check('attempt_diagnostic_item_shape_check', sql`${t.itemKey} ~ '^[A-Za-z0-9._:-]{1,200}$' and ${t.ordinal} between 0 and 499 and ${t.origin} in ('rule','analysis') and (${t.origin} <> 'rule' or ${t.ruleResultId} is not null) and jsonb_typeof(${t.evidence}) = 'array' and jsonb_array_length(${t.evidence}) <= 20 and jsonb_typeof(${t.tables}) = 'array' and jsonb_array_length(${t.tables}) <= 4 and coalesce(char_length(${t.explanation}),0) <= 4000 and ((${t.erasedAt} is null and ${t.erasedCause} is null and ${t.title} is not null and char_length(${t.title}) between 1 and 200) or (${t.erasedAt} is not null and ${t.erasedCause} is not null and ${t.erasedCause} in ('retention','admin') and ${t.title} is null and ${t.explanation} is null))`),
 }));
 
+export const vfFollowupOpenPredicate = sql`state in ('queued', 'claimed')`;
+
+/** A follow-up keeps its current lease and single terminal receipt on the request row. */
+export const vfFollowupRequests = logLifecycleSchema.table('vf_followup_request', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull(),
+  requestId: uuid('request_id').notNull(),
+  creationCommandId: uuid('creation_command_id').notNull(),
+  requestedByActorId: uuid('requested_by_actor_id').notNull().references(() => actors.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  creationInput: jsonb('creation_input').$type<VfFollowupCreateInput>().notNull(),
+  kind: text('kind').$type<VfFollowupKind>().notNull(),
+  verdictRevision: text('verdict_revision').notNull(),
+  decisionSetDigest: text('decision_set_digest'),
+  frozenDecisions: jsonb('frozen_decisions').$type<VfFrozenDecision[]>(),
+  state: text('state').$type<VfFollowupState>().notNull().default('queued'),
+  attemptNo: integer('attempt_no').notNull().default(0),
+  maxAttempts: integer('max_attempts').notNull().default(3),
+  workerActorId: uuid('worker_actor_id').references(() => actors.id),
+  leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  cancelledByActorId: uuid('cancelled_by_actor_id').references(() => actors.id),
+  cancelReason: text('cancel_reason'),
+  resultDigest: text('result_digest'),
+  resultResponse: jsonb('result_response').$type<VfFollowupResultReceipt>(),
+  resultOutcome: text('result_outcome').$type<'succeeded' | 'failed' | 'unchanged'>(),
+  unchanged: boolean('unchanged').notNull().default(false),
+  late: boolean('late').notNull().default(false),
+  exportDigest: text('export_digest'),
+  reportRef: jsonb('report_ref').$type<VfArtifactRef>(),
+  failureCode: text('failure_code'),
+}, (t) => ({
+  requestFk: foreignKey({
+    name: 'vf_followup_request_original_fk',
+    columns: [t.workspaceId, t.requestId], foreignColumns: [executionRequests.workspaceId, executionRequests.id],
+  }).onDelete('restrict'),
+  targetUq: unique('vf_followup_request_target_uq').on(t.workspaceId, t.requestId, t.id),
+  commandUq: unique('vf_followup_request_command_uq').on(t.workspaceId, t.creationCommandId),
+  openUq: uniqueIndex('vf_followup_request_open_uq').on(t.workspaceId, t.requestId).where(vfFollowupOpenPredicate),
+  historyIdx: index('vf_followup_request_history_idx').on(t.workspaceId, t.requestId, t.createdAt.desc(), t.id.desc()),
+  latestApplyIdx: index('vf_followup_request_latest_apply_idx').on(t.workspaceId, t.requestId, t.createdAt.desc(), t.id.desc())
+    .where(sql`kind = 'apply' and state = 'succeeded'`),
+  pinCheck: check('vf_followup_request_pin_check', sql`
+    (${t.kind} = 'apply' and ${t.decisionSetDigest} is not null and ${t.decisionSetDigest} ~ '^[0-9a-f]{64}$'
+      and ${t.frozenDecisions} is not null and jsonb_typeof(${t.frozenDecisions}) = 'array' and ${t.frozenDecisions} <> '[]'::jsonb)
+    or (${t.kind} = 'remerge' and ${t.decisionSetDigest} is null and ${t.frozenDecisions} is null)`),
+  leaseCheck: check('vf_followup_request_lease_check', sql`
+    ${t.maxAttempts} = 3 and ${t.attemptNo} between 0 and ${t.maxAttempts}
+    and (${t.attemptNo} = 0) = (${t.workerActorId} is null)
+    and (${t.state} = 'claimed') = (${t.leaseExpiresAt} is not null)
+    and (${t.state} in ('queued', 'cancelled') or ${t.attemptNo} > 0)`),
+  cancelCheck: check('vf_followup_request_cancel_check', sql`
+    (${t.state} = 'cancelled') = (${t.cancelledAt} is not null)
+    and (${t.state} = 'cancelled') = (${t.cancelledByActorId} is not null)
+    and (${t.state} = 'cancelled') = (${t.cancelReason} is not null)`),
+  resultCheck: check('vf_followup_request_result_check', sql`
+    (${t.state} in ('succeeded', 'failed')) = (${t.resultDigest} is not null)
+    and (${t.state} in ('succeeded', 'failed')) = (${t.resultResponse} is not null)
+    and (${t.state} in ('succeeded', 'failed')) = (${t.resultOutcome} is not null)
+    and (${t.resultOutcome} is null or ${t.resultOutcome} = ${t.state}
+      or (${t.resultOutcome} = 'unchanged' and ${t.kind} = 'remerge' and ${t.state} = 'succeeded'))
+    and ${t.unchanged} = (${t.resultOutcome} is not distinct from 'unchanged')
+    and (not ${t.late} or ${t.resultDigest} is not null)
+    and (${t.state} = 'failed') = (${t.failureCode} is not null)
+    and (${t.state} = 'succeeded' and ${t.kind} = 'apply') = (${t.exportDigest} is not null)
+    and (${t.state} = 'succeeded' and ${t.kind} = 'apply') = (${t.reportRef} is not null)
+    and (${t.resultDigest} is null or ${t.resultDigest} ~ '^[0-9a-f]{64}$')
+    and (${t.exportDigest} is null or ${t.exportDigest} ~ '^[0-9a-f]{64}$')`),
+}));
+
 /** One immutable publication in the original request's linear VF review history. */
 export const vfReviewSnapshots = logLifecycleSchema.table('vf_review_snapshot', {
   workspaceId: uuid('workspace_id').notNull(),
@@ -843,7 +914,6 @@ export const vfReviewSnapshots = logLifecycleSchema.table('vf_review_snapshot', 
   verdictRevision: text('verdict_revision').notNull(),
   attemptId: uuid('attempt_id').notNull(),
   predecessorVerdictRevision: text('predecessor_verdict_revision'),
-  // #3424 adds the same-workspace, same-original-request FK when the follow-up table exists.
   followupId: uuid('followup_id'),
   snapshotDigest: text('snapshot_digest').notNull(),
   payloadDigest: text('payload_digest').notNull(),
@@ -860,6 +930,11 @@ export const vfReviewSnapshots = logLifecycleSchema.table('vf_review_snapshot', 
     name: 'vf_review_snapshot_predecessor_fk',
     columns: [t.workspaceId, t.requestId, t.predecessorVerdictRevision],
     foreignColumns: [t.workspaceId, t.requestId, t.verdictRevision],
+  }).onDelete('restrict'),
+  followupFk: foreignKey({
+    name: 'vf_review_snapshot_followup_fk',
+    columns: [t.workspaceId, t.requestId, t.followupId],
+    foreignColumns: [vfFollowupRequests.workspaceId, vfFollowupRequests.requestId, vfFollowupRequests.id],
   }).onDelete('restrict'),
   rootUq: uniqueIndex('vf_review_snapshot_root_uq').on(t.workspaceId, t.requestId).where(sql`${t.predecessorVerdictRevision} is null`),
   successorUq: unique('vf_review_snapshot_successor_uq').on(t.workspaceId, t.requestId, t.predecessorVerdictRevision),
