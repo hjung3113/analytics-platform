@@ -768,7 +768,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     };
     const pinOpen = () => {
       setPeek(null);
-      update(current => showPanel(current, id, primaryId, presets.find(preset => preset.id === current.preset) ?? presets[0]!, [], sharedRows));
+      update(current => showPanel(current, id, primaryId, presets.find(preset => preset.id === current.preset) ?? presets[0]!, [], sharedRows, live.current.below));
       focusTab(id);
     };
     const changeBox = (change: Partial<DockFloatingPanel>) => {

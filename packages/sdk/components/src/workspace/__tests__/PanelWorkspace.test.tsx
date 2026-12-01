@@ -2015,6 +2015,28 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(screen.getByLabelText('destination')).toHaveTextContent('true');
     expect(groups()).toEqual([['selector'], ['kpi'], ['trend'], ['detail']]);
   });
+  it('pins a collapsed declared bottom row without splitting it beside an upper pane (#3450)', async () => {
+    mountWorkspace({
+      panels: PANELS.filter(panel => panel.id !== 'kpi').map(panel => panel.id === 'detail' ? { ...panel, placement: 'below' as const } : panel),
+      presets: [{ id: 'rows', label: { ko: '줄', en: 'Rows' }, layout: { type: 'branch', dir: 'column', sizes: [60, 40], children: [
+        { type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend'])] }, group(['detail']),
+      ] } }],
+      initialPreset: 'rows',
+    });
+    await ready();
+    await chooseFromMenu('상세 동작', '왼쪽으로 접기');
+    await userEvent.click(edge('detail'));
+    await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
+    await sleep(400);
+    const layout = JSON.parse(written().at(-1)![1]).layout;
+    // A declared bottom row never gets a new split beside an upper pane; its row placement on pin is the older pin-open path (main).
+    // A lone `detail` pane is allowed only as a direct child of a root column (its own bottom row); anywhere else it sits beside an upper pane.
+    type Node = { type: string; dir?: string; panels?: string[]; children?: Node[] };
+    const lone = (node: Node) => node.type === 'group' && node.panels!.length === 1 && node.panels![0] === 'detail';
+    const besideUpper = (node: Node, root: boolean): boolean => node.type === 'branch'
+      && ((!(root && node.dir === 'column') && node.children!.some(lone)) || node.children!.some(child => besideUpper(child, false)));
+    expect(besideUpper(layout, true)).toBe(false);
+  });
   it('primary and opt-outs have no forbidden actions; edges limits the menu', async () => {
     mountWorkspace({ edges: ['top'], panels: PANELS.map(p => p.id === 'selector' ? { ...p, collapse: false, float: false } : p) }); await ready();
     for (const name of ['추세 동작', '선택기 동작']) {
