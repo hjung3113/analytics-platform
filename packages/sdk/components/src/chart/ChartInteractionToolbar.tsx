@@ -1,11 +1,12 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode, Ref } from 'react';
+import type { FocusEvent, ReactNode, Ref } from 'react';
 import { Download, MoreHorizontal, Table2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DockChartCloseMore, DockChartToolbarWidth, type DockChartLayoutActions } from '../dock/DockChartHead';
 import { useElementSize } from '../state/useElementSize';
+import { revealHorizontally } from '../visibleArea';
 import { useInQueryPanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { chartToolVariant } from './chartChrome';
 
@@ -52,25 +53,27 @@ export function ChartInteractionToolbar(p: Props) {
   return <header data-dock-chart-options={docked && p.start != null ? '' : undefined} data-tools-reveal={p.toolsReveal} className={cn(
     'flex shrink-0 items-center gap-1 break-keep',
     p.compact ? 'min-w-0 px-2 pt-1' : 'flex-wrap px-4 pt-3',
-    docked && 'grid min-w-0 grid-cols-[minmax(min-content,1fr)] gap-3 py-0 ps-2 pe-1',
+    docked && 'grid h-full min-w-0 grid-cols-[minmax(min-content,1fr)] grid-rows-1 gap-3 py-0 ps-2 pe-1',
     docked && p.start != null && 'grid-cols-[minmax(0,max-content)_minmax(min-content,1fr)]',
     p.reserveCorner && 'pr-12',
     p.toolsReveal === 'hover' && !p.secondaryOpen && 'opacity-0 group-hover/chart:opacity-100 group-focus-within/chart:opacity-100',
   )}>
     {p.heading}
     {/* Docked, the strip scrolls one max-content row: its controls keep their one-line width behind any layout-transparent wrapper (#3312). */}
-    {p.start != null && <div data-chart-toolbar-start data-reveal-x={docked ? '' : undefined} inert={p.startInert || undefined} className={cn('flex items-center gap-1', p.compact ? 'min-w-0 flex-1' : 'flex-auto', docked && cn('overflow-x-auto', CLIPPED_FOCUS))}>
+    {p.start != null && <div data-chart-toolbar-start data-reveal-x={docked ? '' : undefined} inert={p.startInert || undefined}
+      onFocus={docked ? revealDockedTool : undefined} className={cn('flex items-center gap-1', p.compact ? 'min-w-0 flex-1' : 'flex-auto', docked && DOCK_SCROLL_ROW)}>
       {docked ? <div data-chart-toolbar-row className="flex w-max shrink-0 items-center gap-1">{p.start}</div> : p.start}
     </div>}
     <div role="toolbar" aria-label={m('chartActions')} data-reveal-x={p.compact && !docked ? '' : undefined} className={cn(
       'ml-auto flex min-w-0 items-center gap-1 whitespace-nowrap',
       p.compact && !docked && 'overflow-x-auto',
       !p.compact && 'flex-wrap justify-end',
-      docked && 'ml-0 grid grid-cols-[minmax(0,1fr)_minmax(min-content,max-content)] px-1',
+      docked && 'ml-0 grid h-full grid-cols-[minmax(0,1fr)_minmax(min-content,max-content)] grid-rows-1 px-1',
     )}>
-      <div data-reveal-x={docked ? '' : undefined} data-dock-chart-tools={docked ? '' : undefined} data-revealed={docked && p.dockToolsRevealed ? '' : undefined} className={cn('flex items-center gap-1',
-        p.compact && !docked && 'shrink-0', !p.compact && 'min-w-0 flex-wrap',
-        docked && 'pointer-events-none min-w-0 overflow-x-auto p-1 opacity-0 focus-within:opacity-100 [&>*]:shrink-0')}>
+      <div data-reveal-x={docked ? '' : undefined} data-dock-chart-tools={docked ? '' : undefined} data-revealed={docked && p.dockToolsRevealed ? '' : undefined}
+        onFocus={docked ? revealDockedTool : undefined} className={cn('flex items-center gap-1',
+          p.compact && !docked && 'shrink-0', !p.compact && 'min-w-0 flex-wrap',
+          docked && DOCK_SCROLL_ROW, docked && 'pointer-events-none min-w-0 p-1 opacity-0 focus-within:opacity-100 [&>*]:shrink-0')}>
         {p.zoom}{p.brush}{p.reset}{p.compare}{p.annotate}{docked && exportMenu}
       </div>
       {(p.table || p.exportCsv || p.secondary) && <div data-chart-toolbar-tail className={cn(!docked && 'ml-auto', 'flex shrink-0 items-center gap-1')}>
@@ -112,6 +115,11 @@ function ChartMoreScope({ detached, children }: { detached: boolean; children: R
 
 /** Buttons inside a clipping box draw focus inside themselves: the ring inset, and the forced-colors fallback outline (shadows are dropped there) pulled in. */
 const CLIPPED_FOCUS = '[&_button:focus-visible]:ring-inset [&_button:focus-visible]:ring-offset-0 forced-colors:[&_button:focus-visible]:-outline-offset-2';
+const DOCK_SCROLL_ROW = `h-full self-stretch overflow-x-auto overflow-y-hidden scrollbar-none ${CLIPPED_FOCUS}`;
+
+function revealDockedTool({ currentTarget, target }: FocusEvent<HTMLDivElement>) {
+  if (target instanceof HTMLElement && currentTarget.contains(target)) revealHorizontally(target);
+}
 
 function DockedChartTableToggle(table: NonNullable<Props['table']>) {
   const stripWidth = useContext(DockChartToolbarWidth);

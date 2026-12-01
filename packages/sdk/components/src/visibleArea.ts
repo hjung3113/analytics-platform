@@ -136,7 +136,8 @@ export function revealFocused(element: HTMLElement, options?: {
   revealHorizontally(element, getRect);
 }
 
-function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOMRect, 'left' | 'right'>): void {
+/** Reveals an element within its opted-in horizontal strip only. */
+export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOMRect, 'left' | 'right'> = () => element.getBoundingClientRect()): void {
   // Only a strip that opts in (`data-reveal-x`, the compact chart toolbar) scrolls sideways: a page or panel scroller whose
   // `overflow-x` merely computes to auto next to `overflow-y: auto` (#platform-main) must never move horizontally.
   const container = element.closest<HTMLElement>('[data-reveal-x]');
