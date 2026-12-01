@@ -5,15 +5,21 @@ import type { WriteResult } from './contracts';
 import { Disclosure, WriteError } from './presentation';
 import { sameVfBinding, vfConflictCode } from './VfReviewDrafts';
 import { vfCopy as copy } from './VfReview.messages';
+import { VF_REASON_MAX_LENGTH } from '@ap/feature-shared';
 import { VF_CHOICES, type VfBinding, type VfChoice, type VfConflictCode, type VfDecision, type VfDetail, type VfDraft, type VfRow } from './VfReview.types';
 
-const VF_REASON_MAX_LENGTH = 1000;
 const CONTROL_OR_LINE_BREAK = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+
+/** The server counts the trimmed reason in Unicode code points (`vfHumanReason`), not UTF-16 units as HTML `maxLength` would. */
+function reasonTooLong(value: string): boolean {
+  return [...value.trim()].length > VF_REASON_MAX_LENGTH;
+}
 
 function reasonValidationError(value: string): string | undefined {
   const required = requiredDecisionReasonError(value);
   if (required) return required;
   if (CONTROL_OR_LINE_BREAK.test(value)) return copy.reasonMalformed;
+  if (reasonTooLong(value)) return copy.reasonTooLong(VF_REASON_MAX_LENGTH);
   return undefined;
 }
 
@@ -96,6 +102,8 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
   const reasonError = reasonValidationError(input.reason);
   const nonConflictError = writeResult && writeResult.outcome !== 'ok' && !vfConflictCode(writeResult) ? writeResult : null;
   const roundClosedError = nonConflictError?.outcome === 'invalid' && nonConflictError.fieldErrors[0]?.code === 'round_closed';
+  // An unconfirmed write outranks the form and the conflict: until it settles, only its own `retry()` may be sent.
+  const unconfirmed = writeResult?.outcome === 'unknown' ? writeResult : null;
   const locked = pending || nonConflictError?.outcome === 'unknown' || nonConflictError?.outcome === 'error';
 
   const updateDraft = (patch: Partial<VfDraft>) => {
@@ -115,7 +123,7 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
   }
 
   function handleReRecord() {
-    if (!input.choice || reasonError || pending || !itemDecidable || !item.binding) return;
+    if (!input.choice || reasonError || pending || unconfirmed || !itemDecidable || !item.binding) return;
     onSubmit?.(input.choice, input.reason, { expectedVersion: version, binding: item.binding });
   }
 
@@ -147,9 +155,10 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
         {decision ? <p>{copy.conflictLatest(copy.choice[decision.choice], decision.actor.displayName || '—', item.reason)}</p> : null}
         <p>{copy.conflictDraft(choiceLabel, input.reason)}</p>
         <div className="flex flex-wrap gap-2">
-          {itemDecidable ? <Button type="button" size="toolbar" variant="secondary" disabled={!input.choice || !!reasonError || pending} onClick={handleReRecord}>{pending ? copy.saving : copy.reRecord}</Button> : null}
+          {itemDecidable && !unconfirmed ? <Button type="button" size="toolbar" variant="secondary" disabled={!input.choice || !!reasonError || pending} onClick={handleReRecord}>{pending ? copy.saving : copy.reRecord}</Button> : null}
           <Button type="button" size="toolbar" variant="ghost" disabled={pending} onClick={() => { setChecked(false); onDismissDraft?.(); }}>{copy.dismiss}</Button>
         </div>
+        {unconfirmed ? <WriteError result={unconfirmed} {...(onRetryWrite ? { onRetry: onRetryWrite } : {})} retryDisabled={pending} /> : null}
       </div>
     </Callout> : null}
     {itemDecidable && !showForm && !conflict ? <div><Button type="button" size="toolbar" variant="secondary" onClick={() => updateDraft({})}>{copy.edit}</Button></div> : null}
@@ -170,8 +179,8 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
         </RadioGroup>
         {choiceError ? <p id={`${formId}-choice-error`} role="alert" className="text-xs text-text-danger-label">{copy.selectDecision}</p> : null}
       </fieldset>
-      <DecisionReasonField kind="judgment" id={`${formId}-reason`} value={input.reason} maxLength={VF_REASON_MAX_LENGTH} disabled={locked}
-        onChange={reason => updateDraft({ reason })} error={checked ? reasonError : undefined} messages={{ reasonLabel: copy.reasonOneLine }} />
+      <DecisionReasonField kind="judgment" id={`${formId}-reason`} value={input.reason} disabled={locked}
+        onChange={reason => updateDraft({ reason })} error={checked || reasonTooLong(input.reason) ? reasonError : undefined} messages={{ reasonLabel: copy.reasonOneLine }} />
       {roundClosedError ? <p role="alert" className="text-xs text-text-danger-label">{copy.roundClosed}</p> : null}
       {nonConflictError && !roundClosedError ? <WriteError result={nonConflictError} {...(onRetryWrite ? { onRetry: onRetryWrite } : {})} retryDisabled={pending} /> : null}
       <Button type="submit" size="toolbar" variant="primary" className="w-full" disabled={locked}>{pending ? copy.saving : copy.save}</Button>

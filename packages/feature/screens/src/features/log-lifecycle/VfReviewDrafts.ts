@@ -4,7 +4,7 @@ import { VF_CONFLICT_CODES, type VfBinding, type VfConflictCode, type VfDraft, t
 
 type DraftEntry = { scope: VfDraftScope; itemId: string; draft: VfDraft };
 
-/** Memory-only draft store keyed by `sessionGeneration:workspaceId:requestId:itemId` (K6); never persisted to storage. */
+/** Memory-only draft store keyed by `sessionGeneration:workspaceId:requestId:attemptId:itemId` (K6 plus the attempt); never persisted to storage. */
 const drafts = new Map<string, DraftEntry>();
 const listeners = new Set<() => void>();
 
@@ -18,7 +18,7 @@ function subscribe(listener: () => void) {
 }
 
 function draftKey(scope: VfDraftScope, itemId: string): string {
-  return [scope.sessionGeneration, scope.workspaceId, scope.requestId, itemId].map(encodeURIComponent).join(':');
+  return [scope.sessionGeneration, scope.workspaceId, scope.requestId, scope.attemptId, itemId].map(encodeURIComponent).join(':');
 }
 
 export function getVfDraft(scope: VfDraftScope, itemId: string): VfDraft | undefined {
@@ -40,6 +40,25 @@ export function clearVfDraftsForRequest(scope: VfDraftScope): void {
     if (entry.scope.sessionGeneration === scope.sessionGeneration
       && entry.scope.workspaceId === scope.workspaceId
       && entry.scope.requestId === scope.requestId) {
+      drafts.delete(key);
+      removed = true;
+    }
+  }
+  if (removed) notify();
+}
+
+function sameVfTarget(a: VfDraftScope, b: VfDraftScope): boolean {
+  return a.sessionGeneration === b.sessionGeneration && a.workspaceId === b.workspaceId && a.requestId === b.requestId && a.attemptId === b.attemptId;
+}
+
+/**
+ * The Round owner's target changed to `scope`: every draft of another target (Round, request, attempt, session or
+ * Workspace) ends here, so returning to an earlier target never restores it. Tab switches and drawer closes keep `scope`.
+ */
+export function keepOnlyVfDraftTarget(scope: VfDraftScope): void {
+  let removed = false;
+  for (const [key, entry] of drafts) {
+    if (!sameVfTarget(entry.scope, scope)) {
       drafts.delete(key);
       removed = true;
     }
@@ -93,13 +112,16 @@ export function vfConflictCode(result: WriteResult): VfConflictCode | null {
   return VF_CONFLICT_CODES.find(value => value === code) ?? null;
 }
 
-/** Scans one ascending `itemId` page for the next pending item after `fromItemId`, tracking the wrap-once candidate. */
+/**
+ * Scans one ascending `itemId` page for the next pending item after `fromItemId`, tracking the wrap-once candidate. The
+ * just-decided item stays a wrap candidate: a remerge on the same attempt can make it pending again.
+ */
 export function nextPendingInPage(rows: readonly VfRow[], fromItemId: string, firstPending: string | null): {
   nextAfter: string | null; firstPending: string | null;
 } {
   let wrap = firstPending;
   for (const row of rows) {
-    if (!row.pending || row.itemId === fromItemId) continue;
+    if (!row.pending) continue;
     if (wrap === null) wrap = row.itemId;
     if (row.itemId > fromItemId) return { nextAfter: row.itemId, firstPending: wrap };
   }

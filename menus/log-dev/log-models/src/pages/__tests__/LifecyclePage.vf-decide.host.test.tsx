@@ -287,4 +287,80 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     act(() => button('결정 바꾸기').click());
     expect(reasonInput().value).toBe('');
   });
+
+  it('F1: a write answered unknown/http_404 hides every VF surface of the target and discards its drafts', async () => {
+    mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => ok(review({ selected: q.params.itemId ? detail('VF-002') : null })),
+      () => ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c1', message: 'http_404' }),
+    );
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '대상 접근 상실 전 초안');
+    act(() => button('결정 기록').click());
+
+    await waitFor(() => expect(document.body.textContent).toContain('VF 검토 항목을 찾을 수 없거나 읽을 수 없습니다.'));
+    expect(document.querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('VF 결정 필요');
+    expect(document.body.textContent).not.toContain('같은 요청 다시 확인');
+
+    act(() => button('다시 시도').click());
+    await waitFor(() => expect(reasonInput().value).toBe(''));
+  });
+
+  it('F2: a re-record whose reply is lost offers only the same-request retry once the detail version rises', async () => {
+    let phase: 'initial' | 'conflict' | 'landed' = 'initial';
+    let sends = 0;
+    const host = mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        const current = phase === 'initial'
+          ? detail('VF-002')
+          : phase === 'conflict'
+            ? detail('VF-002', {
+              pending: false, waitingReason: null, decisionVersion: 1,
+              currentDecision: { decisionId: OTHER_USER, choice: 'reject', actor: { id: OTHER_USER, displayName: '이검토' }, recordedAt: AT, version: 1 },
+              reason: '먼저 거절',
+            })
+            : detail('VF-002', {
+              pending: false, waitingReason: null, decisionVersion: 2,
+              currentDecision: { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 2 },
+              reason: '내 확인 사유',
+            });
+        return ok(review({ rows: [current], selected: q.params.itemId ? current : null }));
+      },
+      req => {
+        sends++;
+        if (sends === 1) {
+          phase = 'conflict';
+          return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['expectedVersion'], code: 'supersedes_mismatch' }], replayed: false, correlationId: 'c1' };
+        }
+        if (sends === 2) {
+          // The re-record lands on the server, but its reply is lost.
+          phase = 'landed';
+          return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c2', message: 'timeout' };
+        }
+        return { outcome: 'ok', data: { decisionId: req.idempotencyKey, decisionVersion: 2 }, version: null, fieldErrors: [], replayed: true, correlationId: 'c3' };
+      },
+    );
+
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '내 확인 사유');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(document.body.textContent).toContain('이검토가 먼저 ‘거절’로 결정했습니다.'));
+    act(() => button('내 결정으로 다시 기록').click());
+
+    // The Kernel re-reads after `unknown`: the detail now shows version 2 (the lost re-record).
+    await waitFor(() => expect(document.body.textContent).toContain('최신 결정 확인 · 김개발'));
+    await waitFor(() => expect(button('같은 요청 다시 확인')).toBeTruthy());
+    expect(() => button('내 결정으로 다시 기록')).toThrow();
+    expect(() => button('결정 기록')).toThrow();
+
+    act(() => button('같은 요청 다시 확인').click());
+    await waitFor(() => expect(host.actions).toHaveLength(3));
+    expect(host.actions[2]?.idempotencyKey).toBe(host.actions[1]?.idempotencyKey);
+    expect(host.actions[2]?.input).toEqual(host.actions[1]?.input);
+    expect(host.actions[1]?.input).toMatchObject({ expectedVersion: 1, choice: 'confirm', reason: '내 확인 사유' });
+  });
 });

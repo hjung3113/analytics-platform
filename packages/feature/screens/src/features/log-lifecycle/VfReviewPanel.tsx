@@ -18,6 +18,8 @@ const VF_REVIEW_PAGE_SIZE = 25;
 const VF_PENDING_SCAN_LIMIT = 100;
 /** The server's answer to a cursor of another snapshot revision or filter (API doc §Screen queries); the only code that restarts at page one. */
 const CURSOR_INVALID = 'cursor_invalid';
+/** The HTTP adapter's `unknown` message for a 404 write reply: the target is gone or hidden (API doc §Human actions). */
+const WRITE_TARGET_GONE = 'http_404';
 const filters = ['all', 'pending'] as const;
 
 /** Why every VF surface of a target is withdrawn: a read of it was refused, or the whole target answered `ok/null`. */
@@ -81,6 +83,12 @@ function useVfReport(query: ReadState<VfReview>, onWithdraw: (reason: VfBlock) =
 type Browse = { itemId: string; filter: VfFilter; exceptions: VfException[]; cursors: string[]; read: number };
 type ScanState = { fromItemId: string; run: number; cursor: string | null; firstPending: string | null; restarted: boolean };
 type SubmittedDraft = { choice: VfChoice; reason: string; expectedVersion: number; binding: VfBinding };
+type WriteFeedback = { itemId: string; result: WriteResult; submitted: SubmittedDraft };
+
+/** A write reply that says the target itself is gone or hidden: the same withdrawal as a refused or `ok/null` read. */
+function targetGone(result: WriteResult): boolean {
+  return result.outcome === 'not_found' || (result.outcome === 'unknown' && result.message === WRITE_TARGET_GONE);
+}
 
 /**
  * The VF tab panel owns its list read: it mounts with the tab, so every entry reads afresh. Each browse step (filter, chip,
@@ -105,7 +113,9 @@ export function VfReviewPanel({ api, ui, target, draftScope, itemId, roundSeq, a
   const [detailRead, setDetailRead] = useState(0);
   const [completion, setCompletion] = useState<VfCompletion | null>(null);
   const [scan, setScan] = useState<ScanState | null>(null);
-  const [writeFeedback, setWriteFeedback] = useState<{ itemId: string; result: WriteResult; submitted: SubmittedDraft } | null>(null);
+  const [writeFeedback, setWriteFeedback] = useState<WriteFeedback | null>(null);
+  // Writes whose outcome is not known yet, per item. Until one settles, its item sends nothing but that request's `retry()`.
+  const [unconfirmed, setUnconfirmed] = useState<Record<string, WriteFeedback>>({});
   const followupRef = useRef<HTMLDivElement | null>(null);
   const [followupJump, setFollowupJump] = useState(0);
   const lastFollowupJump = useRef(0);
@@ -140,6 +150,19 @@ export function VfReviewPanel({ api, ui, target, draftScope, itemId, roundSeq, a
 
   const settleWrite = useCallback((result: WriteResult, targetItemId: string, scope: VfDraftScope, submitted: SubmittedDraft) => {
     if (activeScope.current !== scope) return;
+    if (targetGone(result)) {
+      handleWithdraw('hidden');
+      return;
+    }
+    if (result.outcome === 'unknown') {
+      setUnconfirmed(old => ({ ...old, [targetItemId]: { itemId: targetItemId, result, submitted } }));
+      return;
+    }
+    setUnconfirmed(old => {
+      if (!(targetItemId in old)) return old;
+      const { [targetItemId]: _settled, ...rest } = old;
+      return rest;
+    });
     if (result.outcome === 'ok') {
       deleteVfDraft(scope, targetItemId);
       setWriteFeedback(null);
@@ -161,7 +184,7 @@ export function VfReviewPanel({ api, ui, target, draftScope, itemId, roundSeq, a
       step({});
       return;
     }
-    if (result.outcome === 'forbidden' || result.outcome === 'not_found') {
+    if (result.outcome === 'forbidden') {
       deleteVfDraft(scope, targetItemId);
       setWriteFeedback({ itemId: targetItemId, result, submitted });
       setDetailRead(n => n + 1);
@@ -175,9 +198,10 @@ export function VfReviewPanel({ api, ui, target, draftScope, itemId, roundSeq, a
       return;
     }
     setWriteFeedback({ itemId: targetItemId, result, submitted });
-  }, [step]);
+  }, [handleWithdraw, step]);
 
   const submitDecision = useCallback(async (targetItemId: string, choice: VfChoice, reason: string, options: { expectedVersion: number; binding: VfBinding }) => {
+    if (unconfirmed[targetItemId]) return;
     const scope = draftScope;
     const submitted: SubmittedDraft = { choice, reason, expectedVersion: options.expectedVersion, binding: options.binding };
     setWriteFeedback(null);
@@ -202,20 +226,22 @@ export function VfReviewPanel({ api, ui, target, draftScope, itemId, roundSeq, a
       const failure = writeFailure(cause);
       if (failure) settleWrite(failure, targetItemId, scope, submitted);
     }
-  }, [decideAction, draftScope, settleWrite, target.requestId]);
+  }, [decideAction, draftScope, settleWrite, target.requestId, unconfirmed]);
 
-  const retryWrite = useCallback(async () => {
-    if (!writeFeedback?.result.retry) return;
+  /** The write an item's drawer shows: its unconfirmed request first, else the last answered failure. */
+  const feedbackFor = (id: string): WriteFeedback | null => unconfirmed[id] ?? (writeFeedback?.itemId === id ? writeFeedback : null);
+  const retryWrite = useCallback(async (feedback: WriteFeedback | null) => {
+    if (!feedback?.result.retry) return;
     const scope = draftScope;
-    const { itemId: targetItemId, submitted } = writeFeedback;
+    const { itemId: targetItemId, submitted } = feedback;
     try {
-      const next = await writeFeedback.result.retry();
+      const next = await feedback.result.retry();
       settleWrite(next, targetItemId, scope, submitted);
     } catch (cause) {
       const failure = writeFailure(cause);
       if (failure) settleWrite(failure, targetItemId, scope, submitted);
     }
-  }, [draftScope, settleWrite, writeFeedback]);
+  }, [draftScope, settleWrite]);
 
   const handleScanPage = useCallback((nextCursor: string, wrap: string | null) => {
     setScan(old => old ? { ...old, cursor: nextCursor, firstPending: wrap } : null);
@@ -223,22 +249,29 @@ export function VfReviewPanel({ api, ui, target, draftScope, itemId, roundSeq, a
   const handleScanRestart = useCallback(() => {
     setScan(old => old && !old.restarted ? { ...old, run: old.run + 1, cursor: null, firstPending: null, restarted: true } : null);
   }, []);
-  const handleScanDone = useCallback((fromItemId: string, nextItemId: string | null) => {
+  /** `remaining` is `counts.pending` of the scan's latest read; only 0 there may claim that nothing is left. */
+  const handleScanDone = useCallback((fromItemId: string, nextItemId: string | null, remaining: number) => {
     setScan(null);
+    // The next item may be the just-decided one (pending again after a remerge), so the detail always reads afresh.
+    setDetailRead(n => n + 1);
     if (nextItemId) {
       setCompletion({ itemId: nextItemId, status: 'next' });
       setBrowse(old => ({ itemId: nextItemId, filter: 'pending', exceptions: [], cursors: [], read: old.read + 1 }));
       onItem(nextItemId);
     } else {
-      setCompletion({ itemId: fromItemId, status: 'done' });
-      setDetailRead(n => n + 1);
+      setCompletion({ itemId: fromItemId, status: remaining === 0 ? 'done' : 'saved' });
       setBrowse(old => ({ ...old, read: old.read + 1 }));
     }
   }, [onItem]);
-  const handleScanError = useCallback(() => {
+  // The write already succeeded: keep its receipt with the scan failure and offer a scan-only retry.
+  const handleScanError = useCallback((fromItemId: string) => {
     setScan(null);
+    setCompletion({ itemId: fromItemId, status: 'scanFailed' });
     setDetailRead(n => n + 1);
     setBrowse(old => ({ ...old, read: old.read + 1 }));
+  }, []);
+  const retryScan = useCallback((fromItemId: string) => {
+    setScan(old => ({ fromItemId, run: (old?.run ?? 0) + 1, cursor: null, firstPending: null, restarted: false }));
   }, []);
 
   const goToFollowup = useCallback(() => {
@@ -255,6 +288,7 @@ export function VfReviewPanel({ api, ui, target, draftScope, itemId, roundSeq, a
   ], []);
 
   const linked = !!itemId && drawerAvailable;
+  const itemFeedback = feedbackFor(itemId);
   return <div className="grid min-w-0 grid-cols-1 gap-3 break-keep" data-testid="vf-review-items">
     <VfListRead key={browse.read} api={api} params={{ ...target, limit: VF_REVIEW_PAGE_SIZE, filter, exceptions, ...(cursor ? { cursor } : {}) }}
       paged={cursor !== undefined} onAnswer={onAnswer} onWithdraw={handleWithdraw} onRestart={restart}>{data => {
@@ -291,11 +325,12 @@ export function VfReviewPanel({ api, ui, target, draftScope, itemId, roundSeq, a
     {linked ? <SelectedVfReview key={`${itemId}:${detailRead}`} api={api} ui={ui} target={target} draftScope={draftScope}
       itemId={itemId} roundSeq={roundSeq} attemptNo={attemptNo} ruleLabels={ruleLabels} opener={opener}
       pending={decideAction.pending || scan !== null}
-      writeResult={writeFeedback?.itemId === itemId ? writeFeedback.result : null}
+      writeResult={itemFeedback?.result ?? null}
       completion={completion?.itemId === itemId ? completion : null}
       QueueReturnLink={QueueReturnLink}
       onSubmit={(choice, reason, options) => { void submitDecision(itemId, choice, reason, options); }}
-      onRetryWrite={() => { void retryWrite(); }}
+      onRetryWrite={() => { void retryWrite(itemFeedback); }}
+      onRetryScan={() => retryScan(itemId)}
       onGoToFollowup={goToFollowup}
       onClose={() => updateItem('')} onOpenRule={onOpenRule} onWithdraw={handleWithdraw} /> : null}
   </div>;
@@ -304,8 +339,8 @@ export function VfReviewPanel({ api, ui, target, draftScope, itemId, roundSeq, a
 /** Scans refreshed pending pages (ascending `itemId`) after a save to open the next pending item, wrapping once. */
 function VfNextPendingScan({ api, target, fromItemId, cursor, firstPending, restarted, onPage, onRestart, onDone, onError, onWithdraw }: {
   api: LifecycleApi; target: VfTarget; fromItemId: string; cursor: string | null; firstPending: string | null; restarted: boolean;
-  onPage(nextCursor: string, wrap: string | null): void; onRestart(): void; onDone(fromItemId: string, nextItemId: string | null): void;
-  onError(): void; onWithdraw(reason: VfBlock): void;
+  onPage(nextCursor: string, wrap: string | null): void; onRestart(): void; onDone(fromItemId: string, nextItemId: string | null, remaining: number): void;
+  onError(fromItemId: string): void; onWithdraw(reason: VfBlock): void;
 }) {
   const query = api.useRead<VfReview>('vfReviewItems', {
     ...target, filter: 'pending', limit: VF_PENDING_SCAN_LIMIT, ...(cursor ? { cursor } : {}),
@@ -315,14 +350,14 @@ function VfNextPendingScan({ api, target, fromItemId, cursor, firstPending, rest
     if (blocked) return;
     if (query.status === 'error') {
       if (cursor && query.code === CURSOR_INVALID && !restarted) onRestart();
-      else onError();
+      else onError(fromItemId);
       return;
     }
     if (query.status !== 'done' || !query.data) return;
     const found = nextPendingInPage(query.data.rows, fromItemId, firstPending);
-    if (found.nextAfter) { onDone(fromItemId, found.nextAfter); return; }
+    if (found.nextAfter) { onDone(fromItemId, found.nextAfter, query.data.counts.pending); return; }
     if (query.data.nextCursor && query.data.rows.length > 0) { onPage(query.data.nextCursor, found.firstPending); return; }
-    onDone(fromItemId, found.firstPending);
+    onDone(fromItemId, found.firstPending, query.data.counts.pending);
   }, [blocked, query.status, query.data, query.code, cursor, restarted, fromItemId, firstPending, onPage, onRestart, onDone, onError]);
   return null;
 }
@@ -351,12 +386,12 @@ export function VfWithdrawn({ reason, retry }: { reason: VfBlock; retry(): void 
 }
 
 /** A fresh protected read on every open. A refusal or a hidden target here withdraws the whole target, not just the drawer. */
-function SelectedVfReview({ api, ui, target, draftScope, itemId, roundSeq, attemptNo, ruleLabels, opener, pending, writeResult, completion, QueueReturnLink, onSubmit, onRetryWrite, onGoToFollowup, onClose, onOpenRule, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
+function SelectedVfReview({ api, ui, target, draftScope, itemId, roundSeq, attemptNo, ruleLabels, opener, pending, writeResult, completion, QueueReturnLink, onSubmit, onRetryWrite, onRetryScan, onGoToFollowup, onClose, onOpenRule, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
   target: VfTarget; draftScope: VfDraftScope; itemId: string; roundSeq: number; attemptNo?: number | undefined; ruleLabels: Record<string, string>;
   opener: RefObject<HTMLElement | null>; pending: boolean; writeResult: WriteResult | null; completion: VfCompletion | null;
   QueueReturnLink?: ScreenProps['QueueReturnLink'] | undefined;
   onSubmit(choice: VfChoice, reason: string, options: { expectedVersion: number; binding: VfBinding }): void;
-  onRetryWrite(): void; onGoToFollowup(): void;
+  onRetryWrite(): void; onRetryScan(): void; onGoToFollowup(): void;
   onClose(): void; onOpenRule(id: string): void; onWithdraw(reason: VfBlock): void;
 }) {
   const query = api.useRead<VfReview>('vfReviewItems', { ...target, itemId, limit: 1 });
@@ -381,13 +416,29 @@ function SelectedVfReview({ api, ui, target, draftScope, itemId, roundSeq, attem
       return <p role="status" className="text-sm text-text-secondary">{copy.notFound}</p>;
     }
     let completionNode: ReactNode = null;
-    if (completion) {
-      completionNode = <div role="status"><Callout tone="emerald" size="compact" title={completion.status === 'next' ? copy.nextItem : copy.resultSaved}>
-        {completion.status === 'done' ? <div className="flex flex-wrap items-center gap-2">
-          {data.canRequestFollowup === true ? <Button type="button" size="toolbar" variant="secondary" onClick={onGoToFollowup}>{copy.apply}</Button> : null}
-          {QueueReturnLink ? <Button asChild variant="link" size="toolbar"><QueueReturnLink>{copy.returnPending}</QueueReturnLink></Button> : null}
-        </div> : null}
-      </Callout></div>;
+    switch (completion?.status) {
+      case 'next':
+      case 'saved':
+        completionNode = <div role="status"><Callout tone="emerald" size="compact" title={completion.status === 'next' ? copy.nextItem : copy.saved}>{null}</Callout></div>;
+        break;
+      case 'done':
+        completionNode = <div role="status"><Callout tone="emerald" size="compact" title={copy.resultSaved}>
+          <div className="flex flex-wrap items-center gap-2">
+            {data.canRequestFollowup === true ? <Button type="button" size="toolbar" variant="secondary" onClick={onGoToFollowup}>{copy.apply}</Button> : null}
+            {QueueReturnLink ? <Button asChild variant="link" size="toolbar"><QueueReturnLink>{copy.returnPending}</QueueReturnLink></Button> : null}
+          </div>
+        </Callout></div>;
+        break;
+      case 'scanFailed':
+        completionNode = <div role="status"><Callout tone="amber" size="compact" title={copy.saved}>
+          <div className="flex flex-wrap items-center gap-2">
+            <p>{copy.scanFailed}</p>
+            <Button type="button" size="toolbar" variant="secondary" disabled={pending} onClick={onRetryScan}>{copy.scanRetry}</Button>
+          </div>
+        </Callout></div>;
+        break;
+      case undefined:
+        break;
     }
     return ui.drawer({
       id: itemId, title: copy.drawerTitle, subtitle: copy.drawerSubtitle(roundSeq, attemptNo), returnFocusRef: opener, requestClose: onClose,

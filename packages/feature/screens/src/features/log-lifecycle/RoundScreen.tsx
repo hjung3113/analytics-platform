@@ -16,7 +16,7 @@ import { Diagnostics } from './Diagnostics';
 import { diagnosticCopy } from './Diagnostics.messages';
 import { pageCopy } from './messages';
 import { VfReviewPanel, VfWithdrawn, overviewOf, useVfAccess, withdrawal } from './VfReviewPanel';
-import { clearVfDraftsForRequest, pruneVfDraftsForSession } from './VfReviewDrafts';
+import { clearVfDraftsForRequest, keepOnlyVfDraftTarget, pruneVfDraftsForSession } from './VfReviewDrafts';
 import { vfCopy } from './VfReview.messages';
 import type { VfOverview, VfReview } from './VfReview.types';
 
@@ -125,10 +125,12 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const vfSessionGen = props.sessionGeneration ?? props.actorId;
   const vfWorkspaceId = props.workspaceId ?? 'default';
   const vfDraftScope = useMemo(
-    () => ({ sessionGeneration: vfSessionGen, workspaceId: vfWorkspaceId, requestId }),
-    [vfSessionGen, vfWorkspaceId, requestId],
+    () => ({ sessionGeneration: vfSessionGen, workspaceId: vfWorkspaceId, requestId, attemptId: vfTarget.attemptId }),
+    [vfSessionGen, vfWorkspaceId, requestId, vfTarget.attemptId],
   );
   useLayoutEffect(() => { pruneVfDraftsForSession(vfSessionGen); }, [vfSessionGen]);
+  // This Round owner outlives the VF tab: a new complete target ends the drafts of every other one (A → B → A restores none).
+  useLayoutEffect(() => { if (canReadVf) keepOnlyVfDraftTarget(vfDraftScope); }, [canReadVf, vfDraftScope]);
   useLayoutEffect(() => { if (vfAccess.withdrawn && requestId) clearVfDraftsForRequest(vfDraftScope); }, [vfAccess.withdrawn, requestId, vfDraftScope]);
   // Outside the VF tab one small protected read feeds the badge and summaries; inside it they show the tab's own answer, so
   // they always match the table. Leaving the tab re-enables this read, which then starts with no prior answer.
