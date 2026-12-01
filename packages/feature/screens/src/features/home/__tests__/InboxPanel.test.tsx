@@ -16,6 +16,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { registerNotificationAdminRecheck } from '../../../lib/api/notifications';
 import { HOME_INBOX_COPY } from '../../../lib/copy/home';
 import { type HostSeam, HostSeamProvider } from '../../../lib/host/host-seam';
 import { tanstackHost } from '../../../test/host-adapters/lib/host/tanstack-host';
@@ -206,7 +207,7 @@ function installNotificationFetch(
   return { calls, fetchMock, releaseHeldListRequest: () => releaseHeldListRequest?.() };
 }
 
-function renderInbox() {
+function renderInbox({ featureHooks = false }: { featureHooks?: boolean } = {}) {
   const root = createRootRoute({ component: () => <Outlet /> });
   const home = createRoute({
     getParentRoute: () => root,
@@ -226,6 +227,8 @@ function renderInbox() {
   });
   const push = vi.spyOn(router.history, 'push');
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The feature client's notification-read hook (#3407), on this no-retry test client.
+  if (featureHooks) registerNotificationAdminRecheck(queryClient);
   render(
     <QueryClientProvider client={queryClient}>
       <HostSeamProvider value={tanstackHost}>
@@ -269,6 +272,14 @@ describe('notificationTarget', () => {
 });
 
 describe('InboxPanel', () => {
+  it('passes each list response to the client notification-read hook, which rechecks workspace admin on a revocation (#3407)', async () => {
+    const { calls } = installNotificationFetch([
+      makeNotification({ event_type: 'permission_grant.revoked', subject_type: 'permission_grant', detail: { permission_grant_id: NOTIFICATION_ID } }),
+    ]);
+    renderInbox({ featureHooks: true });
+    await waitFor(() => expect(calls.some(({ path }) => path.includes('/me/permissions/check'))).toBe(true));
+  });
+
   it('adds a resolved actor and event state without showing actor IDs', async () => {
     const { calls } = installNotificationFetch(
       [

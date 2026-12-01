@@ -142,13 +142,13 @@ export function InboxPanel({
   const list = useInfiniteQuery({
     queryKey: [...notificationsQueryKey, 'list', recent ? 'recent' : filter] as const,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) =>
+    queryFn: ({ pageParam, signal, meta }) =>
       fetchNotifications({
         ...(recent ? { limit: 10 } : {}),
         ...(filter === 'unread' ? { unread: true } : {}),
         ...(pageParam !== undefined ? { cursor: pageParam } : {}),
         signal,
-        client: queryClient,
+        meta,
       }),
     getNextPageParam: (lastPage) =>
       !recent && lastPage.page.has_more ? lastPage.page.cursor : undefined,

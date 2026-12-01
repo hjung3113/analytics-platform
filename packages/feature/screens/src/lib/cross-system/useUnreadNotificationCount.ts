@@ -1,12 +1,18 @@
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 
-import { fetchUnreadNotificationCount, notificationsQueryKey } from '../api/notifications';
+import { fetchNotifications, notificationsQueryKey } from '../api/notifications';
 import { shouldRefetchOnFocus } from '../query/query-client';
+
+/** The badge reads the one-item response through the client's notification-read hook (#3407); observers select the count. */
+export const unreadNotificationCountQueryOptions = queryOptions({
+  queryKey: [...notificationsQueryKey, 'unread-count'] as const,
+  queryFn: ({ signal, meta }) => fetchNotifications({ unread: true, limit: 1, signal, meta }),
+  select: (response) => response.unread_count,
+});
 
 export function useUnreadNotificationCount(options: { enabled?: boolean } = {}) {
   const query = useQuery({
-    queryKey: [...notificationsQueryKey, 'unread-count'] as const,
-    queryFn: ({ signal }) => fetchUnreadNotificationCount({ signal }),
+    ...unreadNotificationCountQueryOptions,
     refetchInterval: 60_000,
     retry: false,
     // The actor's own unread rows, independent of any withdrawable permission, read on every page: a tab return reads it
