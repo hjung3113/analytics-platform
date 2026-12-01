@@ -10,9 +10,11 @@
 //           count, a force-push does not erase them) → fails unless the PR body has a `Round cap: <who> — <revert | split | 질문 #n>` line.
 //           A commit whose title fixes review round 2 or later (`리뷰 2회차`, `review round 2`) is an unreviewed third round at any push
 //           count → fails unless that line is the lead's or the owner's (`Round cap: lead — …` / `Round cap: owner — …`).
-//   scope   every issue the PR closes (`Closes|Fixes|Resolves #n` in the body, or `type(#n)` in the title) must be listed in `## 범위` of the
-//           newest `.planning/releases/v<semver>.md` on the base branch → fails unless the PR carries `owner-ok:scope`. A PR whose head adds
-//           numbers to that section needs the same label. No release file or no `## 범위` section → fails (the owner picks the scope first).
+//   scope   every issue the PR closes (`Closes|Fixes|Resolves #n` in the body, or `type(#n)` in the title) must be listed in `## 범위` of
+//           an open release: any `.planning/releases/v<semver>.md` on the base branch whose `v<semver>` tag does not exist yet (#3377; two
+//           releases overlap until the older one is tagged, so the scope is the union of their sections) → fails unless the PR carries
+//           `owner-ok:scope`. A PR whose head adds numbers to any open release's section needs the same label. No untagged release file or
+//           no `## 범위` section in any of them → fails (the owner picks the scope first).
 //   budget  raising either number in .github/ci-budget.json requires the ci-budget-ok label; deletion or invalid values always fail.
 //   menu    editing a menus/<system>/<group> or platform/<feature> "version" line or CHANGELOG.md fails unless that PR also deletes one
 //           changes/<issue>.md of the same menu (the release fold). An added, removed or unedited moved menu and an ap.sdk-only
@@ -27,9 +29,9 @@
 //   node .github/scripts/pr-guard.mjs --self-test  pure decisions only, no network
 //   node .github/scripts/pr-guard.mjs --local [--base <ref>] [--body-file <path>] [--title <text>] [--labels <a,b>]
 //       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
-//       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the release file on <ref>, and the title from
+//       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the untagged release files on <ref>, and the title from
 //       the last commit unless given. Rounds counts no pushes (only the review-round fix commits); labels are the ones you expect the PR to carry.
-//       Inputs CI has and git lacks: the docs line rule is applied as to a PR opened now (an older PR may be exempt in CI), and the CI
+//       Inputs CI has and git lacks: open releases are judged by the local tags (`git fetch --tags` when a release was just tagged); the docs line rule is applied as to a PR opened now (an older PR may be exempt in CI), and the CI
 //       budget compares against the merge-base, not the PR's recorded base SHA. A difference there is decided by the CI run.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -161,11 +163,26 @@ export function scopeIssues(markdown) {
   return out;
 }
 
-/** Newest release file name among a directory listing, or null. */
-export function newestReleaseFile(names) {
-  const parsed = names.map((n) => ({ n, v: n.match(RELEASE_FILE) })).filter((x) => x.v);
+/**
+ * Release files still taking merges, newest first: every `v<semver>.md` in the listing whose exact `v<semver>` tag is not among `tags` (#3377).
+ * A release closes when its tag is pushed (lead.md §Slice close), and the next release's file is often written before that, so two
+ * releases overlap; reading only the newest file blocked the older release's open PRs.
+ */
+export function openReleaseFiles(names, tags) {
+  const tagged = new Set(tags);
+  const parsed = names.map((n) => ({ n, v: n.match(RELEASE_FILE) })).filter((x) => x.v && !tagged.has(x.n.slice(0, -'.md'.length)));
   parsed.sort((a, b) => Number(b.v[1]) - Number(a.v[1]) || Number(b.v[2]) - Number(a.v[2]) || Number(b.v[3]) - Number(a.v[3]));
-  return parsed[0]?.n ?? null;
+  return parsed.map((x) => x.n);
+}
+
+/** Union of the `## 범위` issues of the given release texts (null entries skipped), or null when none of them has the section. */
+export function unionScope(texts) {
+  let out = null;
+  for (const text of texts) {
+    const issues = scopeIssues(text);
+    if (issues) out = new Set([...(out ?? []), ...issues]);
+  }
+  return out;
 }
 
 /**
@@ -198,12 +215,13 @@ export function docsVerdict({ body, createdAt, since, startClosed = false }) {
   return { ok, applies: true, answer };
 }
 
-export function summarize({ size, rounds, scope, budget, labelEvents, releaseFile, menuChangelog, docs }) {
+export function summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs }) {
+  const releases = releaseFiles?.length ? releaseFiles.join(' + ') : null;
   const mark = (ok) => (ok ? 'ok' : 'FAIL');
   const rows = [
     `| size | ${mark(size.ok)} | ${size.lines} lines, ${size.files} files (cap ${MAX_LINES}/${MAX_FILES}; ${size.excluded} generated/snapshot/lockfile/release-mechanical excluded)${size.waived ? (labelsNote(size)) : ''} |`,
     `| rounds | ${mark(rounds.ok)} | ${rounds.pushes} pushes (cap ${MAX_PUSHES} without an answer)${rounds.answer ? `, Round cap: ${rounds.answer}` : rounds.over ? ', no `Round cap:` line in the PR body' : ''}${rounds.lateFixes?.length ? `; fix after review round 2${DECIDER.test(rounds.answer ?? '') ? '' : ' needs \`Round cap: lead — …\`'}: ${rounds.lateFixes.map((t) => `«${t.replaceAll('|', '\\|')}»`).join(', ')}` : ''} |`,
-    `| scope | ${mark(scope.ok)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.noSection ? `no \`## 범위\` in ${releaseFile ?? 'any release file'} on the base branch` : `missing from ${releaseFile}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''} |`,
+    `| scope | ${mark(scope.ok)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.noSection ? `no \`## 범위\` in ${releases ?? 'any untagged release file'} on the base branch` : `missing from ${releases}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''} |`,
   ];
   if (docs) {
     const off = {
@@ -332,10 +350,28 @@ function selfTest() {
   assert.equal(scopeIssues('# t\n\n## 소유자 결정\n- #1'), null);
   assert.equal(scopeIssues(null), null);
   assert.deepEqual([...scopeIssues('## 범위\n\n- #2553\n- 표: #2529 #2530\n\n## 범위 밖에서 병합된 것\n#2554')].sort(), [2529, 2530, 2553]);
-  assert.equal(newestReleaseFile(['v0.44.0.md', 'v0.45.0.md', 'v0.9.0.md', 'notes.md']), 'v0.45.0.md');
-  assert.equal(newestReleaseFile(['v0.44.0.md', 'v0.44.10.md', 'v0.44.9.md']), 'v0.44.10.md');
-  assert.equal(newestReleaseFile(['README.md']), null);
+  // open releases (#3377): every release file without its tag, newest first
+  assert.deepEqual(openReleaseFiles(['v0.44.0.md', 'v0.45.0.md', 'v0.9.0.md', 'notes.md'], []), ['v0.45.0.md', 'v0.44.0.md', 'v0.9.0.md']);
+  assert.deepEqual(openReleaseFiles(['v0.44.0.md', 'v0.44.10.md', 'v0.44.9.md'], ['v0.44.9']), ['v0.44.10.md', 'v0.44.0.md'], 'a tagged release is closed');
+  assert.deepEqual(openReleaseFiles(['v0.55.0.md', 'v0.56.0.md'], ['v0.55.0', 'v0.56.0']), [], 'every release tagged: none open');
+  assert.deepEqual(openReleaseFiles(['README.md'], []), []);
+  assert.deepEqual(openReleaseFiles(['v0.55.0.md'], ['sdk-v0.55.0', 'v0.55.0-rc.1']), ['v0.55.0.md'], 'only the exact v<semver> tag closes a release');
+  assert.equal(unionScope([null, '# t']), null, 'no open file has the section');
+  assert.deepEqual([...unionScope(['## 범위\n- #1 #2', null, '## 범위\n- #3'])].sort(), [1, 2, 3]);
+  {
+    // Two releases overlap: v0.55.0 (untagged) and v0.56.0 both take merges; v0.54.0 is tagged.
+    const files = { 'v0.54.0.md': '## 범위\n- #10', 'v0.55.0.md': '## 범위\n- #20', 'v0.56.0.md': '## 범위\n- #30' };
+    const open = openReleaseFiles(Object.keys(files), ['v0.54.0']);
+    const scope = unionScope(open.map((name) => files[name]));
+    const closing = (n) => scopeVerdict({ closes: [n], baseScope: scope, headScope: scope, labels: [] }).ok;
+    assert.equal(closing(20), true, 'an issue of the older open release passes');
+    assert.equal(closing(30), true, 'an issue of the newer open release passes');
+    assert.equal(closing(10), false, 'an issue only in a tagged release fails');
+    const grown = unionScope(['## 범위\n- #20 #21', files['v0.56.0.md']]);
+    assert.deepEqual(scopeVerdict({ closes: [20], baseScope: scope, headScope: grown, labels: [] }).grew, [21], 'adding to any open release needs the label');
+  }
   // scope verdict
+  const guardBaseFor = (releaseFiles) => ({ size: sizeVerdict([], []), rounds: roundsVerdict(1, ''), labelEvents: [], releaseFiles });
   assert.equal(scopeBaseRef({ base: { ref: 'main', sha: '5f443aeff4ab' } }), 'main', 'scope reads the base branch tip, not the base.sha frozen at PR open');
   const base = new Set([2553, 2529]);
   assert.equal(scopeVerdict({ closes: [2529], baseScope: base, headScope: base, labels: [] }).ok, true);
@@ -348,15 +384,17 @@ function selfTest() {
   assert.equal(scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [] }).ok, false, 'no section fails even without an issue');
   assert.equal(scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [SCOPE_LABEL] }).ok, true);
   // summary renders every row
-  const text = summarize({ size: sizeVerdict([f('a.ts', 401, 0)], []), rounds: roundsVerdict(4, ''), scope: scopeVerdict({ closes: [1], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFile: 'v0.44.0.md' });
+  const text = summarize({ size: sizeVerdict([f('a.ts', 401, 0)], []), rounds: roundsVerdict(4, ''), scope: scopeVerdict({ closes: [1], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] });
   assert.match(text, /\| size \| FAIL \| 401 lines/);
-  assert.match(summarize({ size: sizeVerdict([f('a.ts', 401, 0)], [], 'Size: lead — simple'), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFile: 'v0.44.0.md' }), /\| size \| ok \| 401 lines.*Size: lead — simple \|/);
+  assert.match(summarize({ size: sizeVerdict([f('a.ts', 401, 0)], [], 'Size: lead — simple'), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }), /\| size \| ok \| 401 lines.*Size: lead — simple \|/);
   assert.match(text, /\| rounds \| FAIL \| 4 pushes/);
-  assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(2, '', ['fix(#1): 리뷰 2회차 — a|b']), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFile: 'v0.44.0.md' }),
+  assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(2, '', ['fix(#1): 리뷰 2회차 — a|b']), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }),
     /\| rounds \| FAIL \| 2 pushes .*; fix after review round 2 needs `Round cap: lead — …`: «fix\(#1\): 리뷰 2회차 — a\\\|b» \|/);
-  assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(2, 'Round cap: lead — split: #9', ['fix(#1): 리뷰 2회차 — a']), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFile: 'v0.44.0.md' }),
+  assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(2, 'Round cap: lead — split: #9', ['fix(#1): 리뷰 2회차 — a']), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }),
     /\| rounds \| ok \| .*Round cap: lead — split: #9; fix after review round 2: «fix\(#1\): 리뷰 2회차 — a» \|/);
   assert.match(text, /\| scope \| FAIL \| closes #1; missing from v0\.44\.0\.md: #1/);
+  assert.match(summarize({ ...guardBaseFor(['v0.56.0.md', 'v0.55.0.md']), scope: scopeVerdict({ closes: [9], baseScope: new Set([1]), headScope: new Set([1]), labels: [] }) }), /missing from v0\.56\.0\.md \+ v0\.55\.0\.md: #9/, 'every open release is named');
+  assert.match(summarize({ ...guardBaseFor([]), scope: scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [] }) }), /no `## 범위` in any untagged release file/);
   const menuFragment = (n) => ({ filename: `menus/mars/hw-time/changes/${n}.md`, additions: 0, deletions: 3, status: 'removed' });
   const versionPatch = '@@ -3 +3 @@\n-  "version": "0.11.34",\n+  "version": "0.11.35",\n';
   const row = (filename, status, patch, additions = 1, deletions = 1) => ({ filename, status, patch, additions, deletions });
@@ -379,8 +417,8 @@ function selfTest() {
   assert.deepEqual(menuChangelogVerdict([row('platform/home/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]).menus, ['platform/home']);
   assert.equal(menuOk([row('platform/home/CHANGELOG.md', 'modified', '@@\n-a\n+b\n'), { filename: 'platform/home/changes/2.md', status: 'removed', additions: 0, deletions: 2 }]), true);
   assert.equal(sizeVerdict([{ filename: 'platform/home/changes/2.md', status: 'removed', additions: 0, deletions: 2 }], []).files, 0);
-  assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFile: 'v0.44.0.md', menuChangelog: menuChangelogVerdict([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]) }), /\| menu changelog \| FAIL \| menus\/mars\/hw-time .*menus\/AGENTS\.md/);
-  const guardBase = { size: sizeVerdict([], []), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFile: 'v0.44.0.md' };
+  assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'], menuChangelog: menuChangelogVerdict([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]) }), /\| menu changelog \| FAIL \| menus\/mars\/hw-time .*menus\/AGENTS\.md/);
+  const guardBase = { size: sizeVerdict([], []), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] };
   const docsAt = (body, createdAt = '2026-12-02T00:00:00Z', since = '2026-12-01T00:00:00Z') => docsVerdict({ body, createdAt, since });
   assert.equal(docsAt('no line', '2026-12-02T00:00:00Z', null).ok, true, 'rule off until DOCS_LINE_FROM_PR merges');
   assert.equal(docsAt('no line', '2026-11-30T00:00:00Z').ok, true, 'a PR opened before the rule passes');
@@ -453,9 +491,11 @@ async function main() {
     .filter((r) => r.head_repository?.full_name === pr.head.repo?.full_name && r.created_at >= pr.created_at);
   const baseRef = encodeURIComponent(scopeBaseRef(pr));
   const dir = await api(`/repos/${repo}/contents/.planning/releases?ref=${baseRef}`).catch(() => []);
-  const releaseFile = newestReleaseFile((Array.isArray(dir) ? dir : []).map((e) => e.name));
-  const baseText = releaseFile ? await api(`/repos/${repo}/contents/.planning/releases/${releaseFile}?ref=${baseRef}`, { raw: true }) : null;
-  const headText = releaseFile ? await api(`/repos/${repo}/contents/.planning/releases/${releaseFile}?ref=${pr.head.sha}`, { raw: true }) : null;
+  const tags = (await paged(`/repos/${repo}/git/matching-refs/tags/v`)).map((r) => r.ref.replace(/^refs\/tags\//, ''));
+  const releaseFiles = openReleaseFiles((Array.isArray(dir) ? dir : []).map((e) => e.name), tags);
+  const releaseText = (name, ref) => api(`/repos/${repo}/contents/.planning/releases/${name}?ref=${ref}`, { raw: true });
+  const baseTexts = await Promise.all(releaseFiles.map((name) => releaseText(name, baseRef)));
+  const headTexts = await Promise.all(releaseFiles.map((name) => releaseText(name, pr.head.sha)));
   const labelEvents = (await paged(`/repos/${repo}/issues/${n}/events`))
     .filter((e) => e.event === 'labeled' && (e.label?.name?.startsWith('owner-ok:') || e.label?.name === BUDGET_LABEL))
     .map((e) => ({ label: e.label.name, actor: e.actor?.login ?? '?', at: e.created_at }));
@@ -465,9 +505,9 @@ async function main() {
   const docs = docsVerdict({ body: pr.body, createdAt: pr.created_at, since: docsFrom.merged_at, startClosed: docsFrom.state === 'closed' });
   const size = sizeVerdict(files, labels, pr.body);
   const rounds = roundsVerdict(runs.length, pr.body, commits.map((c) => c.commit.message.split('\n')[0]));
-  const scope = scopeVerdict({ closes: closingIssues(pr.title, pr.body), baseScope: scopeIssues(baseText), headScope: scopeIssues(headText), labels });
+  const scope = scopeVerdict({ closes: closingIssues(pr.title, pr.body), baseScope: unionScope(baseTexts), headScope: unionScope(headTexts), labels });
   const menuChangelog = menuChangelogVerdict(files);
-  const text = summarize({ size, rounds, scope, budget, labelEvents, releaseFile, menuChangelog, docs });
+  const text = summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs });
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   if (!(size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok)) {
@@ -509,8 +549,9 @@ function local(argv) {
     const result = spawnSync('git', ['show', `${ref}:${path}`], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
     return result.status === 0 ? result.stdout : null;
   };
-  const releaseFile = newestReleaseFile(git(['ls-tree', '--name-only', base, '.planning/releases/']).split('\n').map((p) => p.replace(/^.*\//, '')));
-  const releasePath = releaseFile && `.planning/releases/${releaseFile}`;
+  const tags = git(['tag', '--list', 'v*']).split('\n').filter(Boolean);
+  const releaseFiles = openReleaseFiles(git(['ls-tree', '--name-only', base, '.planning/releases/']).split('\n').map((p) => p.replace(/^.*\//, '')), tags);
+  const releaseTexts = (ref) => releaseFiles.map((name) => show(ref, `.planning/releases/${name}`));
   let budget;
   if (files.some((file) => file.filename === BUDGET_FILE || file.previous_filename === BUDGET_FILE)) {
     const read = (ref) => { const text = show(ref, BUDGET_FILE); return text === null ? null : JSON.parse(text); };
@@ -521,9 +562,9 @@ function local(argv) {
   const docs = docsVerdict({ body, createdAt: new Date().toISOString(), since: '1970-01-01T00:00:00Z' });
   const size = sizeVerdict(files, labels, body);
   const rounds = roundsVerdict(0, body, titles);
-  const scope = scopeVerdict({ closes: closingIssues(title, body), baseScope: scopeIssues(releasePath && show(base, releasePath)), headScope: scopeIssues(releasePath && show('HEAD', releasePath)), labels });
+  const scope = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts('HEAD')), labels });
   const menuChangelog = menuChangelogVerdict(files);
-  console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFile, menuChangelog, docs }));
+  console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFiles, menuChangelog, docs }));
   if (!bodyFile) console.error('pr-guard --local: no --body-file, so the Size, Round cap and 고친 문서 lines were read from an empty body');
   const ok = size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok;
   if (!ok) console.error('pr-guard --local: FAIL. Fix the PR body or the diff before the push; rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.');
