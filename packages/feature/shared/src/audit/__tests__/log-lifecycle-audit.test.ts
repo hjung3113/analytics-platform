@@ -97,6 +97,12 @@ describe('VF follow-up audit detail schemas', () => {
     expect(schema.safeParse({ ...common, kind: 'remerge', decisionSetDigest: 'a'.repeat(64) }).success).toBe(false);
   });
 
+  it('rejects an apply audit digest with a trailing newline', () => {
+    const schema = AUDIT_EVENT_DETAIL_SCHEMAS['lifecycle.vf_followup.requested'];
+    const detail = { followupId: ID, kind: 'apply', verdictRevision: 'rev-1', decisionSetDigest: `${'a'.repeat(64)}\n` };
+    expect(schema.safeParse(detail).success).toBe(false);
+  });
+
   it('accepts unchanged only on a successful remerge', () => {
     const schema = AUDIT_EVENT_DETAIL_SCHEMAS['lifecycle.vf_followup.completed'];
     const common = { kind: 'remerge', state: 'succeeded', attemptNo: 1, late: false, unchanged: true };

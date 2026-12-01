@@ -9,8 +9,9 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
-import type { IssueState } from '../domain/validation-issue-states.js';
+import { ISSUE_STATES, LEGAL_ISSUE_PAIRS, type IssueState } from '../domain/validation-issue-states.js';
 import { createValidationIssueService } from '../validation-issue-service.js';
+import { expectInstalledGuardPairs } from './state-guard-pairs.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -348,6 +349,49 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     };
     const trigger = (message: RegExp) => ({ code: '23514', message: expect.stringMatching(message) as unknown });
     const check = (name: string) => ({ code: '23514', constraint: `validation_issue_transition_${name}_check` });
+
+    it('matches the installed issue guard pair list to the domain table', async () => {
+      await expectInstalledGuardPairs(migrate.pool, 'log_lifecycle.validation_issue_transition_guard()', 'LEGAL_ISSUE_PAIRS', LEGAL_ISSUE_PAIRS);
+    });
+
+    it('accepts every legal pair and rejects terminal reopen and skipped investigation', async () => {
+      const paths: Record<IssueState, IssueState[]> = {
+        reported: [], investigating: ['investigating'], fix_requested: ['investigating', 'fix_requested'],
+        vendor_inquiry: ['investigating', 'vendor_inquiry'], on_hold: ['investigating', 'on_hold'],
+        fix_verified: ['investigating', 'fix_requested', 'fix_verified'], by_design: ['investigating', 'by_design'],
+        waived: ['investigating', 'waived'], dismissed: ['dismissed'],
+      };
+      const disallowed: Partial<Record<IssueState, IssueState>> = {
+        reported: 'fix_requested', fix_requested: 'dismissed', by_design: 'investigating',
+        waived: 'investigating', dismissed: 'investigating',
+      };
+      for (const from of ISSUE_STATES) {
+        const destinations = [...LEGAL_ISSUE_PAIRS[from]];
+        const illegal = disallowed[from];
+        if (illegal) destinations.push(illegal);
+        for (const to of destinations) {
+          const issueId = await newIssue();
+          async function insertStep(source: IssueState, destination: IssueState, seq: number) {
+            const fields = await stepInput(issueId, source, destination, seq, admin);
+            return put({ workspace_id: WORKSPACE, project_id: projectId, issue_id: issueId, actor_id: admin.id,
+              seq, from_state: source, to_state: destination, reason: fields.reason ?? 'fixture', assignee_actor_id: admin.id,
+              basis_comment_id: fields.basisCommentId ?? null, occurrence_id: fields.occurrenceId ?? null });
+          }
+          let previous: IssueState = 'reported';
+          const path = paths[from];
+          for (const [index, state] of path.entries()) {
+            await insertStep(previous, state, index + 1);
+            previous = state;
+          }
+          const move = insertStep(from, to, path.length + 1);
+          if (to === illegal) {
+            await expect(move, `${from} → ${to}`).rejects.toMatchObject(trigger(/cannot move/));
+          } else {
+            await expect(move, `${from} → ${to}`).resolves.toMatchObject({ rowCount: 1 });
+          }
+        }
+      }
+    }, 30_000);
     /** A fresh issue with transitions inserted directly up to `fix_requested` (seq 2) or `investigating` (seq 1). */
     async function chain(upTo: 'investigating' | 'fix_requested') {
       const issueId = await newIssue();

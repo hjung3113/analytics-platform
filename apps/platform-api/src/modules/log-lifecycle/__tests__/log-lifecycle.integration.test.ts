@@ -16,6 +16,9 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
+import { LEGAL_STAGE_PAIRS, STAGES } from '../domain/stage-transitions.js';
+
+import { expectInstalledGuardPairs } from './state-guard-pairs.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -192,7 +195,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
 
   // The suite sends more writes than one actor's rate window allows; a 429 would hide the real assertion.
   beforeEach(async () => {
-    await sql('delete from core.rate_limits');
+    await sql('delete from core.rate_limits where key = any($1)', [actorIds.map((id) => `${WORKSPACE_ID}:${id}`)]);
   });
 
   beforeAll(async () => {
@@ -629,6 +632,34 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
   });
 
   describe('walls (platform_app grants, guard triggers)', () => {
+    it('matches the installed project guard pair list to the domain table', async () => {
+      await expectInstalledGuardPairs(migrate.pool, 'log_lifecycle.project_guard()', 'LEGAL_STAGE_PAIRS', LEGAL_STAGE_PAIRS);
+    });
+
+    it('enforces each cross-stage pair on an otherwise valid project', async () => {
+      for (const from of STAGES) {
+        const modelId = await newModel();
+        for (const to of STAGES.filter((stage) => stage !== from)) {
+          const { rows } = await sql(`insert into log_lifecycle.development_project
+            (workspace_id, model_id, kind, stage, owner_actor_id, created_by, updated_by)
+            values ($1, $2, 'new', $3, $4, $4, $4) returning id`, [WORKSPACE_ID, modelId, from, admin.id]);
+          const projectId = rows[0].id as string;
+          try {
+            const update = appSql('update log_lifecycle.development_project set stage = $2, row_version = row_version + 1 where id = $1 returning stage', [projectId, to]);
+            if (LEGAL_STAGE_PAIRS[from].includes(to)) {
+              await expect(update, `${from} → ${to}`).resolves.toMatchObject({ rows: [{ stage: to }] });
+            } else {
+              await expect(update, `${from} → ${to}`).rejects.toMatchObject({
+                code: '23514', message: expect.stringContaining(`cannot move from ${from} to ${to}`),
+              });
+            }
+          } finally {
+            await sql('delete from log_lifecycle.development_project where id = $1', [projectId]);
+          }
+        }
+      }
+    });
+
     it('platform_app cannot UPDATE or DELETE a development_event (no grant)', async () => {
       const project = await makeProject();
       await expect(appSql(`update log_lifecycle.development_event set reason = 'x' where project_id = $1`, [project.id])).rejects.toMatchObject({ code: '42501' });

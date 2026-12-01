@@ -1,5 +1,3 @@
-import { readFileSync, readdirSync } from 'node:fs';
-
 import { describe, expect, it } from 'vitest';
 
 import { LEGAL_STAGE_PAIRS, STAGES, canSetStage, reopenTarget } from '../domain/stage-transitions.js';
@@ -57,26 +55,7 @@ describe('reopenTarget', () => {
   });
 });
 
-describe('LEGAL_STAGE_PAIRS vs the guard trigger SQL (drift)', () => {
-  // The migration that defines `log_lifecycle.project_guard` (its file name is a drizzle-generated tag).
-  const dir = new URL('../../../../migrations/', import.meta.url);
-  const file = readdirSync(dir).find((f) => f.endsWith('.sql') && readFileSync(new URL(f, dir), 'utf8').includes('log_lifecycle.project_guard()'));
-
-  it('finds the migration', () => {
-    expect(file).toBeDefined();
-  });
-
-  it('lists exactly the same from -> to pairs', () => {
-    const sql = readFileSync(new URL(file as string, dir), 'utf8');
-    const block = /-- LEGAL_STAGE_PAIRS begin\n([\s\S]*?)-- LEGAL_STAGE_PAIRS end/.exec(sql)?.[1] ?? '';
-    const fromSql: Record<string, string[]> = {};
-    for (const m of block.matchAll(/OLD\.stage = '(\w+)' AND NEW\.stage IN \(([^)]*)\)/g)) {
-      fromSql[m[1] as string] = [...(m[2] as string).matchAll(/'(\w+)'/g)].map((x) => x[1] as string);
-    }
-    expect(Object.keys(fromSql).sort()).toEqual([...STAGES].filter((s) => LEGAL_STAGE_PAIRS[s].length > 0).sort());
-    for (const stage of STAGES) expect(fromSql[stage], stage).toEqual([...LEGAL_STAGE_PAIRS[stage]]);
-  });
-
+describe('LEGAL_STAGE_PAIRS', () => {
   it('every pair the service can produce is in the table', () => {
     for (const from of STAGES) {
       for (const to of STAGES) {

@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { describe, expect, it } from 'vitest';
-
+import type { vfFollowupRequests } from '../../../db/schema/log-lifecycle.js';
 import {
   applicableVfDecisions, canTransitionVfFollowup, parseVfFollowupCancel, parseVfFollowupCreate,
-  vfDecisionSetDigest, VF_FOLLOWUP_TRANSITIONS,
+  vfDecisionSetDigest, type VfFollowupResultReceipt,
 } from '../domain/vf-followup.js';
+import type { VfReviewSnapshotReceipt } from '../domain/vf-review-snapshot.js';
 
 const requestId = '00000000-0000-4000-8000-00000000000a';
 const firstId = '00000000-0000-4000-8000-000000000001';
@@ -55,13 +55,16 @@ describe('VF follow-up states', () => {
     const actual = states.flatMap((from) => states.filter((to) => canTransitionVfFollowup(from, to)).map((to) => `${from}/${to}`));
     expect(actual.sort()).toEqual([...pairs].sort());
   });
+});
 
-  it('keeps the SQL guard in sync with the domain pairs', () => {
-    const migration = readFileSync(new URL('../../../../migrations/0149_vf_followup_request.sql', import.meta.url), 'utf8');
-    const guard = migration.match(/\(OLD\.state, NEW\.state\) NOT IN \(([\s\S]*?)\n {2}\) THEN/)?.[1] ?? '';
-    const actual = [...guard.matchAll(/\('([a-z]+)', '([a-z]+)'\)/g)].map(([, from, to]) => `${from}/${to}`);
-    expect(actual.sort()).toEqual(VF_FOLLOWUP_TRANSITIONS.map((pair) => pair.join('/')).sort());
-  });
+it('stores and reads both worker response shapes in one follow-up receipt slot', () => {
+  type InsertReceipt = NonNullable<typeof vfFollowupRequests.$inferInsert.resultResponse>;
+  type StoredReceipt = NonNullable<typeof vfFollowupRequests.$inferSelect.resultResponse>;
+  type RemergeSnapshot = VfReviewSnapshotReceipt & { followupId: string };
+  expectTypeOf<VfFollowupResultReceipt>().toExtend<InsertReceipt>();
+  expectTypeOf<RemergeSnapshot>().toExtend<InsertReceipt>();
+  expectTypeOf<Extract<StoredReceipt, { state: string }>>().toEqualTypeOf<VfFollowupResultReceipt>();
+  expectTypeOf<Extract<StoredReceipt, { verdictRevision: string }>>().toEqualTypeOf<RemergeSnapshot>();
 });
 
 describe('VF applicable decisions', () => {

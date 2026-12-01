@@ -11,11 +11,12 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
-import { purgeExpiredIdempotencyKeys } from '../../core/jobs/idempotency-purge.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import type { ActionAnswer } from '../../menu-dispatch/types.js';
 import { currentVfItemDecisions } from '../repositories/vf-item-decisions.js';
 import { insertVfReviewSnapshot } from '../repositories/vf-review-snapshots.js';
+
+import { expectVfResponseBeforeLock } from './vf-test-locks.js';
 
 const workspaceId = process.env.WORKSPACE_ID ?? '';
 const appUrl = process.env.DATABASE_URL ?? '';
@@ -117,7 +118,7 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
     const { rows } = await sql(`select
       (select count(*)::int from log_lifecycle.vf_item_decision where request_id = $1) as decisions,
       (select count(*)::int from log_lifecycle.vf_item_decision_current where request_id = $1) as pointers,
-      (select count(*)::int from core.idempotency_keys where key = $2) as receipts`, [id, key]);
+      (select count(*)::int from core.idempotency_keys where key = $2 and actor_id = any($3)) as receipts`, [id, key, actors]);
     return { ...defined(rows[0]), audit: (await audit(id)).rowCount };
   }
   const noWrite = { decisions: 0, pointers: 0, receipts: 0, audit: 0 };
@@ -141,7 +142,7 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
   }, 60_000);
 
   beforeEach(async () => {
-    await sql('delete from core.rate_limits');
+    await sql('delete from core.rate_limits where key = any($1)', [actors.map((id) => `${workspaceId}:${id}`)]);
   });
 
   afterAll(async () => {
@@ -198,9 +199,15 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
     const trimmed = { ...payload, input: { ...payload.input, reason: '검토 완료' } };
     expect(await answer(trimmed)).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse', data: null, version: null, replayed: false });
     await close(roundId);
+    const otherKey = randomUUID();
+    await sql(`insert into core.idempotency_keys (actor_id, key, request_hash, response_status, response_body, created_at)
+      select actor_id, $1, request_hash, response_status, response_body, now() - interval '25 hours'
+      from core.idempotency_keys where actor_id = $2 and key = $3`, [otherKey, reviewer.id, payload.idempotencyKey]);
     const expire = async () => {
-      await sql("update core.idempotency_keys set created_at = now() - interval '25 hours' where key = $1", [payload.idempotencyKey]);
-      expect(await purgeExpiredIdempotencyKeys({ db: runtime.db })).toEqual({ deleted: 1 });
+      await sql("update core.idempotency_keys set created_at = now() - interval '25 hours' where actor_id = $1 and key = $2", [reviewer.id, payload.idempotencyKey]);
+      await sql("delete from core.idempotency_keys where actor_id = $1 and key = $2 and created_at < now() - interval '24 hours'", [reviewer.id, payload.idempotencyKey]);
+      expect((await sql('select key from core.idempotency_keys where actor_id = $1 and key = $2', [reviewer.id, otherKey])).rows)
+        .toEqual([{ key: otherKey }]);
     };
     await expire();
     expect(await answer(trimmed)).toMatchObject({ outcome: 'ok', replayed: false, data: first.data });
@@ -358,7 +365,7 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
   it.each(['port key', 'Workspace decision ID', 'request', 'item pointer'] as const)(
     'rechecks the capability after waiting on the %s lock',
     async (wait) => {
-      const { requestId } = await fixture();
+      const { requestId, roundId } = await fixture();
       const version = wait === 'item pointer' ? 1 : 0;
       if (version === 1) expect((await answer(body(input(requestId)))).outcome).toBe('ok');
       const payload = body({ ...input(requestId), expectedVersion: version });
@@ -368,14 +375,22 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
         request: ['select id from log_lifecycle.execution_request where id = $1 for update', [requestId]],
         'item pointer': ['select decision_id from log_lifecycle.vf_item_decision_current where request_id = $1 for update', [requestId]],
       } as const;
+      const nextLocks = {
+        'port key': locks['Workspace decision ID'],
+        'Workspace decision ID': locks.request,
+        request: ['select id from log_lifecycle.validation_round where id = $1 for update', [roundId]],
+        'item pointer': ['lock table log_lifecycle.vf_review_snapshot in access exclusive mode', []],
+      } as const;
       const [lockSql, args] = locks[wait];
       let grantRemoved = false;
       try {
-        const result = await whileLocked(lockSql, [...args], 1, () => answer(payload, second.headers), async () => {
-          const removed = await sql('delete from permission.permission_grants where actor_id = $1 and capability = $2', [second.id, capability]);
-          grantRemoved = removed.rowCount === 1;
-          expect(grantRemoved).toBe(true);
-        });
+        const result = await expectVfResponseBeforeLock(migrate.pool, nextLocks[wait],
+          () => whileLocked(lockSql, [...args], 1, () => answer(payload, second.headers), async () => {
+            const removed = await sql('delete from permission.permission_grants where workspace_id = $1 and actor_id = $2 and capability = $3',
+              [workspaceId, second.id, capability]);
+            grantRemoved = removed.rowCount === 1;
+            expect(grantRemoved).toBe(true);
+          }));
         expect(result).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
         expect(await counts(requestId, payload.idempotencyKey)).toEqual({ decisions: version, pointers: version, receipts: 0, audit: version });
       } finally {

@@ -4,7 +4,7 @@
 
 import { z } from 'zod';
 
-import { VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
+import { VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
 
 export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.project.created',
@@ -225,7 +225,7 @@ const followupTarget = {
   verdictRevision: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
 };
 const followupHumanDetail = z.discriminatedUnion('kind', [
-  z.object({ ...followupTarget, kind: z.literal('apply'), decisionSetDigest: z.string().regex(/^[0-9a-f]{64}(?![\s\S])/) }).strict(),
+  z.object({ ...followupTarget, kind: z.literal('apply'), decisionSetDigest: z.string().regex(VF_DIGEST_PATTERN) }).strict(),
   z.object({ ...followupTarget, kind: z.literal('remerge') }).strict(),
 ]);
 const followupAttempt = { kind: z.enum(VF_FOLLOWUP_KINDS), attemptNo: z.number().int().positive().safe() };

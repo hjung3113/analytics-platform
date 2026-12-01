@@ -344,7 +344,7 @@ log-dev (기존 Space)
 | --- | --- |
 | `vf_review_snapshot`과 종속 항목 `vf_review_item` | `(workspace_id, request_id, verdict_revision)`마다 불변인 VF 병합 결과 한 판. 게시한 성공 시도, 선행 revision, 접수 시각과 [입력 매니페스트 및 게시 본문 digest](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)를 남긴다. 항목은 같은 판의 `item_id`마다 하나이며 종류, 분류, 결정 가능·보류, 항목 binding과 근거 참조를 고정한다. 재병합은 같은 요청의 현재 판을 따라 이어지는 새 판을 추가한다. |
 | `vf_item_decision`과 `vf_item_decision_current` | 결정 행은 `(workspace_id, decision_id)`마다 추가 전용이다. 원 요청·항목·제출 binding, 사람·시각, 결정·사유, 직전 결정 ID, 새 버전, 결정 digest 및 원래 접수 결과를 남긴다. 현재 포인터와 증가하는 버전은 `(workspace_id, request_id, item_id)`마다 하나다. 첫 기록 전은 버전 0이다. 새 결정·포인터 갱신·감사는 한 트랜잭션이다. |
-| `vf_followup_request` | 원 검증 요청마다 `queued`·`claimed`를 합쳐 열린 요청이 하나다. 생성 명령 ID·정규화된 입력·요청자·시각·종류(`apply`, `remerge`)·고정 기준 revision과 취소 사람·시각·사유를 남긴다. `apply`는 결정 ID·버전·digest의 집합도 고정한다. 같은 행에서 작업자 Actor·lease·전달 번호와 단일 결과 영수증(정규화 digest·응답·outcome·`unchanged`·`late`)을 관리한다. 재병합 성공은 새 스냅샷 접수 또는 `unchanged`로 기록한다. 새 스냅샷은 같은 Workspace·원 요청의 후속 요청을 FK로 참조한다. |
+| `vf_followup_request` | 원 검증 요청마다 `queued`·`claimed`를 합쳐 열린 요청이 하나다. 생성 명령 ID·정규화된 입력·요청자·시각·종류(`apply`, `remerge`)·고정 기준 revision과 취소 사람·시각·사유를 남긴다. `apply`는 결정 ID·버전·digest의 집합도 고정한다. 같은 행에서 작업자 Actor·lease·전달 번호와 단일 결과 영수증(정규화 digest·응답·outcome·`unchanged`·`late`)을 관리한다. 재병합 성공은 새 스냅샷 접수 또는 `unchanged`로 기록하며 최초 접수 경로의 응답을 같은 영수증에 저장한다. 새 스냅샷은 같은 Workspace·원 요청의 후속 요청을 FK로 참조한다. |
 
 스냅샷 게시, 항목 결정, 후속 요청 생성은 원 검증 요청 단위로 직렬화한다. [API 잠금 순서](../../../architecture/platform-api/api/log-lifecycle.md#human-actions)를 따른다. 관계는 동일 Workspace에서만 성립한다. Gate 결정, 규칙 결과·verdict, 의견과 사람이 등록한 검증 항목은 각각 기존 기록을 사용한다.
 
@@ -367,7 +367,7 @@ log-dev (기존 Space)
 | `claimed` | `cancelled` | 권한 있는 사람이 취소하고 lease를 해제 |
 | `queued`, `expired` | `succeeded`, `failed` | 인수되지 않은 최신 만료 시도의 늦은 결과를 수락하고 `late: true` 감사 |
 
-`succeeded`, `failed`, `cancelled`에서 나가는 전이는 없다. 재병합은 고정 기준과 현재 revision이 일치할 때 `unchanged`로 성공할 수 있다. 이 경우 판을 추가하지 않고 완료 감사에 `unchanged: true`를 기록한다. 앞선 늦은 재병합이 먼저 판을 추가해 기준이 지난 요청은 새 스냅샷 접수가 거절되고 실패 결과로 끝난다. `failureCode`는 `failed` 결과에 필요한 작업자 식별자다. [API의 사유 코드 형식](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)을 만족하는 값의 집합이며 등록되지 않은 값도 받는다. 화면은 미등록 코드에 일반 안내와 식별자를 표시한다.
+`succeeded`, `failed`, `cancelled`에서 나가는 전이는 없다. 재병합은 고정 기준과 현재 revision이 일치할 때 `unchanged`로 성공할 수 있다. 이 경우 판을 추가하지 않고 완료 감사에 `unchanged: true`를 기록한다. 앞선 재병합의 늦은 스냅샷 접수로 현재 판이 바뀌면, 이전 기준을 고정한 후속 재병합의 스냅샷 접수는 거절되고 그 요청은 실패 결과로 끝난다. `failureCode`는 `failed` 결과에 필요한 작업자 식별자다. [API의 사유 코드 형식](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)을 만족하는 값의 집합이며 등록되지 않은 값도 받는다. 화면은 미등록 코드에 일반 안내와 식별자를 표시한다.
 
 ### 유효성 및 목록 파생
 

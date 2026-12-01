@@ -16,7 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupResultReceipt, VfFollowupState, VfFrozenDecision } from '../../modules/log-lifecycle/domain/vf-followup.js';
+import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupReceipt, VfFollowupState, VfFrozenDecision } from '../../modules/log-lifecycle/domain/vf-followup.js';
 import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfArtifactRef, VfReviewItem } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
 import { actors, workspaces } from './core.js';
@@ -861,7 +861,7 @@ export const vfFollowupRequests = logLifecycleSchema.table('vf_followup_request'
   cancelledByActorId: uuid('cancelled_by_actor_id').references(() => actors.id),
   cancelReason: text('cancel_reason'),
   resultDigest: text('result_digest'),
-  resultResponse: jsonb('result_response').$type<VfFollowupResultReceipt>(),
+  resultResponse: jsonb('result_response').$type<VfFollowupReceipt>(),
   resultOutcome: text('result_outcome').$type<'succeeded' | 'failed' | 'unchanged'>(),
   unchanged: boolean('unchanged').notNull().default(false),
   late: boolean('late').notNull().default(false),

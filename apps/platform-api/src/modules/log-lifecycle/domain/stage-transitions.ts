@@ -1,7 +1,7 @@
 // The stage flow of a development project (design §3, #1444 c). Pure. The service (`projectSetStage`, `projectReopen`)
 // and the DB guard trigger `log_lifecycle.project_guard` (migration of #1444 c) use the same table: `LEGAL_STAGE_PAIRS`
 // is the union of both actions and its SQL twin sits between the `LEGAL_STAGE_PAIRS begin/end` comments of the
-// migration; `stage-transitions.test.ts` pins them together. Only the Gate (node e) may move `beta -> completed`,
+// migration; `log-lifecycle.integration.test.ts` checks the installed guard. Only the Gate (node e) may move `beta -> completed`,
 // which the trigger cannot know: `canSetStage` refuses it with `gate_required`.
 
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled'] as const;

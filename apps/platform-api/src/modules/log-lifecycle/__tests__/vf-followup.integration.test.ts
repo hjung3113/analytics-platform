@@ -11,11 +11,15 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
-import { purgeExpiredIdempotencyKeys } from '../../core/jobs/idempotency-purge.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import type { ActionAnswer } from '../../menu-dispatch/types.js';
+import { LEGAL_REQUEST_PAIRS, REQUEST_STATES, type RequestState } from '../domain/request-states.js';
+import { VF_FOLLOWUP_TRANSITIONS, type VfFollowupState } from '../domain/vf-followup.js';
 import { readVfFollowups } from '../repositories/vf-followups.js';
 import { insertVfReviewSnapshot } from '../repositories/vf-review-snapshots.js';
+
+import { expectInstalledGuardPairs, installedGuardSource } from './state-guard-pairs.js';
+import { expectVfResponseBeforeLock } from './vf-test-locks.js';
 
 const workspaceId = process.env.WORKSPACE_ID ?? '';
 const appUrl = process.env.DATABASE_URL ?? '';
@@ -123,7 +127,7 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
   }, 60_000);
 
   beforeEach(async () => {
-    await sql('delete from core.rate_limits');
+    await sql('delete from core.rate_limits where key = any($1)', [actors.map((id) => `${workspaceId}:${id}`)]);
   });
 
   afterAll(async () => {
@@ -258,8 +262,14 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
     await close(roundId);
     expect((await answer(cancel(followupId))).outcome).toBe('ok');
     expect(await answer(payload)).toMatchObject({ outcome: 'ok', replayed: true, data: original });
-    await sql("update core.idempotency_keys set created_at = now() - interval '25 hours' where key = $1", [payload.idempotencyKey]);
-    expect(await purgeExpiredIdempotencyKeys({ db: runtime.db })).toEqual({ deleted: 1 });
+    await sql(`insert into core.idempotency_keys (actor_id, key, request_hash, response_status, response_body, created_at)
+      select $1, key, request_hash, response_status, response_body, now() - interval '25 hours'
+      from core.idempotency_keys where actor_id = $2 and key = $3`, [second.id, reviewer.id, payload.idempotencyKey]);
+    await sql("update core.idempotency_keys set created_at = now() - interval '25 hours' where actor_id = $1 and key = $2", [reviewer.id, payload.idempotencyKey]);
+    await sql("delete from core.idempotency_keys where actor_id = $1 and key = $2 and created_at < now() - interval '24 hours'", [reviewer.id, payload.idempotencyKey]);
+    expect((await sql('select actor_id from core.idempotency_keys where key = $1 and actor_id = any($2)',
+      [payload.idempotencyKey, [reviewer.id, second.id]])).rows)
+      .toEqual([{ actor_id: second.id }]);
     await invalid(create(requestId, { verdictRevision: 'different' }, payload.idempotencyKey), 'idempotencyKey', 'idempotency_key_reuse');
     expect(await answer(normalized)).toMatchObject({ outcome: 'ok', replayed: false, data: original });
     expect((await audit(requestId)).rowCount).toBe(2);
@@ -322,10 +332,15 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
   });
 
   it('rechecks a grant revoked during the request lock wait', async () => {
-    const { requestId } = await fixture();
+    const { requestId, roundId } = await fixture();
     try {
-      const result = await whileRequestLocked(requestId, 1, () => answer(create(requestId), second.headers),
-        () => sql('delete from permission.permission_grants where actor_id = $1 and capability = $2', [second.id, capability]));
+      const result = await expectVfResponseBeforeLock(migrate.pool,
+        ['select id from log_lifecycle.validation_round where id = $1 for update', [roundId]],
+        () => whileRequestLocked(requestId, 1, () => answer(create(requestId), second.headers), async () => {
+          const removed = await sql('delete from permission.permission_grants where workspace_id = $1 and actor_id = $2 and capability = $3',
+            [workspaceId, second.id, capability]);
+          expect(removed.rowCount).toBe(1);
+        }));
       expect(result.outcome).toBe('forbidden');
       expect((await audit(requestId)).rowCount).toBe(0);
     } finally {
@@ -334,11 +349,13 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
   });
 
   it('rejects a non-human Actor even while the action still has a valid session context', async () => {
-    const { requestId } = await fixture();
+    const { requestId, roundId } = await fixture();
     try {
       // An already-system Actor cannot load a session. Change its type after the request has passed that boundary.
-      const result = await whileRequestLocked(requestId, 1, () => answer(create(requestId), system.headers),
-        () => sql("update core.actors set actor_type = 'system' where id = $1", [system.id]));
+      const result = await expectVfResponseBeforeLock(migrate.pool,
+        ['select id from log_lifecycle.validation_round where id = $1 for update', [roundId]],
+        () => whileRequestLocked(requestId, 1, () => answer(create(requestId), system.headers),
+          () => sql("update core.actors set actor_type = 'system' where id = $1", [system.id])));
       expect(result.outcome).toBe('forbidden');
       expect((await audit(requestId)).rowCount).toBe(0);
     } finally {
@@ -420,19 +437,115 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
       expect((await post(payload)).statusCode).toBe(500);
       expect((await sql('select state from log_lifecycle.vf_followup_request where request_id = $1', [requestId])).rows)
         .toEqual(event === 'requested' ? [] : [{ state: 'queued' }]);
-      expect((await sql('select key from core.idempotency_keys where key = $1', [payload.idempotencyKey])).rowCount).toBe(0);
+      expect((await sql('select key from core.idempotency_keys where actor_id = $1 and key = $2', [reviewer.id, payload.idempotencyKey])).rowCount).toBe(0);
     } finally {
       await sql('drop trigger if exists test_vf3424a_audit_fail on core.audit_log; drop function core.test_vf3424a_audit_fail()');
     }
     expect((await answer(payload)).outcome).toBe('ok');
   });
 
-  it('refuses a transition from cancelled back to an otherwise well-formed queued row', async () => {
-    const { requestId } = await fixture();
-    const { followupId } = await queued(create(requestId));
-    expect((await answer(cancel(followupId))).outcome).toBe('ok');
-    await expect(sql(`update log_lifecycle.vf_followup_request set state = 'queued',
-      cancelled_at = null, cancelled_by_actor_id = null, cancel_reason = null where id = $1`, [followupId]))
-      .rejects.toMatchObject({ code: '23514', message: expect.stringContaining('VF follow-up state transition') });
+  describe('VF follow-up PostgreSQL state guard', () => {
+    async function move(id: string, state: VfFollowupState, attemptNo: number, options: { late?: true; actorId?: string } = {}) {
+      const hasResult = state === 'succeeded' || state === 'failed';
+      return runtime.pool.query(`update log_lifecycle.vf_followup_request set
+        state = $2, attempt_no = $3, worker_actor_id = $4,
+        lease_expires_at = case when $2 = 'claimed' then now() + interval '2 minutes' end,
+        cancelled_at = case when $2 = 'cancelled' then now() end,
+        cancelled_by_actor_id = case when $2 = 'cancelled' then $5::uuid end,
+        cancel_reason = case when $2 = 'cancelled' then 'fixture' end,
+        result_digest = $6, result_response = $7, result_outcome = case when $6::text is not null then $2 end,
+        failure_code = case when $2 = 'failed' then 'fixture' end, late = $8 where id = $1 returning state, attempt_no, late`,
+      [id, state, attemptNo, attemptNo > 0 ? options.actorId ?? system.id : null, reviewer.id,
+        hasResult ? digest : null, hasResult ? { followupId: id, attemptNo, state, resultDigest: digest } : null,
+        options.late ?? false]);
+    }
+
+    async function fromState(state: VfFollowupState) {
+      const { requestId } = await fixture('unpublished');
+      const result = await runtime.pool.query<{ id: string }>(`insert into log_lifecycle.vf_followup_request
+        (workspace_id, request_id, creation_command_id, requested_by_actor_id, creation_input, kind, verdict_revision)
+        values ($1, $2, gen_random_uuid(), $3, $4, 'remerge', $5) returning id`,
+      [workspaceId, requestId, reviewer.id, create(requestId).input, binding.verdictRevision]);
+      const { id } = defined(result.rows[0]);
+      const attemptNo = state === 'expired' ? 3 : 1;
+      await move(id, 'claimed', attemptNo);
+      if (state !== 'claimed') await move(id, state, attemptNo);
+      return { id, attemptNo };
+    }
+
+    const illegal = (from: VfFollowupState, to: VfFollowupState) => ({
+      code: '23514', message: `VF follow-up state transition from ${from} to ${to} is illegal`,
+    });
+
+    it('matches the installed trigger pair list to the domain table', async () => {
+      const body = await installedGuardSource(migrate.pool, 'log_lifecycle.vf_followup_request_guard()');
+      const list = /\(OLD\.state, NEW\.state\) NOT IN \(([\s\S]*?)\) THEN/.exec(body)?.[1] ?? '';
+      const pairs = [...list.matchAll(/\('([a-z]+)', '([a-z]+)'\)/g)].map(([, from, to]) => `${from}/${to}`);
+      expect(pairs.sort()).toEqual(VF_FOLLOWUP_TRANSITIONS.map(([from, to]) => `${from}/${to}`).sort());
+    });
+
+    it('accepts every legal pair, including requeued heartbeat recovery and late results', async () => {
+      for (const [from, to] of VF_FOLLOWUP_TRANSITIONS) {
+        const { id, attemptNo } = await fromState(from);
+        const late = (from === 'queued' || from === 'expired') && (to === 'succeeded' || to === 'failed');
+        const result = await move(id, to, attemptNo, late ? { late: true } : {});
+        expect(result.rows, `${from} → ${to}`).toEqual([{ state: to, attempt_no: attemptNo, late }]);
+      }
+    });
+
+    it('rejects otherwise well-formed illegal pairs, including exhausted recovery and late results after cancellation', async () => {
+      const pairs = [
+        ['cancelled', 'queued'], ['expired', 'claimed'], ['expired', 'queued'], ['queued', 'expired'],
+        ['cancelled', 'succeeded'], ['cancelled', 'failed'], ['succeeded', 'failed'], ['failed', 'succeeded'],
+      ] as const;
+      for (const [from, to] of pairs) {
+        const { id, attemptNo } = await fromState(from);
+        const options = to === 'succeeded' || to === 'failed' ? { late: true } as const : {};
+        await expect(move(id, to, attemptNo, options)).rejects.toMatchObject(illegal(from, to));
+      }
+    });
+
+    it('allows a claimed heartbeat only for the same delivery and worker Actor', async () => {
+      const { id, attemptNo } = await fromState('claimed');
+      const lease = await runtime.pool.query<{ lease_expires_at: Date }>('select lease_expires_at from log_lifecycle.vf_followup_request where id = $1', [id]);
+      const extended = new Date(defined(lease.rows[0]).lease_expires_at.getTime() + 60_000);
+      await expect(runtime.pool.query(`update log_lifecycle.vf_followup_request set lease_expires_at = $2
+        where id = $1 returning lease_expires_at, attempt_no, worker_actor_id`, [id, extended]))
+        .resolves.toMatchObject({ rows: [{ lease_expires_at: extended, attempt_no: attemptNo, worker_actor_id: system.id }] });
+      await expect(move(id, 'claimed', attemptNo + 1)).rejects.toMatchObject(illegal('claimed', 'claimed'));
+      await expect(move(id, 'claimed', attemptNo, { actorId: second.id })).rejects.toMatchObject(illegal('claimed', 'claimed'));
+    });
+  });
+
+  describe('original validation request PostgreSQL state guard', () => {
+    it('matches the installed request guard pair list to the domain table', async () => {
+      await expectInstalledGuardPairs(migrate.pool, 'log_lifecycle.request_guard()', 'LEGAL_REQUEST_PAIRS', LEGAL_REQUEST_PAIRS);
+    });
+
+    it('enforces each cross-state pair on an otherwise valid original request', async () => {
+      const { roundId } = await fixture('unpublished');
+      for (const from of REQUEST_STATES) {
+        for (const to of REQUEST_STATES.filter((state) => state !== from)) {
+          const claimedBy = (state: RequestState) => state === 'claimed' ? system.id : null;
+          const [row] = await migrate.db.insert(executionRequests).values({
+            workspaceId, roundId, state: from, priority: 1, requestDigest: digest, requestedByActorId: reviewer.id,
+            idempotencyKey: randomUUID(), attemptCount: 3, claimedByActorId: claimedBy(from),
+            leaseExpiresAt: from === 'claimed' ? new Date(Date.now() + 60_000) : null,
+          }).returning({ id: executionRequests.id });
+          const { id } = defined(row);
+          requests.push(id);
+          const update = runtime.pool.query(`update log_lifecycle.execution_request set state = $2,
+            claimed_by_actor_id = $3, lease_expires_at = case when $2 = 'claimed' then now() + interval '1 minute' end,
+            row_version = row_version + 1 where id = $1 returning state`, [id, to, claimedBy(to)]);
+          if (LEGAL_REQUEST_PAIRS[from].includes(to)) {
+            await expect(update, `${from} → ${to}`).resolves.toMatchObject({ rows: [{ state: to }] });
+          } else {
+            await expect(update, `${from} → ${to}`).rejects.toMatchObject({
+              code: '23514', message: expect.stringContaining(`cannot move from ${from} to ${to}`),
+            });
+          }
+        }
+      }
+    });
   });
 });

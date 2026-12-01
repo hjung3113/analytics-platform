@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { canonicalJson } from '../../platform-port/index.js';
 import { parseVfHumanInput, vfHumanReason, vfRowId } from './vf-human-input.js';
-import { vfBindingFields, type VfReviewItem, type VfReviewSnapshotBody } from './vf-review-snapshot.js';
+import { vfBindingFields, type VfReviewItem, type VfReviewSnapshotBody, type VfReviewSnapshotReceipt } from './vf-review-snapshot.js';
 
 export const VF_FOLLOWUP_TRANSITIONS = [
   ['queued', 'claimed'], ['queued', 'cancelled'], ['queued', 'succeeded'], ['queued', 'failed'],
@@ -40,6 +40,9 @@ export interface VfFollowupResultReceipt {
   state: 'succeeded' | 'failed';
   resultDigest: string;
 }
+
+/** The first worker response, kept in the same slot for /result and snapshot admission. */
+export type VfFollowupReceipt = VfFollowupResultReceipt | (VfReviewSnapshotReceipt & { followupId: string });
 
 export const parseVfFollowupCreate = (input: Record<string, unknown>) => parseVfHumanInput(create, input);
 export const parseVfFollowupCancel = (input: Record<string, unknown>) => parseVfHumanInput(cancel, input);
