@@ -6,7 +6,8 @@
 import { randomUUID } from 'node:crypto';
 
 import { knowledgeSearchResponseSchema, knowledgeSearchSuggestResponseSchema } from '@ap/contract-schemas';
-import { sql as dsql } from 'drizzle-orm';
+import { type SQL, sql as dsql } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -379,6 +380,52 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
     const sa = await runSuggest(dbHandle.db, view(viewerA), 'oracle', owner(hiddenModel));
     const sb = await runSuggest(dbHandle.db, view(viewerA), 'oracle', owner(randomUUID()));
     expect(JSON.stringify(sa)).toBe(JSON.stringify(sb));
+  });
+
+  it('the hit statements read the search documents at most once, even when stale statistics make the planner pick nested loops', async () => {
+    // Right after a bulk load the statistics still say "empty", the planner estimates one row everywhere and joins by nested loop.
+    // A document scan on the inner side then re-ran once per published Item (quadratic; a CI run timed out on it, #3415). Turning hash and
+    // merge joins off reproduces that plan shape without waiting for autovacuum.
+    const word = `${TAG.toLowerCase()}loopword`;
+    const owned = await model(ws, `${TAG}-LOOPS`);
+    const made: string[] = [];
+    for (let n = 0; n < 12; n += 1) made.push(await item(ws, { model: owned }, `${word} item ${n}`));
+    await index(ws, ...made);
+    const dialect = new PgDialect();
+    const statements: { text: string; params: unknown[] }[] = [];
+    const recorder = { execute: (query: SQL) => { const { sql: text, params } = dialect.sqlToQuery(query); statements.push({ text, params }); return dbHandle.db.execute(query); } };
+    for (const q of [word, `${word}x`]) {
+      const out = await runSearch(recorder as unknown as typeof dbHandle.db, view(viewerA), input({ q }));
+      expect(out.ok).toBe(true);
+    }
+    // The hit statements (page and capped count). The index-lag hint and the visibility guard are probes per Item; their stale-statistics plan is #3416.
+    const scans = statements.filter((st) => st.text.includes('hits_raw'));
+    expect(scans.length).toBeGreaterThan(0);
+    // A scan may read the whole table once (a sequential scan sees every workspace); reading more means it ran again per row.
+    const documents = Number((await sql('select count(*) as n from knowledge.search_document')).rows[0].n);
+    expect(documents).toBeGreaterThanOrEqual(made.length);
+    const client = await dbHandle.pool.connect();
+    try {
+      for (const st of scans) {
+        await client.query('begin');
+        await client.query('set local enable_hashjoin = off');
+        await client.query('set local enable_mergejoin = off');
+        const plan = (await client.query(`explain (analyze, format json) ${st.text}`, st.params)).rows[0]['QUERY PLAN'][0].Plan;
+        await client.query('rollback');
+        // Rows a scan read over all its loops: a probe by key reads one row per loop, a re-run scan reads every match per loop.
+        const read: number[] = [];
+        const walk = (node: Record<string, unknown>) => {
+          const n = (key: string) => (node[key] as number | undefined) ?? 0;
+          if (node['Relation Name'] === 'search_document') read.push(n('Actual Loops') * (n('Actual Rows') + n('Rows Removed by Filter') + n('Rows Removed by Index Recheck')));
+          for (const child of (node.Plans as Record<string, unknown>[] | undefined) ?? []) walk(child);
+        };
+        walk(plan);
+        expect(read.length).toBeGreaterThan(0);
+        expect(read.filter((rows) => rows > documents), st.text.slice(0, 120)).toEqual([]);
+      }
+    } finally {
+      client.release();
+    }
   });
 
   it('the response has no exact total; `capped` ignores hidden Items and flips only above 100 VISIBLE matches', async () => {
