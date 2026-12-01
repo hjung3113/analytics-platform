@@ -768,7 +768,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     };
     const pinOpen = () => {
       setPeek(null);
-      update(current => showPanel(current, id, primaryId, presets.find(preset => preset.id === current.preset) ?? presets[0]!, [], sharedRows));
+      // The declared bottom rows go along, so a pinned `below` panel or shared row keeps its row (#3450 review R3-1).
+      update(current => showPanel(current, id, primaryId, presets.find(preset => preset.id === current.preset) ?? presets[0]!, live.current.below, sharedRows));
       focusTab(id);
     };
     const changeBox = (change: Partial<DockFloatingPanel>) => {
