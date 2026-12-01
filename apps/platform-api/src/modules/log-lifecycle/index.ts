@@ -1,3 +1,4 @@
+import { vfReviewEndpoint } from './vf-review-endpoint.js';
 import { vfItemDecisionAction, VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
 import { vfFollowupActions, VF_FOLLOWUP_REQUEST_PERMISSION } from './vf-followup-actions.js';
 import { validationIssueActions, VALIDATION_ISSUE_PERMISSIONS } from './validation-issue-actions.js';
@@ -13,7 +14,7 @@ import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION, roundActio
 
 export function logLifecycleContribution(deps: LogLifecycleDeps): MenuDispatchContribution {
   return {
-    endpoints: [...lifecycleEndpoints(deps), ...requestEndpoints(deps)],
+    endpoints: [...lifecycleEndpoints(deps), ...requestEndpoints(deps), vfReviewEndpoint(deps)],
     actions: [
       ...[...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess),
       ...validationIssueActions(deps),
