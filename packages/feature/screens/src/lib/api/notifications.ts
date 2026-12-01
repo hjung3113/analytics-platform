@@ -5,7 +5,7 @@ import {
   notificationDtoSchema,
 } from '@ap/feature-shared';
 
-import type { QueryClient } from '@tanstack/react-query';
+import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 import { refreshAdminForNotifications } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
@@ -17,7 +17,6 @@ export interface FetchNotificationsOptions {
   limit?: number;
   cursor?: string;
   signal?: AbortSignal;
-  client?: QueryClient;
 }
 
 export async function fetchNotifications(
@@ -34,7 +33,6 @@ export async function fetchNotifications(
     listNotificationsResponseSchema,
     { ...(options.signal !== undefined ? { signal: options.signal } : {}) },
   );
-  if (options.client && !options.signal?.aborted) refreshAdminForNotifications(options.client, response.data.items);
   return response.data;
 }
 
@@ -48,11 +46,22 @@ export async function archiveNotification(id: string): Promise<NotificationDto> 
   return response.data;
 }
 
-export async function fetchUnreadNotificationCount({ signal }: Pick<FetchNotificationsOptions, 'signal'> = {}): Promise<number> {
-  const response = await fetchNotifications({
-    unread: true,
-    limit: 1,
-    ...(signal !== undefined ? { signal } : {}),
+type CachedNotifications = ListNotificationsResponse | InfiniteData<ListNotificationsResponse>;
+
+function cachedNotificationItems(data: CachedNotifications): NotificationDto[] {
+  return 'pages' in data ? data.pages.flatMap((page) => page.items) : data.items;
+}
+
+/**
+ * Feeds every fetched read under `notificationsQueryKey` into the workspace-admin recheck (#3407), whichever screen or
+ * badge issued it, so the «permission changed» signal does not depend on which panel read. Cache writes (`manual`) are
+ * not reads and are skipped; a cancelled read never reaches `success`. Registered once per feature client.
+ */
+export function registerNotificationAdminRecheck(client: QueryClient): () => void {
+  return client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
+    if (event.query.queryKey[0] !== notificationsQueryKey[0]) return;
+    const data = event.action.data as CachedNotifications | undefined;
+    if (data !== undefined) refreshAdminForNotifications(client, cachedNotificationItems(data));
   });
-  return response.unread_count;
 }

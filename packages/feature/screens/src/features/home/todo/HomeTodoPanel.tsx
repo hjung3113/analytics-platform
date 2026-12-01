@@ -96,10 +96,9 @@ function vocRows(items: readonly NotificationDto[]): Row[] {
 }
 
 function useVocGroup(): Group {
-  const client = useQueryClient();
   const query = useQuery({
     queryKey: [...notificationsQueryKey, 'home-todo'] as const,
-    queryFn: ({ signal }) => fetchNotifications({ unread: true, limit: 100, signal, client }),
+    queryFn: ({ signal }) => fetchNotifications({ unread: true, limit: 100, signal }),
     retry: false,
   });
   return {

@@ -148,7 +148,6 @@ export function InboxPanel({
         ...(filter === 'unread' ? { unread: true } : {}),
         ...(pageParam !== undefined ? { cursor: pageParam } : {}),
         signal,
-        client: queryClient,
       }),
     getNextPageParam: (lastPage) =>
       !recent && lastPage.page.has_more ? lastPage.page.cursor : undefined,
