@@ -50,6 +50,24 @@ beforeEach(() => { plotProps = null; vi.spyOn(console, 'warn').mockImplementatio
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it.each([
+  {
+    input: 'unused server totals on grouped bars',
+    initial: { stacked: false, serverTotals: new Map([['R1', 10]]) },
+    next: { serverTotals: new Map([['R1', 20]]) },
+  },
+  {
+    input: 'suppressed category marks on start-aligned bars',
+    initial: { horizontal: { startAlign: true, categoryValueMarks: { label: 'Target', byCategory: new Map([['R1', 10]]) } } },
+    next: { horizontal: { categoryValueMarks: { label: 'Target', byCategory: new Map([['R1', 20]]) } } },
+  },
+] satisfies { input: string; initial: FrameOverrides; next: FrameOverrides }[])('keeps the renderer option when rerendering with $input', async ({ initial, next }) => {
+  const { update } = await mount(initial);
+  const previousOption = option();
+  update(next);
+  expect(option() === previousOption).toBe(true);
+});
+
+it.each([
   { environment: 'development', stacked: false, warns: true },
   { environment: 'development', stacked: true, warns: false },
   { environment: 'production', stacked: false, warns: false },

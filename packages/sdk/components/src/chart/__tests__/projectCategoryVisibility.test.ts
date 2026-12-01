@@ -19,15 +19,19 @@ const input = {
 };
 
 it('normalizes after aggregating Other and hides empty rows only in the plot', () => {
+  const visibleSeries: ChartSeries[] = [
+    { ...first, points: [['large', 6], ['empty', null], ['small', 6], ['tiny', 0]] },
+    { ...second, points: [['large', 2], ['small', 0], ['tiny', 2]] },
+  ];
   const { table, plot } = projectCategoryVisibility({
-    ...input, wantsShares: true, categoryTopN: { count: 2, sortBy: 'original' },
+    ...input, visibleSeries, wantsShares: true, categoryTopN: { count: 2, sortBy: 'original' },
   });
   const other = '__categoryOther';
   expect(table.other).toEqual({ key: other, label: '기타', groupLabel: '기타 (2개 범주 묶음)' });
   expect(table.categories).toEqual(['large', 'empty', other]);
   expect(table.series.map(s => s.points)).toEqual([
-    [['large', 75], ['empty', null], [other, 50]],
-    [['large', 25], ['empty', null], [other, 50]],
+    [['large', 75], ['empty', null], [other, 75]],
+    [['large', 25], ['empty', null], [other, 25]],
   ]);
   expect(table.series[0].notApplicable?.has('empty')).toBe(true);
   expect(table.series[1].notApplicable?.has('empty')).toBeFalsy();
@@ -36,7 +40,7 @@ it('normalizes after aggregating Other and hides empty rows only in the plot', (
   expect(plot.categories).toEqual(['large', other]);
   expect(plot.realCategories).toEqual(['large']);
   expect(plot.series.map(s => s.points)).toEqual([
-    [['large', 75], [other, 50]], [['large', 25], [other, 50]],
+    [['large', 75], [other, 75]], [['large', 25], [other, 25]],
   ]);
   expect(plot.realSeries.map(s => s.points)).toEqual([[['large', 6]], [['large', 2]]]);
 });

@@ -6,7 +6,7 @@ import { DeclaredQueryPanelContext, QueryPanelContentContext, useEmbeddedChrome,
 import { NextAnalysisActionButton, NextAnalysisItems, type DirectNextAnalysisAction } from './NextAnalysisItems';
 import { NextAnalysisRowsDrawer, type NextAnalysisRows } from './NextAnalysisRowsDrawer';
 import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared';
-import { projectCategoryVisibility } from './projectCategoryVisibility';
+import { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { isNotApplicable } from './chartApplicability';
 import { BrushIcon, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
@@ -615,12 +615,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const wantsStartAlign = !!rawStartAlign;
   const markDeclaration = horizontalOptions?.categoryValueMarks;
   const { serverTotals } = p;
-  const { table, plot } = useMemo(() => projectCategoryVisibility({
+  const { table, plot } = useCategoryVisibility({
     xType, horizontal, lang, sourcePoints, visibleSeries, categoryTopN, hideEmptyCategories,
     emptyCategoryLabel: rawEmptyLabel, wantsShares, stacked, wantsStartAlign, categoryValueMarks: markDeclaration,
     valueLabels: rawValueLabels, mayClientSum, allShown: !anyHidden, serverTotals,
-  }), [xType, horizontal, lang, sourcePoints, visibleSeries, categoryTopN, hideEmptyCategories, rawEmptyLabel, wantsShares,
-    stacked, wantsStartAlign, markDeclaration, rawValueLabels, mayClientSum, anyHidden, serverTotals]);
+  });
   const { categories: tableCategories, series: tableSeries, other: categoryOther, categoryValueMarks, totals, wantsTotal, emptyLabels } = table;
   const { categories, realCategories, rawSeries: displayed, realSeries, series: plotSeries, other: plotOther, hiddenCategories,
     percent, negativeShares, categoryValueMarks: plotCategoryValueMarks, totals: plotTotals, startAlign, valueLabels, emptyCategoryLabel } = plot;

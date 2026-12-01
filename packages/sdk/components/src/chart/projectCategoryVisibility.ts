@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type { Lang } from '@ap/kernel';
 import type { AnalysisChartHorizontalOptions, ChartSeries } from './AnalysisChartFrame';
 import { projectStackShares } from './analysisChartGeometry';
@@ -5,14 +6,17 @@ import { projectCategoryBars, type CategoryTopN } from './categoryTopN';
 import { emptyCategoryKeys, emptyCategoryLabels, withoutCategories } from './chartEmptyCategories';
 import { resolveRowTotals, type ValueLabels } from './chartValueLabels';
 
-type CategoryVisibilityInput = {
+type CategoryRowsInput = {
   xType: 'category' | 'time';
-  horizontal: boolean;
   lang: Lang;
   sourcePoints?: ChartSeries['points'];
   /** For a time stack, the series have already been aligned by the Frame. */
   visibleSeries: ChartSeries[];
   categoryTopN?: CategoryTopN;
+};
+
+type CategoryVisibilityInput = CategoryRowsInput & {
+  horizontal: boolean;
   hideEmptyCategories: boolean;
   emptyCategoryLabel?: string;
   wantsShares: boolean;
@@ -25,71 +29,148 @@ type CategoryVisibilityInput = {
   serverTotals?: ReadonlyMap<string, number | null>;
 };
 
-/** The table and CSV keep the Top N rows. Only the plot then drops empty rows. */
-export function projectCategoryVisibility(input: CategoryVisibilityInput) {
-  const { xType, horizontal, visibleSeries, wantsShares, stacked, mayClientSum, allShown, serverTotals } = input;
-  const projection = xType === 'category'
-    ? projectCategoryBars([...new Set(input.sourcePoints?.map(([x]) => x))], visibleSeries, input.categoryTopN, input.lang)
-    : undefined;
-  const { categories, realCategories, displayed: rawSeries, other } = projection
-    ?? { categories: [], realCategories: [], displayed: visibleSeries, other: undefined };
-  const emptyKeys = input.hideEmptyCategories ? emptyCategoryKeys(categories, rawSeries) : [];
+function projectCategoryRows({ xType, lang, sourcePoints, visibleSeries, categoryTopN }: CategoryRowsInput) {
+  if (xType === 'category') {
+    return projectCategoryBars([...new Set(sourcePoints?.map(([x]) => x))], visibleSeries, categoryTopN, lang);
+  }
+  return { categories: [], realCategories: [], displayed: visibleSeries, other: undefined };
+}
+
+type CategoryRows = ReturnType<typeof projectCategoryRows>;
+
+function normalizeCategoryRows({ displayed }: CategoryRows, { wantsShares }: { wantsShares: boolean }) {
+  const shares = wantsShares ? projectStackShares(displayed) : undefined;
+  return {
+    tableSeries: shares?.kind === 'shares' ? shares.displayed : displayed,
+    percent: shares?.kind === 'shares',
+    negativeShares: shares?.kind === 'negative',
+  };
+}
+
+function projectPlotRows(
+  { categories, realCategories, displayed, other }: CategoryRows,
+  { tableSeries, percent, negativeShares }: ReturnType<typeof normalizeCategoryRows>,
+  { hideEmptyCategories, horizontal }: Pick<CategoryVisibilityInput, 'hideEmptyCategories' | 'horizontal'>,
+) {
+  // Emptiness is determined from the raw Top N values, even for a percent stack.
+  const emptyKeys = hideEmptyCategories ? emptyCategoryKeys(categories, displayed) : [];
   const hiddenCategories = emptyKeys.length ? new Set(emptyKeys) : undefined;
-  const rawPlotSeries = hiddenCategories ? withoutCategories(rawSeries, hiddenCategories) : rawSeries;
-  const plotCategories = hiddenCategories ? categories.filter(x => !hiddenCategories.has(x)) : categories;
-  const plotRealCategories = hiddenCategories ? realCategories.filter(x => !hiddenCategories.has(x)) : realCategories;
+  const rawSeries = hiddenCategories ? withoutCategories(displayed, hiddenCategories) : displayed;
   const plotOther = other && !hiddenCategories?.has(other.key) ? other : undefined;
-
   // Keep the raw point value for selection and extrema, and exclude the synthetic Other point.
-  const realSeries = plotOther ? rawPlotSeries.map(s => ({ ...s, points: s.points.slice(0, -1) })) : rawPlotSeries;
-  const shares = wantsShares ? projectStackShares(rawSeries) : undefined;
-  const percent = shares?.kind === 'shares';
-  const negativeShares = shares?.kind === 'negative';
-  const tableSeries = percent ? shares.displayed : rawSeries;
-  let plotSeries = rawPlotSeries;
-  if (percent) plotSeries = hiddenCategories ? withoutCategories(tableSeries, hiddenCategories) : tableSeries;
-
-  const startAlign = !percent && !negativeShares && horizontal && !!stacked && input.wantsStartAlign && rawPlotSeries.length >= 2;
-  const markDeclaration = !percent && horizontal && xType === 'category' && !startAlign && rawPlotSeries.length > 0
-    ? input.categoryValueMarks : undefined;
-  let tableMarks: { label: string; byCategory: Map<string, number> } | undefined;
-  if (markDeclaration) {
-    const byCategory = new Map<string, number>();
-    for (const category of categories) {
-      const value = markDeclaration.byCategory.get(category);
-      if (value != null && Number.isFinite(value)) byCategory.set(category, value);
-    }
-    tableMarks = { label: markDeclaration.label, byCategory };
-  }
-  let plotMarks = tableMarks;
-  if (hiddenCategories && tableMarks) {
-    const byCategory = withoutCategoryKeys(tableMarks.byCategory, hiddenCategories);
-    plotMarks = byCategory.size ? { label: tableMarks.label, byCategory } : undefined;
-  }
-
-  // Percent stacks can label segments, while raw stacks can also show totals.
-  let valueLabels = horizontal && stacked ? input.valueLabels : undefined;
-  if (percent && valueLabels === 'total') valueLabels = undefined;
-  if (percent && valueLabels === 'both') valueLabels = 'segment';
-  const wantsTotal = valueLabels === 'total' || valueLabels === 'both';
-  const totals = wantsTotal ? resolveRowTotals({ displayed: rawSeries, categories, mayClientSum, allShown, serverTotals }) : undefined;
-  const plotTotals = hiddenCategories && totals ? withoutCategoryKeys(totals, hiddenCategories) : totals;
-  const emptyCategoryLabel = horizontal && !input.hideEmptyCategories ? input.emptyCategoryLabel : undefined;
-  const emptyLabels = emptyCategoryLabels({ horizontal, xType, categories, displayed: rawSeries, emptyCategoryLabel });
+  const realSeries = plotOther ? rawSeries.map(s => ({ ...s, points: s.points.slice(0, -1) })) : rawSeries;
+  let series = rawSeries;
+  if (percent) series = hiddenCategories ? withoutCategories(tableSeries, hiddenCategories) : tableSeries;
 
   return {
-    table: { categories, series: tableSeries, other, categoryValueMarks: tableMarks, totals, wantsTotal, emptyLabels },
-    plot: {
-      categories: plotCategories, realCategories: plotRealCategories, rawSeries: rawPlotSeries, realSeries, series: plotSeries,
-      other: plotOther, hiddenCategories, percent, negativeShares, categoryValueMarks: plotMarks, totals: plotTotals,
-      startAlign, valueLabels, emptyCategoryLabel,
-      // The selected row can change independently of the series and category projection.
-      activeCategory: (category: string | null | undefined) =>
-        horizontal && (category == null || !hiddenCategories?.has(category)) ? category : undefined,
-    },
+    categories: hiddenCategories ? categories.filter(x => !hiddenCategories.has(x)) : categories,
+    realCategories: hiddenCategories ? realCategories.filter(x => !hiddenCategories.has(x)) : realCategories,
+    rawSeries, realSeries, series, other: plotOther, hiddenCategories, percent, negativeShares,
+    activeCategory: (category: string | null | undefined) =>
+      horizontal && (category == null || !hiddenCategories?.has(category)) ? category : undefined,
   };
+}
+
+type PlotRows = ReturnType<typeof projectPlotRows>;
+
+function resolveCategoryPresentation(
+  { percent, negativeShares, rawSeries }: PlotRows,
+  { xType, horizontal, stacked, wantsStartAlign, categoryValueMarks, valueLabels, hideEmptyCategories, emptyCategoryLabel }: CategoryVisibilityInput,
+) {
+  const startAlign = !percent && !negativeShares && horizontal && !!stacked && wantsStartAlign && rawSeries.length >= 2;
+  const markDeclaration = !percent && horizontal && xType === 'category' && !startAlign && rawSeries.length > 0
+    ? categoryValueMarks : undefined;
+
+  // Percent stacks can label segments, while raw stacks can also show totals.
+  let labels = horizontal && stacked ? valueLabels : undefined;
+  if (percent && labels === 'total') labels = undefined;
+  if (percent && labels === 'both') labels = 'segment';
+  return {
+    startAlign, markDeclaration, valueLabels: labels,
+    wantsTotal: labels === 'total' || labels === 'both',
+    emptyCategoryLabel: horizontal && !hideEmptyCategories ? emptyCategoryLabel : undefined,
+  };
+}
+
+function projectCategoryMarks(
+  categories: CategoryRows['categories'],
+  hiddenCategories: PlotRows['hiddenCategories'],
+  declaration: CategoryVisibilityInput['categoryValueMarks'],
+) {
+  if (!declaration) return;
+  const byCategory = new Map<string, number>();
+  for (const category of categories) {
+    const value = declaration.byCategory.get(category);
+    if (value != null && Number.isFinite(value)) byCategory.set(category, value);
+  }
+  const table = { label: declaration.label, byCategory };
+  if (!hiddenCategories) return { table, plot: table };
+  const visibleMarks = withoutCategoryKeys(byCategory, hiddenCategories);
+  return { table, plot: visibleMarks.size ? { label: declaration.label, byCategory: visibleMarks } : undefined };
+}
+
+function projectCategoryTotals(
+  { categories, displayed }: CategoryRows,
+  hiddenCategories: PlotRows['hiddenCategories'],
+  { wantsTotal, mayClientSum, allShown, serverTotals }: Pick<CategoryVisibilityInput, 'mayClientSum' | 'allShown' | 'serverTotals'> & { wantsTotal: boolean },
+) {
+  if (!wantsTotal) return;
+  const table = resolveRowTotals({ displayed, categories, mayClientSum, allShown, serverTotals });
+  return { table, plot: hiddenCategories && table ? withoutCategoryKeys(table, hiddenCategories) : table };
 }
 
 function withoutCategoryKeys<T>(values: ReadonlyMap<string, T>, excluded: ReadonlySet<string>) {
   return new Map([...values].filter(([key]) => !excluded.has(key)));
+}
+
+function categoryVisibilityResult(
+  { categories, other }: CategoryRows,
+  series: ChartSeries[],
+  plotRows: PlotRows,
+  { startAlign, valueLabels, wantsTotal, emptyCategoryLabel }: ReturnType<typeof resolveCategoryPresentation>,
+  marks: ReturnType<typeof projectCategoryMarks>,
+  totals: ReturnType<typeof projectCategoryTotals>,
+  emptyLabels: ReturnType<typeof emptyCategoryLabels>,
+) {
+  return {
+    table: { categories, series, other, categoryValueMarks: marks?.table, totals: totals?.table, wantsTotal, emptyLabels },
+    plot: { ...plotRows, categoryValueMarks: marks?.plot, totals: totals?.plot, startAlign, valueLabels, emptyCategoryLabel },
+  };
+}
+
+/** The table and CSV keep the Top N rows. Only the plot then drops empty rows. */
+export function projectCategoryVisibility(input: CategoryVisibilityInput) {
+  const rows = projectCategoryRows(input);
+  const shares = normalizeCategoryRows(rows, input);
+  const plot = projectPlotRows(rows, shares, input);
+  const presentation = resolveCategoryPresentation(plot, input);
+  const { categories, displayed } = rows;
+  const { hiddenCategories } = plot;
+  const marks = projectCategoryMarks(categories, hiddenCategories, presentation.markDeclaration);
+  const totals = projectCategoryTotals(rows, hiddenCategories, { ...input, wantsTotal: presentation.wantsTotal });
+  const emptyLabels = emptyCategoryLabels({
+    horizontal: input.horizontal, xType: input.xType, categories, displayed, emptyCategoryLabel: presentation.emptyCategoryLabel,
+  });
+  return categoryVisibilityResult(rows, shares.tableSeries, plot, presentation, marks, totals, emptyLabels);
+}
+
+export function useCategoryVisibility(input: CategoryVisibilityInput) {
+  const { xType, lang, sourcePoints, visibleSeries, categoryTopN, wantsShares, hideEmptyCategories, horizontal, mayClientSum, allShown, serverTotals } = input;
+  const rows = useMemo(() => projectCategoryRows({ xType, lang, sourcePoints, visibleSeries, categoryTopN }),
+    [xType, lang, sourcePoints, visibleSeries, categoryTopN]);
+  const shares = useMemo(() => normalizeCategoryRows(rows, { wantsShares }), [rows, wantsShares]);
+  const plot = useMemo(() => projectPlotRows(rows, shares, { hideEmptyCategories, horizontal }),
+    [rows, shares, hideEmptyCategories, horizontal]);
+
+  const presentation = resolveCategoryPresentation(plot, input);
+  const { categories, displayed } = rows;
+  const { hiddenCategories } = plot;
+  const { markDeclaration, wantsTotal, emptyCategoryLabel } = presentation;
+  const marks = useMemo(() => projectCategoryMarks(categories, hiddenCategories, markDeclaration),
+    [categories, hiddenCategories, markDeclaration]);
+  const totals = useMemo(() => projectCategoryTotals(rows, hiddenCategories, { wantsTotal, mayClientSum, allShown, serverTotals }),
+    [rows, hiddenCategories, wantsTotal, mayClientSum, allShown, serverTotals]);
+  const emptyLabels = useMemo(() => emptyCategoryLabels({ horizontal, xType, categories, displayed, emptyCategoryLabel }),
+    [horizontal, xType, categories, displayed, emptyCategoryLabel]);
+  return categoryVisibilityResult(rows, shares.tableSeries, plot, presentation, marks, totals, emptyLabels);
 }
