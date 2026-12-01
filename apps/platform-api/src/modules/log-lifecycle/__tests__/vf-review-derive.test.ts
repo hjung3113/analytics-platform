@@ -29,10 +29,13 @@ describe('VF review derivations', () => {
   });
 
   it.each(['snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const)(
-    'invalidates a decision when %s changes',
+    'invalidates a decision for review and apply when %s changes',
     (field) => {
       const row = deriveVfReviewItem(item, snapshot, { ...confirm, [field]: 'changed' }, 'open');
-      expect(row).toMatchObject({ stale: true, waitingReason: 'binding_changed', confirmedDefect: false, applyState: 'unapplied' });
+      expect(row).toMatchObject({
+        stale: true, waitingReason: 'binding_changed', confirmedDefect: false,
+        applyState: 'unapplied', applyExclusionReason: 'stale', applyDecision: null,
+      });
     },
   );
 

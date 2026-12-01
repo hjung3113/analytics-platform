@@ -19,6 +19,7 @@ import { toCodeKey } from '../../log-knowledge/index.js';
 import type { QueryAnswer } from '../../menu-dispatch/query.js';
 import { vfDecisionSetDigest } from '../domain/vf-followup.js';
 import { insertVfDecision } from '../repositories/vf-item-decisions.js';
+import { readVfAttemptTarget, readVfVisibleRuleLinks } from '../repositories/vf-review-read.js';
 
 const workspaceId = process.env.WORKSPACE_ID ?? '';
 const appUrl = process.env.DATABASE_URL ?? '';
@@ -38,7 +39,10 @@ const emptyCounts = { all: 0, pending: 0, stale: 0, hold: 0, missing: 0 };
 const LOCK_OBSERVATION_MS = 3_000;
 const openRev = 'rev-1';
 const nextRev = 'rev-2';
-type Target = { roundId: string; requestId: string; attemptId: string };
+const CURSOR_LIFETIME_MS = 30 * 60 * 1000;
+const invalidCursor = { outcome: 'error', data: null, message: 'cursor_invalid' };
+type Target = { workspaceId: string; roundId: string; requestId: string; attemptId: string };
+type Catalog = { workspaceId: string; actorId: string; vendorId: string };
 type Row = { itemId: string };
 type Page = { rows: Row[]; nextCursor: string | null; decisionSetDigest: string };
 type Person = { id: string; headers: { cookie: string; 'x-csrf-token': string } };
@@ -48,8 +52,12 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
   let migrate: DbHandle;
   let app: FastifyInstance;
   let reviewer: Person;
-  let vendor: string;
+  let catalog: Catalog;
+  const actorIds: string[] = [];
+  const workspaceIds: string[] = [];
+  const vendors: string[] = [];
   const models: string[] = [];
+  const software: string[] = [];
   const projects: string[] = [];
   const rounds: string[] = [];
   const requests: string[] = [];
@@ -63,27 +71,63 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     migrate = createDb(migrateUrl);
     app = await buildServer({ config: loadConfig(), dbHandle: runtime });
     await app.ready();
-    const { id } = await insertActorRow(runtime, { workspaceId, externalId: tag, roleLevel: 'user' });
-    const cookie = `${SESSION_COOKIE_NAME}=${await loginAs(app, tag)}`;
-    const bootstrap = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie } });
-    expect(bootstrap.statusCode, bootstrap.body).toBe(200);
-    reviewer = { id, headers: { cookie, 'x-csrf-token': bootstrap.json<{ csrfToken: string }>().csrfToken } };
+    reviewer = await person(tag);
+    const id = reviewer.id;
     await sql("insert into permission.permission_grants (workspace_id, actor_id, capability, granted_by_actor_id) values ($1,$2,'lifecycle.item.decide',$2),($1,$2,'lifecycle.followup.request',$2)", [workspaceId, id]);
-    vendor = defined((await sql('insert into knowledge.vendor (workspace_id, code, code_key, name, created_by, updated_by) values ($1,$2,$3,$2,$4,$4) returning id', [workspaceId, tag, toCodeKey(tag), id])).rows[0]).id as string;
+    catalog = await createCatalog(workspaceId, id);
   }, 60_000);
 
-  async function target() {
-    const id = reviewer.id;
+  async function person(externalId: string): Promise<Person> {
+    const { id } = await insertActorRow(runtime, { workspaceId, externalId, roleLevel: 'user' });
+    actorIds.push(id);
+    const cookie = `${SESSION_COOKIE_NAME}=${await loginAs(app, externalId)}`;
+    const bootstrap = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie } });
+    expect(bootstrap.statusCode, bootstrap.body).toBe(200);
+    return { id, headers: { cookie, 'x-csrf-token': bootstrap.json<{ csrfToken: string }>().csrfToken } };
+  }
+
+  async function createCatalog(workspaceId: string, actorId: string): Promise<Catalog> {
+    const { rows } = await sql('insert into knowledge.vendor (workspace_id, code, code_key, name, created_by, updated_by) values ($1,$2,$3,$2,$4,$4) returning id', [workspaceId, tag, toCodeKey(tag), actorId]);
+    const vendorId = defined(rows[0]).id as string;
+    vendors.push(vendorId);
+    return { workspaceId, actorId, vendorId };
+  }
+
+  async function addSoftware({ workspaceId, actorId }: Catalog, modelId: string, label: string) {
+    const { rows } = await sql(`insert into knowledge.software_version
+      (workspace_id, model_id, version_label, version_key, name, created_by, updated_by)
+      values ($1,$2,$3,$4,$3,$5,$5) returning id`, [workspaceId, modelId, label, toCodeKey(label), actorId]);
+    const id = defined(rows[0]).id as string;
+    software.push(id);
+    return id;
+  }
+
+  async function deny(targetKind: 'model' | 'software', targetId: string) {
+    const { rows } = await sql(`insert into knowledge.object_access_rule
+      (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
+      values ($1,$2,$3,'actor',$4,'deny',$4) returning rule_id`, [workspaceId, targetKind, targetId, reviewer.id]);
+    rules.push(defined(rows[0]).rule_id as string);
+  }
+
+  async function target(owner = catalog, softwareLabel?: string) {
+    const { workspaceId, actorId: id, vendorId } = owner;
     const code = `${tag}-${models.length}`;
-    const { rows: modelRows } = await sql('insert into knowledge.equipment_model (workspace_id, vendor_id, code, code_key, name, created_by, updated_by) values ($1,$2,$3,$4,$3,$5,$5) returning id', [workspaceId, vendor, code, toCodeKey(code), id]);
+    const { rows: modelRows } = await sql('insert into knowledge.equipment_model (workspace_id, vendor_id, code, code_key, name, created_by, updated_by) values ($1,$2,$3,$4,$3,$5,$5) returning id', [workspaceId, vendorId, code, toCodeKey(code), id]);
     const modelId = defined(modelRows[0]).id as string;
     models.push(modelId);
-    const db = migrate.db;
-    const [project] = await db.insert(developmentProjects).values({ workspaceId, modelId, kind: 'new', ownerActorId: id, createdBy: id, updatedBy: id }).returning();
+    const softwareId = softwareLabel ? await addSoftware(owner, modelId, softwareLabel) : null;
+    const [project] = await migrate.db.insert(developmentProjects).values({
+      workspaceId, modelId, softwareId, kind: 'new', ownerActorId: id, createdBy: id, updatedBy: id,
+    }).returning();
     const projectId = defined(project).id;
     projects.push(projectId);
+    return { ...await roundTarget(owner, projectId), projectId, modelId, softwareId, code };
+  }
+
+  async function roundTarget({ workspaceId, actorId: id }: Catalog, projectId: string, seq = 1): Promise<Target> {
+    const db = migrate.db;
     const [round] = await db.insert(validationRounds).values({
-      workspaceId, projectId, ownerModelId: modelId, seq: 1, stage: 'registered',
+      workspaceId, projectId, seq, stage: 'registered',
       sampleSet: { files: [{ fileRef: 'synthetic.log', order: 1, sha256: hash }], sourceOwner: tag },
       sampleManifestDigest: hash, createdBy: id, updatedBy: id,
     }).returning();
@@ -102,7 +146,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     }).returning();
     const attemptId = defined(attempt).id;
     attempts.push(attemptId);
-    return { roundId, requestId, attemptId, modelId, projectId, code };
+    return { workspaceId, roundId, requestId, attemptId };
   }
 
   async function publish(
@@ -110,6 +154,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     items: (Partial<typeof vfReviewItems.$inferInsert> & { itemId: string })[],
     predecessor?: { followupId: string; verdictRevision: string },
   ) {
+    const { workspaceId } = t;
     await migrate.db.transaction(async (tx) => {
       await tx.insert(vfReviewSnapshots).values({
         workspaceId, requestId: t.requestId, attemptId: t.attemptId, verdictRevision, snapshotDigest: hash,
@@ -120,6 +165,17 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
         workspaceId, requestId: t.requestId, verdictRevision, ordinal,
       })));
     });
+  }
+
+  async function addRule(t: Target) {
+    const [rule] = await migrate.db.insert(ruleResults).values({
+      workspaceId: t.workspaceId, attemptId: t.attemptId, ruleId: 'demo-rule', result: 'PASS', required: true, evidence: [],
+    }).returning({ id: ruleResults.id });
+    return defined(rule).id;
+  }
+
+  async function closeRound(t: Target) {
+    await sql("update log_lifecycle.validation_round set status = 'closed', closed_at = now(), closed_by = $2, updated_by = $2, updated_at = now(), row_version = row_version + 1 where id = $1", [t.roundId, reviewer.id]);
   }
 
   async function decide(t: Target, itemId: string, verdictRevision: string, prior?: { decisionId: string; decisionVersion: number }) {
@@ -194,15 +250,15 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
       await sql('delete from log_lifecycle.validation_round where id = any($1)', [rounds]);
       await sql('delete from log_lifecycle.development_project where id = any($1)', [projects]);
       await sql('delete from knowledge.object_access_rule where rule_id = any($1)', [rules]);
+      await sql('delete from knowledge.software_version where id = any($1)', [software]);
       await sql('delete from knowledge.equipment_model where id = any($1)', [models]);
-      if (vendor) await sql('delete from knowledge.vendor where id = $1', [vendor]);
-      if (reviewer) {
-        await sql('delete from core.sessions where actor_id = $1', [reviewer.id]);
-        await sql('delete from permission.permission_grants where actor_id = $1', [reviewer.id]);
-        await sql('delete from core.api_tokens where id = any($1)', [tokens]);
-        await sql('delete from core.audit_log where actor_id = $1 or subject_id = any($2)', [reviewer.id, tokens]);
-        await sql('delete from core.actors where id = $1', [reviewer.id]);
-      }
+      await sql('delete from knowledge.vendor where id = any($1)', [vendors]);
+      await sql('delete from core.sessions where actor_id = any($1)', [actorIds]);
+      await sql('delete from permission.permission_grants where actor_id = any($1)', [actorIds]);
+      await sql('delete from core.api_tokens where id = any($1)', [tokens]);
+      await sql('delete from core.audit_log where actor_id = any($1) or subject_id = any($2)', [actorIds, tokens]);
+      await sql('delete from core.actors where id = any($1)', [actorIds]);
+      await sql('delete from core.workspaces where id = any($1)', [workspaceIds]);
     } finally {
       await app?.close();
       await runtime?.close();
@@ -249,6 +305,46 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     expect(await query(t, { roundId: randomUUID() })).toMatchObject({ outcome: 'ok', data: null });
   });
 
+  it('rejects cursor reuse with another Actor, target, exception set or page size', async () => {
+    const t = await target();
+    const otherTarget = await target();
+    const otherReviewer = await person(`${tag}-cursor-reader`);
+    const items = [{ itemId: 'a' }, { itemId: 'b' }, { itemId: 'c' }];
+    await publish(t, openRev, items);
+    await publish(otherTarget, openRev, items);
+
+    const cursor = defined(page(await query(t, { limit: 1 })).nextCursor);
+    expect(page(await query(t, { limit: 1, cursor })).rows.map(row => row.itemId)).toEqual(['b']);
+    expect(page(await query(t, { limit: 1 }, otherReviewer.headers)).rows.map(row => row.itemId)).toEqual(['a']);
+    expect(page(await query(otherTarget, { limit: 1 })).rows.map(row => row.itemId)).toEqual(['a']);
+
+    expect(await query(t, { limit: 1, cursor }, otherReviewer.headers), 'different Actor').toMatchObject(invalidCursor);
+    expect(await query(otherTarget, { limit: 1, cursor }), 'different target at the same revision').toMatchObject(invalidCursor);
+    expect(await query(t, { limit: 1, cursor, exceptions: ['hold'] }), 'different chips').toMatchObject(invalidCursor);
+    expect(await query(t, { limit: 2, cursor }), 'different page size').toMatchObject(invalidCursor);
+  });
+
+  it('expires the original and continuation cursors at 30 minutes from the first page', async () => {
+    const t = await target();
+    await publish(t, openRev, [{ itemId: 'a' }, { itemId: 'b' }, { itemId: 'c' }]);
+    const started = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(started);
+    try {
+      const cursor = defined(page(await query(t, { limit: 1 })).nextCursor);
+      now.mockReturnValue(started + CURSOR_LIFETIME_MS - 1);
+      const second = page(await query(t, { limit: 1, cursor }));
+      expect(second.rows.map(row => row.itemId)).toEqual(['b']);
+      const continuation = defined(second.nextCursor);
+      expect(page(await query(t, { limit: 1, cursor: continuation })).rows.map(row => row.itemId)).toEqual(['c']);
+
+      now.mockReturnValue(started + CURSOR_LIFETIME_MS);
+      expect(await query(t, { limit: 1, cursor }), 'first cursor at deadline').toMatchObject(invalidCursor);
+      expect(await query(t, { limit: 1, cursor: continuation }), 'continuation at the same deadline').toMatchObject(invalidCursor);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('preserves valid decisions across revisions and separates binding changes, holds, missing and apply', async () => {
     const t = await target();
     await publish(t, openRev, [{ itemId: 'same' }, { itemId: 'changed' }, { itemId: 'gone', reviewKind: 'review_candidate' }]);
@@ -263,8 +359,9 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
 
     expect(await query(t, { limit: 1, cursor: defined(page(before).nextCursor) })).toMatchObject({ outcome: 'error', data: null });
     const after = await query(t, { itemId: 'gone' });
+    const counts = { all: 4, pending: 1, stale: 1, hold: 1, missing: 1 };
     expect(after.data).toMatchObject({
-      verdictRevision: nextRev, counts: { all: 4, pending: 1, stale: 1, hold: 1, missing: 1 },
+      verdictRevision: nextRev, counts,
       rows: [
         { itemId: 'changed', stale: true, waitingReason: 'binding_changed', currentDecision: null, previousDecision: { decisionId: previous.decisionId }, applyState: 'changed' },
         { itemId: 'gone', reviewState: 'missing', reviewKind: 'review_candidate', decisionVersion: 1, previousDecision: { decisionId: gone.decisionId } },
@@ -275,6 +372,12 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
       apply: { included: [], excluded: [{ itemId: 'changed', reason: 'stale' }, { itemId: 'hold', reason: 'hold' }, { itemId: 'same', reason: 'stale' }], missingCount: 1 },
       followups: { open: null, updateNeeded: true, history: [{ followupId: remergeId }, { followupId: applyId }], hasMoreHistory: false },
     });
+    const union = page(await query(t, { filter: 'all', exceptions: ['hold', 'missing'] }));
+    expect(union.rows.map(row => row.itemId)).toEqual(['gone', 'hold']);
+    expect(union).toMatchObject({ counts });
+    const pending = page(await query(t, { filter: 'pending', exceptions: ['stale', 'hold', 'missing'] }));
+    expect(pending.rows.map(row => row.itemId)).toEqual(['changed']);
+    expect(pending).toMatchObject({ counts });
   });
 
   it('uses the last classification and bounds decision and follow-up histories independently', async () => {
@@ -326,7 +429,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
       followups: { open: null, lastSuccessfulApply: null, updateNeeded: false, history: [], hasMoreHistory: false },
     });
     await publish(t, openRev, [{ itemId: 'a' }]);
-    await sql("update log_lifecycle.validation_round set status = 'closed', closed_at = now(), closed_by = $2, updated_by = $2, updated_at = now(), row_version = row_version + 1 where id = $1", [t.roundId, reviewer.id]);
+    await closeRound(t);
     expect((await query(t)).data).toMatchObject({ canDecide: false, canRequestFollowup: true, rows: [{ itemId: 'a' }] });
   });
 
@@ -359,21 +462,65 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     expect((await query(t)).data).toMatchObject({ followups: { history: [{ followupId: id }] } });
   });
 
+  it('returns only rule links from the selected item’s attempt even when another attempt is visible', async () => {
+    const t = await target();
+    const other = await target();
+    const ownRule = await addRule(t);
+    const otherRule = await addRule(other);
+    await publish(t, openRev, [{ itemId: 'selected', ruleResultIds: [ownRule, otherRule] }]);
+    await publish(other, openRev, [{ itemId: 'selected', ruleResultIds: [otherRule] }]);
+    expect(page(await query(other, { itemId: 'selected' }))).toMatchObject({ selected: { ruleResultIds: [otherRule] } });
+    expect(page(await query(t, { itemId: 'selected' }))).toMatchObject({ selected: { ruleResultIds: [ownRule] } });
+  });
+
+  it('rechecks ACL for a rule link in the matching attempt', async () => {
+    const t = await target();
+    const rule = await addRule(t);
+    const viewer = { workspaceId, actorId: reviewer.id };
+    // HTTP stops at the target gate when access is denied, so exercise the independent link guard directly.
+    const links = () => readVfVisibleRuleLinks(runtime.db, viewer, t.attemptId, [rule]);
+    expect(await links()).toEqual([rule]);
+    await deny('model', t.modelId);
+    expect(await links()).toEqual([]);
+  });
+
+  it('hides a matching target when its immutable SW is denied and the current SW is visible', async () => {
+    const t = await target(catalog, '1.0');
+    const pinned = defined(t.softwareId);
+    await publish(t, openRev, [{ itemId: 'selected' }]);
+    await closeRound(t);
+    const replacement = await addSoftware(catalog, t.modelId, '2.0');
+    await sql('update log_lifecycle.development_project set software_id = $2, row_version = row_version + 1 where id = $1', [t.projectId, replacement]);
+    const later = await roundTarget(catalog, t.projectId, 2);
+    await publish(later, openRev, [{ itemId: 'selected' }]);
+    const selection = { itemId: 'selected' };
+    expect(page(await query(t, selection))).toMatchObject({ selected: { ...selection, softwareLabel: '1.0' } });
+    await deny('software', pinned);
+    expect(page(await query(later, selection))).toMatchObject({ selected: { ...selection, softwareLabel: '2.0' } });
+    expect(await query(t, selection)).toMatchObject({ outcome: 'ok', data: null });
+  });
+
+  it('hides a matching target in another Workspace', async () => {
+    const { rows } = await sql('insert into core.workspaces (name) values ($1) returning id', [`${tag}-foreign`]);
+    const foreignWorkspace = defined(rows[0]).id as string;
+    workspaceIds.push(foreignWorkspace);
+    const { id: foreignActor } = await insertActorRow(runtime, {
+      workspaceId: foreignWorkspace, externalId: `${tag}-foreign`, roleLevel: 'user',
+    });
+    actorIds.push(foreignActor);
+    const t = await target(await createCatalog(foreignWorkspace, foreignActor));
+    await publish(t, openRev, [{ itemId: 'selected' }]);
+    expect(await readVfAttemptTarget(runtime.db, { workspaceId: foreignWorkspace, actorId: foreignActor }, t))
+      .toMatchObject({ modelId: t.modelId });
+    expect(await query(t, { itemId: 'selected' })).toMatchObject({ outcome: 'ok', data: null });
+  });
+
   it('allows a workspace.read token to see rows without write flags, then hides the entire denied target on the next page', async () => {
     const t = await target();
     const hidden = await target();
-    const [foreignRule] = await migrate.db.insert(ruleResults).values({
-      workspaceId, attemptId: hidden.attemptId, ruleId: 'hidden-rule', result: 'PASS', required: true, evidence: [],
-    }).returning({ id: ruleResults.id });
-    await publish(t, openRev, [{ itemId: 'a' }, { itemId: 'b', ruleResultIds: [defined(foreignRule).id] }]);
+    await publish(t, openRev, [{ itemId: 'a' }, { itemId: 'b' }]);
     await publish(hidden, openRev, [{ itemId: 'secret' }]);
-    const deny = async (modelId: string) => {
-      const { rows } = await sql(`insert into knowledge.object_access_rule
-        (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
-        values ($1,'model',$2,'actor',$3,'deny',$3) returning rule_id`, [workspaceId, modelId, reviewer.id]);
-      rules.push(defined(rows[0]).rule_id as string);
-    };
-    await deny(hidden.modelId);
+    await deny('model', hidden.modelId);
     const issueToken = async (scope: string) => {
       const issued = await app.inject({ method: 'POST', url: '/api-tokens', headers: reviewer.headers,
         payload: { name: `${tag}-${scope}`, scopes: [scope] } });
@@ -387,12 +534,12 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     const first = await query(t, { limit: 1, itemId: 'b' }, headers);
     const cursor = defined(page(first).nextCursor);
     expect(first.data).toMatchObject({
-      rows: [{ itemId: 'a' }], selected: { itemId: 'b', ruleResultIds: [] },
+      rows: [{ itemId: 'a' }], selected: { itemId: 'b' },
       counts: { all: 2, pending: 2 }, canDecide: false, canRequestFollowup: false,
     });
     expect((await query(t, { itemId: 'secret' })).data).toMatchObject({ selected: null, counts: { all: 2 } });
     expect(await query(t, { attemptId: hidden.attemptId, itemId: 'secret' })).toMatchObject({ outcome: 'ok', data: null });
-    await deny(t.modelId);
+    await deny('model', t.modelId);
     expect(await query(t, { limit: 1, cursor, itemId: 'b' }, headers)).toMatchObject({ outcome: 'ok', data: null });
     expect(await query(t, { itemId: 'a' })).toMatchObject({ outcome: 'ok', data: null });
     expect((await sql(`select event_type from core.audit_log where actor_id = $1 and

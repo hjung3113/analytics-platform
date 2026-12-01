@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { canonicalJson } from '../../platform-port/index.js';
 import { parseVfHumanInput, vfHumanReason, vfRowId } from './vf-human-input.js';
-import { vfBindingFields, type VfReviewItem, type VfReviewSnapshotBody, type VfReviewSnapshotReceipt } from './vf-review-snapshot.js';
+import { vfBindingDigestFields, vfBindingFields, type VfReviewItem, type VfReviewSnapshotBody, type VfReviewSnapshotReceipt } from './vf-review-snapshot.js';
 
 export const VF_FOLLOWUP_TRANSITIONS = [
   ['queued', 'claimed'], ['queued', 'cancelled'], ['queued', 'succeeded'], ['queued', 'failed'],
@@ -47,18 +47,21 @@ export type VfFollowupReceipt = VfFollowupResultReceipt | (VfReviewSnapshotRecei
 export const parseVfFollowupCreate = (input: Record<string, unknown>) => parseVfHumanInput(create, input);
 export const parseVfFollowupCancel = (input: Record<string, unknown>) => parseVfHumanInput(cancel, input);
 
-type ItemBinding = Pick<VfReviewItem, 'itemId' | 'reviewState' | 'claimDigest' | 'membershipDigest' | 'evidenceDigest' | 'ruleDigest'>;
+type DigestField = keyof typeof vfBindingDigestFields;
+const BINDING_DIGEST_KEYS = Object.keys(vfBindingDigestFields) as DigestField[];
+type ItemDigests = Pick<VfReviewItem, Exclude<DigestField, 'snapshotDigest'>>;
+type ItemBinding = Pick<VfReviewItem, 'itemId' | 'reviewState'> & ItemDigests;
 type SnapshotBinding = Pick<VfReviewSnapshotBody, 'verdictRevision' | 'snapshotDigest'>;
-type DecisionBinding = VfFrozenDecision & SnapshotBinding & Omit<ItemBinding, 'reviewState'>;
-
-type ItemDigests = Omit<ItemBinding, 'itemId' | 'reviewState'>;
+type DecisionBinding = VfFrozenDecision & SnapshotBinding & ItemDigests;
 
 export function sameVfReviewBinding(
   snapshot: Pick<SnapshotBinding, 'snapshotDigest'>, item: ItemDigests, decision: ItemDigests & Pick<SnapshotBinding, 'snapshotDigest'>,
 ): boolean {
-  return snapshot.snapshotDigest === decision.snapshotDigest && item.claimDigest === decision.claimDigest &&
-    item.membershipDigest === decision.membershipDigest && item.evidenceDigest === decision.evidenceDigest &&
-    item.ruleDigest === decision.ruleDigest;
+  for (const field of BINDING_DIGEST_KEYS) {
+    const current = field === 'snapshotDigest' ? snapshot[field] : item[field];
+    if (current !== decision[field]) return false;
+  }
+  return true;
 }
 
 /** Apply freezes only decisions submitted against the current revision and all five matching digests. */

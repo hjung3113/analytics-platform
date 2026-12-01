@@ -50,13 +50,19 @@ const identifier = workerString(IDENTIFIER, ID_LIMIT);
 const digest = workerString(VF_DIGEST_PATTERN, 64);
 const revision = workerString(VF_REVISION_PATTERN, VF_REVISION_MAX_LENGTH);
 
-export const vfBindingFields = {
-  verdictRevision: revision,
-  snapshotDigest: digest,
+const itemDigestFields = {
   claimDigest: digest,
   membershipDigest: digest,
   evidenceDigest: digest,
   ruleDigest: digest,
+};
+export const vfBindingDigestFields = {
+  snapshotDigest: digest,
+  ...itemDigestFields,
+};
+export const vfBindingFields = {
+  verdictRevision: revision,
+  ...vfBindingDigestFields,
 };
 export const vfItemIdField = identifier;
 const positiveInteger = z.number().int('malformed').safe('malformed').positive('malformed');
@@ -92,10 +98,7 @@ const reviewItem = z.object({
   candidateReasonCode: identifier.optional(),
   checkIds: boundedArray(identifier, CHECK_LIMIT, { min: 1 }),
   memberCount: positiveInteger,
-  claimDigest: digest,
-  membershipDigest: digest,
-  evidenceDigest: digest,
-  ruleDigest: digest,
+  ...itemDigestFields,
   contentRef: artifactRef,
   membersRef: artifactRef,
   evidenceRefs: boundedArray(artifactRef, REFERENCE_LIMIT, { min: 1 }),
