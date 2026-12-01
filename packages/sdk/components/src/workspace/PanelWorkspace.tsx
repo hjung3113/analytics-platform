@@ -27,7 +27,7 @@ import { WorkspaceSelectionDrag } from './WorkspaceSelectionDrag';
 import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdges } from './WorkspaceEdges';
 import { readWorkspaceState, sameWorkspaceState, scopedWorkspaceStorage, workspaceStorageKey, writeWorkspaceState, WORKSPACE_WRITE_DELAY_MS, type PanelWorkspaceStorage } from './workspaceStorage';
-import { applyPreset, changeMode, collapsePanel, floatPanel, hasAutomaticRows, hidePanel, initialWorkspaceState, measureWorkspaceRows, normalizeWorkspaceState, presetTree, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withAdjustedRowHeights, withRows, workspacePreference, WORKSPACE_ID, WORKSPACE_PANEL_ID, type PanelWorkspaceLayout, type RowEnv, type WorkspacePanelSplit, type WorkspaceSpec, type WorkspaceState } from './workspaceState';
+import { applyPreset, changeMode, closePanel, collapsePanel, floatPanel, hasAutomaticRows, hidePanel, initialWorkspaceState, measureWorkspaceRows, normalizeWorkspaceState, presetTree, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withAdjustedRowHeights, withRows, workspacePreference, WORKSPACE_ID, WORKSPACE_PANEL_ID, type PanelWorkspaceLayout, type RowEnv, type WorkspacePanelSplit, type WorkspaceSpec, type WorkspaceState } from './workspaceState';
 import { canMoveBelow, clampRow, moveToNewRow, NEW_ROW_HEIGHT, rowMinimumOf, rowPreferredOf, topLevelRows, validPreferred } from './workspaceRows';
 import { useRegisterPageFlow } from '../pageFlow';
 import { alignUnderChrome, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight } from '../visibleArea';
@@ -761,7 +761,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     };
     const float = () => {
       setPeek(null); setMaximized(null);
-      const box = clampFloatingPanel(floating ?? { panelId: id, x: FLOAT_INSET, y: FLOAT_INSET, ...FLOAT_SMALL }, area());
+      const box = clampFloatingPanel({ panelId: id, x: FLOAT_INSET, y: FLOAT_INSET, ...FLOAT_SMALL }, area());
       closeFocus.current = () => { focusTab(id); };
       layoutChange(current => floatPanel(current, box, primaryId));
     };
@@ -816,6 +816,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       hideBlocked={panel?.keep ? { reason: tx(panel.keep.reason) } : undefined}
       onRemove={id !== primaryId && panel?.onRemove ? () => {
         prepareToLeave();
+        layoutChange(current => closePanel(current, id, primaryId));
+        if (compact) setStored(current => closePanel(current, id, primaryId));
         panel.onRemove?.();
       } : undefined}
       onHide={id === primaryId ? undefined : () => {
@@ -849,9 +851,10 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     // `placed` is always the workspace's own value, never a field the menu passed.
     items: analysisPanelAddition.items.flatMap((item): (PanelAddItem & { placed: boolean })[] => {
       const slots = item.slots ?? [item.id];
-      const inView = slots.some(slot => shown.includes(slot) && !state.collapsed?.[slot] && !isFloating(slot));
+      // `collapsed` also remembers the edge of a panel pinned open again (#2435), so it means collapsed only while the panel is hidden (#3450).
+      const inView = slots.some(slot => shown.includes(slot) && !isFloating(slot));
       if (inView) return item.again ? [{ ...item, placed: true }] : [];
-      if (slots.some(slot => state.collapsed?.[slot] || isFloating(slot))) return [];
+      if (slots.some(slot => (state.hidden.includes(slot) && state.collapsed?.[slot]) || isFloating(slot))) return [];
       return [{ ...item, placed: false }];
     }),
   } : null;

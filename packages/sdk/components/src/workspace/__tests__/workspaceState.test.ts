@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { groupOf, panelOrder } from '../../dock/commands';
+import { groupOf, movePanel, moveToNewRow, panelOrder } from '../../dock/commands';
 import { dockGroups, isValidDockTree, type DockNode } from '../../dock/schema';
 import { applyPreset, changeMode, hidePanel, initialWorkspaceState, normalizeWorkspaceState, presetTree, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withRows, type PanelWorkspaceLayout, type WorkspacePreset, type WorkspaceSpec } from '../workspaceState';
 import { topLevelRows } from '../workspaceRows';
@@ -88,6 +88,65 @@ describe('normalizeWorkspaceState', () => {
 
   it('keeps a valid state as it is', () => {
     expect(normalizeWorkspaceState(JSON.parse(JSON.stringify(good)), spec)).toEqual(good);
+  });
+
+  describe('parked panel placements', () => {
+    const stage = { ...spec, panelIds: ['trend', 'selector', 'd'] };
+    const away = { ...stage, panelIds: ['trend', 'selector'] };
+    const saved = { ...good, layout: presetTree(group([...stage.panelIds]), stage.panelIds) };
+    const split = { ...saved, layout: moveToNewRow(saved.layout, 'd', 35) };
+
+    it('restores a panel to its split below after a stage round trip', () => {
+      const parked = normalizeWorkspaceState(split, away);
+      expect(panelOrder(parked.layout)).toEqual(away.panelIds);
+      expect(normalizeWorkspaceState(parked, stage).layout).toEqual(split.layout);
+    });
+
+    it('restores a relative split beside its anchor without resizing another column', () => {
+      const joined = presetTree({ type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend', 'd'])] }, stage.panelIds);
+      const moved = movePanel(joined, 'd', { panelId: 'trend', position: 'right' });
+      const parked = normalizeWorkspaceState({ ...saved, layout: moved }, away);
+      expect(parked.layout).toMatchObject({ sizes: [40, 60] });
+      expect(normalizeWorkspaceState(parked, stage).layout).toEqual(moved);
+    });
+
+    it('reads a v1 preference written before parked placements as-is', () => {
+      const result = readWorkspaceState('workspace', stage, { getItem: () => JSON.stringify(split), setItem: vi.fn() });
+      expect(JSON.parse(JSON.stringify(result))).toEqual(split);
+    });
+
+    it('round-trips a parked placement through storage and restores it on a return stage', () => {
+      let stored: string | null = null;
+      const storage = { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } };
+      const parked = normalizeWorkspaceState(split, away);
+      writeWorkspaceState('workspace', parked, storage);
+      expect(JSON.parse(stored!).parked).toHaveProperty('d');
+      expect(readWorkspaceState('workspace', away, storage)).toEqual(parked);
+      expect(readWorkspaceState('workspace', stage, storage)?.layout).toEqual(split.layout);
+    });
+
+    it('keeps the placement when a stage without the panel is opened from a URL (stored state read first)', () => {
+      // A direct URL load of another stage reads the stored layout under a spec without the panel; the first save then overwrites the slot.
+      let stored: string | null = JSON.stringify(split);
+      const storage = { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } };
+      const loaded = readWorkspaceState('workspace', away, storage);
+      if (!loaded) throw new Error('stored state did not load');
+      writeWorkspaceState('workspace', loaded, storage);
+      expect(normalizeWorkspaceState(JSON.parse(stored!), stage).layout).toEqual(split.layout);
+    });
+
+    it.each(['selector', 'kpi'])('joins the primary %s tabs if the parked anchor is absent on return', primaryId => {
+      const anchored = normalizeWorkspaceState(split, away);
+      const returning = {
+        ...stage, primaryId, panelIds: [primaryId, 'd'],
+        presets: [{ ...focus, layout: { type: 'branch', dir: 'row', sizes: [1, 1], children: [group([primaryId]), group(['d'])] } }] satisfies WorkspacePreset[],
+      };
+      expect(groupsOf(normalizeWorkspaceState(anchored, returning).layout)).toEqual([[primaryId, 'd']]);
+    });
+
+    it('keeps an unmoved panel as a tab across stage changes', () => {
+      expect(normalizeWorkspaceState(normalizeWorkspaceState(saved, away), stage).layout).toEqual(saved.layout);
+    });
   });
 
   it('splits only the anchor width when a panel joins and returns the width when it leaves', () => {
@@ -567,8 +626,10 @@ describe('shared lower rows (#2490)', () => {
     if (loaded === null) throw new Error('Expected the legacy preference');
     expect(panelOrder(loaded.layout)).toEqual(['matrix']);
     writeWorkspaceState('workspace', loaded, storage);
+    // #3451: a panel that leaves on load keeps its placement too; the shared row still restores it first when it joins.
     expect(JSON.parse(setItem.mock.calls[0]![1])).toEqual({
       v: 1, preset: 'matrix', layout: group(['matrix'], 'matrix'), hidden: [],
+      parked: { settings: { anchor: 'matrix', position: 'below', share: 37 } },
     });
 
     const spec = { ...only('settings'), sharedRows: [{ id: 'trends', panels: ['settings'] }] };

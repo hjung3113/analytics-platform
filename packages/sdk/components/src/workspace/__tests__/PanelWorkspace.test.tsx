@@ -1,6 +1,6 @@
 import { AnalysisChartFrame } from '../../chart/AnalysisChartFrame';
 import { PageDensityProvider } from '../../pageDensity';
-import { StrictMode, useEffect, useState, type ReactNode } from 'react';
+import { StrictMode, useContext, useEffect, useState, type ReactNode } from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
@@ -12,17 +12,26 @@ import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { WorkspaceCommandsHost, useWorkspaceCommands, type WorkspaceCommand } from '../../dock';
 import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { movePanel } from '../../dock/commands';
+import type { DockFloating } from '../../dock/dockTypes';
 import { PageFlowContext } from '../../pageFlow';
 import { PanelSettingsDrawer } from '../PanelSettingsDrawer';
+import { AnalysisPanelAddContext } from '../PanelAdd';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 
 // The props the workspace hands the layout, to play the engine's drop report (a real drop needs engine geometry jsdom has not).
-const dockProps = vi.hoisted(() => ({ current: null as null | { layout: unknown; onLayoutChange: (layout: unknown) => void; rows?: { onPanelDrop?: (panelId: string | null) => void } } }));
+const dockProps = vi.hoisted(() => ({
+  current: null as null | { layout: unknown; onLayoutChange: (layout: unknown) => void; rows?: { onPanelDrop?: (panelId: string | null) => void } },
+  inspectFloating: undefined as ((floating?: DockFloating) => void) | undefined,
+}));
 vi.mock('../../dock/DockLayout', async importOriginal => {
   const actual = await importOriginal<typeof import('../../dock/DockLayout')>();
-  return { ...actual, DockLayoutBase: (props: Parameters<typeof actual.DockLayoutBase>[0]) => { dockProps.current = props as typeof dockProps.current; return <actual.DockLayoutBase {...props} />; } };
+  return { ...actual, DockLayoutBase: (props: Parameters<typeof actual.DockLayoutBase>[0]) => {
+    dockProps.current = props as typeof dockProps.current;
+    dockProps.inspectFloating?.(props.floating);
+    return <actual.DockLayoutBase {...props} />;
+  } };
 });
 
 const observer = installResizeObserver();
@@ -146,7 +155,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', PERIOD);
   observer.resize(1200, 600);
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace: remount 0, query 0', () => {
   it('renders the initial preset', async () => {
@@ -1965,6 +1974,47 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     await userEvent.click(screen.getByRole('button', { name: '접기' }));
     expect(edge('selector').closest('[aria-orientation="vertical"]')).not.toBeNull();
   });
+  it('opens a floating window at the standard inset after a peek', async () => {
+    const inspectFloating = vi.fn<(floating?: DockFloating) => void>();
+    dockProps.inspectFloating = inspectFloating;
+    mountWorkspace(); await ready();
+    await chooseFromMenu('선택기 동작', '왼쪽으로 접기');
+    await userEvent.click(edge('selector'));
+    await waitFor(() => expect(floating('selector')).not.toBeNull());
+    expect(edge('selector')).toHaveAttribute('aria-expanded', 'true');
+    expect(floating('selector')!.querySelector('[data-workspace-float-controls]')).toBeNull();
+    const peekBox = inspectFloating.mock.lastCall?.[0]?.panels[0];
+    inspectFloating.mockClear();
+    await chooseFromMenu('선택기 동작', '띄우기');
+    // The engine has no viewport geometry in jsdom. Check the box the workspace first asks it to open.
+    const opened = inspectFloating.mock.calls.find(([config]) => config?.panels.length && !config.peekId)?.[0]?.panels[0];
+    expect(opened).toEqual({ panelId: 'selector', x: 8, y: 8, width: 560, height: 440 });
+    expect(opened).not.toEqual(peekBox);
+    expect(edge('selector')).toBeNull();
+    expect(floating('selector')!.querySelector('[data-workspace-float-controls]')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '선택기 동작' }));
+    expect(screen.getByRole('menuitem', { name: '가운데' })).toBeInTheDocument();
+  });
+  it('pins a collapsed panel into its own column and marks its destination placed', async () => {
+    function Destination() {
+      const placed = useContext(AnalysisPanelAddContext)?.items.find(item => item.id === 'selector')?.placed;
+      return <output aria-label="destination">{String(placed)}</output>;
+    }
+    mountWorkspace({
+      panels: PANELS.map(panel => panel.primary ? { ...panel, render: () => <Destination /> } : panel),
+      analysisPanelAddition: { items: [{ id: 'selector', title: PANELS[1]!.title, again: 'follow' }], onAdd: () => {} },
+    });
+    await ready();
+    await chooseFromMenu('선택기 동작', '왼쪽으로 접기');
+    expect(screen.getByLabelText('destination')).toHaveTextContent('undefined');
+    await userEvent.click(edge('selector'));
+    await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
+    await sleep(400);
+    // The edge stays remembered (#2435); only hidden panels count as collapsed.
+    expect(JSON.parse(written().at(-1)![1]).collapsed?.selector).toBe('left');
+    expect(screen.getByLabelText('destination')).toHaveTextContent('true');
+    expect(groups()).toEqual([['selector'], ['kpi'], ['trend'], ['detail']]);
+  });
   it('primary and opt-outs have no forbidden actions; edges limits the menu', async () => {
     mountWorkspace({ edges: ['top'], panels: PANELS.map(p => p.id === 'selector' ? { ...p, collapse: false, float: false } : p) }); await ready();
     for (const name of ['추세 동작', '선택기 동작']) {
@@ -2026,6 +2076,28 @@ it.each(['settings', 'runs'])('joins the shared trend row after %s without remou
     children: [{ panels: [top] }, { sizes: [31, 69], children: [{ panels: [bottom] }, { panels: ['runs'] }] }],
   }));
   expect(screen.getByTestId(`probe-${first}`)).toBe(survivor);
+});
+
+it('forgets a split placement when the user deletes the panel', async () => {
+  const primary = PANELS[0]!;
+  const added = PANELS[1]!;
+  function StagedWorkspace() {
+    const [opened, setOpened] = useState(true);
+    return <><button onClick={() => setOpened(true)}>add again</button><PanelWorkspace {...BASE}
+      presets={[{ ...PRESETS[2]!, layout: group([primary.id]) }]} initialPreset="stack"
+      panels={opened ? [primary, { ...added, onRemove: () => setOpened(false) }] : [primary]} /></>;
+  }
+  storage.setItem(KEY(), JSON.stringify({
+    v: 1, preset: 'stack', hidden: [],
+    layout: { type: 'branch', dir: 'column', sizes: [65, 35], children: [group(['trend']), group(['selector'])] },
+  }));
+  render(shell(<StagedWorkspace />)); await ready();
+  expect(groups()).toEqual([['trend'], ['selector']]);
+  await chooseFromMenu('선택기 동작', '삭제');
+  await sleep(400);
+  expect(JSON.parse(written().at(-1)![1]).parked?.selector).toBeUndefined();
+  await userEvent.click(screen.getByRole('button', { name: 'add again' }));
+  await waitFor(() => expect(groups()).toEqual([['selector', 'trend']]));
 });
 
 async function openMergedChartActions(keep?: PanelWorkspaceProps['panels'][number]['keep']) {

@@ -15,23 +15,30 @@ const sum = (values: readonly number[]) => values.reduce((total, value) => total
 const round = (value: number) => Math.round(value * 1e4) / 1e4;
 
 type Location = { group: Group; parent: Branch | null; index: number };
+type NodeLocation = { node: DockNode; parent: Branch | null; index: number };
 
-function locate(root: DockNode, panelId: string): Location | undefined {
+function locate(root: DockNode, panelId: string, ancestors?: NodeLocation[]): Location | undefined {
   const walk = (node: DockNode, parent: Branch | null, index: number): Location | undefined => {
     if (node.type === 'group') return node.panels.includes(panelId) ? { group: node, parent, index } : undefined;
     for (let at = 0; at < node.children.length; at++) {
       const found = walk(node.children[at]!, node, at);
-      if (found) return found;
+      if (found) { ancestors?.push({ node, parent, index }); return found; }
     }
     return undefined;
   };
   return walk(root, null, 0);
 }
 
-function require(root: DockNode, panelId: string): Location {
-  const found = locate(root, panelId);
+function require(root: DockNode, panelId: string, ancestors?: NodeLocation[]): Location {
+  const found = locate(root, panelId, ancestors);
   if (!found) throw new RangeError(`dock: unknown panel "${panelId}"`);
   return found;
+}
+
+function anchorNode(root: DockNode, panelId: string, depth: number): NodeLocation {
+  const ancestors: NodeLocation[] = [];
+  const found = require(root, panelId, depth ? ancestors : undefined);
+  return ancestors[Math.min(depth, ancestors.length) - 1] ?? { node: found.group, parent: found.parent, index: found.index };
 }
 
 /** The panels of a subtree in depth-first order. */
@@ -67,16 +74,17 @@ function detach(root: DockNode, panelId: string): DockNode | null {
   return canonicalDockTree(root);
 }
 
-/** Puts a new group holding `panelId` beside the target's group, or the panel into the target's group as the active tab. */
-function insert(root: DockNode, panelId: string, target: { panelId: string; position: DockDropPosition }, share = 50): DockNode {
-  const { group, parent, index } = require(root, target.panelId);
+/** Puts a new group beside a node, or joins its target group as the active tab. */
+function insert(root: DockNode, panelId: string, target: { panelId: string; position: DockDropPosition }, share = 50, anchorDepth = 0): DockNode {
   if (target.position === 'center') {
+    const { group } = require(root, target.panelId);
     group.panels.push(panelId);
     group.active = panelId;
     return root;
   }
   const dir: Branch['dir'] = target.position === 'left' || target.position === 'right' ? 'row' : 'column';
   const before = target.position === 'left' || target.position === 'top';
+  const { node, parent, index } = anchorNode(root, target.panelId, anchorDepth);
   const created: Group = { type: 'group', panels: [panelId], active: panelId };
   if (parent && parent.dir === dir) {
     const added = parent.sizes[index]! * share / 100;
@@ -86,7 +94,7 @@ function insert(root: DockNode, panelId: string, target: { panelId: string; posi
     return canonicalDockTree(root);
   }
   const sizes = before ? [share, 100 - share] : [100 - share, share];
-  const replacement: Branch = { type: 'branch', dir, sizes, children: before ? [created, group] : [group, created] };
+  const replacement: Branch = { type: 'branch', dir, sizes, children: before ? [created, node] : [node, created] };
   if (parent) { parent.children[index] = replacement; return canonicalDockTree(root); }
   return canonicalDockTree(replacement);
 }
@@ -127,23 +135,76 @@ export function addPanel(tree: DockNode, panelId: string, near: { panelId: strin
   return insert(next, panelId, near);
 }
 
-/** Splits off part of the anchor group's width without changing its active tab. */
-export function addSplitBefore(tree: DockNode, panelId: string, anchorId: string, share: number): DockNode {
-  const next = clone(tree);
-  if (locate(next, panelId)) throw new RangeError(`dock: panel "${panelId}" already exists`);
-  return insert(next, panelId, { panelId: anchorId, position: 'left' }, share);
+export type DockSplitPlacement = {
+  anchor: string;
+  position: DockEdge | 'below';
+  share: number;
+  /** Number of levels from the anchor tab's group to the sibling subtree. */
+  anchorDepth?: number;
+};
+
+/** Describes a lone panel's split relative to the nearest sibling with a surviving tab. */
+export function splitPlacementOf(tree: DockNode, panelId: string, surviving: ReadonlySet<string>): DockSplitPlacement | undefined {
+  const source = locate(tree, panelId);
+  if (!source?.parent || source.group.panels.length !== 1) return undefined;
+  const { parent, index } = source;
+  const findAnchor = (node: DockNode, depth = 0): { anchor: string; anchorDepth: number } | undefined => {
+    if (node.type === 'group') {
+      const anchor = node.panels.find(id => surviving.has(id));
+      return anchor === undefined ? undefined : { anchor, anchorDepth: depth };
+    }
+    for (const child of node.children) {
+      const anchor = findAnchor(child, depth + 1);
+      if (anchor) return anchor;
+    }
+    return undefined;
+  };
+  for (let distance = 1; distance < parent.children.length; distance++) {
+    for (const neighbour of [index - distance, index + distance]) {
+      const sibling = parent.children[neighbour];
+      const anchor = sibling && findAnchor(sibling);
+      if (!anchor) continue;
+      const size = parent.sizes[index]!;
+      if (parent === tree && parent.dir === 'column' && index === parent.children.length - 1) {
+        return { anchor: anchor.anchor, position: 'below', share: size };
+      }
+      const [before, after] = parent.dir === 'row' ? ['left', 'right'] as const : ['top', 'bottom'] as const;
+      const position = neighbour < index ? after : before;
+      return { ...anchor, position, share: size / (size + parent.sizes[neighbour]!) * 100 };
+    }
+  }
+  return undefined;
 }
 
-/** A departing split gives its width back to its anchor group anywhere in the same horizontal branch. */
-export function removeSplitToAnchor(tree: DockNode, panelId: string, anchorId: string): DockNode {
+/** Splits the anchor subtree without changing its active tab, or adds a new last row. */
+export function addDockSplit(tree: DockNode, panelId: string, { anchor, position, share, anchorDepth }: DockSplitPlacement): DockNode {
+  if (position === 'below') {
+    const active = require(tree, anchor).group.active;
+    const joined = addPanel(tree, panelId, { panelId: anchor, position: 'center' });
+    return moveToNewRow(activatePanel(joined, active), panelId, share);
+  }
+  const next = clone(tree);
+  if (locate(next, panelId)) throw new RangeError(`dock: panel "${panelId}" already exists`);
+  return insert(next, panelId, { panelId: anchor, position }, share, anchorDepth);
+}
+
+/** Splits off part of the anchor group's width without changing its active tab. */
+export function addSplitBefore(tree: DockNode, panelId: string, anchorId: string, share: number): DockNode {
+  return addDockSplit(tree, panelId, { anchor: anchorId, position: 'left', share });
+}
+
+/** Give a departing split's share back to its anchor. A last row shares its space among all remaining rows. */
+export function removeDockSplit(tree: DockNode, panelId: string, { anchor, position, anchorDepth = 0 }: DockSplitPlacement): DockNode {
+  if (position === 'below' || !locate(tree, anchor)) return tree;
   const source = locate(tree, panelId);
-  const anchor = locate(tree, anchorId);
-  if (!source?.parent || source.group.panels.length !== 1 || source.parent.dir !== 'row'
-    || anchor?.parent !== source.parent || anchor.index === source.index) return tree;
+  const target = anchorNode(tree, anchor, anchorDepth);
+  const dir = position === 'left' || position === 'right' ? 'row' : 'column';
+  if (!source?.parent || source.group.panels.length !== 1 || source.parent.dir !== dir
+    || target.parent !== source.parent || target.index === source.index) return tree;
   const next = clone(tree);
   const { parent, index } = require(next, panelId);
   const sizes = parent!.sizes;
-  sizes[anchor.index]! += sizes[index]!;
+  sizes[target.index]! += sizes[index]!;
   return detach(next, panelId)!;
 }
 
