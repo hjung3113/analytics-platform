@@ -972,6 +972,31 @@ describe('/admin/permissions/grants screen', () => {
     expect(countReads('denies')).toBe(siblingReads + Number(confirmLoss));
   });
 
+  test('a refused grants read shows no cached row or detail while its retry is pending after reapproval', async () => {
+    const api = installApi({ deferGrantRefetch: true });
+    const { queryClient } = renderScreen(`/admin/permissions/grants?selected=${SECOND_GRANT_ID}`);
+    const list = await screen.findByTestId('permission-grants-list');
+    await within(list).findByRole('button', { name: /Actor Two · 관리자 권한/ });
+    await screen.findByTestId('permission-grants-detail-panel');
+    const reads = (path: string) => api.requests.filter(request => request.method === 'GET' && request.path === path).length;
+    const adminChecks = reads('/me/permissions/check?capability=workspace.admin');
+
+    const releaseAdmin = api.holdAdminCheck();
+    api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+    await act(() => queryClient.refetchQueries({ queryKey: permissionGrantsListKey }));
+    api.failList('grants', undefined);
+    await waitFor(() => expect(reads('/me/permissions/check?capability=workspace.admin')).toBeGreaterThan(adminChecks));
+    // The admin recheck approves again and starts the one list retry, which the server holds.
+    await act(async () => releaseAdmin());
+    await waitFor(() => expect(reads('/permissions/grants')).toBe(3));
+    await waitFor(() => expect(queryClient.getQueryData(WORKSPACE_ADMIN_CHECK_KEY)).toMatchObject({ state: 'approved' }));
+    expect(within(list).queryByRole('button', { name: /Actor Two · 관리자 권한/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('permission-grants-detail-panel')).not.toBeInTheDocument();
+
+    await act(async () => api.releaseGrantRefetch());
+    await within(await screen.findByTestId('permission-grants-list')).findByRole('button', { name: /Actor Two · 관리자 권한/ });
+  });
+
   test('rechecks workspace admin once on a list 403 and keeps the sibling list when still approved', async () => {
     const api = installApi();
     const { queryClient } = renderScreen('/admin/permissions/grants?tab=denies');
