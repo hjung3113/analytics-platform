@@ -57,37 +57,52 @@ interface Built {
   active: boolean;
 }
 
-function textHits(plan: SearchPlan): SQL[] {
+interface TextHits {
+  /** The document scans, one `MATERIALIZED` CTE each (listed before `hits_raw`). */
+  ctes: SQL[];
+  hits: SQL[];
+}
+
+function textHits(plan: SearchPlan): TextHits {
   const t = plan.text;
-  if (!t || t.words.length === 0) return [];
-  const hits: SQL[] = [];
+  if (!t || t.words.length === 0) return { ctes: [], hits: [] };
   const ws = uuid(plan.workspaceId);
   const gen = sql`(SELECT coalesce((SELECT p.active_generation FROM knowledge.search_index_pointer p WHERE p.workspace_id = ${ws}), 1))`;
+  // Each document scan is its own MATERIALIZED CTE, joined to `items` afterwards: it is planned on its own and runs exactly once.
+  // Joined to `items` directly the planner chose a parallel sequential scan for the trigram branch (about 0.8 s at 100,000 Items)
+  // although the trigram index answers it in about 0.15 s. An `OFFSET 0` subquery fence kept that plan apart but not the count:
+  // with stale statistics (right after a bulk load) the planner put it on the inner side of a nested loop and re-ran the scan once
+  // per published Item, which is quadratic.
+  const docs = (name: string, score: SQL | null, where: SQL) =>
+    sql`${sql.raw(name)} AS MATERIALIZED (SELECT d.item_id${score ? sql`, ${score} AS score_micro` : sql``}
+    FROM knowledge.search_document d WHERE d.workspace_id = ${ws} AND d.index_generation = ${gen} AND ${where})`;
   // Stage 3: every word is a whole token of the document (`term_text` is space separated). The LIKE prefilter lets the trigram index prune.
   const exact = sql.join(
     t.words.map((w) => sql`(d.term_text LIKE ${`%${escapeLikePattern(w)}%`} AND (' ' || d.term_text || ' ') LIKE ${`% ${escapeLikePattern(w)} %`})`),
     sql` AND `,
   );
-  hits.push(sql`SELECT it.item_id, 3 AS stage, 1000000 AS score_micro, 'exact_token' AS reason, false AS expected_only
-    FROM items it JOIN knowledge.search_document d ON d.workspace_id = ${ws} AND d.item_id = it.item_id AND d.index_generation = ${gen} WHERE ${exact}`);
-  // Stage 6: full text (all words) or trigram word similarity of the whole query. One select per index: an `OR` of the two
+  // Stage 6: full text (all words) or trigram word similarity of the whole query. One scan per index: an `OR` of the two
   // conditions has no usable index and scans every document. The trigram branch skips what full text already matched, so
   // no Item appears twice.
-  // The document scan is planned on its own (`OFFSET 0` fence): joined to `items` the planner chose a parallel sequential scan
-  // for the trigram branch (about 0.8 s at 100,000 Items) although the trigram index answers it in about 0.15 s.
   const score = sql`round(greatest(CASE WHEN d.tsv @@ plainto_tsquery('simple', ${t.normalized}) THEN ts_rank(d.tsv, plainto_tsquery('simple', ${t.normalized})) ELSE 0 END, word_similarity(${t.normalized}, d.term_text)) * 1000000)::int`;
-  const stage6 = (where: SQL) => sql`SELECT it.item_id, 6 AS stage, d.score_micro, 'text' AS reason, false AS expected_only
-    FROM (SELECT d.item_id, ${score} AS score_micro FROM knowledge.search_document d WHERE d.workspace_id = ${ws} AND d.index_generation = ${gen} AND ${where} OFFSET 0) d
-    JOIN items it ON it.item_id = d.item_id`;
-  hits.push(stage6(sql`d.tsv @@ plainto_tsquery('simple', ${t.normalized})`));
-  hits.push(stage6(sql`${t.normalized} <% d.term_text AND NOT d.tsv @@ plainto_tsquery('simple', ${t.normalized})`));
+  const ctes = [
+    docs('doc_exact', null, exact),
+    docs('doc_fts', score, sql`d.tsv @@ plainto_tsquery('simple', ${t.normalized})`),
+    docs('doc_trgm', score, sql`${t.normalized} <% d.term_text AND NOT d.tsv @@ plainto_tsquery('simple', ${t.normalized})`),
+  ];
+  const hits: SQL[] = [
+    sql`SELECT it.item_id, 3 AS stage, 1000000 AS score_micro, 'exact_token' AS reason, false AS expected_only FROM doc_exact d JOIN items it ON it.item_id = d.item_id`,
+    ...['doc_fts', 'doc_trgm'].map(
+      (name) => sql`SELECT it.item_id, 6 AS stage, d.score_micro, 'text' AS reason, false AS expected_only FROM ${sql.raw(name)} d JOIN items it ON it.item_id = d.item_id`,
+    ),
+  ];
   if (t.conceptKeys.length > 0) {
     // Stage 4 (text): Items about an Event that a confirmed equivalent concept mapping ties to what the query names.
     hits.push(sql`SELECT it.item_id, 4 AS stage, 1000000 AS score_micro, 'concept_mapping' AS reason, false AS expected_only
       FROM items it WHERE EXISTS (SELECT 1 FROM knowledge.item_revision_subject s WHERE s.workspace_id = ${ws} AND s.item_id = it.item_id AND s.revision_no = it.revision_no AND s.target_kind = 'event' AND ${conceptMatch('lower(s.target_key)', 's.model_id', t.conceptKeys)})
         OR EXISTS (SELECT 1 FROM knowledge.item_event_relation_record r WHERE r.workspace_id = ${ws} AND r.item_id = it.item_id AND r.revision_no = it.revision_no AND (${conceptMatch('lower(r.source_key)', 'it.model_id', t.conceptKeys)} OR ${conceptMatch('lower(r.target_key)', 'it.model_id', t.conceptKeys)}))`);
   }
-  return hits;
+  return { ctes, hits };
 }
 
 function build(plan: SearchPlan, guard: CandidateGuard): Built {
@@ -99,7 +114,9 @@ function build(plan: SearchPlan, guard: CandidateGuard): Built {
     ctes.push(sql`reverse_only AS (SELECT item_id FROM (${recordHitsBody(plan, d.target, d.source, d.kinds)}) r WHERE r.item_id NOT IN (SELECT item_id FROM dir))`);
     hitSelects.push(sql`SELECT item_id, stage, score_micro, reason, expected_only FROM dir`);
   }
-  hitSelects.push(...textHits(plan).map((hit) => d ? sql`SELECT t.* FROM (${hit}) t WHERE t.item_id NOT IN (SELECT item_id FROM reverse_only)` : hit));
+  const text = textHits(plan);
+  ctes.push(...text.ctes);
+  hitSelects.push(...text.hits.map((hit) => d ? sql`SELECT t.* FROM (${hit}) t WHERE t.item_id NOT IN (SELECT item_id FROM reverse_only)` : hit));
   if (hitSelects.length === 0) return { with: sql`WITH ${sql.join(ctes, sql`, `)}`, active: false };
   ctes.push(...guardedHits(sql.join(hitSelects.map((s) => sql`(${s})`), sql` UNION ALL `), guard));
   return { with: sql`WITH ${sql.join(ctes, sql`, `)}`, active: true };
