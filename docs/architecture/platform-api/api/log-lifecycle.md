@@ -427,3 +427,77 @@ This read contains no body text and writes no audit row, verdict, Gate decision 
 `roundDetail.gateAvailability` is `{ targetStage, projectVersion, reasons[], decisions: { approved, rejected, exception }, basis }`. Each decision is `{ allowed, reasons[] }`. Reasons are the existing action-rule codes: `session_required`, `permission_denied`, `project_not_open`, `round_not_current`, `round_stage_mismatch`, `verdict_not_pass`, `exception_not_needed`, `software_required`; approving decisions also report `round_owner_unresolved` or `round_owner_mismatch`. The read applies the current actor's existing Gate capability and the same pure target/verdict rules as `gateDecide`; it exposes no excerpt or new permission. A token can read the Round but receives `session_required`; the read does not attempt a sensitive mutation check for a token.
 
 The availability/basis is a hint from independent reads, not an atomic authorization or a reservation. `gateDecide` remains authoritative under its project/Round locks and checks `expectedVersion` against the project version. Request date filters use page keys `requestedFrom`/`requestedTo`, mapped to API `from`/`to`, so they do not collide with global Context keys. The UI preserves conflict/error drafts; unknown/error retries use the Kernel result's identical-request retry. All final Gate history entries retain their original frozen basis.
+
+## VF 검토
+
+[ADR-0181](../../../adr/0181-verification-item-decisions.md)과 [데이터 모델·화면 설계](../../../design/features/log-lifecycle/README.md#14-vf-검토)의 전송 계약이다. 아래는 구현 전 계약이다. 항목 결정의 재생 경로만 소유자 결정이 필요하다.
+
+### 작업자 REST
+
+접두사는 `/api/v1/validation-queue`다. 모두 `POST`, `tokenCallable: true`이며 [기존 작업자 가드](#worker-rest-token-only-v0)의 서비스 토큰과 `validation.worker` scope가 필요하다. 인증 오류는 기존 토큰 코드(401), 세션·scope 누락은 403 `permission.denied`를 사용한다. 서버는 Workspace와 원 Round의 [고정 Model/SW 및 현재 ACL](../05-permission-policy.md#vf-검토-권한)을 확인한 뒤 대상·lease·수신 기록을 조회한다. 없거나 접근할 수 없는 대상은 404 `not_found.record`로 응답한다. 유효한 토큰의 감사에는 해당 Actor와 토큰 ID를 남긴다.
+
+| 경로 | 본문 | 성공 응답 |
+| --- | --- | --- |
+| `/requests/:id/attempts/:attemptNo/vf-review-snapshots` | `{ schemaVersion: 1, verdictRevision, snapshotDigest, items, remerge? }`. 재병합이면 `remerge: { followupId, attemptNo, baseVerdictRevision }` 필수 | 200 `{ requestId, attemptNo, verdictRevision, payloadDigest, itemCount, followupId }`. 최초 게시의 `followupId`는 null |
+| `/vf-followups/claim` | `{}` | 200 `{ request, attemptNo, leaseExpiresAt }` 또는 204. `request`는 `{ id, kind, requestId, roundId, runId, verdictRevision, decisionSetDigest?, decisions? }`. 결정 필드는 `apply`에만 제공 |
+| `/vf-followups/:id/heartbeat` | `{ attemptNo }` | 200 `{ leaseExpiresAt }` |
+| `/vf-followups/:id/result` | `{ attemptNo, outcome: 'succeeded', decisionSetDigest, exportDigest, reportRef }` (`apply`만) 또는 `{ attemptNo, outcome: 'failed', failureCode }` (두 종류) | 200 `{ followupId, attemptNo, state, resultDigest }`. 재병합 성공은 스냅샷 접수 경로로 제출 |
+
+**스냅샷 접수.** Round가 연결된 요청만 받는다. 회귀 실행 항목 요청은 422 `validation.failed` (`requestId / round_required`)다. 최초 게시의 경로 시도는 같은 원 요청의 `succeeded` 시도여야 한다(다르면 409 `conflict.attempt_not_succeeded`). 재병합 경로의 시도는 최초 스냅샷에 고정된 시도다. 서버는 `{ requestId, attemptNo, body }`의 검증된 필드로 뒤의 canonical JSON 방식의 `payloadDigest`를 계산한다. 배열 순서는 제출값을 보존한다. `snapshotDigest`는 VF가 보낸 **항목 binding의 공통 값**으로, 게시 전체를 해시한 `payloadDigest`와 용도가 다르다. 서버는 VF의 `runId`를 원 요청의 정규 UUID 문자열로 정한다.
+
+스냅샷 게시 키는 `(workspaceId, requestId, verdictRevision)`이다. 대상 접근을 확인한 뒤 저장된 판부터 비교한다. 최초 판은 Round 접근을 통과한 작업자의 같은 내용에 최초 응답을 돌려준다. 재병합 판의 재전송은 저장된 lease 소유 Actor의 같은 내용에 최초 응답을 돌려준다. 재병합 판의 다른 Actor는 409 `queue.lease_lost`다. 같은 키에 다른 내용은 409 `conflict.stale_write`다. 저장본이 없는 첫 제출에 `remerge`가 있거나 두 번째 이후의 제출에 없으면 409 `conflict.stale_write`다. 작업자·요청 종류 및 lease가 맞고 `baseVerdictRevision`이 후속 요청의 고정 기준이자 현재 판이면, 새 스냅샷 추가와 후속 요청 `succeeded` 전이를 같은 트랜잭션에서 수행한다. 기준이 어긋나면 409 `conflict.stale_write`다. 시도·스냅샷·후속 요청이 서로 다른 원 요청을 가리키면 404다.
+
+**후속 처리 전달.** [기존 큐의 lease 규칙](#worker-rest-token-only-v0)을 사용한다. 같은 Workspace에서 접근 가능한 `queued` 요청 중 생성 시각·ID 오름차순으로 잠금 경합이 없는 한 건을 claim한다. lease 기간은 기존 큐의 Workspace `leaseSeconds`를 사용한다. 만료 후 재전달에는 새 `attemptNo`를 쓴다. 기존 큐의 기본 전달 상한 3회를 적용하고 소진 시 `expired`로 표시한다. 자동 추가 요청과 시간대 제약은 [ADR-0181의 Open](../../../adr/0181-verification-item-decisions.md#결과)을 따른다. 취소가 먼저 기록되거나 다른 Actor/시도가 lease를 소유하면 409 `queue.lease_lost`다. 대기열로 돌아간 최신 만료 시도는 인수 전 heartbeat로 lease를 회복할 수 있다. 인수 전 최신 시도 결과(만료 소진 포함)는 기존 큐의 늦은 결과 규칙으로 받는다.
+
+결과의 키는 `(workspaceId, followupId, attemptNo)`다. 대상 접근을 확인한 뒤 같은 작업자 Actor의 저장된 정규화 결과 digest를 먼저 비교한다. 같으면 저장된 응답을 돌려주고 다르면 409 `conflict.stale_write`다. 처음 보는 결과에는 lease를 확인한다. `apply` 성공의 `decisionSetDigest`는 요청에 고정된 값이어야 한다(다르면 409 `conflict.stale_write`). 처리 중 현재 결정이 바뀌어도 받은 결과는 요청의 고정 집합에 귀속한다. 같은 시도의 재병합 성공과 실패 제출은 한 건으로 직렬화하며 이미 받은 결과 종류를 바꾸는 제출은 409 `conflict.stale_write`다. 성공 재병합에 `result`를 사용하면 422 `validation.failed` (`outcome / snapshot_required`)다. claim·heartbeat·결과·취소가 같은 후속 요청 상태를 바꿀 때 그 행으로 직렬화하며 취소 시 lease를 해제한다.
+
+**스냅샷 항목.** `items[]` 원소는 `{ itemId, itemKind, reviewKind, reviewState, holdReasonCode?, candidateReasonCode?, checkIds, memberCount, claimDigest, membershipDigest, evidenceDigest, ruleDigest, contentRef, membersRef, evidenceRefs, ruleResultIds? }`다. `itemKind`의 `single|group`은 VF 구성 단위다. AP 분류 `reviewKind`는 VF 작업자가 제출하는 `defect_candidate|review_candidate`다. `reviewState`는 `decidable|hold`이고 `holdReasonCode`는 보류에서 필수이고 결정 가능 상태에서 금지다. `memberCount`는 `single`에서 1, `group`에서 2 이상이다. `itemId`, 항목 안의 `checkIds`와 `ruleResultIds`는 각각 중복 금지다. `ruleResultIds`는 명시적 대응이며 전부 경로 시도의 규칙 결과여야 한다(422 `validation.failed`, `not_in_attempt`).
+
+VF 참조(`contentRef`, `membersRef`, `evidenceRefs[]`, `reportRef`)는 `{ artifactId, sha256, mediaType, locator, contentClass, lineRange? }`다. `locator`는 `artifact:<id>` 형식, `contentClass`는 `internal|synthetic`, 줄 범위는 포함 양의 정수 `{ start, end }`와 `end >= start`다. VF 참조는 기존 AP `EvidenceRef`로 자동 변환하지 않는다. 명시적 규칙 대응이 있으면 기존 규칙 읽기의 AP 근거에 접근하며 발췌 본문은 기존 Source ACL을 따른다. VF 참조 해석은 권한 있는 리졸버의 책임이다. 화면은 locator를 URL로 사용하지 않는다. 작업자는 원본 로그 본문·발췌·원본 경로·비밀을 싣지 않는다. 원인 표시는 코드에서 승인된 문구를 찾고 코드가 미등록이면 일반 안내와 식별자를 사용한다.
+
+**입력 한도.** 식별자·revision·check 및 사유 코드는 1–200 ASCII자(`[A-Za-z0-9][A-Za-z0-9._:-]*`), `locator`는 접두사 포함 209자, `mediaType`은 매개변수 없는 MIME 형식 100자다. AP 행과 경로 ID는 UUID, 모든 digest는 소문자 16진수 64자, 숫자 필드는 JSON 안전 정수다. 두 `attemptNo`와 `memberCount`는 양수다. 스냅샷당 항목 0–500개, 항목당 check 1–100개, VF 근거 1–20개 및 규칙 링크 0–20개다. 스냅샷 정규화 JSON 합계 상한은 512 KiB다. REST 본문 한도는 스냅샷 1 MiB, 그 밖의 VF 경로 16 KiB다. 전송 한도는 413, 필드·정규화 한도 위반은 422 `validation.failed`와 `detail.fields`의 `required|malformed|unexpected_field|duplicate|too_many|too_long|secret_detected` 등으로 답한다. 제어 문자·줄바꿈·짝 없는 surrogate는 거부하고 ADR-0117의 비밀 패턴 검사를 문자열에 적용한다. 요청 전체를 거부하며 일부만 저장하거나 문자열을 자르지 않는다.
+
+### 사람 동작
+
+`POST /api/v1/menu-action`, `menuId: 'log-model-round'`, `requiresScope: false`, `context: {}`다. 세션·CSRF·capability·사람·대상 판정은 [05 권한 정책](../05-permission-policy.md#vf-검토-권한)을 따른다. 세 동작 모두 `concurrency: 'none'`이다. 접수 ID는 Kernel이 보낸 `idempotencyKey`(UUIDv4, 소문자로 정규화)다. 입력에서 행위자·제출 시각·현재 결정 ID를 받지 않는다.
+
+| 동작 | `input` | 성공 `data` |
+| --- | --- | --- |
+| `logLifecycle.itemDecide` | `{ requestId, itemId, verdictRevision, snapshotDigest, claimDigest, membershipDigest, evidenceDigest, ruleDigest, expectedVersion, choice, reason }` | `{ decisionId, requestId, itemId, verdictRevision, decisionDigest, decisionVersion, recordedAt }` |
+| `logLifecycle.vfFollowupCreate` | `{ requestId, kind, verdictRevision, decisionSetDigest? }`. digest는 `apply`에서 필수, `remerge`에서는 금지 | `{ followupId, requestId, kind, state: 'queued', verdictRevision, decisionSetDigest }`. `remerge`의 digest는 null |
+| `logLifecycle.vfFollowupCancel` | `{ followupId, reason }` | `{ followupId, state: 'cancelled' }` |
+
+`expectedVersion`은 `input`의 정수(첫 결정 전 0)다. `choice`는 `confirm|reject|close_unverified`다. 사유는 앞뒤 공백을 제거한 필수 한 줄 평문(1–1,000자)이며 줄바꿈·제어 문자·비밀 패턴을 거부한다. 이외 형식은 작업자 입력의 식별자·digest 한도를 사용한다. 알 수 없는 키는 `unexpected_field`다.
+
+**항목 결정 순서.** 요청 모양·키 형식, 권한·사람, 원 Round 접근을 먼저 판정한다. 정규화할 수 있는 입력에 대해 결정 정본이 `(workspaceId, decisionId)`를 확인하고 원 요청 잠금 아래 최신 상태를 판정한다. 다른 요청에 같은 ID가 경합해도 Workspace의 단일 ID 판정으로 직렬화한다. 이미 기록된 결정의 대상 접근도 재확인한다. 같은 ID에 같은 정규화 내용(Actor 포함)이면 저장된 원 응답을 `replayed: true`로 반환한다. 현재 binding/버전을 다시 판정하거나 감사를 다시 쓰지 않는다. 응답의 `correlationId`만 이번 호출 값이며 봉투의 `version`은 null이다. 그 뒤의 첫 사유 하나를 반환한다.
+
+| 순서·VF 사유 | HTTP 200 `outcome: 'invalid'`의 `fieldErrors[0]` | 화면의 명시적 재조회 |
+| --- | --- | --- |
+| 1. `decision_id_reused` — 기록된 ID에 다른 내용 또는 Actor | `idempotencyKey / decision_id_reused` | 현재 판과 대상 항목 |
+| 2. `item_not_decidable` — 스냅샷 없음, 항목 없음 또는 보류 | `itemId / item_not_decidable` | 현재 판과 대상 항목 |
+| 3. `binding_stale` — 제출 revision 또는 다섯 digest 중 하나라도 다름 | `verdictRevision / binding_stale` | 현재 revision과 대상 binding |
+| 4. `supersedes_mismatch` — 제출 버전과 현재 포인터 버전 불일치 | `expectedVersion / supersedes_mismatch` | 최신 CAS 버전과 현재/이전 결정 |
+
+충돌에는 `data: null`, `version: null`, `replayed: false`를 사용한다. VF receipt의 현재 결정 ID·revision은 재조회로 얻는다. ACL을 다시 통과한 항목 조회에서만 그 값을 반환한다. 충돌은 키를 소비하거나 감사·결정 행을 만들지 않는다. 일반 입력 오류는 필드 검증 사유다. Kernel이 `invalid` 뒤 자동으로 다시 읽지 않으므로 위 코드는 화면이 재조회를 시작한다. 입력을 고쳐 다시 결정할 때는 사용자가 다시 확인하고 Kernel이 새 동작 키를 발급한다. 통신 실패·결과 모름의 재시도는 기존 Kernel 동일 요청을 이용한다.
+
+**결정 digest.** AP는 VF `ReviewDecision`의 snake_case 0.1.0 객체에서 `submitted_at`을 뺀 값을 VF의 canonical JSON 규칙(RFC 8785의 안전 정수 제약, UTF-16 키 정렬, UTF-8, SHA-256)에 따라 해시한다. `contract_version: '0.1.0'`, `run_id`, `item_id`, `verdict_revision`, 다섯 binding digest, `decision_id`, `actor_id`, `choice`, 정규화한 `reason`을 쓴다. 현재 포인터가 있으면 `supersedes_decision_id`를 넣고 첫 결정에서는 필드를 생략한다. 이 값은 **제출된 버전에 해당하는 역사 행**에서 구한다. 따라서 재생 후보는 저장된 원 결정의 직전 ID로 비교하고 제출 버전도 별도로 일치해야 한다. 새 결정에서는 CAS 성공 후 이 값을 확정한다. claim의 `decisions[]`는 이 `ReviewDecision`(서버 `recordedAt`을 `submitted_at`으로 포함), AP `decisionVersion`, `decisionDigest`를 전달한다. VF 교차언어 canonical JSON 및 ID/version 대응 벡터를 구현 적합성 검사에 사용한다.
+
+**재생 경로의 Open.** 현재 공통 포트는 `(actor, key)` 일치 시 핸들러 전에 답하고 불일치 시 `error/idempotency_key_reuse`로 종료한다. `canReplay`는 일치한 저장본의 공개 여부만 결정한다. 보관 연장이나 두 기록의 원자적 쓰기로도 불일치 경로와 Workspace 전체 ID 우선 판정을 만족할 수 없다. 권장안은 [공통 쓰기 판정 순서](../../../integration/real-server-checklist.md#menuaction-판정-순서)의 5단계에 서버 동작 선언 옵션(예: `replayPolicy: 'domain'`)을 추가하는 것이다. 기본값은 현행 공통 재생이다. SDK의 요청·응답 타입은 현행 형태를 쓴다. 서버 선언이 선택하는 정책은 원 요청 접근 확인과 트랜잭션 내 정본 판정을 거쳐 `hit`/거부/새 요청을 돌려준다. 새 요청은 기존 입력 검증 뒤 버전·상태를 판정한다. 정본 정책을 선택한 동작은 공통 `(actor, key)` 저장·조회를 생략하고 동작 정본의 키 공간을 쓴다. 이 동작의 키는 Workspace의 결정 행에서만 판정한다. 일반 포트 정책을 유지하는 대안은 VF와 합의해 일치한 기록의 선응답·불일치의 `idempotency_key_reuse`를 AP 계약으로 수용하는 것이다. 소유자 선택 뒤 ADR-0054와 쓰기 계약 원본을 갱신한다. 충돌 봉투는 위 표의 현행 `invalid`를 사용한다.
+
+**후속 요청 명령.** 생성은 열린 요청 검사보다 앞서 적용할 스냅샷과 집합을 비교한다. 판이 없거나 화면의 판 또는 적용 집합 digest가 현재와 다르면 `invalid` (`verdictRevision / proposal_pending|projection_changed` 또는 `decisionSetDigest / projection_changed`) 뒤 같은 Round 조회를 갱신한다. 적용 가능 집합이 비었으면 `decisionSetDigest / no_applicable_decisions`, 열린 요청이 있으면 `kind / followup_already_open`이다. 취소는 `queued|claimed`에서만 허용한다. 이미 종료된 요청의 새 취소는 `followupId / illegal_transition`이다. 생성·취소는 기존 포트의 재생 및 같은 키/다른 입력 규칙을 사용하고, 포트 재생은 현재 원 Round 접근을 재검사한다. 생성 명령 ID는 요청 행에 보존한다. 포트 보관 기한 뒤에는 저장된 Workspace·명령 ID의 Actor와 정규화 입력을 현재 판과 열린 요청 검사 전에 비교한다. 같은 명령이면 원 생성 결과를 사용한다. 같은 ID의 다른 명령은 `idempotencyKey / idempotency_key_reuse`로 거부한다. 원 응답이 정본에서 복원되어도 포트의 새 기록에는 `replayed: false`가 붙는다. 원 생성 또는 취소 트랜잭션과 함께 감사 `lifecycle.vf_followup.requested` 또는 `lifecycle.vf_followup.cancelled`를 기록한다. 항목 결정 감사 `lifecycle.item.decided`의 대상은 원 검증 요청이고 세부 정보에는 결정 ID·항목 ID·종류·판·버전만 남긴다. 재생에는 감사 행을 추가하지 않는다.
+
+**결정 집합 digest.** 현재 적용 대상의 `{ item_id, decision_id, decision_digest }` 배열을 ASCII `item_id` 오름차순으로 정렬해 위 canonical JSON 방식으로 SHA-256을 계산한다. AP가 같은 잠금 아래 미리 보기와 생성 판정의 정본을 계산한다. VF `ApplyBatch`의 집합 digest와 동형이다. `apply` 명령은 그 ID·버전·digest 집합과 revision을 동결한다. VF 작업자는 전달받은 집합 전체로 `user-verdicts.json`을 생성한다.
+
+### 화면 조회
+
+기존 `POST /api/v1/menu-query`의 `logLifecycle.` 접두사를 사용한다. 전역 Context 및 Scope를 투영하지 않는다. 권한과 가시성은 [05 권한 정책](../05-permission-policy.md#vf-검토-권한)을 따른다. 누락·숨김·다른 Workspace 대상의 단건은 `ok` + `null`이다. 페이지당 기본 50건, 최대 100건이다. 정렬의 마지막에 `requestId, itemId`를 오름차순으로 추가한다. 커서는 기존 사람 검증 조회처럼 Workspace·Actor·대상·필터·정렬·페이지 크기에 결속하고 30분 후 만료된다. 다른 커서나 지원하지 않는 키/값은 `outcome: 'error'`다. 커서 페이지마다 ACL을 재평가하며 빈 결과·실패를 구별한다.
+
+| 조회 · 소유 메뉴 | 파라미터 | 응답 |
+| --- | --- | --- |
+| `vfReviewItems` · `log-model-round` | `roundId, requestId, attemptId, itemId?, filter?, exceptions?, limit?, cursor?`. `filter: all\|pending`, `exceptions` 최대 3개(`stale\|hold\|missing`) | `{ verdictRevision, decisionSetDigest, counts, rows, selected, nextCursor, followups, apply, canDecide, canRequestFollowup }`. 행 순서는 `itemId` 오름차순. `itemId`가 주어지면 필터·페이지 밖이어도 `selected`에 조회 가능한 상세를 반환 |
+| `vfDefects` · `log-defects` | `modelId?, period?, order?, limit?, cursor?, reconfirmCursor?`. 각 커서는 해당 목록에만 적용. `period: all\|7d\|30d`, `order: newest\|oldest` | `{ rows, nextCursor, total, modelCounts, reconfirm: { total, rows, nextCursor } }`. 확인 시각 정렬, 기본 최신순. `reconfirm`은 같은 필터를 이전 확인 시각에 적용한 별도 목록 |
+| `vfMyQueue` · `log-my-queue` | `order?, limit?, cursor?`. `order: oldest\|newest` | `{ rows, nextCursor, total }`. 대기 시작 정렬, 기본 오래된 순. 행에 해당 Round의 보이는 대기 건수를 포함 |
+
+Round 조회는 `requestId`와 `attemptId`의 소유 관계를 확인한다. 명시한 항목이 없으면 `selected: null`이다. 보이는 시도에 판이 없으면 `verdictRevision`과 `decisionSetDigest`는 null, 항목·건수는 비어 있다. 판이 있는 경우 `counts: { all, pending, stale, hold, missing }`는 필터·페이지 전 집계다. 예외 칩은 합집합을 만들고 `filter`와 교차한다. 현재 판이 바뀌면 Round 커서를 폐기하고 첫 페이지를 다시 읽는다. `apply`는 현재 판의 포함/제외 항목 키·종류·결정 또는 제외 사유 전체(현재 항목은 500개 상한, 빠진 항목은 별도 개수)를 같은 조회 시점에 제공한다. 확인창에서 빠진 항목 이름을 볼 때는 같은 Round 판의 `missing` 필터를 페이지로 읽는다. `followups`는 열린 요청, 마지막 성공 적용, 최신 50건의 이력(추가 이력 유무 포함)과 갱신 필요 여부를 제공한다.
+
+공통 행에는 `requestId, projectId, roundId, attemptId, itemId, itemKind, reviewKind, reviewState, modelId, modelCode, softwareLabel, roundSeq`를 싣는다. `reviewState`의 조회 값은 `decidable|hold|missing`이다. 빠진 항목은 마지막으로 그 항목을 낸 판의 분류를 사용한다. Round 행은 현재 CAS `decisionVersion`, 유효한 `currentDecision` 또는 `previousDecision`, 상태(빠진 항목 포함)를 제공한다. 결정 요약은 `{ decisionId, choice, actor: { id, displayName }, recordedAt, version }`, 선택 상세는 사유·binding·보류/후보 사유 코드·참조·규칙 링크와 최근 결정 이력 50건(추가 이력 유무 포함)을 더한다. 결함 큐 행에는 확인 결정 요약·사유와 항목별 적용 상태를 더한다. 명시적 관계가 별도로 확인된 경우에만 `validationIssueId`를 반환하며, 관계가 없으면 null이다. 검증 대기 행에는 `waitingSince`, `waitingReason: undecided|binding_changed`, `roundPendingCount`를 더한다. 판과 결정 집계는 같은 읽기 시점에 계산한다. 결함 큐의 모델별 건수는 기간 적용 후 모델 필터 전의 권한 있는 결함에서 계산한다. 날짜 기간은 첫 페이지 조회 시점을 기준으로 최근 7일·30일을 UTC에서 계산하며 커서에도 그 기준을 고정한다.
