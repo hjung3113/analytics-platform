@@ -199,7 +199,7 @@ Source · Updated · Coverage
 
 `AnalysisChart`의 `ChartSpec`은 종류와 입력 데이터의 유효 조합을 고정한다([ADR-0058](../adr/0058-analysis-chart-spec-union.md)). 기존 line/bar `AnalysisChartFrame` 소비자는 그대로 유지한다.
 
-`AnalysisChart.emptyContent`로 데이터가 없는 차트의 본문을 지정할 수 있다. 생략하면 기존 `emptyText` 또는 SDK 빈 상태 문구를 사용한다. `hideWhenEmpty`는 빈 차트를 숨기는 데 우선 적용한다.
+`AnalysisChart.emptyContent`로 데이터가 없는 차트의 본문을 지정할 수 있다. 이 본문이 표시되는 동안 차트 범례와 범례 설명을 숨긴다. 생략하면 기존 `emptyText` 또는 SDK 빈 상태 문구를 사용한다. `hideWhenEmpty`는 빈 차트를 숨기는 데 우선 적용한다.
 
 **저장되는 차트 설정 `ChartConfig` v1 (#2745, [ADR-0176](../adr/0176-user-analysis-menu-one-definition-two-homes.md)).** 설정으로 만든 패널(`panels`의 `source.kind: 'chart'`)이 저장하는 값이다. 그리는 입력(`ChartSpec`, Chart Frame props)과 따로이며, 종류·필드 매핑·옵션만 담는다.
 

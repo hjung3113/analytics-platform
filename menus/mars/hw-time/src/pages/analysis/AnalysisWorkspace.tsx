@@ -822,8 +822,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const renderEquipmentDays = (title?: Text) => {
     const input = endpointInput('equipmentDays');
     const display = equipmentDaysDisplay(input, filter);
-    if (display.kind === 'filtered') return <FilteredPanelNotice exclusions={display.exclusions} />;
-    if (display.kind === 'available') return <EquipmentDaysPanel input={input} verdict={verdict} date={date} title={title} />;
+    if (display.kind !== 'unavailable') return <EquipmentDaysPanel input={input} verdict={verdict} date={date} title={title}
+      exclusions={display.kind === 'filtered' ? display.exclusions : undefined} />;
     return <p role="status" className="text-sm text-text-secondary">{filter.empty ? common('filterNoneSelected') : N.equipmentDaysUnavailable[lang]}</p>;
   };
   const withRecipe = (slot: string, panel: string, front: ReactNode, { primary = false, canPin = false } = {}) =>
