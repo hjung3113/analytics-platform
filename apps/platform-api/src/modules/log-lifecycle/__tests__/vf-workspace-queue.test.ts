@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { runAsToken } from '../../../lib/auth-context.js';
+import { defined } from '../../../test-support/defined.js';
+import { createCheckService } from '../../permissions/check-service.js';
 import { deriveVfReviewItem } from '../domain/vf-review-derive.js';
 import { vfQueueReconfirmation, vfWaitingSince } from '../domain/vf-workspace-queue.js';
+import { vfWorkspaceQueueEndpoints } from '../vf-workspace-queue-endpoints.js';
 
 const binding = { snapshotDigest: 's', claimDigest: 'c', membershipDigest: 'm', evidenceDigest: 'e', ruleDigest: 'r' };
 const tip = { ...binding, itemId: 'a', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
@@ -47,5 +51,24 @@ describe('VF queue reconfirmation', () => {
 
   it('excludes an ineligible prior decision', () => {
     expect(vfQueueReconfirmation({ staleReconfirmEligible: false, previousDecision }, 'open')).toBeNull();
+  });
+});
+
+describe('VF personal queue authorization', () => {
+  it('refuses a workspace.read token before checking any capability', async () => {
+    const unused = {} as never;
+    const checkService = createCheckService({ db: unused });
+    const checkCapability = vi.spyOn(checkService, 'checkCapability').mockResolvedValue({ allow: true, via: 'role' });
+    const endpoint = defined(vfWorkspaceQueueEndpoints({
+      db: unused, checkService, knowledgeLookup: unused, entityLinks: unused, ruleCoverage: unused,
+    }).find(({ spec }) => spec.id === 'logLifecycle.vfMyQueue'), 'vfMyQueue declaration');
+    const actor = {
+      workspace_id: '00000000-0000-4000-8000-000000000001',
+      actor_id: '00000000-0000-4000-8000-000000000002',
+      role_level: 'user',
+    };
+
+    expect(await runAsToken('synthetic-token', ['workspace.read'], () => endpoint.authorize(actor))).toBe(false);
+    expect(checkCapability).toHaveBeenCalledTimes(0);
   });
 });

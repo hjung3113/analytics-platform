@@ -20,8 +20,10 @@ import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import type { QueryAnswer } from '../../menu-dispatch/query.js';
+import { createCheckService } from '../../permissions/check-service.js';
 import { vfDecisionSetDigest } from '../domain/vf-followup.js';
 import { insertVfDecision } from '../repositories/vf-item-decisions.js';
+import { vfWorkspaceQueueEndpoints } from '../vf-workspace-queue-endpoints.js';
 
 const workspaceId = process.env.WORKSPACE_ID ?? '';
 const appUrl = process.env.DATABASE_URL ?? '';
@@ -431,6 +433,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF Workspace queues via
   it.each(['model', 'software'] as const)('rechecks %s ACL before rows, counts and links on every page', async kind => {
     const visible = await owner();
     const revoked = await owner('ACL SW');
+    const revokedClosed = await owner('Closed ACL SW');
     for (const [target, prefix] of [[visible, 'visible'], [revoked, 'revoked']] as const) {
       await publish(target, ['defect', 'stale', 'waiting'].map(state => ({ itemId: `${prefix}-${state}` })),
         { recordedAt: timestamp(prefix === 'visible' ? 1 : 3) });
@@ -440,21 +443,33 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF Workspace queues via
         itemId: `${prefix}-${state}`, ruleDigest: state === 'stale' ? changed : hash,
       })), { revision: 'second', predecessor: initial, recordedAt: timestamp(prefix === 'visible' ? 2 : 3) });
     }
+    const closedItemId = 'revoked-closed-stale';
+    await publish(revokedClosed, [{ itemId: closedItemId }]);
+    await decide(revokedClosed, closedItemId);
+    await close(revokedClosed);
+    await publish(revokedClosed, [{ itemId: closedItemId, ruleDigest: changed }], { revision: 'second', predecessor: initial });
+
+    expect(page(await query('vfDefects')).reconfirm.rows).toContainEqual(
+      expect.objectContaining({ itemId: closedItemId, roundId: revokedClosed.roundId, roundClosed: true }),
+    );
     const defectPage1 = page(await query('vfDefects', { limit: 1 }));
     expect(defectPage1).toMatchObject({
-      rows: [{ itemId: 'visible-defect' }], total: 2, reconfirm: { rows: [{ itemId: 'visible-stale' }], total: 2, closedTotal: 0 },
+      rows: [{ itemId: 'visible-defect' }], total: 2, reconfirm: { rows: [{ itemId: 'visible-stale' }], total: 3, closedTotal: 1 },
     });
     const queuePage1 = page(await query('vfMyQueue', { limit: 2 }));
     expect(queuePage1.rows.every(row => row.requestId === visible.requestId)).toBe(true);
     expect(queuePage1.total).toBe(4);
-    await deny(kind, kind === 'model' ? revoked.modelId : defined(revoked.softwareId));
+    for (const target of [revoked, revokedClosed]) {
+      await deny(kind, kind === 'model' ? target.modelId : defined(target.softwareId));
+    }
 
     const defectParams = { limit: 1, cursor: defined(defectPage1.nextCursor), reconfirmCursor: defined(defectPage1.reconfirm.nextCursor) };
     const hidden = await query('vfDefects', defectParams);
-    expect(page(hidden)).toMatchObject({
-      rows: [], total: 1, nextCursor: null,
-      modelCounts: [{ modelId: visible.modelId, count: 1 }], reconfirm: { rows: [], total: 1, closedTotal: 0, nextCursor: null },
-    });
+    const hiddenPage = page(hidden);
+    expect({ ...hiddenPage.reconfirm, rows: hiddenPage.reconfirm.rows.map(row => row.itemId) })
+      .toEqual({ rows: [], total: 1, closedTotal: 0, nextCursor: null });
+    expect(hiddenPage).toMatchObject({ rows: [], total: 1, nextCursor: null,
+      modelCounts: [{ modelId: visible.modelId, count: 1 }] });
     expect(page(await query('vfDefects', { modelId: revoked.modelId }))).toMatchObject({
       rows: [], total: 0, nextCursor: null, reconfirm: { rows: [], total: 0, closedTotal: 0 },
     });
@@ -462,6 +477,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF Workspace queues via
     const hiddenQueue = await query('vfMyQueue', queueParams);
     expect(page(hiddenQueue)).toMatchObject({ rows: [], total: 2 });
     const defects = page(await query('vfDefects'));
+    expect(defects.reconfirm).toMatchObject({ rows: [{ itemId: 'visible-stale', roundClosed: false }], total: 1, closedTotal: 0 });
     const queue = page(await query('vfMyQueue'));
     expect(queue).toMatchObject({ rows: [
       { itemId: 'visible-waiting', roundId: visible.roundId, roundPendingCount: 2 },
@@ -474,6 +490,73 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF Workspace queues via
     }
     capture(`defects-after-${kind}-acl-revocation`, 'vfDefects', defectParams, hidden);
     capture(`my-queue-after-${kind}-acl-revocation`, 'vfMyQueue', queueParams, hiddenQueue);
+  });
+
+  it('binds the personal queue cursor to its Actor, page size and first-page expiry', async () => {
+    const target = await owner();
+    await publish(target, ['waiting-a', 'waiting-b', 'waiting-c'].map(itemId => ({ itemId })));
+    const another = await person('cursor-reviewer');
+    await grantDecide(another.id);
+    const params = { limit: 1 };
+    expect(page(await query('vfMyQueue', params, another.headers))).toMatchObject({ rows: [{ itemId: 'waiting-a' }], total: 3 });
+
+    const anchor = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(anchor);
+    try {
+      const first = page(await query('vfMyQueue', params));
+      expect(first.rows).toMatchObject([{ itemId: 'waiting-a' }]);
+      const cursor = defined(first.nextCursor, 'first personal queue cursor');
+      expect(await query('vfMyQueue', { ...params, cursor }, another.headers)).toMatchObject(invalidCursor);
+      expect(await query('vfMyQueue', { limit: 2, cursor })).toMatchObject(invalidCursor);
+
+      now.mockReturnValue(anchor + lifetime - 1);
+      const second = page(await query('vfMyQueue', { ...params, cursor }));
+      expect(second.rows).toMatchObject([{ itemId: 'waiting-b' }]);
+      const continuation = defined(second.nextCursor, 'second personal queue cursor');
+      expect(page(await query('vfMyQueue', { ...params, cursor: continuation }))).toMatchObject({ rows: [{ itemId: 'waiting-c' }] });
+
+      now.mockReturnValue(anchor + lifetime);
+      expect(await query('vfMyQueue', { ...params, cursor })).toMatchObject(invalidCursor);
+      expect(await query('vfMyQueue', { ...params, cursor: continuation })).toMatchObject(invalidCursor);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('binds each of the three queue cursors to its Workspace with the same Actor', async () => {
+    const target = await owner();
+    const names = ['defect-a', 'defect-b', 'stale-a', 'stale-b'];
+    await publish(target, names.map(itemId => ({ itemId })));
+    for (const itemId of names) await decide(target, itemId);
+    await publish(target, names.map(itemId => ({ itemId, ruleDigest: itemId.startsWith('stale-') ? changed : hash })),
+      { revision: 'second', predecessor: initial });
+
+    const db = runtime.db;
+    const unused = {} as never;
+    const endpoints = vfWorkspaceQueueEndpoints({
+      db, checkService: createCheckService({ db }), knowledgeLookup: unused, entityLinks: unused, ruleCoverage: unused,
+    });
+    const actor = { workspace_id: workspaceId, actor_id: reviewer.id, role_level: 'user' };
+    // HTTP sessions resolve the Actor and Workspace together. Use the same declaration and Actor for both calls.
+    const args = { actor, scopes: [], context: {}, params: { limit: 1 }, correlationId: tag, sessionVersion: async () => 'v' };
+    const confirmed = defined(endpoints.find(({ spec }) => spec.id === 'logLifecycle.vfDefects'), 'vfDefects declaration');
+    const personal = defined(endpoints.find(({ spec }) => spec.id === 'logLifecycle.vfMyQueue'), 'vfMyQueue declaration');
+    const defectsFirst = await confirmed.handle(args);
+    const personalFirst = await personal.handle(args);
+    expect(defectsFirst).toMatchObject({ outcome: 'ok', data: { rows: [{ itemId: 'defect-a' }], reconfirm: { rows: [{ itemId: 'stale-a' }] } } });
+    expect(personalFirst).toMatchObject({ outcome: 'ok', data: { rows: [{ itemId: 'stale-a' }] } });
+    const defectPage = defectsFirst.data as Defects;
+    const personalPage = personalFirst.data as Page;
+    const foreignActor = { ...actor, workspace_id: randomUUID() };
+    for (const { endpoint, key, cursor, secondPage } of [
+      { endpoint: confirmed, key: 'cursor', cursor: defectPage.nextCursor, secondPage: { rows: [{ itemId: 'defect-b' }] } },
+      { endpoint: confirmed, key: 'reconfirmCursor', cursor: defectPage.reconfirm.nextCursor, secondPage: { reconfirm: { rows: [{ itemId: 'stale-b' }] } } },
+      { endpoint: personal, key: 'cursor', cursor: personalPage.nextCursor, secondPage: { rows: [{ itemId: 'stale-b' }] } },
+    ]) {
+      const params = { ...args.params, [key]: defined(cursor, `${endpoint.spec.id} ${key}`) };
+      expect(await endpoint.handle({ ...args, params })).toMatchObject({ outcome: 'ok', data: secondPage });
+      expect(await endpoint.handle({ ...args, params, actor: foreignActor }), `${endpoint.spec.id} ${key}`).toMatchObject(invalidCursor);
+    }
   });
 
   it('allows only human sessions with decide permission in the personal queue and reads token ACL without audit', async () => {
