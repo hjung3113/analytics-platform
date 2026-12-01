@@ -441,10 +441,12 @@ async function expectSaveBlocked(request: ReturnType<typeof mount>, notice: stri
   expect(save).toHaveAccessibleDescription(notice);
   expect(message.id).not.toBe('');
   fireEvent.change(screen.getByLabelText('부서 이름'), { target: { value: '설비기술팀' } });
-  // The disabled button cannot submit; Enter in the field still submits the form, which must not post.
+  // A submit event sent straight to the form (not through the disabled button) must still start no write.
   const form = screen.getByLabelText('부서 이름').closest('form');
   expect(form).not.toBeNull();
   if (form) fireEvent.submit(form);
+  // The mutation registers synchronously but starts its request later, so read the cache, not fetch.
+  expect(client.getMutationCache().getAll()).toEqual([]);
   expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 }
 
@@ -464,4 +466,13 @@ it('keeps save enabled once a usable operator group exists', async () => {
   await openCreate();
   expect(screen.getByRole('button', { name: '저장' })).toBeEnabled();
   expect(screen.queryByText(/권한 그룹 메뉴에서/)).not.toBeInTheDocument();
+});
+
+it('blocks saving when the only operator group holds a capability that is no longer declared', async () => {
+  const retired = GROUPS.filter(group => group.id === GROUP)
+    .map(group => ({ ...group, id: '12121212-1212-4121-8121-121212121212', name: '폐기된 확장', capabilities: ['ext.retired.read'] }));
+  const request = mount([], { groups: retired });
+  await expectSaveBlocked(request, '연결할 수 있는 운영자 권한 그룹이 없습니다. 권한 그룹 메뉴에서 관리자·민감 권한이 없는 운영자 그룹을 만드세요.');
+  expect(screen.getByRole('radio', { name: '폐기된 확장' })).toBeDisabled();
+  expect(screen.getByText('현재 사용할 수 없는 권한이 있어 연결할 수 없습니다.')).toBeInTheDocument();
 });
