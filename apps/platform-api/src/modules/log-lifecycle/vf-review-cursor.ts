@@ -17,8 +17,8 @@ export const vfReviewCursorSchema = z.object({
 
 type CursorKey = z.infer<typeof vfReviewCursorSchema>;
 
-export function vfReviewCursorExpiry() {
-  return Date.now() + VF_CURSOR_TTL_MS;
+export function vfReviewCursorExpiry(startedAt = Date.now()) {
+  return startedAt + VF_CURSOR_TTL_MS;
 }
 
 /** Instance-scoped, opaque cursors. Authenticated binding carries the caller, list and its read scope. */
