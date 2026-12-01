@@ -198,11 +198,14 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
     await delayed;
     expect(await reader.detail(caller, issue.id)).toMatchObject({ title: 'Inserted last' });
   });
+  const dbClockSecondAgo = async () =>
+    defined((await app.pool.query<{ at: Date }>("select clock_timestamp() - interval '1 second' as at")).rows[0]).at;
   it('pages equal timestamps deterministically and binds cursors to actor, workspace, filters and target', async () => {
     const project = await seedProject();
     const round = await seedRound(project, 1);
     const ids = Array.from({ length: 3 }, () => randomUUID());
-    const equalTime = new Date();
+    // The reader's snapshot is the DB clock (`clock_timestamp()`); a host-clock time can be ahead of it, hiding the rows (#3413).
+    const equalTime = await dbClockSecondAgo();
     await app.db.insert(validationIssues).values(ids.map((id, i) => ({ id, workspaceId: WORKSPACE, projectId: project, firstRoundId: round, title: `Equal ${i}`, body: 'Synthetic', reporterActorId: caller.actor_id, createdAt: equalTime })));
     const page1 = await reader.list(caller, { projectId: project }, { limit: 2 });
     const cursor = defined(page1.nextCursor);
@@ -214,7 +217,7 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
     await expect(reader.list(caller, { projectId: project }, { limit: 2, cursor: `${cursor.slice(0, -3)}abc` })).rejects.toThrow('cursor_invalid');
     const issueId = defined(ids[0]);
     const commentIds = Array.from({ length: 3 }, () => randomUUID());
-    const equalCommentTime = new Date();
+    const equalCommentTime = await dbClockSecondAgo();
     await app.db.insert(validationIssueComments).values(commentIds.map((id, i) => ({ id, workspaceId: WORKSPACE, issueId, body: `Equal comment ${i}`, authorActorId: caller.actor_id, createdAt: equalCommentTime })));
     const c1 = defined(await reader.comments(caller, { kind: 'issue', id: issueId }, { limit: 2 }));
     const c2 = defined(await reader.comments(caller, { kind: 'issue', id: issueId }, { limit: 2, cursor: defined(c1.nextCursor) }));
