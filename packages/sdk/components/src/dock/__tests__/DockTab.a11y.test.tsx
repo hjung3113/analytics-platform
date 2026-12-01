@@ -50,15 +50,22 @@ it('switches read-only preview tabs by pointer and keyboard without writing', as
   const address = window.location.href;
   // user-event treats every descendant of a disabled fieldset as disabled, including the engine's div tabs.
   fireEvent.click(screen.getByRole('tab', { name: '패널 b', selected: false }));
-  const b = await screen.findByRole('tab', { name: '패널 b', selected: true });
-  expect(screen.getByText('content b')).toBeVisible();
-  expect(screen.getByText('content b').closest('[inert]')).toBeNull();
-  expect(b).toHaveFocus();
+  // Dockview can expose the selected tab before the panel and focus finish updating.
+  const b = await waitFor(() => {
+    const tab = screen.getByRole('tab', { name: '패널 b', selected: true });
+    expect(screen.getByText('content b')).toBeVisible();
+    expect(screen.getByText('content b').closest('[inert]')).toBeNull();
+    expect(tab).toHaveFocus();
+    return tab;
+  });
   fireEvent.keyDown(b, { key: 'ArrowLeft' });
-  const a = await screen.findByRole('tab', { name: '패널 a', selected: true });
-  expect(screen.getByText('content a')).toBeVisible();
-  expect(screen.getByText('content a').closest('[inert]')).toBeNull();
-  expect(a).toHaveFocus();
+  const a = await waitFor(() => {
+    const tab = screen.getByRole('tab', { name: '패널 a', selected: true });
+    expect(screen.getByText('content a')).toBeVisible();
+    expect(screen.getByText('content a').closest('[inert]')).toBeNull();
+    expect(tab).toHaveFocus();
+    return tab;
+  });
   fireEvent.keyDown(a, { key: 'Delete' });
   expect(a).toBeInTheDocument();
   expect(write).not.toHaveBeenCalled();
@@ -116,10 +123,11 @@ describe('dock tab extras after the engine itself moves a tab (#777)', () => {
     render(<I18nProvider><Host /></I18nProvider>);
     const before = await screen.findByRole('tab', { name: '패널 a' });
     await waitFor(() => { expect(before).toHaveAttribute('aria-description', '편집 대상'); });
-    act(() => { move(engineApi.current!); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-    const tab = screen.getByRole('tab', { name: '패널 a' });
-    expect(tab).toHaveAttribute('aria-description', '편집 대상');
-    expect(tab).toHaveAttribute('aria-keyshortcuts', 'Shift+F10');
+    await act(async () => { move(engineApi.current!); });
+    await waitFor(() => {
+      const tab = screen.getByRole('tab', { name: '패널 a' });
+      expect(tab).toHaveAttribute('aria-description', '편집 대상');
+      expect(tab).toHaveAttribute('aria-keyshortcuts', 'Shift+F10');
+    });
   });
 });
