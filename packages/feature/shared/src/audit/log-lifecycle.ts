@@ -5,7 +5,7 @@
 
 import { z } from 'zod';
 
-import { VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
+import { VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
 
 export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.project.created',
@@ -26,6 +26,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.opinion.recorded',
   'lifecycle.diagnostic.recorded',
   'lifecycle.vf_snapshot.recorded',
+  'lifecycle.item.decided',
   'lifecycle.diagnostic.read',
   'lifecycle.excerpt.read',
   'lifecycle.queue_settings.updated',
@@ -207,6 +208,14 @@ const ISSUE_STATE = z.enum(VALIDATION_ISSUE_STATES);
 const issueStateChangedDetail = z.object({ transitionId: z.string().uuid(), seq: z.number().int().min(1), fromState: ISSUE_STATE, toState: ISSUE_STATE }).strict();
 const issueCorrectionDetail = z.object({ eventId: z.string().uuid(), field: z.enum(['title', 'body', 'expected', 'actual', 'repro']), correctsEventId: z.string().uuid().nullable() }).strict();
 
+const lifecycleItemDecidedDetailSchema = z.object({
+  decisionId: z.string().uuid(),
+  itemId: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
+  choice: z.enum(VF_ITEM_DECISION_CHOICES),
+  verdictRevision: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
+  decisionVersion: z.number().int().safe().positive(),
+}).strict();
+
 export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.project.created': lifecycleProjectCreatedDetailSchema,
   'lifecycle.project.updated': lifecycleProjectUpdatedDetailSchema,
@@ -226,6 +235,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.opinion.recorded': lifecycleOpinionRecordedDetailSchema,
   'lifecycle.diagnostic.recorded': lifecycleDiagnosticRecordedDetailSchema,
   'lifecycle.vf_snapshot.recorded': lifecycleVfSnapshotRecordedDetailSchema,
+  'lifecycle.item.decided': lifecycleItemDecidedDetailSchema,
   'lifecycle.diagnostic.read': lifecycleDiagnosticReadDetailSchema,
   'lifecycle.excerpt.read': lifecycleExcerptReadDetailSchema,
   'lifecycle.queue_settings.updated': lifecycleQueueSettingsUpdatedDetailSchema,

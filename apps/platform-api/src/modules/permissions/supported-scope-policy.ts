@@ -67,6 +67,7 @@ export async function supportedScopeCandidates(
     capability === 'lifecycle.issue.link' ||
     capability === 'lifecycle.issue.triage' ||
     capability === 'lifecycle.gate.decide' ||
+    capability === 'lifecycle.item.decide' ||
     capability === 'knowledge.draft.create' ||
     capability === 'explorer.source.read' ||
     capability === 'validation.catalog.report' ||

@@ -93,3 +93,13 @@ describe('knowledge.access.manage recipient', () => {
     await expect(validateSupportedScope({} as Tx, 'ws', 'knowledge.access.manage', null, null, null, { approval, recipientRole: 'admin' })).resolves.toBeUndefined();
   });
 });
+
+describe('VF item decision grant scope', () => {
+  const capability = 'lifecycle.item.decide';
+  it('supports a Workspace-only grant for a User', async () => {
+    const tx = {} as Tx;
+    await expect(validateSupportedScope(tx, 'ws', capability, null, null, null, { recipientRole: 'user' })).resolves.toBeUndefined();
+    await expect(validateSupportedScope(tx, 'ws', capability, 'managed-system', null, null, { recipientRole: 'user' }))
+      .rejects.toMatchObject({ code: 'validation.failed' });
+  });
+});

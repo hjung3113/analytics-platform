@@ -42,6 +42,8 @@ class ReplayTooLargeError extends Error {}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const isPlain = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -94,11 +96,11 @@ export function judgeActionShape(body: unknown, registry: MenuDispatchRegistry):
 }
 
 /** Step 2: the idempotency key. `null` = acceptable. */
-export function judgeIdempotencyKey(key: unknown): FieldError | null {
+export function judgeIdempotencyKey(key: unknown, format?: MenuActionDeclaration['spec']['idempotencyKeyFormat']): FieldError | null {
   if (key === undefined || key === null || key === '') {
     return { path: ['idempotencyKey'], code: 'required' };
   }
-  if (typeof key !== 'string' || !UUID.test(key)) {
+  if (typeof key !== 'string' || !UUID.test(key) || (format === 'uuid-v4' && (key.length !== 36 || !UUID_V4.test(key)))) {
     return { path: ['idempotencyKey'], code: 'malformed' };
   }
   return null;
@@ -130,7 +132,7 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
   async function run(actor: PlatformActor, body: unknown, correlationId: string, signal?: AbortSignal): Promise<ActionAnswer> {
     const shape = judgeActionShape(body, deps.registry);
     if (!shape.ok) return answer(correlationId, 'error', { message: shape.message });
-    const keyError = judgeIdempotencyKey(shape.idempotencyKey);
+    const keyError = judgeIdempotencyKey(shape.idempotencyKey, shape.declaration.spec.idempotencyKeyFormat);
     if (keyError) return answer(correlationId, 'invalid', { fieldErrors: [keyError] });
     // The uuid column folds spelling, so lock, lookup and record all use one canonical spelling.
     const key = (shape.idempotencyKey as string).toLowerCase();

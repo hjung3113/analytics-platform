@@ -258,6 +258,8 @@ const EXPECTED_GRANTS: Record<string, readonly DmlPrivilege[]> = {
   'log_lifecycle.attempt_diagnostic_item': ['SELECT', 'INSERT'],
   'log_lifecycle.vf_review_snapshot': ['SELECT', 'INSERT'],
   'log_lifecycle.vf_review_item': ['SELECT', 'INSERT'],
+  'log_lifecycle.vf_item_decision': ['SELECT', 'INSERT'],
+  'log_lifecycle.vf_item_decision_current': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue_occurrence': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue_evidence_ref': ['SELECT', 'INSERT'],

@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  judgeVfDecision, parseVfDecisionInput, vfDecisionDigest, type VfDecisionInput,
+} from '../domain/vf-item-decision.js';
+
+// VF examples/synthetic-review/review-decision.json and review-receipt-recorded.json.
+// The VF example uses synthetic IDs. AP feeds canonical UUIDs for its request, actor and decision.
+const vector = {
+  itemId: 'item-001',
+  verdictRevision: 'synthetic-v1',
+  snapshotDigest: '0d5884c50a081ee307aedbb79ae8cd071c07dda40f33581c51ca7ba32deefcfb',
+  claimDigest: 'e0172c75817a7e6845eb19c731d4d46daf7319896e32da2e02d2a68e64831ce8',
+  membershipDigest: 'd5a2e4d0bc3a10310bb77f45f2b0e1c64ebfe5eead4409fc3687807de7b6620c',
+  evidenceDigest: 'cc3457d1d8e1e39cfdb98ccaf64ab244506b03a440e43a0b1758d775d26eac06',
+  ruleDigest: '8ac6c12bc5cf3c22196582bc93d2e2e0022e8c152af2bc85eb19716d20d7790a',
+  reason: 'Synthetic contract example only; this is not a user decision.',
+  choice: 'confirm',
+  expectedVersion: 0,
+} as const;
+const input: VfDecisionInput = { ...vector, requestId: '150876a3-aba2-4b2e-991b-3f7d155901df' };
+
+describe('VF item decision input', () => {
+  it('normalizes the UUID and trims before counting the reason', () => {
+    const reason = '가'.repeat(1_000);
+    expect(parseVfDecisionInput({ ...input, requestId: input.requestId.toUpperCase(), reason: ` ${reason} ` }))
+      .toEqual({ success: true, data: { ...input, reason } });
+  });
+
+  it.each([
+    ['reason', '', 'required'],
+    ['reason', 'a'.repeat(1_001), 'too_long'],
+    ['reason', 'a\n', 'malformed'],
+    ['reason', 'a\r', 'malformed'],
+    ['reason', 'a\t', 'malformed'],
+    ['reason', 'a\u2028b', 'malformed'],
+    ['reason', 'a\ud800', 'malformed'],
+    ['reason', '-----BEGIN PRIVATE KEY-----', 'secret_detected'],
+    ['itemId', 'a'.repeat(201), 'too_long'],
+    ['verdictRevision', 'a'.repeat(201), 'too_long'],
+    ['claimDigest', 'A'.repeat(64), 'malformed'],
+    ['expectedVersion', -1, 'malformed'],
+    ['expectedVersion', 0.5, 'malformed'],
+    ['expectedVersion', Number.MAX_SAFE_INTEGER + 1, 'malformed'],
+    ['choice', 'approved', 'malformed'],
+    ['actorId', 'injected', 'unexpected_field'],
+  ])('refuses %s (%#)', (field, value, code) => {
+    expect(parseVfDecisionInput({ ...input, [field]: value })).toEqual({
+      success: false, fields: [{ path: [field], code }],
+    });
+  });
+});
+
+describe('VF decision digest', () => {
+  it('matches the cross-language digest without submitted_at or a version-zero predecessor', () => {
+    expect(vfDecisionDigest({ ...vector, requestId: 'synthetic-run-001' }, {
+      decisionId: 'synthetic-decision-001', actorId: 'synthetic-reviewer', previousDecisionId: null,
+    })).toBe('8689fc64998d90f4e2efb3451b4b000f9918644411c966c063d4274389aa9031');
+  });
+
+  it('includes supersedes_decision_id in the version-2 decision digest', () => {
+    const submission = { ...vector, requestId: 'synthetic-run-001', expectedVersion: 1, choice: 'reject' } as const;
+    const identity = { decisionId: 'synthetic-decision-002', actorId: 'synthetic-reviewer' };
+    expect(vfDecisionDigest(submission, { ...identity, previousDecisionId: 'synthetic-decision-001' }))
+      .toBe('fdc1b77a0570e1efb816933a4c7cb70190f92ea019f2541376c5870649d002ef');
+    expect(vfDecisionDigest(submission, { ...identity, previousDecisionId: null }))
+      .toBe('a262e5ad2bd9224a06d963e93c80029ce9523020b07202d2a0acf983c79ad6e8');
+  });
+});
+
+describe('VF decision precedence after ID admission', () => {
+  const item = { ...vector, reviewState: 'decidable' };
+  it('judges hold before stale binding and stale version', () => {
+    expect(judgeVfDecision(input, { ...item, reviewState: 'hold', ruleDigest: 'changed' }, 1))
+      .toEqual({ path: ['itemId'], code: 'item_not_decidable' });
+  });
+
+  it('judges stale binding before stale version', () => {
+    expect(judgeVfDecision(input, { ...item, verdictRevision: 'next' }, 1))
+      .toEqual({ path: ['verdictRevision'], code: 'binding_stale' });
+  });
+
+  it('judges the pointer version after accepting the binding', () => {
+    expect(judgeVfDecision(input, item, 1)).toEqual({ path: ['expectedVersion'], code: 'supersedes_mismatch' });
+    expect(judgeVfDecision(input, item, 0)).toBeNull();
+  });
+});

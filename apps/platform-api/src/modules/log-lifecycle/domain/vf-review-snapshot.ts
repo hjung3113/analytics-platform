@@ -49,6 +49,17 @@ function boundedArray<S extends z.ZodType<unknown>>(entry: S, max: number, { min
 
 const identifier = workerString(IDENTIFIER, ID_LIMIT);
 const digest = workerString(DIGEST, 64);
+const revision = workerString(VF_REVISION_PATTERN, VF_REVISION_MAX_LENGTH);
+
+export const vfBindingFields = {
+  verdictRevision: revision,
+  snapshotDigest: digest,
+  claimDigest: digest,
+  membershipDigest: digest,
+  evidenceDigest: digest,
+  ruleDigest: digest,
+};
+export const vfItemIdField = identifier;
 const positiveInteger = z.number().int('malformed').safe('malformed').positive('malformed');
 const ruleResultId = z.string().length(36, 'malformed').regex(UUID_REGEX, 'malformed').transform((id) => id.toLowerCase());
 
@@ -74,7 +85,7 @@ const artifactRef = z.object({
 }).strict();
 
 const reviewItem = z.object({
-  itemId: identifier,
+  itemId: vfItemIdField,
   itemKind: z.enum(['single', 'group']),
   reviewKind: z.enum(['defect_candidate', 'review_candidate']),
   reviewState: z.enum(['decidable', 'hold']),
@@ -100,7 +111,7 @@ const reviewItem = z.object({
 
 const snapshotBody = z.object({
   schemaVersion: z.literal(1),
-  verdictRevision: workerString(VF_REVISION_PATTERN, VF_REVISION_MAX_LENGTH),
+  verdictRevision: revision,
   snapshotDigest: digest,
   items: boundedArray(reviewItem, VF_SNAPSHOT_MAX_ITEMS),
 }).strict().superRefine((body, ctx) => {
@@ -120,7 +131,7 @@ export interface VfReviewSnapshotReceipt {
   followupId: string | null;
 }
 
-function fieldErrors(error: z.ZodIssue): FieldError[] {
+export function vfInputFieldErrors(error: z.ZodIssue): FieldError[] {
   switch (error.code) {
     case 'unrecognized_keys':
       return error.keys.map((key) => {
@@ -146,7 +157,7 @@ export function parseVfReviewSnapshot(raw: unknown):
   | { success: true; data: VfReviewSnapshotBody }
   | { success: false; fields: FieldError[] } {
   const parsed = snapshotBody.safeParse(raw);
-  if (!parsed.success) return { success: false, fields: parsed.error.issues.flatMap(fieldErrors) };
+  if (!parsed.success) return { success: false, fields: parsed.error.issues.flatMap(vfInputFieldErrors) };
   if (Buffer.byteLength(canonicalJson(parsed.data), 'utf8') > NORMALIZED_BYTE_LIMIT) {
     return { success: false, fields: [{ path: [], code: 'too_long' }] };
   }

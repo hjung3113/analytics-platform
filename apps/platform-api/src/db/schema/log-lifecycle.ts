@@ -16,6 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfArtifactRef, VfReviewItem } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
 import { actors, workspaces } from './core.js';
 
@@ -912,4 +913,65 @@ export const vfReviewItems = logLifecycleSchema.table('vf_review_item', {
   digestsCheck: check('vf_review_item_digests_check', sql`
     ${t.claimDigest} ~ '^[0-9a-f]{64}$' and ${t.membershipDigest} ~ '^[0-9a-f]{64}$'
     and ${t.evidenceDigest} ~ '^[0-9a-f]{64}$' and ${t.ruleDigest} ~ '^[0-9a-f]{64}$'`),
+}));
+
+export const vfItemDecisions = logLifecycleSchema.table('vf_item_decision', {
+  workspaceId: uuid('workspace_id').notNull(),
+  decisionId: uuid('decision_id').notNull(),
+  requestId: uuid('request_id').notNull(),
+  itemId: text('item_id').notNull(),
+  verdictRevision: text('verdict_revision').notNull(),
+  snapshotDigest: text('snapshot_digest').notNull(),
+  claimDigest: text('claim_digest').notNull(),
+  membershipDigest: text('membership_digest').notNull(),
+  evidenceDigest: text('evidence_digest').notNull(),
+  ruleDigest: text('rule_digest').notNull(),
+  actorId: uuid('actor_id').notNull().references(() => actors.id),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull(),
+  choice: text('choice').$type<VfDecisionInput['choice']>().notNull(),
+  reason: text('reason').notNull(),
+  previousDecisionId: uuid('previous_decision_id'),
+  decisionVersion: bigint('decision_version', { mode: 'number' }).notNull(),
+  decisionDigest: text('decision_digest').notNull(),
+  receipt: jsonb('receipt').$type<VfDecisionReceipt>().notNull(),
+}, (t) => ({
+  pk: primaryKey({ name: 'vf_item_decision_pk', columns: [t.workspaceId, t.decisionId] }),
+  versionUnique: unique('vf_item_decision_version_uq').on(t.workspaceId, t.requestId, t.itemId, t.decisionVersion),
+  pointerTarget: unique('vf_item_decision_pointer_uq').on(t.workspaceId, t.requestId, t.itemId, t.decisionVersion, t.decisionId),
+  itemFk: foreignKey({
+    name: 'vf_item_decision_item_fk',
+    columns: [t.workspaceId, t.requestId, t.verdictRevision, t.itemId],
+    foreignColumns: [vfReviewItems.workspaceId, vfReviewItems.requestId, vfReviewItems.verdictRevision, vfReviewItems.itemId],
+  }).onDelete('restrict'),
+  previousFk: foreignKey({
+    name: 'vf_item_decision_previous_fk',
+    columns: [t.workspaceId, t.previousDecisionId],
+    foreignColumns: [t.workspaceId, t.decisionId],
+  }),
+  bodyCheck: check('vf_item_decision_body_check', sql`
+    ${t.choice} in ('confirm', 'reject', 'close_unverified') and char_length(${t.reason}) between 1 and 1000
+    and ${t.decisionVersion} between 1 and 9007199254740991
+    and (${t.previousDecisionId} is null) = (${t.decisionVersion} = 1)`),
+  digestCheck: check('vf_item_decision_digests_check', sql`
+    ${t.snapshotDigest} ~ '^[0-9a-f]{64}$' and ${t.claimDigest} ~ '^[0-9a-f]{64}$'
+    and ${t.membershipDigest} ~ '^[0-9a-f]{64}$' and ${t.evidenceDigest} ~ '^[0-9a-f]{64}$'
+    and ${t.ruleDigest} ~ '^[0-9a-f]{64}$' and ${t.decisionDigest} ~ '^[0-9a-f]{64}$'`),
+}));
+
+export const vfItemDecisionCurrent = logLifecycleSchema.table('vf_item_decision_current', {
+  workspaceId: uuid('workspace_id').notNull(),
+  requestId: uuid('request_id').notNull(),
+  itemId: text('item_id').notNull(),
+  decisionId: uuid('decision_id').notNull(),
+  decisionVersion: bigint('decision_version', { mode: 'number' }).notNull(),
+}, (t) => ({
+  pk: primaryKey({ name: 'vf_item_decision_current_pk', columns: [t.workspaceId, t.requestId, t.itemId] }),
+  decisionFk: foreignKey({
+    name: 'vf_item_decision_current_decision_fk',
+    columns: [t.workspaceId, t.requestId, t.itemId, t.decisionVersion, t.decisionId],
+    foreignColumns: [
+      vfItemDecisions.workspaceId, vfItemDecisions.requestId, vfItemDecisions.itemId,
+      vfItemDecisions.decisionVersion, vfItemDecisions.decisionId,
+    ],
+  }).onDelete('restrict'),
 }));
