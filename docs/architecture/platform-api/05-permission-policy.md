@@ -663,3 +663,19 @@ A deployment's declaration bundle may declare its own capabilities in a `capabil
 Round authorization follows the immutable creation model/SW, not the project's mutable current SW. The current knowledge object ACL still applies to that recorded owner on every Round/request/attempt/evidence read or write, including queue workers, attachment downloads and summary/count projections. Project SW removal or replacement cannot expose historical validation records to a viewer without access to their owning SW. This changes object ownership resolution only; capability, Admin-bypass and Source-owner decisions remain unchanged.
 
 Unresolved legacy Round ownership is admin-only and still requires access to the project's immutable model, including derived records; it is never assumed model-public when the project SW is cleared. Even Admin cannot approve from unresolved ownership. The migration's evidence limits and the Gate owner-mismatch errors are owned by [log-lifecycle.md](api/log-lifecycle.md#immutable-round-ownership-2111).
+
+### VF review permissions
+
+[ADR-0181](../../adr/0181-verification-item-decisions.md) defines two sensitive Workspace capabilities for human sessions (`sensitive: true`, `sessionOnly: true`). Each requires its own explicit grant. Admin follows the same grant and denial rules (`adminModuleBypass: 'none'`). Human Actors at ordinary role levels are eligible, with no grants from default roles.
+
+| Capability | Menu permission | Actions |
+| --- | --- | --- |
+| `lifecycle.item.decide` | `lifecycle:item-decide` | Record a VF review item decision |
+| `lifecycle.followup.request` | `lifecycle:followup-request` | Create or cancel a review-batch apply or remerge request |
+
+1. After authentication and action shape validation, check the capability first. A valid personal or service token gets `session_required` from the capability check and `forbidden` from the action. The token gate records `api_token.session_required_denied` with the capability. Token issue applies the existing `session_only` validation to both capabilities.
+2. After the capability allows the call, require `currentAuthContext().kind === 'session'` and confirm a human Actor with `actorIsHuman`. Use the existing CSRF check. Failure of the session or human check returns `forbidden`.
+3. Check that the request, attempt and follow-up belong to the original Round in the same Workspace. Apply the current object ACL to its immutable Model and SW. For a well-formed write target that is hidden, foreign or missing, the action's authorization check raises 404 `not_found.record` through the existing HTTP error handler. This check runs before the port discloses whether the key matched. If the stored response's target becomes inaccessible during the port's replay check, `canReplay` returns the existing `not_found` outcome. Recheck the capability and current Round access after lock waits before committing a write or returning a replay or conflict.
+4. Round reads and the defect queue require the existing `platform:view` entry permission and original Round access. Token reads use the existing `workspace.read` intersection. The personal review queue additionally requires a human session and `lifecycle.item.decide`, and returns `forbidden` for tokens. Token reads show no permission to decide or request follow-up. Apply current ACL before producing rows, counts or links in either queue. Linked rules, validation issues and reports also require access to their own targets. Raw log content retains its Source ACL.
+
+Worker REST uses the separate `validation.worker` guard. Workers must also pass the original Round's Workspace and immutable owner ACL checks, and claims select only accessible rows. Register the new `CAPABILITY_META` entries and action declarations in #3423 for decisions and #3424 for follow-ups. See the [log-lifecycle API](api/log-lifecycle.md#vf-review) for transport fields and error mappings.

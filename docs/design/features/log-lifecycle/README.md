@@ -12,6 +12,7 @@
 | #1807 분리 작업자 입력 바이트 전달 | [ADR-0152](../../../adr/0152-worker-input-delivery-source-owner-step.md), [API 상세·Open decisions](../../../architecture/platform-api/api/log-lifecycle.md#작업자-입력-전달-1807) | Candidate · 미구현, 공급자 미선택 |
 | #1815 진단 보존·상세·근거표·선택 첨부 | [손실 매트릭스·Slice A/B·노드·Open decisions](diagnostic-report-parity.md), [API 읽기 투영](../../../architecture/platform-api/api/log-lifecycle.md#진단-읽기-투영-1815) | A1 summary 투영·A2 상태 읽기·A3 두 상태 축 구현. B1 시도 진단 쓰기·읽기 As-built. B2 진단 탭 구현. B3 첨부는 미구현 |
 | #1808 사람 등록 항목·Round/항목별 토론 | [논리 모델·권한·노드·Open decisions](validation-issues-discussion.md) | 저장(N1)·API(N2)·Round 화면(N3) 구현. H3 상태·담당 서버 계약(#1917)도 구현. 상태 변경 화면·심각도와 N4–N6은 미구현 |
+| #3421 VF 검토 | [데이터 모델과 화면](#14-vf-검토), [API](../../../architecture/platform-api/api/log-lifecycle.md#vf-review) | Candidate · 화면 시안 승인, 미구현 |
 
 아래 v0.30.0의 비범위는 이 후보 설계로 구현 상태가 바뀌지 않는다. #1809의 Round 탐색 구현과 충돌하는 화면 노드는 각 문서의 그래프를 따른다.
 
@@ -332,3 +333,62 @@ log-dev (기존 Space)
 - 같은 테스트가 경계도 고정한다: 같은 토큰은 Gate를 결정할 수 없고(세션 전용) 사람처럼 읽을 수 없으며, 사람 세션은 claim할 수 없고, 폐기한 토큰은 다음 작업자 호출에서 거절되며, 다른 작업자가 잡은 요청의 결과는 `queue.lease_lost`로 거절되고, 같은 결과의 두 번째 제출은 멱등이다. 노드별 규칙은 d·e 테스트가 갖고 여기서 되풀이하지 않는다.
 - 브라우저에서 보이는 반쪽은 mock E2E `log-lifecycle screens`(`apps/platform-e2e/tests/log-lifecycle.spec.ts`)가 갖는다. 실서버 브라우저 단계는 두지 않았다.
 - 새 마이그레이션·권한·GRANT·화면은 없다. §1 «하지 않는 것»과 §9는 그대로다: 사내 Validator·LLM 어댑터, Gate 정책 자동 계산, 결함 연결은 미구현이고 참조 작업자는 연동 증거가 아니다.
+
+## 14. VF 검토
+
+[ADR-0181](../../../adr/0181-verification-item-decisions.md)의 후속 설계다. 저장·조회·결정 단위는 Round의 **원 검증 요청**이다. 시도는 게시 근거이며 VF 실행 식별자는 원 검증 요청에서 정한다. API 필드와 판정 순서는 [log-lifecycle API](../../../architecture/platform-api/api/log-lifecycle.md#vf-review), 권한은 [05 권한 정책](../../../architecture/platform-api/05-permission-policy.md#vf-review-permissions)이 소유한다.
+
+### 데이터 모델
+
+| 기록 | 소유하는 사실 |
+| --- | --- |
+| `vf_review_snapshot`과 종속 항목 `vf_review_item` | `(workspace_id, request_id, verdict_revision)`마다 불변인 VF 병합 결과 한 판. 게시한 성공 시도, 선행 revision, 접수 시각과 [입력 매니페스트 및 게시 본문 digest](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)를 남긴다. 항목은 같은 판의 `item_id`마다 하나이며 종류, 분류, 결정 가능·보류, 항목 binding과 근거 참조를 고정한다. 재병합은 같은 요청의 현재 판을 따라 이어지는 새 판을 추가한다. |
+| `vf_item_decision`과 `vf_item_decision_current` | 결정 행은 `(workspace_id, decision_id)`마다 추가 전용이다. 원 요청·항목·제출 binding, 사람·시각, 결정·사유, 직전 결정 ID, 새 버전, 결정 digest 및 원래 접수 결과를 남긴다. 현재 포인터와 증가하는 버전은 `(workspace_id, request_id, item_id)`마다 하나다. 첫 기록 전은 버전 0이다. 새 결정·포인터 갱신·감사는 한 트랜잭션이다. |
+| `vf_followup_request` | 원 검증 요청마다 `queued`·`claimed`를 합쳐 열린 요청이 하나다. 명령 ID·종류(`apply`, `remerge`)·요청자·시각·고정 기준 revision, 작업자 lease·전달 시도·종료 결과를 남긴다. `apply`는 결정 ID·버전·digest의 집합도 고정한다. `remerge`는 새 스냅샷의 접수로 종료된다. |
+
+스냅샷 게시, 항목 결정, 후속 요청 생성은 원 검증 요청 단위로 직렬화한다. [API 잠금 순서](../../../architecture/platform-api/api/log-lifecycle.md#human-actions)를 따른다. 관계는 동일 Workspace에서만 성립한다. Gate 결정, 규칙 결과·verdict, 의견과 사람이 등록한 검증 항목은 각각 기존 기록을 사용한다.
+
+지식 초안은 적용 작업자가 받은 유효 결정 집합의 `confirm`에서만 제안할 수 있게 설계한다. 작업자 쪽 제출 기록에서 재전송을 관리하고, 결정 기록·적용 접수와 별개로 [log-knowledge의 `validatorRef` 초안 경로](../../../architecture/platform-api/api/log-knowledge.md)를 사용한다. 승인·발행은 기존 사람 세션 동작이다. 제출 경로를 켤 조건은 [ADR-0181 결과](../../../adr/0181-verification-item-decisions.md#결과)에 둔다.
+
+### Round 상태와 VF 검토
+
+새 항목 결정, 후속 요청 생성, 후속 요청 claim은 `open` Round에서만 허용한다. 기존 검증 큐의 요청 생성·claim과 Gate의 단계 전환 경계에 맞춘다. 성공 시도의 최초 스냅샷, 수락 조건을 충족한 후속 결과와 재병합 스냅샷은 Round가 닫힌 뒤에도 받는다. 기존 큐의 결과 수락과 시도 뒤 진단 게시처럼 이미 전달된 작업을 마칠 수 있게 한다. 권한을 통과한 조회·재생과 열린 후속 요청의 취소도 허용한다. 발췌 삭제 시계는 기존 Round 보존 규칙을 따른다.
+
+### 상태 전이
+
+후속 요청은 `queued`에서 시작한다. 도메인 전이와 DB guard에 아래 상태 쌍을 함께 적용하고, 두 정의를 drift 시험으로 대조한다. `maxAttempts`는 입력으로 받지 않고 요청 행에 고정값 3으로 저장한다.
+
+| 현재 상태 | 다음 상태 | 조건 |
+| --- | --- | --- |
+| `queued` | `claimed` | 새 claim 또는 최신 만료 시도의 인수 전 heartbeat로 lease 회복 |
+| `queued` | `cancelled` | 권한 있는 사람이 취소 |
+| `claimed` | `succeeded`, `failed` | 현재 시도의 결과를 수락 |
+| `claimed` | `queued`, `expired` | lease 만료. `maxAttempts`에 도달하면 `expired`, 그 전에는 `queued` |
+| `claimed` | `cancelled` | 권한 있는 사람이 취소하고 lease를 해제 |
+| `queued`, `expired` | `succeeded`, `failed` | 인수되지 않은 최신 만료 시도의 늦은 결과를 수락하고 `late: true` 감사 |
+
+`succeeded`, `failed`, `cancelled`에서 나가는 전이는 없다. `failureCode`는 `failed` 결과에 필요한 작업자 식별자다. [API의 사유 코드 형식](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)을 만족하는 값의 집합이며 등록되지 않은 값도 받는다. 화면은 미등록 코드에 일반 안내와 식별자를 표시한다.
+
+### 유효성 및 목록 파생
+
+- 현재 스냅샷에서 같은 `item_id`의 다섯 binding digest(`snapshot`, `claim`, `membership`, `evidence`, `rule`)가 모두 같으면 현재 결정은 유효하다. 다른 항목만 바뀌어 revision이 올라간 경우 유효성을 유지한다. 하나라도 다르면 이전 결정을 `stale`로 읽고 CAS 포인터·버전은 유지한다. 그 항목이 결정 가능하면 «근거 변경 · 다시 결정»이다. 현재 판에 대응 항목이 없으면 이전 결정을 «빠진 항목 · 이전 결정»으로 읽는다. 다른 항목 ID로 자동 연결하지 않는다. 빠진 항목에는 결정 폼이 없다.
+- «결정 필요»는 현재 판에서 결정 가능하고 유효한 현재 결정이 없는 항목이다. «근거 변경» 필터는 그중 `stale`인 항목을 잡는다. «보류»와 «빠진 항목»은 별개 상태다. 현 판에 항목이 있어도 보류면 결정·적용 집합에서 제외한다. Round 탭과 «내 검증 대기»는 같은 «결정 필요» 판정을 공유한다. 대기 시작 시각은 이 판정이 마지막으로 참이 된 스냅샷 접수 시각이다. 계속 대기 중이라도 binding이 바뀌면 새 시각으로 갱신한다.
+- VF-018 V1은 병합 결과의 `ReviewItem`에 항목별 원천 분류 `review_kind`(`defect_candidate` 또는 `review_candidate`)를 추가해야 한다. 도메인 병합이 해당 항목을 명시적으로 결함 후보로 분류한 경우의 `defect_candidate`를 작업자 어댑터가 AP의 `reviewKind: 'defect_candidate'`로 옮긴다. 기타 검토 후보와 미분류 항목(기존 계약에서 필드가 없는 경우 포함)은 `review_candidate`로 제출하며 «결함 큐»와 재확인 요약에서 제외한다. `item_kind`는 구성 단위, `review_state`는 결정 가능 여부다.
+- «확인된 결함»은 현재 판에서 결정 가능한 결함 후보에 유효한 현재 `confirm`이 있는 경우다. «결함 큐»는 확인된 결함만 내보낸다. `open` Round에서 다시 결정할 수 있는 결함 후보의 `stale` 상태인 이전 `confirm`은 별도 재확인 요약에만 센다. 사람이 등록한 검증 항목 링크는 명시적 관계가 있고 그 대상도 조회할 수 있을 때만 나타난다.
+- «내 검증 대기»는 `open` Round에 접근할 수 있고 사람 세션의 항목 결정 권한을 가진 사용자에게 «결정 필요» 항목을 보여 준다. 이 목록은 배정을 두지 않는다. 두 목록의 행·건수·정렬은 요청별 현재 판과 현재 결정에서 파생한다. 이전 원 요청도 그 요청의 현재 판을 읽는다. 요청이 달라도 이름이 같은 항목은 각각의 행이다.
+- 적용 집합은 현재 판의 결정 가능한 항목에서 유효한 결정 전체를 모은다. 세 결정 종류를 모두 포함한다. 제외 이유는 빠진 항목, 보류, `stale`, 미결정 순으로 하나다. 성공한 적용 중 생성 시각·ID 기준 최신 요청을 기준으로 한다. 이 요청의 고정 revision 또는 집합 digest가 현재 값과 달라지면 전체 결과는 갱신 필요다. 항목별로는 마지막 성공 적용에 없으면 «미적용», 현재 적용 집합에 같은 결정 ID·버전이 있으면 «적용됨», 마지막 성공 적용에는 있었지만 현재 집합에서 그 결정이 빠지거나 달라졌으면 «적용 뒤 변경»이다.
+
+### 화면 동작
+
+**Round 상세 (`log-model-round`).** 기본 탭은 «결과·결함»이다. 전용 «VF 검토 항목» 탭에서 선택한 검증 요청과 시도의 현재 판을 본다. 그 시도에 게시된 판이 없으면 별도 빈 상태를 표시한다. 탭은 결정 필요 건수가 0이 아닐 때 건수를 표시한다. 헤더는 결정 필요·근거 변경·적용 갱신 필요를 요약하고, Gate 서랍은 결정 필요·보류·적용 상태를 읽기 전용으로 알려 준다. 두 곳에서 VF 탭으로 이동할 수 있다. Gate 기록 가능 여부는 기존 Gate 계약에 따른다.
+
+- 표 필터는 전체/결정 필요 선택과 근거 변경·보류·빠진 항목 칩을 제공한다. 건수는 페이지와 필터에 앞서 같은 판에서 계산한다. 현재 결정 열은 항목에 붙여 표시한다. 근거가 변경된 결정은 «이전» 상태를 붙이고 빠진 항목은 중립 상태로 읽는다. 항목 링크는 Round의 `request`·`attempt`와 페이지 키 `vfItem`을 싣는다. 유효한 링크면 VF 탭과 해당 서랍을 열고 «결정 필요» 필터를 켠다. 필터 밖 링크 대상도 해당 서랍을 연다. 대상·접근을 확인할 수 없으면 조회 결과에 맞는 오류 또는 빈 상태를 보여 준다.
+- 서랍은 항목 분류·현재/이전 결정·이력, VF 근거 참조와 확인된 대응 규칙 링크를 제공한다. 설명과 보류 안내는 API에서 허용한 코드/참조로 표시한다. 보류이면 사유와 재병합 후 다시 볼 수 있다는 안내를 표시한다. 목록과 헤더에 원본 로그 발췌를 싣는 계약은 별도로 결정한다. 현재 결정이 유효하면 요약을 먼저 보여 주고 «결정 바꾸기»에서 폼을 연다. [판단 기록 규칙](../../../contract/components.md#의사결정-규칙-decided-2026-11-19-adr-0174)에 따라 확인·거절·미확인 종료와 필수 한 줄 사유를 기록한다.
+- 선택·사유 초안은 같은 세션 세대·Workspace·원 요청·항목에서 규칙 서랍 왕복, 탭 전환, 닫기·재열기와 충돌을 거쳐 유지한다. 대상 접근을 잃으면 해당 초안을 폐기한다. 충돌 후 조회한 최신 결정과 자기 초안을 함께 보여 준다. 최신 binding/버전을 검토한 뒤 명시적으로 다시 기록하거나 취소한다. 저장에 성공하면 갱신한 같은 시도 표의 순서에서 다음 결정 필요 항목을 연다. 끝에 도달하면 앞부분부터 한 번 더 찾는다. 남은 항목이 없으면 적용으로 이어지고, «내 검증 대기»에서 왔으면 목록 복귀 링크도 표시한다.
+- 후속 처리 영역은 열린 요청 또는 마지막 성공 적용과 갱신 필요 여부, 처리 이력(요청자·시각·상태)과 결과 참조를 표시한다. 권한을 통과한 사용자가 열린 요청을 취소할 수 있다. 생성이 막힌 사유는 버튼 옆에 표시한다. «검토 묶음 적용» 확인창은 같은 판의 포함·제외 목록과 이유를 보여 준다. 적용 집합이 비었으면 화면에서 요청을 막는다. 확인을 연 뒤 revision이나 결정 집합이 달라진 경우 갱신 후 다시 확인한다. «재병합 요청» 확인창은 일부 결정의 근거가 바뀔 수 있음을 안내한다. 보고서는 승인된 리졸버에서 열 수 있을 때 링크를 표시한다. 연결이 없거나 권한이 없으면 참조 또는 이용 불가 상태를 표시한다.
+
+**결함 큐 (`log-defects`).** VF 검토에서 사람이 확인한 결함을 조회한다. 확인 사유·확인자·확인 시각·원 Round의 Model/SW·적용 상태를 표시한다. 모델과 확인 시각(전체·최근 7일·최근 30일)으로 거르고 최신순이 기본이다. 모델별 건수와 근거 변경으로 다시 확인할 건수·해당 항목 링크를 제공한다. Model·Round 링크는 결과·결함 탭을, 항목 링크는 VF 서랍을 연다. 별도 접근을 확인한 명시적 검증 항목 링크는 기존 검증 항목 서랍을 연다.
+
+**내 검증 대기 (`log-my-queue`).** 종류·대기 사유·대기 시작 시각·Round별 대기 건수를 표시한다. 대기 시작이 오래된 순이 기본이다. 항목 링크는 VF 서랍을 열며, 목록으로 돌아오면 조회를 갱신해 성공적으로 결정한 항목을 뺀다. 빈 목록에는 결정할 VF 검토 항목이 없고 보류 건은 결정 대상이 아니라는 안내를 보인다. 조회 실패·접근 거부를 빈 목록으로 표시하지 않는다.
+
+시안에서 승인한 동작의 근거는 [#3417 v2 Artifact](https://claude.ai/artifact/DdqpXL3fhmL3jvmcinUqXo)다. 캡처의 Round 탭·진입은 `round-a.png`·`round-a-header.png`·`round-a-gate.png`·`round-a-link-filters.png`, 항목 서랍은 `round-a-detail.png`·`round-a-conflict.png`·`round-a-next.png`·`round-a-hold.png`, 적용 확인과 처리 상태는 `round-a-apply-confirm.png`·`round-a-claimed.png`·`round-a-done.png`를 참조한다. 두 목록의 채움·빈 상태는 `defects-list.png`·`defects-empty.png`, `my-queue-list.png`·`my-queue-empty.png`다.
