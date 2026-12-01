@@ -1,6 +1,7 @@
 import { createContext, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { buildQuery, validateSavedView, type JsonValue, type MenuView, type MenuViewPanels, type Pair, type Result, type SavedViewDraft, type SavedViewEntry, type SavedViewListItem, type SavedViewStore, type SavedViewSupport, type TableViewState } from '@ap/contracts';
 import { drillPathKeys } from '../context/drillReset';
+import { hiddenKeysOf } from '../context/hiddenState';
 import { useI18n, type Text } from '../i18n';
 import { useHostPlatform } from '../platform/hooks';
 import { AppContext, LentPanelPlatformContext, PaneScreenContext, SavedViewTraversalContext, ScreenContext, type SavedViewTraversal } from '../platform/contexts';
@@ -113,8 +114,8 @@ function writeSelected(key: string, id: string | null) {
 const entryOf = (item: SavedViewListItem | null | undefined): RestorableEntry | null => (item && !item.denied && item.view.kind !== 'custom-group' ? item as RestorableEntry : null);
 
 /** The arrived address is rebuilt as the visible pairs, then the hidden ones (ADR-0105); the expected one must be in that order too. */
-function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global']; page: readonly (readonly [string, string])[] }, from: Pick<ReturnType<typeof useHostPlatform>, 'route' | 'pathname' | 'extras' | 'screenMode' | 'ensureAddressStored'>): string {
-  const hidden = from.screenMode === 'main' && from.ensureAddressStored ? [] : from.route?.menu.hiddenPageKeys ?? [];
+function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global']; page: readonly (readonly [string, string])[] }, from: Pick<ReturnType<typeof useHostPlatform>, 'route' | 'pathname' | 'extras' | 'screenMode' | 'addressStateMode'>): string {
+  const hidden = hiddenKeysOf(from.route?.menu, { mode: from.screenMode, addressStateMode: from.addressStateMode });
   const pairs = next.page.map(([key, value]): Pair => [key, value]);
   return from.pathname + buildQuery(next.global, [...pairs.filter(([key]) => !hidden.includes(key)), ...pairs.filter(([key]) => hidden.includes(key))], from.extras);
 }

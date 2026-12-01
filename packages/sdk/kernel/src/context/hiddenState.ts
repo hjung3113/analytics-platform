@@ -3,6 +3,14 @@ import type { Pair } from '@ap/contracts';
 /** The one history-state field the Kernel owns (ADR-0105). Any other field of `history.state` belongs to someone else and is never touched. */
 export const HIDDEN_STATE_KEY = 'apHidden';
 const HIDDEN_STATE_VERSION = 1;
+const NO_HIDDEN_KEYS: readonly string[] = [];
+type HiddenKeys = { hiddenPageKeys?: readonly string[] };
+
+/** State addresses keep every page pair in the main screen's logical URL (ADR-0180). */
+export function hiddenKeysOf(menu: HiddenKeys | null | undefined, { mode, addressStateMode }: { mode: 'main' | 'pane'; addressStateMode: boolean }): readonly string[] {
+  if (mode === 'main' && addressStateMode) return NO_HIDDEN_KEYS;
+  return menu?.hiddenPageKeys ?? NO_HIDDEN_KEYS;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -44,9 +52,7 @@ export const sameHidden = (a: readonly Pair[], b: readonly Pair[]): boolean => a
 });
 
 /** The pairs a menu may take as hidden state: only its declared hidden keys, and one value for a key that is not repeated. Anything else is dropped (a restored value is never trusted). */
-export function validateHidden(pairs: readonly Pair[], menu: { hiddenPageKeys?: readonly string[]; repeatedPageKeys?: readonly string[] } | undefined): Pair[] {
-  const hiddenKeys = menu?.hiddenPageKeys ?? [];
+export function validateHidden(pairs: readonly Pair[], hiddenKeys: readonly string[], repeated: readonly string[] = []): Pair[] {
   const kept = pairs.filter(([key, value]) => hiddenKeys.includes(key) && value !== '');
-  const repeated = menu?.repeatedPageKeys ?? [];
   return kept.filter(([key], index) => repeated.includes(key) || kept.findIndex(([k]) => k === key) === index);
 }

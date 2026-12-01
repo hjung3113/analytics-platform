@@ -5,19 +5,24 @@ import {
   notificationDtoSchema,
 } from '@ap/feature-shared';
 
-import type { QueryClient } from '@tanstack/react-query';
+import type { QueryClient, QueryMeta } from '@tanstack/react-query';
 import { refreshAdminForNotifications } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
 
 export const notificationsQueryKey = ['notifications'] as const;
 
+/** The `meta` key of the hook the feature client gives every query under `notificationsQueryKey` (#3407). */
+const NOTIFICATION_READ_HOOK = 'onNotificationRead';
+type NotificationReadHook = (items: NotificationDto[]) => void;
+
 export interface FetchNotificationsOptions {
   unread?: boolean;
   limit?: number;
   cursor?: string;
   signal?: AbortSignal;
-  client?: QueryClient;
+  /** The query function context's `meta`: pass it through so the client's notification-read hook sees this response. */
+  meta?: QueryMeta | undefined;
 }
 
 export async function fetchNotifications(
@@ -34,7 +39,8 @@ export async function fetchNotifications(
     listNotificationsResponseSchema,
     { ...(options.signal !== undefined ? { signal: options.signal } : {}) },
   );
-  if (options.client && !options.signal?.aborted) refreshAdminForNotifications(options.client, response.data.items);
+  const onRead = options.meta?.[NOTIFICATION_READ_HOOK] as NotificationReadHook | undefined;
+  if (onRead && !options.signal?.aborted) onRead(response.data.items);
   return response.data;
 }
 
@@ -48,11 +54,15 @@ export async function archiveNotification(id: string): Promise<NotificationDto> 
   return response.data;
 }
 
-export async function fetchUnreadNotificationCount({ signal }: Pick<FetchNotificationsOptions, 'signal'> = {}): Promise<number> {
-  const response = await fetchNotifications({
-    unread: true,
-    limit: 1,
-    ...(signal !== undefined ? { signal } : {}),
-  });
-  return response.unread_count;
+/**
+ * Feeds every notification response read under `notificationsQueryKey` into the workspace-admin recheck (#3407), whichever screen
+ * or badge issued it: the client's query defaults give those queries a `meta` hook, and `fetchNotifications` calls it once per
+ * response (each page of an infinite list), unless its read was cancelled. Per response, not per cached result: a refetch whose
+ * later page fails keeps the old pages in the cache, and the revocation on its first page would otherwise be lost. Registered once
+ * per feature client. The `meta` of notification queries is reserved for this hook: a query that sets its own `meta` (even `{}`)
+ * replaces the default and its responses skip the recheck, so a notification query passes the context's `meta` through and adds none.
+ */
+export function registerNotificationAdminRecheck(client: QueryClient): void {
+  const onRead: NotificationReadHook = (items) => refreshAdminForNotifications(client, items);
+  client.setQueryDefaults(notificationsQueryKey, { meta: { [NOTIFICATION_READ_HOOK]: onRead } });
 }

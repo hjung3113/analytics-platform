@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { BOARD_PATH, useHostPlatform } from '@ap/kernel/host';
+import { BOARD_PATH, useHostPlatform, type HostPlatform } from '@ap/kernel/host';
 import { useHomeHref } from '../frame/HomeLink';
 
 /**
@@ -99,12 +99,19 @@ export const withoutDetailKey = (href: string): string => {
 
 const sheetHref = (id: string | null) => (id === null ? BOARD_PATH : `${BOARD_PATH}?sheet=${encodeURIComponent(id)}`);
 
+function admitsReturn(href: string | null, registry: HostPlatform['registry'], canOpen: HostPlatform['canOpen']) {
+  const safe = registry.safeReturnTo(href);
+  if (safe === null) return false;
+  const route = registry.matchRoute(safe.split('?')[0]);
+  return route !== null && canOpen(route.menu.id);
+}
+
 /**
  * For the main screen's outlet: keeps the store in step with the address. Arriving at `/board` (typed, Back/Forward, a link) opens the board;
  * every ordinary path that can be opened again is remembered as the place a minimize goes back to. Returns whether the board is mounted.
  */
 export function useBoardPresentationSync(): { mounted: boolean; maximized: boolean; floating: boolean } {
-  const { user, platformScreen, url, appliedUrl, registry } = useHostPlatform();
+  const { user, platformScreen, url, appliedUrl, registry, canOpen } = useHostPlatform();
   const state = useSyncExternalStore(subscribe, () => read(user.id));
   const maximized = platformScreen === 'board';
   // The mounted board of the previous user unmounts with this render (`mounted` is read per user); its stored state goes with it.
@@ -119,8 +126,15 @@ export function useBoardPresentationSync(): { mounted: boolean; maximized: boole
     const arrived = maximized && !wasMaximized.current;
     wasMaximized.current = maximized;
     if (maximized) write(user.id, { live: true, lastMode: 'maximized', ...(arrived ? { floating: false } : {}) });
-    else if (registry.safeReturnTo(url) !== null) write(user.id, { returnHref: withoutDetailKey(appliedUrl), returnVisible: withoutDetailKey(url) });
-  }, [maximized, url, appliedUrl, user.id, registry]);
+    else if (admitsReturn(url, registry, canOpen)) {
+      write(user.id, { returnHref: withoutDetailKey(appliedUrl), returnVisible: withoutDetailKey(url) });
+      return;
+    }
+    const { returnVisible } = read(user.id);
+    if (returnVisible !== null && !admitsReturn(returnVisible, registry, canOpen)) {
+      write(user.id, { returnHref: null, returnVisible: null });
+    }
+  }, [maximized, url, appliedUrl, user.id, registry, canOpen]);
   // `lastMode` is always the last visible mode, so an automatic minimize (the address moved) restores to what was on screen.
   useLayoutEffect(() => {
     if (!maximized && state.live && state.floating) write(user.id, { lastMode: 'floating' });
@@ -148,9 +162,8 @@ export function useBoardPresentation() {
     const visible = returnVisible === null ? null : withoutDetailKey(returnVisible);
     const stored = returnHref === null ? null : withoutDetailKey(returnHref);
     // Both are written together, so they name the same path; the check keeps a mismatch from ever leaving for a path that was not judged.
-    const path = visible?.split('?')[0];
-    const menu = visible !== null && stored !== null && stored.split('?')[0] === path && registry.safeReturnTo(visible) !== null ? registry.matchRoute(path)?.menu : undefined;
-    return stored !== null && menu !== undefined && canOpen(menu.id) ? stored : home ?? '/';
+    if (visible !== null && stored !== null && stored.split('?')[0] === visible.split('?')[0] && admitsReturn(visible, registry, canOpen)) return stored;
+    return home ?? '/';
   };
   return {
     live: state.live, maximized, floating, minimized, geometry: state.geometry, windowFill: state.windowFill, sheetId: state.lastSheetId, sheetName: state.lastSheetName, announcement: state.announcement,

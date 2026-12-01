@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { canonicalJson } from '../../platform-port/index.js';
 import { parseVfHumanInput, vfHumanReason, vfRowId } from './vf-human-input.js';
-import { vfBindingFields, type VfReviewItem, type VfReviewSnapshotBody, type VfReviewSnapshotReceipt } from './vf-review-snapshot.js';
+import { vfBindingDigestFields, vfBindingFields, type VfReviewItem, type VfReviewSnapshotBody, type VfReviewSnapshotReceipt } from './vf-review-snapshot.js';
 
 export const VF_FOLLOWUP_TRANSITIONS = [
   ['queued', 'claimed'], ['queued', 'cancelled'], ['queued', 'succeeded'], ['queued', 'failed'],
@@ -47,23 +47,40 @@ export type VfFollowupReceipt = VfFollowupResultReceipt | (VfReviewSnapshotRecei
 export const parseVfFollowupCreate = (input: Record<string, unknown>) => parseVfHumanInput(create, input);
 export const parseVfFollowupCancel = (input: Record<string, unknown>) => parseVfHumanInput(cancel, input);
 
-type ItemBinding = Pick<VfReviewItem, 'itemId' | 'reviewState' | 'claimDigest' | 'membershipDigest' | 'evidenceDigest' | 'ruleDigest'>;
+type DigestField = keyof typeof vfBindingDigestFields;
+const BINDING_DIGEST_KEYS = Object.keys(vfBindingDigestFields) as DigestField[];
+type ItemDigests = Pick<VfReviewItem, Exclude<DigestField, 'snapshotDigest'>>;
+type ItemBinding = Pick<VfReviewItem, 'itemId' | 'reviewState'> & ItemDigests;
 type SnapshotBinding = Pick<VfReviewSnapshotBody, 'verdictRevision' | 'snapshotDigest'>;
-type DecisionBinding = VfFrozenDecision & SnapshotBinding & Omit<ItemBinding, 'reviewState'>;
+type DecisionBinding = VfFrozenDecision & SnapshotBinding & ItemDigests;
+
+export function sameVfReviewBinding(
+  snapshot: Pick<SnapshotBinding, 'snapshotDigest'>, item: ItemDigests, decision: ItemDigests & Pick<SnapshotBinding, 'snapshotDigest'>,
+): boolean {
+  for (const field of BINDING_DIGEST_KEYS) {
+    const current = field === 'snapshotDigest' ? snapshot[field] : item[field];
+    if (current !== decision[field]) return false;
+  }
+  return true;
+}
 
 /** Apply freezes only decisions submitted against the current revision and all five matching digests. */
+export function applicableVfDecision(
+  snapshot: SnapshotBinding, item: ItemBinding, decision: DecisionBinding | null | undefined,
+): VfFrozenDecision | null {
+  if (item.reviewState !== 'decidable' || !decision || decision.verdictRevision !== snapshot.verdictRevision ||
+    !sameVfReviewBinding(snapshot, item, decision)) return null;
+  const { itemId, decisionId, decisionVersion, decisionDigest } = decision;
+  return { itemId, decisionId, decisionVersion, decisionDigest };
+}
+
 export function applicableVfDecisions(
   snapshot: SnapshotBinding, items: readonly ItemBinding[], decisions: readonly DecisionBinding[],
 ): VfFrozenDecision[] {
   const byItem = new Map(decisions.map((decision) => [decision.itemId, decision]));
   return items.flatMap((item) => {
-    const decision = byItem.get(item.itemId);
-    if (item.reviewState !== 'decidable' || !decision ||
-      decision.verdictRevision !== snapshot.verdictRevision || decision.snapshotDigest !== snapshot.snapshotDigest ||
-      decision.claimDigest !== item.claimDigest || decision.membershipDigest !== item.membershipDigest ||
-      decision.evidenceDigest !== item.evidenceDigest || decision.ruleDigest !== item.ruleDigest) return [];
-    const { itemId, decisionId, decisionVersion, decisionDigest } = decision;
-    return [{ itemId, decisionId, decisionVersion, decisionDigest }];
+    const frozen = applicableVfDecision(snapshot, item, byItem.get(item.itemId));
+    return frozen ? [frozen] : [];
   });
 }
 

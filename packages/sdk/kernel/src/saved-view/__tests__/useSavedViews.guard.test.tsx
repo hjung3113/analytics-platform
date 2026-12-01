@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewSupport, useUnsavedGuard } from '../../index';
 import { useHostPlatform, useLeaveRequest, useSavedViews, type SavedViews, type LeaveRequest } from '../../host';
 import { createFakeSavedViewStore, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
+import * as platformHooks from '../../platform/hooks';
 
 const baseSupport: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: [], pageKeys: ['filter'] };
 let support = baseSupport;
@@ -99,6 +100,30 @@ it('KER-18 a held restore of a view with a hidden key before a visible key still
   expect(views.selected?.view.id).toBe('a');
   act(() => request!.confirm());
   await waitFor(() => expect(views.selected?.view.id).toBe('b'));
+});
+
+it('orders hidden keys last for a confirmed v1 restore even when the host has an address copier', async () => {
+  support = { ...baseSupport, pageKeys: ['filter', 'preset'] };
+  registry = makeRegistry({ pageKeys: ['filter', 'preset'], hiddenPageKeys: ['filter'] });
+  rows = () => ['a', 'b'].map(id => testSavedView({
+    id, name: id, kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1,
+    page: [['filter', id], ['preset', id]],
+  }));
+  const readHost = platformHooks.useHostPlatform;
+  const ensureAddressStored = vi.fn(async () => '/');
+  const override = vi.spyOn(platformHooks, 'useHostPlatform').mockImplementation(() =>
+    ({ ...readHost(), addressStateMode: false, ensureAddressStored }));
+  try {
+    await mount();
+    let outcome: unknown;
+    await act(async () => { outcome = await views.select('b'); });
+    expect(outcome).toEqual({ ok: false, reason: 'held' });
+    act(() => request!.confirm());
+    expect(window.location.search).toBe('?v=1&preset=b');
+    await waitFor(() => expect(views.selected?.view.id).toBe('b'));
+  } finally {
+    override.mockRestore();
+  }
 });
 
 // review-check: the expected arrival carries the restored Context, not the current one.

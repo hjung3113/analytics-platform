@@ -4,6 +4,7 @@ import { surveyKeys } from '../../../surveys/hooks/useSurveys';
 import { readAdminList } from '../../../../lib/api/admin-read-denial';
 import { ApiError } from '../../../../lib/api/types';
 import { configureApiClient } from '../../../../lib/api/client';
+import { registerNotificationAdminRecheck } from '../../../../lib/api/notifications';
 import { permissionRequestsMineAllKey } from '../../../../lib/api/permission-requests';
 import { useUnreadNotificationCount } from '../../../../lib/cross-system/useUnreadNotificationCount';
 import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
@@ -175,6 +176,8 @@ function mountQueuePanel(access: { canAccessFeatures: boolean; canReviewPermissi
     notifySuccess: vi.fn(),
   } satisfies HostSeam;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The feature client registers the notification watcher (#3407); this no-retry test client does the same.
+  registerNotificationAdminRecheck(client);
   const view = render(
     <QueryClientProvider client={client}>
       <HostSeamProvider value={seam}>
@@ -451,7 +454,8 @@ describe('HomeTodoPanel', () => {
     }
   });
 
-  it('uses the one-item badge response only for its unread count', async () => {
+  // #3407 reversed #3398's choice: the badge read feeds the recheck like every other notification read.
+  it('rechecks workspace admin from the one-item badge response and still shows only its unread count', async () => {
     installQueueFetch({
       notifications: {
         items: [notification(1, { event_type: 'permission_grant.revoked', subject_type: 'permission_grant', subject_ref: undefined })],
@@ -460,6 +464,7 @@ describe('HomeTodoPanel', () => {
       },
     });
     const client = new QueryClient();
+    registerNotificationAdminRecheck(client);
     const key = permissionCheckQueryKey({ capability: 'workspace.admin' });
     const approval = { state: 'approved', decision: { allow: true } };
     client.setQueryData(key, approval);
@@ -467,8 +472,7 @@ describe('HomeTodoPanel', () => {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
     await waitFor(() => expect(result.current.data).toBe(2));
-    expect(client.getQueryData(key)).toEqual(approval);
-    expect(urls.some(({ url }) => url.includes('/me/permissions/check'))).toBe(false);
+    await waitFor(() => expect(urls.filter(({ url }) => url.includes('/me/permissions/check'))).toHaveLength(1));
   });
 
   it('rechecks workspace admin when a revocation notification arrives and deduplicates repeated reads', async () => {
