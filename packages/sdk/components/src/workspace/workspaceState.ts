@@ -3,7 +3,7 @@
  * Maximize is never part of it. No React, no storage.
  */
 import { isRecord } from '@ap/contracts';
-import { activatePanel, addPanel, addSplitBefore, groupOf, moveToNewRow, panelOrder, removePanel, removeSplitToAnchor } from '../dock/commands';
+import { activatePanel, addPanel, addSplitBefore, addSplitBeside, groupOf, moveToNewRow, panelOrder, removePanel, removeSplitToAnchor, splitBesideOf } from '../dock/commands';
 import { dockTheme } from '../dock/dockPresentation';
 import { dockGroupsInReadingOrder, isValidDockTree, normalizeDockTree, parseFloatingPanels, type DockNode, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { legacyFitShares, placeSharedRows, readSharedRowSizes, rememberSharedRowSizes, restoreSharedRowHeights, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
@@ -475,15 +475,21 @@ export function hidePanel(state: WorkspaceState, panelId: string, primaryId: str
  * Brings `panelId` back without covering the primary: into the group of a panel that shares its group in `preset` and is still shown
  * (the active tab there, unless that group holds the primary, which then stays active); else into the first group in reading order that
  * does not hold the primary; else to the right of the primary. For a panel listed in `below`, the fallback is a new last row.
+ * `declaredBelow` (default `below`) names the declared bottom rows that never return through the beside-neighbour split.
  */
-export function showPanel(state: WorkspaceState, panelId: string, primaryId: string, preset: WorkspacePreset, below: readonly string[] = [], sharedRows: readonly SharedRow[] = []): WorkspaceState {
+export function showPanel(state: WorkspaceState, panelId: string, primaryId: string, preset: WorkspacePreset, below: readonly string[] = [], sharedRows: readonly SharedRow[] = [], declaredBelow: readonly string[] = below): WorkspaceState {
   if (!state.hidden.includes(panelId)) return state;
   const shown = panelOrder(state.layout);
   const after = { ...state, hidden: state.hidden.filter(id => id !== panelId), ...(state.floating ? { floating: state.floating.filter(panel => panel.panelId !== panelId) } : {}) };
   if (sharedRows.some(row => row.panels.includes(panelId))) {
     return { ...after, layout: placeSharedRows(state.layout, [...shown, panelId], sharedRows, state.sharedRowSizes ?? [], below) };
   }
-  const home = groupOf(presetTree(preset.layout, [...shown, ...state.hidden], below), panelId);
+  const presetLayout = presetTree(preset.layout, [...shown, ...state.hidden], below);
+  // A collapsed panel pinned open returns beside its preset neighbour, not into another group as a tab; its remembered edge stays (#2435, #3450).
+  // A declared bottom row (`declaredBelow`, also when `below` is not forwarded) never gets a new split beside an upper pane (#3450).
+  const beside = state.collapsed?.[panelId] !== undefined && !declaredBelow.includes(panelId) ? splitBesideOf(presetLayout, panelId, new Set(shown)) : undefined;
+  if (beside) return { ...after, layout: addSplitBeside(state.layout, panelId, beside) };
+  const home = groupOf(presetLayout, panelId);
   const sibling = home?.panels.find(id => id !== panelId && shown.includes(id));
   const appendBelow = sibling === undefined && below.includes(panelId);
   const other = dockGroupsInReadingOrder(state.layout).find(group => !group.panels.includes(primaryId));

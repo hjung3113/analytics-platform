@@ -97,6 +97,21 @@
 .ap-dock .dv-right-actions-container { flex: 0 0 auto; }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab .dv-tabs-container .dv-tab { flex-grow: 0; }
 
+/* Dockview moves a floating workspace group by its empty tabbar space. Give that handle a visible grip on persistent floats. */
+.ap-dock .dv-tabs-and-actions-container:has([data-workspace-float-controls]) > .dv-void-container {
+  display: grid;
+  place-items: center;
+  min-inline-size: calc(var(--spacing) * 5);
+  cursor: grab;
+}
+.ap-dock .dv-tabs-and-actions-container:has([data-workspace-float-controls]) > .dv-void-container::after {
+  content: '';
+  inline-size: 8px;
+  block-size: 12px;
+  background: radial-gradient(circle, var(--color-text-muted) 1px, transparent 1px) 0 0 / 4px 4px;
+  pointer-events: none;
+}
+
 /* The group whose active pane the host works on: the host's selection surface on the whole strip and its bar at the left edge. */
 .ap-dock .dv-tabs-and-actions-container:has([data-dock-selected]) {
   --dv-tabs-and-actions-container-background-color: var(--color-surface-row-selected);

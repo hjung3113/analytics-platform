@@ -264,6 +264,34 @@ describe('commands', () => {
     expect(groupsOf(shown.layout)).toEqual([['selector', 'detail'], ['kpi'], ['trend']]);
   });
 
+  it('showPanel returns a collapsed panel beside its preset neighbour, never wrapping unrelated rows (#3450)', () => {
+    // Preset: row A; then D left of a B/C stack; then row E. Without D the middle branch flattens, so the live layout has rows A, B, C, E.
+    const nested: WorkspacePreset = { id: 'nested', layout: {
+      type: 'branch', dir: 'column', sizes: [25, 50, 25], children: [group(['A']), {
+        type: 'branch', dir: 'row', sizes: [30, 70], children: [group(['D']), { type: 'branch', dir: 'column', sizes: [50, 50], children: [group(['B']), group(['C'])] }],
+      }, group(['E'])],
+    } };
+    const away = presetTree(nested.layout, ['A', 'B', 'C', 'E']);
+    expect(groupsOf(away)).toEqual([['A'], ['B'], ['C'], ['E']]);
+    const collapsed = { v: 1 as const, preset: 'nested', layout: away, hidden: ['D'], collapsed: { D: 'left' as const } };
+    const shown = showPanel(collapsed, 'D', 'A', nested);
+    expect(shown.collapsed).toEqual({ D: 'left' });
+    expect(shown.layout).toMatchObject({ type: 'branch', dir: 'column', children: [
+      { panels: ['A'] }, { type: 'branch', dir: 'row', children: [{ panels: ['D'] }, { panels: ['B'] }] }, { panels: ['C'] }, { panels: ['E'] },
+    ] });
+    expect(shown.layout.type === 'branch' && shown.layout.children[1]!.type === 'branch' && shown.layout.children[1]!.sizes).toEqual([30, 70]);
+  });
+
+  it('showPanel gives a collapsed panel its preset width back from the whole row, not only from its neighbour (#3450)', () => {
+    const row: WorkspacePreset = { id: 'row', layout: { type: 'branch', dir: 'row', sizes: [20, 27, 53], children: [group(['T']), group(['M']), group(['R'])] } };
+    const away = presetTree(row.layout, ['M', 'R']);
+    const collapsed = { v: 1 as const, preset: 'row', layout: away, hidden: ['T'], collapsed: { T: 'left' as const } };
+    const shown = showPanel(collapsed, 'T', 'R', row);
+    expect(groupsOf(shown.layout)).toEqual([['T'], ['M'], ['R']]);
+    const sizes = shown.layout.type === 'branch' ? shown.layout.sizes.map(size => Math.round(size * 100) / 100) : [];
+    expect(sizes).toEqual([20, 27, 53]);
+  });
+
   it('showPanel splits to the right of the primary when only its group exists', () => {
     const alone = { ...initial, layout: presetTree(group(['trend']), ['trend']), hidden: ['detail'] };
     const shown = showPanel(alone, 'detail', 'trend', balanced);
