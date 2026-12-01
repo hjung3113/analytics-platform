@@ -63,13 +63,14 @@ export function visibleItemSql(viewer: Viewer, itemId: SQL): SQL {
 }
 
 /**
- * The ids of the workspace's Items the viewer may see, as one SELECT whose work stays near-linear whatever plan the planner
- * picks (#3416): the same rule as `visibleItemSql`, but owner visibility is propagated by two keyed window passes instead of
+ * The ids of the workspace's Items the viewer may see, as one SELECT whose owner matching stays near-linear whatever plan
+ * the planner picks (#3416): the same rule as `visibleItemSql`, but owner visibility is propagated by two keyed window passes instead of
  * a probe or an array test per row. Pass 1: the visible models (computed once) are put beside the SW rows and each SW row
  * learns whether its model is visible (`bool_or` over a partition by model id). Pass 2: the visible owners (models and SW
  * versions) are put beside the Item rows and each Item learns whether its owner is visible (partition by owner kind and id).
  * A window partition costs at most a sort, never a join, so neither stale statistics nor a large owner set multiplies the
- * work by the number of Items. Use it where a statement judges a whole workspace. `where` narrows the Items (a condition on
+ * work by the number of Items. The access-rule checks of `level()` are still per-target lookups (keyed by target id);
+ * their stale-statistics plan is #3441. Use it where a statement judges a whole workspace. `where` narrows the Items (a condition on
  * `acc_i`). An Item has exactly one owner (`knowledge_item_owner_xor`): a model-owned Item needs its model, a SW-owned one
  * its SW version and that version's model.
  */
