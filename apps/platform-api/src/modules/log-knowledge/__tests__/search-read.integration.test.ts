@@ -434,7 +434,8 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
     const documents = Number((await sql('select count(*) as n from knowledge.search_document')).rows[0].n);
     expect(documents).toBeGreaterThanOrEqual(made.length);
     for (const st of scans) {
-      const read = (await staleStatsReads(st, ['search_document'])).map((r) => r.rows);
+      // Document scans only: the helper also reports CTE scans, and the materialized `hits_raw` must not stand in for a document scan.
+      const read = (await staleStatsReads(st, ['search_document'])).filter((r) => r.relation === 'search_document').map((r) => r.rows);
       expect(read.length).toBeGreaterThan(0);
       expect(read.filter((rows) => rows > documents), st.text.slice(0, 120)).toEqual([]);
     }

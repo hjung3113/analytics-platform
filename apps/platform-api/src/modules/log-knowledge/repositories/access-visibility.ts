@@ -63,16 +63,43 @@ export function visibleItemSql(viewer: Viewer, itemId: SQL): SQL {
 }
 
 /**
- * The ids of the workspace's Items the viewer may see, as one SELECT whose plan reads each table once whatever join method
- * the planner picks (#3416): the same rule as `visibleItemSql`, but the visible models and SW versions are computed once
- * (MATERIALIZED, then each turned into an array by an init plan) and every Item is checked against those arrays, so stale
- * statistics cannot make an owner table or an owner set re-scan per Item. Use it where a statement judges a whole workspace.
- * `where` narrows the Items (a condition on `acc_i`). An Item has exactly one owner (`knowledge_item_owner_xor`): a
- * model-owned Item needs its model, a SW-owned one its SW version and that version's model.
+ * The ids of the workspace's Items the viewer may see, as one SELECT whose work stays near-linear whatever plan the planner
+ * picks (#3416): the same rule as `visibleItemSql`, but owner visibility is propagated by two keyed window passes instead of
+ * a probe or an array test per row. Pass 1: the visible models (computed once) are put beside the SW rows and each SW row
+ * learns whether its model is visible (`bool_or` over a partition by model id). Pass 2: the visible owners (models and SW
+ * versions) are put beside the Item rows and each Item learns whether its owner is visible (partition by owner kind and id).
+ * A window partition costs at most a sort, never a join, so neither stale statistics nor a large owner set multiplies the
+ * work by the number of Items. Use it where a statement judges a whole workspace. `where` narrows the Items (a condition on
+ * `acc_i`). An Item has exactly one owner (`knowledge_item_owner_xor`): a model-owned Item needs its model, a SW-owned one
+ * its SW version and that version's model.
  */
 export function visibleItemIdsSql(viewer: Viewer, where: SQL = sql`true`): SQL {
   const ws = uuidParam(viewer.workspaceId);
-  return sql`with acc_vm as materialized (select acc_m.id from knowledge.equipment_model acc_m where acc_m.workspace_id = ${ws} and ${level('acc_m', 'model', viewer)}), acc_vs as materialized (select acc_s.id from knowledge.software_version acc_s where acc_s.workspace_id = ${ws} and acc_s.model_id = any(array(select acc_vm.id from acc_vm)) and ${level('acc_s', 'software', viewer)}) select acc_i.id from knowledge.knowledge_item acc_i where acc_i.workspace_id = ${ws} and ${where} and ${level('acc_i', 'item', viewer)} and (acc_i.owner_model_id = any(array(select acc_vm.id from acc_vm)) or acc_i.owner_software_id = any(array(select acc_vs.id from acc_vs)))`;
+  return sql`with acc_vm as materialized (
+    select acc_m.id from knowledge.equipment_model acc_m where acc_m.workspace_id = ${ws} and ${level('acc_m', 'model', viewer)}
+  ), acc_vs as materialized (
+    select acc_sw.id from (
+      select acc_u.id, acc_u.row_kind, acc_u.own_ok, bool_or(acc_u.row_kind = 'model') over (partition by acc_u.model_id) as model_ok
+      from (
+        select acc_s.id, 'software' as row_kind, acc_s.model_id, ${level('acc_s', 'software', viewer)} as own_ok
+        from knowledge.software_version acc_s where acc_s.workspace_id = ${ws}
+        union all
+        select null::uuid, 'model', acc_vm.id, true from acc_vm
+      ) acc_u
+    ) acc_sw where acc_sw.row_kind = 'software' and acc_sw.own_ok and acc_sw.model_ok
+  ) select acc_it.id from (
+    select acc_o.id, acc_o.row_kind, acc_o.own_ok, bool_or(acc_o.row_kind = 'owner') over (partition by acc_o.owner_kind, acc_o.owner_id) as owner_ok
+    from (
+      select acc_i.id, 'item' as row_kind,
+        case when acc_i.owner_software_id is not null then 'software' else 'model' end as owner_kind,
+        coalesce(acc_i.owner_software_id, acc_i.owner_model_id) as owner_id, ${level('acc_i', 'item', viewer)} as own_ok
+      from knowledge.knowledge_item acc_i where acc_i.workspace_id = ${ws} and ${where}
+      union all
+      select null::uuid, 'owner', 'model', acc_vm.id, true from acc_vm
+      union all
+      select null::uuid, 'owner', 'software', acc_vs.id, true from acc_vs
+    ) acc_o
+  ) acc_it where acc_it.row_kind = 'item' and acc_it.own_ok and acc_it.owner_ok`;
 }
 
 /** The viewer's visibility of the owner of a draft or a new item: a model id, or a SW id. */
