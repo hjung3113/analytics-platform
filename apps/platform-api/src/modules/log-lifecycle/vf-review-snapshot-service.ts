@@ -13,23 +13,25 @@ import {
   admitVfFollowupResult, completeVfFollowup, lockVfWorkerFollowup, requireVfAttemptOwner,
   requireVfFollowupTarget, requireVfRemergeBase, requireVfWorkerWriteAccess, vfWorkerTargetNotFound,
 } from './vf-followup-admission.js';
-import { requireActiveVfWorkerToken, type VfWorkerCaller, type WorkerTokenCheck } from './vf-worker-token.js';
+import { createWorkerWrite, requireActiveWorkerToken, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
 
 const MAX_STORED_ATTEMPT_NO = 2_147_483_647;
 const revisionConflict = () => new HttpError('conflict.stale_write', 'this revision already holds a different VF snapshot');
 
 export function createVfReviewSnapshotService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
   const audit = createAuditService();
+  // The transaction ends with the token judgment as its last statement (#3431); see `createWorkerWrite`.
+  const workerWrite = createWorkerWrite(deps);
 
-  async function record(caller: VfWorkerCaller, requestId: string, attemptNo: number, raw: unknown): Promise<VfReviewSnapshotReceipt> {
-    return deps.db.transaction(async (tx) => {
+  async function record(caller: TokenWorkerCaller, requestId: string, attemptNo: number, raw: unknown): Promise<VfReviewSnapshotReceipt> {
+    return workerWrite(caller, async (tx) => {
       const { workspaceId, actorId, tokenId } = caller;
       const isRemerge = raw !== null && typeof raw === 'object' && Object.hasOwn(raw, 'remerge');
       // The shared request lock serializes snapshot publication, decisions and follow-up creation.
       const request = isRemerge
         ? await lockVfOriginalRequest(tx, caller, requestId, { includeSuite: true })
         : await lockRequest(tx, workspaceId, requestId, caller, true);
-      await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
+      await requireActiveWorkerToken(deps.tokenIsActive, tokenId, tx);
       if (!request) throw new HttpError('not_found.record', 'validation request not found');
       if (request.roundId === null) {
         throw new HttpError('validation.failed', 'VF review requires a Round', { fields: [{ path: ['requestId'], code: 'round_required' }] });
@@ -38,7 +40,7 @@ export function createVfReviewSnapshotService(deps: { db: Db; tokenIsActive: Wor
       if (isRemerge && !(await vfRequestVisible(tx, caller, request.id))) throw vfWorkerTargetNotFound();
 
       const attempt = attemptNo <= MAX_STORED_ATTEMPT_NO ? await lockVfSnapshotAttempt(tx, workspaceId, request.id, attemptNo) : null;
-      await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
+      await requireActiveWorkerToken(deps.tokenIsActive, tokenId, tx);
       if (!attempt) throw new HttpError('not_found.record', 'attempt not found');
 
       const parsed = parseVfReviewSnapshot(raw);

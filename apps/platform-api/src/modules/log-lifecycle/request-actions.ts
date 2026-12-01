@@ -78,6 +78,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   const requestCreate: MenuActionDeclaration = {
     spec: spec('requestCreate', 'none', false),
     authorize: authorizeManage,
+    authorizeAtCommit: authorizeManage,
     validate: (input) => validateQueueInput('requestCreate', input),
     async handle(tx, actor, input, ctx): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
@@ -125,6 +126,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   const requestCancel: MenuActionDeclaration = {
     spec: spec('requestCancel', 'version', false),
     authorize: authorizeManage,
+    authorizeAtCommit: authorizeManage,
     validate: (input) => validateQueueInput('requestCancel', input),
     async currentVersion(tx, actor, input) {
       const row = await lockRequest(tx, actor.workspace_id, input.id as string, viewerOf(actor));
@@ -156,6 +158,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   const queueSettingsUpdate: MenuActionDeclaration = {
     spec: spec('queueSettingsUpdate', 'none', true),
     authorize: authorizeAdmin,
+    authorizeAtCommit: authorizeAdmin,
     validate: (input) => validateQueueInput('queueSettingsUpdate', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
@@ -189,6 +192,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   const excerptAccessSet: MenuActionDeclaration = {
     spec: spec('excerptAccessSet', 'none', true),
     authorize: authorizeAdmin,
+    authorizeAtCommit: authorizeAdmin,
     validate: (input) => validateQueueInput('excerptAccessSet', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
@@ -215,6 +219,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   const excerptDelete: MenuActionDeclaration = {
     spec: spec('excerptDelete', 'none', true),
     authorize: authorizeAdmin,
+    authorizeAtCommit: authorizeAdmin,
     validate: (input) => validateQueueInput('excerptDelete', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;

@@ -58,6 +58,7 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
   return [{
     spec: { ...commonSpec, id: 'logLifecycle.vfFollowupCreate', inputKeys: VF_FOLLOWUP_CREATE_INPUT_KEYS },
     authorize: createAccess.authorize,
+    authorizeAtCommit: (actor, tx) => createAccess.canAct(tx, actor),
     canReplay: createAccess.canReplay,
     validate(input) {
       const parsed = parseVfFollowupCreate(input);
@@ -119,6 +120,7 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
   }, {
     spec: { ...commonSpec, id: 'logLifecycle.vfFollowupCancel', inputKeys: VF_FOLLOWUP_CANCEL_INPUT_KEYS },
     authorize: cancelAccess.authorize,
+    authorizeAtCommit: (actor, tx) => cancelAccess.canAct(tx, actor),
     canReplay: cancelAccess.canReplay,
     validate(input) {
       const parsed = parseVfFollowupCancel(input);

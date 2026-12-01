@@ -22,7 +22,7 @@ const invalid = (field: string, code: string) => new MenuActionInvalidError([{ p
 export function vfItemDecisionAction({ checkService }: { checkService: CheckService }): MenuActionDeclaration {
   const audit = createAuditService();
 
-  const { authorize, canReplay, requireAccess } = vfHumanAccess(checkService, VF_ITEM_DECIDE_PERMISSION.capability, {
+  const { authorize, canAct, canReplay, requireAccess } = vfHumanAccess(checkService, VF_ITEM_DECIDE_PERMISSION.capability, {
     idKey: 'requestId', visible: vfRequestVisible,
   });
 
@@ -38,6 +38,7 @@ export function vfItemDecisionAction({ checkService }: { checkService: CheckServ
       invalidates: [],
     },
     authorize,
+    authorizeAtCommit: (actor, tx) => canAct(tx, actor),
     canReplay,
     validate(input) {
       const result = parseVfDecisionInput(input);

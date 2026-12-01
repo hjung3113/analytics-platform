@@ -14,6 +14,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
+import { afterLockWait } from './vf-test-locks.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -825,6 +826,28 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
     it('an unknown Round answers ok with null', async () => {
       const detail = await read('roundDetail', { roundId: randomUUID() });
       expect(detail).toMatchObject({ outcome: 'ok', data: null });
+    });
+  });
+
+  // #3431: `gateDecide` re-judges the Gate right after its Round lock wait (the dispatcher's re-check precedes that wait).
+  describe('re-check after the Round lock wait (#3431)', () => {
+    it('a Gate right revoked while the decision waits for the Round row is forbidden; no decision, version bump, event or audit', async () => {
+      const round = await makeRound();
+      await seedAttempt(round.roundId, 'pass');
+      const who = await person('developer');
+      await grant(who, 'lifecycle.gate.decide');
+      const before = { project: await projectRow(round.projectId), events: await events(round.projectId) };
+      const res = await afterLockWait(
+        migrate.pool,
+        ['select 1 from log_lifecycle.validation_round where id = $1 for update', [round.roundId]],
+        () => decide(round, { targetStage: 'kickoff', decision: 'approved' }, who),
+        () => sql("update permission.permission_grants set revoked_at = now(), revoked_by_actor_id = $2 where actor_id = $1 and capability = 'lifecycle.gate.decide'", [who.id, admin.id]),
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect(await decisions(round.roundId)).toEqual([]);
+      expect(await projectRow(round.projectId)).toEqual(before.project);
+      expect(await events(round.projectId)).toEqual(before.events);
+      expect(await gateAudit(round.roundId)).toEqual([]);
     });
   });
 });

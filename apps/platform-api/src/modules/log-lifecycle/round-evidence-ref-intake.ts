@@ -83,6 +83,8 @@ export function roundEvidenceRefIntake(deps: RoundEvidenceRefIntakeDeps): RoundE
       if (errors.length > 0 || !roundId || !refs.ok || !origin.ok) throw new MenuActionInvalidError(errors);
 
       const round = await lockRound(tx, ws, roundId, viewerOf(actor));
+      // A right lost while waiting for the Round row refuses in the pre-lock shape, so the caller sees no new outcome (#3431).
+      if (!(await canAttach(tx, actor))) throw invalid({ path: ['target'], code: 'forbidden' });
       if (!round) throw invalid({ path: ['target', 'roundId'], code: 'not_found' });
       if (round.status !== 'open') throw invalid({ path: ['target', 'roundId'], code: 'round_closed' });
 

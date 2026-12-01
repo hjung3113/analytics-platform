@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
+import { afterLockWait } from './vf-test-locks.js';
 import { MenuActionInvalidError } from '../../menu-dispatch/types.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import type { PlatformActor } from '../../platform-port/permissions.js';
@@ -322,5 +323,19 @@ describe.skipIf(!runIntegration)('round evidence-location intake (#1474 X-h)', (
     const detail = await run((tx) => getRoundDetail(tx, WORKSPACE_ID, round.id, { workspaceId: WORKSPACE_ID, actorId: grantee.actor_id }));
     expect(detail?.evidenceRefs.map((r) => r.line).sort((a, b) => a - b)).toEqual(lines);
     expect(detail?.evidenceRefs.every((r) => typeof r.line === 'number')).toBe(true);
+  });
+
+  it('a round right revoked while attach waits for the Round row refuses as target forbidden; nothing stored or audited (#3431)', async () => {
+    const round = await makeRound();
+    const who = await person('developer', ['lifecycle.round.manage']);
+    const refused = await afterLockWait(
+      migrate.pool,
+      ['select 1 from log_lifecycle.validation_round where id = $1 for update', [round.id]],
+      () => fieldErrors(attach(who, round.id, [ref()])),
+      () => sql("update permission.permission_grants set revoked_at = now(), revoked_by_actor_id = $2 where actor_id = $1 and capability = 'lifecycle.round.manage'", [who.actor_id, admin.actor_id]),
+    );
+    expect(refused).toEqual(['target:forbidden']);
+    expect(await stored(round.id)).toEqual([]);
+    expect(await audit(round.id)).toEqual([]);
   });
 });

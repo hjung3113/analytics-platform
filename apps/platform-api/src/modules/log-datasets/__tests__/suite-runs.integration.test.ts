@@ -20,6 +20,7 @@ import { hashToken } from '../../api-tokens/token-format.js';
 import { attemptOwner } from '../../log-lifecycle/index.js';
 import { purgeExpiredExcerpts } from '../../log-lifecycle/excerpt-purge-job.js';
 import { toCodeKey } from '../../log-knowledge/domain/code-key.js';
+import { afterLockWait } from '../../log-lifecycle/__tests__/vf-test-locks.js';
 import type { DatasetSourceRead, DescribeFileResponse } from '../source-check.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -397,6 +398,25 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
       expect((await run(suite.id, demoted)).outcome).toBe('forbidden');
       expect(await runCount(suite.id)).toBe(0);
       expect(await listed()).toBe(false);
+    });
+
+    // #3431 F7: the run registers lifecycle requests through the public port after the quota lock; the right is judged again at commit.
+    it('a dataset.suite.run grant revoked while the run waits for the quota lock is forbidden; no run, request or audit is written (#3431)', async () => {
+      const who = await person('developer');
+      await sql(`insert into permission.permission_grants (workspace_id, actor_id, capability, managed_system_id, granted_by_actor_id) values ($1,$2,'dataset.suite.run',null,$3)`, [WORKSPACE_ID, who.id, admin.id]);
+      const a = await approvedDataset();
+      const suite = await makeSuite([{ datasetId: a.ds.id }]);
+      const quota = ['select pg_advisory_xact_lock(hashtextextended($1, 0))', [`suite_run:${WORKSPACE_ID}:${who.id}`]] as const;
+      const res = await afterLockWait(
+        migrate.pool,
+        quota,
+        () => run(suite.id, who),
+        () => sql("update permission.permission_grants set revoked_at = now(), revoked_by_actor_id = $2 where actor_id = $1 and capability = 'dataset.suite.run'", [who.id, admin.id]),
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect(await runCount(suite.id)).toBe(0);
+      expect((await sql('select 1 from log_lifecycle.execution_request where requested_by_actor_id = $1', [who.id])).rows).toEqual([]);
+      expect((await sql('select 1 from core.audit_log where actor_id = $1', [who.id])).rows).toEqual([]);
     });
 
     it('PINS the resolved revision, baseline and digests: an omitted revision is the latest approved baseline\'s revision; later approvals never change an earlier run', async () => {

@@ -9,6 +9,9 @@
 // each module declares them in its `MenuDispatchContribution.permissions` (#1667) and the server hands the registry's
 // declarations to a per-server `createPlatformPermissionResolver`. A new menu permission never edits this file.
 
+import { and, eq } from 'drizzle-orm';
+
+import { actors } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import type { CapabilityName } from '@ap/feature-shared';
@@ -52,6 +55,18 @@ export interface PlatformActor {
   actor_id: string;
   workspace_id: string;
   role_level: string;
+}
+
+/**
+ * The actor as the database holds it now, read on `tx` (#3431): the request copied `role_level` from the session at its start,
+ * so a judgment made after a wait reads it again. `null` when the actor row is gone from the workspace. Plain read, no lock.
+ */
+export async function currentPlatformActor(tx: Tx, actor: PlatformActor): Promise<PlatformActor | null> {
+  const [row] = await tx
+    .select({ roleLevel: actors.roleLevel })
+    .from(actors)
+    .where(and(eq(actors.id, actor.actor_id), eq(actors.workspaceId, actor.workspace_id)));
+  return row ? { ...actor, role_level: row.roleLevel } : null;
 }
 
 /**
