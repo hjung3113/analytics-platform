@@ -1,13 +1,13 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql, type SQLWrapper } from 'drizzle-orm';
 
 import { actors } from '../../../db/schema/core.js';
 import { equipmentModels, softwareVersions } from '../../../db/schema/knowledge.js';
 import {
   developmentProjects as projects, executionAttempts as attempts, executionRequests as requests,
   ruleResults, validationRounds as rounds, vfItemDecisionCurrent as pointers, vfItemDecisions as decisions,
-  vfReviewItems as items, vfReviewSnapshots as snapshots,
+  vfFollowupRequests as followups, vfReviewItems as items, vfReviewSnapshots as snapshots,
 } from '../../../db/schema/log-lifecycle.js';
-import type { Tx } from '../../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
 import { attemptVisibleSql, requestVisibleSql, roundVisibleSql } from './access-visibility.js';
 
@@ -108,4 +108,111 @@ export async function readVfDecisionActorNames(tx: Tx, viewer: Viewer, actorIds:
   const rows = await tx.select({ id: actors.id, name: actors.displayName }).from(actors)
     .where(and(eq(actors.workspaceId, viewer.workspaceId), inArray(actors.id, actorIds)));
   return new Map(rows.map(row => [row.id, row.name]));
+}
+
+function vfTipSql() {
+  return sql`not exists (
+    select 1 from log_lifecycle.vf_review_snapshot successor
+    where successor.workspace_id = ${snapshots.workspaceId} and successor.request_id = ${snapshots.requestId}
+      and successor.predecessor_verdict_revision = ${snapshots.verdictRevision}
+  )`;
+}
+
+function inVfRequests(requestId: SQLWrapper, requestIds: readonly string[]) {
+  return sql`${requestId} = any(${sql.param(requestIds)}::uuid[])`;
+}
+
+function readWorkspaceVfTips(tx: Tx, viewer: Viewer, { openOnly }: { openOnly: boolean }) {
+  const modelId = sql<string>`coalesce(${rounds.ownerModelId}, ${projects.modelId})`;
+  return tx.select({
+    requestId: snapshots.requestId, verdictRevision: snapshots.verdictRevision, snapshotDigest: snapshots.snapshotDigest,
+    recordedAt: snapshots.recordedAt, attemptId: snapshots.attemptId, roundId: rounds.id,
+    roundStatus: sql<'open' | 'closed'>`${rounds.status}`,
+    roundSeq: rounds.seq, projectId: projects.id, modelId: equipmentModels.id, modelCode: equipmentModels.code,
+    softwareId: softwareVersions.id, softwareLabel: softwareVersions.versionLabel,
+  }).from(snapshots)
+    .innerJoin(requests, and(eq(requests.workspaceId, snapshots.workspaceId), eq(requests.id, snapshots.requestId)))
+    .innerJoin(rounds, and(eq(rounds.workspaceId, requests.workspaceId), eq(rounds.id, requests.roundId)))
+    .innerJoin(projects, and(eq(projects.workspaceId, rounds.workspaceId), eq(projects.id, rounds.projectId)))
+    .innerJoin(equipmentModels, and(eq(equipmentModels.workspaceId, rounds.workspaceId), eq(equipmentModels.id, modelId)))
+    .leftJoin(softwareVersions, and(eq(softwareVersions.workspaceId, rounds.workspaceId), eq(softwareVersions.id, rounds.ownerSoftwareId)))
+    .where(and(eq(snapshots.workspaceId, viewer.workspaceId), roundVisibleSql(viewer, ref(rounds.id)),
+      openOnly ? eq(rounds.status, 'open') : undefined, vfTipSql()));
+}
+
+/** Each tip item has at most one current decision pointer. */
+function readWorkspaceVfTipItems(tx: Tx, workspaceId: string, requestIds: readonly string[]) {
+  return tx.select({
+    item: { requestId: items.requestId, ...classification },
+    decision: {
+      decisionId: decisions.decisionId, decisionVersion: decisions.decisionVersion, decisionDigest: decisions.decisionDigest,
+      verdictRevision: decisions.verdictRevision, itemId: decisions.itemId, choice: decisions.choice, reason: decisions.reason,
+      actorId: decisions.actorId, recordedAt: decisions.recordedAt, snapshotDigest: decisions.snapshotDigest,
+      claimDigest: decisions.claimDigest, membershipDigest: decisions.membershipDigest,
+      evidenceDigest: decisions.evidenceDigest, ruleDigest: decisions.ruleDigest,
+    },
+    displayName: actors.displayName,
+  }).from(snapshots)
+    .innerJoin(items, and(eq(items.workspaceId, snapshots.workspaceId), eq(items.requestId, snapshots.requestId),
+      eq(items.verdictRevision, snapshots.verdictRevision)))
+    .leftJoin(pointers, and(eq(pointers.workspaceId, items.workspaceId), eq(pointers.requestId, items.requestId),
+      eq(pointers.itemId, items.itemId)))
+    .leftJoin(decisions, and(eq(decisions.workspaceId, pointers.workspaceId), eq(decisions.decisionId, pointers.decisionId)))
+    .leftJoin(actors, and(eq(actors.workspaceId, decisions.workspaceId), eq(actors.id, decisions.actorId)))
+    .where(and(eq(snapshots.workspaceId, workspaceId), inVfRequests(snapshots.requestId, requestIds), vfTipSql()));
+}
+
+function readWorkspaceVfLastApplies(tx: Tx, workspaceId: string, requestIds: readonly string[]) {
+  return tx.selectDistinctOn([followups.requestId], {
+    requestId: followups.requestId, frozenDecisions: followups.frozenDecisions,
+  }).from(followups).where(and(
+    eq(followups.workspaceId, workspaceId), inVfRequests(followups.requestId, requestIds),
+    eq(followups.kind, 'apply'), eq(followups.state, 'succeeded'),
+  )).orderBy(asc(followups.requestId), desc(followups.createdAt), desc(followups.id));
+}
+
+type WorkspaceVfItemKey = { requestId: string; itemId: string };
+
+function readWorkspaceVfWaitingHistory(tx: Tx, workspaceId: string, pending: readonly WorkspaceVfItemKey[]) {
+  const requestIds = [...new Set(pending.map(({ requestId }) => requestId))];
+  const chain = sql`(
+    with recursive chain as (
+      select workspace_id, request_id, verdict_revision, predecessor_verdict_revision, recorded_at, snapshot_digest, 0 as distance
+      from log_lifecycle.vf_review_snapshot
+      where ${snapshots.workspaceId} = ${workspaceId}
+        and ${inVfRequests(snapshots.requestId, requestIds)} and ${vfTipSql()}
+      union all
+      select parent.workspace_id, parent.request_id, parent.verdict_revision, parent.predecessor_verdict_revision,
+        parent.recorded_at, parent.snapshot_digest, child.distance + 1
+      from log_lifecycle.vf_review_snapshot parent
+      join chain child on parent.workspace_id = child.workspace_id and parent.request_id = child.request_id
+        and parent.verdict_revision = child.predecessor_verdict_revision
+    )
+    select * from chain where distance > 0
+  ) as prior`;
+  const keys = sql`jsonb_to_recordset(${JSON.stringify(pending)}::jsonb) as pending("requestId" uuid, "itemId" text)`;
+  return tx.select({
+    requestId: items.requestId, ...classification, snapshotDigest: sql<string>`prior.snapshot_digest`,
+    distance: sql<number>`prior.distance`, recordedAt: sql`prior.recorded_at`.mapWith(snapshots.recordedAt),
+  }).from(items)
+    .innerJoin(chain, sql`prior.workspace_id = ${items.workspaceId} and prior.request_id = ${items.requestId}
+      and prior.verdict_revision = ${items.verdictRevision}`)
+    .innerJoin(keys, sql`pending."requestId" = ${items.requestId} and pending."itemId" = ${items.itemId}`)
+    .where(eq(items.workspaceId, workspaceId))
+    .orderBy(sql`prior.distance`);
+}
+
+/** The first statement fixes the visible requests, including time-limited ACLs, for the page's transaction. */
+export async function readWorkspaceVfQueue(tx: DrizzleTx, viewer: Viewer, options: { openOnly: boolean }) {
+  const { workspaceId } = viewer;
+  const tips = await readWorkspaceVfTips(tx, viewer, options);
+  const requestIds = new Set(tips.map(({ requestId }) => requestId));
+  const tipItems = await readWorkspaceVfTipItems(tx, workspaceId, [...requestIds]);
+  return {
+    tips, items: tipItems,
+    lastApplies: () => readWorkspaceVfLastApplies(tx, workspaceId, [...requestIds]),
+    waitingHistory: (pending: readonly WorkspaceVfItemKey[]) => readWorkspaceVfWaitingHistory(
+      tx, workspaceId, pending.filter(({ requestId }) => requestIds.has(requestId)),
+    ),
+  };
 }
