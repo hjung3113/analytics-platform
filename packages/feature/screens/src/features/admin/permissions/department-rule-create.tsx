@@ -85,6 +85,11 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
   const activeSystems = (systems.data?.items ?? []).filter(item => item.archived_at === null);
   const writes = useDepartmentRuleWrite(createDepartmentRule);
   const groupReady = groups.isSuccess && declared.isSuccess;
+  // With no group the rule can link to, saving can only fail; say why next to the disabled button.
+  const noGroupNotice = !groupReady ? null
+    : operatorGroups.length === 0 ? COPY.groupEmpty
+      : operatorGroups.every(group => groupRestriction(group.capabilities, declared.data) !== undefined) ? COPY.groupNoneUsable
+        : null;
   const isPending = writes.isPending;
 
   function selectGroup(nextId: string) {
@@ -146,7 +151,7 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
         if (declared.isError) void declared.refetch();
       }}>{COPY.retry}</Button></div> : null}
       {groups.isPending || declared.isPending ? <p role="status">{COPY.groupLoading}</p> : null}
-      {groupReady && operatorGroups.length === 0 ? <p>{COPY.groupEmpty}</p> : null}
+      {noGroupNotice ? <p id={`${id}-no-group`}>{noGroupNotice}</p> : null}
       {groupReady && operatorGroups.length > 0 ? (
         <fieldset disabled={isPending}>
           <GroupedSelectionList mode="single" header="field" density="compact" aria-label={COPY.group} required
@@ -180,7 +185,8 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
   );
   const footer = <div className="flex justify-end gap-2">
     <Button size="toolbar" variant="secondary" disabled={isPending} onClick={onClose}>{COPY.cancel}</Button>
-    <Button size="toolbar" type="submit" form={id} disabled={isPending || !groupReady || (hasSystemScope && !systems.isSuccess)}>{COPY.save}</Button>
+    <Button size="toolbar" type="submit" form={id} aria-describedby={noGroupNotice ? `${id}-no-group` : undefined}
+      disabled={isPending || !groupReady || noGroupNotice !== null || (hasSystemScope && !systems.isSuccess)}>{COPY.save}</Button>
   </div>;
   return renderDetail({ title: COPY.add, body, footer, requestClose: () => { if (!isPending) onClose(); } });
 }
