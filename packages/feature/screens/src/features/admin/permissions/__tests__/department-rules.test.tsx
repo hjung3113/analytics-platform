@@ -44,8 +44,9 @@ const DENIED = { code: 'permission.denied', message: 'workspace.admin required' 
 const server = { listStatus: 200, denyPost: false, adminAllowed: true };
 let client: QueryClient;
 
-function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = SITES, fieldError, holdWrite }: {
+function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = SITES, fieldError, holdWrite, groups = GROUPS }: {
   duplicate?: boolean;
+  groups?: typeof GROUPS;
   sites?: typeof SITES;
   fieldError?: { field: string; code: string };
   holdWrite?: Promise<void>;
@@ -87,7 +88,7 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
       if (server.listStatus === 500) return Response.json({ code: 'internal.error', message: 'boom' }, { status: 500 });
       return Response.json({ items: rows });
     }
-    if (path === '/permission-groups') return Response.json({ items: GROUPS });
+    if (path === '/permission-groups') return Response.json({ items: groups });
     if (path === '/me/permissions/declared-capabilities') return Response.json({ items: [
       { id: DECLARED_CAPABILITY, display_name: '배포 민감 조회', sensitive: true, requestable: true },
     ] });
@@ -431,4 +432,48 @@ it('retries only the department rules list after an ordinary list error', async 
   const paths = request.mock.calls.map(([input]) => new URL(String(input), 'http://localhost').pathname);
   expect(paths.filter(path => path.endsWith(PATH))).toHaveLength(1);
   expect(paths.some(path => path.endsWith('/me/permissions/check'))).toBe(false);
+});
+
+async function expectSaveBlocked(request: ReturnType<typeof mount>, notice: string) {
+  fireEvent.click(screen.getByRole('button', { name: '규칙 추가' }));
+  const message = await screen.findByText(notice);
+  const save = screen.getByRole('button', { name: '저장' });
+  expect(save).toBeDisabled();
+  expect(save).toHaveAccessibleDescription(notice);
+  expect(message.id).not.toBe('');
+  fireEvent.change(screen.getByLabelText('부서 이름'), { target: { value: '설비기술팀' } });
+  // A submit event sent straight to the form (not through the disabled button) must still start no write.
+  const form = screen.getByLabelText('부서 이름').closest('form');
+  expect(form).not.toBeNull();
+  if (form) fireEvent.submit(form);
+  // The mutation registers synchronously but starts its request later, so read the cache, not fetch.
+  expect(client.getMutationCache().getAll()).toEqual([]);
+  expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+}
+
+it('blocks saving and says where to make a group when there is no operator group (v0.55 screen check C1)', async () => {
+  const request = mount([], { groups: GROUPS.filter(group => group.kind !== 'operator') });
+  await expectSaveBlocked(request, '운영자 권한 그룹이 없습니다. 권한 그룹 메뉴에서 운영자 그룹을 먼저 만드세요.');
+});
+
+it('blocks saving while every operator group is restricted, still listing them with their reasons', async () => {
+  const request = mount([], { groups: GROUPS.filter(group => group.name === '플랫폼 관리자' || group.name === '배포 민감 그룹') });
+  await expectSaveBlocked(request, '연결할 수 있는 운영자 권한 그룹이 없습니다. 권한 그룹 메뉴에서 관리자·민감 권한이 없는 운영자 그룹을 만드세요.');
+  expect(radioNames()).toEqual(['플랫폼 관리자', '배포 민감 그룹']);
+});
+
+it('keeps save enabled once a usable operator group exists', async () => {
+  mount();
+  await openCreate();
+  expect(screen.getByRole('button', { name: '저장' })).toBeEnabled();
+  expect(screen.queryByText(/권한 그룹 메뉴에서/)).not.toBeInTheDocument();
+});
+
+it('blocks saving when the only operator group holds a capability that is no longer declared', async () => {
+  const retired = GROUPS.filter(group => group.id === GROUP)
+    .map(group => ({ ...group, id: '12121212-1212-4121-8121-121212121212', name: '폐기된 확장', capabilities: ['ext.retired.read'] }));
+  const request = mount([], { groups: retired });
+  await expectSaveBlocked(request, '연결할 수 있는 운영자 권한 그룹이 없습니다. 권한 그룹 메뉴에서 관리자·민감 권한이 없는 운영자 그룹을 만드세요.');
+  expect(screen.getByRole('radio', { name: '폐기된 확장' })).toBeDisabled();
+  expect(screen.getByText('현재 사용할 수 없는 권한이 있어 연결할 수 없습니다.')).toBeInTheDocument();
 });
