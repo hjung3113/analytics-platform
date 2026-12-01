@@ -847,6 +847,12 @@ _Avoid_: 드릴다운 메뉴 — 별도 메뉴가 아니라 한 메뉴 안의 �
 **초안 / 적용** (Draft / Apply, `query.mode: 'apply'`):
 여러 조회 조건을 모아 한 번에 실행하는 메뉴의 조회 방식. 편집 중인 조건은 칸의 초안에만 있고, `적용`을 눌러야 URL(적용 주소)에 쓰이고 조회가 실행된다. 선언이 없는 메뉴는 바꾸는 즉시 적용되는 live 모드다. 필수 조건이 비면 조회하지 않는 idle 상태다([ADR-0061](docs/adr/0061-query-draft-applied-address-and-required-gate.md)).
 
+**해당 없음** (차트 계열 값):
+조회 대상의 구조상 그 계열에서 측정할 항목이 없는 상태. 예를 들어 설비에 해당 Module 타입이 없다. [차트 계약 §16](docs/contract/chart.md#16-analysis-chart-contract).
+
+**미측정** (차트 계열 값):
+측정 대상에 해당하지만 조회 결과에 관측값이 없는 상태. [차트 계약 §16](docs/contract/chart.md#16-analysis-chart-contract).
+
 **Data Trust** (`trust`):
 조회 결과 숫자의 상태 — 갱신 시각(`updatedAt`), 데이터 기준 시각(`dataThrough`), Coverage, 지표 버전, 잠정(provisional) 여부, 원천. 응답 봉투의 `trust`로 오고 `DataTrustIndicator`가 같은 어휘로 보인다. 그 조회의 신뢰이며 화면이 말하는 대상의 상태가 아니다([06 §18](docs/contract/components.md#18-data-trust-contract)). Coverage는 늘 이 Data Trust 필드를 뜻하며, 견본 표시나 기능 연동 화면에 쓰지 않는다.
 

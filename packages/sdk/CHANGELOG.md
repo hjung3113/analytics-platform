@@ -31,6 +31,10 @@
 
 | 버전 | 패키지 | 바뀐 공개 API | 이전 방법 |
 | --- | --- | --- | --- |
+| [`sdk-v0.55.0`](https://github.com/hjung3113/analytics-platform/releases/tag/sdk-v0.55.0) (#3200) | components | 추가. 히트맵에서 칸별로 상세와 셀 실행을 끌 수 있다. 칸은 차트·표·CSV에 남고 선택할 수 있다. | 상세나 셀 실행을 제공하지 않을 칸에만 `HeatmapCell.actionable: false`를 지정한다. 생략하거나 `true`로 두면 기존 동작을 따른다. |
+| [`sdk-v0.55.0`](https://github.com/hjung3113/analytics-platform/releases/tag/sdk-v0.55.0) (#3200) | @ap/mock-server | 추가. mock 조회 핸들러가 `MockRequestError`의 두 번째 인자에 `'too_large'`를 넘기면 응답의 `outcome`이 `'too_large'`가 된다. | 범위 한도를 넘긴 조회를 거부할 때 사용한다. 두 번째 인자의 기본값은 `'error'`다. |
+| [`sdk-v0.55.0`](https://github.com/hjung3113/analytics-platform/releases/tag/sdk-v0.55.0) (#3349) | components | 추가. 차트 계열에 해당 없음 지점을 표시할 수 있다. 축 툴팁·표·CSV에 표시하고 합계의 미측정 목록, 값 라벨 및 지점 선택에서 뺀다. | 구조상 측정 대상이 아닌 x 키만 `ChartSeries.notApplicable`에 넣는다. 값이 `null`이거나 빠진 지점에 적용된다. `points`의 숫자 값은 기존과 같이 측정값이다. |
+| [`sdk-v0.55.0`](https://github.com/hjung3113/analytics-platform/releases/tag/sdk-v0.55.0) (#3372) | @ap/kernel | 같은 메뉴·Scope에서 저장된 메뉴 뷰와 드릴 경로 키만 다른 주소로 뒤로·앞으로 이동할 때 뷰 선택과 배치 유지. 해석 중인 짧은 주소에서 출발하면 전체 주소 비교. | 기존 `drill.levels`와 `drill.resetKeys` 선언 사용 |
 | [`sdk-v0.54.0`](https://github.com/hjung3113/analytics-platform/releases/tag/sdk-v0.54.0) (#3356) | @ap/components | `PanelWorkspace.panelSplits`로 열린 배치에 합류하는 패널의 좌측 분할 또는 아래 줄 비율 선언. 같은 가로 분할에서 단독 묶음의 패널이 빠지면 기준 묶음으로 너비 반환. 선언 타입 `WorkspacePanelSplit`을 export | 필요한 메뉴만 선택 적용. 기존 패널 추가 규칙은 기본값으로 유지 |
 | [`sdk-v0.54.0`](https://github.com/hjung3113/analytics-platform/releases/tag/sdk-v0.54.0) (#3357) | components | 수정. 차트 지점의 오른쪽 클릭 메뉴를 포인터에 띄우고, Shift+F10·ContextMenu는 선택 지점 옆에 띄운다. | 메뉴 코드 변경 없이 적용된다. |
 | [`sdk-v0.54.0`](https://github.com/hjung3113/analytics-platform/releases/tag/sdk-v0.54.0) (#3363) | components | 추가. 범주 차트에서 `tooltipMode="item"`을 지정하면 가리킨 지점의 범주와 시리즈, 값만 표시한다. | 지점별 툴팁이 필요한 Frame에만 지정한다. 기본값은 축 툴팁이다. |

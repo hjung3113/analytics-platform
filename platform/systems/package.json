@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-systems",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "ap": {
-    "sdk": ">=0.54.0 <0.55.0"
+    "sdk": ">=0.55.0 <0.56.0"
   },
   "type": "module",
   "exports": {

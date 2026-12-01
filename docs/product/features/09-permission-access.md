@@ -47,6 +47,10 @@ AD 로그인
 
 Role Level order is Admin > Developer > User. Reporter is not a role; it is the Actor who submitted a specific VOC. Adding a fourth Role Level is not a matrix-cell edit; the wiring is `docs/adr/history/feedbackops/0048-role-level-extension.md`. Role Levels are not extended for "another role": a named capability set, a **Permission Group**, covers that instead ([ADR-0163](../../adr/0163-permission-groups-replace-role-levels-as-templates.md)).
 
+## Admin permission lists
+
+The grant, deny, request review, and department-rule lists display admin data only while the current session's `workspace.admin` check is approved. The same condition applies to the review counts on Home and Managed Systems. A permission denial from an admin endpoint prompts a fresh check. While the check is pending, has failed, or returns a denial, the screens hide those admin rows and counts. The API owns authorization for each request. [Permission check](../../architecture/platform-api/api/permissions.md#get-mepermissionscheck).
+
 ## Department Rules
 
 Workspace admins list, add, and delete rules in 운영 콘솔 → 권한 → 부서 규칙. A rule links a department to an operator Permission Group and its Managed System or Site · room scope; a matching department at login then grants the group's capabilities automatically, without approval. When access is granted, revoked or excluded: [department rule policy](../../architecture/platform-api/05-permission-policy.md#department-rule-policy). Requests and responses: [Department rules API](../../architecture/platform-api/api/permissions.md#department-rules).

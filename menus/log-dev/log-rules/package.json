@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.5.9",
   "ap": {
-    "sdk": ">=0.54.0 <0.55.0"
+    "sdk": ">=0.55.0 <0.56.0"
   },
   "type": "module",
   "exports": {
