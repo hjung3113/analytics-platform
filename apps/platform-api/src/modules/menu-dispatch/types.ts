@@ -116,6 +116,8 @@ export interface ActionDeclarationSpec {
   requiresScope: boolean;
   /** `version`: the request carries `expectedVersion`; a mismatch answers `conflict`. */
   concurrency: 'none' | 'version';
+  /** Opt in when the action publishes the Kernel-generated key as a UUIDv4 domain ID. */
+  idempotencyKeyFormat?: 'uuid-v4';
   /** Endpoint ids of the same menu the Kernel reads again after the write. */
   invalidates: readonly string[];
 }
