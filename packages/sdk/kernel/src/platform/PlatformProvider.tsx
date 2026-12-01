@@ -1,8 +1,8 @@
 import { stripDetailExpansion } from '../links/detail-expansion';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortCache } from '../scope/selection-port-cache';
 import { createScopeSelectorRequest } from '../scope/scopeSelectorRequest';
-import { addressPath, addressStateReference, clearAddressStateCache, createAddressStateLocation } from '../context/address-state-location';
+import { addressPath, addressStateReference, createAddressStateLocation, type AddressStatePolicy } from '../context/address-state-location';
 import { createBrowserLocation, type PlatformLocation } from '../context/location';
 import { createPaletteFocus, useFocusGate } from '../context/paletteFocus';
 import { createPageNavigation } from '../context/pageNavigation';
@@ -120,42 +120,46 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     return menuPermissions(menu).every(can) && enters(menu);
   }, [registry, menuById, can, enters]);
 
-  const currentAddressGeneration = useCallback(() => revisions.get() === revision && adapter.session() === session, [revisions, revision, adapter, session]);
-  const addressPolicy = useRef({ registry, canOpen, userId, currentAddressGeneration });
-  useLayoutEffect(() => {
-    addressPolicy.current = { registry, canOpen, userId, currentAddressGeneration };
-  }, [registry, canOpen, userId, currentAddressGeneration]);
+  const addressPolicy = useMemo<AddressStatePolicy>(() => ({
+    userId,
+    canStore: href => {
+      const route = registry.matchRoute(addressPath(href));
+      return route !== null && canOpen(route.menu.id);
+    },
+    samePath: (a, b) => addressPath(registry.canonicalHref(a)) === addressPath(registry.canonicalHref(b)),
+    isCurrent: () => revisions.get() === revision && adapter.session() === session,
+  }), [registry, canOpen, userId, revisions, revision, adapter, session]);
+  const deployment = baseLocation.absoluteUrl('/');
+  const committedAddress = useRef<{ state: ReturnType<typeof createAddressStateLocation>; policy: AddressStatePolicy } | null>(null);
   const addressState = useMemo(() => {
     if (effectiveAddressMode !== 'state' || !addressStates) return undefined;
-    const isCurrent = () => addressPolicy.current.userId === userId && addressPolicy.current.currentAddressGeneration();
-    return createAddressStateLocation({
-      location: baseLocation, store: addressStates, userId,
-      canStore: href => {
-        const policy = addressPolicy.current;
-        const route = policy.registry.matchRoute(addressPath(href));
-        return policy.userId === userId && !!route && policy.canOpen(route.menu.id);
-      },
-      samePath: (a, b) => {
-        const currentRegistry = addressPolicy.current.registry;
-        return addressPath(currentRegistry.canonicalHref(a)) === addressPath(currentRegistry.canonicalHref(b));
-      },
-      isCurrent,
-      captureCurrent: () => {
-        const generation = addressPolicy.current.currentAddressGeneration;
-        return () => generation === addressPolicy.current.currentAddressGeneration && isCurrent();
+    const state: ReturnType<typeof createAddressStateLocation> = createAddressStateLocation({
+      location: baseLocation, store: addressStates, userId, deployment,
+      getPolicy: () => {
+        const committed = committedAddress.current;
+        return committed?.state === state ? committed.policy : undefined;
       },
     });
-  }, [effectiveAddressMode, addressStates, baseLocation, userId]);
-  const previousAddressUser = useRef(userId);
+    return state;
+  }, [effectiveAddressMode, addressStates, baseLocation, userId, deployment]);
+  // Layout effects in children can read and write addresses. Publish their policy before any layout setup.
+  useInsertionEffect(() => {
+    committedAddress.current = addressState ? { state: addressState, policy: addressPolicy } : null;
+    return () => { committedAddress.current = null; };
+  }, [addressState, addressPolicy]);
+  const previousAddressOwner = useRef({ userId, deployment, mode: effectiveAddressMode, addressState });
   useLayoutEffect(() => {
-    if (previousAddressUser.current !== userId && effectiveAddressMode === 'state') clearAddressStateCache(baseLocation, previousAddressUser.current);
-    previousAddressUser.current = userId;
-  }, [baseLocation, userId, effectiveAddressMode]);
+    const previous = previousAddressOwner.current;
+    if (previous.userId !== userId || previous.deployment !== deployment || previous.mode !== effectiveAddressMode) {
+      previous.addressState?.clearCache();
+    }
+    previousAddressOwner.current = { userId, deployment, mode: effectiveAddressMode, addressState };
+  }, [addressState, deployment, userId, effectiveAddressMode]);
   useEffect(() => {
-    if (addressState && currentAddressGeneration()) return addressState.start();
-  }, [addressState, currentAddressGeneration]);
+    if (addressState?.isCurrent(addressPolicy)) return addressState.start();
+  }, [addressState, addressPolicy]);
   const location = addressState?.location ?? baseLocation;
-  const [initialUrl] = useState(() => location.read() ?? '');
+  const [initialUrl] = useState(() => (addressState ? addressState.read(addressPolicy) : baseLocation.read()) ?? '');
   const [scopeSelector] = useState(createScopeSelectorRequest);
   const [{ pageNavigation, paletteFocus, switcherFocus }] = useState(() => {
     const paletteFocus = createPaletteFocus({ cancel: () => pageNavigation.cancel(), notify: () => pageNavigation.notify() });
@@ -435,9 +439,9 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       session, user, revision, isCurrentGeneration, refreshEpochs, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
-    internal: { sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, recordVisit, rememberScope, spaceIdMigrations },
+    internal: { sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
   }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
-    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, recordVisit, rememberScope, spaceIdMigrations]);
+    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>

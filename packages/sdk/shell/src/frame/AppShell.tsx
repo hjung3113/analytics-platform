@@ -49,7 +49,7 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
   const detail = useDetailPanelSlotHost();
   const { lang, t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const { route, registry, sidebarSpace, platformScreen, slots, global, page, absoluteUrl, appliedUrl, isCurrentGeneration, scope, session } = useHostPlatform();
+  const { route, registry, sidebarSpace, platformScreen, slots, global, page, absoluteUrl, appliedUrl, isCurrentGeneration, scope, session, canOpen } = useHostPlatform();
   const [active, setActive] = useState<{ review: ApprovalReview; entry: string; generation: typeof isCurrentGeneration; approved: boolean } | null>(null);
   const openReview = useCallback((review: ApprovalReview) => {
     if (isCurrentGeneration()) setActive({ review, entry: appliedUrl, generation: isCurrentGeneration, approved: false });
@@ -76,7 +76,7 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
   const { collapsed, toggle: setCollapsed } = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   // The VOC drawer and the detail aside share one right position; a newly visible detail (activation) takes it from the drawer (06 §13).
   const axes = useEquipmentAxes();
-  const voc = useVocDrawer(slots.vocCompose, () => ({ route, platformScreen, global, page, absoluteUrl, registry, lang, axes, asOf: t('membershipAsOf') }), detail.activation, session);
+  const voc = useVocDrawer(slots.vocCompose, () => ({ route, platformScreen, global, page, absoluteUrl, registry, lang, axes, asOf: t('membershipAsOf') }), detail.activation, session, canOpen);
   const detailShown = !review && detail.open && !voc?.visible;
   const surfaceOpen = detailShown || (!review && voc?.visible === true);
   const expanded = surfaceOpen && detail.expanded;

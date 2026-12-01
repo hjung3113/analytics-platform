@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { URL as FileURL } from 'node:url';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { addressStateId, ADDRESS_STATE_TTL_MS, carrySetId, groupId, type AddressStateStore } from '@ap/contracts';
-import { ADDRESS_CACHE_LIMITS } from '../../context/address-state-cache';
+import { ADDRESS_CACHE_LIMITS, createAddressStateCache } from '../../context/address-state-cache';
 import { createAddressStateLocation } from '../../context/address-state-location';
-import { createBrowserLocation, type PlatformLocation } from '../../context/location';
+import { createBasePathLocation, createBrowserLocation, type PlatformLocation } from '../../context/location';
 import { useHostPlatform, useLeaveRequest, useShareArrival } from '../../host';
 import { I18nProvider } from '../../i18n';
 import { useUnsavedGuard } from '../../index';
@@ -166,6 +166,156 @@ it('opens a short address anew for a different user without reusing the previous
   screen.notice(testSession(['platform:view'], { user: { id: 'other-user' } }));
   expect(screen.host().url).toBe(short(href));
   await waitFor(() => expect(open).toHaveBeenCalledWith(addressStateId(href), expect.any(AbortSignal)));
+});
+
+const restrictedRegistry = createRegistry({ ...declarations, menus: [{ ...menu, permission: 'console:access' }, other] });
+
+function mountAddressPolicy(startAt: string, options: {
+  layout?: (host: ReturnType<typeof useHostPlatform>) => void;
+  put?: AddressStateStore['put'];
+  location?: PlatformLocation;
+  session?: typeof session;
+} = {}) {
+  window.history.replaceState(null, '', startAt);
+  let currentSession = options.session ?? session;
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({
+    session: () => currentSession,
+    subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  });
+  const store = {
+    open: vi.fn<AddressStateStore['open']>(async () => unavailable),
+    put: options.put ?? vi.fn<AddressStateStore['put']>(async logical => stored(logical)),
+  };
+  let host!: ReturnType<typeof useHostPlatform>;
+  function Probe() {
+    const current = useHostPlatform();
+    useShareArrival();
+    useLayoutEffect(() => { host = current; options.layout?.(current); }, [current]);
+    return null;
+  }
+  type Assembly = { registry?: typeof registry; location?: PlatformLocation; mode?: 'state' | 'v1' };
+  const tree = ({ registry: currentRegistry = registry, location = options.location, mode = 'state' }: Assembly = {}) =>
+    <I18nProvider><PlatformProvider registry={currentRegistry} adapter={adapter}
+      location={location} addressMode={mode} addressStates={store}><Probe /></PlatformProvider></I18nProvider>;
+  const rendered = render(tree());
+  return {
+    host: () => host, store,
+    update: (assembly: Assembly) => rendered.rerender(tree(assembly)),
+    notice(next: typeof session) {
+      act(() => {
+        currentSession = next;
+        for (const listener of listeners) listener();
+      });
+    },
+  };
+}
+
+function seedAddress(location: PlatformLocation, userId: string) {
+  const cache = createAddressStateCache(location.absoluteUrl('/'), userId);
+  cache.set(addressStateId(href), { href, usedAt: Date.now(), acknowledgedAt: null, pending: true });
+  return cache;
+}
+
+it('withdraws the host address and VOC context inputs on revocation and restores them on regrant', async () => {
+  const logical = href + '&selectedEquipmentIds=e1';
+  const screen = mountAddressPolicy(logical);
+  const logicalLocation = screen.host().location;
+  expect(screen.host().page).toContainEqual(['filter', 'private']);
+  expect(screen.host().global.selection).toEqual(['e1']);
+  screen.notice(testSession([]));
+  expect(screen.host()).toMatchObject({ url: short(logical), appliedUrl: short(logical), route: null, page: [] });
+  expect(screen.host().global.selection).toBeNull();
+  expect(screen.host().location).toBe(logicalLocation);
+  await act(async () => {});
+  screen.store.open.mockClear();
+  screen.notice(testSession(['platform:view']));
+  expect(screen.host().url).toBe(logical);
+  expect(screen.host().route?.menu.id).toBe(menu.id);
+  expect(screen.host().page).toContainEqual(['filter', 'private']);
+  expect(screen.host().global.selection).toEqual(['e1']);
+  await act(async () => {});
+  expect(screen.store.open).not.toHaveBeenCalled();
+});
+
+it('rejects a copy and leaves its row pending when a Registry-only swap revokes the issuing policy', async () => {
+  let finishPut!: () => void;
+  const put = vi.fn<AddressStateStore['put']>(logical => new Promise(resolve => { finishPut = () => resolve(stored(logical)); }));
+  const screen = mountAddressPolicy(href, { put });
+  const copy = screen.host().ensureAddressStored!().then(
+    url => ({ url }), (error: unknown) => ({ error }),
+  );
+  await waitFor(() => expect(put).toHaveBeenCalledOnce());
+  screen.update({ registry: restrictedRegistry });
+  await act(async () => finishPut());
+  const cache = createAddressStateCache(screen.host().location.absoluteUrl('/'), session.user.id);
+  expect({ copy: await copy, row: cache.get(addressStateId(href)) }).toMatchObject({
+    copy: { error: expect.any(Error) }, row: { acknowledgedAt: null, pending: true },
+  });
+});
+
+it.each(['Registry', 'session'] as const)('blocks logical reads and writes in a child layout effect when the %s revokes access', policy => {
+  const replacement = path + '?v=1&filter=layout-write';
+  let layoutRead: string | null | undefined;
+  let previousSetPage: ReturnType<typeof useHostPlatform>['setPage'] | undefined;
+  const screen = mountAddressPolicy(href, { layout: host => {
+    if (host.canOpen(menu.id)) { previousSetPage = host.setPage; return; }
+    if (layoutRead !== undefined) return;
+    layoutRead = host.location.read();
+    previousSetPage?.({ filter: 'stale-callback-write' });
+    host.location.replace(replacement);
+  } });
+  if (policy === 'Registry') screen.update({ registry: restrictedRegistry });
+  else screen.notice(testSession([]));
+  const cache = createAddressStateCache(screen.host().location.absoluteUrl('/'), session.user.id);
+  expect({ layoutRead, visible: visible(), row: cache.get(addressStateId(replacement)) }).toEqual({
+    layoutRead: short(href), visible: short(href), row: undefined,
+  });
+});
+
+it('restores the new user’s own cached row on the first render without opening it on the server', async () => {
+  const location = createBrowserLocation();
+  const next = testSession(['platform:view'], { user: { id: 'new-user' } });
+  seedAddress(location, next.user.id);
+  const renderedForNewUser: string[] = [];
+  const screen = mountAddressPolicy(href, { location, layout: host => {
+    if (host.user.id === next.user.id) renderedForNewUser.push(host.url);
+  } });
+  screen.notice(next);
+  expect(renderedForNewUser[0]).toBe(href);
+  expect(screen.host().page).toContainEqual(['filter', 'private']);
+  await act(async () => {});
+  expect(screen.store.open).not.toHaveBeenCalled();
+});
+
+it('prefers a now-admitted local row when permission is granted on a cold short address', async () => {
+  const location = createBrowserLocation();
+  seedAddress(location, session.user.id);
+  const screen = mountAddressPolicy(short(href), { location, session: testSession([]) });
+  expect(screen.host().url).toBe(short(href));
+  await act(async () => {});
+  screen.store.open.mockClear();
+  screen.notice(session);
+  expect(screen.host().url).toBe(href);
+  await act(async () => {});
+  expect(screen.store.open).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['new deployment and user', 'state', 'new-user', '/next'],
+  ['new deployment, user and v1 mode', 'v1', 'new-user', '/next'],
+  ['v1 mode with the same user and deployment', 'v1', session.user.id, '/previous'],
+] as const)('clears the previous state cache when switching to %s', (_label, mode, userId, nextBase) => {
+  const previous = createBasePathLocation('/previous');
+  const next = createBasePathLocation(nextBase);
+  const cache = seedAddress(previous, session.user.id);
+  const screen = mountAddressPolicy(previous.href(short(href)), { location: previous });
+  expect(cache.get(addressStateId(href))?.pending).toBe(true);
+  act(() => {
+    screen.notice(testSession(['platform:view'], { user: { id: userId } }));
+    screen.update({ mode, location: next });
+  });
+  expect(cache.all()).toEqual([]);
 });
 
 it.each(vectors)('pins the UTF-8 hash vector $name', ({ href: value, suffix, count, id }) => {

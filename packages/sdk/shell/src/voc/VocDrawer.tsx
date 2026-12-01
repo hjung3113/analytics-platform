@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type RefObject } from 'react';
 import { useI18n, type Lang, type VocComposeContext, type VocComposeSlot } from '@ap/kernel';
+import { emptyGlobal } from '@ap/contracts';
 import { Button, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape } from '@ap/ui';
 import { expandedDetailClass } from '../frame/expandedDetailClass';
 import { ShellBoundary } from '../frame/ShellBoundary';
@@ -21,6 +22,7 @@ type Action =
   | { type: 'open'; frozen: VocFreezeInput; activation: number }
   | { type: 'openError'; frozen: VocFreezeInput; activation: number }
   | { type: 'reset'; owner: unknown }
+  | { type: 'restrictContext'; frozen: VocFreezeInput | null; pending: VocFreezeInput | null }
   | { type: 'requestClose' }
   | { type: 'drop'; openPending: boolean }
   | { type: 'submitted' }
@@ -42,6 +44,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, gen: state.gen + 1, activation: action.activation, session: { frozen: action.frozen, removed: new Set(), dirty: false }, visible: true, confirming: false, pending: null, focus: focusOn(state, 'heading') };
     // A new session owner or a removed slot discards the frozen Context, the draft and the confirmation; focus is left where it is.
     case 'reset': return { owner: action.owner, gen: state.gen + 1, activation: state.activation, session: null, visible: false, confirming: false, focus: state.focus, pending: null, submittedTraces: new Set() };
+    case 'restrictContext':
+      return { ...state, session: state.session && action.frozen && { ...state.session, frozen: action.frozen }, pending: action.pending };
     case 'requestClose':
       if (!state.visible) return state;
       if (state.confirming || state.session?.dirty) return { ...state, confirming: true, focus: focusOn(state, 'continue') };
@@ -109,14 +113,26 @@ export type VocDrawerController = {
 /** The drawer controller for the rail button: shell-internal (not exported from the package), so the public `AppRail()` stays prop-less. */
 export const VocDrawerContext = createContext<VocDrawerController | null>(null);
 
+function admittedContext(frozen: VocFreezeInput, canOpen: (menuId: string) => boolean): VocFreezeInput {
+  if (frozen.route === null || canOpen(frozen.route.menu.id)) return frozen;
+  const error = frozen.error && { traceId: frozen.error.traceId, menuId: null, menuLabel: null };
+  return { ...frozen, route: null, global: emptyGlobal, page: [], error };
+}
+
 /**
  * State of the docked VOC drawer (ADR-0070 decision 5, 06 §8): the frozen Context, the kept draft, the close confirmation and focus.
  * `snapshot` reads the host at open time; `activation` is the detail slot's counter, and a new visible detail takes the right position.
  * `owner` is the Kernel session: when it changes, or the slot disappears, the Context and the draft are dropped in that same render.
  */
-export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => VocFreezeInput, activation: number, owner: unknown): VocDrawerController | null {
+export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => VocFreezeInput, activation: number, owner: unknown, canOpen: (menuId: string) => boolean): VocDrawerController | null {
   const [state, dispatch] = useReducer(reducer, owner, (initial): State => ({ owner: initial, gen: 0, activation, session: null, visible: false, confirming: false, focus: null, pending: null, submittedTraces: new Set() }));
   if (state.owner !== owner || (slot === undefined && (state.session !== null || state.visible))) dispatch({ type: 'reset', owner });
+  else {
+    const previous = state.session?.frozen ?? null;
+    const frozen = previous && admittedContext(previous, canOpen);
+    const pending = state.pending && admittedContext(state.pending, canOpen);
+    if (frozen !== previous || pending !== state.pending) dispatch({ type: 'restrictContext', frozen, pending });
+  }
   const panelId = useId();
   const railButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -158,10 +174,11 @@ export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => V
   if (slot === undefined) return null;
   return {
     slot, panelId, visible, confirming: state.confirming && visible, context, railButton, heading, keepButton,
-    toggle: () => { opener.current = null; dispatch(visible ? { type: 'requestClose' } : { type: 'open', frozen: snapshot(), activation }); },
+    toggle: () => { opener.current = null; dispatch(visible ? { type: 'requestClose' } : { type: 'open', frozen: admittedContext(snapshot(), canOpen), activation }); },
     openError: (traceId: string, frozen: VocFreezeInput) => {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      dispatch({ type: 'openError', activation, frozen: { ...frozen, error: { traceId, menuId: frozen.route?.menu.id ?? null, menuLabel: frozen.route?.menu.label[frozen.lang] ?? null } } });
+      const error = { traceId, menuId: frozen.route?.menu.id ?? null, menuLabel: frozen.route?.menu.label[frozen.lang] ?? null };
+      dispatch({ type: 'openError', activation, frozen: admittedContext({ ...frozen, error }, canOpen) });
     },
     generation: state.gen, submittedTraces: state.submittedTraces, forgetTrace,
     requestClose, drop, keepWriting, removeChip, onDirtyChange, onSubmitted, onCancel,

@@ -14,6 +14,7 @@ import type { SessionDraftStore } from './sessionDraft';
 import type { CarriedSelection, CarryProof, OriginRecord } from './return-origin';
 import type { NavigationGuard } from './navigationGuard';
 import type { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
+import type { AddressStatePolicy } from '../context/address-state-location';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
 export type ScreenFields = 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
@@ -54,6 +55,7 @@ export type AppInternal = {
   sessionDrafts: SessionDraftStore;
   initialUrl: string;
   addressState?: ReturnType<typeof import('../context/address-state-location').createAddressStateLocation>;
+  addressPolicy: AddressStatePolicy;
   recordVisit: (menuId: string, url: string) => void;
   rememberScope: (scopeId: string) => void;
   /** Former space id → current id for the per-space resume store (`PlatformProvider.spaceIdMigrations`). */

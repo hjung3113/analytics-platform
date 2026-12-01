@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addressPath, addressStateReference } from '../context/address-state-location';
 import { hasDotSegment, isAppPath } from '../context/location';
 import { hiddenKeysOf, readHiddenState, sameHidden, splitHidden, validateHidden, withHiddenState } from '../context/hiddenState';
@@ -38,7 +38,7 @@ function isAnalysisUndo(event: KeyboardEvent) {
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
   const { location, registry, can, canOpen, accessibleSpaces, menusInSpace, user, isCurrentGeneration, savedViewStore, addressStateMode } = app.pub;
-  const { enters, mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, recordVisit, rememberScope, spaceIdMigrations, queryEngine } = app.internal;
+  const { enters, mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, queryEngine } = app.internal;
   const { matchRoute } = registry;
   const store = app.pub.shareSnapshotStore;
   const { gen } = queryEngine;
@@ -68,29 +68,37 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const readView = (raw: string) => {
     const arrival: ReturnType<typeof arrive> & { generation: symbol; traversal?: MainTraversal; shareNotice?: ShareNotice; origin?: { history: typeof originHistory; record: OriginRecord } }
       = { ...arrive(raw), generation: Symbol() };
-    return { owner: addressState, arrival, url: arrival.url, hidden: arrival.hidden };
+    return { owner: addressState, policy: addressPolicy, arrival, fromLocation: true };
   };
-  const [heldView, setView] = useState(() => readView(addressStateMode ? location.read() ?? '' : initialUrl));
-  // A new address owner must read the visible entry with its own cache before publishing a logical URL.
-  const view = heldView.owner === addressState ? heldView : readView(location.read() ?? '');
+  const [heldView, setView] = useState(() => readView(addressState ? addressState.read(addressPolicy) ?? '' : initialUrl));
+  let view = heldView;
+  // Re-read the visible entry on a policy change. A still-admitted arrival keeps its identity.
+  if (heldView.owner !== addressState || (addressState && heldView.policy !== addressPolicy)) {
+    const raw = (addressState ? addressState.read(addressPolicy) : location.read()) ?? '';
+    view = heldView.owner === addressState && raw === heldView.arrival.url
+      ? { ...heldView, policy: addressPolicy } : readView(raw);
+  }
   if (view !== heldView) setView(view);
-  const { arrival, url, hidden } = view;
+  const { arrival, fromLocation } = view;
+  const { url, hidden } = arrival;
   // Writes and traversals publish here before React renders. A newer arrival also supersedes a pending rewrite.
   const latestArrival = useRef(arrival);
-  const latestOwner = useRef(addressState);
-  useLayoutEffect(() => {
-    if (latestOwner.current === addressState) return;
-    latestOwner.current = addressState;
-    latestArrival.current = arrival;
-  }, [addressState, arrival]);
+  useInsertionEffect(() => {
+    if (fromLocation) latestArrival.current = arrival;
+  }, [arrival, fromLocation]);
+  const readAddress = useCallback(
+    () => addressState && !addressState.isCurrent(addressPolicy) ? null : latestArrival.current,
+    [addressState, addressPolicy],
+  );
   // The sidebar pick (saved-view/my-menus.ts): this provider only calls it at its write points.
   const isOnMenu = useCallback((menuId: string) => {
-    const [path = ''] = latestArrival.current.url.split('?');
+    const current = readAddress();
+    if (!current) return false;
+    const [path = ''] = current.url.split('?');
     const route = matchRoute(path);
     return route?.menu.id === menuId && !route.viaAlias;
-  }, [matchRoute]);
+  }, [matchRoute, readAddress]);
   const { pick, visit: myMenuVisit, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu });
-  const readAddress = useCallback(() => latestArrival.current, []);
   // Unsaved-edit guard (ADR-0115). `idxRef`: this entry's position in the Kernel's own writes (`apIdx`), null where the boundary keeps no state.
   const [bootIdx] = useState(() => readHistoryIdx(location.readState?.()));
   const idxRef = useRef<number | null>(bootIdx);
@@ -112,6 +120,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [arrival, location, pageNavigation]);
 
   const commit = useCallback((next: string, how: 'push' | 'replace', options: MainCommitOptions = {}) => {
+    if (addressState && !addressState.isCurrent(addressPolicy)) return false;
     if (options.redirect) { // a write that landed before this effect ran keeps its query: only the path is ours
       const current = location.read() ?? '';
       const q = current.indexOf('?');
@@ -127,6 +136,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       else pendingRef.current.push(error);
       return false;
     }
+    if (addressState && !addressState.allowsWrite(addressPolicy, next)) return false;
     // Hidden keys of the destination leave the address and travel in the entry's state; an alias redirect keeps the hidden pairs of the entry it replaces.
     const keys = hiddenKeysFor(next);
     const split = splitHidden(next, keys);
@@ -155,6 +165,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     // The host's own step (#2061): after any confirmed leave and before the write, so a cancelled leave never runs it; it may still refuse.
     if (!admitsPick(options.myMenuPick)) { pageNavigation.cancel(); return false; }
     if (options.run && !options.run({ from: location.read() ?? '', to: split.url })) { pageNavigation.cancel(); return false; }
+    if (addressState && !addressState.allowsWrite(addressPolicy, split.url)) return false;
     // An accepted write changes the origin the pending request was made from (a replace, a Scope change, a confirmed replay): that request is stale (F3).
     guard.dropRequest();
     if (options.redirect) pageNavigation.redirect(split.url);
@@ -233,10 +244,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const committed = { shareNotice: shareNotice?.pathname === pathname ? shareNotice : undefined, url: writtenUrl, hidden: nextHidden, rewrite: false, generation: Symbol(), origin: record ? { history: originHistory, record } : undefined, traversal };
     latestArrival.current = committed;
     settlePick(options.myMenuPick, !scopeChanged && Boolean(options.materialize || options.redirect || presentationOnly));
-    setView({ owner: addressState, arrival: committed, url: writtenUrl, hidden: nextHidden });
+    setView({ owner: addressState, policy: addressPolicy, arrival: committed, fromLocation: false });
     if (how === 'push') document.getElementById('platform-main')?.scrollTo({ top: 0 });
     return true;
-  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, addressStateMode, registry, originHistory, gen, admitsPick, settlePick, traversalFrom, addressState]);
+  }, [pageNavigation, location, hiddenKeysFor, menuFor, guard, usageNav, stamping, addressStateMode, registry, originHistory, gen, admitsPick, settlePick, traversalFrom, addressState, addressPolicy]);
   useLayoutEffect(() => { commitRef.current = commit; }, [commit]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
@@ -265,21 +276,31 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     if (addressState && pendingAddress) {
       const { id, path } = pendingAddress;
       const requested = matchRoute(path);
+      const isLiveAddress = () => addressState.isCurrent(addressPolicy)
+        && latestArrival.current === arrival && addressState.readVisible() === arrival.url;
+      const accept = (href: string) => {
+        if (!isAddressStateHref(href) || addressStateId(href) !== id
+          || !addressPolicy.samePath(path, addressPath(href)) || !addressPolicy.canStore(href)) return false;
+        return commit(href, 'replace', { focus: 'page', addressOpen: true });
+      };
+      const cachedHref = () => {
+        const local = addressState.read(addressPolicy);
+        return local !== arrival.url ? local : null;
+      };
       return {
         id,
         fallbackHref: requested && canOpen(requested.menu.id) ? path : undefined,
         async open(signal: AbortSignal) {
+          if (signal.aborted || !isLiveAddress()) return false;
+          const local = cachedHref();
+          if (local !== null) return accept(local);
           const result = await addressState.store.open(id, signal);
-          if (signal.aborted || !result.ok || !isCurrentGeneration()
-            || latestArrival.current !== arrival || addressState.readVisible() !== arrival.url) return false;
-          const { href } = result.value;
-          if (!isAddressStateHref(href) || addressStateId(href) !== id) return false;
-          const target = addressPath(href);
-          const menu = matchRoute(target)?.menu.id;
-          if (!addressState.samePath(path, target) || menu === undefined || !canOpen(menu)) return false;
-          const accepted = commit(href, 'replace', { focus: 'page', addressOpen: true });
-          if (accepted) addressState.rememberOpen(id, href);
-          return accepted;
+          if (signal.aborted || !isLiveAddress()) return false;
+          const cached = cachedHref();
+          if (cached !== null) return accept(cached);
+          if (!result.ok || !accept(result.value.href)) return false;
+          addressState.rememberOpen(addressPolicy, id, result.value.href);
+          return true;
         },
       };
     }
@@ -300,7 +321,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         return !signal.aborted && result.ok && accept(result.value);
       }),
     };
-  }, [screen.platformScreen, pendingAddress, addressState, pathname, store, gen, isCurrentGeneration, arrival, location, matchRoute, canOpen, commit]);
+  }, [screen.platformScreen, pendingAddress, addressState, addressPolicy, pathname, store, gen, isCurrentGeneration, arrival, location, matchRoute, canOpen, commit]);
   const openMyMenu = useCallback<OpenMyMenu>((...pickArgs) => openPick(route, commit, ...pickArgs), [openPick, route, commit]);
   const myMenus = useMemo(() => ({ pick, open: openMyMenu }), [pick, openMyMenu]);
   useLayoutEffect(() => {
@@ -349,7 +370,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       latestArrival.current = traversed;
       dropPick();
       guard.traversed();
-      setView({ owner: addressState, arrival: traversed, url: next, hidden: arrived.hidden });
+      setView({ owner: addressState, policy: addressPolicy, arrival: traversed, fromLocation: false });
     };
     const onPop = () => {
       selectionUndoPending.current = false;
@@ -404,7 +425,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('keydown', onUndo);
     };
-  }, [pageNavigation, location, usageNav, arrive, guard, menuFor, hiddenKeysFor, originHistory, dropPick, addressState, traversalFrom]);
+  }, [pageNavigation, location, usageNav, arrive, guard, menuFor, hiddenKeysFor, originHistory, dropPick, addressState, addressPolicy, traversalFrom]);
 
   // Recent visits (the main screen's own history; a pane never writes them).
   useEffect(() => {
