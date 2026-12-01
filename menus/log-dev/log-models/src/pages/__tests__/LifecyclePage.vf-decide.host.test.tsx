@@ -363,4 +363,71 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     expect(host.actions[2]?.input).toEqual(host.actions[1]?.input);
     expect(host.actions[1]?.input).toMatchObject({ expectedVersion: 1, choice: 'confirm', reason: '내 확인 사유' });
   });
+
+  it('F2 (review 2): after a lost re-record reply, a tab round-trip still offers only the same-key, same-body retry', async () => {
+    let phase: 'initial' | 'conflict' | 'landed' | 'retried' = 'initial';
+    let sends = 0;
+    let version = 0;
+    const host = mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        const current = phase === 'initial'
+          ? detail('VF-002')
+          : phase === 'conflict'
+            ? detail('VF-002', {
+              pending: false, waitingReason: null, decisionVersion: 1,
+              currentDecision: { decisionId: OTHER_USER, choice: 'reject', actor: { id: OTHER_USER, displayName: '이검토' }, recordedAt: AT, version: 1 },
+              reason: '먼저 거절',
+            })
+            : detail('VF-002', {
+              pending: false, waitingReason: null, decisionVersion: 2,
+              currentDecision: { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 2 },
+              reason: '내 확인 사유',
+            });
+        return ok(review({ counts: { all: 1, pending: phase === 'initial' ? 1 : 0, stale: 0, hold: 0, missing: 0 }, rows: [current], selected: q.params.itemId ? current : null }));
+      },
+      req => {
+        sends++;
+        if (sends === 1) {
+          phase = 'conflict';
+          version = 1;
+          return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['expectedVersion'], code: 'supersedes_mismatch' }], replayed: false, correlationId: 'c1' };
+        }
+        if (sends === 2) {
+          phase = 'landed';
+          version = 2;
+          return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c2', message: 'timeout' };
+        }
+        phase = 'retried';
+        if (req.idempotencyKey !== host.actions[1]?.idempotencyKey) version++;
+        return { outcome: 'ok', data: { decisionId: req.idempotencyKey, decisionVersion: version }, version: null, fieldErrors: [], replayed: true, correlationId: 'c3' };
+      },
+    );
+
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '내 확인 사유');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(document.body.textContent).toContain('이검토가 먼저 ‘거절’로 결정했습니다.'));
+    act(() => button('내 결정으로 다시 기록').click());
+    await waitFor(() => expect(button('같은 요청 다시 확인')).toBeTruthy());
+
+    // Leave the VF tab (its panel unmounts) and come back to the same target.
+    activateTab('결과·결함');
+    activateTab('VF 검토 항목');
+    await waitFor(() => expect(button('VF-002')).toBeTruthy());
+    act(() => button('VF-002').click());
+    await waitFor(() => expect(document.body.textContent).toContain('최신 결정 확인 · 김개발'));
+    await waitFor(() => expect(button('같은 요청 다시 확인')).toBeTruthy());
+    expect(() => button('내 결정으로 다시 기록')).toThrow();
+    expect(() => button('결정 기록')).toThrow();
+    expect(host.actions).toHaveLength(2);
+    expect(version).toBe(2);
+
+    act(() => button('같은 요청 다시 확인').click());
+    await waitFor(() => expect(host.actions).toHaveLength(3));
+    expect(host.actions[2]?.idempotencyKey).toBe(host.actions[1]?.idempotencyKey);
+    expect(host.actions[2]?.input).toEqual(host.actions[1]?.input);
+    expect(version).toBe(2);
+  });
 });

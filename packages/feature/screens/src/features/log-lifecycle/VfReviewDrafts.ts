@@ -4,7 +4,7 @@ import { VF_CONFLICT_CODES, type VfBinding, type VfConflictCode, type VfDraft, t
 
 type DraftEntry = { scope: VfDraftScope; itemId: string; draft: VfDraft };
 
-/** Memory-only draft store keyed by `sessionGeneration:workspaceId:requestId:attemptId:itemId` (K6 plus the attempt); never persisted to storage. */
+/** Memory-only draft store keyed by `sessionGeneration:workspaceId:roundId:requestId:attemptId:itemId` (K6 plus Round and attempt); never persisted to storage. */
 const drafts = new Map<string, DraftEntry>();
 const listeners = new Set<() => void>();
 
@@ -18,7 +18,7 @@ function subscribe(listener: () => void) {
 }
 
 function draftKey(scope: VfDraftScope, itemId: string): string {
-  return [scope.sessionGeneration, scope.workspaceId, scope.requestId, scope.attemptId, itemId].map(encodeURIComponent).join(':');
+  return [scope.sessionGeneration, scope.workspaceId, scope.roundId, scope.requestId, scope.attemptId, itemId].map(encodeURIComponent).join(':');
 }
 
 export function getVfDraft(scope: VfDraftScope, itemId: string): VfDraft | undefined {
@@ -34,12 +34,10 @@ export function deleteVfDraft(scope: VfDraftScope, itemId: string): void {
   if (drafts.delete(draftKey(scope, itemId))) notify();
 }
 
-export function clearVfDraftsForRequest(scope: VfDraftScope): void {
+function discardVfDrafts(drop: (scope: VfDraftScope) => boolean): void {
   let removed = false;
   for (const [key, entry] of drafts) {
-    if (entry.scope.sessionGeneration === scope.sessionGeneration
-      && entry.scope.workspaceId === scope.workspaceId
-      && entry.scope.requestId === scope.requestId) {
+    if (drop(entry.scope)) {
       drafts.delete(key);
       removed = true;
     }
@@ -47,34 +45,23 @@ export function clearVfDraftsForRequest(scope: VfDraftScope): void {
   if (removed) notify();
 }
 
-function sameVfTarget(a: VfDraftScope, b: VfDraftScope): boolean {
-  return a.sessionGeneration === b.sessionGeneration && a.workspaceId === b.workspaceId && a.requestId === b.requestId && a.attemptId === b.attemptId;
+/** Access to the request was withdrawn: every draft of it ends, whatever the attempt. */
+export function clearVfDraftsForRequest(scope: VfDraftScope): void {
+  discardVfDrafts(entry => entry.sessionGeneration === scope.sessionGeneration && entry.workspaceId === scope.workspaceId && entry.requestId === scope.requestId);
 }
 
 /**
- * The Round owner's target changed to `scope`: every draft of another target (Round, request, attempt, session or
- * Workspace) ends here, so returning to an earlier target never restores it. Tab switches and drawer closes keep `scope`.
+ * The Round owner's selection is `keep` (the fields it knows: a Round always, a request or attempt only once chosen):
+ * every draft that differs in one of them ends, so returning to an earlier target never restores it. Tab switches,
+ * drawer closes and same-target refreshes keep the selection and so keep its drafts.
  */
-export function keepOnlyVfDraftTarget(scope: VfDraftScope): void {
-  let removed = false;
-  for (const [key, entry] of drafts) {
-    if (!sameVfTarget(entry.scope, scope)) {
-      drafts.delete(key);
-      removed = true;
-    }
-  }
-  if (removed) notify();
+export function retainVfDrafts(keep: Partial<VfDraftScope> & Pick<VfDraftScope, 'sessionGeneration' | 'workspaceId'>): void {
+  const fields = (Object.keys(keep) as (keyof VfDraftScope)[]).filter(field => keep[field] !== undefined);
+  discardVfDrafts(entry => fields.some(field => entry[field] !== keep[field]));
 }
 
 export function pruneVfDraftsForSession(sessionGeneration: string): void {
-  let removed = false;
-  for (const [key, entry] of drafts) {
-    if (entry.scope.sessionGeneration !== sessionGeneration) {
-      drafts.delete(key);
-      removed = true;
-    }
-  }
-  if (removed) notify();
+  discardVfDrafts(entry => entry.sessionGeneration !== sessionGeneration);
 }
 
 export function clearAllVfDrafts(): void {

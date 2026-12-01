@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { Button, Callout, DecisionReasonField, FieldList, FieldRow, RadioGroup, RadioGroupItem, StatusBadge, requiredDecisionReasonError, useImeEnterGuard } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { WriteResult } from './contracts';
@@ -81,11 +81,18 @@ export function VfConflictOnlyDrawer({ itemId, conflict, draft, onDismiss }: {
   </div>;
 }
 
-export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false, draft, pending = false, writeResult = null, completion = null, onChangeDraft, onDismissDraft, onSubmit, onRetryWrite }: {
+export type VfReviewDrawerWrite = WriteResult | null;
+export type VfReviewDrawerSubmit = (choice: VfChoice, reason: string, options: { expectedVersion: number; binding: VfBinding }) => void;
+
+/**
+ * The item detail with its decision form. `unconfirmed` (the item's last write has no known result) locks every new send
+ * from here; the write owner's status region above the detail offers that write's same-request retry instead.
+ */
+export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false, draft, pending = false, writeResult = null, unconfirmed = false, onChangeDraft, onDismissDraft, onSubmit, onRetryWrite }: {
   item: VfDetail; ruleLabels: Record<string, string>; onOpenRule(id: string): void;
-  canDecide?: boolean; draft?: VfDraft | undefined; pending?: boolean; writeResult?: WriteResult | null; completion?: ReactNode;
+  canDecide?: boolean; draft?: VfDraft | undefined; pending?: boolean; writeResult?: VfReviewDrawerWrite; unconfirmed?: boolean;
   onChangeDraft?(draft: VfDraft): void; onDismissDraft?(): void;
-  onSubmit?(choice: VfChoice, reason: string, options: { expectedVersion: number; binding: VfBinding }): void;
+  onSubmit?: VfReviewDrawerSubmit | undefined;
   onRetryWrite?(): void;
 }) {
   const [checked, setChecked] = useState(false);
@@ -100,11 +107,10 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
   const showForm = itemDecidable && !conflict && (!!draft || !item.currentDecision);
   const choiceError = checked && !input.choice;
   const reasonError = reasonValidationError(input.reason);
-  const nonConflictError = writeResult && writeResult.outcome !== 'ok' && !vfConflictCode(writeResult) ? writeResult : null;
+  // An unconfirmed write is shown (with its retry) by the write owner's status region, not here.
+  const nonConflictError = writeResult && writeResult.outcome !== 'ok' && writeResult.outcome !== 'unknown' && !vfConflictCode(writeResult) ? writeResult : null;
   const roundClosedError = nonConflictError?.outcome === 'invalid' && nonConflictError.fieldErrors[0]?.code === 'round_closed';
-  // An unconfirmed write outranks the form and the conflict: until it settles, only its own `retry()` may be sent.
-  const unconfirmed = writeResult?.outcome === 'unknown' ? writeResult : null;
-  const locked = pending || nonConflictError?.outcome === 'unknown' || nonConflictError?.outcome === 'error';
+  const locked = pending || unconfirmed || nonConflictError?.outcome === 'error';
 
   const updateDraft = (patch: Partial<VfDraft>) => {
     onChangeDraft?.({
@@ -129,7 +135,6 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
 
   const choiceLabel = input.choice ? copy.choice[input.choice] : copy.none;
   return <div className="grid min-w-0 gap-4 break-keep" data-testid="vf-review-drawer" data-vf-item={item.itemId}>
-    {completion}
     <section className="grid gap-2 text-xs">
       <h3 className="break-all font-mono text-sm font-semibold">{item.itemId}</h3>
       <FieldList layout="inline">
@@ -158,7 +163,6 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
           {itemDecidable && !unconfirmed ? <Button type="button" size="toolbar" variant="secondary" disabled={!input.choice || !!reasonError || pending} onClick={handleReRecord}>{pending ? copy.saving : copy.reRecord}</Button> : null}
           <Button type="button" size="toolbar" variant="ghost" disabled={pending} onClick={() => { setChecked(false); onDismissDraft?.(); }}>{copy.dismiss}</Button>
         </div>
-        {unconfirmed ? <WriteError result={unconfirmed} {...(onRetryWrite ? { onRetry: onRetryWrite } : {})} retryDisabled={pending} /> : null}
       </div>
     </Callout> : null}
     {itemDecidable && !showForm && !conflict ? <div><Button type="button" size="toolbar" variant="secondary" onClick={() => updateDraft({})}>{copy.edit}</Button></div> : null}

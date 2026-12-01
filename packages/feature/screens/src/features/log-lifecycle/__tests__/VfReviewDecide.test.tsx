@@ -73,6 +73,8 @@ type HarnessOptions = {
   sessionGeneration?: string;
   workspaceId?: string;
   QueueReturnLink?: (p: { children: ReactNode }) => ReactNode;
+  /** Overrides `requestDetail` per request id (default: the one-attempt `request`). */
+  requestDetail?: (requestId: string) => unknown;
 };
 
 function setup(options: HarnessOptions) {
@@ -96,7 +98,7 @@ function setup(options: HarnessOptions) {
       setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
-          const values: Record<string, unknown> = { roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] } };
+          const values: Record<string, unknown> = { roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: options.requestDetail ? options.requestDetail(String(params.requestId)) : request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] } };
           // Per-instance memoization matching LifecyclePage's protected `usePlatformQuery`: a same-instance re-render does not re-fetch unless params change or the reader remounts.
           const key = enabled && name === 'vfReviewItems' ? JSON.stringify(params) : null;
           const cached = useRef<{ key: string | null; result: ReadAnswer } | null>(null);
@@ -514,9 +516,9 @@ describe('VF item decisions (#3426 part b)', () => {
       sessionGeneration: 'gen-paged-next',
       initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-003' },
       read: params => {
-        if (params.itemId) return done(makeReview({ selected: detailOf(String(params.itemId)) }));
-        // counts.pending follows the store: completion is claimed only on a response that reports 0 (review 1, F3).
+        // counts.pending follows the store on every response: completion is claimed only when the latest one reports 0 (review 2, F3).
         const counts = { all: 3, pending: pendingSet.size, stale: 0, hold: 0, missing: 0 };
+        if (params.itemId) return done(makeReview({ counts, selected: detailOf(String(params.itemId)) }));
         if (params.cursor === 'p2') return done(makeReview({ counts, rows: page2(), nextCursor: null }));
         return done(makeReview({ counts, rows: page1(), nextCursor: page2().length > 0 ? 'p2' : null }));
       },
@@ -715,7 +717,7 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
   });
 
   it('F4: keys a draft by attempt, so two attempts of one request never share it', () => {
-    const scopeA = { sessionGeneration: 'gen-f4-key', workspaceId: 'ws-1', requestId: request.id, attemptId: attempt.id };
+    const scopeA = { sessionGeneration: 'gen-f4-key', workspaceId: 'ws-1', roundId: round.id, requestId: request.id, attemptId: attempt.id };
     const draft = { choice: 'confirm' as const, reason: 'A 초안', baseVersion: 0, baseBinding: bindingV1 };
     setVfDraft(scopeA, 'VF-002', draft);
     expect(getVfDraft(scopeA, 'VF-002')).toEqual(draft);
@@ -782,5 +784,173 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
       expect(itemDecide).not.toHaveBeenCalled();
       expect(reason).toHaveAttribute('aria-invalid', 'true');
     }
+  });
+});
+
+describe('VF item decisions — review 2 fixes (#3426 part b)', () => {
+  const unknownWrite = (retry: () => Promise<WriteResult>): WriteResult => ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], message: 'timeout', retry });
+  const fillAndSave = (choice: string, reason: string) => {
+    fireEvent.click(drawer().getByRole('radio', { name: choice }));
+    fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: reason } });
+    fireEvent.click(drawer().getByRole('button', { name: '결정 기록' }));
+  };
+  const reopen = (itemId: string) => {
+    fireEvent.click(drawer().getByRole('button', { name: '상세 닫기' }));
+    fireEvent.click(panel().getByRole('button', { name: itemId }));
+  };
+  const decided = (id: string) => makeDetail(id, { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: decision('confirm', '나검토', 1), reason: '확인' });
+
+  it('F3: a scan answering 0 pending does not claim completion when the newer detail reports 1 pending', async () => {
+    let saved = false;
+    setup({
+      sessionGeneration: 'gen-r2-f3',
+      read: params => {
+        const current = saved ? decided('VF-002') : makeDetail('VF-002');
+        if (params.itemId) return done(makeReview({ counts: { all: 2, pending: saved ? 1 : 2, stale: 0, hold: 0, missing: 0 }, rows: [current], selected: current }));
+        return done(makeReview({ counts: { all: 2, pending: saved ? 0 : 2, stale: 0, hold: 0, missing: 0 }, rows: saved && params.filter === 'pending' ? [] : [current] }));
+      },
+      write: async () => { saved = true; return okWrite({ decisionVersion: 1 }); },
+    });
+    fillAndSave('확인', '확인');
+    await waitFor(() => expect(drawer().getByText('결정을 기록했습니다.')).toBeVisible());
+    await waitFor(() => expect(drawer().getByRole('button', { name: '결정 바꾸기' })).toBeVisible());
+    expect(screen.queryByText(/모두 처리했습니다/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '검토 묶음 적용' })).toBeNull();
+  });
+
+  it('F3: a newer response reporting a pending item keeps the receipt and starts a fresh scan that opens it', async () => {
+    let saved = false;
+    let pendingListReads = 0;
+    const later = makeDetail('VF-003');
+    setup({
+      sessionGeneration: 'gen-r2-f3-rescan',
+      read: params => {
+        if (params.itemId === 'VF-003') return done(makeReview({ counts: { all: 3, pending: 1, stale: 0, hold: 0, missing: 0 }, selected: later }));
+        const current = saved ? decided('VF-002') : makeDetail('VF-002');
+        if (params.itemId) return done(makeReview({ counts: { all: 3, pending: saved ? 1 : 2, stale: 0, hold: 0, missing: 0 }, rows: [current], selected: current }));
+        if (!saved) return done(makeReview({ counts: { all: 3, pending: 2, stale: 0, hold: 0, missing: 0 }, rows: [current, makeRow('VF-003')] }));
+        // The first read after the save (the scan) misses VF-003; every later one reports it pending.
+        pendingListReads++;
+        return pendingListReads === 1
+          ? done(makeReview({ counts: { all: 3, pending: 0, stale: 0, hold: 0, missing: 0 }, rows: [] }))
+          : done(makeReview({ counts: { all: 3, pending: 1, stale: 0, hold: 0, missing: 0 }, rows: [makeRow('VF-003')] }));
+      },
+      write: async () => { saved = true; return okWrite({ decisionVersion: 1 }); },
+    });
+    fillAndSave('확인', '확인');
+    await waitFor(() => expect(drawer().getByText('VF-003')).toBeVisible());
+    expect(drawer().getByText('결정을 기록했습니다. 다음 항목입니다.')).toBeVisible();
+    expect(screen.queryByText(/모두 처리했습니다/)).toBeNull();
+  });
+
+  it('F4: a move to a request without an attempt still ends the earlier target’s drafts (A → B without attempt → A)', async () => {
+    const detail = makeDetail('VF-002');
+    const { navigate } = setup({
+      sessionGeneration: 'gen-r2-f4',
+      requestDetail: requestId => requestId === 'request-b' ? { id: 'request-b', roundId: round.id, attempts: [] } : request,
+      read: params => done(makeReview({ rows: [detail], selected: params.itemId ? detail : null })),
+    });
+    fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: 'A 초안' } });
+    navigate({ request: 'request-b', attempt: '' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'VF 항목 상세' })).toBeNull());
+    navigate({ request: request.id, attempt: attempt.id });
+    await waitFor(() => expect(drawer().getByText('VF-002')).toBeVisible());
+    expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue('');
+  });
+
+  it('F5: when the scan and the refreshed detail both fail, the receipt and scan retry stay and the retry opens the next item', async () => {
+    const pendingSet = new Set(['VF-001', 'VF-003', 'VF-005']);
+    let p2Failures = 0;
+    let detailFailures = 0;
+    const counts = () => ({ all: 3, pending: pendingSet.size, stale: 0, hold: 0, missing: 0 });
+    const detailOf = (id: string) => pendingSet.has(id) ? makeDetail(id) : decided(id);
+    const { itemDecide } = setup({
+      sessionGeneration: 'gen-r2-f5',
+      initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-003' },
+      read: params => {
+        if (params.itemId) {
+          if (params.itemId === 'VF-003' && !pendingSet.has('VF-003') && detailFailures === 0) { detailFailures++; return { status: 'error', data: null, code: 'timeout' }; }
+          return done(makeReview({ counts: counts(), selected: detailOf(String(params.itemId)) }));
+        }
+        if (params.cursor === 'p2') {
+          if (p2Failures === 0) { p2Failures++; return { status: 'error', data: null, code: 'timeout' }; }
+          return done(makeReview({ counts: counts(), rows: ['VF-005'].filter(id => pendingSet.has(id)).map(id => makeRow(id)), nextCursor: null }));
+        }
+        // Page one keeps VF-001 (before VF-003), so the scan must reach p2 for the next item.
+        return done(makeReview({ counts: counts(), rows: ['VF-001', 'VF-003'].filter(id => pendingSet.has(id)).map(id => makeRow(id)), nextCursor: 'p2' }));
+      },
+      write: async input => { pendingSet.delete(String(input.itemId)); return okWrite({ decisionVersion: 1 }); },
+    });
+    fillAndSave('확인', 'VF-003 확인');
+    await waitFor(() => expect(drawer().getByText('다음 결정 필요 항목을 찾지 못했습니다.')).toBeVisible());
+    expect(detailFailures).toBe(1);
+    expect(drawer().getByText('결정을 기록했습니다.')).toBeVisible();
+    fireEvent.click(drawer().getByRole('button', { name: '다음 항목 다시 찾기' }));
+    await waitFor(() => expect(drawer().getByText('VF-005')).toBeVisible());
+    expect(drawer().getByText('결정을 기록했습니다. 다음 항목입니다.')).toBeVisible();
+    expect(itemDecide).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['constructor', 'toString'])('C1: item id %s submits and retries its same request normally', async itemId => {
+    const detail = makeDetail(itemId);
+    const retry = vi.fn(async () => okWrite({ decisionVersion: 1 }));
+    const { itemDecide } = setup({
+      sessionGeneration: `gen-r2-c1-${itemId}`,
+      initial: { request: request.id, attempt: attempt.id, vfItem: itemId },
+      read: params => done(makeReview({ counts: { all: 1, pending: 1, stale: 0, hold: 0, missing: 0 }, rows: [detail], selected: params.itemId ? detail : null })),
+      write: async () => unknownWrite(retry),
+    });
+    fillAndSave('거절', `${itemId} 사유`);
+    await waitFor(() => expect(itemDecide).toHaveBeenCalledTimes(1));
+    expect(itemDecide).toHaveBeenCalledWith(expect.objectContaining({ itemId }));
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeVisible());
+    fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    { label: 'cancelling the conflict draft while a current decision exists', vanish: false },
+    { label: 'the conflict-only drawer of a vanished item', vanish: true },
+  ])('F2: an unconfirmed re-record keeps its same-request retry after $label', async ({ vanish }) => {
+    let phase: 'initial' | 'conflict' | 'landed' = 'initial';
+    let calls = 0;
+    const retry = vi.fn(async () => okWrite({ decisionVersion: 2 }));
+    const current = () => phase === 'initial'
+      ? makeDetail('VF-002')
+      : makeDetail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: decision('reject', '박검토', 1), reason: '먼저 거절함' });
+    const { itemDecide } = setup({
+      sessionGeneration: `gen-r2-f2-${String(vanish)}`,
+      read: params => {
+        const selected = phase === 'landed' && vanish ? null : current();
+        return done(makeReview({ rows: [current()], selected: params.itemId ? selected : null }));
+      },
+      write: async () => {
+        calls++;
+        if (calls === 1) { phase = 'conflict'; return invalidWrite('expectedVersion', 'supersedes_mismatch'); }
+        phase = 'landed';
+        return unknownWrite(retry);
+      },
+    });
+    fillAndSave('확인', '내 확인 사유');
+    await waitFor(() => expect(drawer().getByText(/박검토가 먼저 ‘거절’로 결정했습니다\./)).toBeVisible());
+    fireEvent.click(drawer().getByRole('button', { name: '내 결정으로 다시 기록' }));
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeVisible());
+    if (vanish) {
+      reopen('VF-002');
+      await waitFor(() => expect(drawer().getByText(/내가 고른 결정 확인/)).toBeVisible());
+    } else {
+      fireEvent.click(drawer().getByRole('button', { name: '취소' }));
+      await waitFor(() => expect(drawer().queryByText(/내가 고른 결정/)).toBeNull());
+    }
+    expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeVisible();
+    expect(drawer().queryByRole('button', { name: '내 결정으로 다시 기록' })).toBeNull();
+    if (!vanish) {
+      // The current decision's edit path opens a form, but it cannot send while the earlier write is unconfirmed.
+      fireEvent.click(drawer().getByRole('button', { name: '결정 바꾸기' }));
+      expect(drawer().getByRole('button', { name: '결정 기록' })).toBeDisabled();
+    }
+    fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    expect(itemDecide).toHaveBeenCalledTimes(2);
   });
 });

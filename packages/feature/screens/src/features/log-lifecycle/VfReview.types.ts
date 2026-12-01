@@ -9,14 +9,9 @@ export const VF_CHOICES = VF_ITEM_DECISION_CHOICES;
 export type VfChoice = typeof VF_CHOICES[number];
 export const VF_CONFLICT_CODES = ['decision_id_reused', 'item_not_decidable', 'binding_stale', 'supersedes_mismatch'] as const;
 export type VfConflictCode = typeof VF_CONFLICT_CODES[number];
-/** One target's draft owner: drafts are keyed by session, Workspace, request and attempt (and item), and die with the target. */
-export type VfDraftScope = { sessionGeneration: string; workspaceId: string; requestId: string; attemptId: string };
+/** One target's draft owner: drafts are keyed by session, Workspace, Round, request and attempt (and item), and die with the target. */
+export type VfDraftScope = { sessionGeneration: string; workspaceId: string; roundId: string; requestId: string; attemptId: string };
 export type VfDraft = { choice: VfChoice | ''; reason: string; baseVersion: number; baseBinding: VfBinding | null; conflict?: VfConflictCode | undefined };
-/**
- * What a saved decision shows until the next item opens: `next` (the scan opened a pending item), `done` (the latest read
- * confirms `counts.pending === 0`), `saved` (nothing found, but pending items remain) or `scanFailed` (the scan's read failed).
- */
-export type VfCompletion = { itemId: string; status: 'next' | 'done' | 'saved' | 'scanFailed' };
 export type VfDecision = { decisionId: string; choice: VfChoice; actor: { id: string; displayName: string }; recordedAt: string; version: number };
 export type VfBinding = {
   verdictRevision: string; snapshotDigest: string; claimDigest: string; membershipDigest: string; evidenceDigest: string; ruleDigest: string;
