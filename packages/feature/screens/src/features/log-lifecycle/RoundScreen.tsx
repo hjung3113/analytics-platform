@@ -15,9 +15,8 @@ import { RuleEvidence } from './EvidenceRows';
 import { Diagnostics } from './Diagnostics';
 import { diagnosticCopy } from './Diagnostics.messages';
 import { pageCopy } from './messages';
-import { VfReviewPanel } from './VfReviewPanel';
+import { VfReviewPanel, useVfReview } from './VfReviewPanel';
 import { vfCopy } from './VfReview.messages';
-import type { VfReview } from './VfReview.types';
 
 function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenProps, 'api' | 'ui'> & { ruleResultId: string; evidenceIndex: number; onClose(): void }) {
   // Only mounted after the person's explicit read; every mount starts a fresh read with no prior answer. A deleted excerpt has no
@@ -118,8 +117,8 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const { latest, latestDetail, latestAttempt, request, requestId, attempt } = useRoundExecution(api, r, selected, attemptId);
   const vfTarget = { roundId: r.id, requestId, attemptId: attemptId || attempt?.id || '' };
   const canReadVf = !!(vfTarget.requestId && vfTarget.attemptId);
-  const vfOverview = api.useRead<VfReview>('vfReviewItems', { ...vfTarget, limit: 1 }, canReadVf);
-  const vfSnapshot = canReadVf && vfOverview.status === 'done' && vfOverview.data?.verdictRevision ? vfOverview.data : null;
+  const vf = useVfReview(api, vfTarget, { enabled: canReadVf, active: view === 'vf-review', itemId: props.vfItem });
+  const vfSnapshot = vf.overview;
   const openVf = () => { setGateOpen(false); setView('vf-review'); };
   const openVfItem = (itemId: string) => {
     if (props.setState && itemId) props.setState({ request: requestId, attempt: vfTarget.attemptId, view: 'vf-review', vfItem: itemId, rule: undefined, issue: undefined });
@@ -184,7 +183,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
         </Section></div>
       </div></TabsContent>
       <TabsContent value="vf-review" className="min-w-0">
-        {view === 'vf-review' && (canReadVf ? <VfReviewPanel key={JSON.stringify(vfTarget)} api={api} ui={ui}
+        {view === 'vf-review' && (canReadVf ? <VfReviewPanel key={JSON.stringify(vfTarget)} api={api} ui={ui} source={vf}
           target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo}
           ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} drawerAvailable={!overlay}
           onItem={openVfItem} onOpenRule={openVfRule} /> : requestId ?

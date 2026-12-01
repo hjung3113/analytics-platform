@@ -36,3 +36,5 @@ export type VfReview = {
   apply: { included: (Classification & { decision: VfDecision | null })[]; excluded: (Classification & { reason: VfException | 'pending' })[]; missingCount: number };
   canDecide: boolean; canRequestFollowup: boolean;
 };
+/** What the badge and the header/Gate summaries draw: one answered snapshot revision of the table's own read. */
+export type VfOverview = { verdictRevision: string; counts: VfCounts; updateNeeded: boolean };

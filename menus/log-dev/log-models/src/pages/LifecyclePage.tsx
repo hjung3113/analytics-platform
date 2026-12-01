@@ -37,7 +37,8 @@ function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> 
   const query = gated ? own : shared;
   // Within one instance a re-read (retry, write refresh) never shows the prior answer either: a revoked right must not re-show it.
   const response = gated && query.status === 'refreshing' ? undefined : query.response;
-  return { status: response ? isAnswered(response.outcome) ? 'done' : 'error' : 'loading', completedAt: query.completedAt, data: response?.data as T | null, denied: response?.outcome === 'forbidden', retry: query.refetch };
+  const answered = response ? isAnswered(response.outcome) : false;
+  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: query.completedAt, data: response?.data as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: query.refetch };
 }
 function useAction(name: string): Action {
   const spec = actions[name];

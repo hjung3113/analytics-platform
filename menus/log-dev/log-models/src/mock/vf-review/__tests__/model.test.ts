@@ -90,3 +90,19 @@ it('rejects a reused Workspace decision ID before assessing a different item', a
     expect(reused).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['idempotencyKey'], code: 'decision_id_reused' }] });
   } finally { setRole(previous); }
 });
+
+it('keys follow-up creation on the Workspace command ID, refusing another Actor\'s reuse', () => {
+  const key = 'e551ee45-fc2d-449b-8000-ff0000000002';
+  const create = (actor: 'admin' | 'engineer', input: Record<string, unknown>) =>
+    action('vfFollowupCreate').handle({ input, actor, scopeId: null, idempotencyKey: key });
+  const first = sample('vfFollowupCreate');
+  const saved = create('admin', first);
+  expect(saved).toMatchObject({ data: { state: 'queued', requestId: first.requestId } });
+  expect(create('admin', first)).toEqual(saved);
+  const other = sample('vfFollowupCreate');
+  expect(() => create('engineer', other)).toThrow(expect.objectContaining({ fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }] }));
+  expect(() => create('engineer', first)).toThrow(expect.objectContaining({ fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }] }));
+  expect(() => create('admin', { ...first, kind: 'apply', decisionSetDigest: '0'.repeat(64) })).toThrow(expect.objectContaining({ fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }] }));
+  const staged = requests.find(request => request.id === other.requestId)!;
+  expect(query({ roundId: staged.roundId, requestId: staged.id, attemptId: staged.attempts[0]?.id }).followups.open).toBeNull();
+});

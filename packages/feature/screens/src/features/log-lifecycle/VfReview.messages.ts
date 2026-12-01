@@ -1,4 +1,4 @@
-import type { VfReview } from './VfReview.types';
+import type { VfOverview } from './VfReview.types';
 
 export const vfCopy = {
   title: 'VF 검토 항목', noSnapshot: '이 시도의 VF 검토 항목이 없습니다.',
@@ -13,12 +13,12 @@ export const vfCopy = {
   evidence: 'VF 근거', evidenceRef: '산출물 위치', candidateReason: '후보 사유', ruleResult: '연결 규칙 결과',
   openRule: (label: string) => `${label} 열기`,
   holdReason: '보류 사유', holdNext: '지금은 결정할 수 없습니다. VF 재병합 뒤 다시 판단할 수 있습니다.',
-  reason: '사유', previousDecision: '이전 결정', decisionHistory: '결정 이력', moreHistory: '이전 결정 이력이 더 있습니다.',
+  reason: '사유', previousDecision: '이전 결정', previousMark: '(이전)', retry: '다시 시도', decisionHistory: '결정 이력', moreHistory: '이전 결정 이력이 더 있습니다.',
   queueStatus: '대기 사유', previous: '이전', next: '다음', page: (n: number) => `${n}페이지`,
-  summary: ({ counts, followups }: VfReview) => [
-    `VF 결정 필요 ${counts.pending}`, `근거 변경 ${counts.stale}`, ...(followups.updateNeeded ? ['적용 갱신 필요'] : []),
+  summary: ({ counts, updateNeeded }: VfOverview) => [
+    `VF 결정 필요 ${counts.pending}`, `근거 변경 ${counts.stale}`, ...(updateNeeded ? ['적용 갱신 필요'] : []),
   ].join(' · '),
-  gateSummary: ({ counts, followups }: VfReview) => [
-    'VF 검토 항목', `결정 필요 ${counts.pending}`, `보류 ${counts.hold}`, ...(followups.updateNeeded ? ['적용 갱신 필요'] : []), 'Gate 결정과 별개',
+  gateSummary: ({ counts, updateNeeded }: VfOverview) => [
+    'VF 검토 항목', `결정 필요 ${counts.pending}`, `보류 ${counts.hold}`, ...(updateNeeded ? ['적용 갱신 필요'] : []), 'Gate 결정과 별개',
   ].join(' · '),
 } as const;

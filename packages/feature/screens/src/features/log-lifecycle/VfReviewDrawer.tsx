@@ -6,10 +6,12 @@ import type { VfDecision, VfDetail, VfRow } from './VfReview.types';
 
 export function VfDecisionBadges({ item }: { item: VfRow }) {
   const decision = item.currentDecision ?? item.previousDecision;
+  // A decision kept from an earlier binding (stale or missing item) reads as previous, as in the approved #3417 v2 prototype.
+  const previous = !item.currentDecision;
   const status = item.reviewState === 'missing' ? copy.missing : item.stale ? copy.staleItem :
     item.reviewState === 'hold' ? copy.filters.hold : copy.filters.pending;
   return <div className="flex flex-wrap items-center gap-1">
-    {decision ? <StatusBadge tone={item.previousDecision ? 'neutral' : decision.choice === 'confirm' ? 'success' : 'neutral'}>{copy.choice[decision.choice]}</StatusBadge> : null}
+    {decision ? <StatusBadge tone={previous || decision.choice !== 'confirm' ? 'neutral' : 'success'}>{copy.choice[decision.choice]}{previous ? copy.previousMark : null}</StatusBadge> : null}
     {!item.currentDecision || item.reviewState === 'hold' ? <StatusBadge tone={item.reviewState === 'missing' ? 'neutral' : 'warning'} variant="outline">{status}</StatusBadge> : null}
   </div>;
 }

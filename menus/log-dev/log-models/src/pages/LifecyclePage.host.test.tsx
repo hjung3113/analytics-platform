@@ -1174,3 +1174,19 @@ it('re-reads the first VF page once when the next cursor expires', async () => {
   await waitFor(() => expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 25).map(q => q.params.cursor)).toEqual([undefined, 'second-page', undefined]));
   await waitFor(() => expect(panel().textContent).toContain('1페이지'));
 });
+
+it('keeps the VF page and offers a retry when the next page times out', async () => {
+  const body = { verdictRevision: 'synthetic', counts: { all: 26, pending: 2, stale: 0, hold: 0, missing: 0 }, rows: [], selected: null, nextCursor: 'second-page', followups: { updateNeeded: false } };
+  const host = mount('&view=vf-review', 1, 'round', q => {
+    if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+    return q.params.cursor ? { outcome: 'timeout', data: null, message: 'client_timeout', assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never> : ok(body);
+  });
+  const panel = () => element('[data-testid="vf-review-items"]');
+  await waitFor(() => expect(button('다음', panel()).disabled).toBe(false));
+  click(button('다음', panel()));
+  await waitFor(() => expect(document.querySelector('[role="tabpanel"][data-state="active"]')?.textContent).toContain('데이터를 불러오지 못했습니다.'));
+  expect(button('다시 시도')).toBeTruthy();
+  await act(async () => { await settleQueries(); });
+  expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 25).map(q => q.params.cursor)).toEqual([undefined, 'second-page']);
+  expect(document.body.textContent).not.toContain('VF 결정 필요 2');
+});

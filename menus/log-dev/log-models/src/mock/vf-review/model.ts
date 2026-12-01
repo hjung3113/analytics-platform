@@ -23,6 +23,8 @@ const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 50;
 const snapshots = new Map<string, Snapshot>();
 const decisionReceipts = new Map<string, { submitted: string; data: Params }>();
+/** Follow-up creations by Workspace command ID (the idempotency key), as the server's `vfFollowupByCommandId`: any Actor's reuse is judged. */
+const followupReceipts = new Map<string, { actor: RoleId; submitted: string; data: Params }>();
 const binding: VfBinding = {
   verdictRevision: REVISION, snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
   membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
@@ -60,6 +62,7 @@ function followup(followupId: string, kind: VfFollowup['kind'], state: VfFollowu
 export function resetVfReview() {
   snapshots.clear();
   decisionReceipts.clear();
+  followupReceipts.clear();
   const applied = followup(fixtureId(342661), 'apply', 'succeeded', fixtureId(342642), {
     createdAt: AT, verdictRevision: 'synthetic-v1', decisionSetDigest: mockDigest([]),
   });
@@ -246,6 +249,14 @@ export function handleVfCommand(name: VfCommand, input: Params, actor: RoleId, i
   const kind = input.kind;
   if (kind !== 'apply' && kind !== 'remerge') return invalid('kind', 'malformed');
   if (kind === 'apply' && !validDigest(input.decisionSetDigest)) return invalid('decisionSetDigest', 'malformed');
+  // Before any Round or revision check, like the server: a saved creation answers only its own Actor and normalized input.
+  const commandId = idempotencyKey ?? crypto.randomUUID();
+  const submitted = JSON.stringify([requestId, kind, input.verdictRevision, kind === 'apply' ? input.decisionSetDigest : null]);
+  const saved = followupReceipts.get(commandId);
+  if (saved) {
+    if (saved.actor !== actor || saved.submitted !== submitted) return invalid('idempotencyKey', 'idempotency_key_reuse');
+    return { data: saved.data, version: null };
+  }
   if (!request || !hasOpenRound(request.roundId)) return invalid('requestId', 'round_closed');
   if (!snapshot) return invalid('verdictRevision', 'proposal_pending');
   if (input.verdictRevision !== REVISION) return invalid('verdictRevision', 'projection_changed');
@@ -259,7 +270,9 @@ export function handleVfCommand(name: VfCommand, input: Params, actor: RoleId, i
     createdAt: new Date().toISOString(), verdictRevision: REVISION, decisionSetDigest,
     ...(kind === 'apply' ? { frozenDecisions: projected.frozen } : {}),
   }));
-  return { data: { followupId, requestId, kind, state: 'queued', verdictRevision: REVISION, decisionSetDigest }, version: null };
+  const data = { followupId, requestId, kind, state: 'queued', verdictRevision: REVISION, decisionSetDigest };
+  followupReceipts.set(commandId, { actor, submitted, data });
+  return { data, version: null };
 }
 
 export function stageVfSample(name: VfCommand): Params {
