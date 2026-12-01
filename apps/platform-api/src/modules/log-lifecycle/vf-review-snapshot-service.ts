@@ -1,78 +1,109 @@
 import type { Db } from '../../db/client.js';
-import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { parseVfReviewSnapshot, vfSnapshotPayloadDigest, type VfReviewSnapshotReceipt } from './domain/vf-review-snapshot.js';
 import { AttemptNotSucceededError } from './opinion-service.js';
-import type { WorkerCaller } from './queue-service.js';
-import { getAttempt, lockRequest } from './repositories/queue-write.js';
+import { vfRequestVisible } from './repositories/access-visibility.js';
+import { lockRequest } from './repositories/queue-write.js';
 import {
-  insertVfReviewSnapshot, readVfReviewAdmission, vfSnapshotRuleLinks,
+  insertVfReviewSnapshot, lockVfOriginalRequest, lockVfSnapshotAttempt, readVfReviewAdmission, vfSnapshotRuleLinks,
 } from './repositories/vf-review-snapshots.js';
+import type { VfFollowupRow } from './repositories/vf-followups.js';
+import {
+  admitVfFollowupResult, completeVfFollowup, lockVfWorkerFollowup, requireVfAttemptOwner,
+  requireVfFollowupTarget, requireVfRemergeBase, requireVfWorkerWriteAccess, vfWorkerTargetNotFound,
+} from './vf-followup-admission.js';
+import { requireActiveVfWorkerToken, type VfWorkerCaller, type WorkerTokenCheck } from './vf-worker-token.js';
 
 const MAX_STORED_ATTEMPT_NO = 2_147_483_647;
+const revisionConflict = () => new HttpError('conflict.stale_write', 'this revision already holds a different VF snapshot');
 
-export function createVfReviewSnapshotService(deps: {
-  db: Db;
-  tokenIsActive: (tokenId: string, tx: Tx) => Promise<boolean>;
-}) {
+export function createVfReviewSnapshotService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
   const audit = createAuditService();
 
-  async function requireActiveToken(tokenId: string, tx: Tx) {
-    if (!(await deps.tokenIsActive(tokenId, tx))) throw new HttpError('auth.token_invalid', 'API token is not valid');
-  }
-
-  async function record(caller: WorkerCaller & { tokenId: string }, requestId: string, attemptNo: number, raw: unknown): Promise<VfReviewSnapshotReceipt> {
+  async function record(caller: VfWorkerCaller, requestId: string, attemptNo: number, raw: unknown): Promise<VfReviewSnapshotReceipt> {
     return deps.db.transaction(async (tx) => {
-      const { workspaceId } = caller;
-      // This is the shared request row lock used by subsequent VF decisions and follow-ups.
-      const request = await lockRequest(tx, workspaceId, requestId, caller, true);
-      await requireActiveToken(caller.tokenId, tx);
+      const { workspaceId, actorId, tokenId } = caller;
+      const isRemerge = raw !== null && typeof raw === 'object' && Object.hasOwn(raw, 'remerge');
+      // The shared request lock serializes snapshot publication, decisions and follow-up creation.
+      const request = isRemerge
+        ? await lockVfOriginalRequest(tx, caller, requestId, { includeSuite: true })
+        : await lockRequest(tx, workspaceId, requestId, caller, true);
+      await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
       if (!request) throw new HttpError('not_found.record', 'validation request not found');
       if (request.roundId === null) {
         throw new HttpError('validation.failed', 'VF review requires a Round', { fields: [{ path: ['requestId'], code: 'round_required' }] });
       }
-      const attempt = attemptNo <= MAX_STORED_ATTEMPT_NO ? await getAttempt(tx, request.id, attemptNo) : null;
-      await requireActiveToken(caller.tokenId, tx);
+
+      if (isRemerge && !(await vfRequestVisible(tx, caller, request.id))) throw vfWorkerTargetNotFound();
+
+      const attempt = attemptNo <= MAX_STORED_ATTEMPT_NO ? await lockVfSnapshotAttempt(tx, workspaceId, request.id, attemptNo) : null;
+      await requireActiveVfWorkerToken(deps.tokenIsActive, tokenId, tx);
       if (!attempt) throw new HttpError('not_found.record', 'attempt not found');
 
-      const isRemerge = raw !== null && typeof raw === 'object' && Object.hasOwn(raw, 'remerge');
-      const parsed = isRemerge ? null : parseVfReviewSnapshot(raw);
-      const admission = await readVfReviewAdmission(tx, caller, request.id, parsed?.success ? parsed.data.verdictRevision : null);
+      const parsed = parseVfReviewSnapshot(raw);
+      const admission = await readVfReviewAdmission(tx, caller, request.id, parsed.success ? parsed.data.verdictRevision : null);
       if (admission.kind === 'access_lost') throw new HttpError('not_found.record', 'validation request not found');
-      if (!parsed) {
-        throw new HttpError('conflict.stale_write', 'remerge snapshots require follow-up admission');
+      if (admission.kind === 'unpublished' && isRemerge) {
+        throw new HttpError('conflict.stale_write', 'a first VF snapshot cannot be a remerge');
       }
       if (!parsed.success) throw new HttpError('validation.failed', 'VF snapshot refused', { fields: parsed.fields });
+
       const body = parsed.data;
-      const { verdictRevision } = body;
-      if (admission.kind === 'published' && admission.snapshot.verdictRevision !== verdictRevision) {
-        throw new HttpError('conflict.stale_write', 'another VF revision is already published');
-      }
+      const { remerge, verdictRevision } = body;
       const payloadDigest = vfSnapshotPayloadDigest(request.id, attemptNo, body);
-      if (admission.kind === 'published') {
-        const existing = admission.snapshot;
-        if (existing.payloadDigest !== payloadDigest) {
-          throw new HttpError('conflict.stale_write', 'this revision already holds a different VF snapshot');
+      const previous = admission.kind === 'published' ? admission.snapshot : undefined;
+      const existing = previous?.verdictRevision === verdictRevision ? previous : undefined;
+      let completion: { row: VfFollowupRow; baseRevision: string; late: boolean } | undefined;
+
+      if (remerge) {
+        if (previous?.attemptId !== attempt.id) throw vfWorkerTargetNotFound();
+        const target = await requireVfFollowupTarget(tx, caller, remerge.followupId);
+        if (target.requestId !== request.id) throw vfWorkerTargetNotFound();
+        const row = await lockVfWorkerFollowup(tx, caller, remerge.followupId, request.id, deps.tokenIsActive);
+        if (existing) {
+          requireVfAttemptOwner(row, actorId, remerge.attemptNo);
+          if (existing.followupId !== row.id || existing.payloadDigest !== payloadDigest) throw revisionConflict();
         }
+        const followupAdmission = admitVfFollowupResult(row, actorId, remerge.attemptNo, payloadDigest);
+        if (followupAdmission.kind === 'replay') {
+          if (!('payloadDigest' in followupAdmission.response)) throw new Error('VF snapshot receipt has an unexpected shape');
+          return followupAdmission.response;
+        }
+        if (row.kind !== 'remerge') throw vfWorkerTargetNotFound();
+        await requireVfRemergeBase(tx, caller, row, remerge.baseVerdictRevision);
+        completion = { row, baseRevision: remerge.baseVerdictRevision, late: followupAdmission.late };
+      } else if (previous) {
+        if (!existing) throw new HttpError('conflict.stale_write', 'another VF revision is already published');
+        if (existing.payloadDigest !== payloadDigest) throw revisionConflict();
         return { requestId: request.id, attemptNo, verdictRevision, payloadDigest, itemCount: existing.itemCount, followupId: existing.followupId };
       }
       if (attempt.outcome !== 'succeeded') throw new AttemptNotSucceededError('VF review requires a succeeded attempt');
 
       const fields = await vfSnapshotRuleLinks(tx, workspaceId, attempt.id, body);
       if (fields.length > 0) throw new HttpError('validation.failed', 'VF rule links refused', { fields });
-      const receipt = { requestId: request.id, attemptNo, verdictRevision, payloadDigest, itemCount: body.items.length, followupId: null };
-
-      await insertVfReviewSnapshot(tx, { workspaceId, requestId: request.id, attemptId: attempt.id }, body, payloadDigest);
+      const key = { workspaceId, requestId: request.id, attemptId: attempt.id };
+      const snapshot = { requestId: request.id, attemptNo, verdictRevision, payloadDigest, itemCount: body.items.length };
+      const remergeReceipt = completion && { ...snapshot, followupId: completion.row.id };
+      const receipt: VfReviewSnapshotReceipt = remergeReceipt ?? { ...snapshot, followupId: null };
+      await insertVfReviewSnapshot(tx, {
+        ...key, ...(completion && { followupId: completion.row.id, predecessorVerdictRevision: completion.baseRevision }),
+      }, body, payloadDigest);
+      if (completion && remergeReceipt) {
+        await completeVfFollowup(tx, caller, completion.row, {
+          resultDigest: payloadDigest, resultResponse: remergeReceipt, resultOutcome: 'succeeded', late: completion.late,
+        });
+      }
       await audit.record(tx, {
         workspace_id: workspaceId,
-        actor_id: caller.actorId,
+        actor_id: actorId,
         event_type: 'lifecycle.vf_snapshot.recorded',
         subject_type: 'execution_request',
         subject_id: request.id,
         summary: 'VF review snapshot recorded',
         detail: { attemptNo, verdictRevision, itemCount: receipt.itemCount, followupId: receipt.followupId },
       });
+      if (completion) await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, [request.id]);
       return receipt;
     });
   }

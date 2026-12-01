@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { expect, vi } from 'vitest';
 
 import { defined } from '../../../test-support/defined.js';
@@ -32,6 +32,42 @@ export async function expectVfResponseBeforeLock<T>(pool: Pool, [sql, args]: Loc
     } finally {
       lock.release();
       await response;
+    }
+  }
+}
+
+/** Run a scenario while the named PostgreSQL row lock is held, with observable handoffs. */
+export async function whileVfLockHeld<T>(
+  pool: Pool, [sql, args]: Lock,
+  run: (lock: { client: PoolClient; waitForBlocked: (count: number) => Promise<void>; release: () => Promise<void> }) => Promise<T>,
+): Promise<T> {
+  const client = await pool.connect();
+  let released = false;
+  const release = async () => {
+    if (released) return;
+    released = true;
+    await client.query('rollback');
+  };
+  try {
+    await client.query('begin');
+    const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+    const pid = defined(rows[0]).pid;
+    await client.query(sql, [...args]);
+    const waitForBlocked = async (count: number) => {
+      await vi.waitFor(async () => {
+        const waiting = await pool.query<{ count: number }>(`with recursive blocked(pid) as (
+          select $1::int union
+          select a.pid from pg_stat_activity a join blocked b on b.pid = any(pg_blocking_pids(a.pid))
+        ) select (count(*) - 1)::int as count from blocked`, [pid]);
+        expect(defined(waiting.rows[0]).count, 'requests blocked on the held row').toBe(count);
+      }, { timeout: LOCK_OBSERVATION_MS, interval: 20 });
+    };
+    return await run({ client, waitForBlocked, release });
+  } finally {
+    try {
+      await release();
+    } finally {
+      client.release();
     }
   }
 }

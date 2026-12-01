@@ -64,6 +64,7 @@ export { SUITE_REQUEST_PRIORITY, lifecycleSuiteRequests, suiteRequestDigest } fr
 export type { SuiteRequestPort, SuiteRequestRegistration, SuiteRequestState } from './suite-request-port.js';
 export { lifecycleSuiteResults } from './suite-result-read-port.js';
 export type { SuiteObservedResult, SuiteObservedRule, SuiteResultReadPort } from './suite-result-read-port.js';
+export { createVfFollowupWorkerService } from './vf-followup-worker-service.js';
 export { createVfReviewSnapshotService } from './vf-review-snapshot-service.js';
 export { currentVfReviewSnapshot, vfReviewItemsById } from './repositories/vf-review-snapshots.js';
 export type { VfReviewSnapshotRow, VfReviewItemRow } from './repositories/vf-review-snapshots.js';

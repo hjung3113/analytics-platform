@@ -65,8 +65,9 @@ export const vfBindingFields = {
   ...vfBindingDigestFields,
 };
 export const vfItemIdField = identifier;
-const positiveInteger = z.number().int('malformed').safe('malformed').positive('malformed');
-const ruleResultId = z.string().length(36, 'malformed').regex(UUID_REGEX, 'malformed').transform((id) => id.toLowerCase());
+export const vfReasonCodeField = identifier;
+export const vfPositiveInteger = z.number().int('malformed').safe('malformed').positive('malformed');
+const workerRowId = z.string().length(36, 'malformed').regex(UUID_REGEX, 'malformed').transform((id) => id.toLowerCase());
 
 function checkUnique(values: readonly string[], ctx: z.RefinementCtx, path: (i: number) => FieldPath) {
   const seen = new Set<string>();
@@ -76,11 +77,11 @@ function checkUnique(values: readonly string[], ctx: z.RefinementCtx, path: (i: 
   }
 }
 
-const lineRange = z.object({ start: positiveInteger, end: positiveInteger }).strict().superRefine((range, ctx) => {
+const lineRange = z.object({ start: vfPositiveInteger, end: vfPositiveInteger }).strict().superRefine((range, ctx) => {
   if (range.end < range.start) issue(ctx, ['end'], 'malformed');
 });
 
-const artifactRef = z.object({
+export const vfArtifactRefField = z.object({
   artifactId: identifier,
   sha256: digest,
   mediaType: workerString(MEDIA_TYPE, MEDIA_TYPE_LIMIT),
@@ -97,12 +98,12 @@ const reviewItem = z.object({
   holdReasonCode: identifier.optional(),
   candidateReasonCode: identifier.optional(),
   checkIds: boundedArray(identifier, CHECK_LIMIT, { min: 1 }),
-  memberCount: positiveInteger,
+  memberCount: vfPositiveInteger,
   ...itemDigestFields,
-  contentRef: artifactRef,
-  membersRef: artifactRef,
-  evidenceRefs: boundedArray(artifactRef, REFERENCE_LIMIT, { min: 1 }),
-  ruleResultIds: boundedArray(ruleResultId, RULE_LINK_LIMIT).optional(),
+  contentRef: vfArtifactRefField,
+  membersRef: vfArtifactRefField,
+  evidenceRefs: boundedArray(vfArtifactRefField, REFERENCE_LIMIT, { min: 1 }),
+  ruleResultIds: boundedArray(workerRowId, RULE_LINK_LIMIT).optional(),
 }).strict().superRefine((item, ctx) => {
   if (item.reviewState === 'hold' && item.holdReasonCode === undefined) issue(ctx, ['holdReasonCode'], 'required');
   if (item.reviewState === 'decidable' && item.holdReasonCode !== undefined) issue(ctx, ['holdReasonCode'], 'unexpected_field');
@@ -116,11 +117,16 @@ const snapshotBody = z.object({
   verdictRevision: revision,
   snapshotDigest: digest,
   items: boundedArray(reviewItem, VF_SNAPSHOT_MAX_ITEMS),
+  remerge: z.object({
+    followupId: workerRowId,
+    attemptNo: vfPositiveInteger,
+    baseVerdictRevision: revision,
+  }).strict().optional(),
 }).strict().superRefine((body, ctx) => {
   checkUnique(body.items.map((item) => item.itemId), ctx, (i) => ['items', i, 'itemId']);
 });
 
-export type VfArtifactRef = z.infer<typeof artifactRef>;
+export type VfArtifactRef = z.infer<typeof vfArtifactRefField>;
 export type VfReviewItem = z.infer<typeof reviewItem>;
 export type VfReviewSnapshotBody = z.infer<typeof snapshotBody>;
 

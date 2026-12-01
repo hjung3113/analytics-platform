@@ -31,6 +31,17 @@ export async function vfRequestVisible(tx: Tx, viewer: Viewer, requestId: string
   const result = await tx.execute(sql`select ${requestVisibleSql(viewer, sql`${requestId}::uuid`)} as visible`);
   return result.rows[0]?.visible === true;
 }
+
+export async function vfRequestsVisible(tx: Tx, viewer: Viewer, requestIds: Iterable<string>): Promise<boolean> {
+  const ids = [...requestIds];
+  if (ids.length === 0) return true;
+  const { rows } = await tx.execute<{ visible: boolean }>(sql`select not exists (
+    select 1 from unnest(${sql.param(ids)}::uuid[]) as target(id)
+    where not ${requestVisibleSql(viewer, sql`target.id`)}
+  ) as visible`);
+  return rows[0]?.visible === true;
+}
+
 /** Workers also process suite requests, which carry pinned samples and have no knowledge parent. Human reads use requestVisibleSql. */
 export function workerRequestVisibleSql(viewer: Viewer, requestId: SQL): SQL {
   return sql`(${requestVisibleSql(viewer, requestId)} or exists (select 1 from log_lifecycle.execution_request worker_q where worker_q.workspace_id = ${viewer.workspaceId}::uuid and worker_q.id = ${requestId} and worker_q.round_id is null and worker_q.suite_run_item_id is not null))`;

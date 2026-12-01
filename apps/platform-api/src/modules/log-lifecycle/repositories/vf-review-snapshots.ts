@@ -1,10 +1,10 @@
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
-import { executionRequests, ruleResults, validationRounds, vfReviewItems, vfReviewSnapshots } from '../../../db/schema/log-lifecycle.js';
+import { executionAttempts, executionRequests, ruleResults, validationRounds, vfReviewItems, vfReviewSnapshots } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
 import type { VfReviewSnapshotBody } from '../domain/vf-review-snapshot.js';
-import { requestVisibleSql } from './access-visibility.js';
+import { requestVisibleSql, workerRequestVisibleSql } from './access-visibility.js';
 
 const snapshots = vfReviewSnapshots;
 const items = vfReviewItems;
@@ -18,6 +18,22 @@ export async function lockVfReviewRound(tx: Tx, workspaceId: string, roundId: st
     .where(and(eq(validationRounds.workspaceId, workspaceId), eq(validationRounds.id, roundId)))
     .for('share');
   return round;
+}
+
+export async function lockVfOriginalRequest(tx: Tx, viewer: Viewer, requestId: string, { includeSuite = false } = {}) {
+  const visible = includeSuite ? workerRequestVisibleSql : requestVisibleSql;
+  const [row] = await tx.select({ id: executionRequests.id, roundId: executionRequests.roundId }).from(executionRequests).where(and(
+    eq(executionRequests.workspaceId, viewer.workspaceId), eq(executionRequests.id, requestId),
+    visible(viewer, ref(executionRequests.id)),
+  )).for('update');
+  return row;
+}
+
+export async function lockVfSnapshotAttempt(tx: Tx, workspaceId: string, requestId: string, attemptNo: number) {
+  const [attempt] = await tx.select().from(executionAttempts).where(and(
+    eq(executionAttempts.workspaceId, workspaceId), eq(executionAttempts.requestId, requestId), eq(executionAttempts.attemptNo, attemptNo),
+  )).for('update');
+  return attempt;
 }
 
 type VfReviewAdmission =
@@ -89,11 +105,15 @@ export async function vfSnapshotRuleLinks(tx: Tx, workspaceId: string, attemptId
 }
 
 export async function insertVfReviewSnapshot(
-  tx: Tx, key: { workspaceId: string; requestId: string; attemptId: string }, body: VfReviewSnapshotBody, payloadDigest: string,
+  tx: Tx,
+  key: { workspaceId: string; requestId: string; attemptId: string; predecessorVerdictRevision?: string; followupId?: string },
+  body: VfReviewSnapshotBody,
+  payloadDigest: string,
 ): Promise<void> {
   const publication = { workspaceId: key.workspaceId, requestId: key.requestId, verdictRevision: body.verdictRevision };
   await tx.insert(snapshots).values({
     ...publication, attemptId: key.attemptId, snapshotDigest: body.snapshotDigest, payloadDigest, itemCount: body.items.length,
+    predecessorVerdictRevision: key.predecessorVerdictRevision, followupId: key.followupId,
   });
   if (body.items.length > 0) {
     await tx.insert(items).values(body.items.map((item, ordinal) => ({ ...publication, ...item, ordinal })));
