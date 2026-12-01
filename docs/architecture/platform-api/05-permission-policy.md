@@ -664,18 +664,18 @@ Round authorization follows the immutable creation model/SW, not the project's m
 
 Unresolved legacy Round ownership is admin-only and still requires access to the project's immutable model, including derived records; it is never assumed model-public when the project SW is cleared. Even Admin cannot approve from unresolved ownership. The migration's evidence limits and the Gate owner-mismatch errors are owned by [log-lifecycle.md](api/log-lifecycle.md#immutable-round-ownership-2111).
 
-### VF 검토 권한
+### VF review permissions
 
-[ADR-0181](../../adr/0181-verification-item-decisions.md)에 따른 설계다. 두 권한은 Workspace 단위의 민감 권한이자 사람 세션 전용(`sensitive: true`, `sessionOnly: true`)이다. 명시적으로 부여하며 서로를 포함하지 않는다. Admin도 일반 부여·거부 판정(`adminModuleBypass: 'none'`)을 받고 일반 사용자 역할을 포함한 사람 Actor에게 부여할 수 있다. 기본 역할에 자동 부여하지 않는다.
+[ADR-0181](../../adr/0181-verification-item-decisions.md) defines two sensitive Workspace capabilities for human sessions (`sensitive: true`, `sessionOnly: true`). Each requires its own explicit grant. Admin follows the same grant and denial rules (`adminModuleBypass: 'none'`). Human Actors at ordinary role levels are eligible, with no grants from default roles.
 
-| Capability | 메뉴 권한 | 대상 동작 |
+| Capability | Menu permission | Actions |
 | --- | --- | --- |
-| `lifecycle.item.decide` | `lifecycle:item-decide` | VF 검토 항목 결정 |
-| `lifecycle.followup.request` | `lifecycle:followup-request` | 검토 묶음 적용·재병합 요청 생성과 취소 |
+| `lifecycle.item.decide` | `lifecycle:item-decide` | Record a VF review item decision |
+| `lifecycle.followup.request` | `lifecycle:followup-request` | Create or cancel a review-batch apply or remerge request |
 
-1. 메뉴 동작의 인증·요청 형태 판정 후 해당 capability부터 검사한다. 유효한 개인·서비스 토큰에는 `session_required` 판정이 적용된다. 메뉴 응답은 `forbidden`이며 토큰 게이트가 `api_token.session_required_denied`에 capability를 남긴다. 먼저 토큰을 걸러 이 감사를 건너뛰는 경로를 두지 않는다. 토큰 발급 시 두 capability는 기존 `session_only` 검사를 받는다.
-2. capability를 통과하면 `currentAuthContext().kind === 'session'`과 `actorIsHuman`으로 로그인한 사람인지 확인한다. 세션 요청은 기존 CSRF 검사를 받는다. 조건이 어긋나면 `forbidden`이다.
-3. 요청·시도·후속 요청이 같은 Workspace에서 원 Round에 속하는지 확인한다. 원 Round의 고정 Model과 고정 SW에 현재 객체 ACL을 적용한다. 현재 개발 건의 SW나 전역 분석 Scope로 넓히지 않는다. 형식이 맞는 쓰기 대상이 숨김·외부 Workspace·미존재이면 사전 권한 판정에서 모두 `forbidden`으로 답한다. 공통 포트가 키 일치·불일치를 공개하기 전에 판정한다. 저장된 응답의 대상 접근이 재생 확인 중 사라지면 기존 포트의 `not_found`를 사용한다. 잠금 대기 뒤 쓰기·재생·충돌 응답을 확정할 때 capability 및 원 Round 접근을 다시 확인한다.
-4. Round 조회와 결함 큐는 기존 `platform:view` 진입 권한과 원 Round 접근을 적용한다. 토큰 조회의 진입은 기존 `workspace.read` 교집합 규칙을 따른다. 내 검증 대기는 여기에 사람 세션과 `lifecycle.item.decide`를 요구하며, 토큰에는 `forbidden`이다. 읽기 전용 권한 안내에서 토큰에 결정/요청 가능을 표시하지 않는다. 두 목록의 행·건수·연결 대상은 각 대상의 현재 ACL 평가 뒤에 만든다. 연결된 규칙·검증 항목·보고서에는 해당 대상의 열람 규칙도 적용한다. VF 참조 열람은 원본 로그 본문을 열 권리를 부여하지 않는다.
+1. After authentication and action shape validation, check the capability first. A valid personal or service token gets `session_required` from the capability check and `forbidden` from the action. The token gate records `api_token.session_required_denied` with the capability. Token issue applies the existing `session_only` validation to both capabilities.
+2. After the capability allows the call, require `currentAuthContext().kind === 'session'` and confirm a human Actor with `actorIsHuman`. Use the existing CSRF check. Failure of the session or human check returns `forbidden`.
+3. Check that the request, attempt and follow-up belong to the original Round in the same Workspace. Apply the current object ACL to its immutable Model and SW. For a well-formed write target that is hidden, foreign or missing, the action's authorization check raises 404 `not_found.record` through the existing HTTP error handler. This check runs before the port discloses whether the key matched. If the stored response's target becomes inaccessible during the port's replay check, `canReplay` returns the existing `not_found` outcome. Recheck the capability and current Round access after lock waits before committing a write or returning a replay or conflict.
+4. Round reads and the defect queue require the existing `platform:view` entry permission and original Round access. Token reads use the existing `workspace.read` intersection. The personal review queue additionally requires a human session and `lifecycle.item.decide`, and returns `forbidden` for tokens. Token reads show no permission to decide or request follow-up. Apply current ACL before producing rows, counts or links in either queue. Linked rules, validation issues and reports also require access to their own targets. Raw log content retains its Source ACL.
 
-작업자 REST는 `validation.worker` 가드를 사용하는 별도 경로다. 작업자도 원 Round의 Workspace와 고정 소유 객체의 현재 ACL을 통과해야 하며, claim은 이를 통과한 행에서만 고른다. 두 신규 capability의 `CAPABILITY_META`와 동작 선언은 #3423(결정)·#3424(후속 처리)에서 반영한다. 전송 필드와 오류 대응은 [log-lifecycle API](api/log-lifecycle.md#vf-검토)를 따른다.
+Worker REST uses the separate `validation.worker` guard. Workers must also pass the original Round's Workspace and immutable owner ACL checks, and claims select only accessible rows. Register the new `CAPABILITY_META` entries and action declarations in #3423 for decisions and #3424 for follow-ups. See the [log-lifecycle API](api/log-lifecycle.md#vf-review) for transport fields and error mappings.
