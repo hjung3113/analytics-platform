@@ -110,7 +110,6 @@ export type ScreenAddress = {
 export type ScreenSource = ScreenAddress & {
   /** Fresh for each accepted My Menus visit, even if its source menu is already open. */
   arrivalNotice?: HostPlatform['arrivalNotice'];
-  addressStateMode?: boolean;
   pendingAddressState?: boolean;
   myMenuVisit?: number;
   /** The explicit sidebar pick owns the saved-view decision for this arrival. */

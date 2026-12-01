@@ -85,7 +85,7 @@ function matchesCopyTarget(target: CopyTarget, inputs: Omit<Parameters<typeof bu
 
 /** Owns issuance across the controls of one bar, including the folded menu and the live actions popover. */
 export function ShareControlSession({ children }: { children: ReactNode }) {
-  const { global, route, page, url, screenMode, ensureAddressStored, absoluteUrl, toast, isCurrentGeneration, shareSnapshotStore } = useHostPlatform();
+  const { global, route, page, url, screenMode, addressStateMode, ensureAddressStored, absoluteUrl, toast, isCurrentGeneration, shareSnapshotStore } = useHostPlatform();
   const { scopeId } = global;
   const menuId = route?.menu.id;
   const [owner, setOwner] = useState(() => ({ isCurrentGeneration, shareSnapshotStore, scopeId, menuId, issued: new Map<string, ShareSnapshotIssued>() }));
@@ -119,7 +119,7 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
   };
   const { lang } = useI18n();
   const text = TEXT[lang];
-  const address = screenMode === 'main' && route && ensureAddressStored && url.includes('?') ? { source: url, ensureStored: ensureAddressStored } : null;
+  const address = screenMode === 'main' && addressStateMode && route && ensureAddressStored && url.includes('?') ? { source: url, ensureStored: ensureAddressStored } : null;
   const inputs = { route, global, page, absoluteUrl, address };
   const latest = useLatestRef(inputs);
   const [field, setField] = useState<{ target: CopyTarget; issued: IssuedLinks } | null>(null);
