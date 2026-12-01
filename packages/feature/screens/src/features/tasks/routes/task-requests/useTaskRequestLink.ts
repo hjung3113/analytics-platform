@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { canLinkExistingTaskRequest } from './predicates';
+import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
 
 export interface UseTaskRequestLinkArgs {
   item: TaskRequestDto;
@@ -49,7 +50,7 @@ export function useTaskRequestLink({
   }, [item]);
 
   const manageCheck = useQuery({
-    queryKey: ['permission-check', 'finding.manage', item.primary_managed_system_id],
+    queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
       fetchPermissionCheckViaClient('finding.manage', {
         managedSystemId: item.primary_managed_system_id,

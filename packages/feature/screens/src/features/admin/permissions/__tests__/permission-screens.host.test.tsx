@@ -39,6 +39,7 @@ vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
 import { PermissionGrantsScreen } from '../permission-grants-screen';
 import { PermissionRequestsScreen } from '../permission-requests-screen';
 import { usePermissionGrantsConsole } from '../use-permission-grants-console';
+import { approveWorkspaceAdmin } from '../../../../test/workspace-admin';
 
 const ACTOR = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const R1 = '11111111-1111-4111-8111-111111111111';
@@ -120,7 +121,7 @@ function mount(
     return <HostSeamProvider value={seam}>{screen(seam)}</HostSeamProvider>;
   }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
+  approveWorkspaceAdmin(client);
   return render(
     <QueryClientProvider client={client}>
       <Host />

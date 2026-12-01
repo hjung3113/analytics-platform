@@ -10,8 +10,11 @@ export interface UsePermissionCheckArgs {
   managedSystemId?: string;
 }
 
+/** Root of every permission-check query key; invalidate with it to drop all point checks. */
+export const permissionCheckRootKey = ['permission-check'] as const;
+
 export function permissionCheckQueryKey(args: UsePermissionCheckArgs) {
-  return ['permission-check', args.capability, args.managedSystemId ?? null] as const;
+  return [...permissionCheckRootKey, args.capability, args.managedSystemId ?? null] as const;
 }
 
 export function permissionCheckQueryOptions(args: UsePermissionCheckArgs) {

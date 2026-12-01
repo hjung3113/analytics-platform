@@ -117,6 +117,7 @@ import { ADMIN_PERMISSIONS_COPY } from '../../../../lib/copy/admin-permissions';
 import { PermissionGrantsScreen } from '../permission-grants-screen';
 import { permissionGrantsSearchSchema } from '../permission-grants-search';
 import { permissionDeniesListKey, permissionGrantsListKey } from '../useRevokePermission';
+import { WORKSPACE_ADMIN_CHECK_KEY } from '../../../../test/workspace-admin';
 
 const GRANT_ID = '11111111-1111-4111-8111-111111111111';
 const SECOND_GRANT_ID = '22222222-2222-4222-8222-222222222222';
@@ -896,7 +897,7 @@ describe('/admin/permissions/grants screen', () => {
     fireEvent.click(within(dialog).getByTestId('direct-grant-submit'));
     await waitFor(() => expect(grantPosts(api)).toHaveLength(1));
 
-    const adminKey = ['permission-check', 'workspace.admin', null];
+    const adminKey = WORKSPACE_ADMIN_CHECK_KEY;
     const approval = queryClient.getQueryData(adminKey);
     await act(async () => {
       queryClient.setQueryData(adminKey, { state: 'blocked_non_requestable', decision: { allow: false } });
@@ -915,7 +916,7 @@ describe('/admin/permissions/grants screen', () => {
     fireEvent.click(within(detail).getByRole('button', { name: '차단 해제' }));
     await waitFor(() => expect(api.requests.some(request => request.path === `/permissions/denies/${DENY_ID}/revoke`)).toBe(true));
 
-    const adminKey = ['permission-check', 'workspace.admin', null];
+    const adminKey = WORKSPACE_ADMIN_CHECK_KEY;
     const approval = queryClient.getQueryData(adminKey);
     const currentDenies = queryClient.getQueryData(permissionDeniesListKey);
     await act(async () => {
@@ -965,7 +966,7 @@ describe('/admin/permissions/grants screen', () => {
     if (confirmLoss) {
       await screen.findByText(ADMIN_PERMISSIONS_COPY.denied);
       api.setAdminAllowed(true);
-      await act(() => queryClient.refetchQueries({ queryKey: ['permission-check', 'workspace.admin', null] }));
+      await act(() => queryClient.refetchQueries({ queryKey: WORKSPACE_ADMIN_CHECK_KEY }));
     }
     await within(list).findByRole('button', { name: /Actor Two · 관리자 권한/ });
     expect(countReads('denies')).toBe(siblingReads + Number(confirmLoss));

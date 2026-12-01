@@ -22,6 +22,7 @@ import { useManagedSystemsRequestsCount } from '../../../features/admin/managed-
 import { type HostSeam, HostSeamProvider } from '../../../lib/host/host-seam';
 import { ManagedSystemsAdminPage } from '../screens';
 import { tanstackHost } from '../../host-adapters/lib/host/tanstack-host';
+import { WORKSPACE_ADMIN_CHECK_KEY } from '../../workspace-admin';
 
 function buildHarness({ initialPath }: { initialPath: string }) {
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
@@ -272,7 +273,7 @@ describe('/admin/managed-systems route', () => {
 
       allow = true;
       await act(async () => {
-        await qc.invalidateQueries({ queryKey: ['permission-check', 'workspace.admin', null] });
+        await qc.invalidateQueries({ queryKey: WORKSPACE_ADMIN_CHECK_KEY });
       });
       await waitFor(() => {
         expect(screen.getByTestId('managed-systems-registry')).toBeInTheDocument();
@@ -293,7 +294,7 @@ describe('/admin/managed-systems route', () => {
     installFetch(response);
     const client = new QueryClient();
     await client.fetchQuery({
-      queryKey: ['permission-check', 'workspace.admin', null],
+      queryKey: WORKSPACE_ADMIN_CHECK_KEY,
       queryFn: async () => ({ state: response.permissionState, decision: { allow: response.permissionState === 'approved' } }),
     });
     const { result } = renderHook(() => useManagedSystemsRequestsCount(), {

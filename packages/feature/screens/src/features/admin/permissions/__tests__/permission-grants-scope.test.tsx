@@ -89,6 +89,7 @@ vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
 
 import { PermissionGrantsScreen } from '../permission-grants-screen';
 import { permissionGrantsSearchSchema } from '../permission-grants-search';
+import { approveWorkspaceAdmin } from '../../../../test/workspace-admin';
 
 const IN_CATALOG_ID = '11111111-1111-4111-8111-111111111111';
 const REMOVED_ID = '22222222-2222-4222-8222-222222222222';
@@ -164,7 +165,7 @@ function renderScreen(initialPath = '/admin/permissions/grants') {
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  queryClient.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
+  approveWorkspaceAdmin(queryClient);
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

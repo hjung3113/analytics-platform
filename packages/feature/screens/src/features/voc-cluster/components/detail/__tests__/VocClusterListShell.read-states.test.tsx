@@ -16,6 +16,7 @@ import { useRevokePermission } from '../../../../admin/permissions/useRevokePerm
 import { clusterSuggestionsFixture } from '../../../../../test/fixtures/cluster-suggestions';
 import { IDS, draftNoFinding, emptyList, populatedList } from '../../../../../test/fixtures/voc-clusters';
 import { VocClusterListShell } from '../VocClusterListShell';
+import { approveWorkspaceAdmin } from '../../../../../test/workspace-admin';
 
 const apiRequestMock = vi.hoisted(() => vi.fn());
 const meMock = vi.hoisted(() => vi.fn());
@@ -215,7 +216,7 @@ describe('VocClusterListShell list states (#609)', () => {
       return { data: emptyList };
     });
     const { queryClient } = renderClusterList();
-    queryClient.setQueryData(['permission-check', 'workspace.admin', null], { state: 'approved', decision: { allow: true } });
+    approveWorkspaceAdmin(queryClient);
     const { result } = renderHook(() => ({
       decide: useDecidePermissionRequest(),
       grant: useDirectPermissionGrant(noop),

@@ -8,7 +8,7 @@ import {
 
 import { getCapabilityDisplayLabel } from '../../lib/copy/capabilities';
 import { API_TOKEN_COPY as COPY } from '../../lib/copy/api-tokens';
-import { isAdminForbidden, useWorkspaceAdmin } from '../../lib/api/admin-read-denial';
+import { adminListDenied, useWorkspaceAdmin } from '../../lib/api/admin-read-denial';
 import { HostLink, useHostSeam } from '../../lib/host/host-seam';
 import { ADMIN_PERMISSIONS_COPY } from '../../lib/copy/admin-permissions';
 import { permissionGrantsListQuery } from '../admin/permissions/useRevokePermission.js';
@@ -42,7 +42,7 @@ export function SystemActorGrantStatus({
     retry: false,
   });
   if (TOKEN_ONLY_CAPABILITIES.length === 0 || actors.length === 0) return null;
-  const denied = (!admin.pending && !admin.failed && !admin.allowed) || isAdminForbidden(grants.error);
+  const denied = adminListDenied(admin, grants.error);
   const failed = admin.failed || grants.isError;
   const now = Date.now();
   const grantHeld = (actorId: string, capability: string) =>

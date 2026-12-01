@@ -23,6 +23,7 @@ import {
   canRequestEvidenceForTaskRequest,
 } from './predicates';
 import { decisionReasonError } from './decisionReasonError';
+import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
 
 export interface UseTaskRequestDecisionArgs {
   item: TaskRequestDto;
@@ -103,7 +104,7 @@ export function useTaskRequestDecision({
   });
 
   const selfApprovalCheck = useQuery({
-    queryKey: ['permission-check', 'task_request.self_approve', item.primary_managed_system_id],
+    queryKey: permissionCheckQueryKey({ capability: 'task_request.self_approve', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
       fetchPermissionCheckViaClient('task_request.self_approve', {
         managedSystemId: item.primary_managed_system_id,

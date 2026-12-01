@@ -1,6 +1,5 @@
 import {
   canReadAdminLists,
-  isAdminForbidden,
   readAdminList,
   useWorkspaceAdmin,
   writeAdminList,
@@ -83,8 +82,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const activeTab: PermissionGrantTab = search.tab ?? 'grants';
   const selectedId = search.selected ?? null;
   const activeQuery = activeTab === 'grants' ? grantsQuery : deniesQuery;
-  const grants = admin.allowed && !isAdminForbidden(grantsQuery.error) ? (grantsQuery.data ?? []) : [];
-  const denies = admin.allowed && !isAdminForbidden(deniesQuery.error) ? (deniesQuery.data ?? []) : [];
+  const grants = admin.allowed ? (grantsQuery.data ?? []) : [];
+  const denies = admin.allowed ? (deniesQuery.data ?? []) : [];
   const visiblePermissions: ActivePermission[] =
     activeTab === 'grants'
       ? grants.map((item) => ({ kind: 'grants', item }))

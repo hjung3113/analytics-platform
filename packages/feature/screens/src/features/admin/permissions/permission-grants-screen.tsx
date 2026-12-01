@@ -225,7 +225,7 @@ export function PermissionGrantsScreen({
           aria-labelledby={`permission-grant-tab-${activeTab}`}
           data-testid="permission-grants-list"
         >
-          <PermissionListNotice admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={ADMIN_PERMISSIONS_COPY} />
+          <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={ADMIN_PERMISSIONS_COPY} />
           {visiblePermissions.map((permission) => (
             <ActivePermissionRow
               key={permission.item.id}

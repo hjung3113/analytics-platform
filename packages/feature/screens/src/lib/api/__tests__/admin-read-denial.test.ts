@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { adminSessionQuery, canReadAdminLists, readAdminList, writeAdminList } from '../admin-read-denial';
 import { ApiError } from '../types';
+import { WORKSPACE_ADMIN_CHECK_KEY } from '../../../test/workspace-admin';
 
 const GRANTS = ['permission-grants', 'admin'] as const;
 const DENIES = ['permission-denies', 'admin'] as const;
 const DEPARTMENT_RULES = ['permission-department-rules'] as const;
-const ADMIN = ['permission-check', 'workspace.admin', null] as const;
+const ADMIN = WORKSPACE_ADMIN_CHECK_KEY;
 const approved = { state: 'approved', decision: { allow: true } };
 const blocked = { state: 'blocked_non_requestable', decision: { allow: false } };
 const denial = () => new ApiError(403, { code: 'permission.denied', message: 'workspace.admin required' });

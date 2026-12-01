@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../../lib/api/types';
 import { PermissionListNotice } from '../permission-list-notice';
@@ -26,4 +26,17 @@ it.each([
     if (message === expected) expect(screen.getByText(message)).toBeInTheDocument();
     else expect(screen.queryByText(message)).not.toBeInTheDocument();
   }
+});
+
+it('takes its look from layout, so a retry does not change the look (rq Q5)', () => {
+  const retry = { label: 'Retry list', run: vi.fn() };
+  const { rerender } = render(<PermissionListNotice layout="panel" admin={allowed} query={failed} empty copy={copy} retry={retry} />);
+  expect(screen.getByRole('alert')).toHaveClass('p-6');
+  expect(screen.getByRole('button', { name: 'Retry list' })).toBeInTheDocument();
+
+  rerender(<PermissionListNotice layout="inline" admin={allowed} query={ready} empty copy={copy} />);
+  expect(screen.getByText(copy.empty)).toHaveClass('px-5');
+  rerender(<PermissionListNotice layout="inline" admin={allowed} query={failed} empty copy={copy} />);
+  expect(screen.getByRole('alert')).not.toHaveClass('p-6');
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });

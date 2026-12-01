@@ -108,7 +108,7 @@ export function PermissionRequestsScreen({
           aria-labelledby={`permission-request-tab-${activeTab}`}
           data-testid="permission-requests-list"
         >
-          <PermissionListNotice admin={admin} query={listQuery} empty={visibleRequests.length === 0}
+          <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visibleRequests.length === 0}
             copy={{ loading: COPY.loading[lang], denied: COPY.denied[lang], error: COPY.error[lang], empty: COPY.empty[lang] }} />
           {visibleRequests.map((request) => (
             <PermissionRequestRow

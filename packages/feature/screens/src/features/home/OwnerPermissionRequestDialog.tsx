@@ -38,6 +38,7 @@ import {
 } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
+import { permissionCheckRootKey } from '../../lib/cross-system/usePermissionCheckBridge';
 
 export function OwnerPermissionRequestDialog({
   id,
@@ -184,7 +185,7 @@ function OwnerForm({
         qc.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(detail.id) }),
         qc.invalidateQueries({ queryKey: ['permission-requests', 'review'] }),
         qc.invalidateQueries({ queryKey: ['dashboard-summary'] }),
-        qc.invalidateQueries({ queryKey: ['permission-check'] }),
+        qc.invalidateQueries({ queryKey: permissionCheckRootKey }),
         qc.invalidateQueries({ queryKey: ['managed-system-scope'] }),
       ]);
     },
@@ -202,7 +203,7 @@ function OwnerForm({
           qc.invalidateQueries({ queryKey: permissionRequestsMineKey }),
           qc.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(detail.id) }),
           qc.invalidateQueries({ queryKey: ['permission-requests', 'review'] }),
-          qc.invalidateQueries({ queryKey: ['permission-check'] }),
+          qc.invalidateQueries({ queryKey: permissionCheckRootKey }),
           qc.invalidateQueries({ queryKey: ['managed-system-scope'] }),
           qc.invalidateQueries({ queryKey: ['dashboard-summary'] }),
         ]);
