@@ -41,15 +41,20 @@ export function addressStateReference(href: string): { path: string; id: string 
   return { path, id: ids.length === 1 && params.size === 1 ? ids[0] ?? '' : '' };
 }
 
-type Options = {
-  location: PlatformLocation;
-  store: AddressStateStore;
+export type AddressStatePolicy = {
   userId: string;
   canStore: (href: string) => boolean;
   samePath: (a: string, b: string) => boolean;
   isCurrent: () => boolean;
-  cacheLimits?: AddressCacheLimits;
 };
+
+type Options = {
+  location: PlatformLocation;
+  store: AddressStateStore;
+  userId: string;
+  deployment?: string;
+  cacheLimits?: AddressCacheLimits;
+} & (AddressStatePolicy | { getPolicy: () => AddressStatePolicy | undefined });
 
 function isOversizedV1(href: string): boolean {
   const query = href.indexOf('?');
@@ -57,6 +62,21 @@ function isOversizedV1(href: string): boolean {
   const params = new URLSearchParams(href.slice(query + 1));
   const versions = params.getAll('v');
   return versions.length === 1 && versions[0] === '1' && !params.has(ADDRESS_STATE_KEY);
+}
+
+function explicitV1Href(href: string) {
+  const query = href.indexOf('?');
+  if (query < 0) return href;
+  const search = href.slice(query + 1);
+  const params = new URLSearchParams(search);
+  return params.size > 0 && !params.has('v') ? href.slice(0, query) + '?v=1&' + search : href;
+}
+
+function isLogicalAddress(href: string) {
+  const path = addressPath(href);
+  if (isBoardPath(path) || isSharePath(path)) return false;
+  const explicit = explicitV1Href(href);
+  return isAddressStateHref(explicit) || isOversizedV1(explicit);
 }
 
 function isAcknowledged(row: AddressCacheRow | undefined) {
@@ -73,8 +93,9 @@ export function clearAddressStateCache(location: PlatformLocation, userId: strin
 }
 
 /** Translate writes at the browser boundary. Admission and all menus see logical addresses. */
-export function createAddressStateLocation({ location: base, store, userId, canStore, samePath, isCurrent, cacheLimits }: Options) {
-  const deployment = base.absoluteUrl('/');
+export function createAddressStateLocation(options: Options) {
+  const { location: base, store, userId, deployment = base.absoluteUrl('/'), cacheLimits } = options;
+  const getPolicy = 'getPolicy' in options ? options.getPolicy : () => options;
   const cache = createAddressStateCache(deployment, userId, cacheLimits);
   const owner = JSON.stringify([deployment, userId]);
   const inFlight = new Map<string, { pending: Promise<void>; controller: AbortController }>();
@@ -87,16 +108,45 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   let timer: ReturnType<typeof setTimeout> | undefined;
   let replacement: { id: string; readyAt: number } | undefined;
 
-  function resolved(raw: string) {
+  function livePolicy() {
+    const policy = getPolicy();
+    return !retired && policy?.userId === userId && policy.isCurrent() ? policy : undefined;
+  }
+
+  function isCurrent(policy: AddressStatePolicy) {
+    return livePolicy() === policy;
+  }
+
+  function admits(policy: AddressStatePolicy, href: string) {
+    return isCurrent(policy) && policy.canStore(href);
+  }
+
+  function allowsWrite(policy: AddressStatePolicy, href: string) {
+    return isCurrent(policy) && (policy.canStore(href) || !isLogicalAddress(href));
+  }
+
+  function resolved(raw: string, policy: AddressStatePolicy) {
     const ref = addressStateReference(raw);
     if (!ref || !ADDRESS_STATE_ID_PATTERN.test(ref.id)) return;
     const state = base.readState?.();
     const entry = isRecord(state) && state.apAddrOwner === owner && isRecord(state.apAddr) && state.apAddr.v === 1 ? state.apAddr.href : undefined;
     const matches = (href: unknown): href is string => isAddressStateHref(href)
-      && samePath(ref.path, addressPath(href)) && canStore(href) && addressStateId(href) === ref.id;
+      && policy.samePath(ref.path, addressPath(href)) && policy.canStore(href) && addressStateId(href) === ref.id;
     if (matches(entry)) return { id: ref.id, href: entry };
     const href = cache.get(ref.id)?.href;
     if (matches(href)) return { id: ref.id, href };
+  }
+
+  function read(policy: AddressStatePolicy | undefined) {
+    const raw = base.read();
+    if (raw === null) return null;
+    // During render, the caller supplies the snapshot for this render rather than the last commit.
+    if (!retired && policy?.userId === userId && policy.isCurrent()) {
+      const entry = resolved(raw, policy);
+      if (entry) return entry.href;
+      if (policy.canStore(raw)) return raw;
+    }
+    return isLogicalAddress(raw) ? addressPath(raw) : raw;
   }
 
   function schedule(delay: number) {
@@ -110,14 +160,16 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     for (const evicted of cache.set(id, row)) retries.delete(evicted);
   }
 
-  function enqueue(id: string, href: string, reason: 'observe' | 'commit' | 'open') {
+  function enqueue(policy: AddressStatePolicy, id: string, href: string, reason: 'observe' | 'commit' | 'open') {
+    if (!admits(policy, href)) return;
     const row = cache.get(id);
     const usedAt = Date.now();
     const pending = reason === 'commit' || (reason === 'observe' && (row?.pending === true || !isAcknowledged(row)));
     setRow(id, { href, usedAt, acknowledgedAt: reason === 'open' ? usedAt : row?.acknowledgedAt ?? null, pending });
   }
 
-  function send(id: string, href: string): Promise<void> {
+  function send(policy: AddressStatePolicy, id: string, href: string): Promise<void> {
+    const current = () => admits(policy, href);
     slots.used++;
     const controller = new AbortController();
     const { signal } = controller;
@@ -127,17 +179,16 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     const timeout = setTimeout(() => controller.abort(new Error('Address state put timed out')), PUT_TIMEOUT_MS);
     const request = Promise.resolve().then(() => {
       signal.throwIfAborted();
-      if (!active || !isCurrent()) throw new Error('Address state session ended');
+      if (!active || !current()) throw new Error('Address state session ended');
       return store.put(href, { id, signal });
     });
     const pending = Promise.race([request, aborted]).then(answer => {
       if (!answer.ok || answer.value.id !== id) throw new Error('Address state was not stored');
-      if (isCurrent() && active) {
-        const row = cache.get(id);
-        if (row?.href === href) setRow(id, { ...row, acknowledgedAt: Date.now(), pending: false });
-      }
+      if (!current() || !active) throw new Error('Address changed while storing');
+      const row = cache.get(id);
+      if (row?.href === href) setRow(id, { ...row, acknowledgedAt: Date.now(), pending: false });
     }).catch((error: unknown) => {
-      if (isCurrent() && active && cache.get(id)?.pending) {
+      if (current() && active && cache.get(id)?.pending) {
         const previous = retries.get(id);
         const delay = previous ? Math.min(MAX_RETRY_MS, previous.delay * 2) : INITIAL_RETRY_MS;
         retries.set(id, { delay, at: Date.now() + delay });
@@ -146,10 +197,11 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     }).finally(() => {
       clearTimeout(timeout);
     });
-    inFlight.set(id, { pending, controller });
+    const attempt = { pending, controller };
+    inFlight.set(id, attempt);
     // The logical put can fail before an uncooperative store settles its transport.
     void Promise.allSettled([request, pending]).then(() => {
-      inFlight.delete(id);
+      if (inFlight.get(id) === attempt) inFlight.delete(id);
       slots.used--;
       for (const notify of slots.onRelease) notify();
     });
@@ -167,8 +219,8 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     }
   }
 
-  async function confirmPut(entry: { id: string; href: string }, sameAddress: () => boolean) {
-    enqueue(entry.id, entry.href, 'observe');
+  async function confirmPut(policy: AddressStatePolicy, entry: { id: string; href: string }, sameAddress: () => boolean) {
+    enqueue(policy, entry.id, entry.href, 'observe');
     let cancel!: () => void;
     let timeout!: ReturnType<typeof setTimeout>;
     const deadline = new Promise<never>((_, reject) => {
@@ -177,14 +229,14 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     });
     cancelCopies.add(cancel);
     try {
-      while (active && isCurrent() && sameAddress()) {
+      while (active && admits(policy, entry.href) && sameAddress()) {
         if (isReadyToCopy(cache.get(entry.id))) return;
         const ongoing = inFlight.get(entry.id);
         if (ongoing && !ongoing.controller.signal.aborted) {
           return await Promise.race([ongoing.pending, deadline]);
         }
         if (!ongoing && slots.used < MAX_CONCURRENT_PUTS) {
-          return await Promise.race([send(entry.id, entry.href), deadline]);
+          return await Promise.race([send(policy, entry.id, entry.href), deadline]);
         }
         await waitForSlot(deadline);
       }
@@ -196,7 +248,8 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   }
 
   function flush() {
-    if (!active || !isCurrent()) return;
+    const policy = livePolicy();
+    if (!active || !policy) return;
     for (const id of retries.keys()) {
       if (!cache.get(id)?.pending) retries.delete(id);
     }
@@ -206,14 +259,14 @@ export function createAddressStateLocation({ location: base, store, userId, canS
     let next = Infinity;
     for (const { id, row } of cache.all()) {
       if (!row.pending || inFlight.has(id)) continue;
-      if (!isAddressStateHref(row.href) || !canStore(row.href) || id !== addressStateId(row.href)) {
+      if (!isAddressStateHref(row.href) || !policy.canStore(row.href) || id !== addressStateId(row.href)) {
         retries.delete(id);
         continue;
       }
       const ready = replacement?.id === id ? replacement.readyAt : retries.get(id)?.at ?? now;
       if (now < ready) next = Math.min(next, ready);
       else {
-        void send(id, row.href).catch(() => { /* The persisted entry remains queued with backoff. */ });
+        void send(policy, id, row.href).catch(() => { /* The persisted entry remains queued with backoff. */ });
         if (slots.used >= MAX_CONCURRENT_PUTS) return;
       }
     }
@@ -229,47 +282,48 @@ export function createAddressStateLocation({ location: base, store, userId, canS
 
   function observe() {
     replacement = undefined;
+    const policy = livePolicy();
     const raw = base.read();
-    const entry = raw === null ? undefined : resolved(raw);
+    if (raw === null || !policy) return;
+    const entry = resolved(raw, policy);
     if (!entry) return;
-    enqueue(entry.id, entry.href, 'observe');
+    enqueue(policy, entry.id, entry.href, 'observe');
     schedule(0);
   }
 
   function write(kind: 'push' | 'replace', href: string, options?: { keepFragment?: boolean; state?: unknown }) {
-    if (retired) return;
+    const policy = livePolicy();
+    if (!policy || !allowsWrite(policy, href)) return;
     const state = options?.state;
-    if (!isAddressStateHref(href) || !canStore(href)) {
+    const path = addressPath(href);
+    if (isBoardPath(path) || isSharePath(path) || !isAddressStateHref(href)) {
       if (kind === 'push') base.push(href, state);
       else base.replace(href, options);
       return;
     }
     const id = addressStateId(href);
-    const visible = addressPath(href) + '?' + ADDRESS_STATE_KEY + '=' + id;
+    const visible = path + '?' + ADDRESS_STATE_KEY + '=' + id;
     const sameVisible = base.read() === visible;
     const stamped = { ...(isRecord(state) ? state : {}), apAddr: { v: 1, href }, apAddrOwner: owner };
     if (kind === 'push') base.push(visible, stamped);
     else base.replace(visible, { ...options, state: stamped });
     // The same visible address may be restamped when bootstrapping guarded history.
-    if (sameVisible) return;
+    if (sameVisible || !admits(policy, href)) return;
 
     if (replacement && replacement.readyAt <= Date.now()) replacement = undefined;
     if (kind === 'replace' && replacement && replacement.id !== id && !inFlight.has(replacement.id)) {
       const old = cache.get(replacement.id);
-      if (old?.pending) setRow(replacement.id, { ...old, pending: false });
+      if (old?.pending && admits(policy, old.href)) setRow(replacement.id, { ...old, pending: false });
     }
     const previous = cache.get(id);
-    enqueue(id, href, 'commit');
+    enqueue(policy, id, href, 'commit');
     if (kind === 'replace' && !previous?.pending) replacement = { id, readyAt: Date.now() + COALESCE_MS };
     if (kind === 'push') replacement = undefined;
     schedule(0);
   }
 
   const location: PlatformLocation = {
-    read() {
-      const raw = base.read();
-      return raw === null ? null : resolved(raw)?.href ?? raw;
-    },
+    read: () => read(livePolicy()),
     push: (href, state) => write('push', href, { state }),
     replace: (href, options) => write('replace', href, options),
     ...(base.readState && { readState: () => base.readState?.() }),
@@ -279,9 +333,10 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   };
 
   function retire(actor: string) {
-    if (!active || !isCurrent() || actor !== userId) return;
+    const policy = livePolicy();
+    if (!active || !policy || actor !== userId) return;
     const raw = base.read();
-    const entry = raw === null ? undefined : resolved(raw);
+    const entry = raw === null ? undefined : resolved(raw, policy);
     const href = entry ? base.href(entry.href) : null;
     retired = true;
     stop();
@@ -293,39 +348,42 @@ export function createAddressStateLocation({ location: base, store, userId, canS
   const hidden = () => { if (document.visibilityState === 'hidden') flushNow(); };
   function stop() {
     active = false;
+    retries.clear();
     activeSessions.get(store)?.delete(retire);
     slots.onRelease.delete(onRelease);
     for (const cancel of cancelCopies) cancel();
     for (const { controller } of inFlight.values()) controller.abort();
+    // The next generation can issue its own put for this ID. The old transport still owns its shared slot.
+    inFlight.clear();
     clearTimeout(timer);
     window.removeEventListener('online', flushNow);
     document.removeEventListener('visibilitychange', hidden);
   }
 
   return {
-    location, store, observe, samePath, readVisible: () => base.read(),
+    location, store, observe, read, isCurrent, allowsWrite, readVisible: () => base.read(), clearCache: cache.clear,
     legacyHref(href: string) {
-      if (retired || base.read() !== href || !canStore(href)) return;
+      const policy = livePolicy();
+      if (!policy || base.read() !== href || !policy.canStore(href)) return;
       const query = href.indexOf('?');
       if (query < 0) return;
-      const search = href.slice(query + 1);
-      const params = new URLSearchParams(search);
-      const explicit = params.size > 0 && !params.has('v') ? href.slice(0, query) + '?v=1&' + search : href;
+      const explicit = explicitV1Href(href);
       if (isAddressStateHref(explicit) || (explicit !== href && isOversizedV1(explicit))) return explicit;
     },
-    rememberOpen(id: string, href: string) { if (!retired) enqueue(id, href, 'open'); },
+    rememberOpen(policy: AddressStatePolicy, id: string, href: string) { enqueue(policy, id, href, 'open'); },
     async ensureAddressStored() {
+      const policy = livePolicy();
       const raw = base.read();
+      if (raw === null || !active || !policy) throw new Error('No current state address');
       const fragment = base.readFragment?.() ?? '';
       const sameAddress = () => base.read() === raw && (base.readFragment?.() ?? '') === fragment;
-      const entry = raw === null ? undefined : resolved(raw);
-      if (raw === null || !active || !isCurrent()) throw new Error('No current state address');
+      const entry = resolved(raw, policy);
       if (!entry) {
-        if (canStore(raw) && isOversizedV1(raw)) return base.absoluteUrl(raw) + fragment;
+        if (isOversizedV1(raw) && admits(policy, raw)) return base.absoluteUrl(raw) + fragment;
         throw new Error('No current state address');
       }
-      if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(entry, sameAddress);
-      if (!active || !isCurrent() || !sameAddress()) throw new Error('Address changed while storing');
+      if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(policy, entry, sameAddress);
+      if (!active || !admits(policy, entry.href) || !sameAddress()) throw new Error('Address changed while storing');
       return base.absoluteUrl(raw) + fragment;
     },
     start() {

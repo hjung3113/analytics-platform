@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createAnalysisSelectionAvailability, subscribeToEmptyAvailability } from '../context/analysisSelectionAvailability';
 import { analysisSelectionParam, parseAnalysisSelection } from '../context/analysisSelectionCodec';
 import { NAVIGATION_URL_MAX_LENGTH } from '../context/shareLink';
+import { hiddenKeysOf } from '../context/hiddenState';
 import { menuAnalysisSelections, type LentSelectionWriter } from '../registry/analysis-selections';
 import { classifyMetricInit, sameMetricInit } from '../registry/metric-init';
 import { sameItems, useStable } from '../stable';
@@ -119,7 +120,7 @@ function registered(link: SelectionLinkResolution, menuId: string): RegisteredLi
  * the same rules run per screen.
  */
 export function useScreenState(app: AppValue, source: ScreenSource): { screen: ScreenState; sidebarSpace: SpaceDef | null; resolveEntryLink: (menuId: string, options?: LinkOptions) => RegisteredLink; initialSavedView: InitialSavedView | null } {
-  const { registry, location, adapter, session, user, can, canOpen, toast, accessibleSpaces, defaultRangeTo, equipmentAxes, isCurrentGeneration } = app.pub;
+  const { registry, location, adapter, session, user, can, canOpen, toast, accessibleSpaces, defaultRangeTo, equipmentAxes, isCurrentGeneration, addressStateMode } = app.pub;
   const { enters, usageSessionId, userIdRef, usageNav } = app.internal;
   const { matchRoute, menuById, safeReturnTo } = registry;
   const { url: visibleUrl, hidden, readAddress, navigation: pageNavigation, commit, go, mode, paneId, origin, mintCarry, myMenuVisit } = source;
@@ -251,7 +252,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     const before = trail.via;
     if (mode === 'main') trail.via = options?.via ?? null;
     let restoreHidden: readonly Pair[] | undefined;
-    if (mode === 'main' && !source.addressStateMode) {
+    if (mode === 'main' && !addressStateMode) {
       // The return link names only the visible address (ADR-0105): leaving with this screen as the origin parks its hidden pairs in the session, following the return link takes them back.
       const q = next.indexOf('?');
       if (q !== -1 && new URLSearchParams(next.slice(q + 1)).get(RETURN_TO_KEY) === stripDetailExpansion(visibleUrl)) { const owner = returnOwner(visibleUrl); if (owner !== null) rememberReturnHidden(stripDetailExpansion(visibleUrl), hidden ?? [], owner); }
@@ -262,7 +263,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     const moved = go(next, restoreHidden && restoreHidden.length > 0 ? { ...options, restoreHidden } : options);
     if (mode === 'main' && !moved) trail.via = before;
     return moved;
-  }, [go, mode, usageNav, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress, source.addressStateMode]);
+  }, [go, mode, usageNav, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress, addressStateMode]);
 
   // A deliberate global-Context change drops the manifest's contextResetKeys (e.g. the result-set page index)
   // from the page pairs in the SAME navigation — one history entry, so Back returns to the pre-change URL
@@ -539,7 +540,8 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   const applyMode = routeMenu?.query?.mode === 'apply';
   const draftPage = useMemo(() => applyMode && chartChannels ? page.filter(([key]) => !chartChannels.has(key)) : page, [applyMode, page, chartChannels]);
   const draftExtras = applyMode ? declared.parsed?.extras ?? extras : extras;
-  const { queryDraft, queryHistory } = useScreenDraft({ keepPageOrder: source.addressStateMode, store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
+  const hiddenKeys = hiddenKeysOf(routeMenu, { mode, addressStateMode });
+  const { queryDraft, queryHistory } = useScreenDraft({ hiddenKeys, store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
     global, page: draftPage, extras: draftExtras, extraContextReset: chartKeys, defaultRangeTo, scope: scopeView, adapter, axes: equipmentAxes, can, invalid: routeContractError !== null || rejectedLevel >= 0, badDrillFormat,
     commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) });
   const materializeDefault = useCallback((href: string) => commitState(href, 'replace', { materialize: true }), [commitState]);

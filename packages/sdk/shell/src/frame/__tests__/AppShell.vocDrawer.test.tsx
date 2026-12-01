@@ -122,6 +122,42 @@ describe('rail button (S3)', () => {
 });
 
 describe('chips and the frozen Context (S2, S4)', () => {
+  it('drops a frozen state-address attachment when the Registry revokes its menu', () => {
+    window.history.replaceState(null, '', '/mars/home?v=1&q=private');
+    const session = testSession(['platform:view']);
+    const adapter = testAdapter({ session: () => session });
+    const restricted = createRegistry({
+      spaces: [testSpace({ id: spaceId('mars'), label: { ko: '분석', en: 'Analytics' }, homeMenuId: 'home' })],
+      groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      menus: [{ ...menu('home', '홈', '/', ['focus', 'granularity', 'q']), permission: 'console:access' }, menu('other', '다른 화면', '/other', [])],
+    });
+    const addressStates = { open: async () => ({ ok: false, reason: 'unavailable' } as const), put: async () => ({ ok: false, reason: 'unavailable' } as const) };
+    const tree = (reg: typeof registry) =>
+      <I18nProvider><PlatformProvider adapter={adapter} registry={reg} slots={SLOTS} addressMode="state" addressStates={addressStates}>
+        <AppShell><Screen /></AppShell>
+      </PlatformProvider></I18nProvider>;
+    const mounted = render(tree(registry));
+    openDrawer();
+    expect(within(drawer()).getByRole('button', { name: '화면: 분석 · 홈 제거' })).toBeInTheDocument();
+    expect(last().context.href).toContain('q=private');
+    fireEvent.change(within(drawer()).getByLabelText('내용'), { target: { value: 'draft' } });
+    mounted.rerender(tree(restricted));
+    expect(within(drawer()).queryAllByRole('button', { name: /^화면: / })).toHaveLength(0);
+    expect(within(drawer()).queryByText('private')).toBeNull();
+    expect(last().context.href).toBeNull();
+    expect(last().context.items).not.toContainEqual(expect.objectContaining({ id: 'page:q' }));
+    mounted.rerender(tree(registry));
+    expect(within(drawer()).queryAllByRole('button', { name: /^화면: / })).toHaveLength(0);
+    expect(last().context.href).toBeNull();
+    expect(within(drawer()).getByLabelText('내용')).toHaveValue('draft');
+  });
+
+  it('shows the board source chip when opened on the analysis board', () => {
+    mount('/board');
+    openDrawer();
+    expect(within(drawer()).getByRole('button', { name: '화면: 분석 보드 제거' })).toBeInTheDocument();
+  });
+
   it('removing chips drops them from items and from the attached address, which is built from the frozen Context', async () => {
     mount('/?v=1&granularity=day&q=x&scopeId=MEM&selectedEquipmentIds=e1&selectedEquipmentIds=e2');
     fireEvent.click(screen.getByRole('button', { name: '상세 열기' }));

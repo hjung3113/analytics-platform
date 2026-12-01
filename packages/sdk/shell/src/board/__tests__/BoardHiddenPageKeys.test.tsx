@@ -13,7 +13,7 @@ import '../BoardHost';
 import { BOARD_LAYOUT_ENGINE_KEY } from '../layoutEngine';
 import { legacyBoard as boardOf, legacySheet as sheet, seedLegacy as seed, storedLegacy as stored } from '../__fixtures__/legacyBoard';
 import { OpenInBoardAction } from '../OpenInBoardAction';
-import { resetBoardPresentationForTests } from '../boardPresentation';
+import { resetBoardPresentationForTests, useBoardPresentation, useBoardPresentationSync } from '../boardPresentation';
 
 /** Hidden page keys (ADR-0105) on the board (#2062): the pane and the return path keep them; the address bar never shows them. */
 const features = { export: false, savedView: false, annotate: false, compare: false, board: true };
@@ -58,6 +58,34 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('board and hidden page keys (#2062, ADR-0105)', () => {
+  it('forgets a denied board return address even if permission is restored before leaving the board', () => {
+    window.history.replaceState(null, '', '/mars/alpha?v=1&filter=private');
+    const session = testSession(['platform:view']);
+    const adapter = testAdapter({ session: () => session });
+    const restricted = createRegistry({
+      spaces: [testSpace({ homeMenuId: 'home' })],
+      groups: [{ id: groupId('equipment'), label: { ko: '그룹', en: 'Group' }, icon: House, space: spaceId('mars') }],
+      menus: [
+        { ...entry('home', '/', { features: { ...features, board: false }, pageKeys: [], hiddenPageKeys: [] }), primary: true },
+        { ...entry('alpha', '/alpha'), permission: 'console:access' },
+      ],
+    });
+    function BoardControls() {
+      useBoardPresentationSync();
+      const board = useBoardPresentation();
+      return <><button type="button" onClick={board.open}>Open</button><button type="button" onClick={() => board.minimize('Minimized')}>Minimize</button></>;
+    }
+    const view = (reg: typeof registry) => <I18nProvider><PlatformProvider adapter={adapter} registry={reg}><BoardControls /></PlatformProvider></I18nProvider>;
+    const mounted = render(view(registry));
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(window.location.pathname).toBe('/board');
+    mounted.rerender(view(restricted));
+    mounted.rerender(view(registry));
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(window.location.pathname).toBe('/mars/home');
+    expect(window.history.state?.apHidden).toBeUndefined();
+  });
+
   it('분석 보드에 열기…: the pane query holds the hidden pair and not the detail expansion', async () => {
     seed(boardOf([sheet('a')]));
     mount('/mars/alpha?tab=x&filter=a&expand=1');

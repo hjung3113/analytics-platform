@@ -35,20 +35,23 @@ export function freezeVocContext(input: VocFreezeInput, removed: ReadonlySet<str
   const { route, global, registry } = input;
   // The error chips are attached (unlike `spaceId`/`menuId`) and each is removed on its own; the trace chip also drops `traceId`.
   const error = input.error;
+  const errorMenuId = route === null || removed.has('error-menu') ? null : error?.menuId ?? null;
   const errorItems: VocComposeContextItem[] = error === undefined ? [] : [
     ...removed.has('trace') ? [] : [{ id: 'trace', label: text.trace, value: error.traceId }],
-    ...removed.has('error-menu') || error.menuId === null || error.menuLabel === null ? [] : [{ id: 'error-menu', label: text.errorMenu, value: error.menuLabel }],
+    ...errorMenuId === null || error.menuLabel === null ? [] : [{ id: 'error-menu', label: text.errorMenu, value: error.menuLabel }],
   ];
   const errorIds = {
     traceId: error === undefined || removed.has('trace') ? null : error.traceId,
-    errorMenuId: error === undefined || removed.has('error-menu') ? null : error.menuId,
+    errorMenuId,
   };
+  if (input.platformScreen === 'board' || route === null) {
+    const showBoardChip = input.platformScreen === 'board' && !removed.has('menu');
+    const items = showBoardChip ? [{ id: 'menu', label: text.screen, value: text.board }, ...errorItems] : errorItems;
+    return { items, href: null, spaceId: null, menuId: null, carried: {}, ...errorIds };
+  }
   // `returnTo` is navigation state (the way back), not screen Context: it is neither a chip nor part of the attached address (#760).
   const page = withoutReturnTo(input.page);
   const basis = global.membershipBasis === 'asOf' ? ` · ${input.asOf}` : '';
-  if (input.platformScreen === 'board' || route === null) {
-    return { items: [...removed.has('menu') ? [] : [{ id: 'menu', label: text.screen, value: text.board }], ...errorItems], href: null, spaceId: null, menuId: null, carried: {}, ...errorIds };
-  }
   const space = registry.spaceOf(route.menu);
   const menuLabel = route.menu.label[input.lang];
   const items: VocComposeContextItem[] = removed.has('menu') ? [] : [{ id: 'menu', label: text.screen, value: space === null ? menuLabel : `${space.label[input.lang]} · ${menuLabel}` }];
