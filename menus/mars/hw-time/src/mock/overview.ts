@@ -1,6 +1,6 @@
 import { equipmentWithType, moduleTypesOf, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
 /** Deterministic server-side synthetic averages and runs, never real equipment names or observations. */
-import { formatDateTime, normalizeSet, parseDateTime, type GlobalContext } from '@ap/contracts';
+import { formatDateTime, isEquipmentId, normalizeSet, parseDateTime, type GlobalContext } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
 import {
   HW_TIME_LENT_EQUIPMENT_LIMIT, hwTimeOverview, verdictCodec, validPanelDate,
@@ -213,7 +213,7 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
       const { equipmentId, equipmentIds } = params;
       if (equipmentIds !== undefined) {
         if (equipmentId !== undefined || !Array.isArray(equipmentIds) || !equipmentIds.length || equipmentIds.length > HW_TIME_LENT_EQUIPMENT_LIMIT
-          || equipmentIds.some(id => typeof id !== 'string')) return 'Invalid equipmentIds';
+          || equipmentIds.some(id => !isEquipmentId(id))) return 'Invalid equipmentIds';
         let ids: string[];
         try {
           ids = normalizeSet(equipmentIds, 'equipmentIds');
@@ -226,7 +226,7 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
         }
       }
       if (equipmentId !== undefined) {
-        if (typeof equipmentId !== 'string') return 'Invalid equipmentId';
+        if (!isEquipmentId(equipmentId)) return 'Invalid equipmentId';
         try {
           normalizeSet([equipmentId], 'equipmentId');
         } catch {

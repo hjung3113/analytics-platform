@@ -1,4 +1,5 @@
 export const PACKAGE_NAME = '@eqv/core';
+export { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN, equipmentIdSchema } from './equipment-id.js';
 export { siteWallClockSchema, wallClockToMillis, millisToWallClock, diagnoseWallClock, parseWallClockRange, type SiteWallClock, type WallClockDiagnosis, type WallClockRange } from './site-wall-clock.js';
 
 export { MATERIAL_KINDS, PHYSICAL_INTERFACE_KINDS, LAYOUT_SCHEMA_VERSION, layoutDocumentSchema, idSchema } from './layout/schema.js';

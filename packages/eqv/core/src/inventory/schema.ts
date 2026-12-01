@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { equipmentIdSchema } from '../equipment-id.js';
 import { occurrenceSchema } from '../occurrence/schema.js';
 import { siteWallClockSchema } from '../site-wall-clock.js';
 
@@ -14,7 +15,7 @@ const inventoryAliasSchema = z.strictObject({
   isRobot: z.boolean().optional(),
 });
 export const observedInventorySchema = z.strictObject({
-  equipmentId: z.string().min(1),
+  equipmentId: equipmentIdSchema,
   from: siteWallClockSchema,
   to: siteWallClockSchema,
   aliases: z.array(inventoryAliasSchema).describe('Sorted by alias in code-unit order; one reference per Occurrence per alias.'),
@@ -25,7 +26,7 @@ export type InventoryAlias = z.infer<typeof inventoryAliasSchema>;
 export type ObservedInventory = z.infer<typeof observedInventorySchema>;
 
 export const aliasMetadataFileSchema = z.strictObject({
-  schemaVersion: z.literal('0.4'), equipmentId: z.string().min(1),
+  schemaVersion: z.literal('0.4'), equipmentId: equipmentIdSchema,
   aliases: z.array(z.strictObject({
     alias: z.string().min(1), moduleType: z.string().min(1).optional(),
     isPort: z.boolean().optional(), isRobot: z.boolean().optional(),

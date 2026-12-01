@@ -917,9 +917,9 @@ describe('equipment registration', () => {
     const id = within(dialog).getByLabelText(/설비 ID/);
     fireEvent.change(id, { target: { value: 'eq new' } });
     // Not on every keystroke (UX-11): the rule shows after the field is left, in a polite live region.
-    expect(within(dialog).queryByText(/영문·숫자로 시작/)).toBeNull();
+    expect(within(dialog).queryByText(/영문·숫자 10자 이내/)).toBeNull();
     fireEvent.blur(id);
-    const error = within(dialog).getByText('영문·숫자로 시작하고 영문·숫자와 . _ - 만 씁니다.');
+    const error = within(dialog).getByText('영문·숫자 10자 이내');
     expect(error.getAttribute('aria-live')).toBe('polite');
     expect(id.getAttribute('aria-describedby')).toBe(error.id);
     expect(within(dialog).getByRole('button', { name: '등록' }).hasAttribute('disabled')).toBe(true);

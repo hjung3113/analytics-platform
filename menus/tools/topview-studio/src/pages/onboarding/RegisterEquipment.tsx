@@ -73,7 +73,7 @@ function RegisterEquipmentDialog({ rows, onClose }: { rows: readonly FleetRowDto
       </DialogHeader>
       <form noValidate id="register-equipment-form" className="space-y-3" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} aria-busy={run.pending || undefined} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <div className="space-y-1"><FieldLabel htmlFor="register-equipment-id" required>설비 ID</FieldLabel>
-          <Input ref={idInput} inputSize="toolbar" id="register-equipment-id" autoComplete="off" spellCheck={false} placeholder="eq-001" value={equipmentId} disabled={run.pending}
+          <Input ref={idInput} inputSize="toolbar" id="register-equipment-id" autoComplete="off" spellCheck={false} placeholder="PM01" value={equipmentId} disabled={run.pending}
             aria-invalid={shownIdProblem ? true : undefined} aria-describedby={shownIdProblem ? 'register-equipment-id-error' : undefined}
             onChange={(event) => setEquipmentId(event.target.value)} onBlur={() => setIdTouched(true)} />
           <p id="register-equipment-id-error" aria-live="polite" className="text-xs text-text-danger">{shownIdProblem ?? ''}</p></div>

@@ -4,7 +4,7 @@
  * `@eqv/core`, which mock code may not import). Three synthetic equipment: `eq-synth-01` published (no stored Baseline Inventory, so
  * Drift is unknown) with a staged reprocessed window, `eq-synth-02` with rules but no Layout draft, `eq-synth-03` with no window.
  */
-import type { FleetStatusCode, JsonDocument, SampleWindowRow, ScopeLevel } from '../endpoints';
+import { isEquipmentId, type FleetStatusCode, type JsonDocument, type SampleWindowRow, type ScopeLevel } from '../endpoints';
 import { drafts, mockId, resetStudioMock, stamp } from './store';
 import bindingsSeed from './onboarding/bindings.json';
 import dictionariesSeed from './onboarding/dictionaries.json';
@@ -46,7 +46,7 @@ export function scopeKey(params: { level: ScopeLevel; vendorId?: string | undefi
     case 'global': return 'global';
     case 'maker': return params.vendorId ? `maker/${params.vendorId}` : null;
     case 'model': return params.vendorId && params.modelId ? `model/${params.vendorId}/${params.modelId}` : null;
-    case 'equipment': return params.equipmentId ? `equipment/${params.equipmentId}` : null;
+    case 'equipment': return isEquipmentId(params.equipmentId) ? `equipment/${params.equipmentId}` : null;
   }
 }
 
