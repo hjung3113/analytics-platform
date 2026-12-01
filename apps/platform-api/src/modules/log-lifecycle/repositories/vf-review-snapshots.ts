@@ -1,0 +1,93 @@
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+
+import { executionRequests, ruleResults, vfReviewItems, vfReviewSnapshots } from '../../../db/schema/log-lifecycle.js';
+import type { Tx } from '../../../db/tx.js';
+import { ref, type Viewer } from '../../log-knowledge/index.js';
+import type { VfReviewSnapshotBody } from '../domain/vf-review-snapshot.js';
+import { requestVisibleSql } from './access-visibility.js';
+
+const snapshots = vfReviewSnapshots;
+const items = vfReviewItems;
+
+export type VfReviewSnapshotRow = typeof snapshots.$inferSelect;
+export type VfReviewItemRow = typeof items.$inferSelect;
+
+type VfReviewAdmission =
+  | { kind: 'access_lost' }
+  | { kind: 'unpublished' }
+  | { kind: 'published'; snapshot: VfReviewSnapshotRow };
+
+/** Under the request lock, judge Round access and publication in the same statement.
+ * Prefer the requested revision for replay. The root witnesses any other publication.
+ */
+export async function readVfReviewAdmission(
+  tx: Tx, viewer: Viewer, requestId: string, verdictRevision: string | null,
+): Promise<VfReviewAdmission> {
+  const matchesRevision = sql`${snapshots.verdictRevision} = ${verdictRevision}`;
+  const [row] = await tx.select({ snapshot: snapshots }).from(executionRequests)
+    .leftJoin(snapshots, and(
+      eq(snapshots.workspaceId, executionRequests.workspaceId), eq(snapshots.requestId, executionRequests.id),
+      or(matchesRevision, isNull(snapshots.predecessorVerdictRevision)),
+    ))
+    .where(and(
+      eq(executionRequests.workspaceId, viewer.workspaceId), eq(executionRequests.id, requestId),
+      requestVisibleSql(viewer, ref(executionRequests.id)),
+    ))
+    .orderBy(desc(matchesRevision))
+    .limit(1);
+  if (!row) return { kind: 'access_lost' };
+  if (!row.snapshot) return { kind: 'unpublished' };
+  return { kind: 'published', snapshot: row.snapshot };
+}
+
+/** The tip of the publication chain, under the original Round's current ACL. */
+export async function currentVfReviewSnapshot(tx: Tx, viewer: Viewer, requestId: string): Promise<VfReviewSnapshotRow | null> {
+  const [row] = await tx.select().from(snapshots).where(and(
+    eq(snapshots.workspaceId, viewer.workspaceId), eq(snapshots.requestId, requestId),
+    requestVisibleSql(viewer, ref(snapshots.requestId)),
+    sql`not exists (
+      select 1 from log_lifecycle.vf_review_snapshot successor
+      where successor.workspace_id = ${snapshots.workspaceId}
+        and successor.request_id = ${snapshots.requestId}
+        and successor.predecessor_verdict_revision = ${snapshots.verdictRevision}
+    )`,
+  ));
+  return row ?? null;
+}
+
+/** Items from one pinned revision, returned in their submission order. */
+export async function vfReviewItemsById(
+  tx: Tx, viewer: Viewer, target: { requestId: string; verdictRevision: string; itemIds: readonly string[] },
+): Promise<VfReviewItemRow[]> {
+  if (target.itemIds.length === 0) return [];
+  return tx.select().from(items).where(and(
+    eq(items.workspaceId, viewer.workspaceId), eq(items.requestId, target.requestId),
+    eq(items.verdictRevision, target.verdictRevision),
+    inArray(items.itemId, [...target.itemIds]),
+    requestVisibleSql(viewer, ref(items.requestId)),
+  )).orderBy(asc(items.ordinal));
+}
+
+export async function vfSnapshotRuleLinks(tx: Tx, workspaceId: string, attemptId: string, body: VfReviewSnapshotBody) {
+  const ids = [...new Set(body.items.flatMap((item) => item.ruleResultIds ?? []))];
+  if (ids.length === 0) return [];
+  const rows = await tx.select({ id: ruleResults.id }).from(ruleResults).where(and(
+    eq(ruleResults.workspaceId, workspaceId), eq(ruleResults.attemptId, attemptId), inArray(ruleResults.id, ids),
+  ));
+  const found = new Set(rows.map((row) => row.id));
+  return body.items.flatMap((item, i) => (item.ruleResultIds ?? []).flatMap((id, j) =>
+    found.has(id) ? [] : [{ path: ['items', i, 'ruleResultIds', j], code: 'not_in_attempt' }],
+  ));
+}
+
+export async function insertVfReviewSnapshot(
+  tx: Tx, key: { workspaceId: string; requestId: string; attemptId: string }, body: VfReviewSnapshotBody, payloadDigest: string,
+): Promise<void> {
+  const publication = { workspaceId: key.workspaceId, requestId: key.requestId, verdictRevision: body.verdictRevision };
+  await tx.insert(snapshots).values({
+    ...publication, attemptId: key.attemptId, snapshotDigest: body.snapshotDigest, payloadDigest, itemCount: body.items.length,
+  });
+  if (body.items.length > 0) {
+    await tx.insert(items).values(body.items.map((item, ordinal) => ({ ...publication, ...item, ordinal })));
+  }
+}
