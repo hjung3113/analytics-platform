@@ -121,7 +121,8 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
     return { ...defined(rows[0]), audit: (await audit(id)).rowCount };
   }
   const noWrite = { decisions: 0, pointers: 0, receipts: 0, audit: 0 };
-  const close = (id: string) => sql("update log_lifecycle.validation_round set status = 'closed', closed_at = now(), closed_by = $2, updated_by = $2, updated_at = now(), row_version = row_version + 1 where id = $1", [id, admin.id]);
+  const closeRoundSql = "update log_lifecycle.validation_round set status = 'closed', closed_at = now(), closed_by = $2, updated_by = $2, updated_at = now(), row_version = row_version + 1 where id = $1";
+  const close = (id: string) => sql(closeRoundSql, [id, admin.id]);
 
   beforeAll(async () => {
     runtime = createDb(appUrl);
@@ -294,9 +295,11 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
 
   async function whileLocked<T>(
     lockSql: string, args: unknown[], waiters: number, send: () => Promise<T>, whileWaiting?: () => Promise<unknown>,
+    settlement: 'commit' | 'rollback' = 'rollback',
   ): Promise<T> {
     const lock = await migrate.pool.connect();
     let responses: Promise<T> | undefined;
+    let finish: 'commit' | 'rollback' = 'rollback';
     try {
       await lock.query('begin');
       const holder = await lock.query('select pg_backend_pid() as pid');
@@ -311,10 +314,14 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
         expect(waiting.rowCount).toBe(waiters);
       }, { timeout: LOCK_OBSERVATION_MS, interval: 20 });
       await whileWaiting?.();
+      finish = settlement;
     } finally {
-      await lock.query('rollback');
-      lock.release();
-      await responses;
+      try {
+        await lock.query(finish);
+      } finally {
+        lock.release();
+        await responses;
+      }
     }
     return defined(responses);
   }
@@ -376,6 +383,34 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
       }
     },
   );
+
+  it.each([
+    {
+      name: 'returns round_closed after waiting for a Round close to commit',
+      revoke: false,
+      expected: { outcome: 'invalid', fieldErrors: [{ path: ['requestId'], code: 'round_closed' }] },
+    },
+    {
+      name: 'returns forbidden when the decision grant is revoked during the Round lock wait',
+      revoke: true,
+      expected: { outcome: 'forbidden' },
+    },
+  ])('$name', async ({ revoke, expected }) => {
+    const { roundId, requestId } = await fixture();
+    const decider = await person('user');
+    await grant(decider);
+    const payload = body(input(requestId));
+    const revokeGrant = async () => {
+      const removed = await sql('delete from permission.permission_grants where workspace_id = $1 and actor_id = $2 and capability = $3',
+        [workspaceId, decider.id, capability]);
+      expect(removed.rowCount).toBe(1);
+    };
+    // The uncommitted close holds the Round lock. Revocation must win over reporting the closed Round.
+    const result = await whileLocked(closeRoundSql, [roundId, admin.id], 1,
+      () => answer(payload, decider.headers), revoke ? revokeGrant : undefined, 'commit');
+    expect(result).toMatchObject({ ...expected, data: null, version: null, replayed: false });
+    expect(await counts(requestId, payload.idempotencyKey)).toEqual(noWrite);
+  });
 
   it('reads only the current pointer under Round ACL and keeps the decision history immutable', async () => {
     const { requestId, modelId } = await fixture();

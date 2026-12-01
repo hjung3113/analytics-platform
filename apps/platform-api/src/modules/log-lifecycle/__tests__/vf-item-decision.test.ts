@@ -57,6 +57,15 @@ describe('VF decision digest', () => {
       decisionId: 'synthetic-decision-001', actorId: 'synthetic-reviewer', previousDecisionId: null,
     })).toBe('8689fc64998d90f4e2efb3451b4b000f9918644411c966c063d4274389aa9031');
   });
+
+  it('includes supersedes_decision_id in the version-2 decision digest', () => {
+    const submission = { ...vector, requestId: 'synthetic-run-001', expectedVersion: 1, choice: 'reject' } as const;
+    const identity = { decisionId: 'synthetic-decision-002', actorId: 'synthetic-reviewer' };
+    expect(vfDecisionDigest(submission, { ...identity, previousDecisionId: 'synthetic-decision-001' }))
+      .toBe('fdc1b77a0570e1efb816933a4c7cb70190f92ea019f2541376c5870649d002ef');
+    expect(vfDecisionDigest(submission, { ...identity, previousDecisionId: null }))
+      .toBe('a262e5ad2bd9224a06d963e93c80029ce9523020b07202d2a0acf983c79ad6e8');
+  });
 });
 
 describe('VF decision precedence after ID admission', () => {
