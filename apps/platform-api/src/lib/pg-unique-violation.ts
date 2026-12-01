@@ -21,8 +21,3 @@ export function isDeadlock(error: unknown): boolean {
   return pgError(error)?.code === '40P01';
 }
 
-/** A statement sent on a transaction an earlier error aborted (`25P02`): nothing more can be read on it. */
-export function isTransactionAborted(error: unknown): boolean {
-  return pgError(error)?.code === '25P02';
-}
-
