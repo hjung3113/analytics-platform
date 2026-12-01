@@ -26,17 +26,17 @@ it('offers Details only for the observed equipment–Module cell', async () => {
     const { moduleType } = request.params as { moduleType: string };
     if (moduleType !== 'PM') return result;
     const matrix = fixtureMatrix(moduleType);
-    return { ...result, data: { ...matrix, cells: matrix.cells.filter(cell => cell.equipmentId !== 'MEM-PHOTO-0105' || cell.moduleId !== 'PM1') } };
+    return { ...result, data: { ...matrix, cells: matrix.cells.filter(cell => cell.equipmentId !== 'PHOTO0105' || cell.moduleId !== 'PM1') } };
   });
 
   const panel = within(screen.getByRole('region', { name: 'panel heatmap' }));
   fireEvent.click(await panel.findByRole('button', { name: '표로 보기' }));
   const table = within(panel.getByRole('table'));
-  const omitted = table.getByRole('row', { name: /PM1 MEM-PHOTO-0105/ });
-  const measured = table.getByRole('row', { name: /PM1 MEM-PHOTO-0103/ });
+  const omitted = table.getByRole('row', { name: /PM1 PHOTO0105/ });
+  const measured = table.getByRole('row', { name: /PM1 PHOTO0103/ });
   const details = within(measured).getByRole('button', { name: '상세' });
   expect((details as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(details);
-  await waitFor(() => expect(new URLSearchParams(window.location.search).get('row')).toBe('MEM-PHOTO-0103 · PM1'));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('row')).toBe('PHOTO0103 · PM1'));
   expect(within(omitted).queryByRole('button', { name: '상세' })).toBeNull();
 });

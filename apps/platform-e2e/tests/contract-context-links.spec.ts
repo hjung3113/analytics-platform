@@ -277,21 +277,21 @@ test.describe('목적지 단건 조회 (06 §6.2, §22)', () => {
     const panel = page.getByRole('tabpanel'); // Radix mounts only the active tab's content
 
     // 1. Granted room (PHOTO): the URL id's own row renders on both surfaces, and the inherited Selection stays untouched in the URL.
-    // MEM-PHOTO-0105 (the inherited Selection) shares model Lithius-Pro; its stgroup STG-PHOTO-B is the row that must not render.
-    await page.goto('/mars/equipment-detail/MEM-PHOTO-0103?v=1&scopeId=MEM&selectedEquipmentIds=MEM-PHOTO-0105');
-    await expect(header.getByText('MEM-PHOTO-0103')).toBeVisible();
-    await expect(panel.getByText('MEM-PHOTO-0103')).toBeVisible();
+    // PHOTO0105 (the inherited Selection) shares model Lithius-Pro; its stgroup STG-PHOTO-B is the row that must not render.
+    await page.goto('/mars/equipment-detail/PHOTO0103?v=1&scopeId=MEM&selectedEquipmentIds=PHOTO0105');
+    await expect(header.getByText('PHOTO0103')).toBeVisible();
+    await expect(panel.getByText('PHOTO0103')).toBeVisible();
     await expect(panel.getByText('STG-PHOTO-A')).toBeVisible();
     await expect(page.getByRole('main').locator('[aria-busy="true"]')).toHaveCount(0);
-    expect(query(page).get('selectedEquipmentIds')).toBe('MEM-PHOTO-0105');
+    expect(query(page).get('selectedEquipmentIds')).toBe('PHOTO0105');
     await expect(page.getByRole('main')).not.toContainText('STG-PHOTO-B');
     await evidence(page, testInfo, 'entity-room-granted');
 
     // 2. Same site, ungranted room (DIFF): the site grant holds, but the row's room is re-checked server-side — on both surfaces.
     // The heading shows the URL id, which contains DIFF, so the leak check uses model/stgroup/maker instead of the room token.
-    await page.goto('/mars/equipment-detail/MEM-DIFF-0176?v=1&scopeId=MEM');
+    await page.goto('/mars/equipment-detail/DIFF0176?v=1&scopeId=MEM');
     await expectScopeValid(page, 'MEM · 메모리');
-    await expect(mainHeading(page)).toHaveText('MEM-DIFF-0176'); // the URL id, not a fetched field
+    await expect(mainHeading(page)).toHaveText('DIFF0176'); // the URL id, not a fetched field
     await expect(header.getByText('위 안내 참고(권한 없음)', { exact: true })).toBeVisible();
     await header.getByRole('button', { name: '기술 정보' }).click(); // the server's sentence is folded (#1940)
     await expect(header.getByText('No grant for equipment')).toBeVisible();
@@ -574,7 +574,7 @@ test.describe('returnTo 복귀 (06 §22)', () => {
   });
 
   test('앱 밖을 가리키는 returnTo는 따르지 않고 상위 메뉴로 돌아간다', async ({ page }, testInfo) => {
-    await page.goto(`/mars/equipment-detail/EQ-X?v=1&scopeId=MEM&returnTo=${encodeURIComponent('https://example.com/phish')}`);
+    await page.goto(`/mars/equipment-detail/EQX?v=1&scopeId=MEM&returnTo=${encodeURIComponent('https://example.com/phish')}`);
     const back = (await headerMore(page)).getByRole('link', { name: '← 설비 마스터' });
     await expect(back).toBeVisible();
     const href = await back.getAttribute('href');
@@ -585,7 +585,7 @@ test.describe('returnTo 복귀 (06 §22)', () => {
 });
 
 test.describe('드릴다운 (06 §6.4, §12.7, §22, ADR-0025)', () => {
-  const STEP = `${PRODUCTIVITY}&drillRoom=PHOTO&drillStgroup=STG-PHOTO-A&drillEquipment=MEM-PHOTO-0103`;
+  const STEP = `${PRODUCTIVITY}&drillRoom=PHOTO&drillStgroup=STG-PHOTO-A&drillEquipment=PHOTO0103`;
 
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -609,8 +609,8 @@ test.describe('드릴다운 (06 §6.4, §12.7, §22, ADR-0025)', () => {
     expect(query(page).get('drillRoom')).toBe('PHOTO');
 
     await page.getByRole('button', { name: 'STG-PHOTO-A 들어가기' }).click();
-    await page.getByRole('button', { name: 'MEM-PHOTO-0103 들어가기' }).click();
-    await expect.poll(() => query(page).get('drillEquipment')).toBe('MEM-PHOTO-0103');
+    await page.getByRole('button', { name: 'PHOTO0103 들어가기' }).click();
+    await expect.poll(() => query(page).get('drillEquipment')).toBe('PHOTO0103');
     await evidence(page, testInfo, 'drill-step-3');
     await page.goBack();
     await expect.poll(() => query(page).has('drillEquipment')).toBe(false);
@@ -665,15 +665,15 @@ test.describe('드릴다운 (06 §6.4, §12.7, §22, ADR-0025)', () => {
     await page.goto(STEP);
     await expectScopeValid(page, 'MEM · 메모리');
     await page.getByRole('link', { name: '설비 상세로' }).click();
-    await expect(page).toHaveURL(/\/mars\/equipment-detail\/MEM-PHOTO-0103/);
-    const back = page.getByRole('main').locator('[data-platform-page-body] > [data-return-row]:first-child').getByRole('link', { name: '← 생산성 개요로 돌아가기 (PHOTO › STG-PHOTO-A › MEM-PHOTO-0103)', exact: true });
+    await expect(page).toHaveURL(/\/mars\/equipment-detail\/PHOTO0103/);
+    const back = page.getByRole('main').locator('[data-platform-page-body] > [data-return-row]:first-child').getByRole('link', { name: '← 생산성 개요로 돌아가기 (PHOTO › STG-PHOTO-A › PHOTO0103)', exact: true });
     await expect(back).toBeVisible();
     await evidence(page, testInfo, 'drill-equipment-return');
     await back.click();
     await expect.poll(() => query(page).get('drillRoom')).toBe('PHOTO');
     expect(query(page).get('drillStgroup')).toBe('STG-PHOTO-A');
-    expect(query(page).get('drillEquipment')).toBe('MEM-PHOTO-0103');
-    await expect(page.getByRole('dialog')).toContainText('MEM-PHOTO-0103');
+    expect(query(page).get('drillEquipment')).toBe('PHOTO0103');
+    await expect(page.getByRole('dialog')).toContainText('PHOTO0103');
     await evidence(page, testInfo, 'drill-slot-restored');
   });
 

@@ -19,9 +19,9 @@ const meta = {
     },
   },
   render: args => <div className="p-6"><Popover {...args}>
-    <PopoverTrigger asChild><Button size="toolbar" variant="secondary">EQ-0207 조회 정보</Button></PopoverTrigger>
+    <PopoverTrigger asChild><Button size="toolbar" variant="secondary">EQ0207 조회 정보</Button></PopoverTrigger>
     <PopoverContent align="start">
-      <p className="t-card-title mb-1">증착 · EQ-0207</p>
+      <p className="t-card-title mb-1">증착 · EQ0207</p>
       <p className="text-sm text-text-secondary">가동률 72.5% · 사이클타임 176초 · 알람 9건. 최근 24시간 기준.</p>
     </PopoverContent>
   </Popover></div>,

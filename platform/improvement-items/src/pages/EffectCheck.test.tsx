@@ -6,7 +6,7 @@ import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/t
 import { manifests } from '../index';
 import { MANAGE_PERMISSION, type ItemRow } from '../endpoints';
 import ImprovementDetail from './ImprovementDetail';
-const done: ItemRow = { id: '13280000-0000-4000-8000-000000000003', itemNo: 3, problem: 'effect fixture', action: 'repair', actionDate: '2026-11-04', status: 'done', assignee: null, quest: null, origin: { menuId: 'analysis', context: { scopeId: 'MEM', metricId: 'cycle-time', metricVersion: 'v1', selection: ['EQ-01'] } }, targets: [], effectResult: null, effectNote: null, effectCompareLink: null, dropReason: null, version: '1', createdBy: 'admin', updatedBy: 'admin', createdAt: '2026-11-05T00:00:00Z', updatedAt: '2026-11-05T00:00:00Z' };
+const done: ItemRow = { id: '13280000-0000-4000-8000-000000000003', itemNo: 3, problem: 'effect fixture', action: 'repair', actionDate: '2026-11-04', status: 'done', assignee: null, quest: null, origin: { menuId: 'analysis', context: { scopeId: 'MEM', metricId: 'cycle-time', metricVersion: 'v1', selection: ['EQ01'] } }, targets: [], effectResult: null, effectNote: null, effectCompareLink: null, dropReason: null, version: '1', createdBy: 'admin', updatedBy: 'admin', createdAt: '2026-11-05T00:00:00Z', updatedAt: '2026-11-05T00:00:00Z' };
 const analysis = { ...manifests[0]!, id: 'analysis', path: '/test/analysis', group: groupId('test'), primary: true, context: contextCapabilities({ time: 'apply' }), features: { ...manifests[0]!.features, savedView: false, compare: true }, pageKeys: [], repeatedPageKeys: [], hiddenPageKeys: [], contextResetKeys: [], pageType: 'analysis' as const };
 const registry = createRegistry({ spaces: [testSpace({ homeMenuId: 'analysis' })], menus: [...manifests, analysis], groups: [{ id: groupId('test'), label: { ko: '분석', en: 'Analysis' }, icon: manifests[0]!.icon, space: testSpace().id }, { id: groupId('improvementItems'), label: { ko: '개선 아이템', en: 'Items' }, icon: manifests[0]!.icon, space: null }], permissions: [MANAGE_PERMISSION] });
 const ok = <T,>(data: T): ApiResponse<T> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'f' });
@@ -31,7 +31,7 @@ describe('effect confirmation detail', () => {
     const url = new URL(screen.getByRole('link', { name: '분석 화면에서 전후 비교 열기' }).getAttribute('href')!, 'https://local.test');
     expect(url.searchParams.get('to')).toBe('2026-11-05T00:00:00');
     expect(url.searchParams.get('metricId')).toBe('cycle-time');
-    expect(url.searchParams.get('selectedEquipmentIds')).toBe('EQ-01');
+    expect(url.searchParams.get('selectedEquipmentIds')).toBe('EQ01');
   });
   it.each([
     [{ origin: null }, '분석 출처가 없어 전후 비교를 열 수 없습니다.'],

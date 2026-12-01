@@ -19,9 +19,9 @@ The platform registers the retained feature screens through `@ap/feature-bridge`
 예:
 
 ```text
-https://platform.example/equipment/MEM-PHOTO-0103?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00
-https://platform.example/equipment?v=1&scopeId=MEM&selectedEquipmentIds=MEM-PHOTO-0103
-https://platform.example/analytics/cycle-time?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&selectedEquipmentIds=MEM-PHOTO-0103
+https://platform.example/equipment/PHOTO0103?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00
+https://platform.example/equipment?v=1&scopeId=MEM&selectedEquipmentIds=PHOTO0103
+https://platform.example/analytics/cycle-time?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&selectedEquipmentIds=PHOTO0103
 ```
 
 (예의 시각 값은 사람이 읽은 형태고, 실제 직렬화는 `buildQuery`의 form-urlencoded 규칙을 따른다 — `T` 구분자의 `:`는 `%3A`로 직렬화된다.)

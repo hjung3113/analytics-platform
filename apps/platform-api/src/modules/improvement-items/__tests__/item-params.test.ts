@@ -22,10 +22,10 @@ describe('improvement read declarations', () => {
 
   it.each([
     ['improvement.items', {}, true],
-    ['improvement.items', { targetKind: 'equipment', targetKey: 'EQ-1' }, true],
+    ['improvement.items', { targetKind: 'equipment', targetKey: 'EQ1' }, true],
     ['improvement.items', { targetKind: 'equipment' }, false],
-    ['improvement.items', { targetKey: 'EQ-1' }, false],
-    ['improvement.items', { targetKind: 'line', targetKey: 'EQ-1' }, false],
+    ['improvement.items', { targetKey: 'EQ1' }, false],
+    ['improvement.items', { targetKind: 'line', targetKey: 'EQ1' }, false],
     ['improvement.items', { targetKind: 'process', targetKey: ' ' }, false],
     ['improvement.items', { pageSize: 201 }, false],
     ['improvement.itemDetail', { itemId: UUID }, true],

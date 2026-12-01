@@ -479,9 +479,9 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
   test('일부 위젯 실패에서 단일 실패는 배너 없이 전체 상태를 유지한다', async ({ page }, testInfo) => {
     // The scenario fails every other query. Equipment detail's change-history tab has two queries (the shared
     // entity read, #2056, and the change log); productivity has four and therefore groups its two equal failures.
-    await page.goto('/mars/equipment-detail/MEM-PHOTO-0103?v=1&scopeId=MEM&tab=audit');
+    await page.goto('/mars/equipment-detail/PHOTO0103?v=1&scopeId=MEM&tab=audit');
     const loadedHeader = page.getByRole('main').locator('[data-platform-page-content] > [aria-busy]');
-    await expect(loadedHeader.getByText('MEM-PHOTO-0103')).toBeVisible();
+    await expect(loadedHeader.getByText('PHOTO0103')).toBeVisible();
     await expect(page.getByRole('tabpanel')).toBeVisible();
     await setScenario(page, '일부 위젯 실패');
     const main = page.getByRole('main');
@@ -665,7 +665,7 @@ test.describe('표 높이·고정 동작 열 (06 §15, ADR-0037)', () => {
   // #654: the old subject (`/voc` MyVocHistory table) moved to the VOC feature; the short-result case now uses a narrowed equipment table.
   test('짧은 설비 결과는 240px보다 작고 행 영역에 빈 스크롤이 없다', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/mars/equipment-master?v=1&scopeId=MEM&q=PHOTO-0103');
+    await page.goto('/mars/equipment-master?v=1&scopeId=MEM&q=PHOTO0103');
     const rows = page.getByLabel('스크롤 가능한 행 영역', { exact: true });
     await expect(rows.getByRole('button', { name: /보기$/ }).first()).toBeVisible();
     await expect.poll(() => rows.evaluate(el => el.clientHeight)).toBeGreaterThan(0);

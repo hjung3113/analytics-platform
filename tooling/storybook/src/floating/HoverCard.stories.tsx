@@ -17,9 +17,9 @@ const meta = {
     },
   },
   render: args => <div className="p-6"><HoverCard {...args}>
-    <HoverCardTrigger asChild><a href="#eq-0207" className="text-sm text-accent-primary underline">EQ-0207</a></HoverCardTrigger>
+    <HoverCardTrigger asChild><a href="#eq0207" className="text-sm text-accent-primary underline">EQ0207</a></HoverCardTrigger>
     <HoverCardContent align="start">
-      <p className="t-card-title mb-1">EQ-0207 · 증착</p>
+      <p className="t-card-title mb-1">EQ0207 · 증착</p>
       <p className="mb-3 text-sm text-text-secondary">가동률 72.5% · 알람 9건(최근 7일)</p>
       <UserChip user={{ display_name: '홍길동' }} sub="설비 담당" size="sm" />
     </HoverCardContent>

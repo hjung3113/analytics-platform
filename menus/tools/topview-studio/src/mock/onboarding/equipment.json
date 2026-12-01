@@ -1,6 +1,6 @@
 [
   {
-    "equipmentId": "eq-synth-01",
+    "equipmentId": "eqsynth01",
     "label": "Synth cluster 01",
     "vendorId": "synth-maker",
     "vendorName": "Synth Maker",
@@ -15,7 +15,7 @@
     "unmappedReferences": 1
   },
   {
-    "equipmentId": "eq-synth-02",
+    "equipmentId": "eqsynth02",
     "label": "Synth cluster 02",
     "vendorId": "synth-maker",
     "vendorName": "Synth Maker",
@@ -26,7 +26,7 @@
     "unmappedReferences": 43
   },
   {
-    "equipmentId": "eq-synth-03",
+    "equipmentId": "eqsynth03",
     "label": "Synth cluster 03",
     "vendorId": "synth-maker",
     "vendorName": "Synth Maker",

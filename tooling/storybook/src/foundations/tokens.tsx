@@ -32,7 +32,7 @@ export function ColorTokens() {
 
 export function TypeRoles() {
   return <Unstyled>
-    {prefixed('font-').map(v => <Row key={v.name} name={v.name} value="" sample={<span className={`w-56 shrink-0 text-lg ${SAMPLE.font}`} style={{ '--sample': `var(--${v.name})` } as CSSProperties}>설비 EQ-0142 Aa 0123</span>}>{v.value}</Row>)}
+    {prefixed('font-').map(v => <Row key={v.name} name={v.name} value="" sample={<span className={`w-56 shrink-0 text-lg ${SAMPLE.font}`} style={{ '--sample': `var(--${v.name})` } as CSSProperties}>설비 EQ0142 Aa 0123</span>}>{v.value}</Row>)}
     {roles.map(role => <div key={role.name} className="flex items-center gap-4 border-b border-border-row py-2">
       <span className={`w-80 shrink-0 ${role.name}`}>식각 공정 가동률 84.6%</span>
       <div className="min-w-0 flex-1"><div className="t-mono text-text-primary">.{role.name}</div><div className="t-caption text-text-secondary">{role.css}</div></div>

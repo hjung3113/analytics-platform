@@ -17,7 +17,7 @@ const meta = {
   },
   render: args => <PreviewModal {...args}>
     <p className="t-card-title mb-2">11월 정기 보전 일정</p>
-    <p className="text-sm text-text-secondary">11-20(금) 22:00부터 6시간 동안 식각 2라인(EQ-0142·EQ-0408·EQ-0604)을 세웁니다.</p>
+    <p className="text-sm text-text-secondary">11-20(금) 22:00부터 6시간 동안 식각 2라인(EQ0142·EQ0408·EQ0604)을 세웁니다.</p>
   </PreviewModal>,
 } satisfies Meta<typeof PreviewModal>;
 export default meta;

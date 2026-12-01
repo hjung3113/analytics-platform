@@ -15,9 +15,9 @@ const reorder = (value: unknown): unknown => Array.isArray(value) ? value.map(re
 it('equals the Replay Key layoutHash and ignores object key order', async () => {
   const equipment = layout();
   if (equipment.kind !== 'equipment-layout') throw new Error('Expected equipment layout');
-  const directory = 'onboarding/mappings/eq-synth-01/';
+  const directory = 'onboarding/mappings/eqsynth01/';
   const input: ReplayInput = { batch: occurrenceBatchSchema.parse(read('occurrence-batch.json')), layouts: [equipment],
-    bindings: bindingsFileSchema.parse(read('onboarding/bindings/eq-synth-01.bindings.json')),
+    bindings: bindingsFileSchema.parse(read('onboarding/bindings/eqsynth01.bindings.json')),
     mappings: readdirSync(new URL(directory, root)).sort().map((file) => mappingVersionSchema.parse(read(directory + file))) };
   const key = await replayKey(input, '2026-01-01T10:00:30.000' as SiteWallClock);
   const revision = await layoutRevision(equipment);

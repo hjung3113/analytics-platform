@@ -25,8 +25,8 @@ const NO_DATA = '이 구간에는 관측 자료가 없습니다';
 
 it('discovers the synthetic sample window and a second equipment without data', () => {
   expect(eqvMockEquipmentOptions()).toEqual({ options: [
-    { id: 'eq-synth-01', label: 'eq-synth-01', dataRange: { from: '2026-01-01T10:00:00', to: '2026-01-01T10:30:00' } },
-    { id: 'eq-synth-02', label: 'eq-synth-02', dataRange: null },
+    { id: 'eqsynth01', label: 'eqsynth01', dataRange: { from: '2026-01-01T10:00:00', to: '2026-01-01T10:30:00' } },
+    { id: 'eqsynth02', label: 'eqsynth02', dataRange: null },
   ] });
 });
 
@@ -96,7 +96,7 @@ describe('through the adapter', () => {
 
   // The second listed equipment has no Occurrences, so both replay views show the shared no-data state.
   it.each(SCREENS)('%s: an equipment without data shows the no-data state', async (name, Screen) => {
-    const fake = hostFor(name, 'eq-synth-02');
+    const fake = hostFor(name, 'eqsynth02');
     fake.render(Screen);
     await screen.findByText(NO_DATA);
     expect(screen.getAllByText(NO_DATA)).toHaveLength(1);

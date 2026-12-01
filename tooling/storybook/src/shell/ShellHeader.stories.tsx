@@ -25,7 +25,7 @@ export const Default: Story = {};
 export const Toolbar: Story = { args: { variant: 'toolbar', subtitle: undefined } };
 
 /** 상세 패널 머리(`variant="drawer"`). */
-export const Drawer: Story = { args: { variant: 'drawer', title: 'EQ-0207', subtitle: '증착 · 2라인', actions: undefined } };
+export const Drawer: Story = { args: { variant: 'drawer', title: 'EQ0207', subtitle: '증착 · 2라인', actions: undefined } };
 
 /** 빽빽한 작업대 툴바의 경로 표시(`ToolbarKicker`): 라벨 · 이름. */
 export const WithKicker: Story = {

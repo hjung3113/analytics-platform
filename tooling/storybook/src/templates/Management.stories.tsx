@@ -22,7 +22,7 @@ const meta = {
 } satisfies Meta<typeof ManagementLayout>;
 export default meta;
 
-/** 1440px 설비 기준정보: 검색과 선택 동작이 있는 표, EQ-0207의 상세 서랍이 이력 탭으로 열린 상태. */
+/** 1440px 설비 기준정보: 검색과 선택 동작이 있는 표, EQ0207의 상세 서랍이 이력 탭으로 열린 상태. */
 export const EquipmentMaster: StoryObj = {
   render: function EquipmentMasterStory() {
     const [tab, setTab] = useState('history');

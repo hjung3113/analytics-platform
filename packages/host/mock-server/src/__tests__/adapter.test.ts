@@ -144,7 +144,7 @@ describe('createMockAdapter auditEvents (ADR-0048: menu-owned audit seeds)', () 
 
   it.each([
     ['a duplicate id', [seed(), seed()]],
-    ['an equipment target (the mock server owns equipment events)', [seed({ target: { type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'MEM' } })]],
+    ['an equipment target (the mock server owns equipment events)', [seed({ target: { type: 'equipment', id: 'PHOTO0103', scopeId: 'MEM' } })]],
     ['a malformed target type', [seed({ target: { type: '9invalid', id: 'L1', scopeId: null } })]],
     ['a metric with a site', [seed({ target: { type: 'metric', id: 'x', scopeId: 'MEM' } })]],
     ['a zone-less time', [seed({ at: '2026-09-20T11:00:00' })]],

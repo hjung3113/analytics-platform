@@ -9,7 +9,7 @@ const context = { ...emptyGlobal, from: '2026-09-19T09:00:00', to: '2026-09-26T0
 const lkType = MOCK_MODULE_TYPES.find(type => type.id === 'LK')!;
 
 it('builds the mock hierarchy from the selected equipment and serves the added type', () => {
-  const equipment = EQUIPMENT.filter(item => item.equipmentId === 'MEM-CVD-0150');
+  const equipment = EQUIPMENT.filter(item => item.equipmentId === 'CVD0150');
   expect(equipment).toHaveLength(1);
   const hierarchy = hwTimeOverviewMock.find(endpoint => endpoint.spec.id === 'hwTime.hierarchy')!;
   const input = { equipment, context, actor: 'engineer' as const };
@@ -18,7 +18,7 @@ it('builds the mock hierarchy from the selected equipment and serves the added t
   ]);
   const matrix = hwTimeOverviewMock.find(endpoint => endpoint.spec.id === 'hwTime.matrix')!;
   expect(matrix.handle({ ...input, params: { moduleType: 'AL' } }) as HwTimeMatrix).toMatchObject({
-    equipment: ['MEM-CVD-0150'], modules: ['AL1'], motions: [{ id: 'Equalize' }],
+    equipment: ['CVD0150'], modules: ['AL1'], motions: [{ id: 'Equalize' }],
   });
 });
 
@@ -205,9 +205,9 @@ describe('overview server projections', () => {
     expect(stats.rows[0]!.judgement.status).toBe('normal');
     expect(stats.rows[1]!.judgement.status).toBe('normal');
     for (const moduleId of lkType.modules) {
-      expect(data.cells.find(cell => cell.equipmentId === 'MEM-PHOTO-0106' && cell.moduleId === moduleId)?.module.status).toBe('over');
-      expect(data.cells.find(cell => cell.equipmentId === 'MEM-PHOTO-0111' && cell.moduleId === moduleId)?.module.status).toBe('under');
-      expect(data.cells.find(cell => cell.equipmentId === 'MEM-PHOTO-0103' && cell.moduleId === moduleId)?.module.status).toBe('normal');
+      expect(data.cells.find(cell => cell.equipmentId === 'PHOTO0106' && cell.moduleId === moduleId)?.module.status).toBe('over');
+      expect(data.cells.find(cell => cell.equipmentId === 'PHOTO0111' && cell.moduleId === moduleId)?.module.status).toBe('under');
+      expect(data.cells.find(cell => cell.equipmentId === 'PHOTO0103' && cell.moduleId === moduleId)?.module.status).toBe('normal');
     }
     const values = data.cells.filter(cell => cell.moduleId === 'LK1').map(cell => cell.motions.Pump!.value!);
     expect(stats.rows[0]!.judgement.value).toBeCloseTo(values.reduce((sum, value) => sum + value, 0) / values.length);

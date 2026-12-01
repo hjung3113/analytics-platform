@@ -25,7 +25,7 @@ test.describe('개선 아이템 (§5 권한 · §13 표/확인 · §22 Context �
     const drawer = page.getByRole('dialog');
     await expect(drawer.getByText('분석에서 가져온 Context', { exact: true })).toBeVisible();
     await drawer.getByLabel('문제 · 필수', { exact: true }).fill('E2E 기록한 문제');
-    await drawer.getByLabel('외부 키', { exact: true }).fill('EQ-E2E');
+    await drawer.getByLabel('외부 키', { exact: true }).fill('EQE2E');
     await drawer.getByLabel('표시 이름', { exact: true }).fill('E2E 설비');
     await drawer.getByRole('button', { name: '대상 추가', exact: true }).click();
     await drawer.getByRole('button', { name: '저장', exact: true }).click();

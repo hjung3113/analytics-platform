@@ -115,7 +115,7 @@ describe.skipIf(!runIntegration)('improvement items schema and reads (#1328 a)',
       quest_id: 'Q-1',
       quest_title_snapshot: 'Quest one',
       origin_menu_id: 'mars-trend',
-      origin_context: JSON.stringify({ metric: 'yield', equipment: 'EQ-1' }),
+      origin_context: JSON.stringify({ metric: 'yield', equipment: 'EQ1' }),
       created_at: '2026-01-01T00:00:00Z',
     });
     await fixture('a2', {
@@ -154,10 +154,10 @@ describe.skipIf(!runIntegration)('improvement items schema and reads (#1328 a)',
       { item_no: await allocateImprovementItemNo(dbHandle.db, other), problem: `${TAG} foreign` },
       other,
     );
-    await insertTarget(ids.a1 as string, 'equipment', 'EQ-1', 'Etcher 1');
-    await insertTarget(ids.a2 as string, 'equipment', 'EQ-1', 'Etcher 1');
+    await insertTarget(ids.a1 as string, 'equipment', 'EQ1', 'Etcher 1');
+    await insertTarget(ids.a2 as string, 'equipment', 'EQ1', 'Etcher 1');
     await insertTarget(ids.a2 as string, 'process', 'CVD', 'Deposition');
-    await insertTarget(ids.foreign as string, 'equipment', 'EQ-1', 'Etcher 1', other);
+    await insertTarget(ids.foreign as string, 'equipment', 'EQ1', 'Etcher 1', other);
     await insertEvent(ids.a1 as string, 'created', '2026-03-01T00:00:00Z');
     await insertEvent(ids.a1 as string, 'updated', '2026-03-02T00:00:00Z', { changes: '{"before":{"action":null},"after":{"action":"x"}}', reason: 'why' });
     await insertEvent(ids.a1 as string, 'assigned', '2026-03-02T00:00:00Z');
@@ -264,7 +264,7 @@ describe.skipIf(!runIntegration)('improvement items schema and reads (#1328 a)',
     });
 
     it('refuses the same target twice on one item', async () => {
-      await expect(insertTarget(ids.a1 as string, 'equipment', 'EQ-1')).rejects.toMatchObject({
+      await expect(insertTarget(ids.a1 as string, 'equipment', 'EQ1')).rejects.toMatchObject({
         constraint: 'improvement_item_target_item_kind_key_uq',
       });
     });
@@ -449,11 +449,11 @@ describe.skipIf(!runIntegration)('improvement items schema and reads (#1328 a)',
     });
 
     it('filters by target kind and key together, and refuses one without the other', async () => {
-      expect(problems(await list([], { targetKind: 'equipment', targetKey: 'EQ-1' })).sort()).toEqual(
+      expect(problems(await list([], { targetKind: 'equipment', targetKey: 'EQ1' })).sort()).toEqual(
         [`${TAG} alpha wafer`, `${TAG} beta 100%_wide`].sort(),
       );
       expect(problems(await list([], { targetKind: 'process', targetKey: 'CVD' }))).toEqual([`${TAG} beta 100%_wide`]);
-      expect((await list([], { targetKind: 'process', targetKey: 'EQ-1' })).data.total).toBe(0);
+      expect((await list([], { targetKind: 'process', targetKey: 'EQ1' })).data.total).toBe(0);
       expect((await read('improvement.items', { q: TAG, targetKind: 'process' })).outcome).toBe('error');
     });
 

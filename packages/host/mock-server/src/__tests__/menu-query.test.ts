@@ -78,7 +78,7 @@ it('applies an endpoint fixed-equipment cap after checking access and leaves an 
   const endpoint = { ...mockEndpoint(spec), maxFixedEquipment: 1 };
   const uncapped = mockEndpoint(makeSpec('analytics.uncapped', { context }));
   const endpoints = new Map([[spec.id, endpoint], [uncapped.spec.id, uncapped]]);
-  const selection = ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'];
+  const selection = ['PHOTO0103', 'PHOTO0105'];
   const cappedRequest = request(spec.id, { scopeId: 'MEM', ...PERIOD, selection });
   const options = { role: 'engineer', latency: 0 } as const;
   const refused = await serveEndpoint(endpoints, cappedRequest, undefined, options);

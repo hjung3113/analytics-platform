@@ -1,7 +1,7 @@
 {
   "schemaVersion": "0.4",
   "kind": "equipment-layout",
-  "id": "eq-synth-01-layout",
+  "id": "eqsynth01-layout",
   "templateId": "cluster-single",
   "name": "Synthetic single-hub cluster",
   "unit": "abstract",

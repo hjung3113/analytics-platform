@@ -65,7 +65,7 @@ describe('HW Time mock endpoint registration', () => {
     });
     const matrix = await query(hwTimeOverview.matrix.id, { moduleType: 'PM' }, applied);
     expect(matrix).toMatchObject({ outcome: 'error', message: 'time_domain_unverified',
-      recovery: { affectedEquipmentIds: ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'] } });
+      recovery: { affectedEquipmentIds: ['PHOTO0103', 'PHOTO0105'] } });
   });
 });
 
@@ -159,10 +159,10 @@ describe('HW Time level rows', () => {
 
 describe('HW Time trends and table endpoints', () => {
   it('applies equipment selection before paging and shares that population with level rows and export', async () => {
-    const motionEquipment = ['MEM-PHOTO-0105', 'MEM-PHOTO-0111'];
+    const motionEquipment = ['PHOTO0105', 'PHOTO0111'];
     const page = await data<HwTimeTableData>(hwTime.tableRows.id, { motionEquipment, page: 1, pageSize: 1, sorting: [] });
     expect(page.total).toBe(2);
-    expect(page.rows.map(row => row.equipmentId)).toEqual(['MEM-PHOTO-0111']);
+    expect(page.rows.map(row => row.equipmentId)).toEqual(['PHOTO0111']);
     const level = await data<HwTimeLevelData>(hwTime.levelRows.id, { motionEquipment });
     expect(level.rows.map(row => row.equipmentId)).toEqual(motionEquipment);
     const exported = await data<HwTimeRow[]>(hwTime.exportRows.id, { motionEquipment, ids: null, sorting: [] });
@@ -170,10 +170,10 @@ describe('HW Time trends and table endpoints', () => {
   });
 
   it('returns daily points in the period whose values differ for adjacent rows', async () => {
-    const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0103.H1', 'MEM-PHOTO-0103.H2'] });
+    const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0103.H1', 'PHOTO0103.H2'] });
     expect(result.rows).toHaveLength(2);
     expect(result.limits.maxRows).toBe(8);
-    expect(result.rows.map(({ id }) => id)).toEqual(['MEM-PHOTO-0103.H1', 'MEM-PHOTO-0103.H2']);
+    expect(result.rows.map(({ id }) => id)).toEqual(['PHOTO0103.H1', 'PHOTO0103.H2']);
     expect(result.rows[0]?.points).toHaveLength(2);
     expect(result.rows[0]?.points.map(point => point.at)).toEqual([
       '2026-09-25', '2026-09-26',
@@ -183,11 +183,11 @@ describe('HW Time trends and table endpoints', () => {
   });
 
   it('scales a sub-item trend to the table: the latest day is its measured L1 total and earlier days stay within ±15%', async () => {
-    const trend = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0105.H3', 'MEM-PHOTO-0105'] });
+    const trend = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0105.H3', 'PHOTO0105'] });
     let known = 0;
     for (const drillModule of ['PM1', 'PM2', 'PM3', 'PM4']) {
       const level = await data<HwTimeLevelData>(hwTime.levelRows.id, { drillModule });
-      const row = level.rows.find(item => item.id === 'MEM-PHOTO-0105.H3')!;
+      const row = level.rows.find(item => item.id === 'PHOTO0105.H3')!;
       known += Object.values(row.values).reduce<number>((sum, value) => sum + (value ?? 0), 0);
     }
     const values = trend.rows[0]!.points.map(point => point.value as number);
@@ -197,11 +197,11 @@ describe('HW Time trends and table endpoints', () => {
   });
 
   it('gives an equipment total that equals the sum of its four sub-item trends on each day, deterministically', async () => {
-    const subs = ['H1', 'H2', 'H3', 'H4'].map(item => `MEM-PHOTO-0105.${item}`);
-    const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0105', ...subs] });
-    const again = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0105'] });
+    const subs = ['H1', 'H2', 'H3', 'H4'].map(item => `PHOTO0105.${item}`);
+    const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0105', ...subs] });
+    const again = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0105'] });
     const [total, ...items] = result.rows;
-    expect(total?.id).toBe('MEM-PHOTO-0105');
+    expect(total?.id).toBe('PHOTO0105');
     expect(total?.points).toHaveLength(2);
     total?.points.forEach((point, day) => {
       expect(point.value).toBeCloseTo(items.reduce((sum, item) => sum + (item.points[day]?.value ?? 0), 0), 9);
@@ -211,7 +211,7 @@ describe('HW Time trends and table endpoints', () => {
 
   it('rejects more than eight trend rows and ids outside the static row format', async () => {
     const tooMany = await query(hwTime.trend.id, { rowIds: EQUIPMENT.slice(0, 9).map(e => `${e.equipmentId}.H1`) });
-    const malformed = await query(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0103.H5'] });
+    const malformed = await query(hwTime.trend.id, { rowIds: ['PHOTO0103.H5'] });
     const shortEquipment = await query(hwTime.trend.id, { rowIds: ['mem-photo-0103'] });
     expect(tooMany.outcome).toBe('error');
     expect(malformed.outcome).toBe('error');
@@ -303,8 +303,8 @@ describe('HW Time population follows the applied Scope and Condition', () => {
   });
 
   it('drops trend rows outside the narrowed population', async () => {
-    const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0103.H1', 'MEM-ETCH-0138.H1'] }, narrowed);
-    expect(result.rows.map(({ id }) => id)).toEqual(['MEM-PHOTO-0103.H1']);
+    const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0103.H1', 'ETCH0138.H1'] }, narrowed);
+    expect(result.rows.map(({ id }) => id)).toEqual(['PHOTO0103.H1']);
   });
 
   it('narrows to the equipment of the chosen Lines, and an empty Line set to none (kernel.md §6.4, #3346)', async () => {
@@ -370,7 +370,7 @@ describe('HW Time population follows the applied Scope and Condition', () => {
     const responses = await Promise.all([
       query<HwTimeLevelData>(hwTime.levelRows.id, {}, noMatch),
       query<HwTimeLevelData>(hwTime.levelRows.id, { drillModule: 'PM1', drillMotion: 'Pump' }, noMatch),
-      query<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0103.H1'] }, noMatch),
+      query<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0103.H1'] }, noMatch),
       query<HwTimeTableData>(hwTime.tableRows.id, tableParams, noMatch),
       query<HwTimeRow[]>(hwTime.exportRows.id, exportParams, noMatch),
     ]);
@@ -393,7 +393,7 @@ describe('HW Time time-domain recovery (#3064)', () => {
     const response = await query(hwTimeOverview.matrix.id, params, applied);
     expect(response).toMatchObject({ outcome: 'error', message: 'time_domain_unverified' });
     const { affectedEquipmentIds, authorizedEquipmentIds } = response.recovery ?? {};
-    expect(affectedEquipmentIds).toEqual(['MEM-PHOTO-0103', 'MEM-PHOTO-0105']);
+    expect(affectedEquipmentIds).toEqual(['PHOTO0103', 'PHOTO0105']);
     const selection = authorizedEquipmentIds?.filter(id => !affectedEquipmentIds?.includes(id));
     expect(selection).toHaveLength(24);
     expect((await query(hwTimeOverview.matrix.id, params, { ...applied, selection })).outcome).toBe('ok');
@@ -402,9 +402,9 @@ describe('HW Time time-domain recovery (#3064)', () => {
 
 
 it('MEN-51 keeps daily trend dates in the applied half-open period', async () => {
-  const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0103.H1'] });
+  const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0103.H1'] });
   expect(result.rows[0]!.points.map(p => p.at)).toEqual(['2026-09-25', '2026-09-26']);
-  const midnight = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0103.H1'] }, { from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00' });
+  const midnight = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0103.H1'] }, { from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00' });
   expect(midnight.rows[0]!.points.map(p => p.at)).toEqual(['2026-09-25']);
 });
 
@@ -418,8 +418,8 @@ describe('HW Time Module types and server judgements (#2328)', () => {
     const table = await data<HwTimeTableData>(hwTime.tableRows.id, { ...params, page: 0, pageSize: 10, sorting: [] });
     const exported = await data<HwTimeRow[]>(hwTime.exportRows.id, { ...params, ids: [table.rows[0]!.id], sorting: [] });
     expect(exported[0]).toEqual(table.rows[0]);
-    const trend = await data<HwTimeTrendData>(hwTime.trend.id, { moduleType, rowIds: ['MEM-PHOTO-0103'] });
-    const pm = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['MEM-PHOTO-0103'] });
+    const trend = await data<HwTimeTrendData>(hwTime.trend.id, { moduleType, rowIds: ['PHOTO0103'] });
+    const pm = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0103'] });
     expect(trend.rows[0]?.points).not.toEqual(pm.rows[0]?.points);
   });
   it('provides LK over and under Motion judgements and worst-Motion Module roll-ups', async () => {

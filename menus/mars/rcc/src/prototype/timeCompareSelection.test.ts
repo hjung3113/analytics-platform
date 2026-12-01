@@ -17,20 +17,20 @@ describe('RCC comparison selection', () => {
     const comparison = comparisonFor(14, 'A', null);
     const delta = (equipment: string) =>
       comparison.equipment.find(item => item.id === equipment)!.steps['20:3']! - comparison.stepBaseline['20:3']!;
-    expect(delta('EQ-008')).toBeGreaterThan(4);
-    expect(delta('EQ-009')).toBeGreaterThan(4);
+    expect(delta('EQ008')).toBeGreaterThan(4);
+    expect(delta('EQ009')).toBeGreaterThan(4);
     const ordinary = comparison.equipment.slice(0, 7).map(item => delta(item.id));
     expect(Math.min(...ordinary)).toBeLessThan(-0.3);
     expect(Math.max(...ordinary)).toBeGreaterThan(0.1);
     expect(Math.max(...ordinary.map(Math.abs))).toBeLessThan(1.2);
   });
 
-  it('keeps all comparable scatter columns when the run table focuses on EQ-008', () => {
-    const evidence = evidenceFor(14, 'A', '20:3', 'EQ-008');
+  it('keeps all comparable scatter columns when the run table focuses on EQ008', () => {
+    const evidence = evidenceFor(14, 'A', '20:3', 'EQ008');
     const scatterEquipment = new Set(evidence.scatterRuns.map(run => run.equipment));
     expect(scatterEquipment).toEqual(new Set(evidence.equipment));
     expect(scatterEquipment.size).toBe(9);
-    expect(scatterEquipment.has('EQ-010')).toBe(false);
-    expect(new Set(evidence.runs.map(run => run.equipment))).toEqual(new Set(['EQ-008']));
+    expect(scatterEquipment.has('EQ010')).toBe(false);
+    expect(new Set(evidence.runs.map(run => run.equipment))).toEqual(new Set(['EQ008']));
   });
 });

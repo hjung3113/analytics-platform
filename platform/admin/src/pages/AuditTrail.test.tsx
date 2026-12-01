@@ -70,7 +70,7 @@ function renderAudit(path: string, items: AuditEvent[] = [], options?: { filterW
 
 const EVENT: AuditEvent = {
   id: 'a1', at: '2026-09-26T02:10:00.000Z', actor: 'admin-a', action: 'update', source: 'user',
-  target: { type: 'equipment', id: 'MEM-ETCH-0101', scopeId: 'MEM', label: 'MEM-ETCH-0101' }, changes: { status: ['idle', 'maintenance'] },
+  target: { type: 'equipment', id: 'ETCH0101', scopeId: 'MEM', label: 'ETCH0101' }, changes: { status: ['idle', 'maintenance'] },
 };
 
 const ACTION_KO = { create: '생성', update: '변경', retire: '사용중지', sync: '동기화', delete: '삭제' } as const;
@@ -244,10 +244,10 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     fireEvent.click(line().querySelector('[data-filter-add]')!);
     fireEvent.click(await pick('targetId'));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByRole('textbox', { name: '정확한 ID' }), { target: { value: 'MEM-ETCH-0101' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '정확한 ID' }), { target: { value: 'ETCH0101' } });
     apply(dialog);
     await waitFor(() => expect(f.calls).toHaveLength(3));
-    expect(f.calls[2]).toMatchObject({ type: 'equipment', targetId: 'MEM-ETCH-0101' });
+    expect(f.calls[2]).toMatchObject({ type: 'equipment', targetId: 'ETCH0101' });
     fireEvent.click(within(chip('targetType')!).getByRole('button', { name: /지우기/ }));
     await waitFor(() => expect(f.calls).toHaveLength(4));
     expect(f.calls[3]).toEqual({ page: 1, pageSize: 25, includeLabels: true });
@@ -302,7 +302,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
 
   it.each([
     ['a calendar-invalid instant bound', new URLSearchParams([['filter', 'at:between:2026-02-30T00:00:00.000Z~']]), '값의 형식이 맞지 않습니다'],
-    ['a target id without a type', new URLSearchParams([['filter', 'targetId:equals:EQ-1']]), '대상 ID'],
+    ['a target id without a type', new URLSearchParams([['filter', 'targetId:equals:EQ1']]), '대상 ID'],
     ['a malformed new-key actor', new URLSearchParams([['filter', 'actor:equals:a b']]), '행위자'],
   ])('%s in the address: a filter warning, no query, nothing repaired', (_name, params, fragment) => {
     const f = renderAudit(`/admin/audit?${params}`);
@@ -460,8 +460,8 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
       const f = renderAudit('/admin/audit?filter=targetType:equals:equipment&filter=source:in:user', [EVENT]);
       const table = await screen.findByRole('table', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
-      await within(table).findByText('MEM-ETCH-0101');
-      expect(within(table).getByText('MEM-ETCH-0101')).toBeTruthy();
+      await within(table).findByText('ETCH0101');
+      expect(within(table).getByText('ETCH0101')).toBeTruthy();
       // Source badge and target-type cell render the label, not the wire value.
       expect(within(table).getByText('사용자')).toBeTruthy();
       expect(within(table).getByText('설비')).toBeTruthy();
@@ -516,19 +516,19 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     const restore = withRowLayout();
     try {
       const reason = '삭제된 주석 문구가 아주 길어서 셀 폭을 넘는 경우에도 전문을 title로 읽을 수 있어야 한다';
-      renderAudit('/admin/audit', [{ ...EVENT, reason }, { ...EVENT, id: 'a2', changes: undefined, target: { ...EVENT.target, id: 'MEM-ETCH-0102', label: 'MEM-ETCH-0102' } }]);
+      renderAudit('/admin/audit', [{ ...EVENT, reason }, { ...EVENT, id: 'a2', changes: undefined, target: { ...EVENT.target, id: 'ETCH0102', label: 'ETCH0102' } }]);
       const table = await screen.findByRole('table', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
-      await within(table).findByText('MEM-ETCH-0101');
+      await within(table).findByText('ETCH0101');
       const headers = within(table).getAllByRole('columnheader');
       const index = headers.findIndex(h => h.textContent?.includes('사유'));
       expect(index).toBeGreaterThan(-1);
       expect(headers.at(-1)?.textContent).toContain('동작');
       const cellOf = (id: string) => within(within(table).getByText(id).closest('[role="row"]') as HTMLElement).getAllByRole('cell')[index];
-      const reasonText = within(cellOf('MEM-ETCH-0101')).getByText(reason);
+      const reasonText = within(cellOf('ETCH0101')).getByText(reason);
       expect(reasonText.classList.contains('truncate')).toBe(true);
       expect(reasonText.hasAttribute('title')).toBe(false);
-      const emptyCell = cellOf('MEM-ETCH-0102');
+      const emptyCell = cellOf('ETCH0102');
       expect(emptyCell.textContent).toBe('—');
       expect(emptyCell.classList.contains('text-text-muted')).toBe(true);
       expect(emptyCell.classList.contains('not-italic')).toBe(true);
@@ -546,7 +546,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
         token('t1', { scopes: [null, 'workspace.read, voc.read'] }),
         token('t2', { scopes: ['workspace.read', null] }),
         token('t3', undefined),
-        { ...EVENT, id: 'e1', target: { ...EVENT.target, id: 'MEM-ETCH-0103', label: 'MEM-ETCH-0103' }, changes: { scopes: [null, 'x'], status: ['a', 'b'] } },
+        { ...EVENT, id: 'e1', target: { ...EVENT.target, id: 'ETCH0103', label: 'ETCH0103' }, changes: { scopes: [null, 'x'], status: ['a', 'b'] } },
       ]);
       const table = await screen.findByRole('table', { name: '변경 감사 목록' });
       await within(table).findByText('Token t1');
@@ -556,7 +556,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
       expect(cellOf('Token t1')).toBe('1개 필드');
       expect(cellOf('Token t2')).toBe('1개 필드');
       expect(cellOf('Token t3')).toBe('—');
-      expect(cellOf('MEM-ETCH-0103')).toBe('2개 필드');
+      expect(cellOf('ETCH0103')).toBe('2개 필드');
       expect(screen.queryByText(/voc\.read/)).toBeNull();
       const row = within(table).getByText('Token t1').closest('[role="row"]') as HTMLElement;
       fireEvent.click(within(row).getByRole('button', { name: '원본' }));

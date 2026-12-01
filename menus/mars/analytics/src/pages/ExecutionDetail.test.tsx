@@ -25,7 +25,7 @@ const registry = createRegistry({
 const session = testSession(['analytics:view', 'platform:view'], { user: { id: 'analyst-a', name: 'analyst-a', title: { ko: '분석가', en: 'Analyst' } }, scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 }] });
 const assessments = (['collection', 'processing_delay', 'coverage'] as const).map(kind => ({ kind, state: 'clear' as const }));
 const empty: ApiResponse<never> = { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' };
-const execution = { equipmentId: 'EQ-1', room: 'PHOTO', recipe: 'R', lotId: 'L', ppid: 'P', anchor: '2456001', startedAt: '2026-09-26T01:02:03', cycleMin: 90, quality: 'review' };
+const execution = { equipmentId: 'EQ1', room: 'PHOTO', recipe: 'R', lotId: 'L', ppid: 'P', anchor: '2456001', startedAt: '2026-09-26T01:02:03', cycleMin: 90, quality: 'review' };
 const segments = [{ kind: 'PRC', module: 'MD-1', slot: 'SL-1', start: '2026-09-26T01:02:03', end: '2026-09-26T01:12:03', durationMin: 10 }];
 const queries: MenuQuery[] = [];
 const adapter = testAdapter({
@@ -42,8 +42,8 @@ beforeEach(() => { queries.length = 0; vi.stubGlobal('localStorage', { getItem: 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function renderAt(search: string) {
-  window.history.replaceState(null, '', `/analytics/executions/EQ-1?v=1&scopeId=MEM${search}`);
-  render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} adapter={adapter} registry={registry}><ExecutionDetail params={{ equipmentId: 'EQ-1' }} /></PlatformProvider></I18nProvider>);
+  window.history.replaceState(null, '', `/analytics/executions/EQ1?v=1&scopeId=MEM${search}`);
+  render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} adapter={adapter} registry={registry}><ExecutionDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
 }
 
 describe('ExecutionDetail return origin (#2008 KER-2)', () => {
@@ -54,8 +54,8 @@ describe('ExecutionDetail return origin (#2008 KER-2)', () => {
       spaces: registry.spaces, groups: registry.groups, menus: [...registry.menus, restricted],
     });
     expect(restrictedRegistry.safeReturnTo('/restricted?v=1')).not.toBeNull();
-    window.history.replaceState(null, '', `/analytics/executions/EQ-1?v=1&scopeId=MEM&returnTo=${encodeURIComponent('/restricted?v=1')}`);
-    render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} adapter={adapter} registry={restrictedRegistry}><ExecutionDetail params={{ equipmentId: 'EQ-1' }} /></PlatformProvider></I18nProvider>);
+    window.history.replaceState(null, '', `/analytics/executions/EQ1?v=1&scopeId=MEM&returnTo=${encodeURIComponent('/restricted?v=1')}`);
+    render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} adapter={adapter} registry={restrictedRegistry}><ExecutionDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
     await screen.findByTestId('occurrence-key');
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
     expect(screen.getByText(/returnTo가 없어 사이클타임 분석의 현재 Context로 돌아갑니다/)).toBeTruthy();
@@ -114,7 +114,7 @@ describe('ExecutionDetail compact identity band (#2302)', () => {
     await screen.findByText('공정 타임라인');
     const key = screen.getByTestId('occurrence-key');
     expect([...key.querySelectorAll('dt')].map(node => node.textContent)).toEqual(['EquipmentID', 'entityType', 'anchor', '시작 시각']);
-    expect([...key.querySelectorAll('dd')].map(node => node.textContent)).toEqual(['EQ-1', 'job', '2456001', '2026-09-26 01:02:03']);
+    expect([...key.querySelectorAll('dd')].map(node => node.textContent)).toEqual(['EQ1', 'job', '2456001', '2026-09-26 01:02:03']);
     const band = key.parentElement!;
     for (const value of ['PHOTO', 'R', 'L', 'P', '90.0 분']) expect(within(band).getByText(value)).toBeTruthy();
     expect(within(band).getByText('식별(분석 Context와 별개)')).toBeTruthy();

@@ -9,7 +9,7 @@ const meta = {
   args: { children: null },
   argTypes: { children: { control: false } },
   render: args => <div className="w-[420px]"><FieldList {...args}>
-    <FieldRow label="설비" layout="detail" mono>EQ-0207</FieldRow>
+    <FieldRow label="설비" layout="detail" mono>EQ0207</FieldRow>
     <FieldRow label="공정" layout="detail">증착</FieldRow>
     <FieldRow label="가동률(7일)" layout="detail">72.5%</FieldRow>
     <FieldRow label="사이클타임" layout="detail">176초</FieldRow>

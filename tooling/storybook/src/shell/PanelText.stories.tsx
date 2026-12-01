@@ -6,7 +6,7 @@ import { guidedPage } from '../guidance';
 const meta = {
   title: '셸·패널/패널 글 조각',
   component: PanelTitleBlock,
-  args: { title: 'EQ-0207 진공 알람 반복', badges: <><StatusBadge tone="warning">조치 필요</StatusBadge><StatusBadge tone="neutral">증착</StatusBadge></> },
+  args: { title: 'EQ0207 진공 알람 반복', badges: <><StatusBadge tone="warning">조치 필요</StatusBadge><StatusBadge tone="neutral">증착</StatusBadge></> },
   argTypes: { badges: { control: false } },
   decorators: [Story => <div className="w-detail-panel border border-border-subtle bg-surface-detail"><Story /></div>],
   parameters: {

@@ -6,7 +6,7 @@ const SCREEN = '/mars/hw-time?v=1&scopeId=MEM';
 const TARGETED_SCREEN = `${SCREEN}&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD`;
 // The daily trend needs at least two calendar days; the first-visit default is one day (#2586).
 const TWO_DAYS = '&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00';
-const MOTION_ROW = 'MEM-PHOTO-0103 · PM1';
+const MOTION_ROW = 'PHOTO0103 · PM1';
 const workspace = (page: Page) => page.getByRole('region', { name: 'HW Time 분석 영역', exact: true });
 const panel = (page: Page, id: string) => workspace(page).locator(`[data-dock-panel="${id}"]`);
 // #2740 ②: «HTM 추세» opens in «나눠 보기» (one shared-axis tile per equipment); the overlaid chart is «겹쳐 보기».
@@ -72,8 +72,10 @@ test.describe('HW Time workspace layout (#701, #690k)', () => {
 
 test.describe('HW Time narrow workspace query line', () => {
   test('keeps query controls separate and clear-all keyboard reachable with panel settings open', async ({ page }, testInfo) => {
+    // Narrow enough that the selection group folds its clear-all once panel settings are open (the shorter IDs of #3448 need 48px less than 1440).
+    await page.setViewportSize({ width: 1392, height: 900 });
     await signInAs(page, 'engineer');
-    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table&motionEquipment=MEM-PHOTO-0103&motionEquipment=MEM-PHOTO-0105`);
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table&motionEquipment=PHOTO0103&motionEquipment=PHOTO0105`);
     const row = page.locator('[data-workspace-query-row]').filter({ has: page.locator('[data-context-chip-lane]') });
     const selection = row.getByRole('group', { name: '분석 선택', exact: true });
     const clearAll = { name: '모두 지우기', exact: true };
@@ -112,7 +114,7 @@ test.describe('HW Time narrow workspace query line', () => {
 
     await expect(selection.getByRole('button', clearAll)).toHaveCount(0);
     const more = selection.getByRole('button', { name: /^\+\d+ ›$/ });
-    const chipActions = selection.getByRole('button', { name: '설비 MEM-PHOTO-0103 외 1 동작', exact: true });
+    const chipActions = selection.getByRole('button', { name: '설비 PHOTO0103 외 1 동작', exact: true });
     // The chip fits the width left after the conditions fold to +n, so it must not fold too.
     await expect(chipActions).toBeVisible();
     await expect(more).toHaveCount(0);
@@ -129,7 +131,7 @@ test.describe('HW Time narrow docked chart header', () => {
   test('keeps the tab title and controls apart with the panel settings drawer open', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInAs(page, 'engineer');
-    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table&motionEquipment=MEM-PHOTO-0103&motionEquipment=MEM-PHOTO-0105`);
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table&motionEquipment=PHOTO0103&motionEquipment=PHOTO0105`);
     await workspace(page).getByRole('tab', { name: '원본 표', exact: true }).click();
     await workspace(page).getByRole('button', { name: '원본 표 동작', exact: true }).click();
     await page.getByRole('menuitem', { name: '패널 설정', exact: true }).click();
@@ -193,17 +195,17 @@ test.describe('HW Time narrow docked chart header', () => {
 test.describe('HW Time analysis selection', () => {
   test('edits motionEquipment through the analysis selection chip', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
-    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions&motionEquipment=MEM-PHOTO-0105`);
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions&motionEquipment=PHOTO0105`);
     // The compact row replaces the initial query bar when the workspace registers.
     const contextLine = page.locator('[data-workspace-query-row]').filter({ has: page.locator('[data-context-chip-lane]') });
-    const chip = contextLine.getByRole('button', { name: '설비 MEM-PHOTO-0105', exact: true });
+    const chip = contextLine.getByRole('button', { name: '설비 PHOTO0105', exact: true });
     await chip.press('Enter');
-    const dialog = page.getByRole('dialog', { name: '설비 MEM-PHOTO-0105', exact: true });
-    await expect(dialog.getByRole('checkbox', { name: 'MEM-PHOTO-0105', exact: true })).toBeChecked();
-    await dialog.getByRole('checkbox', { name: 'MEM-PHOTO-0103', exact: true }).check();
+    const dialog = page.getByRole('dialog', { name: '설비 PHOTO0105', exact: true });
+    await expect(dialog.getByRole('checkbox', { name: 'PHOTO0105', exact: true })).toBeChecked();
+    await dialog.getByRole('checkbox', { name: 'PHOTO0103', exact: true }).check();
     await evidence(page, testInfo, 'analysis-selection-chip-edit');
     await dialog.getByRole('button', { name: '적용', exact: true }).click();
-    await expect.poll(() => query(page).getAll('motionEquipment')).toEqual(['MEM-PHOTO-0105', 'MEM-PHOTO-0103']);
+    await expect.poll(() => query(page).getAll('motionEquipment')).toEqual(['PHOTO0105', 'PHOTO0103']);
   });
 
   test('filters the source table and restores the selection through Back and a shared URL', async ({ context, page }, testInfo) => {
@@ -212,8 +214,8 @@ test.describe('HW Time analysis selection', () => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions&pins=table`);
     const tableTab = workspace(page).getByRole('tab', { name: '원본 표', exact: true });
     const table = panel(page, 'table').getByRole('table', { name: 'HW Time 동작시간 표' });
-    const unselectedRow = table.getByRole('cell', { name: 'MEM-PHOTO-0103', exact: true });
-    const selectedRow = table.getByRole('cell', { name: 'MEM-PHOTO-0105', exact: true });
+    const unselectedRow = table.getByRole('cell', { name: 'PHOTO0103', exact: true });
+    const selectedRow = table.getByRole('cell', { name: 'PHOTO0105', exact: true });
     await tableTab.click();
     await expect(unselectedRow).toBeVisible();
     await expect(tableTab).not.toHaveAttribute('aria-description', /필터됨/);
@@ -226,14 +228,14 @@ test.describe('HW Time analysis selection', () => {
     const picker = tools.getByRole('combobox', { name: '차트 지점 선택' });
     const addPoint = tools.getByRole('button', { name: '선택에 지점 추가', exact: true });
     const removePoint = tools.getByRole('button', { name: '선택에서 지점 빼기', exact: true });
-    const option = picker.locator('option').filter({ hasText: /^MEM-PHOTO-0105 ·/ }).first();
+    const option = picker.locator('option').filter({ hasText: /^PHOTO0105 ·/ }).first();
     await picker.selectOption({ value: (await option.getAttribute('value'))! });
-    await expect.poll(() => query(page).get('row')).toBe('MEM-PHOTO-0105');
+    await expect.poll(() => query(page).get('row')).toBe('PHOTO0105');
     expect(query(page).has('motionEquipment')).toBe(false);
     await expect(addPoint).toBeEnabled();
     await addPoint.press('Enter');
     if (await tools.isVisible()) await page.keyboard.press('Escape');
-    await expect.poll(() => query(page).getAll('motionEquipment')).toEqual(['MEM-PHOTO-0105']);
+    await expect.poll(() => query(page).getAll('motionEquipment')).toEqual(['PHOTO0105']);
     await tableTab.click();
     await expect(selectedRow).toBeVisible();
     await expect(unselectedRow).toHaveCount(0);
@@ -242,12 +244,12 @@ test.describe('HW Time analysis selection', () => {
 
     await shareQueryConditions(page);
     const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
-    await expect.poll(clipboard).toContain('motionEquipment=MEM-PHOTO-0105');
+    await expect.poll(clipboard).toContain('motionEquipment=PHOTO0105');
     const sharedUrl = await clipboard();
 
     await page.goBack();
     await expect.poll(() => query(page).has('motionEquipment')).toBe(false);
-    expect(query(page).get('row')).toBe('MEM-PHOTO-0105');
+    expect(query(page).get('row')).toBe('PHOTO0105');
     await tableTab.click();
     await expect(unselectedRow).toBeVisible();
     await expect(tableTab).not.toHaveAttribute('aria-description', /필터됨/);
@@ -260,12 +262,12 @@ test.describe('HW Time analysis selection', () => {
     await expect(tableTab).toHaveAttribute('aria-description', '필터됨 · 1 · 선택 적용');
     await chartTab.click();
     await more.press('Enter');
-    await expect(picker.locator('option:checked')).toHaveText(/^MEM-PHOTO-0105 ·/);
+    await expect(picker.locator('option:checked')).toHaveText(/^PHOTO0105 ·/);
     await expect(removePoint).toBeEnabled();
     await removePoint.press('Enter');
     if (await tools.isVisible()) await page.keyboard.press('Escape');
     await expect.poll(() => query(page).has('motionEquipment')).toBe(false);
-    expect(query(page).get('row')).toBe('MEM-PHOTO-0105');
+    expect(query(page).get('row')).toBe('PHOTO0105');
     await tableTab.click();
     await expect(unselectedRow).toBeVisible();
     await expect(tableTab).not.toHaveAttribute('aria-description', /필터됨/);
@@ -296,7 +298,7 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
     await chartMore(page, 'moduleMotions').press('Enter');
     const tools = page.getByRole('dialog', { name: '더보기', exact: true });
     const picker = tools.getByRole('combobox', { name: '차트 지점 선택' });
-    // The equipment ids depend on the mock assembly (EQ-… locally, MEM-… in CI), so take the first point and read its id.
+    // The equipment ids depend on the mock assembly (for example PHOTO0103), so take the first point and read its id.
     const option = picker.locator('option').first();
     const equipment = (await option.textContent())!.split(' · ')[0]!;
     await picker.selectOption({ value: (await option.getAttribute('value'))! });
@@ -333,7 +335,7 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
   test('uses neutral wording when the CLAS arrival URL is opened directly', async ({ page }) => {
     await signInAs(page, 'engineer');
     const origin = `${TARGETED_SCREEN}${TWO_DAYS}&trendRange=09-24/09-24`;
-    await page.goto(`/clas/operation-time?v=1&scopeId=MEM${TWO_DAYS}&eqp=MEM-PHOTO-0103&days=09-24/09-24&returnTo=${encodeURIComponent(origin)}`);
+    await page.goto(`/clas/operation-time?v=1&scopeId=MEM${TWO_DAYS}&eqp=PHOTO0103&days=09-24/09-24&returnTo=${encodeURIComponent(origin)}`);
     await expect(returnRow(page).getByRole('link', { name: '← 이전 화면으로 돌아가기', exact: true })).toBeVisible();
     await expect(queryBar(page).getByRole('group', { name: '분석 선택' }).getByText('이전 화면에서:', { exact: true })).toBeVisible();
   });
@@ -446,7 +448,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
   // 30 s CI budget and a slower runner timed out on the last step.
   test('point activation drills through steps 1–3', async ({ page }) => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
-    const firstTools = await selectPoint(page, 'MEM-PHOTO-0103');
+    const firstTools = await selectPoint(page, 'PHOTO0103');
     await firstTools.getByRole('button', { name: '선택 지점 실행' }).click();
     if (await firstTools.isVisible()) await page.keyboard.press('Escape');
     await expect.poll(() => query(page).get('moduleType')).toBe('PM');
@@ -545,7 +547,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
       localStorage.setItem('platform:board-layout-engine', 'dock');
       localStorage.setItem('platform:board:engineer', JSON.stringify({ v: 1, activeSheetId: 'hw-legacy', sheets: [{
         id: 'hw-legacy', name: 'HW legacy', layout: '1x1', selected: 0, panes: [{ menuId: 'hw-time-steps', params: {},
-          query: '?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-24T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&view=steps&moduleType=PM&drillMotion=Chuck&drillModule=PM1&row=MEM-PHOTO-0103%20%C2%B7%20PM1' }],
+          query: '?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-24T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&view=steps&moduleType=PM&drillMotion=Chuck&drillModule=PM1&row=PHOTO0103%20%C2%B7%20PM1' }],
       }] }));
       sessionStorage.setItem(marker, '1');
     });

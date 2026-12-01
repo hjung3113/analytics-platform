@@ -10,7 +10,7 @@ describe('parseScope (#1658)', () => {
     [{ level: 'global' }, { level: 'global' }],
     [{ level: 'maker', vendorId: V.toUpperCase() }, { level: 'maker', vendorId: V }],
     [{ level: 'model', vendorId: V, modelId: M }, { level: 'model', vendorId: V, modelId: M }],
-    [{ level: 'equipment', equipmentId: 'eq-synth-1' }, { level: 'equipment', equipmentId: 'eq-synth-1' }],
+    [{ level: 'equipment', equipmentId: 'eqsynth1' }, { level: 'equipment', equipmentId: 'eqsynth1' }],
   ])('accepts %j', (input, scope) => {
     expect(parseScope(input, true)).toEqual({ ok: true, scope });
   });
@@ -51,10 +51,10 @@ describe('document checks (#1658)', () => {
   });
 
   it('judges a Baseline by the core schema and its equipment id', () => {
-    const inv = { equipmentId: 'eq-synth-1', from: '2026-01-01T00:00:00.000', to: '2026-01-02T00:00:00.000', aliases: [], transfers: [] };
-    expect(checkBaseline('eq-synth-1', inv).ok).toBe(true);
-    expect(checkBaseline('eq-synth-2', inv)).toEqual({ ok: false, errors: [{ path: ['baseline', 'equipmentId'], code: 'equipment_mismatch' }] });
-    expect(checkBaseline('eq-synth-1', { ...inv, from: '2026-01-01' }).ok).toBe(false);
+    const inv = { equipmentId: 'eqsynth1', from: '2026-01-01T00:00:00.000', to: '2026-01-02T00:00:00.000', aliases: [], transfers: [] };
+    expect(checkBaseline('eqsynth1', inv).ok).toBe(true);
+    expect(checkBaseline('eqsynth2', inv)).toEqual({ ok: false, errors: [{ path: ['baseline', 'equipmentId'], code: 'equipment_mismatch' }] });
+    expect(checkBaseline('eqsynth1', { ...inv, from: '2026-01-01' }).ok).toBe(false);
   });
 });
 

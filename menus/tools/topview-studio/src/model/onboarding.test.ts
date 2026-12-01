@@ -24,15 +24,15 @@ describe('publish gate (D9, D10)', () => {
   let run: DryRun;
   let revision: string;
   beforeAll(async () => {
-    const inventory = seed<Record<string, PlanInput['inventory']>>('inventories.json')['23e9e214b396bfaa4539e7b30c5f8f9163fbac6c50201430231f641ff7c822ba']!;
+    const inventory = seed<Record<string, PlanInput['inventory']>>('inventories.json')['b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6']!;
     const rules = seed<Record<string, never>>('rules.json');
-    const layout = seed<PlanInput['layout']>('layout-eq-synth-01.json');
-    const bindings = seed<Record<string, BindingsFile>>('bindings.json')['eq-synth-01']!;
-    const previous = seed<Record<string, Record<string, PlanInput['previous']>>>('mappings.json')['eq-synth-01']![bindings.bindings[1]!.mappingHash]!;
+    const layout = seed<PlanInput['layout']>('layout-eqsynth01.json');
+    const bindings = seed<Record<string, BindingsFile>>('bindings.json')['eqsynth01']!;
+    const previous = seed<Record<string, Record<string, PlanInput['previous']>>>('mappings.json')['eqsynth01']![bindings.bindings[1]!.mappingHash]!;
     input = {
-      equipment: { equipmentId: 'eq-synth-01', maker: 'synth-maker', model: 'synth-model' }, inventory, layout,
+      equipment: { equipmentId: 'eqsynth01', maker: 'synth-maker', model: 'synth-model' }, inventory, layout,
       dictionaries: [seed<Record<string, never>>('dictionaries.json')['model/synth-maker/synth-model']!],
-      ruleFiles: { model: rules['model/synth-maker/synth-model']!, equipment: rules['equipment/eq-synth-01']! },
+      ruleFiles: { model: rules['model/synth-maker/synth-model']!, equipment: rules['equipment/eqsynth01']! },
       bindings, previous, effectiveFrom: '2026-01-01T10:30:00.000',
     };
     run = await dryRun(input);
@@ -146,7 +146,7 @@ describe('import problem words (#1658 import PR)', () => {
     expect(importProblemHint(problems, { equipmentId: 'eq-1', fileEquipmentId: null })).toBe(hint);
   });
   it('the hint of another equipment\'s file names both equipment', () => {
-    expect(importProblemHint([{ code: 'equipment-mismatch', path: ['equipmentId'] }, { code: 'record-owner', path: ['occurrences', 0, 'equipmentId'] }], { equipmentId: 'eq-ux-01', fileEquipmentId: 'eq-synth-03' }))
-      .toBe('이 파일은 eq-synth-03의 Sample Window입니다. eq-ux-01의 파일을 고르세요.');
+    expect(importProblemHint([{ code: 'equipment-mismatch', path: ['equipmentId'] }, { code: 'record-owner', path: ['occurrences', 0, 'equipmentId'] }], { equipmentId: 'eq-ux-01', fileEquipmentId: 'eqsynth03' }))
+      .toBe('이 파일은 eqsynth03의 Sample Window입니다. eq-ux-01의 파일을 고르세요.');
   });
 });

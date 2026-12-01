@@ -6,7 +6,7 @@ import { bindings, inventory, mappings, read, record } from './data.js';
 const published = (change: Partial<FleetData> = {}): FleetData =>
   ({ record, inventory: inventory(), bindings, mappings, hasAliasRules: true, baseline: null, layout: null, ...change });
 const layout = layoutDocumentSchema.parse(read('fixtures/cluster-single/layout.json')) as EquipmentLayoutDocument;
-const LATEST = 'sha256:0abf3e9ff0b22cb0e7993bfe143461f44ef1b8828df2cdce8e25af3d02987aef';
+const LATEST = 'sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e';
 
 it('takes coverage from the binding with the latest effectiveFrom', () => {
   const [row] = summarizeFleet([published()]);
@@ -90,5 +90,5 @@ it('sorts error rows, then no-observations rows, then by unmapped references des
     { equipmentId: 'z', maker: null, model: null, error: '관측 데이터 없음' }, published(),
     { record: { ...record, equipmentId: 'm' }, noObservations: true },
   ]);
-  expect(rows.map(({ equipmentId }) => equipmentId)).toEqual(['z', 'm', 'a', 'b', 'c', 'eq-synth-01']);
+  expect(rows.map(({ equipmentId }) => equipmentId)).toEqual(['z', 'm', 'a', 'b', 'c', 'eqsynth01']);
 });

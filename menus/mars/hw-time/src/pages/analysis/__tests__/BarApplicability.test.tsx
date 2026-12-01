@@ -8,8 +8,8 @@ import { answer, fixtureMatrix, renderOverview } from '../test-support';
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 afterEach(cleanup);
 
-const alternate = 'MEM-CVD-0150';
-const standard = 'MEM-CVD-0151';
+const alternate = 'CVD0150';
+const standard = 'CVD0151';
 const alternateType = { id: 'AL', motions: ['Equalize'], modules: ['AL1'], modulesByMotion: { Equalize: ['AL1'] } };
 const mixed = (request: MenuQuery) => {
   const response = answer(request);
@@ -99,8 +99,8 @@ it.each([
       const row = table.queryByRole('row', { name: new RegExp(`${equipment} PM1`) });
       return row && within(row).getAllByRole('cell')[chuck.cellIndex]?.textContent;
     };
-    expect(value('MEM-PHOTO-0103')).toBe('2.00');
-    expect.soft(value('MEM-PHOTO-0105')).toBe('—');
+    expect(value('PHOTO0103')).toBe('2.00');
+    expect.soft(value('PHOTO0105')).toBe('—');
 
     fireEvent.click(chart.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
@@ -111,17 +111,17 @@ it.each([
       reader.onerror = () => reject(reader.error);
       reader.readAsText(blobs[0]!);
     });
-    expect(csv).toMatch(/^MEM-PHOTO-0103,PM1,2,/m);
-    expect.soft(csv).toMatch(/^MEM-PHOTO-0105,PM1,,/m);
+    expect(csv).toMatch(/^PHOTO0103,PM1,2,/m);
+    expect.soft(csv).toMatch(/^PHOTO0105,PM1,,/m);
   } finally {
     download.mockRestore();
     vi.unstubAllGlobals();
   }
 });
 
-const partialEquipment = 'MEM-CVD-0151';
-const completeEquipment = 'MEM-CVD-0150';
-const unmeasuredEquipment = 'MEM-CVD-0152';
+const partialEquipment = 'CVD0151';
+const completeEquipment = 'CVD0150';
+const unmeasuredEquipment = 'CVD0152';
 const trType = { id: 'TR', modules: ['TR1'], motions: ['Pick'], modulesByMotion: { Pick: ['TR1'] } };
 
 function sortedFixture(stepOne: boolean) {
@@ -161,13 +161,13 @@ it.each([
   const chart = within(await screen.findByRole('region', { name: chartId }));
   fireEvent.click(await chart.findByRole('button', { name: '표로 보기' }));
   const table = within(await chart.findByRole('table'));
-  const rows = () => table.getAllByRole('row', { name: /MEM-CVD/ });
+  const rows = () => table.getAllByRole('row', { name: /CVD[0-9]{4}/ });
   const totals = () => {
     const { cellIndex } = table.getByRole<HTMLTableCellElement>('columnheader', { name: /합계/ });
     return rows().map(row => within(row).getAllByRole('cell')[cellIndex]?.textContent);
   };
   expect(totals()).toEqual([`≥ 12.00 (${missing} 미측정)`, '4.00', '—']);
-  expect(rows().map(row => row.textContent?.match(/MEM-CVD-\d{4}/)?.[0])).toEqual([partialEquipment, completeEquipment, unmeasuredEquipment]);
+  expect(rows().map(row => row.textContent?.match(/CVD\d{4}/)?.[0])).toEqual([partialEquipment, completeEquipment, unmeasuredEquipment]);
   if (stepOne) {
     fireEvent.click(chart.getByRole('checkbox', { name: /^TR/ }));
     expect(totals()[0]).toBe('12.00');

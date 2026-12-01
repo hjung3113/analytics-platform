@@ -20,24 +20,24 @@ describe('Sample Window checks (#1658 Sample Window·Fleet PR)', () => {
   });
 
   it('judges a window file with the core verdict: a valid batch is ok, a stored window of the same content is `same`', async () => {
-    const batch = sampleBatch('eq-synth-t1');
-    const first = await checkWindowFile(batch, 'eq-synth-t1', []);
+    const batch = sampleBatch('eqt1');
+    const first = await checkWindowFile(batch, 'eqt1', []);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
     expect(first.check.same).toBeNull();
     const ref = { from: first.check.summary.from, to: first.check.summary.to, hash: first.check.summary.hash, timeDomain: first.check.summary.timeDomain };
-    const again = await checkWindowFile(batch, 'eq-synth-t1', [ref]);
+    const again = await checkWindowFile(batch, 'eqt1', [ref]);
     expect(again.ok && again.check.same?.hash).toBe(ref.hash);
   });
 
   it('a reprocessed generation of the exact range replaces; a batch for another equipment and an overlap are refused with {path, code} only', async () => {
-    const batch = sampleBatch('eq-synth-t1');
-    const first = await checkWindowFile(batch, 'eq-synth-t1', []);
+    const batch = sampleBatch('eqt1');
+    const first = await checkWindowFile(batch, 'eqt1', []);
     if (!first.ok) throw new Error('fixture batch must be valid');
     const ref = { from: first.check.summary.from, to: first.check.summary.to, hash: first.check.summary.hash, timeDomain: first.check.summary.timeDomain };
-    const reprocessed = await checkWindowFile(sampleBatch('eq-synth-t1', { generation: 'g7' }), 'eq-synth-t1', [ref]);
+    const reprocessed = await checkWindowFile(sampleBatch('eqt1', { generation: 'g7' }), 'eqt1', [ref]);
     expect(reprocessed.ok && reprocessed.check.replaces.map((r) => r.hash)).toEqual([ref.hash]);
-    const foreign = await checkWindowFile(sampleBatch('eq-synth-other'), 'eq-synth-t1', []);
+    const foreign = await checkWindowFile(sampleBatch('eqother'), 'eqt1', []);
     expect(foreign.ok).toBe(false);
     if (!foreign.ok) {
       for (const e of foreign.errors) {
@@ -45,12 +45,12 @@ describe('Sample Window checks (#1658 Sample Window·Fleet PR)', () => {
         expect(Object.keys(e).sort()).toEqual(['code', 'path']);
       }
     }
-    const notABatch = await checkWindowFile({ nope: true }, 'eq-synth-t1', []);
+    const notABatch = await checkWindowFile({ nope: true }, 'eqt1', []);
     expect(notABatch.ok).toBe(false);
   });
 
   it('registration shape: an id the address carries, a trimmed printable label of at most 120, Hub uuids', () => {
-    const ok = { equipmentId: 'eq-synth-9', label: ' Etcher 9 ', ...ids };
+    const ok = { equipmentId: 'eqsynth9', label: ' Etcher 9 ', ...ids };
     expect(registerErrors(ok)).toEqual([]);
     expect(registerErrors({ ...ok, equipmentId: '-bad' })).toEqual([{ path: ['equipmentId'], code: 'invalid' }]);
     expect(registerErrors({ ...ok, equipmentId: 'a'.repeat(201) })).toEqual([{ path: ['equipmentId'], code: 'invalid' }]);

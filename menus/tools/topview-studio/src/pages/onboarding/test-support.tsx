@@ -15,7 +15,7 @@ type Doc = Record<string, unknown>;
 type Binding = { layoutId: string; mappingHash: string; layoutRevision?: string; effectiveFrom: string; effectiveTo?: string };
 export type WindowRow = { hash: string; from: string; to: string; dataGeneration: string; timeDomain: string; occurrences: number; state: string; counterpart: string | null; mappingCount: number };
 
-export const G1 = '23e9e214b396bfaa4539e7b30c5f8f9163fbac6c50201430231f641ff7c822ba';
+export const G1 = 'b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6';
 
 /** `publisher`: may publish a Mapping but not a Layout Revision (C6). */
 export type Roles = 'viewer' | 'engineer' | 'publisher';
@@ -45,7 +45,7 @@ export function createServer() {
     mappings: seed<Record<string, Record<string, Doc>>>('mappings.json'),
     /** Stored Baseline Inventories by `<equipmentId>/<mappingHash>` (none in the seed: Drift is unknown). */
     baselines: new Map<string, Doc>(),
-    drafts: new Map<string, { version: number; document: Doc }>([['eq-synth-01-layout', { version: 1, document: seed<Doc>('layout-eq-synth-01.json') }]]),
+    drafts: new Map<string, { version: number; document: Doc }>([['eqsynth01-layout', { version: 1, document: seed<Doc>('layout-eqsynth01.json') }]]),
     revisions: [] as { layoutId: string; revision: string }[],
     templates: seed<Doc[]>('templates.json'),
     queries: [] as MenuQuery[],

@@ -18,11 +18,11 @@ it('renders fleet rows with status badges, integer percentages, dashes and a hos
   ]);
   render(<FleetTable rows={rows}
     renderLink={(id, children, row) => <a href={row.status === 'no-observations' ? `/equipment/${id}` : `/onboarding/${id}`}>{children}</a>} />);
-  expect(screen.getByRole('link', { name: 'eq-synth-01' }).getAttribute('href')).toBe('/onboarding/eq-synth-01');
+  expect(screen.getByRole('link', { name: 'eqsynth01' }).getAttribute('href')).toBe('/onboarding/eqsynth01');
   expect(screen.getByRole('link', { name: 'eq-empty' }).getAttribute('href')).toBe('/equipment/eq-empty');
   const row = (id: string) => within(screen.getByRole('link', { name: id }).closest('tr')!);
-  expect(row('eq-synth-01').getByText('게시됨 · Drift 미확인')).toBeTruthy();
-  expect(row('eq-synth-01').getAllByRole('cell').map((cell) => cell.textContent)).toEqual(
+  expect(row('eqsynth01').getByText('게시됨 · Drift 미확인')).toBeTruthy();
+  expect(row('eqsynth01').getAllByRole('cell').map((cell) => cell.textContent)).toEqual(
     ['synth-maker', 'synth-model', '게시됨 · Drift 미확인 (Baseline Inventory가 없습니다)', expect.stringMatching(/^\d+%$/), expect.stringMatching(/^\d+%$/), expect.any(String)]);
   expect(row('eq-clean').getAllByRole('cell')[2]!.textContent).toBe('게시됨');
   expect(row('eq-new').getAllByRole('cell').map((cell) => cell.textContent).slice(2, 6)).toEqual(['미착수', '—', '—', expect.any(String)]);
@@ -49,8 +49,8 @@ it('adds the host action column and spans it in error rows when provided', () =>
   const table = screen.getByRole('table', { name: 'Fleet 표' });
   expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(
     ['설비', 'Maker', 'Model', '상태', '커버리지', 'assumed 비율', '미매핑 참조', '동작']);
-  const published = screen.getByRole('row', { name: /eq-synth-01/ });
-  expect(within(published).getByRole('button', { name: 'Replay eq-synth-01' })).toBeTruthy();
+  const published = screen.getByRole('row', { name: /eqsynth01/ });
+  expect(within(published).getByRole('button', { name: 'Replay eqsynth01' })).toBeTruthy();
   const failed = screen.getByRole('row', { name: /eq-bad/ });
   expect(failed.querySelector('td[colspan="5"]')).not.toBeNull();
 });

@@ -33,7 +33,7 @@ describe('menu query contracts', () => {
       to: '2026-09-26T09:00:00',
       roomNames: ['PHOTO'],
       condition: { team: ['A1'] },
-      selection: ['EQ-1'],
+      selection: ['EQ1'],
       lotIds: ['LOT-1'],
       ppid: 'PP-1',
       recipeIds: ['RCP-1'],

@@ -10,8 +10,8 @@ import { TREND_RANGE_OUTPUT } from '../../../panels';
 import { answer, renderOverview, requests } from '../test-support';
 import { HELD_SOURCE_ID, heldOutput, instanceSlot } from '../heldPanels';
 
-const equipment = 'MEM-PHOTO-0105';
-const following = 'MEM-PHOTO-0103';
+const equipment = 'PHOTO0105';
+const following = 'PHOTO0103';
 const context = { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' };
 const page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], [MOTION_EQUIPMENT_KEY, equipment]];
 const range = '09-19/09-20';

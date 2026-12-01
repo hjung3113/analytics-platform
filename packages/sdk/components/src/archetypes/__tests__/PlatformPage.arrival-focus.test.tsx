@@ -31,7 +31,7 @@ const registry = createRegistry({
 
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
-const RETURN_HREF = `/mars/detail?v=1&returnTo=${encodeURIComponent('/mars/equipment?v=1&focus=EQ-1')}`;
+const RETURN_HREF = `/mars/detail?v=1&returnTo=${encodeURIComponent('/mars/equipment?v=1&focus=EQ1')}`;
 
 beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
@@ -55,9 +55,9 @@ function Routes({ ready, note }: { ready: boolean; note: string }) {
     setPage({ note });
   }, [note, setPage]);
   if (route?.menu.id === 'detail') return <PlatformPage title="설비 상세"><ReturnLink /></PlatformPage>;
-  if (route?.menu.id === 'home') return <PlatformPage title="홈"><PlatformLink href="/mars/equipment?v=1&focus=EQ-1">설비로</PlatformLink></PlatformPage>;
+  if (route?.menu.id === 'home') return <PlatformPage title="홈"><PlatformLink href="/mars/equipment?v=1&focus=EQ1">설비로</PlatformLink></PlatformPage>;
   return <PlatformPage title="설비 마스터">
-    <button type="button" onClick={() => setPage({ focus: 'EQ-1' })}>보기</button>
+    <button type="button" onClick={() => setPage({ focus: 'EQ1' })}>보기</button>
     <PlatformLink href={RETURN_HREF}>전체 화면</PlatformLink>
     {ready && focus && <DetailDrawer title={focus} onClose={() => setPage({ focus: null })} tabs={[{ id: 'a', label: '속성', content: <button type="button">안쪽</button> }]} />}
   </PlatformPage>;
@@ -116,7 +116,7 @@ describe('arrival focus wins over a restored detail panel (#356)', () => {
     });
     expect(screen.queryByRole('dialog')).toBeNull();
     act(() => {
-      window.history.replaceState(null, '', '/mars/equipment?v=1&focus=EQ-1');
+      window.history.replaceState(null, '', '/mars/equipment?v=1&focus=EQ1');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(screen.getByRole('button', { name: '상세 닫기' })).toHaveFocus();
@@ -129,7 +129,7 @@ describe('arrival focus wins over a restored detail panel (#356)', () => {
     expect(screen.getByRole('heading', { name: '설비 상세' })).toHaveFocus();
     // Back across menus: real popstate traversal onto the panel's URL.
     act(() => {
-      window.history.replaceState(null, '', '/mars/equipment?v=1&focus=EQ-1');
+      window.history.replaceState(null, '', '/mars/equipment?v=1&focus=EQ1');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(screen.getByRole('heading', { name: '설비 마스터' })).toHaveFocus();

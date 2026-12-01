@@ -41,7 +41,7 @@ describe('clas operation time mock', () => {
     const data = response.data as OperationTimeData;
     expect(data.ranking.length).toBeGreaterThan(0);
     expect(data.ranking.length).toBeLessThanOrEqual(30);
-    expect(data.ranking.every(row => row.equipmentId.startsWith('MEM-'))).toBe(true);
+    expect(data.ranking.every(row => /^(PHOTO|ETCH|CVD)[0-9]{4}$/.test(row.equipmentId))).toBe(true);
     expect(data.ranking.map(row => row.minutes)).toEqual([...data.ranking.map(row => row.minutes)].sort((a, b) => b - a));
     expect(data.equipmentId).toBe(data.ranking[0].equipmentId);
     expect(data.lanes.map(lane => lane.id)).toEqual(['LL1', 'TM', 'CH1', 'CH2', 'CH3', 'LL2']);

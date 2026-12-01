@@ -9,7 +9,7 @@ import { guidedPage } from '../guidance';
 const meta = {
   title: '떠 있는 표면/UndoToast',
   component: UndoToast,
-  args: { message: 'EQ-0315를 점검 목록에서 뺐습니다', onAction: () => {}, duration: 0 },
+  args: { message: 'EQ0315를 점검 목록에서 뺐습니다', onAction: () => {}, duration: 0 },
   parameters: {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/feedback/UndoToast.tsx',

@@ -7,7 +7,7 @@ import { guidedPage } from '../guidance';
 const meta = {
   title: '표 데이터/RowAction',
   component: RowAction,
-  args: { compact: false, icon: PanelRightOpen, label: 'EQ-0207 상세 열기', text: '상세' },
+  args: { compact: false, icon: PanelRightOpen, label: 'EQ0207 상세 열기', text: '상세' },
   argTypes: { icon: { control: false }, link: { control: false }, menu: { control: false } },
   parameters: { docs: {
     subtitle: '@ap/components · packages/sdk/components/src/drawer/RowAction.tsx',
@@ -22,8 +22,8 @@ export const Full: Story = {};
 /** compact 형태: 아이콘만, 글자는 hover·포커스 툴팁. */
 export const Compact: Story = { args: { compact: true } };
 /** 글자 링크(`textLink="primary"`)로 다른 화면을 연다. */
-export const TextLink: Story = { args: { icon: ExternalLink, label: 'EQ-0207 정비 이력 열기', text: '정비 이력', textLink: 'primary', link: <a href="#maintenance" /> } };
+export const TextLink: Story = { args: { icon: ExternalLink, label: 'EQ0207 정비 이력 열기', text: '정비 이력', textLink: 'primary', link: <a href="#maintenance" /> } };
 /** `menu`: 같은 컨트롤이 동작 목록 Popover를 연다. */
-export const WithMenu: Story = { args: { text: '더보기', label: 'EQ-0207 동작', menu: <ul className="p-1 text-sm"><li className="px-2 py-1">상세 열기</li><li className="px-2 py-1">비교에 추가</li></ul> } };
+export const WithMenu: Story = { args: { text: '더보기', label: 'EQ0207 동작', menu: <ul className="p-1 text-sm"><li className="px-2 py-1">상세 열기</li><li className="px-2 py-1">비교에 추가</li></ul> } };
 
 export const MenuInitiallyOpen: Story = { args: { ...WithMenu.args, defaultOpen: true } };

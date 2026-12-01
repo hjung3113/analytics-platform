@@ -8,8 +8,8 @@ afterEach(cleanup);
 
 const columns = ['설비', '상태'];
 const rows = [
-  { id: 'a', cells: ['EQ-1', '게시됨'] },
-  { id: 'b', cells: ['EQ-2', '초안'] },
+  { id: 'a', cells: ['EQ1', '게시됨'] },
+  { id: 'b', cells: ['EQ2', '초안'] },
 ];
 
 const renderTable = () =>
@@ -29,7 +29,7 @@ it('renders an accessible table with column headers and rows', () => {
   expect(within(table).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(columns);
   expect(within(table).getAllByRole('columnheader').every((th) => th.getAttribute('scope') === 'col')).toBe(true);
   expect(within(table).getAllByRole('row')).toHaveLength(3);
-  expect(within(table).getByRole('cell', { name: 'EQ-2' })).toBeTruthy();
+  expect(within(table).getByRole('cell', { name: 'EQ2' })).toBeTruthy();
 });
 
 it('preserves mixed case in plain and sortable column headers', () => {
@@ -102,7 +102,7 @@ it('keeps a layout className given to DataTable together with its own classes', 
 it('puts a layout className from the column on its header cell', () => {
   render(
     <DataTable label="Occurrence" columns={[{ id: 'eq', header: '설비', className: 'whitespace-nowrap' }]}>
-      <DataTable.Row><DataTable.Cell>EQ-1</DataTable.Cell></DataTable.Row>
+      <DataTable.Row><DataTable.Cell>EQ1</DataTable.Cell></DataTable.Row>
     </DataTable>,
   );
   const th = screen.getByRole('columnheader', { name: '설비' });
@@ -115,7 +115,7 @@ it('activates a row on Enter and Space only when the key came from the row, not 
   render(
     <DataTable label="Fleet" columns={columns}>
       <DataTable.Row onActivate={() => activated.push('row')}>
-        <DataTable.Cell>EQ-1</DataTable.Cell>
+        <DataTable.Cell>EQ1</DataTable.Cell>
         <DataTable.Cell><a href="/focus">열기</a></DataTable.Cell>
       </DataTable.Row>
     </DataTable>,
@@ -234,7 +234,7 @@ it('keeps Korean words whole: the table carries keep-all so text wraps at spaces
   // jsdom has no layout, so the seam is the CSS class (word-break: keep-all), not measured wrapping.
   render(
     <DataTable label="Occurrence" columns={['설비']}>
-      <DataTable.Row><DataTable.Cell>EQ-1</DataTable.Cell></DataTable.Row>
+      <DataTable.Row><DataTable.Cell>EQ1</DataTable.Cell></DataTable.Row>
     </DataTable>,
   );
   expect(screen.getByRole('table', { name: 'Occurrence' }).className).toContain('break-keep');

@@ -11,7 +11,7 @@ const LEVELS = [{ key: 'drillFab', label: t('공장', 'Fab') }, { key: 'drillPro
 export const DRILL = { pageKeys: [...LEVELS.map(level => level.key), 'returnTo'], contextResetKeys: LEVELS.map(level => level.key), drill: { levels: LEVELS } };
 export const drillPage = (query = '') => platformDecorator({ address: encodeURI(`/${query}`), menu: DRILL });
 export const STEP2 = '?drillFab=1공장&drillProcess=식각';
-export const STEP4 = `${STEP2}&drillEquipment=EQ-0142&drillChamber=CH-B`;
+export const STEP4 = `${STEP2}&drillEquipment=EQ0142&drillChamber=CH-B`;
 
 export const SIBLINGS: DrillSiblings = {
   drillProcess: PROCESSES.map(p => ({ value: p, hint: `설비 ${EQUIPMENT.filter(e => e.process === p).length}대` })),

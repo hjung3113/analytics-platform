@@ -20,7 +20,7 @@ function Frame({ initialMode }: { initialMode: FloatingWindowMode }) {
   const [geometry, setGeometry] = useState({ x: 260, y: 40, width: 640, height: 440 });
   return <div className="relative h-[540px] w-[920px] bg-surface-sunken">
     <p className="p-4 text-sm text-text-secondary">작업 영역(창 아래 화면은 계속 쓸 수 있다)</p>
-    <FloatingWindow area={AREA} geometry={geometry} onGeometryChange={setGeometry} mode={mode} title="EQ-0207 알람 이력" titleId={`fw-${mode}`} labels={LABELS}
+    <FloatingWindow area={AREA} geometry={geometry} onGeometryChange={setGeometry} mode={mode} title="EQ0207 알람 이력" titleId={`fw-${mode}`} labels={LABELS}
       actions={<Button type="button" size="sm" variant="ghost" onClick={() => setMode(mode === 'fill' ? 'window' : 'fill')}>{mode === 'fill' ? '창으로 보기' : '영역 채우기'}</Button>}>
       <ul className="grid gap-1 p-3 text-sm">{EQUIPMENT.slice(0, 5).map(e => <li key={e.id} className="flex justify-between"><span>{e.id}</span><span className="tabular">{e.alarms}건</span></li>)}</ul>
     </FloatingWindow>

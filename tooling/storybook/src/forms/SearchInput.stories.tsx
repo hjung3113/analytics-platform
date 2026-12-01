@@ -12,7 +12,7 @@ function Search(props: Partial<SearchInputProps>) {
 const meta = {
   title: '폼/SearchInput',
   component: SearchInput,
-  args: { value: 'EQ-04' },
+  args: { value: 'EQ04' },
   render: args => <Search {...args} />,
   parameters: {
     docs: {

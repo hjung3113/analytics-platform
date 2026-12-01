@@ -15,14 +15,14 @@ export function resetItems() {
     action: i ? '설비 조건 점검 및 조정' : null, actionDate: i >= 2 ? '2026-11-04' : null, status,
     assignee: { id: 'admin', displayName: '관리자' }, quest: i > 0 && i < 4 ? { id: ['Q-1', 'Q-DOWN', 'Q-404'][i - 1]!, titleSnapshot: '대기 시간 줄이기' } : null,
     origin: { menuId: 'cycle-time', context: { scopeId: 'MEM', from: '2026-11-01T00:00:00', to: '2026-11-05T00:00:00' } },
-    targets: [{ kind: 'equipment', externalKey: 'EQ-01', displayName: 'EQ-01' }],
+    targets: [{ kind: 'equipment', externalKey: 'EQ01', displayName: 'EQ01' }],
     effectResult: i === 3 ? 'effective' : null, effectNote: null, effectCompareLink: null, dropReason: i === 4 ? '중복' : null,
     version: '1', createdBy: 'admin', createdAt: at, updatedBy: 'admin', updatedAt: at,
   }));
   // Keep the five original identities and saved-view counts; this unassigned row exposes viewer masking.
   rows.push({ ...rows[0]!, id: itemId(6), itemNo: 6, problem: '식각 설비의 반복 대기 증가', assignee: null,
-    origin: { menuId: 'cycle-time', context: { scopeId: 'MEM', roomNames: ['ETCH'], selection: ['MEM-ETCH-0101'], from: '2026-11-01T00:00:00', to: '2026-11-05T00:00:00' } },
-    targets: [{ kind: 'equipment', externalKey: 'MEM-ETCH-0101', displayName: '식각 설비 MEM-ETCH-0101' }],
+    origin: { menuId: 'cycle-time', context: { scopeId: 'MEM', roomNames: ['ETCH'], selection: ['ETCH0101'], from: '2026-11-01T00:00:00', to: '2026-11-05T00:00:00' } },
+    targets: [{ kind: 'equipment', externalKey: 'ETCH0101', displayName: '식각 설비 ETCH0101' }],
   });
 }
 resetItems();

@@ -7,7 +7,7 @@ const meta = {
   title: '표시/Card',
   component: Card,
   render: args => <Card {...args} className="w-96">
-    <CardHeader><CardTitle>EQ-0207</CardTitle><CardDescription>증착 · 2라인</CardDescription></CardHeader>
+    <CardHeader><CardTitle>EQ0207</CardTitle><CardDescription>증착 · 2라인</CardDescription></CardHeader>
     <CardContent><p className="text-sm">최근 7일 가동률 72.5%, 알람 9건. 진공 알람이 절반을 넘습니다.</p></CardContent>
     <CardFooter><Button size="sm" variant="secondary">설비 이력</Button></CardFooter>
   </Card>,

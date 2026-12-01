@@ -131,11 +131,11 @@ it('C1 returns only authorized equipment IDs in a successful lending response', 
     });
     expect(response.outcome, response.message).toBe('ok');
     expect(response.data).toMatchObject({ equipmentColumns: [
-      { id: 'EQ01', label: 'EQ01', equipmentId: 'MEM-PHOTO-0103' },
+      { id: 'EQ01', label: 'EQ01', equipmentId: 'PHOTO0103' },
       { id: 'EQ11', label: 'EQ11', equipmentId: null },
-      { id: 'EQ20', label: 'EQ20', equipmentId: 'MEM-CVD-0146' },
+      { id: 'EQ20', label: 'EQ20', equipmentId: 'CVD0146' },
     ] });
-    expect(JSON.stringify(response.data)).not.toContain('MEM-ETCH-0125');
+    expect(JSON.stringify(response.data)).not.toContain('ETCH0125');
   } finally {
     USERS.engineer.grants.MEM = previousRooms;
     setRole(previousRole);

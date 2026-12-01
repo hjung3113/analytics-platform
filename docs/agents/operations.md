@@ -65,7 +65,7 @@ Frequent capture URLs:
 | Productivity KPI | `kpi=cycleTime` (or `occupancy`, `dwell`, `throughput`) |
 | Compare | Productivity cycle-time detail (disabled in the overview manifest) |
 | Access directory | As an administrator, `/admin/roles?v=1&focus=engineer` |
-| Detail panel | `/equipment?v=1&scopeId=MEM&focus=MEM-PHOTO-0103` |
+| Detail panel | `/equipment?v=1&scopeId=MEM&focus=PHOTO0103` |
 | Equipment Maker mock values | AMX / ASM / LRC / TEL |
 
 ## Generator and Mock Registration

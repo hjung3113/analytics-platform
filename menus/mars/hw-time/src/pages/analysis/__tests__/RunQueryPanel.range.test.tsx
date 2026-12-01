@@ -28,7 +28,7 @@ const session = testSession(['analytics:view', 'platform:view']);
 const judgement = { value: 3, lower: 2, upper: 4, status: 'normal' } as const;
 const data: HwTimeRuns = {
   daily: ['2026-09-23', '2026-09-24', '2026-09-25'].map(day => ({
-    id: day, equipmentId: 'MEM-PHOTO-0103', at: `${day}T00:00:00`, moduleId: 'PM1', motion: 'Pump',
+    id: day, equipmentId: 'PHOTO0103', at: `${day}T00:00:00`, moduleId: 'PM1', motion: 'Pump',
     seconds: 3, judgement, motions: { Pump: judgement }, module: judgement,
   })),
   points: [], bounds: [], total: 3, shown: 0,
@@ -47,7 +47,7 @@ function AnalysisTrend() {
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
 
 const trendUrl = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-23T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1';
-const equipment = ['MEM-PHOTO-0103', 'MEM-PHOTO-0105', 'MEM-PHOTO-0107'];
+const equipment = ['PHOTO0103', 'PHOTO0105', 'PHOTO0107'];
 const run = (equipmentId: string, index: number, seconds: number, status: HtmJudgement['status']) => {
   const observation = data.daily[index]!;
   const judgement = { ...observation.judgement, value: seconds, status };
@@ -129,7 +129,7 @@ it('shows the same-data table in place of the one-day split grid (#3165)', async
   expect(panel.queryByRole('grid')).toBeNull();
   const table = panel.getByRole('table');
   expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['설비', '날짜', '평균 (초)', 'HTM 하한 (초)', 'HTM 상한 (초)', '상태']);
-  const row = await within(table).findByRole('row', { name: /MEM-PHOTO-0103/ });
+  const row = await within(table).findByRole('row', { name: /PHOTO0103/ });
   expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual([
     equipment[0], '2026-09-23', '8.00', '2.00', '4.00', 'HTM 상한 초과',
   ]);

@@ -20,7 +20,7 @@ import { defineAction, emptyGlobal, menuPermission, menuPermissions, projectCont
 const endpoints = MOCK_ENDPOINTS;
 
 /** A real RecordSequence from the mock: the first job of the equipment's day. */
-const OCCURRENCE_EQUIPMENT = 'MEM-PHOTO-0103';
+const OCCURRENCE_EQUIPMENT = 'PHOTO0103';
 const OCCURRENCE_ANCHOR = jobsForEquipmentDay(EQUIPMENT.find(row => row.equipmentId === OCCURRENCE_EQUIPMENT)!, '2026-09-25')[0].anchor;
 
 const page = { page: 0, pageSize: 10, sorting: [] };
@@ -36,8 +36,8 @@ const STUDIO_REVISION = studioRun('publishRevision', { layoutId: STUDIO_LAYOUT }
 const STUDIO_TEMPLATE = 'conformance-template';
 studioRun('promoteTemplate', { layoutId: STUDIO_LAYOUT, revision: STUDIO_REVISION, templateId: STUDIO_TEMPLATE, name: 'Conformance' });
 // Synthetic window and mapping hashes used by the onboarding reads.
-const ONBOARDING_G1 = '23e9e214b396bfaa4539e7b30c5f8f9163fbac6c50201430231f641ff7c822ba';
-const ONBOARDING_MAPPING = 'sha256:0abf3e9ff0b22cb0e7993bfe143461f44ef1b8828df2cdce8e25af3d02987aef';
+const ONBOARDING_G1 = 'b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6';
+const ONBOARDING_MAPPING = 'sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e';
 const slowFilter = { tail: 'p95', granularity: 'hour', bucket: null, bin: null };
 /** One request per endpoint that the granted actor (engineer at MEM) runs successfully. Endpoints with no params default to `{}`. */
 const PARAMS: Record<string, Record<string, unknown>> = {
@@ -61,7 +61,7 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   'analytics.chartCatalog': { kind: 'line' },
   'clas.operationTime': { eqp: '' },
   'hwTime.levelRows': { drillModule: 'PM1' },
-  'hwTime.trend': { rowIds: ['EQ-001.H1'] },
+  'hwTime.trend': { rowIds: ['EQ001.H1'] },
   'hwTime.tableRows': { drillModule: 'PM1', drillMotion: 'Chuck', ...page },
   'hwTime.exportRows': { drillModule: 'PM1', drillMotion: 'Chuck', ids: null, sorting: [] },
   'hwTime.matrix': { moduleType: 'PM' },
@@ -158,8 +158,8 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   'improvement.quest': { id: 'Q-1' },
   'improvement.questSearch': { page: 0, pageSize: 10 },
   // EV (#801): the synthetic fixture's equipment; `continuationToken` stays omitted (first page).
-  'eqv.topview-context': { equipmentId: 'eq-synth-01' },
-  'eqv.topview-events': { equipmentId: 'eq-synth-01' },
+  'eqv.topview-context': { equipmentId: 'eqsynth01' },
+  'eqv.topview-events': { equipmentId: 'eqsynth01' },
   // Studio Layouts reads (#1654): the mock's seeded Layout, a Revision and a Template staged above.
   'eqv.layoutDraft': { layoutId: STUDIO_LAYOUT },
   'eqv.layoutRevisions': { layoutId: STUDIO_LAYOUT },
@@ -168,13 +168,13 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   // 설비 온보딩 reads (#1658): the mock's synthetic equipment, its seeded window and latest Mapping Version.
   'eqv.aliasRules': { level: 'model', vendorId: 'synth-maker', modelId: 'synth-model' },
   'eqv.typeDictionary': { level: 'model', vendorId: 'synth-maker', modelId: 'synth-model' },
-  'eqv.equipmentScopes': { equipmentId: 'eq-synth-01' },
-  'eqv.mappingVersions': { equipmentId: 'eq-synth-01' },
-  'eqv.mappingVersion': { equipmentId: 'eq-synth-01', hash: ONBOARDING_MAPPING },
-  'eqv.bindings': { equipmentId: 'eq-synth-01' },
-  'eqv.baselineInventory': { equipmentId: 'eq-synth-01', mappingHash: ONBOARDING_MAPPING },
-  'eqv.sampleWindows': { equipmentId: 'eq-synth-01' },
-  'eqv.observedInventory': { equipmentId: 'eq-synth-01', windowHash: ONBOARDING_G1 },
+  'eqv.equipmentScopes': { equipmentId: 'eqsynth01' },
+  'eqv.mappingVersions': { equipmentId: 'eqsynth01' },
+  'eqv.mappingVersion': { equipmentId: 'eqsynth01', hash: ONBOARDING_MAPPING },
+  'eqv.bindings': { equipmentId: 'eqsynth01' },
+  'eqv.baselineInventory': { equipmentId: 'eqsynth01', mappingHash: ONBOARDING_MAPPING },
+  'eqv.sampleWindows': { equipmentId: 'eqsynth01' },
+  'eqv.observedInventory': { equipmentId: 'eqsynth01', windowHash: ONBOARDING_G1 },
 };
 /** The EV specs declare `limits.maxHours: 8`, so their cases run in the fixture's 30-minute window, not the harness's 24 h (naive seconds, as the URL carries them). */
 const EQV_CONTEXT = { from: '2026-01-01T10:00:00', to: '2026-01-01T10:30:00' };
@@ -255,7 +255,7 @@ describe('conformance harness covers what the app registers', () => {
 // The vocabulary carries `eqv:view` (declared in PERMISSIONS for the viewer menus), so the mock roles are built from it (#801).
 const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints, registry, permissions: registry.permissions, auditEvents: MOCK_AUDIT_EVENTS, actions: [fixtureMockAction, ...MOCK_ACTIONS], latency: 0 });
 // Only the uploader reads an upload (ADR-0140 §6): the import sample's file belongs to the granted actor the eqv writes run as.
-const onboardingBatchDir = join(process.cwd(), '../../packages/eqv/assets/observations/eq-synth-01/windows');
+const onboardingBatchDir = join(process.cwd(), '../../packages/eqv/assets/observations/eqsynth01/windows');
 const onboardingBatch = readFileSync(join(onboardingBatchDir, readdirSync(onboardingBatchDir)[0]!), 'utf8');
 const onboardingUploadId = (await asRole(GRANTED, () => adapter.uploadFile!({ file: new Blob([onboardingBatch], { type: 'application/json' }), name: 'conformance.batch.json', idempotencyKey: crypto.randomUUID() }))).data!.id;
 setConformanceUpload(onboardingUploadId);
@@ -346,9 +346,9 @@ const harness: ServerConformanceHarness = {
       nonHistoryAxisId: 'stgroup',
     },
     entity: {
-      ref: { type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'MEM' },
+      ref: { type: 'equipment', id: 'PHOTO0103', scopeId: 'MEM' },
       permission: menuPermission('equipment:view'),
-      ungrantedRoomRef: { type: 'equipment', id: 'MEM-DIFF-0176', scopeId: 'MEM' },
+      ungrantedRoomRef: { type: 'equipment', id: 'DIFF0176', scopeId: 'MEM' },
     },
     annotation: { chartId: 'cycle-time-trend', from: '2026-09-25T10:00:00', to: '2026-09-25T11:00:00', permission: menuPermission('analytics:view') },
     usage: { name: 'entry', menuId: 'equipment', spaceId: spaceId('mars'), path: '/equipment', at: Date.now(), sessionId: 'conformance-tab' },
@@ -406,7 +406,7 @@ describeServerConformance('server boundary conformance — mock adapter', harnes
 
 describe('HW Time matrix equipment membership', () => {
   const broadRooms = ['PHOTO', 'ETCH', 'CVD'];
-  const alternateEquipment = 'MEM-CVD-0150';
+  const alternateEquipment = 'CVD0150';
   const alternateDrill = { moduleType: 'AL', drillModule: 'AL1', drillMotion: 'Equalize' };
   const read = (endpoint: string, params: Record<string, unknown>, rooms = broadRooms) => {
     const { spec } = endpoints.find(entry => entry.spec.id === endpoint)!;
@@ -445,7 +445,7 @@ describe('HW Time matrix equipment membership', () => {
   const pmModule = { moduleType: 'PM', drillModule: 'PM1' };
   const pmMotion = { ...pmModule, drillMotion: 'Chuck' };
   it('includes a post-cap chart selection in the linked PM level, page and export', async () => {
-    const equipmentId = 'MEM-CVD-0147';
+    const equipmentId = 'CVD0147';
     const params = { ...pmMotion, motionEquipment: [equipmentId] };
     await asRole(GRANTED, async () => {
       const unselected = await read('hwTime.levelRows', pmMotion);
@@ -484,7 +484,7 @@ describe('HW Time matrix equipment membership', () => {
     // Inject the oversized population at the grounded handler seam, after the adapter's Scope and time-domain checks.
     const equipment = EQUIPMENT.filter(item => item.site === 'MEM');
     const oversized = [...equipment, ...Array.from({ length: 65 - equipment.length }, (_, index) => ({
-      ...equipment[0]!, equipmentId: `MEM-PHOTO-${9000 + index}`,
+      ...equipment[0]!, equipmentId: `PHOTO${9000 + index}`,
     }))];
     const oversizedAdapter = createMockAdapter({ registry, permissions: registry.permissions, latency: 0, endpoints: [{
       ...endpoint,

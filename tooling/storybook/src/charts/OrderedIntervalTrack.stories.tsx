@@ -18,9 +18,9 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** 설비 세 대의 가동·대기·정지 구간. EQ-0142 첫 구간은 이전 파일에서 이월(꺾쇠), EQ-0207 마지막 구간은 끝 미확인(점선), 150–165줄은 미수신, 100줄에 파일 경계 표식. */
+/** 설비 세 대의 가동·대기·정지 구간. EQ0142 첫 구간은 이전 파일에서 이월(꺾쇠), EQ0207 마지막 구간은 끝 미확인(점선), 150–165줄은 미수신, 100줄에 파일 경계 표식. */
 export const Track: Story = {};
-/** EQ-0207의 진공 알람(점 이벤트)을 고른 상태(`selectedId`). 선택 요약이 항목을 글로 적는다. */
-export const Selected: Story = { args: { selectedId: 'EQ-0207-alarm' } };
+/** EQ0207의 진공 알람(점 이벤트)을 고른 상태(`selectedId`). 선택 요약이 항목을 글로 적는다. */
+export const Selected: Story = { args: { selectedId: 'EQ0207-alarm' } };
 /** 메뉴가 넘긴 상태(`state`): 일부만 받은 응답. 받은 항목은 그대로 그린다. */
 export const Partial: Story = { args: { state: { kind: 'partial', title: '일부 로그만 받음', body: '150–165줄을 받지 못했다.' } } };

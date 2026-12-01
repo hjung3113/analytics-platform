@@ -195,7 +195,7 @@ describe('productivity-overview endpoint smoke', () => {
     expect(toolData.stgroupFound).toBe(true);
     expect(toolData.stgroups).toEqual([]);
     expect(toolData.equipment.length).toBeGreaterThan(0);
-    expect(toolData.equipment.every(row => row.equipmentId.startsWith('MEM-PHOTO-'))).toBe(true);
+    expect(toolData.equipment.every(row => /^PHOTO[0-9]{4}$/.test(row.equipmentId))).toBe(true);
     expect(toolData.equipment.reduce((sum, row) => sum + row.jobs, 0)).toBe(roomData.stgroups[0].jobs);
 
     const missingRoom = await adapter.menuQuery({ endpoint: drillEndpoint.id, context, params: { level: 'stgroup', room: 'ETCH', stgroup: '' } });

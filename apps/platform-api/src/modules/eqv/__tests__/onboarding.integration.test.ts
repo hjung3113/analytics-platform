@@ -1,6 +1,6 @@
 // #1658 — the Onboarding reads and writes of the eqv module through the real `buildServer` over `app.inject`, against a real Postgres
 // (throwaway DB only; app as platform_app, fixtures and cleanup as platform_migrate). Needs migrations 0124 and 0125. Synthetic data only
-// (`eq-synth-*` equipment, synthetic vendor and model rows). Actors differ in exactly the capability under test.
+// (`eq<EQ_TAG>…` equipment, synthetic vendor and model rows). Actors differ in exactly the capability under test.
 
 import { randomUUID } from 'node:crypto';
 
@@ -22,6 +22,9 @@ const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
 const TAG = `onb${randomUUID().replace(/[^a-f]/g, '').slice(0, 6)}`;
+/** Equipment ids must fit the platform rule `^[A-Za-z0-9]{1,10}$`: `eq` + this run's 4-hex tag + at most 4 characters. */
+const EQ_TAG = randomUUID().replace(/[^a-f]/g, '').slice(0, 4);
+const ANY = `eq${EQ_TAG}any`;
 
 interface Person {
   id: string;
@@ -116,7 +119,7 @@ describe.skipIf(!runIntegration)('eqv Onboarding storage, reads and publish (#16
     ).rows as { event_type: string; subject_id: string; detail: Record<string, unknown> }[];
 
   async function newEquipment(model: string = modelId): Promise<string> {
-    const equipmentId = `eq-synth-${TAG}-${seq++}`;
+    const equipmentId = `eq${EQ_TAG}${seq++}`;
     equipmentIds.push(equipmentId);
     await sql('insert into eqv.equipment (workspace_id, equipment_id, label, model_id) values ($1, $2, $3, $4)', [WORKSPACE_ID, equipmentId, 'Synthetic', model]);
     return equipmentId;
@@ -201,7 +204,7 @@ describe.skipIf(!runIntegration)('eqv Onboarding storage, reads and publish (#16
     await sql('delete from eqv.type_dictionary where workspace_id = $1 and created_by = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from eqv.layout_revision where workspace_id = $1 and published_by = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from eqv.layout_draft where workspace_id = $1 and created_by = any($2)', [WORKSPACE_ID, actorIds]);
-    await sql('delete from eqv.equipment where workspace_id = $1 and equipment_id like $2', [WORKSPACE_ID, `eq-synth-${TAG}%`]);
+    await sql('delete from eqv.equipment where workspace_id = $1 and equipment_id like $2', [WORKSPACE_ID, `eq${EQ_TAG}%`]);
     await sql('delete from knowledge.equipment_model where workspace_id = $1 and code like $2', [WORKSPACE_ID, `${TAG}%`]);
     await sql('delete from knowledge.vendor where workspace_id = $1 and code like $2', [WORKSPACE_ID, `${TAG}%`]);
     await sql('delete from core.idempotency_keys where actor_id = any($1)', [actorIds]);
@@ -224,11 +227,11 @@ describe.skipIf(!runIntegration)('eqv Onboarding storage, reads and publish (#16
     it.each([
       ['eqv.aliasRules', { level: 'global' }],
       ['eqv.typeDictionary', { level: 'global' }],
-      ['eqv.equipmentScopes', { equipmentId: 'eq-synth-any' }],
-      ['eqv.mappingVersions', { equipmentId: 'eq-synth-any' }],
-      ['eqv.mappingVersion', { equipmentId: 'eq-synth-any', hash }],
-      ['eqv.bindings', { equipmentId: 'eq-synth-any' }],
-      ['eqv.baselineInventory', { equipmentId: 'eq-synth-any', mappingHash: hash }],
+      ['eqv.equipmentScopes', { equipmentId: ANY }],
+      ['eqv.mappingVersions', { equipmentId: ANY }],
+      ['eqv.mappingVersion', { equipmentId: ANY, hash }],
+      ['eqv.bindings', { equipmentId: ANY }],
+      ['eqv.baselineInventory', { equipmentId: ANY, mappingHash: hash }],
     ] as [string, Record<string, unknown>][])('read %s without eqv.view → forbidden; with it → not forbidden', async (endpoint, params) => {
       expect((await read(endpoint, params, nobody)).outcome, endpoint).toBe('forbidden');
       expect((await read(endpoint, params, viewer)).outcome, endpoint).not.toBe('forbidden');
@@ -307,7 +310,7 @@ describe.skipIf(!runIntegration)('eqv Onboarding storage, reads and publish (#16
 
     it('an unknown vendor, an unknown equipment and a hidden model answer alike (not_found) and read as empty', async () => {
       const hiddenEquipment = await newEquipment(hiddenModelId);
-      const unknown = `eq-synth-${TAG}-missing`;
+      const unknown = `eq${EQ_TAG}mis`;
       const writes = [
         { level: 'maker', vendorId: randomUUID(), document: { schemaVersion: '0.4', scope: { level: 'maker', maker: 'x' }, rules: [] } },
         { level: 'equipment', equipmentId: unknown, document: { schemaVersion: '0.4', scope: { level: 'equipment', equipmentId: unknown }, rules: [] } },
@@ -532,7 +535,7 @@ describe.skipIf(!runIntegration)('eqv Onboarding storage, reads and publish (#16
       const hidden = await newEquipment(hiddenModelId);
       const [layoutId, revision] = await publishedRevision();
       expect((await act('eqv.publishMapping', await publishInput(hidden, layoutId, revision, '2026-01-01T00:00:00.000'), { expectedVersion: '0' })).outcome).toBe('not_found');
-      expect((await act('eqv.publishMapping', { equipmentId: `eq-synth-${TAG}-none`, layoutId, layoutRevision: revision, windowHash: 'a'.repeat(64), effectiveFrom: '2026-01-01T00:00:00.000', expectedMappingHash: UNREVIEWED_HASH }, { expectedVersion: '0' })).outcome).toBe('not_found');
+      expect((await act('eqv.publishMapping', { equipmentId: `eq${EQ_TAG}non`, layoutId, layoutRevision: revision, windowHash: 'a'.repeat(64), effectiveFrom: '2026-01-01T00:00:00.000', expectedMappingHash: UNREVIEWED_HASH }, { expectedVersion: '0' })).outcome).toBe('not_found');
     });
   });
 

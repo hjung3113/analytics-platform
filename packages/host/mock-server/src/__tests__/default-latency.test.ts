@@ -23,7 +23,7 @@ describe('default read latency', () => {
     let served = false;
     let looked = false;
     const read = serve({ permission: menuPermission('analytics:view'), global: { ...emptyGlobal, scopeId: 'MEM', ...period }, mergeTimeDomain: false, compute: () => 1 }).then(() => { served = true; });
-    const entity = getEntity({ type: 'equipment', id: 'EQ-001', scopeId: 'MEM' }).then(() => { looked = true; });
+    const entity = getEntity({ type: 'equipment', id: 'EQ001', scopeId: 'MEM' }).then(() => { looked = true; });
     await vi.advanceTimersByTimeAsync(200);
     await Promise.all([read, entity]);
     expect([served, looked]).toEqual([true, true]);

@@ -151,11 +151,11 @@
       }
     ]
   },
-  "equipment/eq-synth-01": {
+  "equipment/eqsynth01": {
     "schemaVersion": "0.4",
     "scope": {
       "level": "equipment",
-      "equipmentId": "eq-synth-01"
+      "equipmentId": "eqsynth01"
     },
     "rules": [
       {

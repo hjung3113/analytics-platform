@@ -21,22 +21,22 @@ const PERIOD: GlobalContext = { ...NONE, scopeId: 'MEM', from: '2026-09-25T09:00
 
 describe('platform inbound deep link (06 §6/§22)', () => {
   it('builds the contract examples with canonical buildQuery serialization', () => {
-    expect(buildPlatformInboundLink({ origin: P, hop: { menuId: 'equipment-detail', equipmentId: 'MEM-PHOTO-0103' }, context: PERIOD }))
-      .toBe(`${P}/equipment/MEM-PHOTO-0103?v=1&scopeId=MEM&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00`);
-    expect(buildPlatformInboundLink({ origin: P, hop: { menuId: 'equipment-master' }, context: { ...NONE, scopeId: 'MEM', selection: ['MEM-PHOTO-0103'] } }))
-      .toBe(`${P}/equipment?v=1&scopeId=MEM&selectedEquipmentIds=MEM-PHOTO-0103`);
-    expect(buildPlatformInboundLink({ origin: P, hop: { menuId: 'cycle-time' }, context: { ...PERIOD, selection: ['MEM-PHOTO-0103'] } }))
-      .toBe(`${P}/analytics/cycle-time?v=1&scopeId=MEM&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00&selectedEquipmentIds=MEM-PHOTO-0103`);
+    expect(buildPlatformInboundLink({ origin: P, hop: { menuId: 'equipment-detail', equipmentId: 'PHOTO0103' }, context: PERIOD }))
+      .toBe(`${P}/equipment/PHOTO0103?v=1&scopeId=MEM&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00`);
+    expect(buildPlatformInboundLink({ origin: P, hop: { menuId: 'equipment-master' }, context: { ...NONE, scopeId: 'MEM', selection: ['PHOTO0103'] } }))
+      .toBe(`${P}/equipment?v=1&scopeId=MEM&selectedEquipmentIds=PHOTO0103`);
+    expect(buildPlatformInboundLink({ origin: P, hop: { menuId: 'cycle-time' }, context: { ...PERIOD, selection: ['PHOTO0103'] } }))
+      .toBe(`${P}/analytics/cycle-time?v=1&scopeId=MEM&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00&selectedEquipmentIds=PHOTO0103`);
   });
   it('round-trips a hop with sorted selection (buildQuery rule) and encoded path ids', () => {
     const url = buildPlatformInboundLink({
       origin: P,
       hop: { menuId: 'cycle-time' },
-      context: { ...PERIOD, selection: ['MEM-PHOTO-0103', 'MEM-ETCH-01', 'MEM-ETCH-01'] },
+      context: { ...PERIOD, selection: ['PHOTO0103', 'ETCH01', 'ETCH01'] },
     });
     const parsed = parsePlatformInboundLink(url, P);
     expect(parsed.hop).toEqual({ menuId: 'cycle-time' });
-    expect(parsed.context).toEqual({ ...PERIOD, selection: ['MEM-ETCH-01', 'MEM-PHOTO-0103'] });
+    expect(parsed.context).toEqual({ ...PERIOD, selection: ['ETCH01', 'PHOTO0103'] });
     const detail = parsePlatformInboundLink(
       buildPlatformInboundLink({ origin: P, hop: { menuId: 'equipment-detail', equipmentId: 'MEM/ETCH 01' }, context: NONE }),
       P,
@@ -51,7 +51,7 @@ describe('platform inbound deep link (06 §6/§22)', () => {
     expect(parsed.context.scopeId).toBeNull();
   });
   it('accepts the equipmentIds alias on parse only and rejects using both keys', () => {
-    expect(parsePlatformInboundLink(`${P}/equipment?v=1&equipmentIds=MEM-PHOTO-0103`, P).context.selection).toEqual(['MEM-PHOTO-0103']);
+    expect(parsePlatformInboundLink(`${P}/equipment?v=1&equipmentIds=PHOTO0103`, P).context.selection).toEqual(['PHOTO0103']);
     expect(code(() => parsePlatformInboundLink(`${P}/equipment?equipmentIds=A&selectedEquipmentIds=B`, P))).toBe('alias_conflict');
   });
   it('rejects v=2 and one-sided periods without rewriting', () => {
@@ -60,16 +60,16 @@ describe('platform inbound deep link (06 §6/§22)', () => {
     expect(code(() => parsePlatformInboundLink(`${P}/equipment?from=2026-09-25T09:00:00Z&to=2026-09-26T09:00:00`, P))).toBe('invalid_time');
   });
   it('rejects external returnTo values as external_return', () => {
-    expect(code(() => parsePlatformInboundLink(`${P}/equipment/MEM-PHOTO-0103?returnTo=https://evil.com`, P))).toBe('external_return');
-    expect(code(() => parsePlatformInboundLink(`${P}/equipment/MEM-PHOTO-0103?returnTo=%2F%2Fevil`, P))).toBe('external_return');
-    expect(code(() => parsePlatformInboundLink(`${P}/equipment/MEM-PHOTO-0103?returnTo=${encodeURIComponent('/\\evil')}`, P))).toBe('external_return');
-    expect(code(() => buildPlatformInboundLink({ origin: P, hop: { menuId: 'equipment-detail', equipmentId: 'MEM-PHOTO-0103' }, context: NONE, returnTo: 'https://evil.com' }))).toBe('external_return');
+    expect(code(() => parsePlatformInboundLink(`${P}/equipment/PHOTO0103?returnTo=https://evil.com`, P))).toBe('external_return');
+    expect(code(() => parsePlatformInboundLink(`${P}/equipment/PHOTO0103?returnTo=%2F%2Fevil`, P))).toBe('external_return');
+    expect(code(() => parsePlatformInboundLink(`${P}/equipment/PHOTO0103?returnTo=${encodeURIComponent('/\\evil')}`, P))).toBe('external_return');
+    expect(code(() => buildPlatformInboundLink({ origin: P, hop: { menuId: 'equipment-detail', equipmentId: 'PHOTO0103' }, context: NONE, returnTo: 'https://evil.com' }))).toBe('external_return');
   });
   it('round-trips a relative returnTo on equipment-detail only', () => {
     const returnTo = '/analytics/cycle-time?v=1&scopeId=MEM';
-    const url = buildPlatformInboundLink({ origin: P, hop: { menuId: 'equipment-detail', equipmentId: 'MEM-PHOTO-0103' }, context: NONE, returnTo });
+    const url = buildPlatformInboundLink({ origin: P, hop: { menuId: 'equipment-detail', equipmentId: 'PHOTO0103' }, context: NONE, returnTo });
     const parsed = parsePlatformInboundLink(url, P);
-    expect(parsed.hop).toEqual({ menuId: 'equipment-detail', equipmentId: 'MEM-PHOTO-0103' });
+    expect(parsed.hop).toEqual({ menuId: 'equipment-detail', equipmentId: 'PHOTO0103' });
     expect(parsed.returnTo).toBe(returnTo);
     expect(code(() => buildPlatformInboundLink({ origin: P, hop: { menuId: 'cycle-time' }, context: NONE, returnTo }))).toBe('unsupported_page_key');
     expect(code(() => parsePlatformInboundLink(`${P}/analytics/cycle-time?v=1&returnTo=${encodeURIComponent(returnTo)}`, P))).toBe('unsupported_page_key');
@@ -100,7 +100,7 @@ describe('platform inbound deep link (06 §6/§22)', () => {
       to: '2026-09-26T09:00:00',
       roomNames: ['PHOTO'],
       condition: { stgroup: ['ST-01'] },
-      selection: ['MEM-PHOTO-0103'],
+      selection: ['PHOTO0103'],
       lotIds: ['LOT-1'],
       ppid: 'PP-1',
       recipeIds: ['RCP-1'],
@@ -128,7 +128,7 @@ describe('platform inbound deep link (06 §6/§22)', () => {
     expect(code(() => parsePlatformInboundLink(`${P}/equipment/A/B`, P))).toBe('invalid_id');
     expect(code(() => parsePlatformInboundLink(`${P}/equipment/%20`, P))).toBe('invalid_id');
     expect(code(() => parsePlatformInboundLink(`${P}/equipment//`, P))).toBe('invalid_id');
-    expect(parsePlatformInboundLink(`${P}/equipment/MEM%2FPHOTO-0103`, P).hop).toEqual({ menuId: 'equipment-detail', equipmentId: 'MEM/PHOTO-0103' });
+    expect(parsePlatformInboundLink(`${P}/equipment/MEM%2FPHOTO0103`, P).hop).toEqual({ menuId: 'equipment-detail', equipmentId: 'MEM/PHOTO0103' });
   });
   it('canonicalizes origins with URL-standard parsing (P2-d)', () => {
     const build = (origin: string) => buildPlatformInboundLink({ origin, hop: { menuId: 'equipment-master' }, context: NONE });
@@ -242,7 +242,7 @@ describe('platform inbound destinations are injected (#1890 item 4)', () => {
   });
   it('keeps the three default destinations when no list is given', () => {
     expect(DEFAULT_PLATFORM_DESTINATIONS.map(d => d.menuId)).toEqual(['equipment-detail', 'equipment-master', 'cycle-time']);
-    expect(parsePlatformInboundLink(`${P}/equipment/EQ-1?v=1`, P).hop).toEqual({ menuId: 'equipment-detail', equipmentId: 'EQ-1' });
+    expect(parsePlatformInboundLink(`${P}/equipment/EQ1?v=1`, P).hop).toEqual({ menuId: 'equipment-detail', equipmentId: 'EQ1' });
   });
   it.each(['@evil.example/orders', 'orders', '//evil.example/orders', '/orders?x=1', '/orders#top', '/a/../b', '/a/./b', '/a%2Fb', '/a\\b', '/orders/'])(
     'rejects the unsafe destination path %j before any URL is built or parsed', path => {

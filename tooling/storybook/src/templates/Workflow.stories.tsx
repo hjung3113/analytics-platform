@@ -4,7 +4,7 @@ import { AuditTimeline, Panel, PlatformPage } from '@ap/components';
 import { FieldList, FieldRow, ListToolbar, ObjectRow, SeverityIndicator, StatusBadge, UserChip } from '@ap/ui';
 import { Frame, templatePage } from './assembly';
 
-const QUEUE = [['VOC-311', 'EQ-0207 진공 알람 반복', 'critical', '김민수'], ['VOC-309', 'EQ-0519 세정 대기 길어짐', 'high', '홍길동'], ['VOC-305', '식각 사이클타임 기준 문의', 'low', '이서연']] as const;
+const QUEUE = [['VOC-311', 'EQ0207 진공 알람 반복', 'critical', '김민수'], ['VOC-309', 'EQ0519 세정 대기 길어짐', 'high', '홍길동'], ['VOC-305', '식각 사이클타임 기준 문의', 'low', '이서연']] as const;
 const voc = { type: 'voc', id: 'VOC-311', label: 'VOC-311', scopeId: 'fab1' };
 const HISTORY: AuditEvent[] = [
   { id: 'v2', at: '2026-11-13T14:40:00+09:00', actor: 'u2', actorLabel: '김민수', action: 'update', source: 'user', target: voc, changes: { 상태: ['접수', '처리 중'] } },
@@ -35,13 +35,13 @@ export const VocQueue: StoryObj = {
         {QUEUE.map(([id, title, severity, owner]) => <ObjectRow key={id} id={id} title={title} severity={severity} meta={`담당 ${owner}`} selected={id === 'VOC-311'} onClick={() => {}} />)}
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <Panel title="VOC-311 EQ-0207 진공 알람 반복"><FieldList>
+        <Panel title="VOC-311 EQ0207 진공 알람 반복"><FieldList>
           <FieldRow layout="detail" label="상태"><StatusBadge tone="info" dot>처리 중</StatusBadge></FieldRow>
           <FieldRow layout="detail" label="우선순위"><SeverityIndicator severity="critical" /></FieldRow>
           <FieldRow layout="detail" label="담당"><UserChip user={{ display_name: '김민수' }} size="sm" /></FieldRow>
         </FieldList></Panel>
         <Panel title="관련 맥락" bodyClassName="px-0 pb-2">
-          <ObjectRow id="EQ-0207" title="증착 설비" meta="알람 9건" />
+          <ObjectRow id="EQ0207" title="증착 설비" meta="알람 9건" />
           <ObjectRow id="ANALYSIS" title="공정 가동 분석" meta="11-06 – 11-07 증착 미측정" />
         </Panel>
         <Panel title="전이 이력"><AuditTimeline events={HISTORY} /></Panel>

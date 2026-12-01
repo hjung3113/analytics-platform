@@ -54,16 +54,16 @@ export async function reviewedMappingHash(sql: Query, workspaceId: string, equip
   return published.ok ? published.mapping.hash : UNREVIEWED_HASH;
 }
 
-const BATCH_DIR = fileURLToPath(new URL('../../../../../../packages/eqv/assets/observations/eq-synth-02/windows/', import.meta.url));
+const BATCH_DIR = fileURLToPath(new URL('../../../../../../packages/eqv/assets/observations/eqsynth02/windows/', import.meta.url));
 
 /**
- * A valid synthetic Sample Window batch (the `eq-synth-02` asset) for another equipment. `shift` moves the range by that many whole days (so
+ * A valid synthetic Sample Window batch (the `eqsynth02` asset) for another equipment. `shift` moves the range by that many whole days (so
  * another range, another content); `generation` is the Data Generation (a reprocessed generation of the same range has another hash).
  */
 export function sampleBatch(equipmentId: string, opts: { generation?: string; shiftDays?: number } = {}): Record<string, unknown> {
   const file = readdirSync(BATCH_DIR)[0];
   if (!file) throw new Error('no synthetic batch asset');
-  let text = JSON.stringify(JSON.parse(readFileSync(`${BATCH_DIR}${file}`, 'utf8'))).replaceAll('"eq-synth-02"', JSON.stringify(equipmentId));
+  let text = JSON.stringify(JSON.parse(readFileSync(`${BATCH_DIR}${file}`, 'utf8'))).replaceAll('"eqsynth02"', JSON.stringify(equipmentId));
   if (opts.generation) text = text.replaceAll('"dataGeneration":"g1"', `"dataGeneration":${JSON.stringify(opts.generation)}`);
   const days = opts.shiftDays ?? 0;
   if (days !== 0) text = text.replace(/"(\d{4})-(\d{2})-(\d{2})T/g, (_m, y: string, mo: string, d: string) => `"${y}-${mo}-${String(Number(d) + days).padStart(2, '0')}T`);

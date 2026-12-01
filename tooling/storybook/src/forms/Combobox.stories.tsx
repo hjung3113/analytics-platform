@@ -16,7 +16,7 @@ function Picker(props: Partial<ComboboxProps>) {
 const meta = {
   title: '폼/Combobox',
   component: Combobox,
-  args: { options: OPTIONS, value: 'EQ-0142', onChange: () => {} },
+  args: { options: OPTIONS, value: 'EQ0142', onChange: () => {} },
   render: args => <Picker {...args} />,
   parameters: {
     docs: {

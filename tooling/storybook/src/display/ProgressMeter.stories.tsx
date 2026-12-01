@@ -7,7 +7,7 @@ import { guidedPage } from '../guidance';
 const meta = {
   title: '표시/ProgressMeter',
   component: ProgressMeter,
-  args: { value: 72.5, trackTone: 'subtle', semantics: { role: 'meter', label: 'EQ-0207 가동률' } },
+  args: { value: 72.5, trackTone: 'subtle', semantics: { role: 'meter', label: 'EQ0207 가동률' } },
   decorators: [Story => <div className="w-60"><Story /></div>],
   parameters: {
     docs: {

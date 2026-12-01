@@ -54,9 +54,9 @@ describe('Fleet', () => {
     fireEvent.click(button('상태 필터'));
     fireEvent.click(await screen.findByRole('checkbox', { name: '초안' }));
     fireEvent.click(button('적용'));
-    await waitFor(() => expect(screen.queryByText('eq-synth-01')).toBeNull(), slow);
-    expect(screen.getByText('eq-synth-02')).toBeTruthy();
-    expect(screen.queryByText('eq-synth-03')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('eqsynth01')).toBeNull(), slow);
+    expect(screen.getByText('eqsynth02')).toBeTruthy();
+    expect(screen.queryByText('eqsynth03')).toBeNull();
     expect(Object.keys(params())).toEqual(['v']);
   });
 
@@ -72,8 +72,8 @@ describe('Fleet', () => {
   it('a row opens the equipment with a push and no other key', async () => {
     mount('engineer');
     const before = window.history.length;
-    fireEvent.click(await screen.findByRole('button', { name: 'eq-synth-01 열기' }, slow));
-    await waitFor(() => expect(params()).toEqual({ v: '1', equipment: 'eq-synth-01' }), slow);
+    fireEvent.click(await screen.findByRole('button', { name: 'eqsynth01 열기' }, slow));
+    await waitFor(() => expect(params()).toEqual({ v: '1', equipment: 'eqsynth01' }), slow);
     expect(window.history.length).toBe(before + 1);
     expect(await screen.findByRole('tablist', { name: '온보딩 단계' }, slow)).toBeTruthy();
   });
@@ -81,7 +81,7 @@ describe('Fleet', () => {
 
 describe('page keys', () => {
   it('a tab is a pushed step; Back walks tab → equipment → Fleet; only equipment, step and window reach the address', async () => {
-    mount('engineer', '&equipment=eq-synth-01');
+    mount('engineer', '&equipment=eqsynth01');
     await screen.findByRole('tablist', { name: '온보딩 단계' }, slow);
     openTab(/^Inventory/);
     await waitFor(() => expect(params().step).toBe('inventory'), slow);
@@ -92,19 +92,19 @@ describe('page keys', () => {
     await waitFor(() => expect(params().step).toBe('inventory'), slow);
     act(() => window.history.back());
     await waitFor(() => expect(params().step).toBeUndefined(), slow);
-    expect(params().equipment).toBe('eq-synth-01');
+    expect(params().equipment).toBe('eqsynth01');
   });
 
   it.each([
-    ['an unknown step', '&equipment=eq-synth-01&step=publish-dialog'],
-    ['a window that is not 64 hex digits', '&equipment=eq-synth-01&window=latest'],
+    ['an unknown step', '&equipment=eqsynth01&step=publish-dialog'],
+    ['a window that is not 64 hex digits', '&equipment=eqsynth01&window=latest'],
   ])('rejects %s with the page-key warning', async (_name, search) => {
     mount('engineer', search);
     expect(await screen.findByRole('button', { name: /초기화|복구|되돌리기/ }, slow)).toBeTruthy();
   });
 
   it('the Sample Window selector pushes `window` and the Inventory is read for that window', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=inventory');
+    mount('engineer', '&equipment=eqsynth01&step=inventory');
     const trigger = await screen.findByRole('combobox', { name: 'Sample Window' }, slow);
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     fireEvent.click(await screen.findByRole('option', { name: 'g2 · 교체 대기 · 2026-01-01 10:00–10:30' }, slow));
@@ -114,7 +114,7 @@ describe('page keys', () => {
   });
 
   it('the header names the vendor and model as the Fleet does; the selector leads with generation and state', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=inventory');
+    mount('engineer', '&equipment=eqsynth01&step=inventory');
     const trigger = await screen.findByRole('combobox', { name: 'Sample Window' }, slow);
     expect(screen.getByText('Synth Maker / Synth Model')).toBeTruthy();
     expect(trigger.textContent).toBe('g1 · 사용 중 · 2026-01-01 10:00–10:30');
@@ -124,7 +124,7 @@ describe('page keys', () => {
 
 describe('Mapping', () => {
   it('j/k move through the Role-grouped aliases; / goes to the search', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     fireEvent.keyDown(list, { key: 'j' });
     const first = selectedAlias();
@@ -144,7 +144,7 @@ describe('Mapping', () => {
     ['R opens the rule dialog with a preview', 'PM1', 'r', () => expect(screen.getByRole('heading', { name: /PM1에서 규칙 만들기/ })).toBeTruthy()],
     ['Enter confirms; on a verified exact rule of the save scope it says why nothing changed', 'LLA', 'Enter', () => expect(screen.getByText('저장 범위에 이미 같은 verified 정확 규칙이 있습니다', { selector: '[role=status]' })).toBeTruthy()],
   ])('%s', async (_name, alias, key, check) => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     fireEvent.click(option(alias));
     fireEvent.keyDown(list, { key });
@@ -152,7 +152,7 @@ describe('Mapping', () => {
   });
 
   it('the rule dialog shows no problem on open even when the prefilled target is empty; a submit shows it', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     fireEvent.click(option('PM9'));
     fireEvent.keyDown(list, { key: 'r' });
@@ -163,7 +163,7 @@ describe('Mapping', () => {
   });
 
   it('the save scope names the model as the Fleet does; undo and redo are icon buttons with their shortcut in the name', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     await aliasList();
     expect(screen.getByLabelText('Model (Synth Maker / Synth Model)')).toBeTruthy();
     expect(button('실행 취소 · Ctrl/Cmd+Z').textContent).toBe('');
@@ -178,7 +178,7 @@ describe('Mapping', () => {
     ['Safari after compositionend', (target) => { fireEvent.compositionStart(target); fireEvent.compositionEnd(target); fireEvent.keyDown(target, { key: 'Enter' }); }],
   ];
   it.each(composingEnters)('a composition Enter in the Component filter does not assign (%s)', async (_label, composingEnter) => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     fireEvent.click(option('PM1'));
     fireEvent.keyDown(list, { key: 'a' });
@@ -190,7 +190,7 @@ describe('Mapping', () => {
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Component 필터' })).toBeNull(), slow);
   });
   it.each(composingEnters)('a composition Enter in the alias search stays in the search box (%s)', async (_label, composingEnter) => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     const search = screen.getByRole('searchbox', { name: 'Alias 검색' });
     search.focus();
@@ -201,7 +201,7 @@ describe('Mapping', () => {
   });
 
   it('only the Component filter\'s Enter assigns; Enter on 닫기 keeps the board unchanged', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     fireEvent.click(option('PM1'));
     fireEvent.keyDown(list, { key: 'a' });
@@ -213,7 +213,7 @@ describe('Mapping', () => {
     expect(screen.queryByText('저장 안 됨 · Model')).toBeNull();
   });
   it('the rule form cancels the implicit submit of the Enter Safari sends right after compositionend', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     fireEvent.click(option('PM1'));
     fireEvent.keyDown(list, { key: 'r' });
@@ -226,7 +226,7 @@ describe('Mapping', () => {
   });
 
   it('an edit is unsaved until 저장, which writes the Model scope at the version read; Ctrl+Z undoes', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     fireEvent.click(option('PM1'));
     fireEvent.keyDown(list, { key: 'i' });
@@ -240,7 +240,7 @@ describe('Mapping', () => {
   });
 
   it('the Board follows a click on the drawing (EV#60)', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     await aliasList();
     fireEvent.click(await screen.findByTestId('select-pm-a', {}, slow));
     expect(selectedAlias()).toBe('PM1');
@@ -249,7 +249,7 @@ describe('Mapping', () => {
   it('marks «새 규칙 반영 가능» where the saved rules now resolve an alias differently from the published Mapping Version', async () => {
     const model = server.state.rules.get('model/synth-maker/synth-model')!;
     (model.document.rules as { id: string; certainty: string }[]).find((r) => r.id === 'efem')!.certainty = 'assumed';
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     await aliasList();
     expect(option('EFEM_R1').getAttribute('aria-label')).toContain('새 규칙 반영 가능');
     expect(option('LLA').getAttribute('aria-label')).not.toContain('새 규칙 반영 가능');
@@ -270,7 +270,7 @@ describe('Mapping', () => {
     const saveButton = () => button('저장') as HTMLButtonElement;
 
     it('(a) a conflict locks 저장 until 다시 불러오기, which rebuilds the Board from the other file; the next save sends its version', async () => {
-      mount('engineer', '&equipment=eq-synth-01&step=mapping');
+      mount('engineer', '&equipment=eqsynth01&step=mapping');
       const list = await aliasList();
       otherSavesModel();
       const reads = modelReads();
@@ -315,11 +315,11 @@ describe('Mapping', () => {
         if (holding && req.endpoint === 'eqv.aliasRules' && (req.params as { level: string }).level === 'model') await held;
         return query(req);
       };
-      mount('engineer', '&equipment=eq-synth-01&step=mapping');
+      mount('engineer', '&equipment=eqsynth01&step=mapping');
       const list = await aliasList();
       otherSavesModel();
       holding = true;
-      fireEvent.click(screen.getByLabelText('설비 (eq-synth-01)'));
+      fireEvent.click(screen.getByLabelText('설비 (eqsynth01)'));
       fireEvent.click(option('PM1'));
       fireEvent.keyDown(list, { key: 'i' });
       await screen.findByText('저장 안 됨 · 설비', {}, slow);
@@ -339,12 +339,12 @@ describe('Mapping', () => {
     });
 
     it('(c) a clean Board takes another person\'s save that a refetch brings, without asking', async () => {
-      mount('engineer', '&equipment=eq-synth-01&step=mapping');
+      mount('engineer', '&equipment=eqsynth01&step=mapping');
       const list = await aliasList();
       otherSavesModel();
       expect(ignored('PM9')).toBe(false);
       // An equipment-scope save refetches every rules file; the Board is clean afterwards.
-      fireEvent.click(screen.getByLabelText('설비 (eq-synth-01)'));
+      fireEvent.click(screen.getByLabelText('설비 (eqsynth01)'));
       fireEvent.click(option('PM1'));
       fireEvent.keyDown(list, { key: 'i' });
       await screen.findByText('저장 안 됨 · 설비', {}, slow);
@@ -378,7 +378,7 @@ describe('Mapping', () => {
       // Without its rule, LLA is an automatic draft (the Template places it), so the Board can save while clean.
       const model = server.state.rules.get(MODEL)!;
       model.document.rules = (model.document.rules as { id: string }[]).filter((r) => r.id !== 'll');
-      mount('engineer', '&equipment=eq-synth-01&step=mapping');
+      mount('engineer', '&equipment=eqsynth01&step=mapping');
       const list = await aliasList();
       otherSavesModel();
       holdReads = true;
@@ -393,7 +393,7 @@ describe('Mapping', () => {
       fireEvent.click(within(await screen.findByRole('alertdialog', {}, slow)).getByRole('button', { name: '버리고 다시 불러오기' }));
       await waitFor(() => expect(screen.queryByText(CONFLICT)).toBeNull(), slow);
       // A clean Board with automatic drafts saves at the equipment scope; the write is held.
-      fireEvent.click(screen.getByLabelText('설비 (eq-synth-01)'));
+      fireEvent.click(screen.getByLabelText('설비 (eqsynth01)'));
       expect(await screen.findByText(/^초안 \d+건/, {}, slow)).toBeTruthy();
       holdSave = true;
       fireEvent.click(saveButton());
@@ -419,7 +419,7 @@ describe('Mapping', () => {
   });
 
   it('unsaved edits survive a step tab switch, which moves without asking (#1745)', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     fireEvent.click(option('PM1'));
     fireEvent.keyDown(list, { key: 'i' });
@@ -432,7 +432,7 @@ describe('Mapping', () => {
   });
 
   it('the Mapping tab names unsaved edits from any step (UX-13)', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=mapping');
+    mount('engineer', '&equipment=eqsynth01&step=mapping');
     const list = await aliasList();
     expect(tab(/^Mapping/).textContent).not.toMatch(/저장 안 됨/);
     fireEvent.click(option('PM1'));
@@ -446,26 +446,26 @@ describe('Mapping', () => {
 
 describe('검증·게시', () => {
   it('publish review shows the alias diff, the Layout Revision and Binding lines, then publishes the Revision first and the Mapping', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=validate');
+    mount('engineer', '&equipment=eqsynth01&step=validate');
     const review = await screen.findByRole('button', { name: '게시 검토' }, slow);
     await waitFor(() => expect((review as HTMLButtonElement).disabled).toBe(false), slow);
     fireEvent.click(review);
     const dialog = await screen.findByRole('alertdialog', {}, slow);
     expect(within(dialog).getByText('추가 0 · 삭제 0 · 변경 0 · 변경 없음 7')).toBeTruthy();
-    expect(within(dialog).getByText(/^eq-synth-01-layout · revision [0-9a-f]{12} \(이전 기록 없음\)$/)).toBeTruthy();
+    expect(within(dialog).getByText(/^eqsynth01-layout · revision [0-9a-f]{12} \(이전 기록 없음\)$/)).toBeTruthy();
     expect(within(dialog).getByText(textIs('열린 binding(2026-01-01T10:04:30.000 ~)을 2026-01-01T10:30:00.000에서 닫습니다'))).toBeTruthy();
     expect(within(dialog).getByText((_, el) => /^새 binding 2026-01-01T10:30:00.000 ~ \(열림\)/.test(el?.textContent ?? '') && el?.classList.contains('block') === true)).toBeTruthy();
     expect(within(dialog).getByText('2026-01-01 10:00–10:30 · g1')).toBeTruthy();
     expect(within(dialog).getByText('변경 없음')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: '게시' }));
     await waitFor(() => expect(writes().map((w) => w.action)).toEqual(['eqv.publishRevision', 'eqv.publishMapping']), slow);
-    expect(writes()[0]).toEqual({ action: 'eqv.publishRevision', input: { layoutId: 'eq-synth-01-layout' }, expectedVersion: '1' });
-    expect(writes()[1]).toMatchObject({ input: { equipmentId: 'eq-synth-01', layoutId: 'eq-synth-01-layout', layoutRevision: `sha256:${'b'.repeat(64)}`, effectiveFrom: '2026-01-01T10:30:00.000', windowHash: G1 }, expectedVersion: '2' });
+    expect(writes()[0]).toEqual({ action: 'eqv.publishRevision', input: { layoutId: 'eqsynth01-layout' }, expectedVersion: '1' });
+    expect(writes()[1]).toMatchObject({ input: { equipmentId: 'eqsynth01', layoutId: 'eqsynth01-layout', layoutRevision: `sha256:${'b'.repeat(64)}`, effectiveFrom: '2026-01-01T10:30:00.000', windowHash: G1 }, expectedVersion: '2' });
     await waitFor(() => expect(notify).toHaveBeenCalledWith('Mapping을 게시했습니다'), slow);
   });
 
   it('after a publish the Bindings are read again and effectiveFrom takes the new default, with no error', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=validate');
+    mount('engineer', '&equipment=eqsynth01&step=validate');
     const review = await screen.findByRole('button', { name: '게시 검토' }, slow);
     await waitFor(() => expect((review as HTMLButtonElement).disabled).toBe(false), slow);
     fireEvent.click(review);
@@ -480,7 +480,7 @@ describe('검증·게시', () => {
   });
 
   it('without eqv-studio:layout-publish, a draft with no Revision yet keeps 게시 검토 disabled and names the missing right', async () => {
-    mount('publisher', '&equipment=eq-synth-01&step=validate');
+    mount('publisher', '&equipment=eqsynth01&step=validate');
     const review = await screen.findByRole('button', { name: '게시 검토' }, slow);
     await waitFor(() => expect(document.getElementById('publish-reason')?.textContent).toMatch(/eqv-studio:layout-publish/), slow);
     expect((review as HTMLButtonElement).disabled).toBe(true);
@@ -491,7 +491,7 @@ describe('검증·게시', () => {
     ['not Site Wall-clock', '2026-13-01 10:00', /^형식이 올바르지 않습니다/],
     ['not after the latest Binding', '2026-01-01T10:00:00.000', /^마지막 binding\(2026-01-01T10:04:30.000\)보다 늦어야 합니다/],
   ])('an effectiveFrom that is %s disables 게시 검토 with a short header line; the input names the reason', async (_name, value, reason) => {
-    mount('engineer', '&equipment=eq-synth-01&step=validate');
+    mount('engineer', '&equipment=eqsynth01&step=validate');
     const review = await screen.findByRole('button', { name: '게시 검토' }, slow);
     await waitFor(() => expect((review as HTMLButtonElement).disabled).toBe(false), slow);
     fireEvent.change(screen.getByLabelText(/effectiveFrom/), { target: { value } });
@@ -501,9 +501,9 @@ describe('검증·게시', () => {
   });
 
   it('Mapping Conflicts do not block; clicking one draws its rings and the dashed observation line', async () => {
-    const draft = server.state.drafts.get('eq-synth-01-layout')!;
+    const draft = server.state.drafts.get('eqsynth01-layout')!;
     draft.document = { ...draft.document, transferCapabilities: [] };
-    mount('engineer', '&equipment=eq-synth-01&step=validate');
+    mount('engineer', '&equipment=eqsynth01&step=validate');
     const conflicts = await screen.findByRole('list', { name: 'Mapping Conflict 목록' }, slow);
     const review = button('게시 검토') as HTMLButtonElement;
     await waitFor(() => expect(review.disabled).toBe(false), slow);
@@ -518,7 +518,7 @@ describe('검증·게시', () => {
 
   it('rules saved by someone else since the review: the server answers mapping/changed; the dialog says so, stays open and recomputes from the re-read rules (#2053)', async () => {
     server.state.refuseMapping = { outcome: 'invalid', code: 'changed' };
-    mount('engineer', '&equipment=eq-synth-01&step=validate');
+    mount('engineer', '&equipment=eqsynth01&step=validate');
     const review = await screen.findByRole('button', { name: '게시 검토' }, slow);
     await waitFor(() => expect((review as HTMLButtonElement).disabled).toBe(false), slow);
     fireEvent.click(review);
@@ -526,7 +526,7 @@ describe('검증·게시', () => {
     expect(within(dialog).getByText('추가 0 · 삭제 0 · 변경 0 · 변경 없음 7')).toBeTruthy();
     const shown = /mapping ([0-9a-f]{12})$/.exec(within(dialog).getByText((_, el) => /^새 binding .* · mapping [0-9a-f]{12}$/.test(el?.textContent ?? '') && el?.classList.contains('block') === true).textContent ?? '')?.[1];
     // Another author saves the equipment rule (PM2 becomes verified) while this dialog is open.
-    const key = 'equipment/eq-synth-01';
+    const key = 'equipment/eqsynth01';
     const saved = server.state.rules.get(key)!;
     const document = structuredClone(saved.document) as { rules: { certainty: string }[] };
     document.rules[0]!.certainty = 'verified';
@@ -546,7 +546,7 @@ describe('검증·게시', () => {
 
   it('the rules-changed notice belongs to the refused review: a Sample Window change by Back/Forward clears it (#2053)', async () => {
     server.state.refuseMapping = { outcome: 'invalid', code: 'changed' };
-    mount('engineer', `&equipment=eq-synth-01&step=validate&window=${STAGED}`);
+    mount('engineer', `&equipment=eqsynth01&step=validate&window=${STAGED}`);
     const trigger = await screen.findByRole('combobox', { name: 'Sample Window' }, slow);
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     const active = (await screen.findAllByRole('option', {}, slow)).find((o) => !/교체 대기/.test(o.textContent ?? ''))!;
@@ -569,7 +569,7 @@ describe('검증·게시', () => {
 
   it('a server refusal as the same as the latest publish says so in the dialog', async () => {
     server.state.refuseMapping = { outcome: 'invalid', code: 'same-as-latest' };
-    mount('engineer', '&equipment=eq-synth-01&step=validate');
+    mount('engineer', '&equipment=eqsynth01&step=validate');
     const review = await screen.findByRole('button', { name: '게시 검토' }, slow);
     await waitFor(() => expect((review as HTMLButtonElement).disabled).toBe(false), slow);
     fireEvent.click(review);
@@ -579,7 +579,7 @@ describe('검증·게시', () => {
 
   it('a server refusal windowHash/not_active says why in the dialog', async () => {
     server.state.refuseMapping = { outcome: 'invalid', code: 'not_active' };
-    mount('engineer', '&equipment=eq-synth-01&step=validate');
+    mount('engineer', '&equipment=eqsynth01&step=validate');
     const review = await screen.findByRole('button', { name: '게시 검토' }, slow);
     await waitFor(() => expect((review as HTMLButtonElement).disabled).toBe(false), slow);
     fireEvent.click(review);
@@ -590,11 +590,11 @@ describe('검증·게시', () => {
 
 describe('Data, Template and Drift', () => {
   it('replace asks first and writes the staged window; retire is a destructive confirm naming the Mapping use', async () => {
-    mount('engineer', '&equipment=eq-synth-01');
+    mount('engineer', '&equipment=eqsynth01');
     fireEvent.click(await screen.findByRole('button', { name: /g2로 교체$/ }, slow));
     let dialog = await screen.findByRole('alertdialog', {}, slow);
     fireEvent.click(within(dialog).getByRole('button', { name: '교체' }));
-    await waitFor(() => expect(writes()).toEqual([{ action: 'eqv.replaceSampleWindow', input: { equipmentId: 'eq-synth-01', windowHash: STAGED }, expectedVersion: undefined }]), slow);
+    await waitFor(() => expect(writes()).toEqual([{ action: 'eqv.replaceSampleWindow', input: { equipmentId: 'eqsynth01', windowHash: STAGED }, expectedVersion: undefined }]), slow);
     fireEvent.click(await screen.findByRole('button', { name: /퇴역$/ }, slow));
     dialog = await screen.findByRole('alertdialog', {}, slow);
     expect(within(dialog).getByText('2개')).toBeTruthy();
@@ -602,18 +602,18 @@ describe('Data, Template and Drift', () => {
   });
 
   it('the 교체 dialog and the Drift header use the short range with the full value in its title (UX-10)', async () => {
-    mount('engineer', '&equipment=eq-synth-01');
+    mount('engineer', '&equipment=eqsynth01');
     fireEvent.click(await screen.findByRole('button', { name: /g2로 교체$/ }, slow));
     const dialog = await screen.findByRole('alertdialog', {}, slow);
     expect(within(dialog).getByText('2026-01-01 10:00–10:30').getAttribute('title')).toBe('2026-01-01T10:00:00.000 – 2026-01-01T10:30:00.000');
     cleanup();
-    mount('engineer', '&equipment=eq-synth-01&step=drift');
+    mount('engineer', '&equipment=eqsynth01&step=drift');
     await screen.findByText('Drift를 판단할 수 없습니다', {}, slow);
     expect(screen.getByText('2026-01-01 10:00–10:30').getAttribute('title')).toBe('2026-01-01T10:00:00.000 – 2026-01-01T10:30:00.000');
   });
 
   it('starting from the rank-1 EV Template creates the Layout draft at version 0 and opens Mapping; browsing does not write', async () => {
-    mount('engineer', '&equipment=eq-synth-02&step=template');
+    mount('engineer', '&equipment=eqsynth02&step=template');
     const starts = await screen.findAllByRole('button', { name: '이 EV Template으로 시작' }, slow);
     fireEvent.mouseDown(tab('번들 EV Template'), { button: 0 });
     fireEvent.click(await screen.findByRole('button', { name: /lithography-dual-stage/ }, slow));
@@ -621,23 +621,23 @@ describe('Data, Template and Drift', () => {
     expect(writes()).toEqual([]);
     fireEvent.mouseDown(tab('제안'), { button: 0 });
     fireEvent.click((await screen.findAllByRole('button', { name: '이 EV Template으로 시작' }, slow))[0]!);
-    await waitFor(() => expect(writes()).toEqual([{ action: 'eqv.saveDraft', input: expect.objectContaining({ layoutId: 'eq-synth-02-layout' }), expectedVersion: '0' }]), slow);
+    await waitFor(() => expect(writes()).toEqual([{ action: 'eqv.saveDraft', input: expect.objectContaining({ layoutId: 'eqsynth02-layout' }), expectedVersion: '0' }]), slow);
     await waitFor(() => expect(params().step).toBe('mapping'), slow);
     expect(starts.length).toBeGreaterThan(0);
   });
 
   it('an equipment with no Sample Window says so on 데이터, with the import as the way out', async () => {
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     expect(await screen.findByText('Sample Window가 없습니다', {}, slow)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sample Window 가져오기' })).toBeTruthy();
   });
 
   it('a drifted equipment lists the changes as the «Drift 검토» table; a row action opens Mapping', async () => {
-    const latest = server.state.bindings.get('eq-synth-01')!.at(-1)!.mappingHash;
+    const latest = server.state.bindings.get('eqsynth01')!.at(-1)!.mappingHash;
     const inventory = structuredClone(server.state.inventories[G1]!) as { aliases: { alias: string }[] };
     inventory.aliases = inventory.aliases.filter((a) => a.alias !== 'PM9');
-    server.state.baselines.set(`eq-synth-01/${latest}`, inventory);
-    mount('engineer', '&equipment=eq-synth-01&step=drift');
+    server.state.baselines.set(`eqsynth01/${latest}`, inventory);
+    mount('engineer', '&equipment=eqsynth01&step=drift');
     const table = await screen.findByRole('table', { name: /Drift 검토/ }, slow);
     expect(within(table).getByText('PM9')).toBeTruthy();
     fireEvent.click(within(table).getAllByRole('button', { name: /Mapping에서 검토/ })[0]!);
@@ -645,7 +645,7 @@ describe('Data, Template and Drift', () => {
   });
 
   it('Drift of a published equipment without a stored Baseline is unknown with the reason, never «no drift»', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=drift');
+    mount('engineer', '&equipment=eqsynth01&step=drift');
     expect(await screen.findByText('Drift를 판단할 수 없습니다', {}, slow)).toBeTruthy();
     expect(screen.getByText('Baseline Inventory가 없습니다')).toBeTruthy();
     expect(screen.queryByText('기준 대비 Drift 없음')).toBeNull();
@@ -654,10 +654,10 @@ describe('Data, Template and Drift', () => {
 
 describe('read only (eqv-studio:view and eqv:view)', () => {
   it.each([
-    ['data', 'eq-synth-01', [/교체$/, /퇴역$/]],
-    ['template', 'eq-synth-02', ['이 EV Template으로 시작', 'Generic Layout으로 시작']],
-    ['mapping', 'eq-synth-01', ['저장', '배정 (A)', '확정 (Enter)', '무시 (I)', '규칙화 (R)', /실행 취소/]],
-    ['validate', 'eq-synth-01', ['게시 검토']],
+    ['data', 'eqsynth01', [/교체$/, /퇴역$/]],
+    ['template', 'eqsynth02', ['이 EV Template으로 시작', 'Generic Layout으로 시작']],
+    ['mapping', 'eqsynth01', ['저장', '배정 (A)', '확정 (Enter)', '무시 (I)', '규칙화 (R)', /실행 취소/]],
+    ['validate', 'eqsynth01', ['게시 검토']],
   ])('%s shows no write control', async (step, equipment, names) => {
     mount('viewer', `&equipment=${equipment}&step=${step}`);
     await screen.findByRole('tablist', { name: '온보딩 단계' }, slow);
@@ -669,11 +669,11 @@ describe('read only (eqv-studio:view and eqv:view)', () => {
 
 
 // ---- Sample Window import and equipment registration (#1658 import PR, ADR-0140) ----
-const windowsDir = join(process.cwd(), '../../../packages/eqv/assets/observations/eq-synth-02/windows');
+const windowsDir = join(process.cwd(), '../../../packages/eqv/assets/observations/eqsynth02/windows');
 const synth02 = readFileSync(join(windowsDir, readdirSync(windowsDir)[0]!), 'utf8');
-/** eq-synth-02's synthetic batch, re-addressed (every record names the target) or reprocessed as another Data Generation (EV#105). */
+/** eqsynth02's synthetic batch, re-addressed (every record names the target) or reprocessed as another Data Generation (EV#105). */
 const batchFile = (text: string, name = 'w.batch.json', type = 'application/json') => new File([text], name, { type });
-const forEquipment = (equipmentId: string) => synth02.replaceAll('"eq-synth-02"', JSON.stringify(equipmentId));
+const forEquipment = (equipmentId: string) => synth02.replaceAll('"eqsynth02"', JSON.stringify(equipmentId));
 const reprocessed = () => JSON.stringify(JSON.parse(synth02)).replaceAll('"dataGeneration":"g1"', '"dataGeneration":"g7"');
 const importDialog = async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Sample Window 가져오기' }, slow));
@@ -684,9 +684,9 @@ const confirmButton = (dialog: HTMLElement) => within(dialog).getByRole('button'
 
 describe('Sample Window import', () => {
   it('previews the file\'s facts, then a confirm uploads it and imports by id; the window joins the table and the selector', async () => {
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
-    pick(dialog, batchFile(forEquipment('eq-synth-03')));
+    pick(dialog, batchFile(forEquipment('eqsynth03')));
     const range = await within(dialog).findByText('2026-01-01 10:00–10:30', {}, slow);
     expect(range.getAttribute('title')).toBe('2026-01-01T10:00:00.000 – 2026-01-01T10:30:00.000');
     expect(within(dialog).getByText('g1')).toBeTruthy();
@@ -695,7 +695,7 @@ describe('Sample Window import', () => {
     expect(within(dialog).getByText('site-synth')).toBeTruthy();
     expect(server.state.uploads).toEqual([]);
     fireEvent.click(confirmButton(dialog));
-    await waitFor(() => expect(writes()).toEqual([{ action: 'eqv.importSampleWindow', input: { equipmentId: 'eq-synth-03', uploadId: 'F-1' }, expectedVersion: undefined }]), slow);
+    await waitFor(() => expect(writes()).toEqual([{ action: 'eqv.importSampleWindow', input: { equipmentId: 'eqsynth03', uploadId: 'F-1' }, expectedVersion: undefined }]), slow);
     expect(server.state.uploads).toMatchObject([{ name: 'w.batch.json', mimeType: 'application/json' }]);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sample Window 가져오기' })).toBeNull(), slow);
     const table = await screen.findByRole('table', { name: /Sample Windows/ }, slow);
@@ -708,11 +708,11 @@ describe('Sample Window import', () => {
 
   it.each([
     ['a file over 32 MiB', () => { const f = batchFile('{}'); Object.defineProperty(f, 'size', { value: 33_554_433 }); return f; }, '32 MiB를 넘는 파일은 가져올 수 없습니다.'],
-    ['a file that is not *.batch.json', () => batchFile(forEquipment('eq-synth-03'), 'w.json'), '*.batch.json 파일만 가져올 수 있습니다.'],
-    ['a *.batch.json of another type', () => batchFile(forEquipment('eq-synth-03'), 'w.batch.json', 'text/plain'), '*.batch.json 파일만 가져올 수 있습니다.'],
+    ['a file that is not *.batch.json', () => batchFile(forEquipment('eqsynth03'), 'w.json'), '*.batch.json 파일만 가져올 수 있습니다.'],
+    ['a *.batch.json of another type', () => batchFile(forEquipment('eqsynth03'), 'w.batch.json', 'text/plain'), '*.batch.json 파일만 가져올 수 있습니다.'],
     ['a file that is not JSON', () => batchFile('{not json'), 'JSON으로 읽을 수 없습니다.'],
   ])('refuses %s before uploading', async (_what, file, message) => {
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
     pick(dialog, file());
     expect(await within(dialog).findByText(message, {}, slow)).toBeTruthy();
@@ -721,7 +721,7 @@ describe('Sample Window import', () => {
   });
 
   it('validation problems are listed and block the confirm', async () => {
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
     pick(dialog, batchFile(synth02));
     expect(await within(dialog).findByText(/가져올 수 없습니다 · 문제 \d+건/, {}, slow)).toBeTruthy();
@@ -737,9 +737,9 @@ describe('Sample Window import', () => {
     ['error', { outcome: 'error' as const }, '파일을 올리지 못했습니다. 다시 시도하세요.'],
   ])('an upload answered %s says so and imports nothing', async (_what, refusal, message) => {
     server.state.refuseUpload = refusal;
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
-    pick(dialog, batchFile(forEquipment('eq-synth-03')));
+    pick(dialog, batchFile(forEquipment('eqsynth03')));
     await within(dialog).findByText('site-synth', {}, slow);
     fireEvent.click(confirmButton(dialog));
     expect(await within(dialog).findByText(message, {}, slow)).toBeTruthy();
@@ -748,9 +748,9 @@ describe('Sample Window import', () => {
 
   it('a server refusal of the import lists its codes', async () => {
     server.state.refuseImport = { outcome: 'invalid', path: ['file', 'from'], code: 'window-overlap' };
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
-    pick(dialog, batchFile(forEquipment('eq-synth-03')));
+    pick(dialog, batchFile(forEquipment('eqsynth03')));
     await within(dialog).findByText('site-synth', {}, slow);
     fireEvent.click(confirmButton(dialog));
     expect(await within(dialog).findByText('서버가 가져오기를 거부했습니다', {}, slow)).toBeTruthy();
@@ -758,7 +758,7 @@ describe('Sample Window import', () => {
   });
 
   it('a reprocessed generation of the active range is imported as 교체 대기 and replaced only through 교체', async () => {
-    mount('engineer', '&equipment=eq-synth-02');
+    mount('engineer', '&equipment=eqsynth02');
     const dialog = await importDialog();
     pick(dialog, batchFile(reprocessed()));
     expect(await within(dialog).findByText(/교체 대기로 가져옵니다/, {}, slow)).toBeTruthy();
@@ -772,9 +772,9 @@ describe('Sample Window import', () => {
   it('a check that fails settles to one problem line, never a stuck «검사 중…» (C2)', async () => {
     const digest = vi.spyOn(globalThis.crypto.subtle, 'digest').mockRejectedValue(new Error('no crypto.subtle'));
     try {
-      mount('engineer', '&equipment=eq-synth-03');
+      mount('engineer', '&equipment=eqsynth03');
       const dialog = await importDialog();
-      pick(dialog, batchFile(forEquipment('eq-synth-03')));
+      pick(dialog, batchFile(forEquipment('eqsynth03')));
       expect(await within(dialog).findByText('파일을 검사하지 못했습니다.', {}, slow)).toBeTruthy();
       expect(within(dialog).queryByText('검사 중…')).toBeNull();
       expect(confirmButton(dialog).hasAttribute('disabled')).toBe(true);
@@ -782,11 +782,11 @@ describe('Sample Window import', () => {
   });
 
   it('another equipment\'s file reads as one Korean line per problem, with the hint naming both equipment; paths stay in a closed «자세히» (UX-1, UX-2)', async () => {
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
     pick(dialog, batchFile(synth02));
     expect(await within(dialog).findByText('다른 설비의 Sample Window입니다.', {}, slow)).toBeTruthy();
-    const hint = within(dialog).getByText('이 파일은 eq-synth-02의 Sample Window입니다. eq-synth-03의 파일을 고르세요.');
+    const hint = within(dialog).getByText('이 파일은 eqsynth02의 Sample Window입니다. eqsynth03의 파일을 고르세요.');
     expect(confirmButton(dialog).getAttribute('aria-describedby')).toBe(hint.id);
     expect(within(dialog).queryByText(/문제를 고친 파일/)).toBeNull();
     const lines = within(dialog).getAllByRole('listitem').filter((li) => !li.closest('details'));
@@ -798,7 +798,7 @@ describe('Sample Window import', () => {
   });
 
   it('a JSON that is not a batch is one line «Sample Window(batch) 파일 형식이 아닙니다.» (UX-1)', async () => {
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
     pick(dialog, batchFile('{"hello":1}', 'notbatch.batch.json'));
     expect(await within(dialog).findByText('Sample Window(batch) 파일 형식 필요', {}, slow)).toBeTruthy();
@@ -807,7 +807,7 @@ describe('Sample Window import', () => {
   });
 
   it('the same content as a stored window keeps 가져오기 off: «이미 있는 window입니다» (UX-3)', async () => {
-    mount('engineer', '&equipment=eq-synth-02');
+    mount('engineer', '&equipment=eqsynth02');
     const dialog = await importDialog();
     pick(dialog, batchFile(synth02));
     await waitFor(() => expect(within(dialog).getByRole('status').textContent).toBe('이미 있는 window입니다'), slow);
@@ -816,8 +816,8 @@ describe('Sample Window import', () => {
   });
 
   it('the content of a retired window is refused in the preview, as the server would (C1)', async () => {
-    server.state.windows['eq-synth-02']![0]!.state = 'retired';
-    mount('engineer', '&equipment=eq-synth-02');
+    server.state.windows['eqsynth02']![0]!.state = 'retired';
+    mount('engineer', '&equipment=eqsynth02');
     const dialog = await importDialog();
     pick(dialog, batchFile(synth02));
     expect(await within(dialog).findByText('퇴역한 window와 같은 내용입니다.', {}, slow)).toBeTruthy();
@@ -826,9 +826,9 @@ describe('Sample Window import', () => {
   });
 
   it('a reprocessed generation of a range that already has a staged window is refused in the preview, with no upload (C3)', async () => {
-    mount('engineer', '&equipment=eq-synth-01');
+    mount('engineer', '&equipment=eqsynth01');
     const dialog = await importDialog();
-    pick(dialog, batchFile(JSON.stringify(JSON.parse(forEquipment('eq-synth-01'))).replaceAll('"dataGeneration":"g1"', '"dataGeneration":"g7"')));
+    pick(dialog, batchFile(JSON.stringify(JSON.parse(forEquipment('eqsynth01'))).replaceAll('"dataGeneration":"g1"', '"dataGeneration":"g7"')));
     expect(await within(dialog).findByText('같은 구간에 교체 대기 window가 이미 있습니다.', {}, slow)).toBeTruthy();
     expect(within(dialog).queryByText(/교체 대기로 가져옵니다/)).toBeNull();
     expect(confirmButton(dialog).hasAttribute('disabled')).toBe(true);
@@ -837,9 +837,9 @@ describe('Sample Window import', () => {
 
   it('a server refusal reads as the same Korean lines, with the paths in «자세히» (UX-1)', async () => {
     server.state.refuseImport = { outcome: 'invalid', path: ['file'], code: 'staged_exists' };
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
-    pick(dialog, batchFile(forEquipment('eq-synth-03')));
+    pick(dialog, batchFile(forEquipment('eqsynth03')));
     await within(dialog).findByText('site-synth', {}, slow);
     fireEvent.click(confirmButton(dialog));
     expect(await within(dialog).findByText('같은 구간에 교체 대기 window가 이미 있습니다.', {}, slow)).toBeTruthy();
@@ -848,9 +848,9 @@ describe('Sample Window import', () => {
 
   it('a retry after a refused import uploads with the same idempotency key (C5)', async () => {
     server.state.refuseImport = { outcome: 'invalid', path: ['uploadId'], code: 'not_found' };
-    mount('engineer', '&equipment=eq-synth-03');
+    mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
-    pick(dialog, batchFile(forEquipment('eq-synth-03')));
+    pick(dialog, batchFile(forEquipment('eqsynth03')));
     await within(dialog).findByText('site-synth', {}, slow);
     fireEvent.click(confirmButton(dialog));
     expect(await within(dialog).findByText('올린 파일을 찾을 수 없습니다.', {}, slow)).toBeTruthy();
@@ -862,9 +862,9 @@ describe('Sample Window import', () => {
 
   it('while uploading the confirm reads «올리는 중…» with the dialog busy; leaving the page aborts the upload (UX-7, C6)', async () => {
     server.state.holdUpload = true;
-    const view = mount('engineer', '&equipment=eq-synth-03');
+    const view = mount('engineer', '&equipment=eqsynth03');
     const dialog = await importDialog();
-    pick(dialog, batchFile(forEquipment('eq-synth-03')));
+    pick(dialog, batchFile(forEquipment('eqsynth03')));
     await within(dialog).findByText('site-synth', {}, slow);
     fireEvent.click(confirmButton(dialog));
     const busy = await within(dialog).findByRole('button', { name: '올리는 중…' }, slow);
@@ -878,7 +878,7 @@ describe('Sample Window import', () => {
   });
 
   it('without the upload port the control is absent and a muted line says why', async () => {
-    mountAt(server, 'engineer', '&equipment=eq-synth-01', { upload: false });
+    mountAt(server, 'engineer', '&equipment=eqsynth01', { upload: false });
     expect(await screen.findByText('이 환경에서는 파일을 올릴 수 없어 Sample Window를 가져올 수 없습니다.', {}, slow)).toBeTruthy();
     expect(maybe('Sample Window 가져오기')).toBeNull();
   });
@@ -900,13 +900,13 @@ describe('equipment registration', () => {
     mount('engineer');
     fireEvent.click(await screen.findByRole('button', { name: '설비 등록' }, slow));
     const dialog = await screen.findByRole('dialog', { name: '설비 등록' }, slow);
-    fireEvent.change(within(dialog).getByLabelText(/설비 ID/), { target: { value: 'eq-new-01' } });
+    fireEvent.change(within(dialog).getByLabelText(/설비 ID/), { target: { value: 'eqnew01' } });
     fireEvent.change(within(dialog).getByLabelText(/이름/), { target: { value: 'New 01' } });
     fireEvent.keyDown(within(dialog).getByRole('combobox', { name: /Model/ }), { key: 'ArrowDown' });
     fireEvent.click(await screen.findByRole('option', { name: 'Synth Maker / Synth Model' }, slow));
     fireEvent.click(within(dialog).getByRole('button', { name: '등록' }));
-    await waitFor(() => expect(writes()).toEqual([{ action: 'eqv.registerEquipment', input: { equipmentId: 'eq-new-01', label: 'New 01', vendorId: 'synth-maker', modelId: 'synth-model' }, expectedVersion: undefined }]), slow);
-    expect(await screen.findByText('eq-new-01', {}, slow)).toBeTruthy();
+    await waitFor(() => expect(writes()).toEqual([{ action: 'eqv.registerEquipment', input: { equipmentId: 'eqnew01', label: 'New 01', vendorId: 'synth-maker', modelId: 'synth-model' }, expectedVersion: undefined }]), slow);
+    expect(await screen.findByText('eqnew01', {}, slow)).toBeTruthy();
     expect(screen.getAllByText('관측 없음')).toHaveLength(2);
   });
 
@@ -929,7 +929,7 @@ describe('equipment registration', () => {
     mount('engineer');
     fireEvent.click(await screen.findByRole('button', { name: '설비 등록' }, slow));
     const dialog = await screen.findByRole('dialog', { name: '설비 등록' }, slow);
-    fireEvent.change(within(dialog).getByLabelText(/설비 ID/), { target: { value: 'EQ-SYNTH-01' } });
+    fireEvent.change(within(dialog).getByLabelText(/설비 ID/), { target: { value: 'EQSYNTH01' } });
     fireEvent.change(within(dialog).getByLabelText(/이름/), { target: { value: 'Dup' } });
     const model = within(dialog).getByRole('combobox', { name: /Model/ });
     fireEvent.keyDown(model, { key: 'ArrowDown' });
@@ -955,7 +955,7 @@ describe('equipment registration', () => {
     const table = await screen.findByRole('table', { name: /Fleet/ }, slow);
     expect(within(table).getByText('Synth cluster 01')).toBeTruthy();
     cleanup();
-    mount('engineer', '&equipment=eq-synth-01');
+    mount('engineer', '&equipment=eqsynth01');
     expect(await screen.findByText('Synth cluster 01', {}, slow)).toBeTruthy();
   });
 
@@ -976,7 +976,7 @@ describe('equipment registration', () => {
     expect(screen.queryByText(/등록하세요|가져오세요/)).toBeNull();
     cleanup();
     server.state.fleet = createServer().state.fleet;
-    mount('viewer', '&equipment=eq-synth-03');
+    mount('viewer', '&equipment=eqsynth03');
     expect(await screen.findByText('Sample Window가 없습니다', {}, slow)).toBeTruthy();
     expect(screen.queryByText(/등록하세요|가져오세요/)).toBeNull();
   });
@@ -986,7 +986,7 @@ describe('equipment registration', () => {
     await screen.findByText('게시됨 · Drift 미확인', {}, slow);
     expect(maybe('설비 등록')).toBeNull();
     cleanup();
-    mount('viewer', '&equipment=eq-synth-01');
+    mount('viewer', '&equipment=eqsynth01');
     await screen.findByRole('table', { name: /Sample Windows/ }, slow);
     expect(maybe('Sample Window 가져오기')).toBeNull();
   });
@@ -995,7 +995,7 @@ describe('equipment registration', () => {
 
 describe('MEN-8 onboarding menu assertions', () => {
   it('publish review names Mapping and confirms publishing', async () => {
-    mount('engineer', '&equipment=eq-synth-01&step=validate');
+    mount('engineer', '&equipment=eqsynth01&step=validate');
     const review = await screen.findByRole('button', { name: '게시 검토' }, slow);
     await waitFor(() => expect((review as HTMLButtonElement).disabled).toBe(false), slow);
     fireEvent.click(review);

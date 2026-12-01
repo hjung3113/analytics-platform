@@ -9,8 +9,8 @@ const SHORT = /\/mars\/hw-time\?s=[0-9A-Za-z]{16}$/;
 const MOCK_ADDRESS_ENDPOINT = '/__mock/address-states';
 const HW_TIME_WORKSPACE = 'HW Time 분석 영역';
 const EQUIPMENT = [
-  'MEM-PHOTO-0103', 'MEM-PHOTO-0105', 'MEM-PHOTO-0106', 'MEM-PHOTO-0107', 'MEM-PHOTO-0111', 'MEM-PHOTO-0114',
-  'MEM-PHOTO-0116', 'MEM-PHOTO-0119', 'MEM-ETCH-0122', 'MEM-ETCH-0123', 'MEM-ETCH-0125', 'MEM-ETCH-0128',
+  'PHOTO0103', 'PHOTO0105', 'PHOTO0106', 'PHOTO0107', 'PHOTO0111', 'PHOTO0114',
+  'PHOTO0116', 'PHOTO0119', 'ETCH0122', 'ETCH0123', 'ETCH0125', 'ETCH0128',
 ];
 const EQUIPMENT_VIEW = LEGACY + '&roomNames=ETCH&' + new URLSearchParams(EQUIPMENT.map(id => ['selectedEquipmentIds', id])).toString();
 

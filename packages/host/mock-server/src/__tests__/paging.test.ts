@@ -12,9 +12,9 @@ describe('sortRows', () => {
     expect(sortRows(rows, []).map(r => r.id)).toEqual(['a', 'b', 'c', 'd']);
   });
   it('orders text naturally: digit runs as numbers, case ignored, ties stable, desc reverses (#2218)', () => {
-    const names = ['EQ-10', 'EQ-2', 'eq-3', 'EQ-1', 'Eq-2'].map((name, at) => ({ id: String(at), name }));
-    expect(sortRows(names, [{ id: 'name', desc: false }]).map(r => r.name)).toEqual(['EQ-1', 'EQ-2', 'Eq-2', 'eq-3', 'EQ-10']);
-    expect(sortRows(names, [{ id: 'name', desc: true }]).map(r => r.name)).toEqual(['EQ-10', 'eq-3', 'EQ-2', 'Eq-2', 'EQ-1']);
+    const names = ['EQ10', 'EQ2', 'eq3', 'EQ1', 'Eq2'].map((name, at) => ({ id: String(at), name }));
+    expect(sortRows(names, [{ id: 'name', desc: false }]).map(r => r.name)).toEqual(['EQ1', 'EQ2', 'Eq2', 'eq3', 'EQ10']);
+    expect(sortRows(names, [{ id: 'name', desc: true }]).map(r => r.name)).toEqual(['EQ10', 'eq3', 'EQ2', 'Eq2', 'EQ1']);
     expect(sortRows([{ name: 'b' }, { name: null }, { name: 'A' }], [{ id: 'name', desc: false }]).map(r => r.name)).toEqual(['A', 'b', null]);
   });
   it('keeps a column that mixes kinds in one transitive order, whatever the input order (#2218 review)', () => {

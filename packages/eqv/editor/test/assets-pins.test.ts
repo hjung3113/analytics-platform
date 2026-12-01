@@ -10,9 +10,9 @@ const COPIES = async () => {
   const walk = async (dir: string): Promise<string[]> => (await Promise.all((await readdir(dir, { withFileTypes: true }))
     .map(async (entry) => entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]))).flat();
   const pairs: [string, string][] = [
-    ['fixtures/cluster-single/occurrence-batch.json', 'assets/observations/eq-synth-01/windows/20260101T100000.000_20260101T103000.000_23e9e214b396bfaa4539e7b30c5f8f9163fbac6c50201430231f641ff7c822ba.batch.json'],
-    ['fixtures/cluster-single/onboarding/alias-metadata.json', 'assets/observations/eq-synth-01/alias-metadata.json'],
-    ['fixtures/cluster-single/layout.json', 'assets/layouts/eq-synth-01-layout/draft.layout.json'],
+    ['fixtures/cluster-single/occurrence-batch.json', 'assets/observations/eqsynth01/windows/20260101T100000.000_20260101T103000.000_b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6.batch.json'],
+    ['fixtures/cluster-single/onboarding/alias-metadata.json', 'assets/observations/eqsynth01/alias-metadata.json'],
+    ['fixtures/cluster-single/layout.json', 'assets/layouts/eqsynth01-layout/draft.layout.json'],
   ];
   for (const file of await walk(onboarding)) {
     const inside = relative(onboarding, file);
@@ -21,7 +21,7 @@ const COPIES = async () => {
   return pairs;
 };
 
-it.each(['eq-synth-01', 'eq-synth-02'])('names every %s Sample Window file after its content', async (id) => {
+it.each(['eqsynth01', 'eqsynth02'])('names every %s Sample Window file after its content', async (id) => {
   const dir = join(ev, 'assets/observations', id, 'windows');
   const files = await readdir(dir);
   expect(files.length).toBeGreaterThan(0);

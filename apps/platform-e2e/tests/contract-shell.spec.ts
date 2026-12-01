@@ -70,8 +70,8 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     await expect(page.getByRole('button', { name: '사이드바 접기' })).toBeVisible();
     await page.getByRole('button', { name: 'CVD 들어가기' }).click();
     await page.getByRole('button', { name: 'STG-CVD-A 들어가기' }).click();
-    await page.getByRole('button', { name: 'MEM-CVD-0149 들어가기' }).click();
-    await expect.poll(() => query(page).get('drillEquipment')).toBe('MEM-CVD-0149');
+    await page.getByRole('button', { name: 'CVD0149 들어가기' }).click();
+    await expect.poll(() => query(page).get('drillEquipment')).toBe('CVD0149');
     await expect(page.getByText('설비 요약', { exact: true }).first()).toBeVisible();
     const header = page.locator('#platform-main header').filter({ has: page.getByRole('heading', { level: 1 }) });
     const primary = header.getByRole('link', { name: '사이클타임 상세 보기', exact: true });
@@ -94,7 +94,7 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
   test('1024px 펼친 사이드바·설비 상세에서 별과 Data Trust 상자는 겹치지 않고 별은 눌린다 (#398)', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1024, height: 900 });
     await page.addInitScript(keys => localStorage.setItem(keys[0], 'false'), [browserPreferenceKey('sidebar-collapsed', '')]);
-    await page.goto(`${PRODUCTIVITY}&drillRoom=PHOTO&drillStgroup=STG-PHOTO-A&drillEquipment=MEM-PHOTO-0103`);
+    await page.goto(`${PRODUCTIVITY}&drillRoom=PHOTO&drillStgroup=STG-PHOTO-A&drillEquipment=PHOTO0103`);
     await expectScopeValid(page, 'MEM · 메모리');
     await expect(page.getByRole('button', { name: '사이드바 접기' })).toBeVisible();
     await expect(page.getByText('설비 요약', { exact: true }).first()).toBeVisible();
@@ -130,7 +130,7 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     test(`사이드바를 접은 ${width}px ${drill ? '설비 상세' : '개요'}에서 머리는 모든 양보 전에 가로로 넘치지 않는다 (#398)`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript(keys => localStorage.setItem(keys[0], 'true'), [browserPreferenceKey('sidebar-collapsed', '')]);
-      await page.goto(`${PRODUCTIVITY}${drill ? '&drillRoom=PHOTO&drillStgroup=STG-PHOTO-A&drillEquipment=MEM-PHOTO-0103' : ''}`);
+      await page.goto(`${PRODUCTIVITY}${drill ? '&drillRoom=PHOTO&drillStgroup=STG-PHOTO-A&drillEquipment=PHOTO0103' : ''}`);
       await expectScopeValid(page, 'MEM · 메모리');
       // Collapsed leaves the rail alone (#2727).
       await expect(page.locator('#platform-sidebar')).toHaveCount(0);
@@ -156,8 +156,8 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
       await expectScopeValid(page, 'MEM · 메모리');
       await page.getByRole('button', { name: 'CVD 들어가기' }).click();
       await page.getByRole('button', { name: 'STG-CVD-A 들어가기' }).click();
-      await page.getByRole('button', { name: 'MEM-CVD-0149 들어가기' }).click();
-      await expect.poll(() => query(page).get('drillEquipment')).toBe('MEM-CVD-0149');
+      await page.getByRole('button', { name: 'CVD0149 들어가기' }).click();
+      await expect.poll(() => query(page).get('drillEquipment')).toBe('CVD0149');
       await expect(page.getByText('설비 요약', { exact: true }).first()).toBeVisible();
       const header = page.locator('#platform-main header').filter({ has: page.getByRole('heading', { level: 1 }) });
       const metrics = await header.evaluate(el => {
@@ -232,7 +232,7 @@ test.describe('Context 바 우선순위 넘침 (06 §7, ADR-0015)', () => {
   // With the detail slot open the compact row fits without overflow (see the first test), so overflow editing is checked at 1024px.
   test('상세 슬롯이 열린 1024px에서도 한 줄이며 넘침에서 편집한다', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1024, height: 800 });
-    await page.goto(`/mars/equipment-master?v=1&scopeId=MEM&focus=MEM-PHOTO-0103&${PERIOD}&ppid=long-condition-value-for-overflow&lotIds=another-carried-condition`);
+    await page.goto(`/mars/equipment-master?v=1&scopeId=MEM&focus=PHOTO0103&${PERIOD}&ppid=long-condition-value-for-overflow&lotIds=another-carried-condition`);
     await expect(page.getByRole('complementary', { name: '상세 패널' }).getByRole('dialog')).toBeVisible();
     await expectScopeValid(page, 'MEM · 메모리');
     const bar = contextBar(page);
@@ -422,7 +422,7 @@ test.describe('셸 고정 상세 슬롯 (06 §13, ADR-0013)', () => {
 });
 
 test.describe('워크스페이스 (06 §9.1)', () => {
-  const ADMIN_URL = `/operations/admin-roles?v=1&scopeId=MEM&${PERIOD}&selectedEquipmentIds=MEM-PHOTO-0103&page=2`;
+  const ADMIN_URL = `/operations/admin-roles?v=1&scopeId=MEM&${PERIOD}&selectedEquipmentIds=PHOTO0103&page=2`;
   // #314: the equipment table applies selectedEquipmentIds (1 row), so page=2 there is out of range and is
   // clamped away. lotIds is a registered global the equipment master does not apply — it stays in the URL
   // without narrowing the 54 rows, so page=2 is a real page and Back can restore it exactly.
@@ -544,7 +544,7 @@ test.describe('워크스페이스 (06 §9.1)', () => {
       expect(q.get('scopeId')).toBe('MEM');
       expect(q.get('from')).toBe('2026-09-25T09:00:00');
       expect(q.get('to')).toBe('2026-09-26T09:00:00');
-      expect(q.get('selectedEquipmentIds')).toBe('MEM-PHOTO-0103');
+      expect(q.get('selectedEquipmentIds')).toBe('PHOTO0103');
       await evidence(page, testInfo, `space-denial-${role}`);
     }
   });

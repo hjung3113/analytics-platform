@@ -31,8 +31,8 @@ it('disables oversized links and explains each drop the resolver reports without
   objectSelectionLinks.mockReturnValue(links);
   const user = userEvent.setup();
   render(<I18nProvider><NextAnalysisItems output={{ panelId: 'matrix', key: 'equipment' }}
-    selection={{ shape: 'set', values: ['EQ-01'] }} localActions={[]} renderRow={items => items} /></I18nProvider>);
-  expect(objectSelectionLinks).toHaveBeenCalledWith({ kind: 'equipment', id: 'EQ-01' }, { returnTo: true, objectOutput: 'equipment' });
+    selection={{ shape: 'set', values: ['EQ01'] }} localActions={[]} renderRow={items => items} /></I18nProvider>);
+  expect(objectSelectionLinks).toHaveBeenCalledWith({ kind: 'equipment', id: 'EQ01' }, { returnTo: true, objectOutput: 'equipment' });
   await user.click(screen.getByRole('button', { name: '다른 분석' }));
   const long = screen.getByRole('menuitem', { name: '긴 주소' });
   expect(long).toHaveAttribute('aria-disabled', 'true');
@@ -40,7 +40,7 @@ it('disables oversized links and explains each drop the resolver reports without
   await user.click(long);
   expect(navigate).not.toHaveBeenCalled();
   expect(screen.getByRole('menuitem', { name: '분석' })).toHaveAccessibleDescription(
-    '전달: EQ-01 · 날짜 선택은 이 화면이 받지 않습니다 · equipment 선택은 이 화면이 받지 않습니다 · equipment 선택이 여럿이라 넘기지 않습니다 · Scope가 달라 선택을 넘기지 않습니다 · 주소가 길어 날짜 선택을 뺐습니다',
+    '전달: EQ01 · 날짜 선택은 이 화면이 받지 않습니다 · equipment 선택은 이 화면이 받지 않습니다 · equipment 선택이 여럿이라 넘기지 않습니다 · Scope가 달라 선택을 넘기지 않습니다 · 주소가 길어 날짜 선택을 뺐습니다',
   );
 });
 
@@ -51,7 +51,7 @@ it('passes the selected object link proof to navigation', async () => {
   ]);
   const user = userEvent.setup();
   render(<I18nProvider><NextAnalysisItems output={{ panelId: 'matrix', key: 'equipment' }}
-    selection={{ shape: 'set', values: ['EQ-01'] }} localActions={[]} renderRow={items => items} /></I18nProvider>);
+    selection={{ shape: 'set', values: ['EQ01'] }} localActions={[]} renderRow={items => items} /></I18nProvider>);
   await user.click(screen.getByRole('button', { name: '다른 분석' }));
   await user.click(screen.getByRole('menuitem', { name: '분석' }));
   expect(navigate).toHaveBeenLastCalledWith('/analysis', { focus: 'page', carryProof: proof });

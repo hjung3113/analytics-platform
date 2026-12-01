@@ -6,7 +6,7 @@ export const layouts: EquipmentLayoutDocument[] = [
   {
     "schemaVersion": "0.4",
     "kind": "equipment-layout",
-    "id": "eq-synth-01-layout",
+    "id": "eqsynth01-layout",
     "templateId": "cluster-single",
     "name": "Synthetic single-hub cluster",
     "unit": "abstract",
@@ -1032,17 +1032,17 @@ export const layouts: EquipmentLayoutDocument[] = [
 
 export const bindings: BindingsFile = {
   "schemaVersion": "0.4",
-  "equipmentId": "eq-synth-01",
+  "equipmentId": "eqsynth01",
   "bindings": [
     {
-      "layoutId": "eq-synth-01-layout",
-      "mappingHash": "sha256:30d2c1a312841e4cfb9d293107651d4125c0ea37806e473e564b03ff52bf8ca2",
+      "layoutId": "eqsynth01-layout",
+      "mappingHash": "sha256:cf4fadad567fdff29d7388dfa6d241edb329342173d9096ef72a6f9399a49310",
       "effectiveFrom": "2026-01-01T09:00:00.000",
       "effectiveTo": "2026-01-01T10:04:30.000"
     },
     {
-      "layoutId": "eq-synth-01-layout",
-      "mappingHash": "sha256:0abf3e9ff0b22cb0e7993bfe143461f44ef1b8828df2cdce8e25af3d02987aef",
+      "layoutId": "eqsynth01-layout",
+      "mappingHash": "sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e",
       "effectiveFrom": "2026-01-01T10:04:30.000"
     }
   ]
@@ -1051,8 +1051,8 @@ export const bindings: BindingsFile = {
 export const mappings: MappingVersion[] = [
   {
     "schemaVersion": "0.4",
-    "equipmentId": "eq-synth-01",
-    "layoutId": "eq-synth-01-layout",
+    "equipmentId": "eqsynth01",
+    "layoutId": "eqsynth01-layout",
     "entries": [
       {
         "alias": "EFEM_R1",
@@ -1220,12 +1220,12 @@ export const mappings: MappingVersion[] = [
         }
       }
     ],
-    "hash": "sha256:30d2c1a312841e4cfb9d293107651d4125c0ea37806e473e564b03ff52bf8ca2"
+    "hash": "sha256:cf4fadad567fdff29d7388dfa6d241edb329342173d9096ef72a6f9399a49310"
   },
   {
     "schemaVersion": "0.4",
-    "equipmentId": "eq-synth-01",
-    "layoutId": "eq-synth-01-layout",
+    "equipmentId": "eqsynth01",
+    "layoutId": "eqsynth01-layout",
     "entries": [
       {
         "alias": "EFEM_R1",
@@ -1341,7 +1341,7 @@ export const mappings: MappingVersion[] = [
         "rule": {
           "scope": {
             "level": "equipment",
-            "equipmentId": "eq-synth-01"
+            "equipmentId": "eqsynth01"
           },
           "ruleId": "pm-two-assumed"
         }
@@ -1392,12 +1392,12 @@ export const mappings: MappingVersion[] = [
         }
       }
     ],
-    "hash": "sha256:0abf3e9ff0b22cb0e7993bfe143461f44ef1b8828df2cdce8e25af3d02987aef"
+    "hash": "sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e"
   }
 ];
 
 export const batch: OccurrenceBatch = {
-  "equipmentId": "eq-synth-01",
+  "equipmentId": "eqsynth01",
   "from": "2026-01-01T10:00:00.000",
   "to": "2026-01-01T10:30:00.000",
   "timeDomain": "site-synth",
@@ -1410,7 +1410,7 @@ export const batch: OccurrenceBatch = {
   "occurrences": [
     {
       "id": "occ-carrier",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "CARRIER_PRESENCE",
       "start": {
         "at": "2026-01-01T09:58:00.000",
@@ -1439,7 +1439,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-lp-slot-one",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T09:59:00.000",
@@ -1469,7 +1469,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-lp-slot-two",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T10:00:00.000",
@@ -1499,7 +1499,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-efem-out",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "TRANSFER",
       "start": {
         "at": "2026-01-01T10:01:00.000",
@@ -1536,7 +1536,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-lla-arrival",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T10:02:00.000",
@@ -1566,7 +1566,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-tm-out",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "TRANSFER",
       "start": {
         "at": "2026-01-01T10:03:00.000",
@@ -1603,7 +1603,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-efem-overlap",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "TRANSFER",
       "start": {
         "at": "2026-01-01T10:04:00.000",
@@ -1640,7 +1640,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-lla-slot-two",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T10:05:00.000",
@@ -1670,7 +1670,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-tm-arm-two",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "TRANSFER",
       "start": {
         "at": "2026-01-01T10:05:00.000",
@@ -1708,7 +1708,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-pm1-process",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "PROCESS",
       "start": {
         "at": "2026-01-01T10:06:00.000",
@@ -1737,7 +1737,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-pm2-slot-one",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "PROCESS",
       "start": {
         "at": "2026-01-01T10:07:00.000",
@@ -1767,7 +1767,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-pm2-slot-two",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "PROCESS",
       "start": {
         "at": "2026-01-01T10:08:00.000",
@@ -1797,7 +1797,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-tm-return",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "TRANSFER",
       "start": {
         "at": "2026-01-01T10:10:00.000",
@@ -1834,7 +1834,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-lla-return",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T10:11:00.000",
@@ -1864,7 +1864,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-efem-return",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "TRANSFER",
       "start": {
         "at": "2026-01-01T10:12:00.000",
@@ -1901,7 +1901,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-lp-return",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T10:13:00.000",
@@ -1931,7 +1931,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-forced",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "POST_PROCESS",
       "start": {
         "at": "2026-01-01T10:13:00.000",
@@ -1955,7 +1955,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-fallback",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "FUNCTION",
       "start": {
         "at": "2026-01-01T10:14:00.000",
@@ -1979,7 +1979,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-relocation",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "TRANSFER",
       "start": {
         "at": "2026-01-01T10:15:00.000",
@@ -2017,7 +2017,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-inferred",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T10:16:00.000",
@@ -2047,7 +2047,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-identity-empty",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "FUNCTION",
       "start": {
         "at": "2026-01-01T10:17:00.000",
@@ -2076,7 +2076,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-identity-unknown",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T10:18:00.000",
@@ -2106,7 +2106,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-time-anomaly",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "PROCESS",
       "start": {
         "at": "2026-01-01T10:20:00.000",
@@ -2135,7 +2135,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-null-time",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "FUNCTION",
       "start": {
         "at": null,
@@ -2159,7 +2159,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-lla-conflict-one",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T10:21:00.000",
@@ -2189,7 +2189,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-lla-conflict-two",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "VISIT",
       "start": {
         "at": "2026-01-01T10:22:00.000",
@@ -2219,7 +2219,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-unmapped",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "PROCESS",
       "start": {
         "at": "2026-01-01T10:23:00.000",
@@ -2248,7 +2248,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-ignored",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "FUNCTION",
       "start": {
         "at": "2026-01-01T10:22:30.000",
@@ -2271,7 +2271,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "occ-open",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "kind": "PROCESS",
       "start": {
         "at": "2026-01-01T10:24:00.000",
@@ -2299,7 +2299,7 @@ export const batch: OccurrenceBatch = {
   "issues": [
     {
       "id": "dqi-end-before-start",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "issueType": "EndBeforeStart",
       "seq": 46,
       "at": "2026-01-01T10:20:00.000",
@@ -2307,7 +2307,7 @@ export const batch: OccurrenceBatch = {
     },
     {
       "id": "dqi-unmatched-end",
-      "equipmentId": "eq-synth-01",
+      "equipmentId": "eqsynth01",
       "issueType": "UnmatchedEnd",
       "seq": 59,
       "at": "2026-01-01T10:25:00.000"

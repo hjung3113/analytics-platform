@@ -49,7 +49,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
   }
 
   const sizingSheet = (id: string, detail = false) => boardSheet(id, '크기', '2x2', [
-    boardScreen(`v=1&scopeId=MEM&${PERIOD}${detail ? '&focus=MEM-PHOTO-0103' : ''}`, 'equipment-master'),
+    boardScreen(`v=1&scopeId=MEM&${PERIOD}${detail ? '&focus=PHOTO0103' : ''}`, 'equipment-master'),
     boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null, null,
   ]);
   async function sizingReady(page: Page) {
@@ -2260,14 +2260,14 @@ test.describe('분석 보드 최소화·복원 (#893 893c)', () => {
       if (sessionStorage.getItem(seeded)) return;
       localStorage.setItem('platform:board:engineer', JSON.stringify(value));
       sessionStorage.setItem(seeded, '1');
-    }, { value: { v: 1, activeSheetId: 'dock', sheets: [{ id: 'dock', name: '도킹', layout: '1x1', selected: 0, panes: [equipment('MEM-PHOTO-0103')] }] } });
+    }, { value: { v: 1, activeSheetId: 'dock', sheets: [{ id: 'dock', name: '도킹', layout: '1x1', selected: 0, panes: [equipment('PHOTO0103')] }] } });
     const slot = page.getByRole('complementary', { name: '상세 패널' }).getByRole('dialog');
-    await page.goto('/mars/equipment-master?v=1&scopeId=MEM&focus=MEM-PHOTO-0104');
+    await page.goto('/mars/equipment-master?v=1&scopeId=MEM&focus=PHOTO0104');
     await expect(slot).toBeVisible();
-    await expect(slot).toContainText('MEM-PHOTO-0104');
+    await expect(slot).toContainText('PHOTO0104');
     await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '분석 보드' }).click();
     await expect(page).toHaveURL(/\/board\?sheet=dock/);
-    await expect(slot).toContainText('MEM-PHOTO-0103');
+    await expect(slot).toContainText('PHOTO0103');
     await page.getByRole('button', { name: '최소화' }).click();
     // The address we return to opens no detail of its own: the board's detail is paused, not replaced, and the focus is on the chip.
     await expect(page).not.toHaveURL(/focus=/);
@@ -2275,7 +2275,7 @@ test.describe('분석 보드 최소화·복원 (#893 893c)', () => {
     await expect(slot).toHaveCount(0);
     await chip(page).click();
     await expect(page).toHaveURL(/\/board\?sheet=dock/);
-    await expect(slot).toContainText('MEM-PHOTO-0103');
+    await expect(slot).toContainText('PHOTO0103');
   });
 
   test('닫기는 live 보드만 끝내고 저장된 시트는 남기며 /board에 남아 다시 열리지 않는다', async ({ page }) => {

@@ -23,7 +23,7 @@ it.each([
   const from = '2026-09-20T00:00:00';
   const to = '2026-09-22T00:00:00';
   const inputs: LentPanelProps['inputs'] = {
-    context: { ...emptyGlobal, scopeId: 'MEM', from, to, selection: ['MEM-PHOTO-0103'] },
+    context: { ...emptyGlobal, scopeId: 'MEM', from, to, selection: ['PHOTO0103'] },
     page: { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
   };
   const menuQuery = async (request: MenuQuery): Promise<ApiResponse<unknown>> => {
@@ -74,7 +74,7 @@ it('uses the bound props for the run query and plots both server HTM bounds with
 
 it.each([
   ['no equipment', '', 'Pump', 'No equipment is selected for this panel.'],
-  ['more equipment than fit in a comparison', Array.from({ length: HW_TIME_LENT_EQUIPMENT_LIMIT + 1 }, (_, index) => `&selectedEquipmentIds=MEM-PHOTO-${index}`).join(''), 'Pump', 'No equipment is selected for this panel.'],
+  ['more equipment than fit in a comparison', Array.from({ length: HW_TIME_LENT_EQUIPMENT_LIMIT + 1 }, (_, index) => `&selectedEquipmentIds=PHOTO${index}`).join(''), 'Pump', 'No equipment is selected for this panel.'],
   ['a malformed Motion', '&selectedEquipmentIds=EQ01', 'Pump/extra', 'Check the panel’s required input (Motion).'],
 ])('denies lending for %s before mounting or querying the source', async (_case, equipment, motion, reason) => {
   const source = 'hw-time/trend';
@@ -123,8 +123,8 @@ it.each([
   { example: 'partial', returned: 1, conflictingBounds: false },
   { example: 'conflicting bounds', returned: 2, conflictingBounds: true },
 ])('queries both selected equipment and presents the $example result', async ({ returned, conflictingBounds }) => {
-  const selection = ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'];
-  const equipmentLabels = { 'MEM-PHOTO-0105': 'EQ02', 'MEM-PHOTO-0103': 'EQ01' };
+  const selection = ['PHOTO0103', 'PHOTO0105'];
+  const equipmentLabels = { 'PHOTO0105': 'EQ02', 'PHOTO0103': 'EQ01' };
   const from = '2026-09-20T00:00:00';
   const to = '2026-09-22T00:00:00';
   const props: LentPanelProps = {
@@ -183,7 +183,7 @@ it.each([
     spaces: registry.spaces, groups: registry.groups, permissions: [menuPermission('analytics:view')], menus: [...registry.menus, receiver],
   });
   const adapter = testAdapter({ session: () => session, menuQuery: vi.fn(async (request: MenuQuery) => answer(request)) });
-  window.history.replaceState(null, '', '/mars/receiver?v=1&scopeId=MEM&from=2026-09-20T00:00:00&to=2026-09-22T00:00:00&selectedEquipmentIds=MEM-PHOTO-0103');
+  window.history.replaceState(null, '', '/mars/receiver?v=1&scopeId=MEM&from=2026-09-20T00:00:00&to=2026-09-22T00:00:00&selectedEquipmentIds=PHOTO0103');
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={testRegistry}>
     <LentPanel source={source} values={{ moduleType: 'LK', module: 'LK1', motion: 'Pump' }} />
   </PlatformProvider></I18nProvider>);

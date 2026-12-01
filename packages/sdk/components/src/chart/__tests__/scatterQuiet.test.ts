@@ -47,12 +47,12 @@ it.each([false, true])('quiet leaves table, CSV and rows identical (categorical=
 });
 it('quiet draws every group as a circle and counts groups in the category summary instead of listing them', () => {
   const spec = fixture(true);
-  spec.points = Array.from({ length: 6 }, (_, i) => ({ id: `p${i}`, x: null, y: i, category: 'a', group: `EQ-00${i}` }));
+  spec.points = Array.from({ length: 6 }, (_, i) => ({ id: `p${i}`, x: null, y: i, category: 'a', group: `EQ00${i}` }));
   const quiet = scatterData({ ...spec, density: 'quiet' }, 'en', 's'); const normal = scatterData(spec, 'en', 's');
   expect(quiet.legend.slice(0, 6).map(item => item.symbol)).toEqual(Array(6).fill('circle'));
   expect(new Set(normal.legend.map(item => item.symbol)).size).toBeGreaterThan(1);
-  expect(quiet.summary).toContain('groups: 6'); expect(quiet.summary).not.toContain('EQ-001');
-  expect(normal.summary).toContain('EQ-001');
+  expect(quiet.summary).toContain('groups: 6'); expect(quiet.summary).not.toContain('EQ001');
+  expect(normal.summary).toContain('EQ001');
 });
 it('hides colliding category axis labels', () => {
   const o = scatterData(fixture(true), 'en', 's').option([]) as unknown as { xAxis: { axisLabel: { hideOverlap?: boolean } } };

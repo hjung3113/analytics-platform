@@ -24,7 +24,7 @@ const row = (equipmentId: string, timeDomainId: string, validFrom: string, valid
 
 describe('time-domain assertions (world)', () => {
   it('pins two late MEM PHOTO tools and maps sites without using master validity', () => {
-    expect(LATE_TIME_DOMAIN_EQUIPMENT_IDS).toEqual(['MEM-PHOTO-0103', 'MEM-PHOTO-0105']);
+    expect(LATE_TIME_DOMAIN_EQUIPMENT_IDS).toEqual(['PHOTO0103', 'PHOTO0105']);
     expect(TIME_DOMAIN_LATE_FROM >= WEEK_FROM && TIME_DOMAIN_LATE_FROM < DEFAULT_RANGE_TO).toBe(true);
     expect(TIME_DOMAIN_LATE_FROM <= DAY_FROM).toBe(true);
     expect(TIME_DOMAIN_ASSERTIONS).toHaveLength(EQUIPMENT.length);
@@ -115,8 +115,8 @@ describe('serve time-domain guard', () => {
       global: ctx({ from: WEEK_FROM, to: WEEK_TO }),
       latency: 0, compute: () => null,
     });
-    expect(result.recovery?.affectedEquipmentIds).toEqual(['MEM-PHOTO-0103', 'MEM-PHOTO-0105']);
-    expect(result.recovery?.authorizedEquipmentIds).toEqual(expect.arrayContaining(['MEM-PHOTO-0103', 'MEM-PHOTO-0105']));
+    expect(result.recovery?.affectedEquipmentIds).toEqual(['PHOTO0103', 'PHOTO0105']);
+    expect(result.recovery?.authorizedEquipmentIds).toEqual(expect.arrayContaining(['PHOTO0103', 'PHOTO0105']));
     expect(result.recovery?.maxHours).toBe(24);
     expect(result.message).toBe('time_domain_unverified');
   });
@@ -294,7 +294,7 @@ describe('serve time-domain guard', () => {
 
   it('lets a gap win over a cross-site domain conflict', () => {
     expect(evaluateTimeDomainMerge(everyEquipment, WEEK_FROM, WEEK_TO, TIME_DOMAIN_ASSERTIONS)).toEqual({
-      ok: false, code: 'time_domain_unverified', message: 'time_domain_unverified: MEM-PHOTO-0103, MEM-PHOTO-0105',
+      ok: false, code: 'time_domain_unverified', message: 'time_domain_unverified: PHOTO0103, PHOTO0105',
     });
   });
 

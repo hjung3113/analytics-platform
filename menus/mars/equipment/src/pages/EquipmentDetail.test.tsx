@@ -18,14 +18,14 @@ const registry = createRegistry({
 });
 const session = testSession(['equipment:view', 'platform:view'], { user: { id: 'analyst-a', name: 'analyst-a', title: { ko: '분석가', en: 'Analyst' } }, scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 }] });
 const ev = (id: string, minute: number, actor: string): AuditEvent => ({
-  id, at: `2026-09-01T00:${String(minute).padStart(2, '0')}:00.000Z`, actor, action: 'update', source: 'user', target: { type: 'equipment', id: 'EQ-1', scopeId: 'MEM' },
+  id, at: `2026-09-01T00:${String(minute).padStart(2, '0')}:00.000Z`, actor, action: 'update', source: 'user', target: { type: 'equipment', id: 'EQ1', scopeId: 'MEM' },
 });
 const page = (data: EntityAuditPage): ApiResponse<EntityAuditPage> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'corr-audit' });
 const none = (outcome: 'empty' | 'forbidden'): ApiResponse<EntityAuditPage> => ({ outcome, data: null, assessments: [], trust: null, correlationId: 'corr-none', message: outcome === 'forbidden' ? 'No permission equipment:view' : undefined });
 
 function renderAudit(entityAudit: (req: EntityAuditRequest, signal?: AbortSignal) => Promise<ApiResponse<EntityAuditPage>>) {
-  window.history.replaceState(null, '', '/equipment/EQ-1?v=1&scopeId=MEM&tab=audit');
-  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session, entityAudit })} registry={registry}><EquipmentDetail params={{ equipmentId: 'EQ-1' }} /></PlatformProvider></I18nProvider>);
+  window.history.replaceState(null, '', '/equipment/EQ1?v=1&scopeId=MEM&tab=audit');
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session, entityAudit })} registry={registry}><EquipmentDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
 }
 
 
@@ -48,9 +48,9 @@ const withTopView = registryFor([cycleTimeMenu, topViewMenu]);
 const withoutTopView = registryFor([cycleTimeMenu]);
 
 function renderAnalysis(reg: typeof registry, permissions: Parameters<typeof testSession>[0]) {
-  window.history.replaceState(null, '', '/equipment/EQ-1?v=1&scopeId=MEM&tab=analysis');
+  window.history.replaceState(null, '', '/equipment/EQ1?v=1&scopeId=MEM&tab=analysis');
   const s = testSession(permissions, { user: { id: 'analyst-a', name: 'analyst-a', title: { ko: '분석가', en: 'Analyst' } }, scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 }] });
-  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => s, getEntity: async () => ({ outcome: 'ok', data: { equipmentId: 'EQ-1', status: 'active' }, assessments: [], trust: null, correlationId: 'corr-eq' }) })} registry={reg}><EquipmentDetail params={{ equipmentId: 'EQ-1' }} /></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => s, getEntity: async () => ({ outcome: 'ok', data: { equipmentId: 'EQ1', status: 'active' }, assessments: [], trust: null, correlationId: 'corr-eq' }) })} registry={reg}><EquipmentDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
 }
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
@@ -60,11 +60,11 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(
 // fragments (headline · coverage · updated) are left-aligned and break only between each other (`wrap`).
 describe('EquipmentDetail data trust line', () => {
   it('renders the trust line with the wrap API so a fragment never splits across lines', async () => {
-    window.history.replaceState(null, '', '/equipment/EQ-1?v=1&scopeId=MEM&tab=attributes');
+    window.history.replaceState(null, '', '/equipment/EQ1?v=1&scopeId=MEM&tab=attributes');
     render(<I18nProvider><PlatformProvider adapter={testAdapter({
       session: () => session,
-      getEntity: async () => ({ outcome: 'ok', data: { equipmentId: 'EQ-1', status: 'active' }, assessments: [], trust: { updatedAt: '2026-10-30T09:00:00.000Z', dataThrough: null, coverage: 0.98, provisional: false, source: 'synthetic' }, correlationId: 'corr-trust' }),
-    })} registry={registry}><EquipmentDetail params={{ equipmentId: 'EQ-1' }} /></PlatformProvider></I18nProvider>);
+      getEntity: async () => ({ outcome: 'ok', data: { equipmentId: 'EQ1', status: 'active' }, assessments: [], trust: { updatedAt: '2026-10-30T09:00:00.000Z', dataThrough: null, coverage: 0.98, provisional: false, source: 'synthetic' }, correlationId: 'corr-trust' }),
+    })} registry={registry}><EquipmentDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
     const button = await screen.findByRole('button', { name: '데이터 신뢰' });
     expect(button.classList.contains('flex-wrap')).toBe(true);
     expect(button.classList.contains('text-left')).toBe(true);
@@ -82,7 +82,7 @@ describe('EquipmentDetail related analysis tab: Top View link', () => {
     renderAnalysis(withTopView, ['equipment:view', 'eqv:view', 'platform:view']);
     const link = await screen.findByRole('link', { name: '이 설비 Top View' });
     expect(link.getAttribute('href')).toContain('/mars/eqv-topview');
-    expect(link.getAttribute('href')).toContain('equipment=EQ-1');
+    expect(link.getAttribute('href')).toContain('equipment=EQ1');
   });
 
   it('only describes the cycle-time link with the destination name and its required conditions', async () => {
@@ -93,7 +93,7 @@ describe('EquipmentDetail related analysis tab: Top View link', () => {
     const description = cycle.getAttribute('aria-describedby');
     expect(description).toBeTruthy();
     expect(document.getElementById(description!)?.textContent).toMatch(/사이클타임 상세.*공정/);
-    expect(cycle.getAttribute('href')).toContain('selectedEquipmentIds=EQ-1');
+    expect(cycle.getAttribute('href')).toContain('selectedEquipmentIds=EQ1');
     expect(screen.getByRole('link', { name: '이 설비 Top View' }).hasAttribute('aria-describedby')).toBe(false);
   });
 
@@ -120,7 +120,7 @@ describe('EquipmentDetail change history tab', () => {
     const refs: EntityAuditRequest[] = [];
     renderAudit(async req => { refs.push(req); return page({ events: [ev('a1', 1, 'actor-one')], nextCursor: null }); });
     expect(await screen.findByText('actor-one')).toBeTruthy();
-    expect(refs).toEqual([{ type: 'equipment', id: 'EQ-1', scopeId: 'MEM' }]);
+    expect(refs).toEqual([{ type: 'equipment', id: 'EQ1', scopeId: 'MEM' }]);
     expect(screen.queryByRole('button', { name: '이전 변경 이력 더 보기' })).toBeNull();
   });
 
@@ -159,11 +159,11 @@ describe('EquipmentDetail change history tab', () => {
 
 describe('EquipmentDetail wall-clock display', () => {
   it.each(['attributes', 'validity'])('formats %s dates without ISO time separators', async tab => {
-    window.history.replaceState(null, '', `/equipment/EQ-1?v=1&scopeId=MEM&tab=${tab}`);
+    window.history.replaceState(null, '', `/equipment/EQ1?v=1&scopeId=MEM&tab=${tab}`);
     render(<I18nProvider><PlatformProvider adapter={testAdapter({
       session: () => session,
-      getEntity: async () => ({ outcome: 'ok', data: { equipmentId: 'EQ-1', status: 'active', validFrom: '2025-12-24T00:00:00', validTo: '2026-09-14T00:00:00', updatedAt: '2026-09-14T10:32:00', chamberType: 'A' }, assessments: [], trust: null, correlationId: 'corr-dates' }),
-    })} registry={registry}><EquipmentDetail params={{ equipmentId: 'EQ-1' }} /></PlatformProvider></I18nProvider>);
+      getEntity: async () => ({ outcome: 'ok', data: { equipmentId: 'EQ1', status: 'active', validFrom: '2025-12-24T00:00:00', validTo: '2026-09-14T00:00:00', updatedAt: '2026-09-14T10:32:00', chamberType: 'A' }, assessments: [], trust: null, correlationId: 'corr-dates' }),
+    })} registry={registry}><EquipmentDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
     if (tab === 'attributes') {
       expect(await screen.findByText('2025-12-24')).toBeTruthy();
       expect(screen.getByText('2026-09-14')).toBeTruthy();
@@ -177,9 +177,9 @@ describe('EquipmentDetail wall-clock display', () => {
 });
 
 it('shares the same entity read between summary and attributes (#2056)', async () => {
-  const getEntity = vi.fn(async () => ({ outcome: 'ok' as const, data: { equipmentId: 'EQ-1', status: 'active' }, assessments: [], trust: null, correlationId: 'shared' }));
-  window.history.replaceState(null, '', '/equipment/EQ-1?v=1&scopeId=MEM&tab=attributes');
-  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session, getEntity })} registry={registry}><EquipmentDetail params={{ equipmentId: 'EQ-1' }} /></PlatformProvider></I18nProvider>);
+  const getEntity = vi.fn(async () => ({ outcome: 'ok' as const, data: { equipmentId: 'EQ1', status: 'active' }, assessments: [], trust: null, correlationId: 'shared' }));
+  window.history.replaceState(null, '', '/equipment/EQ1?v=1&scopeId=MEM&tab=attributes');
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session, getEntity })} registry={registry}><EquipmentDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
   await screen.findByText(/모든 필드 조회 전용/);
   expect(getEntity).toHaveBeenCalledTimes(1);
 });

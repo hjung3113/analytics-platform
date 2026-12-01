@@ -1,4 +1,4 @@
-# Synthetic import fixtures for `eq-synth-03`
+# Synthetic import fixtures for `eqsynth03`
 
 These hand-written fixtures are synthetic scenario data. They are not OEM data, measured equipment geometry, or excerpts from real logs. Alias names and the documented roles describe this test scenario; they are not Mapping data. The fixtures contain no illustrative evidence.
 
@@ -6,11 +6,11 @@ These hand-written fixtures are synthetic scenario data. They are not OEM data, 
 
 | File | Purpose |
 | --- | --- |
-| `eq-synth-03.equipment.json` | Synthetic equipment identity for the `synth-maker-b` / `synth-wet` model scope. |
+| `eqsynth03.equipment.json` | Synthetic equipment identity for the `synth-maker-b` / `synth-wet` model scope. |
 | `synth-maker-b.synth-wet.type-dictionary.json` | Maps the six generic `SYN_*` ModuleTypes to the wet-linear roles. |
-| `eq-synth-03.alias-metadata.json` | Adapter metadata for all 12 equipment aliases, including `WC4`, which is absent from w1 observations. |
-| `eq-synth-03.w1.batch.json` | First complete Sample Window and its evidence examples. |
-| `eq-synth-03.w2.batch.json` | Adjacent complete Sample Window with one new cell alias and one new slot. |
+| `eqsynth03.alias-metadata.json` | Adapter metadata for all 12 equipment aliases, including `WC4`, which is absent from w1 observations. |
+| `eqsynth03.w1.batch.json` | First complete Sample Window and its evidence examples. |
+| `eqsynth03.w2.batch.json` | Adjacent complete Sample Window with one new cell alias and one new slot. |
 | `invalid/sub-ms.batch.json` | Complete batch with one boundary containing unsupported sub-millisecond precision. |
 | `invalid/continuation.batch.json` | Schema-valid batch that is incomplete because it has a continuation token. |
 | `invalid/point-events.json` | Start/End point-event input, which is not an OccurrenceBatch. |

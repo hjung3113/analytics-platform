@@ -1,6 +1,6 @@
 {
-  "23e9e214b396bfaa4539e7b30c5f8f9163fbac6c50201430231f641ff7c822ba": {
-    "equipmentId": "eq-synth-01",
+  "b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6": {
+    "equipmentId": "eqsynth01",
     "from": "2026-01-01T10:00:00.000",
     "to": "2026-01-01T10:30:00.000",
     "aliases": [
@@ -198,8 +198,8 @@
       }
     ]
   },
-  "38098e59b24809a728006d2b635e8034d7303ea9403f69f6da7201fe635f9da8": {
-    "equipmentId": "eq-synth-02",
+  "3f3cd4f75373461a0740bd306c153acdb3a2018af6ee7722f433c8e1a9718bc0": {
+    "equipmentId": "eqsynth02",
     "from": "2026-01-01T10:00:00.000",
     "to": "2026-01-01T10:30:00.000",
     "aliases": [
@@ -398,7 +398,7 @@
     ]
   },
   "e26e53e8bd7d956bd51371f8a15c4eb869c54adc918ca77352408bb2a93511ff": {
-    "equipmentId": "eq-synth-01",
+    "equipmentId": "eqsynth01",
     "from": "2026-01-01T10:00:00.000",
     "to": "2026-01-01T10:30:00.000",
     "aliases": [

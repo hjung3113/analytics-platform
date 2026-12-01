@@ -9,21 +9,21 @@ const motionByItem = new Map<string, LinkedMotion>([
 // Synthetic inventory IDs in equipment-column order. A missing entry leaves the column unlinked.
 const declaredByScope = new Map<string, readonly string[]>([
   ['MEM', [
-    'MEM-PHOTO-0103', 'MEM-PHOTO-0105', 'MEM-PHOTO-0108', 'MEM-PHOTO-0111', 'MEM-PHOTO-0112',
-    'MEM-PHOTO-0115', 'MEM-PHOTO-0116', 'MEM-PHOTO-0117', 'MEM-PHOTO-0119', 'MEM-PHOTO-0122',
-    'MEM-ETCH-0125', 'MEM-ETCH-0128', 'MEM-ETCH-0129', 'MEM-ETCH-0131', 'MEM-ETCH-0136',
-    'MEM-ETCH-0138', 'MEM-ETCH-0139', 'MEM-ETCH-0141', 'MEM-CVD-0144', 'MEM-CVD-0146',
+    'PHOTO0103', 'PHOTO0105', 'PHOTO0108', 'PHOTO0111', 'PHOTO0112',
+    'PHOTO0115', 'PHOTO0116', 'PHOTO0117', 'PHOTO0119', 'PHOTO0122',
+    'ETCH0125', 'ETCH0128', 'ETCH0129', 'ETCH0131', 'ETCH0136',
+    'ETCH0138', 'ETCH0139', 'ETCH0141', 'CVD0144', 'CVD0146',
   ]],
   ['FDRY', [
-    'FDRY-PHOTO-0200', 'FDRY-PHOTO-0202', 'FDRY-PHOTO-0203', 'FDRY-PHOTO-0204', 'FDRY-PHOTO-0206',
-    'FDRY-PHOTO-0208', 'FDRY-PHOTO-0211', 'FDRY-PHOTO-0214', 'FDRY-PHOTO-0217', 'FDRY-PHOTO-0218',
-    'FDRY-PHOTO-0221', 'FDRY-PHOTO-0224', 'FDRY-PHOTO-0230',
+    'PHOTO0200', 'PHOTO0202', 'PHOTO0203', 'PHOTO0204', 'PHOTO0206',
+    'PHOTO0208', 'PHOTO0211', 'PHOTO0214', 'PHOTO0217', 'PHOTO0218',
+    'PHOTO0221', 'PHOTO0224', 'PHOTO0230',
   ]],
   ['XIA', [
-    'XIA-PHOTO-0285', 'XIA-PHOTO-0287', 'XIA-PHOTO-0290', 'XIA-PHOTO-0291', 'XIA-PHOTO-0293',
-    'XIA-PHOTO-0295', 'XIA-PHOTO-0297', 'XIA-PHOTO-0298', 'XIA-PHOTO-0299', 'XIA-PHOTO-0312',
-    'XIA-ETCH-0313', 'XIA-ETCH-0314', 'XIA-ETCH-0315', 'XIA-ETCH-0316', 'XIA-ETCH-0319',
-    'XIA-ETCH-0321', 'XIA-ETCH-0323', 'XIA-ETCH-0324', 'XIA-ETCH-0326', 'XIA-ETCH-0329',
+    'PHOTO0285', 'PHOTO0287', 'PHOTO0290', 'PHOTO0291', 'PHOTO0293',
+    'PHOTO0295', 'PHOTO0297', 'PHOTO0298', 'PHOTO0299', 'PHOTO0312',
+    'ETCH0313', 'ETCH0314', 'ETCH0315', 'ETCH0316', 'ETCH0319',
+    'ETCH0321', 'ETCH0323', 'ETCH0324', 'ETCH0326', 'ETCH0329',
   ]],
 ]);
 
@@ -34,7 +34,7 @@ const equipmentByScope = new Map<string, readonly string[]>([...declaredByScope]
   const used = new Set(declared.filter(id => known.has(id)));
   return [site, declared.map(id => {
     if (known.has(id)) return id;
-    const room = id.split('-')[1];
+    const room = /^[A-Z]+/.exec(id)![0]; // the mock ID is `<room><number>` (PHOTO0103, #3448)
     const next = INVENTORY.find(row => row.site === site && row.room === room && !used.has(row.equipmentId));
     if (!next) return id;
     used.add(next.equipmentId);

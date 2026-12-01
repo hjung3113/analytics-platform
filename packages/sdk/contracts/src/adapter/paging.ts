@@ -7,7 +7,7 @@ export type PageSort = { id: string; desc: boolean };
 export type PageQuery = { page: number; pageSize: number; sorting: PageSort[] };
 export type PageResult<T> = { rows: T[]; total: number };
 
-/** Natural order for text (#2218): digit runs compare as numbers (`EQ-2` before `EQ-10`) and case is ignored. The locale is the runtime's own; `PageQuery` carries none. */
+/** Natural order for text (#2218): digit runs compare as numbers (`EQ2` before `EQ10`) and case is ignored. The locale is the runtime's own; `PageQuery` carries none. */
 const textOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 /** Kind precedence for a column that mixes value kinds, so the order stays transitive: numbers, then booleans, then text, then anything else (dates and the like). */

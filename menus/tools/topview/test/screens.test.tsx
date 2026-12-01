@@ -33,7 +33,7 @@ const fakeFor = (name: keyof typeof PATHS, options: Partial<FakeOptions> = {}) =
 /** The equipment list declares no assessment kinds. */
 const listOk = (data: unknown) => ok(data, []);
 /** A ready equipment list that knows every equipment id these tests put in the address (a present `equipment` outside a ready list is rejected, #2055). */
-const KNOWN = [EQUIPMENT, 'eq-slow', 'eq-b', 'eq-synth-02', 'other-tool'];
+const KNOWN = [EQUIPMENT, 'eq-slow', 'eq-b', 'eqsynth02', 'other-tool'];
 const knownList = () => listOk({ options: KNOWN.map((id) => ({ id, label: id, dataRange: null })) });
 const row = (id: string) => document.querySelector(`tr[data-occurrence-id="${id}"]`);
 const drawn = () => document.querySelector('tr[data-occurrence-id], [data-layer="replay"]');
@@ -287,7 +287,7 @@ describe('outcomes', () => {
 
   it.each(SCREENS)('%s: two Bindings sharing a Mapping hash but naming different valid Layouts are a data error', async (name, Screen) => {
     const [first] = bindings.bindings;
-    const other = { ...layout, id: 'eq-synth-01-layout-b' };
+    const other = { ...layout, id: 'eqsynth01-layout-b' };
     const twin = { ...bindings, bindings: [first!, { ...first!, layoutId: other.id, effectiveFrom: '2026-01-01T10:04:30.000' }] };
     const fake = fakeFor(name, { query: async (call) => call.id === OPTIONS_ID ? knownList() : server({ context: ok({ layouts: [layout, other], bindings: twin, mappings }) })(call) });
     fake.render(Screen);
@@ -326,7 +326,7 @@ describe('Focus detail', () => {
     const fake = fakeFor('focus');
     fake.render(FocusScreen);
     await openDetail();
-    fake.setPage({ equipment: 'eq-synth-02' });
+    fake.setPage({ equipment: 'eqsynth02' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
@@ -376,7 +376,7 @@ describe('Top View', () => {
     expect(open.parentElement).toBe(edit.parentElement);
     fireEvent.click(edit);
     await waitFor(() => expect(window.location.pathname).toBe('/tools/eqv-studio'));
-    expect(fake.page('layout')).toBe('eq-synth-01-layout');
+    expect(fake.page('layout')).toBe('eqsynth01-layout');
   });
 
   it.each(['denied', 'missing'] as const)('does not offer a Studio link when its target is %s', async (studio) => {
@@ -427,7 +427,7 @@ describe('Top View', () => {
     const fake = fakeFor('topview');
     fake.render(TopViewScreen);
     await openComponent('pm-a');
-    fake.setPage({ equipment: 'eq-synth-02' });
+    fake.setPage({ equipment: 'eqsynth02' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
@@ -607,7 +607,7 @@ describe('equipment page key (#2055)', () => {
   const replayQueries = (fake: ReturnType<typeof fakeFor>) => fake.log.queries.filter(({ id }) => id !== OPTIONS_ID);
 
   it.each(SCREENS)('%s: an equipment outside a ready list shows the warning and sends no replay query; recover clears the key', async (name, Screen) => {
-    const fake = fakeFor(name, { page: { equipment: 'eq-unknown' }, query: listOf([EQUIPMENT]) });
+    const fake = fakeFor(name, { page: { equipment: 'equnknown' }, query: listOf([EQUIPMENT]) });
     fake.render(Screen);
     await waitFor(() => expect(warn()).not.toBeNull());
     // Until the list is ready the key passes, so a read may already have started: the warning aborts it and starts no other.
@@ -630,12 +630,12 @@ describe('equipment page key (#2055)', () => {
 
   it.each(SCREENS)('%s: while the list is loading or failed nothing is rejected', async (name, Screen) => {
     const pending = deferred<ApiResponse<unknown>>();
-    const loading = fakeFor(name, { page: { equipment: 'eq-unknown' }, query: async (call) => call.id === OPTIONS_ID ? await pending.promise : await server()(call) });
+    const loading = fakeFor(name, { page: { equipment: 'equnknown' }, query: async (call) => call.id === OPTIONS_ID ? await pending.promise : await server()(call) });
     loading.render(Screen);
     await waitFor(() => expect(replayQueries(loading).length).toBeGreaterThan(0));
     expect(warn()).toBeNull();
     cleanup();
-    const failed = fakeFor(name, { page: { equipment: 'eq-unknown' }, query: async (call) => call.id === OPTIONS_ID ? response('error', null, { message: 'down' }) : await server()(call) });
+    const failed = fakeFor(name, { page: { equipment: 'equnknown' }, query: async (call) => call.id === OPTIONS_ID ? response('error', null, { message: 'down' }) : await server()(call) });
     failed.render(Screen);
     await waitFor(() => expect(replayQueries(failed).length).toBeGreaterThan(0));
     expect(warn()).toBeNull();
@@ -668,7 +668,7 @@ describe('Korean copy', () => {
 });
 
 describe('Top View equipment bar (#1644)', () => {
-  const options = [{ id: EQUIPMENT, label: EQUIPMENT, dataRange: HOST_TIME }, { id: 'eq-synth-02', label: 'eq-synth-02', dataRange: null }];
+  const options = [{ id: EQUIPMENT, label: EQUIPMENT, dataRange: HOST_TIME }, { id: 'eqsynth02', label: 'eqsynth02', dataRange: null }];
   const renderBar = (answer: ApiResponse<unknown> | Promise<ApiResponse<unknown>> = listOk({ options }), context: FakeOptions['context'] = HOST_TIME, chosen: string | null = EQUIPMENT) => {
     const fake = fakeFor('topview', { page: chosen ? { equipment: chosen } : {}, context, query: call => call.id === OPTIONS_ID ? Promise.resolve(answer) : server()(call) });
     fake.render(TopViewScreen);
@@ -854,7 +854,7 @@ describe('Top View equipment bar (#1644)', () => {
     await waitFor(() => expect([fake.page('from'), fake.page('to')]).toEqual(['2026-01-02T02:00:00', '2026-01-02T10:00:00']));
   });
   it('does not invent a window for an equipment with no data', async () => {
-    renderBar(listOk({ options }), HOST_TIME, 'eq-synth-02');
+    renderBar(listOk({ options }), HOST_TIME, 'eqsynth02');
     await screen.findByText('이 설비에는 표시할 데이터 구간이 없습니다');
     expect(screen.queryByRole('button', { name: '이 구간 보기' })).toBeNull();
   });

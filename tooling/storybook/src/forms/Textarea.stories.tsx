@@ -25,7 +25,7 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 
 /** 내용이 있는 입력. */
-export const Filled: Story = { args: { defaultValue: 'EQ-0207 진공 펌프 교체 후 누설 점검 완료.\n챔버 압력 정상 범위 복귀 확인.' } };
+export const Filled: Story = { args: { defaultValue: 'EQ0207 진공 펌프 교체 후 누설 점검 완료.\n챔버 압력 정상 범위 복귀 확인.' } };
 
 /** 잘못된 값: `aria-invalid`이면 테두리가 danger가 된다. */
 export const Invalid: Story = { args: { 'aria-invalid': true } };

@@ -40,7 +40,7 @@ export const JudgmentError: Story = { args: { value: '', error: requiredDecision
 export const Reversible: Story = {
   render: () => {
     const action = createDecisionUndoToastAction({ kind: 'reversible', onUndo: () => {} });
-    return <UndoToast message="EQ-0207 알람 9건을 «조치 불필요»로 바꿨습니다" actionLabel={action.label} onAction={action.onAction} duration={0} />;
+    return <UndoToast message="EQ0207 알람 9건을 «조치 불필요»로 바꿨습니다" actionLabel={action.label} onAction={action.onAction} duration={0} />;
   },
 };
 

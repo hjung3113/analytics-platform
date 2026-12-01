@@ -13,11 +13,11 @@ export const time = (value: string): SiteWallClock => `2026-01-01T${value}.000`;
 const layout = layoutDocumentSchema.parse(read('layout.json'));
 if (layout.kind !== 'equipment-layout') throw new Error('Expected equipment layout');
 export const equipmentLayout: EquipmentLayoutDocument = layout;
-const directory = 'onboarding/mappings/eq-synth-01/';
+const directory = 'onboarding/mappings/eqsynth01/';
 export const input: ReplayInput = {
   batch: occurrenceBatchSchema.parse(read('occurrence-batch.json')),
   layouts: [layout],
-  bindings: bindingsFileSchema.parse(read('onboarding/bindings/eq-synth-01.bindings.json')),
+  bindings: bindingsFileSchema.parse(read('onboarding/bindings/eqsynth01.bindings.json')),
   mappings: readdirSync(join(root, directory)).sort().map((file) => mappingVersionSchema.parse(read(directory + file))),
 };
 export const { batch } = input;

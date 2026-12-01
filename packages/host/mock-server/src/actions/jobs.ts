@@ -51,8 +51,10 @@ export function round1(n: number): number {
 function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
+/** A job that starts late on the latest representable day ends at that day's last second: a later instant has no `YYYY-MM-DD` form. */
 function addSeconds(value: string, seconds: number): string {
-  return formatDateTime(new Date(parseDateTime(value, 'startedAt').getTime() + seconds * 1000));
+  const last = Date.UTC(9999, 11, 31, 23, 59, 59);
+  return formatDateTime(new Date(Math.min(parseDateTime(value, 'startedAt').getTime() + seconds * 1000, last)));
 }
 
 /** Linear interpolation, then 0.1 min. Both screens call this for cycle P50/P95. */

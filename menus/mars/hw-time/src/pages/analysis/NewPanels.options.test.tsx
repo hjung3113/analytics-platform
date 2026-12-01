@@ -21,7 +21,7 @@ it('declares four translated category legend entries and maps every server statu
       data.cells.forEach((cell, index) => { cell.motions.Pump!.status = HTM_STATUSES[index % HTM_STATUSES.length]!; });
     }
     if (request.endpoint === 'hwTime.equipmentDays') response.data = { rows: HTM_STATUSES.map(status => ({
-      equipmentId: `EQ-${status}`, date: '2026-09-20', judgement: { value: 3, lower: 1, upper: 4, status },
+      equipmentId: `EQ${status}`, date: '2026-09-20', judgement: { value: 3, lower: 1, upper: 4, status },
     })) };
     return response;
   });

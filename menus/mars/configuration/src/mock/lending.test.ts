@@ -12,7 +12,7 @@ describe('Configuration lending fixture', () => {
       const mapped = equipmentColumns.map(column => column.equipmentId).filter((id): id is string => id !== null);
       expect(mapped.length, site).toBeGreaterThan(0);
       expect(new Set(mapped).size, site).toBe(mapped.length);
-      for (const id of mapped) expect(known.get(id), `${site} ${id}`).toBe(id.split('-')[1]);
+      for (const id of mapped) expect(known.get(id), `${site} ${id}`).toBe(/^[A-Z]+/.exec(id)![0]);
     }
     const mem = configurationLending({ itemId: 'cfg-000000', equipment: EQUIPMENT } as never, 'MEM', INVENTORY.filter(row => row.site === 'MEM'));
     expect(mem.equipmentColumns.every(column => column.equipmentId !== null)).toBe(true);

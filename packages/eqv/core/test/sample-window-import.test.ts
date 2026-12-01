@@ -13,7 +13,7 @@ const reprocessed = (): OccurrenceBatch => {
   return batch;
 };
 const stored = async (batch: OccurrenceBatch, timeDomain = batch.timeDomain): Promise<SampleWindowRef> => ({ from: batch.from, to: batch.to, timeDomain, hash: await observationHash(batch) });
-const ctx = (existing: SampleWindowRef[], sameRangeReplaces?: boolean) => ({ equipmentId: 'eq-synth-01', existing, ...(sameRangeReplaces === undefined ? {} : { sameRangeReplaces }) });
+const ctx = (existing: SampleWindowRef[], sameRangeReplaces?: boolean) => ({ equipmentId: 'eqsynth01', existing, ...(sameRangeReplaces === undefined ? {} : { sameRangeReplaces }) });
 
 it('accepts a new window with nothing stored: no same window, nothing replaced', async () => {
   const result = await checkSampleWindowImport(base(), ctx([]));

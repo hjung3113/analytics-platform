@@ -19,12 +19,12 @@ afterEach(cleanup);
 
 const root = resolve(process.cwd(), '../fixtures/cluster-single');
 const read = (path: string): unknown => JSON.parse(readFileSync(resolve(root, path), 'utf8'));
-const directory = 'onboarding/mappings/eq-synth-01/';
+const directory = 'onboarding/mappings/eqsynth01/';
 const layout = layoutDocumentSchema.parse(read('layout.json'));
 if (layout.kind !== 'equipment-layout') throw new Error('Expected equipment layout');
 const input: ReplayInput = {
   batch: occurrenceBatchSchema.parse(read('occurrence-batch.json')), layouts: [layout],
-  bindings: bindingsFileSchema.parse(read('onboarding/bindings/eq-synth-01.bindings.json')),
+  bindings: bindingsFileSchema.parse(read('onboarding/bindings/eqsynth01.bindings.json')),
   mappings: readdirSync(resolve(root, directory)).sort().map((file) => mappingVersionSchema.parse(read(directory + file))),
 };
 const OCCURRENCE = 'occ-pm1-process';

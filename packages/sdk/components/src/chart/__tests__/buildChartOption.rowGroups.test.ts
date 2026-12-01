@@ -4,8 +4,8 @@ import { baselineInput } from '../__fixtures__/baselineInput';
 import { ROW_LABEL_GUTTER } from '../analysisChartGeometry';
 
 const rowGroups = { header: '설비', byCategory: new Map([
-  ['R1', { group: 'EQ-001', label: 'PM1' }], ['R2', { group: 'EQ-001', label: 'PM2' }],
-  ['R3', { group: 'EQ-002', label: 'PM1' }], ['R4', { group: 'EQ-001', label: 'PM3' }],
+  ['R1', { group: 'EQ001', label: 'PM1' }], ['R2', { group: 'EQ001', label: 'PM2' }],
+  ['R3', { group: 'EQ002', label: 'PM1' }], ['R4', { group: 'EQ001', label: 'PM3' }],
 ]) };
 
 describe('read-only horizontal row group labels (#2326)', () => {
@@ -46,12 +46,12 @@ describe('row group gutter fits its labels (#2356)', () => {
   };
   it('keeps no slack between short group and row labels, and still fits the bold active row label', () => {
     const option = layoutOf(rowGroups.byCategory);
-    // EQ-001 (6 glyphs) + PM1 (3 glyphs): about 100px, not the 140px plain-row gutter plus the group column.
+    // EQ001 (6 glyphs) + PM1 (3 glyphs): about 100px, not the 140px plain-row gutter plus the group column.
     expect(option.grid.left).toBeLessThanOrEqual(110);
     expect(option.yAxis.axisLabel.width).toBeGreaterThanOrEqual(3 * 8);
   });
   it('grows the row-label column for long labels instead of truncating them', () => {
-    const long = new Map([['R1', { group: 'EQ-001', label: 'Load lock chamber A' }]]);
+    const long = new Map([['R1', { group: 'EQ001', label: 'Load lock chamber A' }]]);
     const option = layoutOf(long);
     expect(option.yAxis.axisLabel.width).toBeGreaterThanOrEqual('Load lock chamber A'.length * 7);
   });
@@ -65,7 +65,7 @@ describe('rowLabelWidth: opt-in plain-row gutter (#2416)', () => {
     expect(plain().yAxis.axisLabel.width).toBe(ROW_LABEL_GUTTER - 12);
   });
   it("'auto' sizes to the longest row name, capped at the default", () => {
-    const short = plain({ rowLabelWidth: 'auto', categories: ['EQ-001', 'EQ-002'] });
+    const short = plain({ rowLabelWidth: 'auto', categories: ['EQ001', 'EQ002'] });
     expect(short.grid.left).toBeLessThan(ROW_LABEL_GUTTER);
     expect(short.grid.left).toBeGreaterThanOrEqual(6 * 7);
     expect(short.yAxis.axisLabel.width).toBe(short.grid.left - 12);

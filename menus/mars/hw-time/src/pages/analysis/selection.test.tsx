@@ -20,27 +20,27 @@ const equipmentAction = (name: string) => screen.getByRole('button', { name });
 const clearEquipment = () => within(screen.getByRole('group', { name: '다음 분석' })).getByRole('button', { name: '지우기' });
 const selection = (values: string[]) => values.map(value => `&motionEquipment=${value}`).join('');
 // The first value is a fixture equipment (available); the rest are well-formed IDs the fixture does not show.
-const fullSet = Array.from({ length: kernel.ANALYSIS_SELECTION_MAX_VALUES }, (_, index) => index === 0 ? 'MEM-PHOTO-0105' : `MEM-TEST-${String(index + 2).padStart(4, '0')}`);
+const fullSet = Array.from({ length: kernel.ANALYSIS_SELECTION_MAX_VALUES }, (_, index) => index === 0 ? 'PHOTO0105' : `TEST${String(index + 2).padStart(4, '0')}`);
 const tableReads = () => requests.filter(request => ['hwTime.levelRows', 'hwTime.tableRows'].includes(request.endpoint));
 const matrixReads = () => requests.filter(request => request.endpoint === 'hwTime.matrix');
-const tableOnlyLink = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table&motionEquipment=MEM-PHOTO-0105&motion=~none';
+const tableOnlyLink = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table&motionEquipment=PHOTO0105&motion=~none';
 
 beforeEach(() => { requests.length = 0; vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 it('emphasizes the selected equipment only while pointing to the selection chip', async () => {
-  await renderOverview(`${workspace}&row=MEM-PHOTO-0105&motionEquipment=MEM-PHOTO-0103`, answer, { showSelectionChips: true });
+  await renderOverview(`${workspace}&row=PHOTO0105&motionEquipment=PHOTO0103`, answer, { showSelectionChips: true });
   const chip = within(screen.getByRole('group', { name: '분석 선택' })).getByRole('img');
   expect(chart().highlightedValues ?? []).toEqual([]);
   fireEvent.pointerEnter(chip);
-  expect(chart().highlightedValues).toEqual(['MEM-PHOTO-0103']);
-  expect(chart().activeCategory).toBe('MEM-PHOTO-0105');
+  expect(chart().highlightedValues).toEqual(['PHOTO0103']);
+  expect(chart().activeCategory).toBe('PHOTO0105');
   fireEvent.pointerLeave(chip);
   expect(chart().highlightedValues ?? []).toEqual([]);
 });
 
 it.each(['pointer', 'keyboard'])('marks the default HW Time source panel and bars on %s interaction', async gesture => {
-  const picked = ['MEM-PHOTO-0105', 'MEM-PHOTO-0103'];
+  const picked = ['PHOTO0105', 'PHOTO0103'];
   await renderOverview(`&moduleType=PM&drillMotion=Pump&drillModule=PM1${selection(picked)}`, answer, { showSelectionChips: true, realWorkspace: true });
   const current = screen.getByTestId('hw-current');
   expect(current.closest('[data-dock-panel="current"]')).not.toBeNull();
@@ -65,32 +65,32 @@ it.each(['pointer', 'keyboard'])('marks the default HW Time source panel and bar
 });
 
 it.each(['browse', 'select hw-module-motions'])('%s restores and changes the active row independently of the table filter', async gesture => {
-  await renderOverview(`${workspace}&row=MEM-PHOTO-0105&motionEquipment=MEM-PHOTO-0103`);
-  expect(chart().activeCategory).toBe('MEM-PHOTO-0105');
-  fireEvent.click(screen.getByRole('button', { name: `${gesture} MEM-PHOTO-0103` }));
+  await renderOverview(`${workspace}&row=PHOTO0105&motionEquipment=PHOTO0103`);
+  expect(chart().activeCategory).toBe('PHOTO0105');
+  fireEvent.click(screen.getByRole('button', { name: `${gesture} PHOTO0103` }));
   await settle();
-  expect(url().get('row')).toBe('MEM-PHOTO-0103');
-  expect(filter()).toEqual(['MEM-PHOTO-0103']);
+  expect(url().get('row')).toBe('PHOTO0103');
+  expect(filter()).toEqual(['PHOTO0103']);
 });
 
 it('shows the receiver badge while the chart keyboard controls add and remove equipment', async () => {
-  await renderOverview(`${workspace}&motionEquipment=MEM-PHOTO-0105`, request => {
+  await renderOverview(`${workspace}&motionEquipment=PHOTO0105`, request => {
     const response = answer(request);
     if (request.endpoint !== 'hwTime.levelRows' || !(request.params as { motionEquipment?: string[] }).motionEquipment) return response;
-    return { ...response, data: { level: 0, series: [], rows: [{ id: 'MEM-PHOTO-0105', equipmentId: 'MEM-PHOTO-0105', values: {}, total: null }], totals: { values: {}, total: null }, limits: { maxRows: 120 } } };
+    return { ...response, data: { level: 0, series: [], rows: [{ id: 'PHOTO0105', equipmentId: 'PHOTO0105', values: {}, total: null }], totals: { values: {}, total: null }, limits: { maxRows: 120 } } };
   }, realChart);
   fireEvent.click(equipmentAction('선택에 지점 추가'));
-  expect(filter()).toEqual(['MEM-PHOTO-0105', 'MEM-PHOTO-0103']);
+  expect(filter()).toEqual(['PHOTO0105', 'PHOTO0103']);
   await waitFor(() => expect(table().getAttribute('aria-description')).toBe('필터됨 · 1 · 선택 적용'));
   fireEvent.click(equipmentAction('선택에서 지점 빼기'));
-  expect(filter()).toEqual(['MEM-PHOTO-0105']);
+  expect(filter()).toEqual(['PHOTO0105']);
   fireEvent.click(equipmentAction('선택에 지점 추가'));
   fireEvent.click(clearEquipment());
   await waitFor(() => expect(table().hasAttribute('aria-description')).toBe(false));
 });
 
 it('can remove the last equipment or clear from a single-Motion chart while preserving other conditions', async () => {
-  await renderOverview(`${workspace}&motion=PM/Pump&row=MEM-PHOTO-0103&motionEquipment=MEM-PHOTO-0103`, answer, realChart);
+  await renderOverview(`${workspace}&motion=PM/Pump&row=PHOTO0103&motionEquipment=PHOTO0103`, answer, realChart);
   expect(chart().series.map((series: { id: string }) => series.id)).toEqual(['Pump']);
   fireEvent.click(equipmentAction('선택에서 지점 빼기'));
   expect(filter()).toEqual([]);
@@ -98,11 +98,11 @@ it('can remove the last equipment or clear from a single-Motion chart while pres
   fireEvent.click(clearEquipment());
   expect(filter()).toEqual([]);
   expect(chart().series.map((series: { id: string }) => series.id)).toEqual(['Pump']);
-  expect(url().get('row')).toBe('MEM-PHOTO-0103');
+  expect(url().get('row')).toBe('PHOTO0103');
 });
 
 it('warns on an oversized shared filter and holds table reads until recovery', async () => {
-  await renderOverview(workspace + selection([...fullSet, 'MEM-PHOTO-0103']), answer, { waitForData: false });
+  await renderOverview(workspace + selection([...fullSet, 'PHOTO0103']), answer, { waitForData: false });
   expect(screen.getByText('필터 값이 올바르지 않습니다')).toBeTruthy();
   expect(tableReads()).toEqual([]);
   fireEvent.click(screen.getByRole('button', { name: '초기화' }));
@@ -123,7 +123,7 @@ it('applies a shared filter with 51 values and 50 distinct IDs and explains the 
 });
 
 it.each([['empty', '0'], ['error', null]] as const)('shows the filtered count for a %s response only when answered', async (outcome, count) => {
-  await renderOverview(`${workspace}&motionEquipment=MEM-PHOTO-0105`, request => request.endpoint === 'hwTime.levelRows'
+  await renderOverview(`${workspace}&motionEquipment=PHOTO0105`, request => request.endpoint === 'hwTime.levelRows'
     ? { ...answer(request), outcome, data: null } : answer(request));
   expect(table().getAttribute('data-count')).toBe(count);
 });
@@ -132,22 +132,22 @@ function withoutSelectedEquipmentInModule(request: MenuQuery) {
   const response = answer(request);
   if (request.endpoint !== 'hwTime.matrix' || (request.params as { moduleType: string }).moduleType !== 'PM') return response;
   const matrix = fixtureMatrix('PM');
-  return { ...response, data: { ...matrix, cells: matrix.cells.filter(cell => cell.equipmentId !== 'MEM-PHOTO-0105' || cell.moduleId !== 'PM1') } };
+  return { ...response, data: { ...matrix, cells: matrix.cells.filter(cell => cell.equipmentId !== 'PHOTO0105' || cell.moduleId !== 'PM1') } };
 }
 
 it('reports equipment present in the moduleMotions source data', async () => {
   const output = vi.spyOn(kernel, 'useAnalysisSelectionOutput');
   try {
     await renderOverview(workspace, withoutSelectedEquipmentInModule);
-    expect(output).toHaveBeenCalledWith('moduleMotions', 'motionEquipment', { available: ['MEM-PHOTO-0103'], instanceId: 'moduleMotions', subscribeHighlight: false });
+    expect(output).toHaveBeenCalledWith('moduleMotions', 'motionEquipment', { available: ['PHOTO0103'], instanceId: 'moduleMotions', subscribeHighlight: false });
   } finally {
     output.mockRestore();
   }
 });
 
 it('leaves the table unfiltered when the source module has none of the selected equipment', async () => {
-  await renderOverview(workspace + selection(['MEM-PHOTO-0105']), withoutSelectedEquipmentInModule);
-  expect(filter()).toEqual(['MEM-PHOTO-0105']);
+  await renderOverview(workspace + selection(['PHOTO0105']), withoutSelectedEquipmentInModule);
+  expect(filter()).toEqual(['PHOTO0105']);
   expect(table().hasAttribute('aria-description')).toBe(false);
   for (const endpoint of ['hwTime.levelRows', 'hwTime.tableRows']) {
     const latest = tableReads().filter(request => request.endpoint === endpoint).at(-1);
@@ -157,9 +157,9 @@ it('leaves the table unfiltered when the source module has none of the selected 
 });
 
 it('leaves the table unfiltered when every Motion is unchecked', async () => {
-  await renderOverview(workspace + '&motion=~none' + selection(['MEM-PHOTO-0105']), answer, { waitForData: false });
+  await renderOverview(workspace + '&motion=~none' + selection(['PHOTO0105']), answer, { waitForData: false });
   expect(await screen.findByText('선택한 항목 없음')).toBeTruthy();
-  expect(filter()).toEqual(['MEM-PHOTO-0105']);
+  expect(filter()).toEqual(['PHOTO0105']);
   await waitFor(() => expect(tableReads()).toHaveLength(2));
   for (const endpoint of ['hwTime.levelRows', 'hwTime.tableRows']) {
     const latest = tableReads().filter(request => request.endpoint === endpoint).at(-1);
@@ -171,7 +171,7 @@ it('leaves the table unfiltered when every Motion is unchecked', async () => {
 // #2888 review: re-checking a Motion keeps the selection; until the source reports the new availability, the table waits
 // instead of asking for unfiltered rows on the previous (empty) report.
 it('never reads the table unfiltered while re-checking a Motion waits for the new availability', async () => {
-  await renderOverview(workspace + '&motion=~none' + selection(['MEM-PHOTO-0105']), answer, { waitForData: false });
+  await renderOverview(workspace + '&motion=~none' + selection(['PHOTO0105']), answer, { waitForData: false });
   await waitFor(() => expect(tableReads()).toHaveLength(2));
   await settle();
   // The unfiltered read is cached, so the adapter sees no request: watch what the table asks for on every render.
@@ -185,7 +185,7 @@ it('never reads the table unfiltered while re-checking a Motion waits for the ne
     fireEvent.click(within(screen.getByRole('tree', { name: '계층' })).getByRole('checkbox', { name: 'Pump' }));
     await settle();
     expect(asked.length).toBeGreaterThan(0);
-    for (const params of asked) expect(params).toHaveProperty('motionEquipment', ['MEM-PHOTO-0105']);
+    for (const params of asked) expect(params).toHaveProperty('motionEquipment', ['PHOTO0105']);
   } finally {
     query.mockRestore();
   }
@@ -211,14 +211,14 @@ it.each(['ok', 'error'] as const)('waits for an unpinned matrix (%s) before read
     scopeId: 'MEM', from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00',
     roomNames: ['PHOTO'], lineNames: null, prcGroups: null, condition: null, membershipBasis: null, selection: null,
   };
-  const params = { moduleType: 'PM', ...(outcome === 'error' ? { motionEquipment: ['MEM-PHOTO-0105'] } : {}) };
+  const params = { moduleType: 'PM', ...(outcome === 'error' ? { motionEquipment: ['PHOTO0105'] } : {}) };
   expect(tableReads().filter(request => request.endpoint === 'hwTime.levelRows')).toEqual([
     { endpoint: 'hwTime.levelRows', context, params },
   ]);
   expect(tableReads().filter(request => request.endpoint === 'hwTime.tableRows')).toEqual([
     { endpoint: 'hwTime.tableRows', context, params: { ...params, page: 0, pageSize: 25, sorting: [] } },
   ]);
-  expect(filter()).toEqual(['MEM-PHOTO-0105']);
+  expect(filter()).toEqual(['PHOTO0105']);
 });
 
 it('keeps the table loaded when Back restores an unavailable equipment chip on a table-only link', async () => {
@@ -234,17 +234,17 @@ it('keeps the table loaded when Back restores an unavailable equipment chip on a
     window.history.back();
     await traversed;
   });
-  expect(filter()).toEqual(['MEM-PHOTO-0105']);
+  expect(filter()).toEqual(['PHOTO0105']);
   expect(matrixReads()).toHaveLength(1);
   expect(tableReads().slice(before)).toEqual([]);
   expect(panel.getByRole('table')).toBe(loadedTable);
 });
 
 it('restores a filtered step 3 table after visiting an unpinned step 4 source', async () => {
-  await renderOverview('&moduleType=PM&drillMotion=Pump&pins=table&motionEquipment=MEM-PHOTO-0105',
+  await renderOverview('&moduleType=PM&drillMotion=Pump&pins=table&motionEquipment=PHOTO0105',
     withoutSelectedEquipmentInModule, { showSelectionChips: true });
   const original = window.location.href;
-  expect(filter()).toEqual(['MEM-PHOTO-0105']);
+  expect(filter()).toEqual(['PHOTO0105']);
   fireEvent.click(screen.getByRole('button', { name: '설비 선택 지우기' }));
   expect(filter()).toEqual([]);
 
@@ -266,9 +266,9 @@ it('restores a filtered step 3 table after visiting an unpinned step 4 source', 
   expect(window.location.href).toBe(original);
   const restored = tableReads().slice(before);
   expect(restored.filter(request => request.endpoint === 'hwTime.levelRows').map(request => request.params))
-    .toEqual([{ moduleType: 'PM', motionEquipment: ['MEM-PHOTO-0105'] }]);
+    .toEqual([{ moduleType: 'PM', motionEquipment: ['PHOTO0105'] }]);
   expect(restored.filter(request => request.endpoint === 'hwTime.tableRows').map(request => request.params))
-    .toEqual([{ moduleType: 'PM', motionEquipment: ['MEM-PHOTO-0105'], page: 0, pageSize: 25, sorting: [] }]);
+    .toEqual([{ moduleType: 'PM', motionEquipment: ['PHOTO0105'], page: 0, pageSize: 25, sorting: [] }]);
 });
 
 it('keeps the current chart mounted when the dedicated moduleMotions panel is added', async () => {
@@ -288,7 +288,7 @@ it.each([
   ['&pins=moduleMotions', 'hw-module-motions'],
 ])('updates only the mapped source chart on a chip hover round trip (%s)', async (pins, sourceId) => {
   chartRenders.mockClear();
-  await renderOverview(`&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0103${pins}`, answer, { showSelectionChips: true });
+  await renderOverview(`&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103${pins}`, answer, { showSelectionChips: true });
   const previousRenders = () => chartRenders.mock.calls.filter(([id]) => id === 'hw-previous').length;
   expect(previousRenders()).toBeGreaterThan(0);
   const originalCount = previousRenders();
@@ -297,7 +297,7 @@ it.each([
   const marks = () => JSON.parse(screen.getByTestId(sourceId).textContent!).highlightedValues ?? [];
 
   fireEvent.pointerEnter(chip);
-  expect(marks()).toEqual(['MEM-PHOTO-0103']);
+  expect(marks()).toEqual(['PHOTO0103']);
   fireEvent.pointerLeave(chip);
   expect(marks()).toEqual([]);
   expect(window.location.href).toBe(originalUrl);
@@ -305,7 +305,7 @@ it.each([
 });
 
 it('adds the eligible raw table and follows the equipment set from the workspace', async () => {
-  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0105', answer,
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105', answer,
     { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
   const row = within(screen.getByRole('group', { name: '다음 분석' }));
   const add = row.getByRole('button', { name: '새 패널' });
@@ -315,17 +315,17 @@ it('adds the eligible raw table and follows the equipment set from the workspace
   const picker = within(await screen.findByRole('dialog', { name: '새 패널' }));
   expect(picker.getAllByRole('button').map(item => item.getAttribute('aria-label'))).toEqual(['원본 표', '원본 표 · 붙잡기']);
   fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
-  await waitFor(() => expect(tableReads()[0]?.params).toMatchObject({ motionEquipment: ['MEM-PHOTO-0105'] }));
+  await waitFor(() => expect(tableReads()[0]?.params).toMatchObject({ motionEquipment: ['PHOTO0105'] }));
   expect(row.queryByRole('button', { name: '새 패널' })).toBeNull();
-  fireEvent.click(within(screen.getByRole('group', { name: '분석 선택' })).getByRole('button', { name: '설비 MEM-PHOTO-0105' }));
-  const editor = within(screen.getByRole('dialog', { name: '설비 MEM-PHOTO-0105' }));
-  fireEvent.click(editor.getByRole('checkbox', { name: 'MEM-PHOTO-0103' }));
-  fireEvent.click(editor.getByRole('checkbox', { name: 'MEM-PHOTO-0105' }));
+  fireEvent.click(within(screen.getByRole('group', { name: '분석 선택' })).getByRole('button', { name: '설비 PHOTO0105' }));
+  const editor = within(screen.getByRole('dialog', { name: '설비 PHOTO0105' }));
+  fireEvent.click(editor.getByRole('checkbox', { name: 'PHOTO0103' }));
+  fireEvent.click(editor.getByRole('checkbox', { name: 'PHOTO0105' }));
   fireEvent.click(editor.getByRole('button', { name: '적용' }));
-  await waitFor(() => expect(tableReads().at(-1)?.params).toMatchObject({ motionEquipment: ['MEM-PHOTO-0103'] }));
+  await waitFor(() => expect(tableReads().at(-1)?.params).toMatchObject({ motionEquipment: ['PHOTO0103'] }));
 });
 
-const heldLink = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0105';
+const heldLink = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105';
 const tableTab = () => document.querySelector<HTMLElement>('[role="tab"][data-tab-panel-id="table"]')!;
 const newPanel = async (name: string) => {
   fireEvent.click(within(screen.getByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
@@ -353,21 +353,21 @@ const followsTo = (value: string) => waitFor(() => {
 it('holds the raw table to the equipment of that moment and follows again on request (#2862)', async () => {
   await renderOverview(heldLink, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
   await newPanel('원본 표 · 붙잡기');
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   expect(tableTab().getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
   // The URL selection changes; the held table is not read again at all (R C9).
   const before = tableReads().length;
-  await pickEquipment('MEM-PHOTO-0105', 'MEM-PHOTO-0103');
+  await pickEquipment('PHOTO0105', 'PHOTO0103');
   expect(tableReads()).toHaveLength(before);
   // «따라가기로 바꾸기» from the table's ⋯ menu reads the URL selection again.
   fireEvent.click(tableTab());
   fireEvent.click(await panelMenu('원본 표 · 붙잡음', '따라가기로 바꾸기'));
-  await followsTo('MEM-PHOTO-0103');
+  await followsTo('PHOTO0103');
 });
 
 // What the New Panel and panel settings paths save, written as constants so the reopen halves start from them.
 const heldPage: [string, string][] = [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM']];
-const heldValue = { shape: 'set', values: ['MEM-PHOTO-0105'] } as const;
+const heldValue = { shape: 'set', values: ['PHOTO0105'] } as const;
 const heldTableFrom = (source: PanelInstance): PanelInstance => ({ id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
   inputs: [{ key: heldOutput.key, from: `${source.id}.${heldOutput.key}`, mode: 'hold', value: heldValue }] });
 const heldSource: PanelInstance = { id: HELD_SOURCE_ID, source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [heldOutput] };
@@ -428,7 +428,7 @@ it('stores the same held table input through panel settings and New Panel', asyn
   };
   expect(heldInput(edited)).toEqual(heldInput(added));
   expect(heldInput(added)).toEqual({
-    key: MOTION_EQUIPMENT_KEY, mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] },
+    key: MOTION_EQUIPMENT_KEY, mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] },
     source: { key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' },
   });
   expect(added).toMatchObject({ page: heldPage });
@@ -443,42 +443,42 @@ it.each([['New Panel', heldFromNewPanel], ['panel settings', heldFromSettings]])
     context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: heldPage, chartOptions: {}, layout: null, panels,
   })]);
   await act(async () => { expect(await app.views.select('held')).toMatchObject({ ok: true }); });
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   expect(tableTab().getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
   expect((await app.save('Reopened held')).panels).toEqual(panels);
   const before = tableReads().length;
-  act(() => app.setPage({ [MOTION_EQUIPMENT_KEY]: ['MEM-PHOTO-0103'] }));
+  act(() => app.setPage({ [MOTION_EQUIPMENT_KEY]: ['PHOTO0103'] }));
   await settle();
-  expect(filter()).toEqual(['MEM-PHOTO-0103']);
+  expect(filter()).toEqual(['PHOTO0103']);
   expect(tableReads()).toHaveLength(before);
 });
 
 it('keeps a held table when the drill moves up a step (#2862 R C3)', async () => {
   await renderOverview(heldLink, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
   await newPanel('원본 표 · 붙잡기');
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   const before = tableReads().length;
   fireEvent.click(screen.getByRole('button', { name: 'Pump 단계로 이동' }));
   await settle();
   expect(url().get('drillModule')).toBeNull();
   await waitFor(() => expect(tableTab().getAttribute('aria-description')).toContain('붙잡음 · 설비 1대'));
-  expect(tableReads().slice(before).every(read => (read.params as { motionEquipment?: string[] }).motionEquipment?.join() === 'MEM-PHOTO-0105')).toBe(true);
+  expect(tableReads().slice(before).every(read => (read.params as { motionEquipment?: string[] }).motionEquipment?.join() === 'PHOTO0105')).toBe(true);
 });
 
 it('keeps a restored held table and the drawn chart it names across a drill up, and saves a valid graph (#2862 R2 C3)', async () => {
   const chart: PanelInstance = { id: 'moduleMotions', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [{ key: 'motionEquipment', dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
   const held: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
-    inputs: [{ key: 'motionEquipment', from: 'moduleMotions.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] } }] };
+    inputs: [{ key: 'motionEquipment', from: 'moduleMotions.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }] };
   const store = createFakeSavedViewStore([testSavedView({ id: 'saved', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
-    context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'MEM-PHOTO-0103']],
+    context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'PHOTO0103']],
     chartOptions: {}, layout: null, panels: { version: 1, instances: [chart, held] } })]);
   let views!: SavedViews;
   function Probe() { views = useSavedViews(); return null; }
-  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0103', answer,
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103', answer,
     { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true, savedViews: store, children: <Probe /> });
   await waitFor(() => expect(views.status).toBe('ready'));
   await act(async () => { await views.select('saved'); });
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   fireEvent.click(screen.getByRole('button', { name: 'Pump 단계로 이동' }));
   await settle();
   expect(url().get('drillModule')).toBeNull();
@@ -495,20 +495,20 @@ const readsWith = (value: string) => tableReads().filter(read => (read.params as
 it('picking «원본 표» while only a held table is open adds a following one beside it (#2862 ② R C5)', async () => {
   await renderOverview(heldLink, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
   await newPanel('원본 표 · 붙잡기');
-  await followsTo('MEM-PHOTO-0105');
-  await pickEquipment('MEM-PHOTO-0105', 'MEM-PHOTO-0103');
+  await followsTo('PHOTO0105');
+  await pickEquipment('PHOTO0105', 'PHOTO0103');
   fireEvent.click(tableTab());
   fireEvent.click(await panelMenu('원본 표 · 붙잡음', '숨기기'));
   await settle();
   await newPanel('원본 표');
   await waitFor(() => expect(tabOf('saved-instance-table-2')).not.toBeNull());
   expect(tabOf('saved-instance-table-2')!.getAttribute('aria-description') ?? '').not.toContain('붙잡음');
-  await waitFor(() => expect(readsWith('MEM-PHOTO-0103').length).toBeGreaterThan(0));
+  await waitFor(() => expect(readsWith('PHOTO0103').length).toBeGreaterThan(0));
 });
 
 it('offers «원본 표 · 붙잡기» beside a placed following table in the real workspace, and adds the held one next to it (#2862 ②)', async () => {
   await renderOverview(`${heldLink}&pins=table`, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   expect(tabOf('table')!.textContent).toMatch(/^원본 표\d*$/);
   fireEvent.click(within(screen.getByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
   // The following table is placed: only its other mode is offered.
@@ -530,19 +530,19 @@ const bodyShown = (slot: string) => {
 it.each(['following first', 'held first'] as const)('shows both raw table bodies at once when the %s, and after «기본 배치» (#2862 ② R C1)', async order => {
   if (order === 'following first') {
     await renderOverview(`${heldLink}&pins=table`, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
-    await followsTo('MEM-PHOTO-0105');
+    await followsTo('PHOTO0105');
     await newPanel('원본 표 · 붙잡기');
   } else {
     // A saved view opens the held table as a tab behind the chart; «원본 표» from the chart adds the following one.
     const held: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
-      inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] } }] };
+      inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }] };
     const source: PanelInstance = { id: 'held-source', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [{ key: 'motionEquipment', dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
     const store = createFakeSavedViewStore([testSavedView({ id: 'saved', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
-      context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'MEM-PHOTO-0103']],
+      context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'PHOTO0103']],
       chartOptions: {}, layout: null, panels: { version: 1, instances: [held, source] } })]);
     let views!: SavedViews;
     function Probe() { views = useSavedViews(); return null; }
-    await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0103', answer,
+    await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103', answer,
       { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true, savedViews: store, children: <Probe /> });
     await waitFor(() => expect(views.status).toBe('ready'));
     await act(async () => { await views.select('saved'); });
@@ -559,7 +559,7 @@ it.each(['following first', 'held first'] as const)('shows both raw table bodies
 
 it('shows the second raw table when the chart was maximized, and brings a hidden second back (#2862 ② R2 C1)', async () => {
   await renderOverview(`${heldLink}&pins=table`, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   fireEvent.click(screen.getByRole('button', { name: 'PM1 · Pump · 설비별 최대화' }));
   await settle();
   await newPanel('원본 표 · 붙잡기');
@@ -576,7 +576,7 @@ it('shows the second raw table when the chart was maximized, and brings a hidden
 
 it('keeps the pinned following table beside a held one across a drill up (#2862 ② R2 C11)', async () => {
   await renderOverview(`${heldLink}&pins=table`, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   await newPanel('원본 표 · 붙잡기');
   await waitFor(() => expect(tabOf('saved-instance-table-held')).not.toBeNull());
   fireEvent.click(screen.getByRole('button', { name: 'Pump 단계로 이동' }));
@@ -587,7 +587,7 @@ it('keeps the pinned following table beside a held one across a drill up (#2862 
 
 it('brings a hidden first table back when a hold makes the pair (#2862 ② R3 C1)', async () => {
   await renderOverview(`${heldLink}&pins=table`, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   pressTab(tableTab());
   fireEvent.click(await panelMenu('원본 표', '숨기기'));
   await settle();
@@ -601,7 +601,7 @@ it('reveals a persisted hidden following table when a hold makes the pair (#3080
   const writes = vi.spyOn(storage, 'setItem');
   vi.stubGlobal('localStorage', storage);
   await renderOverview(`${heldLink}&pins=table`, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   pressTab(tableTab());
   fireEvent.click(await panelMenu('원본 표', '숨기기'));
   await waitFor(() => expect(writes.mock.calls.some(([, value]) => value.replaceAll(String.raw`\"`, '"').includes('"hidden":["table"]'))).toBe(true));
@@ -636,7 +636,7 @@ it('holds a second raw table beside the following one, and a later hold changes 
   await renderOverview(`${heldLink}&pins=table`, answer, { realChart: 'hw-current', showSelectionChips: true });
   const config = () => JSON.parse(screen.getByTestId('workspace').getAttribute('data-config')!);
   const holdTable = async () => { fireEvent.click(screen.getByRole('button', { name: 'hold table' })); await settle(); };
-  await followsTo('MEM-PHOTO-0105');
+  await followsTo('PHOTO0105');
   await holdTable();
   expect(config().ids.filter((id: string) => id === 'table' || id.startsWith('saved-instance-table-'))).toEqual(['table', 'saved-instance-table-held']);
   // Both share a row of their own, out of the step preset group (R C1).
@@ -646,10 +646,10 @@ it('holds a second raw table beside the following one, and a later hold changes 
   expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description') ?? '').not.toContain('붙잡음');
   expect([config().titles.table, config().titles['saved-instance-table-held']]).toEqual(['원본 표', '원본 표 · 붙잡음']);
   // The selection moves on: the following table reads it, the held one keeps the moment it was held.
-  const held = readsWith('MEM-PHOTO-0105').length;
-  await pickEquipment('MEM-PHOTO-0105', 'MEM-PHOTO-0103');
-  await waitFor(() => expect(readsWith('MEM-PHOTO-0103').length).toBeGreaterThan(0));
-  expect(readsWith('MEM-PHOTO-0105')).toHaveLength(held);
+  const held = readsWith('PHOTO0105').length;
+  await pickEquipment('PHOTO0105', 'PHOTO0103');
+  await waitFor(() => expect(readsWith('PHOTO0103').length).toBeGreaterThan(0));
+  expect(readsWith('PHOTO0105')).toHaveLength(held);
   // Holding again changes the held table: still two instances.
   await holdTable();
   expect(config().ids.filter((id: string) => id === 'table' || id.startsWith('saved-instance-table-'))).toEqual(['table', 'saved-instance-table-held']);
@@ -674,7 +674,7 @@ it.each([
 });
 
 it('opens the raw table body on the first add from a maximized chart', async () => {
-  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0105', answer,
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105', answer,
     { realWorkspace: true, realChart: 'hw-current' });
   fireEvent.click(screen.getByRole('button', { name: 'PM1 · Pump · 설비별 최대화' }));
   expect(screen.getByRole('button', { name: '원래 크기로' })).toBeTruthy();
@@ -701,13 +701,13 @@ it.each([
   { pins: '', chartId: 'hw-current', motion: 'Pump' },
   { pins: '&pins=moduleMotions', chartId: 'hw-module-motions' },
 ])('requests raw table rows for the selected step-4 equipment ($chartId)', async ({ pins, chartId, motion }) => {
-  await renderOverview(`&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0105${pins}`, answer,
+  await renderOverview(`&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105${pins}`, answer,
     { realChart: chartId, showDetail: true });
   expect(tableReads()).toEqual([]);
   fireEvent.click(within(screen.getByRole('group', { name: '다음 분석' })).getByRole('button', { name: '원본 행' }));
   await waitFor(() => expect(tableReads()).toEqual([expect.objectContaining({
     endpoint: 'hwTime.tableRows', context: expect.objectContaining({ scopeId: 'MEM' }),
-    params: expect.objectContaining({ moduleType: 'PM', drillModule: 'PM1', motionEquipment: ['MEM-PHOTO-0105'], ...(motion && { drillMotion: motion }) }),
+    params: expect.objectContaining({ moduleType: 'PM', drillModule: 'PM1', motionEquipment: ['PHOTO0105'], ...(motion && { drillMotion: motion }) }),
   })]));
   expect((tableReads()[0]?.params as { drillMotion?: string }).drillMotion).toBe(motion);
   expect(await screen.findByRole('dialog', { name: '원본 행' })).toBeTruthy();

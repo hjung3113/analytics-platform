@@ -9,10 +9,10 @@ import {
 
 const read = (path: string): unknown => JSON.parse(readFileSync(
   new URL(`../../fixtures/import/${path}`, import.meta.url), 'utf8')) as unknown;
-const equipment = () => equipmentRecordSchema.parse(read('eq-synth-03.equipment.json'));
+const equipment = () => equipmentRecordSchema.parse(read('eqsynth03.equipment.json'));
 const dictionary = () => typeDictionaryFileSchema.parse(read('synth-maker-b.synth-wet.type-dictionary.json'));
-const metadata = () => aliasMetadataFileSchema.parse(read('eq-synth-03.alias-metadata.json'));
-const batch = (window: 'w1' | 'w2') => occurrenceBatchSchema.parse(read(`eq-synth-03.${window}.batch.json`));
+const metadata = () => aliasMetadataFileSchema.parse(read('eqsynth03.alias-metadata.json'));
+const batch = (window: 'w1' | 'w2') => occurrenceBatchSchema.parse(read(`eqsynth03.${window}.batch.json`));
 const recordSequences = (input: OccurrenceBatch) => [
   ...input.occurrences.flatMap(({ start, end }) => [start.seq, ...(end ? [end.seq] : [])]),
   ...input.issues.map(({ seq }) => seq),
@@ -27,19 +27,19 @@ const templates = (): TemplateDocument[] => readdirSync(new URL('../../assets/te
 
 it('validates the synthetic equipment, model dictionary and adapter metadata', () => {
   const record = equipment();
-  expect(record).toEqual(read('eq-synth-03.equipment.json'));
+  expect(record).toEqual(read('eqsynth03.equipment.json'));
 
   const validation = validateTypeDictionary(read('synth-maker-b.synth-wet.type-dictionary.json'));
   expect(validation.ok).toBe(true);
   if (validation.ok) expect(validation.file.scope).toEqual({ level: 'model', maker: record.maker, model: record.model });
 
-  const aliasMetadata = aliasMetadataFileSchema.parse(read('eq-synth-03.alias-metadata.json'));
+  const aliasMetadata = aliasMetadataFileSchema.parse(read('eqsynth03.alias-metadata.json'));
   expect(aliasMetadata.equipmentId).toBe(record.equipmentId);
   expect(metadata()).toEqual(aliasMetadata);
 });
 
 it.each(['w1', 'w2'] as const)('parses %s as one complete and internally consistent window', async (window) => {
-  const raw = read(`eq-synth-03.${window}.batch.json`);
+  const raw = read(`eqsynth03.${window}.batch.json`);
   const parsed = occurrenceBatchSchema.parse(raw);
   expect(parsed).toEqual(raw);
   expect((await validateSampleWindow(raw, { equipmentId: equipment().equipmentId, existing: [] })).ok).toBe(true);
@@ -133,7 +133,7 @@ it('reports the added alias and slots as Drift against the w1 generic layout', (
   const layout = buildGenericLayout({ inventory: w1Inventory, dictionaries: [dictionaryFile] }).layout;
   const mapping = {
     schemaVersion: '0.4' as const,
-    equipmentId: 'eq-synth-03',
+    equipmentId: 'eqsynth03',
     layoutId: layout.id,
     entries: [],
     hash: `sha256:${'0'.repeat(64)}`,

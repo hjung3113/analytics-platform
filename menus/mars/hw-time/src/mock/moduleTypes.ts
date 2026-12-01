@@ -14,7 +14,7 @@ const standardTypes = [
   { id: 'LK', modules: ['LK1', 'LK2'], motions: ['Pump', 'Vent', 'DoorOpen', 'DoorClose'] },
 ] as const satisfies readonly MockModuleType[];
 
-const alternateTypeEquipment = 'MEM-CVD-0150';
+const alternateTypeEquipment = 'CVD0150';
 export const MOCK_MODULE_TYPES = [...standardTypes, alternateType] as const;
 
 export function moduleTypesOf(equipmentId: string): readonly MockModuleType[] {

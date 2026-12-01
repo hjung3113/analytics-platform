@@ -12,8 +12,8 @@ const base = (change: Partial<DryRunInput> = {}): DryRunInput => {
 };
 const hex = (n: string) => `sha256:${n.repeat(64)}`;
 const binding = (change: Partial<BindingsFile['bindings'][number]> = {}): BindingsFile['bindings'][number] =>
-  ({ layoutId: 'eq-synth-01-layout', mappingHash: hex('a'), effectiveFrom: '2026-01-01T09:00:00.000', ...change });
-const file = (...bindings: BindingsFile['bindings']): BindingsFile => ({ schemaVersion: '0.4', equipmentId: 'eq-synth-01', bindings });
+  ({ layoutId: 'eqsynth01-layout', mappingHash: hex('a'), effectiveFrom: '2026-01-01T09:00:00.000', ...change });
+const file = (...bindings: BindingsFile['bindings']): BindingsFile => ({ schemaVersion: '0.4', equipmentId: 'eqsynth01', bindings });
 const brokenRules = (): AliasRulesFile => ({ schemaVersion: '0.4', scope: { level: 'model', maker: 'synth-maker', model: 'synth-model' },
   rules: [{ id: 'x', match: { exact: ['LP1'] }, target: { componentId: 'missing' }, certainty: 'verified' }] });
 
@@ -38,10 +38,10 @@ it('plans a first publish as one open binding with the layout revision', async (
   const plan = await planPublish({ ...input, bindings: null, previous: null, effectiveFrom: input.inventory.from });
   expect(plan.problems).toEqual([]);
   expect(plan.layoutRevision).toBe(await layoutRevision(input.layout));
-  expect(plan.bindings).toEqual(file({ layoutId: 'eq-synth-01-layout', mappingHash: plan.mapping!.hash, layoutRevision: plan.layoutRevision, effectiveFrom: input.inventory.from }));
+  expect(plan.bindings).toEqual(file({ layoutId: 'eqsynth01-layout', mappingHash: plan.mapping!.hash, layoutRevision: plan.layoutRevision, effectiveFrom: input.inventory.from }));
   expect(validateBindings(plan.bindings).ok).toBe(true);
   expect(plan.baseline).toBe(input.inventory);
-  expect(plan.diff.layout).toBe(`eq-synth-01-layout · revision ${plan.layoutRevision.slice(7, 19)} (이전 기록 없음)`);
+  expect(plan.diff.layout).toBe(`eqsynth01-layout · revision ${plan.layoutRevision.slice(7, 19)} (이전 기록 없음)`);
   expect(plan.diff.entries.every(({ change }) => change === 'added')).toBe(true);
   expect(plan.diff.unchanged).toBe(0);
 });

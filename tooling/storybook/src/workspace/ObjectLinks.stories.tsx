@@ -12,9 +12,9 @@ const ALARMS = { id: 'alarm-history', label: { ko: '알람 이력', en: 'Alarm h
 const meta = {
   title: '페이지·작업 영역/ObjectLinks',
   component: ObjectLinks,
-  args: { kind: 'equipment', id: 'EQ-0142' },
+  args: { kind: 'equipment', id: 'EQ0142' },
   decorators: [Story => <div className="flex w-[560px] items-center justify-between rounded-md border border-border-subtle px-3 py-2 text-sm">
-    <span>EQ-0142 · {EQUIPMENT[0]!.process} · 가동 {EQUIPMENT[0]!.util}%</span><Story />
+    <span>EQ0142 · {EQUIPMENT[0]!.process} · 가동 {EQUIPMENT[0]!.util}%</span><Story />
   </div>],
   parameters: { docs: {
     subtitle: '@ap/components · packages/sdk/components/src/archetypes/ObjectLinks.tsx',

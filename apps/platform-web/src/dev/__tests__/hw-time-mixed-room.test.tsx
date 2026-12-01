@@ -38,7 +38,7 @@ it('shows a numeric AL value across PHOTO, ETCH and CVD and drills to AL1 rows',
   fireEvent.click(await current.findByRole('button', { name: '표로 보기' }));
   const table = within(await current.findByRole('table'));
   const al = table.getByRole<HTMLTableCellElement>('columnheader', { name: /^AL/ });
-  const row = within(table.getByRole('row', { name: /MEM-CVD-0150/ }));
+  const row = within(table.getByRole('row', { name: /CVD0150/ }));
   expect.soft(row.getAllByRole('cell')[al.cellIndex]?.textContent).toMatch(/^\d+\.\d{2}$/);
 
   const tree = within(screen.getByRole('tree', { name: '계층' }));
@@ -48,6 +48,6 @@ it('shows a numeric AL value across PHOTO, ETCH and CVD and drills to AL1 rows',
   if (!drill.queryByRole('table')) fireEvent.click(await drill.findByRole('button', { name: '표로 보기' }));
   const drillTable = within(await drill.findByRole('table'));
   const measure = drillTable.getByRole<HTMLTableCellElement>('columnheader', { name: /^Equalize/ });
-  const drillRow = within(drillTable.getByRole('row', { name: /MEM-CVD-0150.*AL1/ }));
+  const drillRow = within(drillTable.getByRole('row', { name: /CVD0150.*AL1/ }));
   expect(drillRow.getAllByRole('cell')[measure.cellIndex]?.textContent).toMatch(/^\d+\.\d{2}$/);
 });
