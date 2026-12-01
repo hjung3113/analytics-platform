@@ -22,7 +22,7 @@ import { toCodeKey } from '../domain/code-key.js';
 import { visibleItemSql } from '../repositories/access-visibility.js';
 import { pgSearchPort } from '../repositories/search-pg-adapter.js';
 import { applyItem, backfillWorkspace, drainBatch, ensureBackfill } from '../repositories/search-index.js';
-import { type SearchInput, type SearchResponse, runSearch, runSuggest } from '../repositories/search-read.js';
+import { type SearchInput, type SearchResponse, indexLagOf, runSearch, runSuggest } from '../repositories/search-read.js';
 import { describeSearchPortContract } from './search-port-contract.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -104,6 +104,38 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
   }
   const index = async (workspaceId: string, ...ids: string[]) => {
     for (const id of ids) await dbHandle.db.transaction((tx) => applyItem(tx, workspaceId, id));
+  };
+  // Right after a bulk load the statistics still say "empty", the planner estimates one row everywhere and joins by nested loop. Turning
+  // hash and merge joins off reproduces that plan shape without waiting for autovacuum. Returns, per scan of a named table, the rows it
+  // read over all its loops: a probe by key reads one row per loop, a scan re-run per outer row reads every match per loop (#3415, #3416).
+  // A CTE scan is reported as `cte:<name>` with its loop count: a set computed once must not be re-scanned per outer row either.
+  async function staleStatsReads(statement: { text: string; params: unknown[] }, relations: readonly string[]): Promise<{ relation: string; rows: number; loops?: number }[]> {
+    const client = await dbHandle.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('set local enable_hashjoin = off');
+      await client.query('set local enable_mergejoin = off');
+      const plan = (await client.query(`explain (analyze, format json) ${statement.text}`, statement.params)).rows[0]['QUERY PLAN'][0].Plan;
+      await client.query('rollback');
+      const read: { relation: string; rows: number; loops?: number }[] = [];
+      const walk = (node: Record<string, unknown>) => {
+        const n = (key: string) => (node[key] as number | undefined) ?? 0;
+        const relation = node['Relation Name'] as string | undefined;
+        if (node['Node Type'] === 'CTE Scan') read.push({ relation: `cte:${String(node['CTE Name'])}`, rows: n('Actual Rows'), loops: n('Actual Loops') });
+        if (relation && relations.includes(relation)) read.push({ relation, rows: n('Actual Loops') * (n('Actual Rows') + n('Rows Removed by Filter') + n('Rows Removed by Index Recheck')) });
+        for (const child of (node.Plans as Record<string, unknown>[] | undefined) ?? []) walk(child);
+      };
+      walk(plan);
+      return read;
+    } finally {
+      client.release();
+    }
+  }
+  const recording = () => {
+    const dialect = new PgDialect();
+    const statements: { text: string; params: unknown[] }[] = [];
+    const db = { execute: (query: SQL) => { const { sql: text, params } = dialect.sqlToQuery(query); statements.push({ text, params }); return dbHandle.db.execute(query); } };
+    return { db: db as unknown as typeof dbHandle.db, statements };
   };
   async function concept(label: string, pairs: [string, string, string?][]) {
     const c = await one(`insert into knowledge.common_concept (workspace_id, kind, canonical_label, label_key, created_by) values ($1,'event',$2,$3,$4) returning id`, [ws, `${TAG} ${label}`, toCodeKey(`${TAG} ${label}`), creator]);
@@ -383,49 +415,56 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
   });
 
   it('the hit statements read the search documents at most once, even when stale statistics make the planner pick nested loops', async () => {
-    // Right after a bulk load the statistics still say "empty", the planner estimates one row everywhere and joins by nested loop.
-    // A document scan on the inner side then re-ran once per published Item (quadratic; a CI run timed out on it, #3415). Turning hash and
-    // merge joins off reproduces that plan shape without waiting for autovacuum.
+    // With stale statistics a document scan on the inner side re-ran once per published Item (quadratic; a CI run timed out on it, #3415).
     const word = `${TAG.toLowerCase()}loopword`;
     const owned = await model(ws, `${TAG}-LOOPS`);
     const made: string[] = [];
     for (let n = 0; n < 12; n += 1) made.push(await item(ws, { model: owned }, `${word} item ${n}`));
     await index(ws, ...made);
-    const dialect = new PgDialect();
-    const statements: { text: string; params: unknown[] }[] = [];
-    const recorder = { execute: (query: SQL) => { const { sql: text, params } = dialect.sqlToQuery(query); statements.push({ text, params }); return dbHandle.db.execute(query); } };
+    const { db: recorder, statements } = recording();
     for (const q of [word, `${word}x`]) {
-      const out = await runSearch(recorder as unknown as typeof dbHandle.db, view(viewerA), input({ q }));
+      const out = await runSearch(recorder, view(viewerA), input({ q }));
       expect(out.ok).toBe(true);
     }
-    // The hit statements (page and capped count). The index-lag hint and the visibility guard are probes per Item; their stale-statistics plan is #3416.
+    // The hit statements (page and capped count). The index-lag statement has its own test below; the visibility guard inside the hit and
+    // display statements is #3441.
     const scans = statements.filter((st) => st.text.includes('hits_raw'));
     expect(scans.length).toBeGreaterThan(0);
     // A scan may read the whole table once (a sequential scan sees every workspace); reading more means it ran again per row.
     const documents = Number((await sql('select count(*) as n from knowledge.search_document')).rows[0].n);
     expect(documents).toBeGreaterThanOrEqual(made.length);
-    const client = await dbHandle.pool.connect();
-    try {
-      for (const st of scans) {
-        await client.query('begin');
-        await client.query('set local enable_hashjoin = off');
-        await client.query('set local enable_mergejoin = off');
-        const plan = (await client.query(`explain (analyze, format json) ${st.text}`, st.params)).rows[0]['QUERY PLAN'][0].Plan;
-        await client.query('rollback');
-        // Rows a scan read over all its loops: a probe by key reads one row per loop, a re-run scan reads every match per loop.
-        const read: number[] = [];
-        const walk = (node: Record<string, unknown>) => {
-          const n = (key: string) => (node[key] as number | undefined) ?? 0;
-          if (node['Relation Name'] === 'search_document') read.push(n('Actual Loops') * (n('Actual Rows') + n('Rows Removed by Filter') + n('Rows Removed by Index Recheck')));
-          for (const child of (node.Plans as Record<string, unknown>[] | undefined) ?? []) walk(child);
-        };
-        walk(plan);
-        expect(read.length).toBeGreaterThan(0);
-        expect(read.filter((rows) => rows > documents), st.text.slice(0, 120)).toEqual([]);
-      }
-    } finally {
-      client.release();
+    for (const st of scans) {
+      const read = (await staleStatsReads(st, ['search_document'])).map((r) => r.rows);
+      expect(read.length).toBeGreaterThan(0);
+      expect(read.filter((rows) => rows > documents), st.text.slice(0, 120)).toEqual([]);
     }
+  });
+
+  it('the index-lag statement reads each of its tables at most once, even when stale statistics make the planner pick nested loops (#3416)', async () => {
+    // The hint judged every published Item with a per-Item visibility probe and joined the documents per Item, so with stale statistics the
+    // Item, SW version, model and document scans each re-ran once per visible Item. SW-owned and model-owned Items both take part.
+    const owned = await model(ws, `${TAG}-LAGLOOPS`);
+    const sw = await one(`insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by) values ($1,$2,'lag','lag','',$3,$3) returning id`, [ws, owned, creator]);
+    const made: string[] = [];
+    for (let n = 0; n < 12; n += 1) made.push(await item(ws, n % 2 === 0 ? { model: owned } : { software: sw }, `${TAG} lag loop item ${n}`));
+    await index(ws, ...made);
+    const { db: recorder, statements } = recording();
+    const hint = await indexLagOf(recorder, view(viewerA));
+    expect(hint.backfill.state).not.toBe('none');
+    expect(statements).toHaveLength(1);
+    const tables = ['search_document', 'knowledge_item', 'software_version', 'equipment_model'] as const;
+    const size = new Map<string, number>();
+    for (const table of tables) size.set(table, Number((await sql(`select count(*) as n from knowledge.${table}`)).rows[0].n));
+    expect(size.get('knowledge_item')).toBeGreaterThanOrEqual(made.length);
+    const [statement] = statements;
+    if (!statement) throw new Error('indexLagOf sent no statement');
+    const read = await staleStatsReads(statement, tables);
+    const scans = read.filter((r) => !r.relation.startsWith('cte:'));
+    expect(new Set(scans.map((r) => r.relation))).toEqual(new Set(tables));
+    // A scan may read a whole table once (a sequential scan sees every workspace); reading more means it ran again per row.
+    expect(scans.filter((r) => r.rows > (size.get(r.relation) ?? 0))).toEqual([]);
+    // A set the statement computes once is scanned once: a nested loop over two sets re-scans the inner one per outer row.
+    expect(read.filter((r) => r.relation.startsWith('cte:') && (r.loops ?? 0) > 1)).toEqual([]);
   });
 
   it('the response has no exact total; `capped` ignores hidden Items and flips only above 100 VISIBLE matches', async () => {

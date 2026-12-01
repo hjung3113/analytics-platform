@@ -473,5 +473,40 @@ describe.skipIf(!runIntegration)('log knowledge object access (#1504 S-a)', () =
         expect(seen, `${ms}/${ss}/${is}`).toBe(expected);
       }
     });
+
+    it('the set form of the Item rule (visibleItemIdsSql, #3416) gives the per-Item answer for every chain, SW-owned and model-owned', async () => {
+      const { chainVisible } = await import('../domain/access-visibility.js');
+      const { canSeeItem, visibleItemIdsSql } = await import('../repositories/access-visibility.js');
+      const { sql: dsql } = await import('drizzle-orm');
+      const now = new Date();
+      const states = ['internal', 'restricted', 'allowed', 'denied'] as const;
+      const levelOf = (s: (typeof states)[number]) => ({
+        mode: s === 'internal' || s === 'denied' ? ('internal' as const) : ('restricted' as const),
+        rules: s === 'allowed' ? [{ effect: 'allow' as const, validUntil: null, revokedAt: null }] : s === 'denied' ? [{ effect: 'deny' as const, validUntil: null, revokedAt: null }] : [],
+      });
+      const who = { workspaceId: WORKSPACE_ID, actorId: viewer.id };
+      const m = await catalog('equipment_model', `${TAG}-set`, { vendor_id: ids.vendor });
+      const s = await software(m, `${TAG}-set-sw`);
+      const swItem = await item({ software: s }, `${TAG} set sw item`);
+      const modelItem = await item({ model: m }, `${TAG} set model item`);
+      const visibleSet = async () => {
+        const res = await dbHandle.db.execute(dsql`${visibleItemIdsSql(who, dsql`acc_i.id in (${swItem}::uuid, ${modelItem}::uuid)`)}`);
+        return new Set((res.rows as { id: string }[]).map((r) => r.id));
+      };
+      for (const ms of states) for (const ss of states) for (const is of states) {
+        await clearRules();
+        for (const [kind, id, state, table] of [['model', m, ms, 'equipment_model'], ['software', s, ss, 'software_version'], ['item', swItem, is, 'knowledge_item'], ['item', modelItem, is, 'knowledge_item']] as const) {
+          await setMode(table, id, levelOf(state).mode);
+          if (state === 'allowed') await rule(kind, id, 'allow');
+          if (state === 'denied') await rule(kind, id, 'deny');
+        }
+        const set = await visibleSet();
+        const label = `${ms}/${ss}/${is}`;
+        expect(set.has(swItem), `SW-owned ${label}`).toBe(chainVisible([levelOf(ms), levelOf(ss), levelOf(is)], now));
+        expect(set.has(swItem), `SW-owned ${label} vs canSeeItem`).toBe(await canSeeItem(dbHandle.db, who, swItem));
+        expect(set.has(modelItem), `model-owned ${label}`).toBe(chainVisible([levelOf(ms), levelOf(is)], now));
+        expect(set.has(modelItem), `model-owned ${label} vs canSeeItem`).toBe(await canSeeItem(dbHandle.db, who, modelItem));
+      }
+    });
   });
 });

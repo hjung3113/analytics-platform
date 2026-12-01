@@ -10,7 +10,7 @@ import { sql } from 'drizzle-orm';
 import type { Tx } from '../../../db/tx.js';
 import { decodeSearchCursor, encodeSearchCursor, queryDigest } from '../domain/search-cursor.js';
 import { type ExplicitRelation, type Interpretation, type RelationKind, eventTokenOf, interpretQuery } from '../domain/search-query.js';
-import { type Viewer, visibleItemSql, visibleModelSql } from './access-visibility.js';
+import { type Viewer, visibleItemIdsSql, visibleItemSql, visibleModelSql } from './access-visibility.js';
 import { pgSearchPort } from './search-pg-adapter.js';
 import { eventPartSql, rowsOf, textArray, uuidArray } from './search-sql.js';
 import type { Candidate, CandidateGuard, ConceptKey, KeyMatcher, RelationRecordKind, SearchPlan, SearchPort, SearchReason } from './search-port.js';
@@ -182,23 +182,35 @@ async function relatedCounts(tx: Tx, viewer: Viewer, ids: readonly string[]): Pr
   return new Map(rowsOf<{ id: string; n: number }>(res).map((r) => [r.id, r.n]));
 }
 
-/** Viewer-visible index coverage, never the workspace's operational backfill counters or state. */
+/**
+ * Viewer-visible index coverage, never the workspace's operational backfill counters or state. The visible Items, the current
+ * generation's documents and the pending outbox rows are read once each and folded per Item by one GROUP BY, never joined to
+ * each other, so stale statistics cannot turn the hint into a scan per Item (#3416). A document and a pending outbox row are
+ * unique per Item (`search_document_pk`, `search_outbox_pending_uq`).
+ */
 export async function indexLagOf(tx: Tx, viewer: Viewer): Promise<SearchResponse['indexLag']> {
   const [hint] = rowsOf<{ total: number; done: number; lag: number | null }>(await tx.execute(sql`
-    WITH visible AS (
-      SELECT i.id FROM knowledge.knowledge_item i
-      WHERE i.workspace_id = ${viewer.workspaceId}::uuid AND i.publication_state = 'published' AND ${visibleItemSql(viewer, sql`i.id`)}
-    ), generation AS (
+    WITH generation AS (
       SELECT coalesce((SELECT coalesce(p.building_generation, p.active_generation)
         FROM knowledge.search_index_pointer p WHERE p.workspace_id = ${viewer.workspaceId}::uuid), 1) AS n
+    ), per_item AS (
+      SELECT bool_or(k.kind = 'visible') AS visible, bool_or(k.kind = 'indexed') AS indexed, min(k.pending_since) AS pending_since
+      FROM (
+        SELECT v.id, 'visible' AS kind, NULL::timestamptz AS pending_since
+        FROM (${visibleItemIdsSql(viewer, sql`acc_i.publication_state = 'published'`)}) v
+        UNION ALL
+        SELECT d.item_id, 'indexed', NULL FROM knowledge.search_document d
+        WHERE d.workspace_id = ${viewer.workspaceId}::uuid AND d.index_generation = (SELECT g.n FROM generation g)
+        UNION ALL
+        SELECT o.item_id, 'pending', o.created_at FROM knowledge.search_outbox o
+        WHERE o.workspace_id = ${viewer.workspaceId}::uuid AND o.state = 'pending'
+      ) k
+      GROUP BY k.id
     )
-    SELECT count(*)::int AS total,
-      count(d.item_id)::int AS done,
-      (SELECT floor(extract(epoch FROM now() - min(o.created_at)))::int
-       FROM knowledge.search_outbox o JOIN visible v ON v.id = o.item_id
-       WHERE o.workspace_id = ${viewer.workspaceId}::uuid AND o.state = 'pending') AS lag
-    FROM visible v CROSS JOIN generation g
-    LEFT JOIN knowledge.search_document d ON d.workspace_id = ${viewer.workspaceId}::uuid AND d.item_id = v.id AND d.index_generation = g.n`));
+    SELECT count(*) FILTER (WHERE visible)::int AS total,
+      count(*) FILTER (WHERE visible AND indexed)::int AS done,
+      floor(extract(epoch FROM now() - min(pending_since) FILTER (WHERE visible)))::int AS lag
+    FROM per_item`));
   const total = hint?.total ?? 0;
   const done = hint?.done ?? 0;
   const state = total === 0 ? 'none' : done === total ? 'done' : 'running';

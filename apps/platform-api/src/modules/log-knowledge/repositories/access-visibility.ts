@@ -62,6 +62,19 @@ export function visibleItemSql(viewer: Viewer, itemId: SQL): SQL {
   return sql`exists (select 1 from knowledge.knowledge_item acc_i left join knowledge.software_version acc_s on acc_s.workspace_id = acc_i.workspace_id and acc_s.id = acc_i.owner_software_id join knowledge.equipment_model acc_m on acc_m.workspace_id = acc_i.workspace_id and acc_m.id = coalesce(acc_i.owner_model_id, acc_s.model_id) where acc_i.workspace_id = ${uuidParam(viewer.workspaceId)} and acc_i.id = ${itemId} and ${level('acc_i', 'item', viewer)} and (acc_s.id is null or ${level('acc_s', 'software', viewer)}) and ${level('acc_m', 'model', viewer)})`;
 }
 
+/**
+ * The ids of the workspace's Items the viewer may see, as one SELECT whose plan reads each table once whatever join method
+ * the planner picks (#3416): the same rule as `visibleItemSql`, but the visible models and SW versions are computed once
+ * (MATERIALIZED, then each turned into an array by an init plan) and every Item is checked against those arrays, so stale
+ * statistics cannot make an owner table or an owner set re-scan per Item. Use it where a statement judges a whole workspace.
+ * `where` narrows the Items (a condition on `acc_i`). An Item has exactly one owner (`knowledge_item_owner_xor`): a
+ * model-owned Item needs its model, a SW-owned one its SW version and that version's model.
+ */
+export function visibleItemIdsSql(viewer: Viewer, where: SQL = sql`true`): SQL {
+  const ws = uuidParam(viewer.workspaceId);
+  return sql`with acc_vm as materialized (select acc_m.id from knowledge.equipment_model acc_m where acc_m.workspace_id = ${ws} and ${level('acc_m', 'model', viewer)}), acc_vs as materialized (select acc_s.id from knowledge.software_version acc_s where acc_s.workspace_id = ${ws} and acc_s.model_id = any(array(select acc_vm.id from acc_vm)) and ${level('acc_s', 'software', viewer)}) select acc_i.id from knowledge.knowledge_item acc_i where acc_i.workspace_id = ${ws} and ${where} and ${level('acc_i', 'item', viewer)} and (acc_i.owner_model_id = any(array(select acc_vm.id from acc_vm)) or acc_i.owner_software_id = any(array(select acc_vs.id from acc_vs)))`;
+}
+
 /** The viewer's visibility of the owner of a draft or a new item: a model id, or a SW id. */
 export function visibleOwnerSql(viewer: Viewer, owner: { modelId: SQL | null; softwareId: SQL | null }): SQL {
   if (owner.softwareId) return visibleSoftwareSql(viewer, owner.softwareId);
