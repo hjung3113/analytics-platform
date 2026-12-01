@@ -5,18 +5,24 @@ import {
   notificationDtoSchema,
 } from '@ap/feature-shared';
 
-import type { InfiniteData, QueryClient } from '@tanstack/react-query';
+import type { QueryClient, QueryMeta } from '@tanstack/react-query';
 import { refreshAdminForNotifications } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
 
 export const notificationsQueryKey = ['notifications'] as const;
 
+/** The `meta` key of the hook the feature client gives every query under `notificationsQueryKey` (#3407). */
+const NOTIFICATION_READ_HOOK = 'onNotificationRead';
+type NotificationReadHook = (items: NotificationDto[]) => void;
+
 export interface FetchNotificationsOptions {
   unread?: boolean;
   limit?: number;
   cursor?: string;
   signal?: AbortSignal;
+  /** The query function context's `meta`: pass it through so the client's notification-read hook sees this response. */
+  meta?: QueryMeta | undefined;
 }
 
 export async function fetchNotifications(
@@ -33,6 +39,8 @@ export async function fetchNotifications(
     listNotificationsResponseSchema,
     { ...(options.signal !== undefined ? { signal: options.signal } : {}) },
   );
+  const onRead = options.meta?.[NOTIFICATION_READ_HOOK] as NotificationReadHook | undefined;
+  if (onRead && !options.signal?.aborted) onRead(response.data.items);
   return response.data;
 }
 
@@ -46,22 +54,14 @@ export async function archiveNotification(id: string): Promise<NotificationDto> 
   return response.data;
 }
 
-type CachedNotifications = ListNotificationsResponse | InfiniteData<ListNotificationsResponse>;
-
-function cachedNotificationItems(data: CachedNotifications): NotificationDto[] {
-  return 'pages' in data ? data.pages.flatMap((page) => page.items) : data.items;
-}
-
 /**
- * Feeds every fetched read under `notificationsQueryKey` into the workspace-admin recheck (#3407), whichever screen or
- * badge issued it, so the «permission changed» signal does not depend on which panel read. Cache writes (`manual`) are
- * not reads and are skipped; a cancelled read never reaches `success`. Registered once per feature client.
+ * Feeds every notification response read under `notificationsQueryKey` into the workspace-admin recheck (#3407), whichever screen
+ * or badge issued it: the client's query defaults give those queries a `meta` hook, and `fetchNotifications` calls it once per
+ * response (each page of an infinite list), unless its read was cancelled. Per response, not per cached result: a refetch whose
+ * later page fails keeps the old pages in the cache, and the revocation on its first page would otherwise be lost. Registered once
+ * per feature client.
  */
-export function registerNotificationAdminRecheck(client: QueryClient): () => void {
-  return client.getQueryCache().subscribe((event) => {
-    if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
-    if (event.query.queryKey[0] !== notificationsQueryKey[0]) return;
-    const data = event.action.data as CachedNotifications | undefined;
-    if (data !== undefined) refreshAdminForNotifications(client, cachedNotificationItems(data));
-  });
+export function registerNotificationAdminRecheck(client: QueryClient): void {
+  const onRead: NotificationReadHook = (items) => refreshAdminForNotifications(client, items);
+  client.setQueryDefaults(notificationsQueryKey, { meta: { [NOTIFICATION_READ_HOOK]: onRead } });
 }

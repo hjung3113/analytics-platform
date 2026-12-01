@@ -3,10 +3,10 @@ import { queryOptions, useQuery } from '@tanstack/react-query';
 import { fetchNotifications, notificationsQueryKey } from '../api/notifications';
 import { shouldRefetchOnFocus } from '../query/query-client';
 
-/** The badge caches the one-item response so the notification watcher sees its item (#3407); observers select the count. */
+/** The badge reads the one-item response through the client's notification-read hook (#3407); observers select the count. */
 export const unreadNotificationCountQueryOptions = queryOptions({
   queryKey: [...notificationsQueryKey, 'unread-count'] as const,
-  queryFn: ({ signal }) => fetchNotifications({ unread: true, limit: 1, signal }),
+  queryFn: ({ signal, meta }) => fetchNotifications({ unread: true, limit: 1, signal, meta }),
   select: (response) => response.unread_count,
 });
 
