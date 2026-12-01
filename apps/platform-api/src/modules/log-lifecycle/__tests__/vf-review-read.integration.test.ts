@@ -518,7 +518,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
   it('allows a workspace.read token to see rows without write flags, then hides the entire denied target on the next page', async () => {
     const t = await target();
     const hidden = await target();
-    await publish(t, openRev, [{ itemId: 'a' }, { itemId: 'b' }]);
+    const foreignRule = await addRule(hidden);
+    await publish(t, openRev, [{ itemId: 'a' }, { itemId: 'b', ruleResultIds: [foreignRule] }]);
     await publish(hidden, openRev, [{ itemId: 'secret' }]);
     await deny('model', hidden.modelId);
     const issueToken = async (scope: string) => {
@@ -534,7 +535,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     const first = await query(t, { limit: 1, itemId: 'b' }, headers);
     const cursor = defined(page(first).nextCursor);
     expect(first.data).toMatchObject({
-      rows: [{ itemId: 'a' }], selected: { itemId: 'b' },
+      rows: [{ itemId: 'a' }], selected: { itemId: 'b', ruleResultIds: [] },
       counts: { all: 2, pending: 2 }, canDecide: false, canRequestFollowup: false,
     });
     expect((await query(t, { itemId: 'secret' })).data).toMatchObject({ selected: null, counts: { all: 2 } });
