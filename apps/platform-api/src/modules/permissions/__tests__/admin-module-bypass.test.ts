@@ -48,6 +48,7 @@ const NONE: Capability[] = [
   'lifecycle.issue.contribute',
   'lifecycle.issue.link',
   'lifecycle.issue.triage',
+  'lifecycle.item.decide',
   'workspace.read',
   'scope.read',
   'workspace.admin',
