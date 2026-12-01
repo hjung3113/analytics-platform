@@ -27,13 +27,14 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     const parsed = parseVfFollowupClaim(raw);
     if (!parsed.success) throw new HttpError('validation.failed', 'VF claim refused', { fields: parsed.fields });
 
-    while (true) {
-      try {
-        return await claimAvailable(caller);
-      } catch (error) {
-        // Roll back the whole claim and reselect in a fresh transaction with current Round visibility.
-        if (!(error instanceof HttpError && error.code === 'not_found.record')) throw error;
-      }
+    try {
+      return await claimAvailable(caller);
+    } catch (error) {
+      // A Round that became hidden after the last write rolls back the whole claim, expiries included, and answers
+      // "nothing claimable" (204). The worker's next poll selects with the current visibility; no in-request retry,
+      // so the request always terminates.
+      if (error instanceof HttpError && error.code === 'not_found.record') return null;
+      throw error;
     }
   }
 

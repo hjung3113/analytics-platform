@@ -875,7 +875,7 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
       expect(await persisted(id, target.requestId)).toEqual(before);
     });
 
-    it('rolls back a now-hidden expiry and still delivers the next visible claim', async () => {
+    it('rolls back a now-hidden expiry with 204, and the next poll delivers the visible claim', async () => {
       const expired = await fixture();
       const expiredId = await remerge(expired.requestId);
       await claim(expiredId);
@@ -885,9 +885,14 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
       const target = await fixture();
       const id = await remerge(target.requestId);
 
+      const targetBefore = await persisted(id, target.requestId);
       const response = await duringWriteWait(roundLock(target.roundId), () => post('/vf-followups/claim', {}), () => hideModel(expired.modelId));
-      expect(response.statusCode, response.body).toBe(200);
-      expect(response.json()).toMatchObject({ request: { id }, attemptNo: 1 });
+      expect(response.statusCode, response.body).toBe(204);
+      expect(await persisted(expiredId, expired.requestId)).toEqual(before);
+      expect(await persisted(id, target.requestId)).toEqual(targetBefore);
+      const next = await post('/vf-followups/claim', {});
+      expect(next.statusCode, next.body).toBe(200);
+      expect(next.json()).toMatchObject({ request: { id }, attemptNo: 1 });
       expect(await persisted(expiredId, expired.requestId)).toEqual(before);
       expect((await audit(id)).map(({ event_type }) => event_type)).toEqual(['lifecycle.vf_followup.claimed']);
     });
