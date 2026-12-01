@@ -6,6 +6,7 @@ const SCREEN = '/mars/hw-time?v=1&scopeId=MEM';
 const TARGETED_SCREEN = `${SCREEN}&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD`;
 // The daily trend needs at least two calendar days; the first-visit default is one day (#2586).
 const TWO_DAYS = '&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00';
+const MOTION_ROW = 'MEM-PHOTO-0103 · PM1';
 const workspace = (page: Page) => page.getByRole('region', { name: 'HW Time 분석 영역', exact: true });
 const panel = (page: Page, id: string) => workspace(page).locator(`[data-dock-panel="${id}"]`);
 // #2740 ②: «HTM 추세» opens in «나눠 보기» (one shared-axis tile per equipment); the overlaid chart is «겹쳐 보기».
@@ -441,7 +442,9 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     });
   }
 
-  test('point activation drills through steps 1–3, and the point menu opens trend', async ({ page }) => {
+  // Point drill, point menu and added panel are separate tests, each from its own URL: as one sequence they used most of the
+  // 30 s CI budget and a slower runner timed out on the last step.
+  test('point activation drills through steps 1–3', async ({ page }) => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
     const firstTools = await selectPoint(page, 'MEM-PHOTO-0103');
     await firstTools.getByRole('button', { name: '선택 지점 실행' }).click();
@@ -449,23 +452,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect.poll(() => query(page).get('moduleType')).toBe('PM');
     await expect(panel(page, 'previous')).toContainText('설비별 Module 타입 평균');
 
-    const motionRow = 'MEM-PHOTO-0103 · PM1';
-    const trendTools = await selectPoint(page, motionRow);
-    expect(query(page).get('drillMotion')).toBeNull();
-    await trendTools.getByRole('button', { name: '지점 동작' }).click();
-    const trendAction = page.getByRole('menuitem', { name: 'HTM 추세 열기', exact: true });
-    const actions = page.getByRole('menu').filter({ has: trendAction }).getByRole('menuitem');
-    await expect(actions.nth(0)).toHaveAccessibleName('Chuck로 내려가기');
-    await expect(actions.nth(1)).toHaveAccessibleName('HTM 추세 열기');
-    await trendAction.click();
-    if (await trendTools.isVisible()) await page.keyboard.press('Escape');
-    await expect(panel(page, 'trend').getByRole('img', { name: /^추세:/ })).toBeVisible();
-    expect(query(page).get('drillModule')).toBeNull();
-    await add(page, '분포');
-    await expect(panel(page, 'scatter').getByRole('img', { name: '분포', exact: true })).toBeVisible();
-    await workspace(page).getByRole('tab').and(page.locator('[data-tab-panel-id="current"]')).click();
-
-    const motionTools = await selectPoint(page, motionRow);
+    const motionTools = await selectPoint(page, MOTION_ROW);
     await motionTools.getByRole('button', { name: '선택 지점 실행' }).click();
     const basis = page.getByRole('menu', { name: '나누기 기준', exact: true });
     await expect(basis.getByRole('menuitemradio', { name: '일별', exact: true })).toBeVisible();
@@ -480,9 +467,33 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await page.mouse.dblclick(mark.x + mark.width / 2, mark.y + mark.height / 2);
     await expect.poll(() => query(page).get('drillMotion')).toBe('Chuck');
 
-    const moduleTools = await selectPoint(page, motionRow);
+    const moduleTools = await selectPoint(page, MOTION_ROW);
     await moduleTools.getByRole('button', { name: '선택 지점 실행' }).click();
     if (await moduleTools.isVisible()) await page.keyboard.press('Escape');
+    await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
+  });
+
+  test('the point menu lists the next drill step before trend, and trend opens without drilling', async ({ page }) => {
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM`);
+    const trendTools = await selectPoint(page, MOTION_ROW);
+    await trendTools.getByRole('button', { name: '지점 동작' }).click();
+    const trendAction = page.getByRole('menuitem', { name: 'HTM 추세 열기', exact: true });
+    const actions = page.getByRole('menu').filter({ has: trendAction }).getByRole('menuitem');
+    await expect(actions.nth(0)).toHaveAccessibleName('Chuck로 내려가기');
+    await expect(actions.nth(1)).toHaveAccessibleName('HTM 추세 열기');
+    await trendAction.click();
+    if (await trendTools.isVisible()) await page.keyboard.press('Escape');
+    await expect(panel(page, 'trend').getByRole('img', { name: /^추세:/ })).toBeVisible();
+    expect(query(page).get('drillMotion')).toBeNull();
+    expect(query(page).get('drillModule')).toBeNull();
+  });
+
+  test('an added panel stays a tab of the main chart group through drill and reload', async ({ page }) => {
+    // A trend target gives the scatter its run, so «분포» can be added before any drill.
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&trend=PM1/Chuck`);
+    await add(page, '분포');
+    await expect(panel(page, 'scatter').getByRole('img', { name: '분포', exact: true })).toBeVisible();
+    await drill(page, 'PM/Chuck/PM1');
     await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
     // Added and pinned panels join the main chart group as tabs (#2431 capture fix), so the pinned scatter is one tab away.
     const scatterTab = workspace(page).getByRole('tab', { name: '분포', exact: true });
