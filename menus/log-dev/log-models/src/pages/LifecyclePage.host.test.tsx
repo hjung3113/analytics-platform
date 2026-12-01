@@ -1120,3 +1120,57 @@ describe('Round compact table toolbar (#2308)', () => {
     expect(element('[data-table-page-controls]')).toBe(controls);
   });
 });
+
+it('warns on a malformed VF item URL before reading VF data', async () => {
+  const host = mount('&request=' + ID + '&attempt=' + ID + '&vfItem=%2Fbad');
+  await waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('VF 검토 항목'));
+  expect(host.queries.some(q => q.endpoint === 'logLifecycle.vfReviewItems')).toBe(false);
+  expect(document.querySelector('[data-testid="result-first-workbench"]')).toBeNull();
+});
+
+it('re-reads VF detail on reopen and removes decision reasons when access is denied', async () => {
+  const reason = '합성 VF 결정 사유';
+  const actor = { id: ID, displayName: '합성 검토자' };
+  const decision = { decisionId: ID, choice: 'confirm', actor, version: 1, recordedAt: AT };
+  const row = { itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', currentDecision: decision };
+  const body = { verdictRevision: 'synthetic', counts: { all: 1, pending: 0, stale: 0, hold: 0, missing: 0 }, rows: [row], nextCursor: null, followups: { updateNeeded: false } };
+  let revoked = false;
+  const host = mount('&view=vf-review', 1, 'round', q => {
+    if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+    if (!q.params.itemId) return ok({ ...body, selected: null });
+    if (revoked) return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never>;
+    return ok({ ...body, selected: { ...row, reason, evidenceRefs: [], ruleResultIds: [], decisions: [] } });
+  });
+  await waitFor(() => expect(button('VF-001')).toBeTruthy());
+  click(button('VF-001'));
+  await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain(reason));
+  click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
+  await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  const detailReads = () => host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.itemId === 'VF-001').length;
+  const network = (online: boolean) => act(() => { window.dispatchEvent(new Event(online ? 'online' : 'offline')); });
+  revoked = true;
+  network(false);
+  try {
+    click(button('VF-001'));
+    await act(async () => { await settleQueries(); });
+    expect(document.body.textContent).not.toContain(reason);
+    expect(detailReads()).toBe(1);
+    network(true);
+    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    expect(document.body.textContent).not.toContain(reason);
+    expect(detailReads()).toBe(2);
+  } finally { network(true); }
+});
+
+it('re-reads the first VF page once when the next cursor expires', async () => {
+  const body = { verdictRevision: 'synthetic', counts: { all: 26, pending: 0, stale: 0, hold: 0, missing: 0 }, rows: [], selected: null, nextCursor: 'second-page', followups: { updateNeeded: false } };
+  const host = mount('&view=vf-review', 1, 'round', q => {
+    if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+    return q.params.cursor ? { outcome: 'error', data: null, message: 'cursor_invalid', assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never> : ok(body);
+  });
+  const panel = () => element('[data-testid="vf-review-items"]');
+  await waitFor(() => expect(button('다음', panel()).disabled).toBe(false));
+  click(button('다음', panel()));
+  await waitFor(() => expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 25).map(q => q.params.cursor)).toEqual([undefined, 'second-page', undefined]));
+  await waitFor(() => expect(panel().textContent).toContain('1페이지'));
+});

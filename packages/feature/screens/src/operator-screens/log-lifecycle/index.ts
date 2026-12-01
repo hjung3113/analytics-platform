@@ -5,3 +5,5 @@ export type { Project, Round, RoundDetail, RequestRow, RequestDetail, RuleResult
 export { MenuQueryHost } from '../../lib/host/MenuQueryHost';
 export { isRequestPeriodValue } from '../../features/log-lifecycle/requestPeriod';
 export { STAGE_LABEL, GATE_LABEL } from '../../features/log-lifecycle/contracts';
+export { VF_EXCEPTIONS } from '../../features/log-lifecycle/VfReview.types';
+export type { VfBinding, VfChoice, VfDecision, VfDetail, VfException, VfFilter, VfFollowup, VfFrozenDecision, VfReview, VfRow, VfTarget } from '../../features/log-lifecycle/VfReview.types';

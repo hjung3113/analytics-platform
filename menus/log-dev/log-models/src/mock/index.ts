@@ -1,14 +1,15 @@
 import { type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
-import { defineMockAction, defineMockEndpoint, MockActionInvalid, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
+import { defineMockAction, defineMockEndpoint, MockActionInvalid, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, models, projects, requests, rounds, rules, resetLifecycle as resetFixtures } from './fixtures';
 import { ISSUE_ACTIONS, ISSUE_READS, handleIssueAction, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
 import { readHierarchy, validateHierarchy } from './hierarchy';
+import { handleVfCommand, isVfCommand, readVfReview, resetVfReview, validateVfRead } from './vf-review/model';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
-export function resetLifecycle() { resetFixtures(); resetIssues(); }
+export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); }
 
 type Params = Record<string, unknown>;
 function page<T>(rows: T[], params: Params) { const start = Number(params.page ?? 0) * Number(params.pageSize ?? 25); return { rows: rows.slice(start, start + Number(params.pageSize ?? 25)), total: rows.length }; }
@@ -43,8 +44,9 @@ function sourceTarget(ruleResultId: unknown) {
   const round = roundOf(request?.roundId);
   return rule && round ? { rule, round } : null;
 }
-function read(name: string, p: Params, actor: string): unknown {
+function read(name: string, p: Params, actor: RoleId): unknown {
   if (name === 'diagnostics' || name === 'diagnosticItem') return readDiagnostics(name, p, actor);
+  if (name === 'vfReviewItems') return readVfReview(p, actor);
   if (name === 'hierarchy') return readHierarchy(p, actor);
   if (ISSUE_READS.has(name)) return readIssues(name, p, actor, rounds);
   if (name === 'queueStatus') return { runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 22, toHour: 6 }, weekendAllDay: true }, immediateLimit: 5, serverAt: '2026-11-07T00:30:00Z', withinWindow: true };
@@ -118,6 +120,7 @@ function read(name: string, p: Params, actor: string): unknown {
   return null;
 }
 export const logLifecycleMock: readonly AnyMockEndpoint[] = Object.entries(endpoints).map(([name, spec]) => defineMockEndpoint(spec, { mart: false, validate: ({ params }) => {
+  if (name === 'vfReviewItems') return validateVfRead(params);
   if (name === 'hierarchy') return validateHierarchy(params);
   if (ISSUE_READS.has(name)) return validateIssueRead(name, params, isUuid);
   if (name === 'diagnostics' && params.ruleResultId !== undefined && (typeof params.ruleResultId !== 'string' || !isUuid(params.ruleResultId))) return 'ruleResultId must be UUID';
@@ -128,7 +131,8 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = Object.entries(endpo
 export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(actions).map(([name, spec]) => defineMockAction(spec, {
   version: ({ input }) => name === 'gateDecide' ? findProject(roundOf(input.roundId)?.projectId)?.version ?? null : name === 'requestCancel' ? requestOf(input.id)?.version ?? null : name === 'roundClose' ? roundOf(input.id)?.version ?? null : findProject(input.id)?.version ?? null,
   validate: input => ISSUE_ACTIONS.has(name) ? validateIssueAction(name, input) : ['projectSetStage', 'projectReopen', 'requestCancel', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [],
-  handle: ({ input, actor }) => {
+  handle: ({ input, actor, idempotencyKey }) => {
+    if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);
     if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, rounds, [...rules, ...opinionRules]);
     if (name === 'projectCreate') {
       const model = models.find(m => m.id === input.modelId); if (!model || (model.project && !['completed','cancelled'].includes(model.project.stage))) throw new MockActionInvalid([field('modelId', model ? 'open_project_exists' : 'not_found')]);
