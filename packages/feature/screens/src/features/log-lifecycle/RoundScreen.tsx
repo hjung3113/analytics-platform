@@ -16,6 +16,7 @@ import { Diagnostics } from './Diagnostics';
 import { diagnosticCopy } from './Diagnostics.messages';
 import { pageCopy } from './messages';
 import { VfReviewPanel, VfWithdrawn, overviewOf, useVfAccess, withdrawal } from './VfReviewPanel';
+import { useVfWriteController } from './VfWriteController';
 import { vfCopy } from './VfReview.messages';
 import type { VfOverview, VfReview } from './VfReview.types';
 
@@ -121,6 +122,12 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const vfScope = JSON.stringify(vfTarget);
   const vfTabOpen = view === 'vf-review' && canReadVf;
   const vfAccess = useVfAccess(vfScope, vfTabOpen);
+  // The VF draft and write owner lives in this Round workbench, like the Gate write owner. Its generation is the session,
+  // Workspace, Round, request, attempt and access epoch; a withdrawal ends the epoch, and leaving the Round unmounts it.
+  const vfWrites = useVfWriteController({
+    api, target: vfTarget, sessionGeneration: props.sessionGeneration ?? props.actorId, workspaceId: props.workspaceId ?? 'default',
+    epoch: vfAccess.epoch, onWithdraw: vfAccess.withdraw,
+  });
   // Outside the VF tab one small protected read feeds the badge and summaries; inside it they show the tab's own answer, so
   // they always match the table. Leaving the tab re-enables this read, which then starts with no prior answer.
   const vfSummaryOn = canReadVf && !vfTabOpen && !vfAccess.withdrawn;
@@ -180,11 +187,13 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const canShowGate = props.canGate === true;
   const overlay = registering || closing || issueComposing;
   const vfReview = vfAccess.withdrawn ? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
-    <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui}
+    <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui} writes={vfWrites}
       target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo}
       ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} drawerAvailable={!overlay}
+      QueueReturnLink={props.QueueReturnLink}
       onItem={openVfItem} onOpenRule={openVfRule} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
+    {vfWrites.slot}
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       <FieldList layout="inline"><FieldRow label={pageCopy.software}>{project.softwareLabel ?? pageCopy.unassigned}</FieldRow><FieldRow label={pageCopy.attempt}><span aria-label="선택 시도 서버 판정" className="inline-flex flex-wrap items-center gap-1">{attempt ? <><span>시도 #{attempt.attemptNo}<span className="font-mono text-xs" title={requestId}> · 요청 {requestId.slice(0, 8)}</span></span><StateBadge value={attempt.verdict ?? 'none'} /></> : pageCopy.noCompletedAttempt}</span></FieldRow><FieldRow label={pageCopy.latestExecution}><ReadView query={latest}>{() => latest.data?.rows.length ? <ReadView query={latestDetail}>{() => <span aria-label="최신 실행 상태" className="text-xs text-text-secondary">{latestAttempt ? `시도 #${latestAttempt.attemptNo} · ` : ''}{STATE_LABEL[latest.data?.rows[0]?.state ?? ''] ?? pageCopy.unknownState} · <FeatureTimestamp at={latestAttempt?.endedAt ?? latest.data?.rows[0]?.createdAt} notation="summary" />{attempt?.outcome === 'succeeded' && latestAttempt?.id !== attempt.id ? ` · ${pageCopy.completedResult(attempt.attemptNo)}` : ''}</span>}</ReadView> : pageCopy.noRequests}</ReadView></FieldRow></FieldList>
       <span aria-label="Gate 상태" className="inline-flex items-center gap-1 text-xs">{pageCopy.gate}<GateBadge decision={r.gateDecisions.at(-1)?.decision} /></span>

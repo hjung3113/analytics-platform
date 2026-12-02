@@ -106,9 +106,17 @@ const ui: Presentation = {
   trust: (reasons, completedAt) => completedAt ? <DataTrustIndicator summary wrap showWithoutTrust trust={null} assessments={reasons.length ? [{ kind: 'coverage', state: 'unknown', reason: 'check_failed', detail: reasons.join(', ') }] : []} /> : null,
 };
 
+const adapterEpochs = new WeakMap<object, number>();
+let nextAdapterEpoch = 1;
+function adapterEpoch(adapter: object): number {
+  let id = adapterEpochs.get(adapter);
+  if (id === undefined) { id = nextAdapterEpoch++; adapterEpochs.set(adapter, id); }
+  return id;
+}
+
 export default function LifecyclePage({ params = {} }: PageProps) {
   const platform = usePlatform();
-  const { page, pageParam, setPage, navigate, linkTo, can, user, revision } = platform;
+  const { page, pageParam, setPage, navigate, linkTo, can, user, revision, adapter, returnOrigin } = platform;
   // Instants in the viewer's zone through the Kernel notation; `list` also takes the run window's zone for the server time (#2587).
   // The request-period inputs use the same zone as `list`: the Kernel default, the runtime zone.
   const notation = useTimeNotation();
@@ -126,9 +134,14 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   // The first session/revision this page instance saw; a later one means the screen was replaced under the user.
   const firstSession = useRef(`${user.id}:${revision}`);
   const replaced = firstSession.current !== `${user.id}:${revision}`;
-  const props = useMemo<ScreenProps>(() => ({ api, ui, state: Object.fromEntries(page), setState: patch => setPage(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v ?? null]))), actorId: user.id, canProject: can(PROJECT_MANAGE), canRound: can(ROUND_MANAGE), canGate: can(GATE_DECIDE), canContribute: can(ISSUE_CONTRIBUTE), canLink: can(ISSUE_LINK), selection: pageParam('request') ?? undefined, setSelection: id => setPage({ request: id ?? null }),
+  const sessionGeneration = `${adapterEpoch(adapter)}:${revision}:${user.id}`;
+  const origin = returnOrigin();
+  const originPath = origin.accepted ? new URL(origin.href, 'https://host.invalid').pathname : '';
+  const queueReturnHref = origin.accepted && /\/(?:log-my-queue|my-queue)$/u.test(originPath) ? origin.href : null;
+  const props = useMemo<ScreenProps>(() => ({ api, ui, state: Object.fromEntries(page), setState: patch => setPage(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v ?? null]))), actorId: user.id, sessionGeneration, workspaceId: 'default', canProject: can(PROJECT_MANAGE), canRound: can(ROUND_MANAGE), canGate: can(GATE_DECIDE), canContribute: can(ISSUE_CONTRIBUTE), canLink: can(ISSUE_LINK), selection: pageParam('request') ?? undefined, setSelection: id => setPage({ request: id ?? null }),
+    ...(queueReturnHref ? { QueueReturnLink: ({ children }) => <PlatformLink href={queueReturnHref}>{children}</PlatformLink> } : {}),
     // The RuleSet history of the validation rules menu (#1496); a registry without that menu shows the name without a link.
-    RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, can, pageParam, setPage, linkTo]);
+    RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, queueReturnHref, can, pageParam, setPage, linkTo]);
   const projectId = params.projectId;
   const roundId = params.roundId;
   const selection = pageParam('request');
