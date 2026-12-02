@@ -4,12 +4,12 @@
 //           contract-schemas JSON Schema artifacts, whose drift the package test catches, and drizzle-kit migration snapshots), snapshots,
 //           lockfiles (EXCLUDED) and release
 //           mechanical changes (isReleaseMechanical: package.json changing only its version or ap.sdk line, deleted SDK or menu change fragments)
-//           excluded → fails unless the PR body has a `Size: <who> — <reason>` line (the lead's judgment that the change is simple
+//           excluded → fails unless the PR body has a `Size: <who> — <reason>` line (the lane's or lead's judgment that the change is simple
 //           or low regression risk) or the PR carries the owner's `owner-ok:size` label.
 //   rounds  the PR's branch has had more than MAX_PUSHES pull_request runs of ci.yml (open + two fix rounds; superseded and cancelled runs
-//           count, a force-push does not erase them) → fails unless the PR body has a `Round cap: <who> — <rewrite | revert | split | 질문 #n>` line.
+//           count, a force-push does not erase them) → fails unless the PR body has a `Round cap: <who> — <rewrite | revert | split | fix | 질문 #n>` line.
 //           A commit whose title fixes review round 2 or later (`리뷰 2회차`, `review round 2`) is an unreviewed third round at any push
-//           count → fails unless that line is the lead's or the owner's (`Round cap: lead — …` / `Round cap: owner — …`).
+//           count → fails unless that line is the lane's, the lead's or the owner's (`Round cap: lane|lead|owner — …`).
 //   scope   every issue the PR closes (`Closes|Fixes|Resolves #n` in the body, or `type(#n)` in the title) must be listed in `## 범위` of
 //           an open release: any `.planning/releases/v<semver>.md` on the base branch whose `v<semver>` tag does not exist yet (#3377; two
 //           releases overlap until the older one is tagged, so the scope is the union of their sections) → fails unless the PR carries
@@ -46,7 +46,7 @@ export const EXCLUDED = /((^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$
 const ROUND_LINE = /^[ \t]*Round cap:[ \t]*(\S.*)$/m;
 // Fix commits name the review round they answer; round 2 is the last reviewed one (PROFILE §Review rounds).
 const LATE_FIX = /리뷰\s*(\d+)\s*회차|\breview round (\d+)\b/i;
-const DECIDER = /^(?:lead|owner)\s*—/;
+const DECIDER = /^(?:lane|lead|owner)\s*—/;
 const SIZE_LINE = /^[ \t]*Size:[ \t]*(\S.*)$/m;
 // The PR that introduced the docs line; its merge time is when the rule starts.
 export const DOCS_LINE_FROM_PR = 3135;
@@ -220,7 +220,7 @@ export function summarize({ size, rounds, scope, budget, labelEvents, releaseFil
   const mark = (ok) => (ok ? 'ok' : 'FAIL');
   const rows = [
     `| size | ${mark(size.ok)} | ${size.lines} lines, ${size.files} files (cap ${MAX_LINES}/${MAX_FILES}; ${size.excluded} generated/snapshot/lockfile/release-mechanical excluded)${size.waived ? (labelsNote(size)) : ''} |`,
-    `| rounds | ${mark(rounds.ok)} | ${rounds.pushes} pushes (cap ${MAX_PUSHES} without an answer)${rounds.answer ? `, Round cap: ${rounds.answer}` : rounds.over ? ', no `Round cap:` line in the PR body' : ''}${rounds.lateFixes?.length ? `; fix after review round 2${DECIDER.test(rounds.answer ?? '') ? '' : ' needs \`Round cap: lead — …\`'}: ${rounds.lateFixes.map((t) => `«${t.replaceAll('|', '\\|')}»`).join(', ')}` : ''} |`,
+    `| rounds | ${mark(rounds.ok)} | ${rounds.pushes} pushes (cap ${MAX_PUSHES} without an answer)${rounds.answer ? `, Round cap: ${rounds.answer}` : rounds.over ? ', no `Round cap:` line in the PR body' : ''}${rounds.lateFixes?.length ? `; fix after review round 2${DECIDER.test(rounds.answer ?? '') ? '' : ' needs \`Round cap: lane|lead — …\`'}: ${rounds.lateFixes.map((t) => `«${t.replaceAll('|', '\\|')}»`).join(', ')}` : ''} |`,
     `| scope | ${mark(scope.ok)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.noSection ? `no \`## 범위\` in ${releases ?? 'any untagged release file'} on the base branch` : `missing from ${releases}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''} |`,
   ];
   if (docs) {
@@ -335,7 +335,8 @@ function selfTest() {
   assert.deepEqual(roundsVerdict(2, '', late).lateFixes, ['fix(#1): 리뷰 2회차 — b']);
   assert.equal(roundsVerdict(2, 'Round cap: lead — split: #9', late).ok, true);
   assert.equal(roundsVerdict(2, 'Round cap: owner — 질문 #3 answered: keep', late).ok, true);
-  assert.equal(roundsVerdict(2, 'Round cap: lane — fixed it', late).ok, false, 'only the lead or the owner answers a late fix');
+  assert.equal(roundsVerdict(2, 'Round cap: lane — rewrite: placement module', late).ok, true, 'the lane answers a late fix');
+  assert.equal(roundsVerdict(2, 'Round cap: worker — fixed it', late).ok, false, 'only the lane, the lead or the owner answers a late fix');
   assert.equal(roundsVerdict(2, '', ['fix(#1): 리뷰 3회차 — c']).ok, false);
   assert.equal(roundsVerdict(2, '', ['fix(#1): 리뷰2회차 c']).ok, false, 'spacing varies');
   assert.equal(roundsVerdict(2, '', ['fix(#1): review round 2 — c']).ok, false);
@@ -389,7 +390,7 @@ function selfTest() {
   assert.match(summarize({ size: sizeVerdict([f('a.ts', 401, 0)], [], 'Size: lead — simple'), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }), /\| size \| ok \| 401 lines.*Size: lead — simple \|/);
   assert.match(text, /\| rounds \| FAIL \| 4 pushes/);
   assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(2, '', ['fix(#1): 리뷰 2회차 — a|b']), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }),
-    /\| rounds \| FAIL \| 2 pushes .*; fix after review round 2 needs `Round cap: lead — …`: «fix\(#1\): 리뷰 2회차 — a\\\|b» \|/);
+    /\| rounds \| FAIL \| 2 pushes .*; fix after review round 2 needs `Round cap: lane\\|lead — …`: «fix\(#1\): 리뷰 2회차 — a\\\|b» \|/);
   assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(2, 'Round cap: lead — split: #9', ['fix(#1): 리뷰 2회차 — a']), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }),
     /\| rounds \| ok \| .*Round cap: lead — split: #9; fix after review round 2: «fix\(#1\): 리뷰 2회차 — a» \|/);
   assert.match(text, /\| scope \| FAIL \| closes #1; missing from v0\.44\.0\.md: #1/);
