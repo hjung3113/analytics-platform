@@ -2348,4 +2348,205 @@ describe('Configuration target state rewrite', () => {
     expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationTreeEndpoint.id)).toHaveLength(1);
     expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationPivotEndpoint.id)).toHaveLength(0);
   });
+
+  it('RWFIX2-1 recovers history when switching from equipment axis with denied pivot to item axis', async () => {
+    openTrend(true);
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) return ok(windowPage(params as TreeParams, 3, treeUnits));
+      if (endpoint === configurationPivotEndpoint.id) return { ...ok(null), outcome: 'forbidden' };
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(trendPanel()?.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
+    expect(trendPanel()?.querySelector('[data-lane-scroll]')).toBeNull();
+    menuQuery.mockClear();
+
+    await act(async () => platform.setPage({ axis: null }));
+    await awaitHistory();
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationPivotEndpoint.id)).toHaveLength(0);
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationHistoryEndpoint.id).map(([request]) => request.params))
+      .toEqual([{ itemId, equipment: treeUnits }]);
+  });
+
+  it('RWFIX2-2 keeps history blocked (fail closed) on item-to-equipment switch while enabled tree holds forbidden, then recovers with pivot units once tree access returns', async () => {
+    openTrend(false);
+    let treeDenied = true;
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        return treeDenied ? { ...ok(null), outcome: 'forbidden' } : ok(windowPage(params as TreeParams, 3, treeUnits));
+      }
+      if (endpoint === configurationPivotEndpoint.id) return pivot(params, pivotUnits);
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(trendPanel()?.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
+    expect(trendPanel()?.querySelector('[data-lane-scroll]')).toBeNull();
+
+    menuQuery.mockClear();
+    await act(async () => platform.setPage({ axis: 'equipment' }));
+    await vi.waitFor(() => expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationPivotEndpoint.id)).toHaveLength(1));
+    await settleQueries();
+    // Lead decision B: tree is still enabled on equipment axis and currently holds forbidden, so history stays blocked.
+    // The SDK outcome view offers no Retry for forbidden (components.md §19: Retry only for retryable: true),
+    // so the page re-asks the tree through a page-key change; state.source stays 'tree' (target-state.test.ts).
+    expect(trendPanel()?.textContent).toContain('이 Scope에 접근 권한이 없습니다');
+    expect(trendPanel()?.querySelector('[data-lane-scroll]')).toBeNull();
+    expect(trendPanel()?.querySelector('[data-outcome-retry]')).toBeNull();
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationHistoryEndpoint.id)).toHaveLength(0);
+
+    treeDenied = false;
+    menuQuery.mockClear();
+    await act(async () => platform.setPage({ status: 'diff' }));
+    await awaitHistory();
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationTreeEndpoint.id)).toHaveLength(1);
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationHistoryEndpoint.id).map(([request]) => request.params))
+      .toEqual([{ itemId, equipment: pivotUnits }]);
+  });
+
+  it('RWFIX2-3 clears history and HW Time on equipment axis when pivot exceeds item limit and fallback tree returns forbidden', async () => {
+    openTrend(true);
+    registerLentPanel('hw-time/trend', SourceTrend);
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        const treeParams = params as TreeParams;
+        return treeParams.q === 'fallback denied' ? { ...ok(null), outcome: 'forbidden' } : ok(windowPage(treeParams, 3, treeUnits));
+      }
+      if (endpoint === configurationPivotEndpoint.id) {
+        return (params as TreeParams).q === 'fallback denied' ? ok({ over: true, count: 201 }) : pivot(params, treeUnits);
+      }
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      if (endpoint === configurationLendingEndpoint.id) return ok(lendingFixture(params as LendingParams));
+      return providedSource();
+    });
+    await render(menuQuery);
+    await awaitHistory();
+    await vi.waitFor(() => expect(sourceResult(liveSlot)).toBe('linked motion'));
+    menuQuery.mockClear();
+
+    await searchFor('fallback denied');
+    await vi.waitFor(() => expect(trendPanel()?.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
+    expect(trendPanel()?.querySelector('[data-lane-scroll]')).toBeNull();
+    expect(hwTimeSlot(liveSlot)).toBeNull();
+    expect(menuQuery.mock.calls.filter(([request]) =>
+      request.endpoint === configurationHistoryEndpoint.id
+      || request.endpoint === configurationLendingEndpoint.id
+      || request.endpoint === sourceRuns.id,
+    )).toHaveLength(0);
+  });
+
+  it('RWFIX2-4 updates history recovery action when an equal refusal gains newly verified evidence', async () => {
+    openTrend(false);
+    let factsAvailable = false;
+    const listEquipmentFacts = vi.fn(async () => {
+      if (!factsAvailable) throw new Error('facts unavailable');
+      return {
+        version: 'facts:1',
+        items: treeUnits.map(equipmentId => ({ equipmentId, room: 'PHOTO', axes: {} })),
+      };
+    });
+    const menuQuery = vi.fn(async ({ endpoint }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        return {
+          outcome: 'timeout',
+          data: null,
+          trust: null,
+          assessments: [],
+          correlationId: 'same-refusal-id',
+          message: 'Read timed out',
+          recovery: { affectedEquipmentIds: ['PHOTO0108'], authorizedEquipmentIds: ['PHOTO0103', 'PHOTO0108'] },
+        };
+      }
+      return ok(null);
+    });
+    const session = testSession(['analytics:view']);
+    const adapter = testAdapter({
+      session: () => session,
+      validateScope: async () => ({ status: 'valid', grantedRooms: ['PHOTO'] }),
+      menuQuery,
+      listEquipmentFacts,
+    });
+    await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <Configuration /><DraftProbe />
+    </PlatformProvider></I18nProvider>));
+    await settleQueries();
+
+    await vi.waitFor(() => expect(trendPanel()?.textContent).toContain('시간이 초과'));
+    expect(host.querySelector<HTMLElement>('[data-dock-panel="matrix"]')?.textContent).not.toContain('이 1대 빼고 다시 조회');
+    expect(trendPanel()?.textContent).not.toContain('이 1대 빼고 다시 조회');
+
+    factsAvailable = true;
+    await searchFor('verify-evidence');
+    await vi.waitFor(() => {
+      expect(host.querySelector<HTMLElement>('[data-dock-panel="matrix"]')?.textContent).toContain('이 1대 빼고 다시 조회');
+      expect(trendPanel()?.textContent).toContain('이 1대 빼고 다시 조회');
+    });
+  });
+
+  it('RWFIX2-5 keeps Retry targeting the displayed pivot timeout while fallback tree is still pending', async () => {
+    openTrend(true);
+    const heldTree = delayedAnswer();
+    let pivotCalls = 0;
+    const menuQuery = vi.fn(async ({ endpoint }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) return heldTree.promise;
+      if (endpoint === configurationPivotEndpoint.id) {
+        pivotCalls += 1;
+        return pivotCalls === 1 ? timeout : ok({ over: true, count: 201 });
+      }
+      return ok(null);
+    });
+    await render(menuQuery);
+    const retry = await vi.waitFor(() => {
+      const button = trendPanel()?.querySelector<HTMLButtonElement>('[data-outcome-retry]');
+      expect(button).toBeTruthy();
+      return button!;
+    });
+
+    menuQuery.mockClear();
+    await act(async () => retry.click());
+    await vi.waitFor(() => expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationPivotEndpoint.id)).toHaveLength(1));
+    await settleQueries();
+    // Pivot returned over: true while tree is still pending; history still shows the pivot timeout and Retry.
+    const secondRetry = trendPanel()?.querySelector<HTMLButtonElement>('[data-outcome-retry]');
+    expect(secondRetry).toBeTruthy();
+
+    menuQuery.mockClear();
+    await act(async () => secondRetry!.click());
+    await vi.waitFor(() => expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationPivotEndpoint.id)).toHaveLength(1));
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationTreeEndpoint.id)).toHaveLength(0);
+  });
+
+  it('RWFIX2-6 retries the refused tree (state.source) rather than the active equipment axis when pivot is held after item-to-equipment switch', async () => {
+    openTrend(false);
+    let treeRefused = true;
+    const heldPivot = delayedAnswer();
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        return treeRefused ? timeout : ok(windowPage(params as TreeParams, 3, treeUnits));
+      }
+      if (endpoint === configurationPivotEndpoint.id) return heldPivot.promise;
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(trendPanel()?.querySelector('[data-outcome-retry]')).toBeTruthy());
+
+    menuQuery.mockClear();
+    await act(async () => platform.setPage({ axis: 'equipment' }));
+    await vi.waitFor(() => expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationPivotEndpoint.id)).toHaveLength(1));
+    const retry = trendPanel()?.querySelector<HTMLButtonElement>('[data-outcome-retry]');
+    expect(retry).toBeTruthy();
+
+    treeRefused = false;
+    menuQuery.mockClear();
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationTreeEndpoint.id)).toHaveLength(1));
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationPivotEndpoint.id)).toHaveLength(0);
+
+    await act(async () => heldPivot.resolve(pivot({ offset: 0 }, pivotUnits)));
+    await awaitHistory();
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationHistoryEndpoint.id).map(([request]) => request.params))
+      .toEqual([{ itemId, equipment: pivotUnits }]);
+  });
 });

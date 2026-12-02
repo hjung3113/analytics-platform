@@ -12,7 +12,7 @@ import { configurationPanels } from '../panels';
 import { COMPARISON_OPTIONS, HW_TIME_COMPARISON_ID, HW_TIME_PANEL_ID, useHwTimePanels } from './heldTrend';
 import { TrendPanel } from './TrendPanel';
 import { TargetStateView } from './TargetStateView';
-import type { TargetState } from './target-state';
+import type { TargetSource, TargetState } from './target-state';
 
 const { matrix, trend } = configurationPanels;
 const PRESETS: PanelWorkspacePreset[] = [{ id: 'comparison', label: MESSAGES.title, layout: { type: 'group', panels: [matrix.id], active: matrix.id } }];
@@ -27,7 +27,7 @@ function HwTimeComparison({ values, time, badge, waiting, reason, state, retryTa
   waiting: boolean;
   reason: string | null;
   state: TargetState;
-  retryTarget: () => void;
+  retryTarget: (source: TargetSource) => void;
   follow?: () => void;
   close: () => void;
 }) {
@@ -126,7 +126,7 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
   itemId: string | null;
   params: CompareParams;
   state: TargetState;
-  retryTarget: () => void;
+  retryTarget: (source: TargetSource) => void;
   children: (actions: TrendActions) => ReactNode;
 }) {
   const { pageParam, resolveLink, setPage, session, revision, global } = usePlatform();

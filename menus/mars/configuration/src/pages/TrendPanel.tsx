@@ -9,7 +9,7 @@ import { MESSAGES } from '../messages';
 import { configurationPanels } from '../panels';
 import type { Message } from './comparison';
 import { TargetStateView } from './TargetStateView';
-import { targetEquipment, type TargetState } from './target-state';
+import { targetEquipment, type TargetSource, type TargetState } from './target-state';
 import { historyColors, historyPoints, MISSING, NEUTRAL, pointsOnDays, REFERENCE, timelineModel, trendSwatches } from './trend-model';
 
 const TREND_TICK_SPACING = 72;
@@ -85,7 +85,7 @@ function validHistory(data: ConfigHistory, equipment: readonly string[], period:
 }
 
 export function TrendPanel({ itemId, params, state, retryTarget, close }: {
-  itemId: string; params: CompareParams; state: TargetState; retryTarget: () => void; close: () => void;
+  itemId: string; params: CompareParams; state: TargetState; retryTarget: (source: TargetSource) => void; close: () => void;
 }) {
   const m = useMessages(MESSAGES);
   const period = historyPeriod(useQueryContext());

@@ -12,7 +12,7 @@ import { EquipmentAxisTable, itemFromEquipment, validEquipmentResult } from './E
 import { distribution, distributionText, PrimaryChip, RowStatus, valueMeaning, valueTone, type Message } from './comparison';
 import { referenceOutsideSet } from './draft-guard';
 import { TargetStateView } from './TargetStateView';
-import { selectTargetSource, targetEquipment, type TargetInput, type TargetState } from './target-state';
+import { targetEquipment, type TargetInput, type TargetSource, type TargetState } from './target-state';
 import { useTargetState } from './useTargetState';
 
 const SEGMENTS = ['bg-chart-series-1', 'bg-chart-series-2', 'bg-chart-series-3', 'bg-chart-series-4'];
@@ -180,13 +180,13 @@ function checkedPivot(response: QueryState<PivotResult>['response'], params: Piv
   if (response?.outcome === 'empty') {
     const data: unknown = response.data;
     if (data != null && (typeof data !== 'object' || !('equipment' in data) || !Array.isArray(data.equipment))) {
-      return { ...response, outcome: 'error', data: null };
+      return { ...response, outcome: 'error', data: null, recovery: undefined };
     }
     return response;
   }
   if (response?.outcome !== 'ok') return response;
   if (!response.data || !validEquipmentResult(response.data, params)) {
-    return { ...response, outcome: 'error', data: null };
+    return { ...response, outcome: 'error', data: null, recovery: undefined };
   }
   return response.data.count === 0 ? { ...response, outcome: 'empty' } : response;
 }
@@ -207,12 +207,12 @@ function useItemAxisTools(owner: string, conditions: string, swapped: boolean) {
 }
 
 const valueOf = (node: TreeRow, column: MatrixColumn) => node.item?.values[column.id]?.value ?? null;
-function Comparison({ params, swapped, hideSame, itemTools, state, contextKey, rawFiltersKey, dispatchTarget, retryMatrix, retryTarget, onRejectedRef, onRejectedFilters, m, openTrend, followSelection, reason, matrixRoot }: {
+function Comparison({ params, swapped, hideSame, itemTools, state, contextKey, rawFiltersKey, dispatchTarget, retrySources, retryTarget, onRejectedRef, onRejectedFilters, m, openTrend, followSelection, reason, matrixRoot }: {
   params: PivotParams; swapped: boolean; hideSame: boolean; itemTools: ReturnType<typeof useItemAxisTools>;
   state: TargetState; contextKey: string; rawFiltersKey: string;
   dispatchTarget: Dispatch<TargetInput>;
-  retryMatrix: RefObject<(() => void) | null>;
-  retryTarget: () => void;
+  retrySources: RefObject<Record<TargetSource, () => void> | null>;
+  retryTarget: (source: TargetSource) => void;
   onRejectedRef: (contextKey: string, ref: string) => void;
   onRejectedFilters: (contextKey: string, rawFiltersKey: string) => void;
   m: Message;
@@ -271,26 +271,27 @@ function Comparison({ params, swapped, hideSame, itemTools, state, contextKey, r
   }, [response, selectedId]);
   const axis = swapped ? 'equipment' : 'item';
   const treeAnswer = query.showingPrevious ? null : response;
-  const targetSource = selectTargetSource(axis, treeAnswer, checkedResponse);
-  const answer = targetSource === 'tree' ? treeAnswer : checkedResponse;
   useLayoutEffect(() => {
-    dispatchTarget({ contextKey, answer });
-  }, [contextKey, axis, answer, dispatchTarget]);
-
-  const refetchMatrix = targetSource === 'tree' ? query.refetch : pivotQuery.refetch;
-  useLayoutEffect(() => {
-    retryMatrix.current = refetchMatrix;
-    return () => { retryMatrix.current = null; };
-  }, [retryMatrix, refetchMatrix]);
+    dispatchTarget({ contextKey, axis, tree: treeAnswer, pivot: checkedResponse });
+  }, [contextKey, axis, treeAnswer, checkedResponse, dispatchTarget]);
 
   useLayoutEffect(() => {
-    if (answer?.outcome !== 'error') return;
-    if (answer.message === REF_OUTSIDE_CONTEXT && params.ref !== undefined) {
+    retrySources.current = { tree: query.refetch, pivot: pivotQuery.refetch };
+    return () => { retrySources.current = null; };
+  }, [retrySources, query.refetch, pivotQuery.refetch]);
+
+  const currentRejection = state.kind === 'refused'
+    && (state.source === 'tree' ? treeAnswer : checkedResponse) === state.response
+    ? state.refusal
+    : null;
+  useLayoutEffect(() => {
+    if (currentRejection?.outcome !== 'error') return;
+    if (currentRejection.message === REF_OUTSIDE_CONTEXT && params.ref !== undefined) {
       onRejectedRef(contextKey, params.ref);
-    } else if (answer.message === FILTER_OUTSIDE_CONTEXT) {
+    } else if (currentRejection.message === FILTER_OUTSIDE_CONTEXT) {
       onRejectedFilters(contextKey, rawFiltersKey);
     }
-  }, [answer, contextKey, onRejectedRef, onRejectedFilters, params.ref, rawFiltersKey]);
+  }, [currentRejection, contextKey, onRejectedRef, onRejectedFilters, params.ref, rawFiltersKey]);
 
   const resolved = targetEquipment(state);
   const matrixBlocked = state.kind === 'too_few' || state.kind === 'too_large';
@@ -419,8 +420,8 @@ export default function Configuration() {
   const contextKey = JSON.stringify([projectedContextKey, scopeValidationId]);
   const { state, dispatch: dispatchTarget } = useTargetState(contextKey);
   const resolvedEquipment = targetEquipment(state);
-  const retryMatrix = useRef<(() => void) | null>(null);
-  const retryTarget = useCallback(() => retryMatrix.current?.(), []);
+  const retrySources = useRef<Record<TargetSource, () => void> | null>(null);
+  const retryTarget = useCallback((source: TargetSource) => { retrySources.current?.[source](); }, []);
   const [rejections, setRejections] = useState<RejectedKeys>(() => emptyRejections(contextKey));
   const activeRejections = rejections.contextKey === contextKey ? rejections : emptyRejections(contextKey);
   const onRejectedRef = useCallback((key: string, ref: string) => {
@@ -518,7 +519,7 @@ export default function Configuration() {
     content = <PageKeyWarning sentences={validation.sentences} onRecover={validation.recover} />;
   } else content = <ConfigurationWorkspace itemId={trendItem} params={params} state={state} retryTarget={retryTarget}>
     {actions => <Comparison key={`matrix:${identity}`} params={params} swapped={swapped} hideSame={pageParam('hideSameCols') === '1'} itemTools={tools}
-      state={state} contextKey={contextKey} rawFiltersKey={rawFiltersKey} dispatchTarget={dispatchTarget} retryMatrix={retryMatrix} retryTarget={retryTarget}
+      state={state} contextKey={contextKey} rawFiltersKey={rawFiltersKey} dispatchTarget={dispatchTarget} retrySources={retrySources} retryTarget={retryTarget}
       onRejectedRef={onRejectedRef} onRejectedFilters={onRejectedFilters} m={m} {...actions} />}
   </ConfigurationWorkspace>;
   return <PlatformPage layout="fill" notice={legacyNotice} contextExtension={<Conditions m={m} equipment={resolvedEquipment} />}
