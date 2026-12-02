@@ -1,0 +1,520 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { AlertTriangle, Check, Clock3, Minus, X } from 'lucide-react';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle, Button, Callout, DecisionReasonField, FieldList, FieldRow, StatusBadge, type Tone, useImeEnterGuard,
+} from '@ap/ui';
+import { FeatureTimestamp } from '../../components/FeatureTimestamp';
+import type { LifecycleApi, ReadState, ScreenProps, WriteResult } from './contracts';
+import { WriteError } from './presentation';
+import { vfReasonTooLong, vfReasonValidationError } from './VfReviewConflict';
+import { vfCopy as copy } from './VfReview.messages';
+import type { VfFollowup, VfReference, VfReview, VfRow, VfTarget } from './VfReview.types';
+import type { VfFollowupWrite, VfWriteController } from './VfWriteController';
+
+const MISSING_PAGE_LIMIT = 100;
+const CURSOR_INVALID = 'cursor_invalid';
+
+export type VfFollowupBlock = 'denied' | 'hidden';
+
+const FOLLOWUP_STATE_META: Record<VfFollowup['state'], { tone: Tone; Icon: typeof Check }> = {
+  queued: { tone: 'info', Icon: Clock3 },
+  claimed: { tone: 'info', Icon: Clock3 },
+  succeeded: { tone: 'success', Icon: Check },
+  failed: { tone: 'danger', Icon: X },
+  expired: { tone: 'warning', Icon: AlertTriangle },
+  cancelled: { tone: 'neutral', Icon: Minus },
+};
+
+/** Computes creation block reasons for «검토 묶음 적용» and «재병합 요청» from one shared rule. */
+export function followupBlockedReasons({ roundOpen, hasOpen, includedCount }: {
+  roundOpen: boolean; hasOpen: boolean; includedCount: number;
+}): { openReason?: string; applyReason?: string } {
+  const closedReason = roundOpen ? undefined : copy.blockedClosed;
+  const openReason = closedReason ?? (hasOpen ? copy.blockedOpen : undefined);
+  const applyReason = openReason ?? (includedCount > 0 ? undefined : copy.blockedNoDecisions);
+  return {
+    ...(openReason ? { openReason } : {}),
+    ...(applyReason ? { applyReason } : {}),
+  };
+}
+
+type ReportHref = { href: string; external: boolean };
+
+/** A backslash or control character, which browsers normalise while parsing an HTTP(S) URL (`/\\host` → `//host`). */
+function unsafeUrlCharacter(raw: string): boolean {
+  for (const char of raw) {
+    const code = char.charCodeAt(0);
+    if (char === '\\' || code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * The Kernel's app-path rule (`isAppPath`/`hasDotSegment`, kernel `context/location.ts`), applied to a report path: no
+ * empty segment (`//` anywhere) and no raw or percent-encoded dot segment, because parsing folds `/..//host` into the
+ * path `//host`, which a browser reads as another origin. An undecodable segment fails closed.
+ */
+function plainAppPath(path: string): boolean {
+  if (!path.startsWith('/') || path.includes('//')) return false;
+  for (const segment of path.split('/')) {
+    let decoded: string;
+    try { decoded = decodeURIComponent(segment); } catch { return false; }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) return false;
+  }
+  return true;
+}
+
+/**
+ * Validates an approved resolver's URL the way the browser will resolve it. A relative candidate must be a plain app
+ * path (no backslash, control character, empty or dot segment) that still resolves to this app's origin and keeps its
+ * path; anything else must be an absolute `http(s):` URL. Raw `artifact:` locators and other schemes are never drawn as
+ * links.
+ */
+function approvedReportHref(resolve: ScreenProps['resolveVfReport'], ref: VfReference | null): ReportHref | null {
+  if (!resolve || !ref) return null;
+  const raw = resolve(ref)?.trim();
+  if (!raw || unsafeUrlCharacter(raw)) return null;
+  try {
+    if (raw.startsWith('/')) {
+      const [path = ''] = raw.split(/[?#]/);
+      if (!plainAppPath(path)) return null;
+      const origin = window.location.origin;
+      const parsed = new URL(raw, origin);
+      if (parsed.origin !== origin || parsed.pathname.startsWith('//')) return null;
+      return { href: `${parsed.pathname}${parsed.search}${parsed.hash}`, external: false };
+    }
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? { href: parsed.toString(), external: true } : null;
+  } catch {
+    return null;
+  }
+}
+
+function VfFollowupStateBadge({ entry }: { entry: VfFollowup }) {
+  const { tone, Icon } = FOLLOWUP_STATE_META[entry.state];
+  const label = entry.state === 'succeeded' && entry.unchanged
+    ? `${copy.requestState.succeeded} (${copy.unchanged})`
+    : copy.requestState[entry.state];
+  return <StatusBadge tone={tone}><Icon className="size-3" aria-hidden />{label}</StatusBadge>;
+}
+
+function VfReportControl({ reportRef, isApplySucceeded, resolveVfReport }: {
+  reportRef: VfReference | null; isApplySucceeded: boolean; resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
+}) {
+  if (!isApplySucceeded && !reportRef) return null;
+  const link = approvedReportHref(resolveVfReport, reportRef);
+  if (link) {
+    return <Button asChild variant="link" size="toolbar">
+      <a href={link.href} {...(link.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{copy.report}</a>
+    </Button>;
+  }
+  if (reportRef) {
+    return <span className="break-all font-mono text-xs text-text-secondary">{copy.reportRefUnavailable(reportRef.locator)}</span>;
+  }
+  return <span className="text-xs text-text-secondary">{copy.reportUnavailable}</span>;
+}
+
+function blockedFromQuery(query: ReadState<VfReview>): VfFollowupBlock | null {
+  if (query.denied) return 'denied';
+  return query.status === 'done' && !query.data ? 'hidden' : null;
+}
+
+type MissingPage = { rows: VfRow[]; nextCursor: string | null; verdictRevision: string | null; decisionSetDigest: string | null };
+
+function MissingPageRead({ api, params, onWithdraw, onPage, onError }: {
+  api: LifecycleApi; params: Record<string, unknown>;
+  onWithdraw(reason: VfFollowupBlock): void;
+  onPage(page: MissingPage): void;
+  onError(code?: string): void;
+}) {
+  const query = api.useRead<VfReview>('vfReviewItems', params);
+  const blocked = blockedFromQuery(query);
+  useLayoutEffect(() => { if (blocked) onWithdraw(blocked); }, [blocked, onWithdraw]);
+  const reported = useRef(false);
+  useEffect(() => {
+    if (blocked || reported.current) return;
+    if (query.status === 'done' && query.data) {
+      reported.current = true;
+      const { rows, nextCursor, verdictRevision, decisionSetDigest } = query.data;
+      onPage({ rows: rows.filter(row => row.reviewState === 'missing'), nextCursor, verdictRevision, decisionSetDigest });
+    } else if (query.status === 'error') {
+      reported.current = true;
+      onError(query.code);
+    }
+  }, [blocked, query.status, query.data, query.code, onPage, onError]);
+  return null;
+}
+
+export type VfMissingStatus = 'loading' | 'ready' | 'failed';
+type MissingState = { rows: VfRow[]; cursor?: string; status: VfMissingStatus; restarted: boolean; step: number };
+
+/**
+ * Pages through `exceptions: ['missing']` while the apply confirmation is open (API doc §Screen queries). Every page must
+ * answer the confirmation's own revision and decision set; another one makes the whole confirmation stale (review-final
+ * F2). It reports its status so the confirmation can submit only once the same projection's full list is shown.
+ */
+function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, decisionSetDigest, onStatus, onStale, onWithdraw }: {
+  api: LifecycleApi; target: VfTarget; missingCount: number; verdictRevision: string; decisionSetDigest: string;
+  onStatus(status: VfMissingStatus): void; onStale(): void; onWithdraw(reason: VfFollowupBlock): void;
+}) {
+  const [state, setState] = useState<MissingState>({ rows: [], status: 'loading', restarted: false, step: 0 });
+  const [stale, setStale] = useState(false);
+  const onPage = useCallback((page: MissingPage) => {
+    if (page.verdictRevision !== verdictRevision || page.decisionSetDigest !== decisionSetDigest) {
+      setStale(true);
+      return;
+    }
+    setState(old => {
+      const seen = new Set(old.rows.map(row => row.itemId));
+      const merged = [...old.rows, ...page.rows.filter(row => !seen.has(row.itemId))];
+      if (page.nextCursor) return { ...old, rows: merged, cursor: page.nextCursor, step: old.step + 1 };
+      return { ...old, rows: merged, status: 'ready' };
+    });
+  }, [verdictRevision, decisionSetDigest]);
+  const onError = useCallback((code?: string) => {
+    setState(old => {
+      if (old.cursor && code === CURSOR_INVALID && !old.restarted) {
+        return { rows: [], status: 'loading', restarted: true, step: old.step + 1 };
+      }
+      // An expired cursor is never retried: a second `cursor_invalid` fails with the cursor dropped, so the retry reads
+      // the list again from its first page (recheck R4).
+      if (code === CURSOR_INVALID) return { rows: [], status: 'failed', restarted: true, step: old.step };
+      return { ...old, status: 'failed' };
+    });
+  }, []);
+  const retryPage = () => setState(old => ({ ...old, status: 'loading', step: old.step + 1 }));
+  useLayoutEffect(() => { onStatus(state.status); }, [state.status, onStatus]);
+  useLayoutEffect(() => { if (stale) onStale(); }, [stale, onStale]);
+  const remaining = Math.max(0, missingCount - state.rows.length);
+  return <>
+    {state.status === 'loading' && !stale ? <MissingPageRead key={state.step} api={api}
+      params={{ ...target, exceptions: ['missing'], limit: MISSING_PAGE_LIMIT, ...(state.cursor ? { cursor: state.cursor } : {}) }}
+      onWithdraw={onWithdraw} onPage={onPage} onError={onError} /> : null}
+    {state.rows.map(row => <li key={`missing:${row.itemId}`}><span className="font-mono text-xs">{row.itemId}</span> · {copy.kindLabel[row.reviewKind]} · {copy.filters.missing}</li>)}
+    {remaining > 0 ? <li className="text-text-secondary">{copy.missingExcludedCount(remaining)}</li> : null}
+    {state.status === 'loading' ? <li role="status" className="text-text-secondary">{copy.missingLoading}</li> : null}
+    {state.status === 'failed' ? <li role="alert" className="flex flex-wrap items-center gap-2 text-text-danger-label">
+      {copy.missingFailed}
+      <Button type="button" size="toolbar" variant="secondary" onClick={retryPage}>{copy.retry}</Button>
+    </li> : null}
+  </>;
+}
+
+function followupErrorCode(result: WriteResult): string | undefined {
+  if (result.outcome === 'invalid') return result.fieldErrors[0]?.code;
+  if (result.outcome === 'error' && result.message === 'idempotency_key_reuse') return 'idempotency_key_reuse';
+  return undefined;
+}
+
+function FollowupFeedback({ write, projectionNotice, canRequestFollowup, pending, onRetry }: {
+  write: VfFollowupWrite | null;
+  projectionNotice: VfFollowup['kind'] | null;
+  canRequestFollowup: boolean;
+  pending: boolean;
+  onRetry(): void;
+}) {
+  if (projectionNotice) {
+    return <Callout tone="amber" size="compact">{projectionNotice === 'apply' ? copy.changedApply : copy.changedProjection}</Callout>;
+  }
+  if (!write) return null;
+  const { result, operation, refused } = write;
+  // The latest read decides whether a same-request recheck may be sent: without the follow-up right, none is (F4).
+  const rightNote = canRequestFollowup ? null : <p className="text-xs text-text-secondary">{copy.followupRecheckRefused}</p>;
+  if (result.outcome === 'unknown') {
+    const activeRefusal = refused && !canRequestFollowup ? refused : null;
+    return <div role="status" className="grid gap-2">
+      {activeRefusal ? <WriteError result={activeRefusal} /> : null}
+      {rightNote}
+      <WriteError result={result} onRetry={onRetry} retryDisabled={pending || !canRequestFollowup} />
+    </div>;
+  }
+  switch (followupErrorCode(result)) {
+    case 'projection_changed':
+      return <Callout tone="amber" size="compact">{operation.op === 'create' && operation.kind === 'apply' ? copy.changedApply : copy.changedProjection}</Callout>;
+    case 'illegal_transition':
+      return <p role="alert" className="text-xs text-text-danger-label">{copy.cancelIllegalTransition}</p>;
+    case 'no_applicable_decisions':
+      return <p role="alert" className="text-xs text-text-danger-label">{copy.blockedNoDecisions}</p>;
+    case 'followup_already_open':
+      return <p role="alert" className="text-xs text-text-danger-label">{copy.blockedOpen}</p>;
+    case 'proposal_pending':
+      return <p role="alert" className="text-xs text-text-danger-label">{copy.followupProposalPending}</p>;
+    case 'round_closed':
+      return <p role="alert" className="text-xs text-text-danger-label">{copy.blockedClosed}</p>;
+    case 'idempotency_key_reuse':
+      return <p role="alert" className="text-xs text-text-danger-label">{copy.followupIdReused}</p>;
+    default:
+      return <div className="grid gap-2">
+        <WriteError result={result} onRetry={onRetry} retryDisabled={pending || !canRequestFollowup} />
+        {result.retry ? rightNote : null}
+      </div>;
+  }
+}
+
+function FollowupStatusRow({ open, lastApply, updateNeeded, canRequestFollowup, locked, resolveVfReport, onCancel }: {
+  open: VfFollowup | null;
+  lastApply: VfFollowup | null;
+  updateNeeded: boolean;
+  canRequestFollowup: boolean;
+  locked: boolean;
+  resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
+  onCancel(entry: VfFollowup, event: MouseEvent<HTMLButtonElement>): void;
+}) {
+  if (open) {
+    return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" role="status">
+      <span>{copy.requestKind[open.kind]}</span>
+      <VfFollowupStateBadge entry={open} />
+      <span className="text-text-secondary">{open.requestedByActorId} · <FeatureTimestamp at={open.createdAt} notation="summary" /></span>
+      {canRequestFollowup ? <Button type="button" size="toolbar" variant="secondary" disabled={locked} onClick={event => onCancel(open, event)}>{copy.cancel}</Button> : null}
+    </div>;
+  }
+  if (lastApply) {
+    return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" role="status">
+      <span>{copy.lastApply} <FeatureTimestamp at={lastApply.createdAt} notation="summary" /> {copy.requestState.succeeded}</span>
+      <StatusBadge tone={updateNeeded ? 'warning' : 'success'}>{updateNeeded ? copy.appliedStale : copy.appliedCurrent}</StatusBadge>
+      <VfReportControl reportRef={lastApply.reportRef} isApplySucceeded resolveVfReport={resolveVfReport} />
+    </div>;
+  }
+  return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" role="status">
+    <span>{copy.noApplied}</span>
+  </div>;
+}
+
+type CreateConfirm =
+  | { kind: 'apply'; verdictRevision: string; decisionSetDigest: string; apply: VfReview['apply'] }
+  | { kind: 'remerge'; verdictRevision: string };
+
+export function VfFollowupSection({ api, target, review, roundOpen, writes, resolveVfReport, applyShortcut, onWithdraw }: {
+  api: LifecycleApi;
+  target: VfTarget;
+  review: VfReview;
+  roundOpen: boolean;
+  writes: VfWriteController;
+  resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
+  applyShortcut?: { trigger: HTMLElement | null; seq: number } | null | undefined;
+  onWithdraw(reason: VfFollowupBlock): void;
+}) {
+  const disabledReasonId = useId();
+  const cancelReasonId = useId();
+  const ime = useImeEnterGuard();
+
+  const followups = review.followups;
+  const open = followups?.open ?? null;
+  const lastApply = followups?.lastSuccessfulApply ?? null;
+  const history = followups?.history ?? [];
+  const hasMoreHistory = followups?.hasMoreHistory ?? false;
+  const updateNeeded = followups?.updateNeeded ?? false;
+  const apply = review.apply ?? { included: [], excluded: [], missingCount: 0 };
+  const canRequestFollowup = review.canRequestFollowup === true;
+  const verdictRevision = review.verdictRevision;
+  const decisionSetDigest = review.decisionSetDigest;
+
+  const { openReason, applyReason } = followupBlockedReasons({
+    roundOpen, hasOpen: open !== null, includedCount: apply.included.length,
+  });
+
+  const [confirm, setConfirm] = useState<CreateConfirm | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<VfFollowup | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelChecked, setCancelChecked] = useState(false);
+  const [projectionNotice, setProjectionNotice] = useState<VfFollowup['kind'] | null>(null);
+  // The apply confirmation's missing-items list: submit waits until the same projection's full list is shown (F2).
+  const [missingStatus, setMissingStatus] = useState<VfMissingStatus>('ready');
+  const [seenShortcutSeq, setSeenShortcutSeq] = useState(applyShortcut?.seq ?? 0);
+  const opener = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (applyShortcut?.trigger) opener.current = applyShortcut.trigger;
+  }, [applyShortcut]);
+
+  // Open the apply confirmation when invoked from the last-item completion banner in the detail drawer.
+  if (applyShortcut && applyShortcut.seq !== seenShortcutSeq) {
+    setSeenShortcutSeq(applyShortcut.seq);
+    if (canRequestFollowup && !applyReason && !writes.followupLocked && verdictRevision && decisionSetDigest) {
+      setProjectionNotice(null);
+      setConfirm({ kind: 'apply', verdictRevision, decisionSetDigest, apply });
+    }
+  }
+
+  // If the displayed revision or decision set changed while the confirm dialog was open, force a refreshed confirm.
+  const confirmStale = confirm !== null && (
+    confirm.verdictRevision !== verdictRevision
+    || (confirm.kind === 'apply' && confirm.decisionSetDigest !== decisionSetDigest)
+  );
+  if (confirmStale && confirm) {
+    setProjectionNotice(confirm.kind);
+    setConfirm(null);
+  }
+
+  // Drop open dialogs if the permission is revoked on a re-read.
+  if (!canRequestFollowup && (confirm !== null || cancelTarget !== null)) {
+    setConfirm(null);
+    setCancelTarget(null);
+  }
+
+  function openCreate(kind: VfFollowup['kind'], event: MouseEvent<HTMLButtonElement>) {
+    if (!verdictRevision || writes.followupLocked) return;
+    if (kind === 'apply') {
+      if (applyReason || !decisionSetDigest) return;
+      opener.current = event.currentTarget;
+      setProjectionNotice(null);
+      writes.clearFollowup();
+      setConfirm({ kind: 'apply', verdictRevision, decisionSetDigest, apply });
+      return;
+    }
+    if (openReason) return;
+    opener.current = event.currentTarget;
+    setProjectionNotice(null);
+    writes.clearFollowup();
+    setConfirm({ kind: 'remerge', verdictRevision });
+  }
+
+  const missingBlocked = confirm?.kind === 'apply' && confirm.apply.missingCount > 0 && missingStatus !== 'ready';
+  const { confirmChanged } = writes;
+  const missingStale = useCallback(() => {
+    setConfirm(null);
+    confirmChanged('apply');
+  }, [confirmChanged]);
+
+  function handleConfirmCreate() {
+    if (!confirm || writes.followupLocked || missingBlocked) return;
+    if (confirm.verdictRevision !== verdictRevision || (confirm.kind === 'apply' && confirm.decisionSetDigest !== decisionSetDigest)) {
+      setProjectionNotice(confirm.kind);
+      setConfirm(null);
+      return;
+    }
+    if (confirm.kind === 'apply') {
+      if (confirm.apply.included.length === 0) {
+        setConfirm(null);
+        return;
+      }
+      writes.createFollowup({ kind: 'apply', verdictRevision: confirm.verdictRevision, decisionSetDigest: confirm.decisionSetDigest });
+    } else {
+      writes.createFollowup({ kind: 'remerge', verdictRevision: confirm.verdictRevision });
+    }
+    setConfirm(null);
+  }
+
+  function openCancel(entry: VfFollowup, event: MouseEvent<HTMLButtonElement>) {
+    if (writes.followupLocked) return;
+    opener.current = event.currentTarget;
+    setProjectionNotice(null);
+    writes.clearFollowup();
+    setCancelReason('');
+    setCancelChecked(false);
+    setCancelTarget(entry);
+  }
+
+  const cancelReasonError = vfReasonValidationError(cancelReason);
+  function handleConfirmCancel(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCancelChecked(true);
+    if (!cancelTarget || cancelReasonError || writes.followupLocked) return;
+    writes.cancelFollowup(cancelTarget.followupId, cancelReason);
+    setCancelTarget(null);
+    setCancelReason('');
+    setCancelChecked(false);
+  }
+
+  const totalExcluded = confirm?.kind === 'apply' ? confirm.apply.excluded.length + confirm.apply.missingCount : 0;
+
+  return <section id="vf-followup-anchor" tabIndex={-1} className="grid min-w-0 gap-2 border-t border-border-subtle pt-3 break-keep" aria-label={copy.followup} data-testid="vf-followups">
+    <h3 className="text-sm font-semibold">{copy.followup}</h3>
+    <FollowupStatusRow open={open} lastApply={lastApply} updateNeeded={updateNeeded} canRequestFollowup={canRequestFollowup} locked={writes.followupLocked} resolveVfReport={resolveVfReport} onCancel={openCancel} />
+    <p className="text-xs text-text-secondary">{copy.followupInfo}</p>
+    {canRequestFollowup ? <div className="flex flex-wrap items-center gap-2">
+      <Button size="toolbar" variant="secondary" type="button" disabled={!!applyReason || writes.followupLocked} aria-describedby={applyReason ? disabledReasonId : undefined} onClick={event => openCreate('apply', event)}>{copy.apply}</Button>
+      <Button size="toolbar" variant="ghost" type="button" disabled={!!openReason || writes.followupLocked} aria-describedby={openReason ? disabledReasonId : undefined} onClick={event => openCreate('remerge', event)}>{copy.remerge}</Button>
+      {applyReason ? <span id={disabledReasonId} className="text-xs text-text-secondary">{applyReason}</span> : null}
+    </div> : null}
+    <FollowupFeedback write={writes.followup} projectionNotice={projectionNotice ?? writes.followupNotice} canRequestFollowup={canRequestFollowup} pending={writes.followupPending} onRetry={() => { if (canRequestFollowup) writes.retryFollowup(); }} />
+    <FieldList layout="inline">
+      <FieldRow label={copy.history}>
+        {history.length ? <div className="grid gap-1">
+          <ul className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {history.map(entry => <li key={entry.followupId} className="flex flex-wrap items-center gap-1.5">
+              <span>{copy.requestKind[entry.kind]}</span>
+              <VfFollowupStateBadge entry={entry} />
+              <span className="text-text-secondary">{entry.requestedByActorId} · <FeatureTimestamp at={entry.createdAt} notation="summary" /></span>
+              {entry.late ? <span className="text-xs text-text-secondary">{copy.late}</span> : null}
+              {entry.state === 'failed' && entry.failureCode ? <span className="font-mono text-xs text-text-danger-label">{copy.failureCode(entry.failureCode)}</span> : null}
+              <VfReportControl reportRef={entry.reportRef} isApplySucceeded={entry.kind === 'apply' && entry.state === 'succeeded'} resolveVfReport={resolveVfReport} />
+            </li>)}
+          </ul>
+          {hasMoreHistory ? <p className="text-xs text-text-secondary">{copy.moreFollowupHistory}</p> : null}
+        </div> : copy.noHistory}
+      </FieldRow>
+    </FieldList>
+
+    <AlertDialog open={confirm !== null} onOpenChange={nextOpen => { if (!nextOpen) setConfirm(null); }}>
+      <AlertDialogContent className="break-keep" onCloseAutoFocus={event => {
+        event.preventDefault();
+        opener.current?.focus();
+      }}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{confirm?.kind === 'remerge' ? copy.remerge : copy.apply}</AlertDialogTitle>
+          <AlertDialogDescription>{confirm?.kind === 'remerge' ? copy.remergeWarning : copy.applyConfirm}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {confirm?.kind === 'apply' ? <div className="grid max-h-72 gap-3 overflow-y-auto text-sm">
+          <div>
+            <p className="font-semibold">{copy.included(confirm.apply.included.length)}</p>
+            <ul className="mt-1 grid gap-1 text-xs">
+              {confirm.apply.included.map(item => <li key={item.itemId}>
+                <span className="font-mono">{item.itemId}</span> · {copy.kindLabel[item.reviewKind]} · {item.decision ? copy.choice[item.decision.choice] : copy.none}
+              </li>)}
+            </ul>
+          </div>
+          <div>
+            <p className="font-semibold">{copy.excluded(totalExcluded)}</p>
+            {totalExcluded > 0 ? <ul className="mt-1 grid gap-1 text-xs">
+              {confirm.apply.excluded.map(item => <li key={item.itemId}>
+                <span className="font-mono">{item.itemId}</span> · {copy.kindLabel[item.reviewKind]} · {copy.filters[item.reason]}
+              </li>)}
+              {confirm.apply.missingCount > 0 ? <VfMissingExcludedItems api={api} target={target} missingCount={confirm.apply.missingCount}
+                verdictRevision={confirm.verdictRevision} decisionSetDigest={confirm.decisionSetDigest}
+                onStatus={setMissingStatus} onStale={missingStale} onWithdraw={onWithdraw} /> : null}
+            </ul> : <p className="text-xs text-text-secondary">{copy.none}</p>}
+          </div>
+        </div> : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={writes.followupPending}>{copy.dismiss}</AlertDialogCancel>
+          <Button type="button" variant="primary" disabled={writes.followupLocked || missingBlocked} onClick={handleConfirmCreate}>
+            {writes.followupPending ? copy.submittingRequest : copy.submitRequest}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <AlertDialog open={cancelTarget !== null} onOpenChange={nextOpen => { if (!nextOpen && !writes.followupPending) setCancelTarget(null); }}>
+      <AlertDialogContent className="break-keep" onCloseAutoFocus={event => {
+        event.preventDefault();
+        opener.current?.focus();
+      }}>
+        <form noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4" onSubmit={handleConfirmCancel}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{copy.cancelTitle}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {cancelTarget ? copy.cancelDescription(copy.requestKind[cancelTarget.kind], copy.requestState[cancelTarget.state]) : ''}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <DecisionReasonField
+            kind="judgment"
+            id={cancelReasonId}
+            value={cancelReason}
+            disabled={writes.followupLocked}
+            onChange={setCancelReason}
+            error={cancelChecked || vfReasonTooLong(cancelReason) ? cancelReasonError : undefined}
+            messages={{ reasonLabel: copy.cancelReasonOneLine }}
+          />
+          <AlertDialogFooter>
+            <AlertDialogCancel type="button" disabled={writes.followupPending}>{copy.dismiss}</AlertDialogCancel>
+            <Button type="submit" variant="primary" disabled={writes.followupLocked}>
+              {writes.followupPending ? copy.cancellingRequest : copy.cancel}
+            </Button>
+          </AlertDialogFooter>
+        </form>
+      </AlertDialogContent>
+    </AlertDialog>
+  </section>;
+}

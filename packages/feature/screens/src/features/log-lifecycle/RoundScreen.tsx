@@ -134,6 +134,11 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const vfSummary = api.useRead<VfReview>('vfReviewItems', { ...vfTarget, limit: 1 }, vfSummaryOn);
   const vfSummaryBlock = vfSummaryOn ? withdrawal(vfSummary) : null;
   if (vfSummaryBlock) vfAccess.withdraw(vfSummaryBlock);
+  const vfSummaryPending = vfSummaryOn && vfSummary.status === 'done' && vfSummary.data?.verdictRevision ? vfSummary.data.counts.pending : null;
+  const { observeRead } = vfWrites;
+  useLayoutEffect(() => {
+    if (vfSummaryPending !== null) observeRead(vfSummaryPending, false);
+  }, [vfSummaryPending, observeRead]);
   const [vfTabAnswer, setVfTabAnswer] = useState<VfOverview | null>(null);
   const reportVfTab = useCallback((next: VfOverview | null) => setVfTabAnswer(old => JSON.stringify(old) === JSON.stringify(next) ? old : next), []);
   // A withdrawn target draws no VF surface at all (`vfSummaryOn` is off too).
@@ -188,9 +193,9 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const overlay = registering || closing || issueComposing;
   const vfReview = vfAccess.withdrawn ? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
     <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui} writes={vfWrites}
-      target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo}
+      target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
       ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} drawerAvailable={!overlay}
-      QueueReturnLink={props.QueueReturnLink}
+      QueueReturnLink={props.QueueReturnLink} resolveVfReport={props.resolveVfReport}
       onItem={openVfItem} onOpenRule={openVfRule} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
     {vfWrites.slot}

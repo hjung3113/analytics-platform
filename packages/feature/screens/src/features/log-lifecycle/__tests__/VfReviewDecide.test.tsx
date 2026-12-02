@@ -734,24 +734,24 @@ describe('VF item decisions — review 3 (#3426 part b: Round-owned drafts, afte
     expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue('');
   });
 
-  it('after a save re-reads and keeps the same item open on its decided summary, without a next-item scan', async () => {
+  it('after a save re-reads and scans pending items to open the next pending item (#3426 part c)', async () => {
     let saved = false;
+    const nextDetail = makeDetail('VF-003');
     const { vfRead } = setup({
       sessionGeneration: 'gen-r3-saved',
       read: params => {
         const current = saved ? decided('VF-002') : makeDetail('VF-002');
-        return done(makeReview({ counts: { all: 2, pending: saved ? 1 : 2, stale: 0, hold: 0, missing: 0 }, rows: [current, makeRow('VF-003')], selected: params.itemId ? current : null }));
+        const selected = params.itemId === 'VF-003' ? nextDetail : params.itemId === 'VF-002' ? current : null;
+        return done(makeReview({ counts: { all: 2, pending: saved ? 1 : 2, stale: 0, hold: 0, missing: 0 }, rows: [current, nextDetail], selected }));
       },
       write: async () => { saved = true; return okWrite({ decisionVersion: 1 }); },
     });
     const before = vfRead.mock.calls.length;
     fillAndSave('확인', '확인');
-    await waitFor(() => expect(drawer().getByRole('button', { name: '결정 바꾸기' })).toBeVisible());
-    expect(drawer().getByTestId('vf-review-drawer')).toHaveAttribute('data-vf-item', 'VF-002');
+    await waitFor(() => expect(drawer().getByTestId('vf-review-drawer')).toHaveAttribute('data-vf-item', 'VF-003'));
     const after = vfRead.mock.calls.slice(before).map(([params]) => params);
-    expect(after).toContainEqual(expect.objectContaining({ itemId: 'VF-002' }));
-    expect(after.every(params => params.limit !== 100)).toBe(true);
-    expect(screen.queryByText(/결정을 기록했습니다/)).toBeNull();
+    expect(after).toContainEqual(expect.objectContaining({ filter: 'pending', limit: 100 }));
+    expect(drawer().getByText('결정을 기록했습니다. 다음 항목입니다.')).toBeVisible();
   });
 
   it('shows the host-validated return link to «내 검증 대기» in the VF tab', () => {

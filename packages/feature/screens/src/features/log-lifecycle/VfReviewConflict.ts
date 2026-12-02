@@ -1,5 +1,24 @@
+import { VF_REASON_MAX_LENGTH } from '@ap/feature-shared';
+import { requiredDecisionReasonError } from '@ap/ui';
 import type { WriteResult } from './contracts';
+import { vfCopy as copy } from './VfReview.messages';
 import { VF_CONFLICT_CODES, type VfBinding, type VfConflictCode } from './VfReview.types';
+
+const CONTROL_OR_LINE_BREAK = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+
+/** The server counts the trimmed reason in Unicode code points (`vfHumanReason`), not UTF-16 units as HTML `maxLength` would. */
+export function vfReasonTooLong(value: string): boolean {
+  return [...value.trim()].length > VF_REASON_MAX_LENGTH;
+}
+
+/** Shared client-side validation for one-line VF reasons (`itemDecide` and `vfFollowupCancel`). */
+export function vfReasonValidationError(value: string): string | undefined {
+  const required = requiredDecisionReasonError(value);
+  if (required) return required;
+  if (CONTROL_OR_LINE_BREAK.test(value)) return copy.reasonMalformed;
+  if (vfReasonTooLong(value)) return copy.reasonTooLong(VF_REASON_MAX_LENGTH);
+  return undefined;
+}
 
 export function sameVfBinding(a: VfBinding | null | undefined, b: VfBinding | null | undefined): boolean {
   if (!a || !b) return a === b;
