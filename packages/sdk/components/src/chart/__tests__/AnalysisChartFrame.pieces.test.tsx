@@ -53,6 +53,9 @@ function installPointLayout(indexOfRawIndex = (index: number) => index) {
 }
 afterEach(() => { cleanup(); });
 
+// #3499: the axis tooltip is one header line, then a marker dot and a bold value per series row.
+const plain = (html: string) => html.replace(/<span[^>]*><\/span>/g, '').replace(/<\/?strong>/g, '');
+
 describe('AnalysisChartFrame SDK pieces (#541)', () => {
   it('selects and activates a consumer series with the former overlay ID', async () => {
     const onSelect = vi.fn();
@@ -640,11 +643,11 @@ describe('not-applicable series points', () => {
   it('names structural absence in the axis tooltip', async () => {
     await mount({ series: applicabilitySeries });
     const tooltip = plot.option.tooltip as { formatter: (points: { seriesId: string; dataIndex: number }[]) => string };
-    expect(tooltip.formatter([{ seriesId: 'one', dataIndex: 0 }, { seriesId: 'two', dataIndex: 0 }]))
-      .toBe('Absent · One: 해당 없음<br/>Absent · Two: 3 s');
-    expect(tooltip.formatter([{ seriesId: 'two', dataIndex: 0 }]))
-      .toBe('Absent · Two: 3 s<br/>Absent · One: 해당 없음');
-    expect(tooltip.formatter([{ seriesId: 'one', dataIndex: 1 }])).toBe('Unmeasured · One: 미확인');
+    expect(plain(tooltip.formatter([{ seriesId: 'one', dataIndex: 0 }, { seriesId: 'two', dataIndex: 0 }])))
+      .toBe('Absent<br/>One: 해당 없음<br/>Two: 3 s');
+    expect(plain(tooltip.formatter([{ seriesId: 'two', dataIndex: 0 }])))
+      .toBe('Absent<br/>Two: 3 s<br/>One: 해당 없음');
+    expect(plain(tooltip.formatter([{ seriesId: 'one', dataIndex: 1 }]))).toBe('Unmeasured<br/>One: 미확인');
   });
 
   it('refreshes returned and omitted axis tooltip entries without resetting the declared panel zoom', async () => {
@@ -661,18 +664,18 @@ describe('not-applicable series points', () => {
     const { formatter } = installed.tooltip as { formatter: (points: { seriesId: string; dataIndex: number }[]) => string };
     const returned = (dataIndex: number) => formatter([{ seriesId: 'one', dataIndex }, { seriesId: 'two', dataIndex }]);
     const omitted = (dataIndex: number) => formatter([{ seriesId: 'two', dataIndex }]);
-    expect(returned(0)).toContain('Absent · One: 해당 없음');
-    expect(omitted(0)).toContain('Absent · One: 해당 없음');
-    expect(returned(1)).toContain('Unmeasured · One: 미확인');
+    expect(plain(returned(0))).toContain('Absent<br/>One: 해당 없음');
+    expect(plain(omitted(0))).toContain('Absent<br/>Two: 3 s<br/>One: 해당 없음');
+    expect(plain(returned(1))).toContain('Unmeasured<br/>One: 미확인');
 
     view.rerender(declared('Unmeasured'));
 
     expect(plot.option).toBe(installed);
     expect(screen.getByRole('button', { name: '축소' })).toBeEnabled();
-    expect(returned(0)).toContain('Absent · One: 미확인');
-    expect(omitted(0)).toBe('Absent · Two: 3 s');
-    expect(returned(1)).toContain('Unmeasured · One: 해당 없음');
-    expect(omitted(1)).toContain('Unmeasured · One: 해당 없음');
+    expect(plain(returned(0))).toBe('Absent<br/>One: 미확인<br/>Two: 3 s');
+    expect(plain(omitted(0))).toBe('Absent<br/>Two: 3 s');
+    expect(plain(returned(1))).toBe('Unmeasured<br/>One: 해당 없음<br/>Two: 4 s');
+    expect(plain(omitted(1))).toBe('Unmeasured<br/>Two: 4 s<br/>One: 해당 없음');
   });
 
   it('uses only applicable points in the item tooltip and picker and hides rows without values', async () => {
