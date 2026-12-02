@@ -114,6 +114,19 @@ function typeSearch(input: HTMLInputElement, value: string) {
 }
 
 describe('Configuration lifecycle regressions', () => {
+  it('shows the complete reference equipment ID and a separate 기준 mark in the matrix header', async () => {
+    const reference = 'PHOTO01234';
+    window.history.replaceState(null, '', `/mars/configuration?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all&mode=reference&ref=${reference}`);
+    await mount(vi.fn(async ({ params }: { params: unknown }) => ok(windowPage(params as TreeParams, 3, ['PHOTO0105', reference]))));
+
+    const header = host.querySelector(`[role="columnheader"][aria-label="${reference} 기준"]`);
+    expect(header).not.toBeNull();
+    const [label, mark] = Array.from(header!.children);
+    expect(label?.textContent).toBe(reference);
+    expect(label?.classList.contains('font-mono')).toBe(true);
+    expect(mark?.textContent).toBe('기준');
+  });
+
   it('FIX3 keeps summary, trust, search, filters and tools in one wrapping toolbar', async () => {
     await mount(vi.fn(async ({ params: query }: { params: unknown }): Promise<ApiResponse<unknown>> => ({
       ...ok(windowPage(query as TreeParams)),

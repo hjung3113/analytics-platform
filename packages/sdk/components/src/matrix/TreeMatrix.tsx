@@ -102,15 +102,20 @@ function MatrixCellBox({ showOverflowTitle, fullText, ...props }: ComponentProps
     onMouseLeave={hovered ? event => { event.currentTarget.removeAttribute('title'); setHovered(null); } : undefined} />;
 }
 
-function MatrixColumnHeader({ index, label, note, className, style }: Pick<ComponentProps<'div'>, 'className' | 'style'> & {
+function MatrixColumnHeader({ index, label, note, valueWidth, className, style }: Pick<ComponentProps<'div'>, 'className' | 'style'> & {
   index: number;
   label: string;
   note?: string;
+  valueWidth?: boolean;
 }) {
   const fullText = note ? `${label} ${note}` : label;
+  // Two caption-size lines and the gap fit even the small table height.
+  const textClass = cn('min-w-0 max-w-full truncate', note && 'leading-none');
   return <MatrixCellBox role="columnheader" aria-colindex={index + 1} aria-label={fullText} style={style}
-    className={cn(CELL, 't-table-header bg-surface-sunken text-text-secondary', className)} showOverflowTitle fullText={fullText}>
-    <div className="min-w-0 truncate">{label}{note && <span className="ml-1 font-normal">{note}</span>}</div>
+    className={cn(CELL, 't-table-header bg-surface-sunken text-text-secondary', note && 'flex-col items-start justify-center gap-0.5', className)}
+    showOverflowTitle fullText={fullText}>
+    <div className={cn(textClass, valueWidth && 'font-mono tracking-normal')}>{label}</div>
+    {note ? <div className={cn(textClass, 'font-normal')}>{note}</div> : null}
   </MatrixCellBox>;
 }
 
@@ -140,7 +145,8 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
     const shown = columns.filter(column => column.id === identityColumn || column.pin || column.alwaysVisible || (!hiddenColumns.includes(column.id) && (!onlyMatchingColumns || emphasis.length === 0 || matching.union.has(column.id))));
     return [identity, ...shown.filter(column => column.id !== identityColumn && column.pin === 'left'), ...shown.filter(column => column.id !== identityColumn && !column.pin), ...shown.filter(column => column.id !== identityColumn && column.pin === 'right')];
   }, [columns, identity, identityColumn, hiddenColumns, onlyMatchingColumns, emphasis.length, matching.union]);
-  const widths = new Map(visible.map(column => [column.id, WIDTH[column.width ?? (column.id === identityColumn ? 'identity' : 'value')] * step.widthScale]));
+  const widthPreset = (column: MatrixColumn) => column.width ?? (column.id === identityColumn ? 'identity' : 'value');
+  const widths = new Map(visible.map(column => [column.id, WIDTH[widthPreset(column)] * step.widthScale]));
   const left = new Map<string, number>();
   const right = new Map<string, number>();
   let leftWidth = 0;
@@ -281,6 +287,7 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
         <div role="row" aria-rowindex={1} className="sticky top-0 z-20 flex h-(--ap-table-row-h) min-w-full bg-surface-sunken">
           {edgeFade('left', 'sunken')}
           {visible.map((column, index) => <MatrixColumnHeader key={column.id} index={index} label={column.label} note={column.headerNote}
+            valueWidth={widthPreset(column) === 'value'}
             style={{ '--matrix-width': `${widths.get(column.id)}px`, '--matrix-left': `${left.get(column.id) ?? 0}px`, '--matrix-right': `${right.get(column.id) ?? 0}px` } as CSSProperties}
             className={columnLayoutClass(column)} />)}
           {emphasis.length > 0 && <MatrixColumnHeader index={visible.length} label={emphasisColumnLabel ?? m('emphasis')}
