@@ -16,4 +16,6 @@ export function runMockWorker(opts: {
   mode?: string;
   heartbeats?: number;
   build?: (claim: MockClaimBody, mode: string) => Record<string, unknown>;
+  /** The engine profiles declared on claim (#3521); omitted = only unprofiled requests. */
+  engineProfiles?: string[];
 }): Promise<{ claimed: boolean; request?: any; attempt?: any; resultBody?: Record<string, unknown>; result?: MockResponse; heartbeat?: MockResponse; error?: MockResponse }>;

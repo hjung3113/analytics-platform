@@ -3,7 +3,9 @@ import { z } from 'zod/v4';
 // Validation request queue, worker REST, `v0` (ADR-0117, #1445). PROVISIONAL: shapes, limits and error codes may change
 // without compatibility until a first real worker pins them. Token-only: `Authorization: Bearer ap_…` with the scope
 // `validation.worker` (service token); a login session or a token without the scope is 403 `permission.denied`.
-//   POST /api/v1/validation-queue/claim                       -> 200 claim response | 204 (nothing claimable now)
+//   POST /api/v1/validation-queue/claim                       -> 200 claim response | 204 (nothing claimable now) | 422
+//     body { engineProfiles?: string[] } (#3521, 1-20 distinct, each 1-200): only requests of those engine profiles; absent =
+//     only requests without an engine profile.
 //   POST /api/v1/validation-queue/requests/:id/heartbeat      -> 200 | 409 `queue.lease_lost`
 //   POST /api/v1/validation-queue/requests/:id/result         -> 200 | 409 `conflict.stale_write` | 409 `queue.lease_lost` | 422
 //   POST /api/v1/validation-queue/requests/:id/fail           -> 200 | 409 `conflict.stale_write` | 409 `queue.lease_lost`

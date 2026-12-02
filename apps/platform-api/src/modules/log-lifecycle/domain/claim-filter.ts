@@ -1,0 +1,47 @@
+// Which requests a worker's claim may take (#3521, ADR-0117 amendment 3). Pure and DB-free.
+// A worker declares the engine profiles it runs in the optional `engineProfiles` field of the claim body. A request whose
+// `engine_profile_ref` is set reaches only a worker that declares that profile; a worker that declares none takes only
+// unprofiled requests, so it never consumes (and then fails) a request meant for another engine.
+
+/** At most this many profiles in one claim. */
+export const ENGINE_PROFILES_MAX = 20;
+/** Code points of one engine profile reference, the same bound as `requestCreate.engineProfileRef`. */
+export const ENGINE_PROFILE_REF_MAX = 200;
+
+export type ClaimFilter =
+  | { kind: 'unprofiled' }
+  | { kind: 'profiles'; profiles: readonly string[] };
+
+/** A refused field, in the worker routes' wire shape (array positions stay numbers). */
+export interface ClaimFilterField {
+  path: (string | number)[];
+  code: string;
+}
+
+export type ClaimFilterParse = { ok: true; filter: ClaimFilter } | { ok: false; field: ClaimFilterField };
+
+const refuse = (path: (string | number)[], code: string): ClaimFilterParse => ({ ok: false, field: { path, code } });
+
+/**
+ * The filter of a claim body. Only `engineProfiles` is read: any other field, and a body that is not an object, keep the
+ * handling the claim had before the field existed (ignored). Entries are compared exactly as given (no trimming), like
+ * the stored reference. The first problem is answered, with the worker field codes (`malformed`, `duplicate`,
+ * `too_many`, `too_long`).
+ */
+export function parseClaimFilter(body: unknown): ClaimFilterParse {
+  if (body === null || typeof body !== 'object' || Array.isArray(body) || !Object.hasOwn(body, 'engineProfiles')) {
+    return { ok: true, filter: { kind: 'unprofiled' } };
+  }
+  const raw: unknown = (body as { engineProfiles: unknown }).engineProfiles;
+  if (raw === undefined) return { ok: true, filter: { kind: 'unprofiled' } };
+  if (!Array.isArray(raw) || raw.length === 0) return refuse(['engineProfiles'], 'malformed');
+  if (raw.length > ENGINE_PROFILES_MAX) return refuse(['engineProfiles'], 'too_many');
+  const seen = new Set<string>();
+  for (const [i, entry] of raw.entries()) {
+    if (typeof entry !== 'string' || entry === '') return refuse(['engineProfiles', i], 'malformed');
+    if ([...entry].length > ENGINE_PROFILE_REF_MAX) return refuse(['engineProfiles', i], 'too_long');
+    if (seen.has(entry)) return refuse(['engineProfiles', i], 'duplicate');
+    seen.add(entry);
+  }
+  return { ok: true, filter: { kind: 'profiles', profiles: [...seen] } };
+}

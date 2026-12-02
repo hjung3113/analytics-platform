@@ -55,6 +55,17 @@
 9. **미확정(사내 실사 전, 질문으로 둔다).** 등급 값의 의미와 순서, 표식(🟡 등)의 뜻이 경고 플래그인지 검토 플래그인지, 화면 용어 «설비사 질의»가 `note`의 화면 이름인지 상태를 가진 별도 항목인지, 사내 LLM 출력 포맷, 재실행의 의미. 플랫폼은 이를 확정하지 않고 사내 선언과 `note` 텍스트로만 담는다. 화면 용어는 «설비사 질의»를 쓴다.
 10. **시험(비변경 증명).** 의견을 쓰거나 다시 제출해도 스크립트 `FAIL`·`incomplete` verdict, 필수 규칙 상태, `roundDetail.gateAvailability`, Gate 승인 규칙, 회귀 비교(`lifecycleSuiteResults`)가 그대로임을 명시적으로 확인한다. 의견이 없는 Round 응답은 개정 전과 같다.
 
+## 개정 3 (2026-12-02, [#3521](https://github.com/hjung3113/analytics-platform/issues/3521), 결정자: 팀장, 되돌릴 수 있음)
+
+결정 3의 claim은 실행 프로파일(`engine_profile_ref`)을 보지 않아, 실서버 합성 검증에서 VF 작업자가 다른 엔진의 요청(`engineProfileRef:"non-vf-engine-profile"`)을 가져가 입력을 확인하지 못하고 `/fail`로 끝냈다(3회 중 1회차에 `failed`, 원래 엔진은 받지 못함). 아래만 바뀌고 상태 전이·lease·멱등 결과·verdict·권한은 그대로다.
+
+1. **claim 본문에 선택 필드 `engineProfiles: string[]`**(1–20개, 서로 다름, 각 1–200자, 문자열만, 공백을 다듬지 않고 그대로 비교)를 둔다. 잘못된 값은 `422 validation.failed`와 작업자 필드 코드(`malformed`, `duplicate`, `too_many`, `too_long`)이고 아무것도 가져가지 않는다. 다른 본문 필드는 지금처럼 무시한다.
+2. **`engineProfiles`가 있으면 `engine_profile_ref`가 그 목록에 있는 요청만, 없으면 `engine_profile_ref`가 null인 요청만 가져간다.** 이유: 프로파일 없는 작업자가 아무 요청이나 가져가면 이번 결함이 반대 방향(다른 작업자가 VF 요청을 가져감)으로 그대로 남는다. 프로파일이 붙은 요청은 그 프로파일을 밝힌 작업자에게만 간다. 회귀 suite 요청도 같다(suite의 `engineProfileRef`가 요청에 복사된다).
+3. **조건은 같은 `select … for update skip locked` 안에 둔다**(두 번째 조회·추가 잠금 없음). 우선순위·나이·실행 시간대·`not_before`·열린 Round 조건은 필터 안에서 그대로다. 기존 claim 색인 `(workspace_id, state, priority, created_at)`이 그대로 쓰이고 프로파일은 그 위의 잔여 조건이라 새 색인을 두지 않는다(측정: #3521 보고서의 `explain`).
+4. **같은 호출의 lease 만료 복귀(`requeueExpiredLeases`)는 필터하지 않는다.** claim이 아니라 만료 처리라서다.
+5. **VF 후속 처리 큐(`/vf-followups/claim`)는 VF 전용이라 바꾸지 않는다.**
+6. **결정된 동작 변경.** 지금까지 필터 없는 claim은 프로파일 요청(회귀 suite 포함)도 가져갔다. 이제 그런 작업자는 프로파일을 밝혀야 한다. 참조 작업자는 `engineProfiles`를 받는다.
+
 ## 대안과 버리는 이유
 
 - **플랫폼이 Validator를 호출(push):** 사내 API·CLI·인증이 아직 없어 어댑터를 가짜로 만들게 된다(#1330 §9 금지). pull은 인터페이스가 없어도 계약이 선다.

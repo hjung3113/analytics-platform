@@ -6,6 +6,7 @@
 // Library use (transport-agnostic): `runMockWorker({ send })` with `send(method, path, body) -> { status, body }`.
 // Command line (a running server, a service token holding the scope `validation.worker`):
 //   node tooling/scripts/validation-worker-mock.mjs --base-url http://localhost:3000 --token ap_… [--mode pass|fail|incomplete] [--heartbeats 1]
+//     [--engine-profiles a,b]   (the engine profiles it declares on claim, #3521; none = only unprofiled requests)
 
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -58,14 +59,18 @@ export function syntheticResult(claim, mode = 'pass') {
   };
 }
 
-/** One pass of the worker loop: claim, heartbeat, submit. Returns `{ claimed: false }` on a 204. */
+/**
+ * One pass of the worker loop: claim, heartbeat, submit. Returns `{ claimed: false }` on a 204. `engineProfiles` are the
+ * engine profiles it declares on claim (#3521); without them it is handed only unprofiled requests.
+ */
 export async function runMockWorker({
   send,
   mode = 'pass',
   heartbeats = 1,
   build = syntheticResult,
+  engineProfiles,
 }) {
-  const claim = await send('POST', `${MOCK_QUEUE_PREFIX}/claim`, {});
+  const claim = await send('POST', `${MOCK_QUEUE_PREFIX}/claim`, engineProfiles ? { engineProfiles } : {});
   if (claim.status === 204) return { claimed: false };
   if (claim.status !== 200) return { claimed: false, error: claim };
   const { request, attempt } = claim.body;
@@ -99,7 +104,9 @@ async function main(argv) {
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };
   };
-  const out = await runMockWorker({ send, mode, heartbeats: Number(arg('heartbeats', '1')) });
+  const profiles = arg('engine-profiles');
+  const engineProfiles = profiles ? profiles.split(',') : undefined;
+  const out = await runMockWorker({ send, mode, heartbeats: Number(arg('heartbeats', '1')), engineProfiles });
   process.stdout.write(
     `${JSON.stringify(out.claimed ? { claimed: true, requestId: out.request?.id, result: out.result?.body ?? null } : out, null, 2)}\n`,
   );
