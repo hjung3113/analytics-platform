@@ -140,6 +140,8 @@ export type ServeOptions<T> = {
    * request's pinned role; the client route gate is only UX.
    */
   permission: Permission;
+  /** Additional permissions the actor must hold on top of `permission` (e.g. handler-level capability gates). */
+  extraPermissions?: readonly Permission[];
   /** Kinds this query contract declares (§19); every one is answered exactly once. */
   kinds?: AssessmentKind[];
   requiresScope?: boolean;
@@ -285,7 +287,9 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   const base = { correlationId, data: null, trust: null, assessments: [] as Assessment[] };
   // Menu permission (§17): the same rule as menu visibility and route access, re-validated per request
   // with the pinned role. A missing permission outranks every response scenario.
-  if (!activeWorld().users[requestRole].permissions.includes(o.permission)) return { ...base, outcome: 'forbidden', message: `No permission ${o.permission}` };
+  const requiredPermissions = o.extraPermissions ? [o.permission, ...o.extraPermissions] : [o.permission];
+  const missingPermission = requiredPermissions.find(perm => !activeWorld().users[requestRole].permissions.includes(perm));
+  if (missingPermission) return { ...base, outcome: 'forbidden', message: `No permission ${missingPermission}` };
   if (s === 'timeout') return { ...base, outcome: 'timeout', recovery: { retryable: true }, message: '조회가 30초 제한을 넘었습니다' };
   if (s === 'error') return { ...base, outcome: 'error', recovery: { retryable: true }, message: '상류 mart 쿼리가 실패했습니다' };
   // Every other widget query fails so pages can show a local failure next to healthy widgets (§19 Partial widget failure).

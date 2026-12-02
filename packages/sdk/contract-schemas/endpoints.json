@@ -2220,6 +2220,20 @@
     "mergeTimeDomain": false
   },
   {
+    "id": "logLifecycle.vfMyQueue",
+    "menuId": "log-my-queue",
+    "paramKeys": [
+      "limit",
+      "cursor",
+      "order"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
     "id": "logLifecycle.vfReviewItems",
     "menuId": "log-model-round",
     "paramKeys": [

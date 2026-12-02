@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineEndpoint, type Capability, type ContextKey, type EndpointSpec, type MenuMeta, type MenuQuery, groupId, menuPermission } from '@ap/contracts';
+import { defineEndpoint, type Capability, type ContextKey, type EndpointSpec, type MenuMeta, type MenuQuery, type Permission, groupId, menuPermission } from '@ap/contracts';
 import { createMockAdapter } from '../adapter';
 import { defineMockEndpoint, MockRegistrationError, MockRequestError, serveEndpoint, type AnyMockEndpoint, type MockEndpoint } from '../query/endpoints';
 import { EQUIPMENT, type RoleId } from '../world';
@@ -966,4 +966,35 @@ it('checks requiredAnyContext at registration and before invoking a handler', as
   expect(await send(null)).toMatchObject({ outcome: 'error', data: null, assessments: [], trust: null, message: expect.stringContaining('required') });
   expect(await send([])).toMatchObject({ outcome: 'empty' });
   expect(handle).not.toHaveBeenCalled();
+});
+
+it('enforces endpoint.requires in addition to spec.permission', async () => {
+  const extra = menuPermission('lifecycle:item-decide');
+  const spec = defineEndpoint<Record<string, never>, { ok: boolean }>({
+    id: 'owner.extraGate', menuId: 'owner', paramKeys: {}, permission: 'platform:view', requiresScope: false,
+    context: {}, kinds: [], mergeTimeDomain: false,
+  });
+  const adapter = createMockAdapter({
+    registry: { menus: [menuMeta({ permission: 'platform:view', requiresScope: false })] },
+    permissions: ['platform:view', extra],
+    endpoints: [defineMockEndpoint(spec, { mart: false, requires: extra, handle: () => ({ ok: true }) })],
+    latency: 0,
+  });
+  const query = { endpoint: spec.id, context: {}, params: {} };
+
+  setRole('engineer');
+  expect(await adapter.menuQuery(query)).toMatchObject({ outcome: 'ok', data: { ok: true } });
+
+  setRole('viewer');
+  expect(await adapter.menuQuery(query)).toMatchObject({ outcome: 'forbidden', data: null });
+
+  setRole('engineer');
+  const perms = adapter.session().user.permissions as Permission[];
+  const kept = [...perms];
+  perms.splice(0, perms.length, ...kept.filter(p => p !== 'platform:view'));
+  try {
+    expect(await adapter.menuQuery(query)).toMatchObject({ outcome: 'forbidden', data: null });
+  } finally {
+    perms.splice(0, perms.length, ...kept);
+  }
 });
