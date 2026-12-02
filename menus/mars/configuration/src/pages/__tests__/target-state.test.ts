@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ApiResponse } from '@ap/contracts';
 import {
+  axisQueryStateOn,
   membershipEquipment,
   nextTargetState,
   nextTargetTracks,
@@ -496,5 +497,146 @@ describe('A refusal rejects page keys only as the answer of the axis own query t
     expect(refusalOf(refused.state, 'item', 'one')).toBeNull();
     expect(refusalOf(ready.state, 'item', 'one')).toBeNull();
     expect(refusalOf(pending.state, 'item', 'one')).toBeNull();
+  });
+});
+
+describe('A refusal is read only as the answer to the request it answered', () => {
+  const okTree = answer('ok', accepted);
+  const okPivot = answer('ok', pivotAccepted);
+  const start = () => pendingTargetTracks('A');
+  const excluding = (): MatrixAnswer => ({
+    ...answer('timeout'), message: 'Read timed out', recovery: { affectedEquipmentIds: [first], authorizedEquipmentIds: accepted },
+  });
+  const cap = (): MatrixAnswer => ({ ...tooLargeAnswer, recovery: { maxHours: 6, affectedEquipmentIds: [first], authorizedEquipmentIds: accepted } });
+
+  it.each(['tree', 'pivot'] as const)('reads a %s refusal as pending under another request before any dispatch, and unit lists under every request', source => {
+    const axis: TargetAxis = source === 'tree' ? 'item' : 'equipment';
+    const input = (reply: MatrixAnswer, request: string) =>
+      ({ contextKey: 'A', axis, tree: source === 'tree' ? reply : null, pivot: source === 'pivot' ? reply : null, request });
+    const reply = excluding();
+    const refusedTracks = nextTargetTracks(start(), input(reply, 'q=one'));
+    const own = targetStateOn(refusedTracks, 'A', axis, 'q=one');
+    expect(own).toMatchObject({ kind: 'refused', source, response: reply, evidence: { boundResponse: reply, request: 'q=one' } });
+    // The render of a navigation that asks another request: nothing has been dispatched for it yet.
+    expect(targetStateOn(refusedTracks, 'A', axis, 'q=two')).toEqual({ kind: 'pending' });
+    expect(axisQueryStateOn(refusedTracks, 'A', axis, 'q=two')).toEqual({ kind: 'pending' });
+    expect(targetStateOn(refusedTracks, 'A', axis, 'q=one')).toBe(own);
+
+    // A unit list is the Context's population, not one request's evidence: a matrix-only change keeps it (R2.3).
+    const listed = nextTargetTracks(start(), input(source === 'tree' ? okTree : okPivot, 'q=one'));
+    expect(targetStateOn(listed, 'A', axis, 'q=two')).toBe(targetStateOn(listed, 'A', axis, 'q=one'));
+    expect(targetStateOn(listed, 'A', axis, 'q=two')).toMatchObject({ kind: 'ok', source });
+    const single = nextTargetTracks(start(), input(answer('ok', [first]), 'q=one'));
+    expect(targetStateOn(single, 'A', axis, 'q=two')).toEqual({ kind: 'too_few', source, equipment: [first] });
+  });
+
+  it('keeps the unit cap under another request without the recovery of the reply, as one object', () => {
+    const reply = cap();
+    const capped = nextTargetTracks(start(), { contextKey: 'A', axis: 'item', tree: reply, pivot: null, request: 'q=one' });
+    const own = targetStateOn(capped, 'A', 'item', 'q=one');
+    expect(own).toMatchObject({ kind: 'too_large', source: 'tree', evidence: { boundResponse: reply } });
+    if (own.kind === 'too_large') expect(own.response).toBe(reply);
+
+    const other = targetStateOn(capped, 'A', 'item', 'q=two');
+    expect(other).toEqual({
+      kind: 'too_large',
+      source: 'tree',
+      refusal: { outcome: 'too_large', message: 'fixed_equipment_limit: 22/20', correlationId: 'target-test' },
+      evidence: { correlationId: 'target-test', boundResponse: null, request: 'q=one' },
+      response: { ...reply, recovery: undefined },
+    });
+    expect(targetStateOn(capped, 'A', 'item', 'q=two')).toBe(other);
+    // It rejects no page key of the other request either.
+    expect(refusalOf(axisQueryStateOn(capped, 'A', 'item', 'q=two'), 'item', 'q=two')).toBeNull();
+
+    // A cap whose reply carried no recovery has nothing bound to its request: the same object under any request.
+    const plain = nextTargetTracks(start(), { contextKey: 'A', axis: 'item', tree: tooLargeAnswer, pivot: null, request: 'q=one' });
+    expect(targetStateOn(plain, 'A', 'item', 'q=two')).toBe(targetStateOn(plain, 'A', 'item', 'q=one'));
+  });
+
+  it('ends a refusal when another request is asked: it does not come back when its own request is asked again', () => {
+    const refusedTracks = nextTargetTracks(start(), { contextKey: 'A', axis: 'item', tree: excluding(), pivot: null, request: 'q=one' });
+    // Another request is asked and has not answered (also with the matrix not mounted: an input without answers).
+    const asking = nextTargetTracks(refusedTracks, { contextKey: 'A', axis: 'item', tree: null, pivot: null, request: 'q=two' });
+    expect(targetStateOn(asking, 'A', 'item', 'q=two')).toEqual({ kind: 'pending' });
+    expect(nextTargetTracks(asking, { contextKey: 'A', axis: 'item', tree: null, pivot: null, request: 'q=two' })).toBe(asking);
+    // The first request is asked again (for the tree: possibly another window of rows) and has not answered.
+    const again = nextTargetTracks(asking, { contextKey: 'A', axis: 'item', tree: null, pivot: null, request: 'q=one' });
+    expect(targetStateOn(again, 'A', 'item', 'q=one')).toEqual({ kind: 'pending' });
+    const reply = excluding();
+    const answered = nextTargetTracks(again, { contextKey: 'A', axis: 'item', tree: reply, pivot: null, request: 'q=one' });
+    expect(targetStateOn(answered, 'A', 'item', 'q=one')).toMatchObject({ kind: 'refused', response: reply });
+
+    const reply1 = cap();
+    const capped = nextTargetTracks(start(), { contextKey: 'A', axis: 'item', tree: reply1, pivot: null, request: 'q=one' });
+    const cappedAgain = nextTargetTracks(
+      nextTargetTracks(capped, { contextKey: 'A', axis: 'item', tree: null, pivot: null, request: 'q=two' }),
+      { contextKey: 'A', axis: 'item', tree: null, pivot: null, request: 'q=one' },
+    );
+    expect(targetStateOn(cappedAgain, 'A', 'item', 'q=one')).toMatchObject({ kind: 'too_large', response: { recovery: undefined }, evidence: { boundResponse: null } });
+    const reply2 = cap();
+    const recapped = nextTargetTracks(cappedAgain, { contextKey: 'A', axis: 'item', tree: reply2, pivot: null, request: 'q=one' });
+    const live = targetStateOn(recapped, 'A', 'item', 'q=one');
+    expect(live).toMatchObject({ kind: 'too_large', evidence: { boundResponse: reply2 } });
+    if (live.kind === 'too_large') expect(live.response).toBe(reply2);
+  });
+});
+
+describe('Page keys are judged by the answer of the axis own query, whichever source the target state takes', () => {
+  const outside = 'Reference equipment is outside the applied context';
+  const rejection = (): MatrixAnswer => ({ ...answer('error'), message: outside });
+  const denial = answer('forbidden');
+  const okTree = answer('ok', accepted);
+  const okPivot = answer('ok', pivotAccepted);
+  const overPivot = { ...answer('ok'), data: { over: true as const } };
+  const start = () => pendingTargetTracks('A');
+  const on = (tree: MatrixAnswer, pivot: MatrixAnswer, axis: TargetAxis = 'equipment') => ({ contextKey: 'A', axis, tree, pivot, request: 'ref=ETCH0125' });
+
+  it.each([
+    ['the tree denial first', [on(denial, null), on(denial, rejection())]],
+    ['the pivot rejection first', [on(null, rejection()), on(denial, rejection())]],
+    ['both in one input', [on(denial, rejection())]],
+  ] as const)('keeps the pivot rejection of the request beside the tree denial that closes the trends: %s', (_order, inputs) => {
+    const tracks = inputs.reduce(nextTargetTracks, start());
+    // The target state fails closed on the tree's denial ...
+    expect(targetStateOn(tracks, 'A', 'equipment', 'ref=ETCH0125')).toMatchObject({ kind: 'refused', source: 'tree', refusal: { outcome: 'forbidden' } });
+    // ... and the pivot's own answer still rejects the page key of this request, and of no other.
+    const own = axisQueryStateOn(tracks, 'A', 'equipment', 'ref=ETCH0125');
+    expect(own).toMatchObject({ kind: 'refused', source: 'pivot', refusal: { outcome: 'error', message: outside } });
+    expect(refusalOf(own, 'equipment', 'ref=ETCH0125')).toMatchObject({ outcome: 'error', message: outside });
+    expect(refusalOf(axisQueryStateOn(tracks, 'A', 'equipment', 'ref=ETCH0227'), 'equipment', 'ref=ETCH0227')).toBeNull();
+    expect(axisQueryStateOn(tracks, 'B', 'equipment', 'ref=ETCH0125')).toEqual({ kind: 'pending' });
+    // An unchanged input keeps the tracks: no update loop.
+    expect(nextTargetTracks(tracks, inputs[inputs.length - 1])).toBe(tracks);
+  });
+
+  it('gives the pivot list for the page keys while the tree denial or the over-limit fallback is the target state', () => {
+    const denied = nextTargetTracks(start(), on(denial, okPivot));
+    expect(targetStateOn(denied, 'A', 'equipment', 'ref=ETCH0125')).toMatchObject({ kind: 'refused', source: 'tree' });
+    expect(membershipEquipment(axisQueryStateOn(denied, 'A', 'equipment', 'ref=ETCH0125'), 'equipment')).toEqual(pivotAccepted);
+
+    // The item limit carries neither a unit list nor a rejection: the pivot says nothing about the page keys.
+    const over = nextTargetTracks(denied, on(okTree, overPivot));
+    expect(targetStateOn(over, 'A', 'equipment', 'ref=ETCH0125')).toMatchObject({ kind: 'ok', source: 'tree', equipment: accepted });
+    expect(axisQueryStateOn(over, 'A', 'equipment', 'ref=ETCH0125')).toEqual({ kind: 'pending' });
+    expect(membershipEquipment(axisQueryStateOn(over, 'A', 'equipment', 'ref=ETCH0125'), 'equipment')).toEqual([]);
+  });
+
+  it('reads the tree on the item axis and ends the pivot answer when the pivot goes off', () => {
+    const rejected = nextTargetTracks(start(), on(okTree, rejection()));
+    expect(axisQueryStateOn(rejected, 'A', 'equipment', 'ref=ETCH0125')).toMatchObject({ kind: 'refused', source: 'pivot' });
+    // The render of the navigation that turns the pivot off: the item axis's own query is the tree.
+    expect(axisQueryStateOn(rejected, 'A', 'item', 'ref=ETCH0125')).toBe(targetStateOn(rejected, 'A', 'item', 'ref=ETCH0125'));
+    expect(axisQueryStateOn(rejected, 'A', 'item', 'ref=ETCH0125')).toMatchObject({ kind: 'ok', source: 'tree' });
+    // An input without answers on the item axis (the matrix is not mounted) ends the pivot's answer: back on the equipment
+    // axis the reopened pivot answers the link itself.
+    const onItem = nextTargetTracks(rejected, on(null, null, 'item'));
+    expect(axisQueryStateOn(onItem, 'A', 'equipment', 'ref=ETCH0125')).toEqual({ kind: 'pending' });
+    // With the matrix mounted the input still carries the disabled pivot's kept answer: it is not read either.
+    const kept = nextTargetTracks(rejected, on(okTree, rejection(), 'item'));
+    expect(axisQueryStateOn(kept, 'A', 'equipment', 'ref=ETCH0125')).toEqual({ kind: 'pending' });
+    expect(nextTargetTracks(kept, on(okTree, rejection(), 'item'))).toBe(kept);
+    const back = nextTargetTracks(kept, on(okTree, null));
+    expect(axisQueryStateOn(back, 'A', 'equipment', 'ref=ETCH0125')).toEqual({ kind: 'pending' });
   });
 });

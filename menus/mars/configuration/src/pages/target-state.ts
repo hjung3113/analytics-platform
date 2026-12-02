@@ -15,7 +15,8 @@ export type Refusal = Pick<ApiResponse<unknown>, 'outcome' | 'message' | 'correl
  *   Period/scope recovery (`maxHours`, `deniedScope`) depends solely on Context and source, which are already part of
  *   state identity.
  * - `request`: the request the refusal answers (see `TargetInput.request`). The server can reject two different requests
- *   with equal values, and what a consumer does with the refusal (which page keys it rejects) depends on the request.
+ *   with equal values, and what a consumer may do with the refusal (its recovery, Retry, which page keys it rejects)
+ *   belongs to that request alone (`underRequest`).
  */
 export type TargetEvidence = {
   correlationId: string;
@@ -43,8 +44,8 @@ export type TargetInput = {
   tree: MatrixAnswer;
   pivot: MatrixAnswer;
   /**
-   * Identity of the request inputs outside the Context that a refusal can be about (Configuration: the `ref` and
-   * `filter` page keys). A non-pending answer in the same input was asked with it. Omit when there are none.
+   * Identity of the request inputs outside the Context (Configuration: every page key the matrix requests carry). A
+   * non-pending answer in the same input was asked with it. Omit when there are none.
    */
   request?: string;
 };
@@ -85,8 +86,9 @@ export function targetEquipment(state: TargetState): readonly string[] {
 
 /**
  * The query whose matrix the axis shows. It alone is evidence for the page keys of a link on that axis: which units the
- * link may name, and whether its request was rejected. The tree's state kept on the equipment axis (while the pivot
- * starts, or as the over-limit fallback) drives the trends, but it does not say what the pivot accepts.
+ * link may name, and whether its request was rejected. The equipment axis's target state can come from the tree (while the
+ * pivot starts, as the over-limit fallback, or because the tree's denial wins); that drives the trends, but it does not
+ * say what the pivot accepts. Callers pass the axis's own query's state (`axisQueryStateOn`).
  */
 function axisSource(axis: TargetAxis): TargetSource {
   return axis === 'equipment' ? 'pivot' : 'tree';
@@ -163,9 +165,7 @@ function keptState(previous: Keyed<TargetState>, contextKey: string, axis: Targe
   return kept ? previous : { contextKey, state: PENDING_TARGET };
 }
 
-export function nextTargetState(previous: Keyed<TargetState>, { contextKey, axis, tree, pivot, request }: TargetInput): Keyed<TargetState> {
-  const current = keptState(previous, contextKey, axis);
-  const { source, answer } = selectTargetSource(axis, tree, pivot);
+function reduceAnswer(current: Keyed<TargetState>, { source, answer }: SelectedTargetSource, request: string | undefined): Keyed<TargetState> {
   if (answer == null) return current;
 
   if (!isAnswered(answer.outcome)) return nextRefusal(current, source, answer, request);
@@ -173,7 +173,7 @@ export function nextTargetState(previous: Keyed<TargetState>, { contextKey, axis
   const equipment = readEquipment(answer);
   if (equipment === null) return nextRefusal(current, source, { ...answer, outcome: 'error', data: null, recovery: undefined }, request);
 
-  const { state } = current;
+  const { contextKey, state } = current;
   const kind = equipment.length >= MIN_EQUIPMENT ? 'ok' : 'too_few';
   if (
     state.kind === kind
@@ -191,27 +191,96 @@ export function nextTargetState(previous: Keyed<TargetState>, { contextKey, axis
   };
 }
 
+export function nextTargetState(previous: Keyed<TargetState>, { contextKey, axis, tree, pivot, request }: TargetInput): Keyed<TargetState> {
+  return reduceAnswer(keptState(previous, contextKey, axis), selectTargetSource(axis, tree, pivot), request);
+}
+
 /**
- * The page's state per axis, so a consumer reads the right one in the very render that changes the axis, before any
- * dispatch. `tree` is the item axis's state: the tree alone, followed on both axes because the tree is on for both.
- * `equipment` is the equipment axis's state under the selection rule. While the axis is `item` it follows `tree`: the
- * equipment axis starts from the tree's state, and a pivot state ends as soon as the pivot is off.
+ * The pivot's own state, whatever the tree answers: its unit list, or its refusal. It is pending while the pivot is off
+ * and while the pivot reports the item limit, which carries neither.
  */
-export type TargetTracks = { tree: Keyed<TargetState>; equipment: Keyed<TargetState> };
+function nextPivotState(previous: Keyed<TargetState>, { contextKey, axis, pivot, request }: TargetInput): Keyed<TargetState> {
+  const current = keptState(previous, contextKey, axis);
+  if (!isSourceOn(axis, 'pivot') || isOverLimitPivot(pivot)) {
+    return current.state.kind === 'pending' ? current : { contextKey, state: PENDING_TARGET };
+  }
+  return reduceAnswer(current, { source: 'pivot', answer: pivot }, request);
+}
+
+const capVerdicts = new WeakMap<TargetState, TargetState>();
+
+/** The unit cap without its reply's recovery. One object per state, so a consumer sees no change between renders. */
+function capVerdict(state: Extract<TargetState, { kind: 'too_large' }>): TargetState {
+  let verdict = capVerdicts.get(state);
+  if (!verdict) {
+    const { outcome, message, correlationId } = state.refusal;
+    verdict = state.refusal.recovery === undefined && state.evidence.boundResponse === null ? state : {
+      ...state,
+      refusal: { outcome, message, correlationId },
+      evidence: { ...state.evidence, boundResponse: null },
+      response: { ...state.response, recovery: undefined },
+    };
+    capVerdicts.set(state, verdict);
+    capVerdicts.set(verdict, verdict);
+  }
+  return verdict;
+}
+
+/**
+ * What stands of a state under `request`. A reply's recovery (units to exclude, a shorter period, Retry) and its rejection
+ * of page keys are evidence of the one request it answered (docs/contract/components.md §19 «조회 응답 복구 값»), so under
+ * another request:
+ * - `refused` is pending: that request is no longer asked and the current one has not answered;
+ * - `too_large` keeps its verdict without the reply's recovery. The unit cap is a fact of the Context's population, like a
+ *   unit list, and every request under this Context meets it again.
+ * Unit lists (`ok`, `too_few`) are that population and stand under every request of the Context.
+ */
+function underRequest(state: TargetState, request: string | undefined): TargetState {
+  if ((state.kind !== 'refused' && state.kind !== 'too_large') || state.evidence.request === request) return state;
+  return state.kind === 'refused' ? PENDING_TARGET : capVerdict(state);
+}
+
+/**
+ * The page's states, so a consumer reads the right one in the very render that changes the axis or the request, before any
+ * dispatch.
+ * - `tree`: the tree alone, followed on both axes because the tree is on for both. It is the item axis's target state and
+ *   what the item axis's own query says about a link's page keys.
+ * - `equipment`: the equipment axis's target state under the selection rule. While the axis is `item` it follows `tree`: the
+ *   equipment axis starts from the tree's state, and a pivot state ends as soon as the pivot is off.
+ * - `pivot`: the pivot alone, on the equipment axis. It is what the equipment axis's own query says about a link's page
+ *   keys, whichever source the fail-closed `equipment` state takes.
+ */
+export type TargetTracks = { tree: Keyed<TargetState>; equipment: Keyed<TargetState>; pivot: Keyed<TargetState> };
 
 export function pendingTargetTracks(contextKey: string): TargetTracks {
   const pending: Keyed<TargetState> = { contextKey, state: PENDING_TARGET };
-  return { tree: pending, equipment: pending };
+  return { tree: pending, equipment: pending, pivot: pending };
+}
+
+/** A refusal ends when another request is asked: it does not come back when its own request is asked again later. */
+function asked(track: Keyed<TargetState>, request: string | undefined): Keyed<TargetState> {
+  const state = underRequest(track.state, request);
+  return state === track.state ? track : { contextKey: track.contextKey, state };
 }
 
 export function nextTargetTracks(tracks: TargetTracks, input: TargetInput): TargetTracks {
-  const tree = nextTargetState(tracks.tree, { ...input, axis: 'item' });
-  const equipment = input.axis === 'equipment' ? nextTargetState(tracks.equipment, input) : tree;
-  return tree === tracks.tree && equipment === tracks.equipment ? tracks : { tree, equipment };
+  const tree = nextTargetState(asked(tracks.tree, input.request), { ...input, axis: 'item' });
+  const equipment = input.axis === 'equipment' ? nextTargetState(asked(tracks.equipment, input.request), input) : tree;
+  const pivot = nextPivotState(asked(tracks.pivot, input.request), input);
+  return tree === tracks.tree && equipment === tracks.equipment && pivot === tracks.pivot ? tracks : { tree, equipment, pivot };
 }
 
-/** The axis's state under this Context identity. Another Context reads as pending: consumers render before a dispatch. */
-export function targetStateOn(tracks: TargetTracks, contextKey: string, axis: TargetAxis): TargetState {
-  const track = axis === 'equipment' ? tracks.equipment : tracks.tree;
-  return track.contextKey === contextKey ? track.state : PENDING_TARGET;
+/** A track under this Context identity and this request. Another Context reads as pending: consumers render before a dispatch. */
+function readTrack(track: Keyed<TargetState>, contextKey: string, request: string | undefined): TargetState {
+  return track.contextKey === contextKey ? underRequest(track.state, request) : PENDING_TARGET;
+}
+
+/** The axis's target state: the unit set the trends and the matrix use, failing closed on a denial. */
+export function targetStateOn(tracks: TargetTracks, contextKey: string, axis: TargetAxis, request?: string): TargetState {
+  return readTrack(axis === 'equipment' ? tracks.equipment : tracks.tree, contextKey, request);
+}
+
+/** The state of the axis's own query (item: tree, equipment: pivot): the evidence for a link's page keys. */
+export function axisQueryStateOn(tracks: TargetTracks, contextKey: string, axis: TargetAxis, request?: string): TargetState {
+  return readTrack(axis === 'equipment' ? tracks.pivot : tracks.tree, contextKey, request);
 }

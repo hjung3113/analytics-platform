@@ -210,7 +210,7 @@ const valueOf = (node: TreeRow, column: MatrixColumn) => node.item?.values[colum
 function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requestKey, dispatchTarget, retrySources, retryTarget, m, openTrend, followSelection, reason, matrixRoot }: {
   params: PivotParams; axis: TargetAxis; hideSame: boolean; itemTools: ReturnType<typeof useItemAxisTools>;
   state: TargetState; contextKey: string;
-  /** The page keys the server can reject (`TargetInput.request`); both matrix requests carry them. */
+  /** The page keys both matrix requests carry (`TargetInput.request`). */
   requestKey: string;
   dispatchTarget: Dispatch<TargetInput>;
   retrySources: RefObject<Record<TargetSource, () => void> | null>;
@@ -392,8 +392,8 @@ function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requ
 }
 
 /**
- * The page key the server rejected for this request. It is read from the target state alone, which owns the Context, the
- * source and the request of every refusal: there is no second record to outlive any of them.
+ * The page key the server rejected for this request. It is read from the state of the axis's own query, which owns the
+ * Context, the source and the request of every refusal: there is no second record to outlive any of them.
  */
 function rejectedPageKey(state: TargetState, axis: TargetAxis, request: string): 'ref' | 'filter' | null {
   const refusal = refusalOf(state, axis, request);
@@ -411,10 +411,18 @@ export default function Configuration() {
   const contextKey = JSON.stringify([projectedContextKey, scopeValidationId]);
   const swapped = pageParam(AXIS_KEY) === EQUIPMENT_AXIS;
   const axis: TargetAxis = swapped ? 'equipment' : 'item';
-  const { state, dispatch: dispatchTarget } = useTargetState(contextKey, axis);
+  const levelsKey = pageParam('levels');
+  const levels = useMemo(() => levelsKey?.split(',') ?? DEFAULT_LEVELS, [levelsKey]);
+  const rawFilters = pageParams('filter');
+  // Every page key the two matrix requests carry. A refusal belongs to the request it answered: its recovery, its Retry and
+  // the page keys it rejects are read only while this is that request.
+  const requestKey = JSON.stringify([conditionParams(page), levels, rawFilters]);
+  const { state, axisState, dispatch: dispatchTarget } = useTargetState(contextKey, axis, requestKey);
   const resolvedEquipment = targetEquipment(state);
-  // Page keys are checked against the list of the axis's own query; until it answers, the request runs and its answer decides.
-  const memberEquipment = membershipEquipment(state, axis);
+  // Page keys are judged by the axis's own query (item: tree, equipment: pivot), whichever source the target state takes:
+  // its unit list, and its rejection of this request. Until it answers, the request runs and its answer decides.
+  const memberEquipment = membershipEquipment(axisState, axis);
+  const rejectedKey = rejectedPageKey(axisState, axis, requestKey);
   const retrySources = useRef<Record<TargetSource, () => void> | null>(null);
   const retryTarget = useCallback((source: TargetSource) => { retrySources.current?.[source](); }, []);
   const issues = [];
@@ -422,8 +430,6 @@ export default function Configuration() {
     issues.push({ key: 'ref', label: m('referenceEquipment'), reason: m('referenceRequired') });
   }
   const historyPageSummary = useCallback((_global: GlobalContext, candidate: readonly Pair[]) => summaryFor(candidate, m), [m]);
-  const levelsKey = pageParam('levels');
-  const levels = useMemo(() => levelsKey?.split(',') ?? DEFAULT_LEVELS, [levelsKey]);
   const hasLegacyEquipment = pageParam(LEGACY_EQUIPMENT_KEY) !== null;
   const hasTarget = missingRequiredContext(CONFIGURATION_TARGET_KEYS, global).length < CONFIGURATION_TARGET_KEYS.length;
   // Keep the note through the URL cleanup, trend panel navigation, and (when opened without a target) the first applied target.
@@ -456,10 +462,6 @@ export default function Configuration() {
     setPage({ [LEGACY_EQUIPMENT_KEY]: null }, { replace: true });
   }, [hasLegacyEquipment, setPage]);
   useAxisDraft(query, JSON.stringify([session.user.id, revision, global, page.filter(([key]) => key !== AXIS_KEY)]), swapped);
-  const rawFilters = pageParams('filter');
-  // The page keys the server can reject. Both matrix requests carry them, so a refusal state records which ones it answers.
-  const requestKey = JSON.stringify([pageParam('ref'), JSON.stringify(rawFilters)]);
-  const rejectedKey = rejectedPageKey(state, axis, requestKey);
   const trendItem = pageParam(TREND_ITEM_KEY);
   const filterScope = useMemo(
     () => memberEquipment.length >= MIN_EQUIPMENT ? memberEquipment : filterEquipmentIds(rawFilters),
