@@ -21,7 +21,7 @@ type Declarations = {
  * | Command | Placement sources, highest priority first |
  * | --- | --- |
  * | Stage | Surviving slot → tracked record or tracked primary fallback → shared row → resolved split-before → declared below → primary tab. Bootstrap uses the preset for untracked panels. |
- * | Show | Surviving slot → explicit fallback → affected shared row → collapsed-neighbour split → shown preset sibling → allowed below → nonprimary group or primary-right. Consume show history. |
+ * | Show | Surviving slot → explicit fallback → affected shared row → pin-open at its own declared preset bottom slot → collapsed-neighbour split → shown preset sibling → allowed below → nonprimary group or primary-right. Consume show history. |
  * | Preset/reset | Shared row → named slot → unnamed below → first preset group. Clear placement history. |
  * | Mode change | Surviving slot, or target preset when the arrangement matches the source of a usable preset pair. |
  */
@@ -132,6 +132,11 @@ function reconcileShow({ id, belowPolicy, tree, primaryId, preset, hidden, edge,
     return { tree: layout, memory: nextMemory };
   }
   const shown = new Set(panelOrder(tree));
+  if (belowPolicy === 'pin' && edge !== undefined && declaredBelow.includes(id)) {
+    const projected = presetTree(preset.layout, [...shown, id], declaredBelow);
+    const pinned = pinPresetRow(tree, projected, id);
+    if (pinned) return { tree: pinned, memory: nextMemory };
+  }
   const presetLayout = presetTree(preset.layout, [...shown, ...hidden], allowedBelow);
   const noBeside = belowPolicy === 'pin' ? declaredBelow : allowedBelow;
   const beside = edge !== undefined && !noBeside.includes(id) ? splitBesideOf(presetLayout, id, shown) : undefined;
@@ -147,6 +152,23 @@ function reconcileShow({ id, belowPolicy, tree, primaryId, preset, hidden, edge,
     ? appendPrimaryTabs(tree, primaryId, new Set([id]))
     : addPanel(tree, id, into !== undefined ? { panelId: into, position: 'center' } : { panelId: primaryId, position: 'right' });
   return { tree: layout, memory: nextMemory };
+}
+
+/** Restore a preset's full-width slot while keeping the live content and proportions of the other rows. */
+function pinPresetRow(tree: DockNode, preset: DockNode, id: string): DockNode | undefined {
+  if (preset.type !== 'branch' || preset.dir !== 'column') return;
+  const slot = preset.children.findIndex(row => row.type === 'group' && row.panels.length === 1 && row.active === id);
+  if (slot < 1) return;
+  const projectedOrder = new Map(preset.children.flatMap((row, index) => panelOrder(row).map(panel => [panel, index] as const)));
+  const rows = [...topLevelRows(tree)];
+  const next = rows.findIndex(row => panelOrder(row).every(panel => (projectedOrder.get(panel) ?? slot) > slot));
+  const index = next < 0 ? rows.length : next;
+  const share = preset.sizes[slot]!;
+  const base = tree.type === 'branch' && tree.dir === 'column' ? tree.sizes : [100];
+  const sizes = base.map(size => size * (100 - share) / 100);
+  rows.splice(index, 0, singleton(id));
+  sizes.splice(index, 0, share);
+  return dockBranch('column', sizes, rows);
 }
 
 /** Finalize stage positions and history, then emit row facts for allocation. */

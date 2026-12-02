@@ -2040,6 +2040,57 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
       && ((!(root && node.dir === 'column') && node.children!.some(lone)) || node.children!.some(child => besideUpper(child, false)));
     expect(besideUpper(layout, true)).toBe(false);
   });
+  // #3479 (handed to the #3482 redesign as a test case; red on main): «고정해서 펼치기» puts a collapsed declared bottom row back in
+  // its own row — components.md §PanelWorkspace edge collapse («restores the panel to its own preset place … not into another
+  // group») and layout.md §12.8 (`placement: 'below'` opens as its own full-width bottom row) — with the preset row order and shares.
+  describe('pins a collapsed declared bottom row back into its own row (#3479)', () => {
+    type Saved = { type: string; dir?: string; sizes?: number[]; panels?: string[]; children?: Saved[] };
+    /** The saved layout as nested ids with each branch's shares in whole percent. */
+    const shape = (node: Saved): unknown => node.type === 'group' ? node.panels!
+      : { [node.dir!]: node.children!.map(shape), shares: node.sizes!.map(size => Math.round(size * 100 / node.sizes!.reduce((a, b) => a + b, 0))) };
+    const below = (ids: string[]) => PANELS.map(panel => ids.includes(panel.id) ? { ...panel, placement: 'below' as const } : panel);
+    const pinFromLeft = async (id: string, title: string) => {
+      await chooseFromMenu(`${title} 동작`, '왼쪽으로 접기');
+      await userEvent.click(edge(id));
+      await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
+      await sleep(400);
+    };
+    const top: PanelWorkspaceLayout = { type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend'])] };
+
+    it('returns to its own bottom row with the preset 60/40 shares', async () => {
+      mountWorkspace({
+        panels: below(['detail']).filter(panel => panel.id !== 'kpi'),
+        presets: [{ id: 'rows', label: { ko: '줄', en: 'Rows' }, layout: { type: 'branch', dir: 'column', sizes: [60, 40], children: [top, group(['detail'])] } }],
+        initialPreset: 'rows',
+      });
+      await ready();
+      await pinFromLeft('detail', '상세');
+      expect(shape(JSON.parse(written().at(-1)![1]).layout)).toEqual({ column: [{ row: [['selector'], ['trend']], shares: [40, 60] }, ['detail']], shares: [60, 40] });
+    });
+
+    it('keeps the order and shares of three bottom rows when the middle one is pinned (R4-1)', async () => {
+      mountWorkspace({
+        panels: below(['detail', 'kpi']),
+        presets: [{ id: 'rows', label: { ko: '줄', en: 'Rows' }, layout: { type: 'branch', dir: 'column', sizes: [50, 35, 15], children: [top, group(['detail']), group(['kpi'])] } }],
+        initialPreset: 'rows',
+      });
+      await ready();
+      await pinFromLeft('detail', '상세');
+      expect(shape(JSON.parse(written().at(-1)![1]).layout)).toEqual({ column: [{ row: [['selector'], ['trend']], shares: [40, 60] }, ['detail'], ['kpi']], shares: [50, 35, 15] });
+    });
+
+    it('keeps the preset shares when a bottom row the preset does not name is hidden first (R4-2)', async () => {
+      mountWorkspace({
+        panels: below(['detail', 'kpi']),
+        presets: [{ id: 'rows', label: { ko: '줄', en: 'Rows' }, layout: { type: 'branch', dir: 'column', sizes: [60, 40], children: [top, group(['detail'])] } }],
+        initialPreset: 'rows',
+      });
+      await ready();
+      await chooseFromMenu('지표 동작', '숨기기');
+      await pinFromLeft('detail', '상세');
+      expect(shape(JSON.parse(written().at(-1)![1]).layout)).toEqual({ column: [{ row: [['selector'], ['trend']], shares: [40, 60] }, ['detail']], shares: [60, 40] });
+    });
+  });
   it('primary and opt-outs have no forbidden actions; edges limits the menu', async () => {
     mountWorkspace({ edges: ['top'], panels: PANELS.map(p => p.id === 'selector' ? { ...p, collapse: false, float: false } : p) }); await ready();
     for (const name of ['추세 동작', '선택기 동작']) {
