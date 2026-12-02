@@ -511,7 +511,7 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
       }
     }
     if (hasPlacedPanel && sharedChanged) layout = placeSharedRows(layout, shown, managedShared, sizes, spec.below ?? []);
-    const state = { v: 1 as const, preset, layout, hidden, ...extra, ...keepAbsentPlacements(restored.memory, known) };
+    const state = { v: 1 as const, preset, layout, hidden, ...extra, ...keepAbsentPlacements(restored.memory, known, layout) };
     const placementChanged = movedDeparture || restored.handled.size > 0;
     const reconcile = appended || placementChanged || (hasPlacedPanel && (sharedChanged || (sizes.length > 0 && named.size !== shown.length)));
     const withStackRows = restoreRows(raw, state, spec, { maxRow, reconcile, placementChanged, keptHeights });

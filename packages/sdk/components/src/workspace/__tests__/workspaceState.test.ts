@@ -780,35 +780,36 @@ describe('#3451 kept placement', () => {
     expect(load(away, stage('trend', 'e', 'd')).layout).toEqual(layout);
   });
 
-  it.each(readers)('%s C2: restores sibling order and shares together regardless of declaration order', (_reader, read) => {
+  it.each(readers)('%s C2: simultaneous departures restore the last marked panel in tree order', (_reader, read) => {
     const layout = row([50, 30, 20], leaf('trend'), leaf('b'), leaf('c'));
     const away = read(saved(layout, { b: true, c: true }), stage('trend'));
-    expect(read(away, stage('trend', 'c', 'b')).layout).toEqual(layout);
+    expect(read(away, stage('trend', 'c', 'b')).layout).toEqual(row([80, 20], leaf('trend', 'b'), leaf('c')));
   });
 
-  it('keeps departures from one branch in one record even when they used different targets', () => {
+  it('keeps only one departure from a branch even when panels used different targets', () => {
     const layout = row([35, 15, 20, 30], leaf('trend'), leaf('b'), leaf('c'), leaf('e'));
     const away = load(saved(layout, { b: 'trend', c: 'e' }), stage('trend', 'e'));
     expect(away.keptPlacements).toHaveLength(1);
-    expect(load(away, stage('trend', 'c', 'b', 'e')).layout).toEqual(layout);
+    expect(load(away, stage('trend', 'c', 'b', 'e')).layout).toEqual(row([50, 20, 30], leaf('trend', 'b'), leaf('c'), leaf('e')));
   });
 
-  it('preserves sibling order across two different width targets with an unrelated sibling between them', () => {
+  it('keeps a nonrecipient sibling unchanged when the selected panel returns', () => {
     const layout = row([20, 10, 15, 25, 30], leaf('trend'), leaf('other'), leaf('b'), leaf('c'), leaf('e'));
     const away = load(saved(layout, { b: 'e', c: 'trend' }), stage('trend', 'other', 'e'));
     expect(away.layout).toEqual(row([45, 10, 45], leaf('trend'), leaf('other'), leaf('e')));
-    expect(load(away, stage('trend', 'other', 'e', 'c', 'b')).layout).toEqual(layout);
+    expect(load(away, stage('trend', 'other', 'e', 'c', 'b')).layout).toEqual(row([20, 10, 25, 45], leaf('trend', 'b'), leaf('other'), leaf('c'), leaf('e')));
   });
 
-  it.each(readers)('%s R2-2: preserves the cohort when only c returns and departs a second time', (_reader, read) => {
+  it.each(readers)('%s R2-2: keeps only c when it returns and departs a second time', (_reader, read) => {
     const layout = row([50, 30, 20], leaf('trend'), leaf('b'), leaf('c'));
     const away = read(saved(layout, { b: true, c: true }), stage('trend'));
     const partial = read(away, stage('trend', 'c'));
     expect(groupsOf(partial.layout)).toEqual([['trend'], ['c']]);
     const awayAgain = read(partial, stage('trend'));
-    expect(read(awayAgain, stage('trend', 'b', 'c')).layout).toEqual(layout);
-    expect(read(partial, stage('trend', 'b', 'c')).layout).toEqual(layout);
-    expect(read(read(away, stage('trend', 'b')), stage('trend', 'c', 'b')).layout).toEqual(layout);
+    const expected = row([80, 20], leaf('trend', 'b'), leaf('c'));
+    expect(read(awayAgain, stage('trend', 'b', 'c')).layout).toEqual(expected);
+    expect(read(partial, stage('trend', 'b', 'c')).layout).toEqual(expected);
+    expect(read(read(away, stage('trend', 'b')), stage('trend', 'c', 'b')).layout).toEqual(leaf('trend', 'b', 'c'));
   });
 
   it.each(readers)('%s C3: transfers declared widths in declaration order', (_reader, read) => {
@@ -924,11 +925,11 @@ describe('#3451 kept placement', () => {
     expect(read(away, stage('trend', 'b', 'd')).layout).toEqual(row([40, 30, 30], leaf('trend'), leaf('d'), leaf('b')));
   });
 
-  it.each(readers)('%s F1: follows a chain of departing moved targets to the surviving recipient', (_reader, read) => {
+  it.each(readers)('%s F1: uses the nearest survivor when the selected panel’s target also leaves', (_reader, read) => {
     const layout = row([30, 15, 15, 40], leaf('trend'), leaf('c'), leaf('d'), leaf('other'));
     const away = read(saved(layout, { c: 'trend', d: 'c' }), stage('trend', 'other'));
-    expect(away.layout).toEqual(row([60, 40], leaf('trend'), leaf('other')));
-    expect(read(away, stage('trend', 'c', 'd', 'other')).layout).toEqual(layout);
+    expect(away.layout).toEqual(row([45, expect.closeTo(55)], leaf('trend'), leaf('other')));
+    expect(read(away, stage('trend', 'c', 'd', 'other')).layout).toEqual(row([45, 15, expect.closeTo(40)], leaf('trend', 'c'), leaf('d'), leaf('other')));
   });
 
   it.each(readers)('%s F2: falls back to primary tabs identically together and staged after an anchor edit (owner decision 2026-12-02, #3495)', (_reader, read) => {
@@ -942,27 +943,21 @@ describe('#3451 kept placement', () => {
     expect(second.layout).toEqual(column([40, 60], leaf('trend', 'b', 'c'), leaf('a', 'other')));
   });
 
-  it.each(readers)('%s F2: reconciles an overlapping new departure against a partially restored branch record', (_reader, read) => {
+  it.each(readers)('%s F2: remembers the new departure after the selected panel returns', (_reader, read) => {
     const layout = row([40, 20, 25, 15], leaf('trend'), leaf('b'), leaf('c'), leaf('e'));
     const step1 = read(saved(layout, { b: 'trend', c: 'trend', e: 'trend' }), stage('trend', 'e'));
     const step2 = read(step1, stage('trend', 'c', 'e'));
     const step3 = read(step2, stage('trend', 'c'));
     const restored = read(step3, stage('trend', 'b', 'c', 'e'));
-    expect(groupsOf(restored.layout)).toEqual([['trend'], ['b'], ['c'], ['e']]);
-    if (restored.layout.type !== 'branch') throw new Error('Expected row branch');
-    expect(restored.layout.sizes[0]).toBeCloseTo(40, 2);
-    expect(restored.layout.sizes[1]).toBeCloseTo(20, 2);
-    expect(restored.layout.sizes[2]).toBeCloseTo(25, 2);
-    expect(restored.layout.sizes[3]).toBeCloseTo(15, 2);
+    expect(restored.layout).toEqual(row([60, 25, 15], leaf('trend', 'b'), leaf('c'), leaf('e')));
   });
 
-  it.each(readers)('%s F2: absorbs an overlapping new departure before any retained siblings have returned', (_reader, read) => {
+  it.each(readers)('%s F2: replaces an overlapping record before the previous panel returns', (_reader, read) => {
     const layout = row([40, 20, 25, 15], leaf('trend'), leaf('b'), leaf('c'), leaf('e'));
     const away = read(saved(layout, { b: 'trend', c: 'trend', e: 'trend' }), stage('trend', 'e'));
     const withoutE = read(away, stage('trend'));
     const restored = read(withoutE, stage('trend', 'b', 'c', 'e'));
-    expect(groupsOf(restored.layout)).toEqual([['trend'], ['b'], ['c'], ['e']]);
-    expect(restored.layout.type === 'branch' && restored.layout.sizes).toEqual([40, 20, 25, 15].map(share => expect.closeTo(share)));
+    expect(restored.layout).toEqual(row([85, 15], leaf('trend', 'b', 'c'), leaf('e')));
   });
 
   it.each(readers)('%s F5: rejects a 10,000-deep optional placement slot without discarding the valid customised base layout', (reader, read) => {
@@ -1126,17 +1121,20 @@ describe('#3451 kept placement', () => {
   const fixtureSplit = (anchor: string, panel: string, dir: 'row' | 'column' = 'row') => ({
     snapshot: branch(dir, [50, 50], leaf(anchor), leaf(panel)),
     expected: leaf(anchor),
-    absent: [panel],
+    absent: [panel] as [string],
   });
 
   const returnOrders = readers.flatMap(([reader, read]) =>
-    ([['b', 30], ['c', 20]] as const).map(([first, share]) => ({ reader, read, first, share })));
-  it.each(returnOrders)('$reader F2-R: inserts the cohort across an unrelated sibling ($first first)', ({ read, first, share }) => {
+    (['b', 'c'] as const).map(first => ({ reader, read, first })));
+  it.each(returnOrders)('$reader F2-R: restores only the last departure across an unrelated sibling ($first first)', ({ read, first }) => {
     const layout = row([30, 20, 30, 20], leaf('trend'), leaf('other'), leaf('b'), leaf('c'));
     const away = read(saved(layout, { b: 'trend', c: 'trend' }), stage('trend', 'other'));
     const partial = read(away, stage('trend', 'other', first));
-    expect(partial.layout).toEqual(row([80 - share, 20, share], leaf('trend'), leaf('other'), leaf(first)));
-    expect(read(partial, stage('trend', 'other', 'b', 'c')).layout).toEqual(layout);
+    const restored = row([60, 20, 20], leaf('trend', 'b'), leaf('other'), leaf('c'));
+    const joined = row([80, 20], leaf('trend', 'b'), leaf('other'));
+    expect(partial.layout).toEqual(first === 'b' ? joined : row([60, 20, 20], leaf('trend'), leaf('other'), leaf('c')));
+    expect(read(partial, stage('trend', 'other', 'b', 'c')).layout)
+      .toEqual(first === 'b' ? row([80, 20], leaf('trend', 'b', 'c'), leaf('other')) : restored);
   });
 
   it.each(readers)('%s F3-R: keeps the oldest of 16 records after Delete drops the edited branch record (owner decision 2026-12-02, #3495)', (_reader, read) => {
@@ -1177,7 +1175,7 @@ describe('#3451 kept placement', () => {
     const raw = {
       ...saved(leaf('trend'), Object.fromEntries([...ids, 'malformed'].map(id => [id, 'trend']))),
       keptPlacements: [...ids.map(id => fixtureSplit('trend', id)), { ...fixtureSplit('trend', 'malformed'), absent: [] }],
-    } as WorkspaceState;
+    } as unknown as WorkspaceState;
     expect(read(raw, stage('trend', ids[0]!)).layout).toEqual(row([50, 50], leaf('trend'), leaf(ids[0]!)));
   });
 

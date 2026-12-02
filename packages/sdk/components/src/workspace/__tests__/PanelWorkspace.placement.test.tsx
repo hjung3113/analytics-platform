@@ -114,7 +114,7 @@ function StageHarness({ initialMode, startFloating = false, wholeGroup = false }
 }
 
 describe('#3451 F4: native engine placement edits', () => {
-  it.each(['fit', 'stack'] as const)('%s: native whole-group drag (panelId: null) marks moved panels and restores placement on return', async mode => {
+  it.each(['fit', 'stack'] as const)('%s: native whole-group drag marks both tabs and restores only the last tab in tree order', async mode => {
     const view = render(<StageHarness initialMode={mode} wholeGroup />);
     await ready();
     await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['detail', 'distribution']]));
@@ -129,13 +129,13 @@ describe('#3451 F4: native engine placement edits', () => {
     });
     await flush();
 
-    // Both tabs in the dragged group return together in their own group.
+    await waitFor(() => expect(JSON.parse(storage.getItem(KEY)!).movedPanels).toEqual({ distribution: 'trend', detail: 'trend' }));
     await userEvent.click(screen.getByRole('button', { name: 'Leave' }));
     await waitFor(() => expect(groups()).toEqual([['chart', 'trend']]));
     await userEvent.click(screen.getByRole('button', { name: 'Return' }));
-    await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['detail', 'distribution']]));
+    await waitFor(() => expect(groups()).toEqual([['chart', 'distribution', 'trend'], ['detail']]));
     view.unmount();
-    expect(JSON.parse(storage.getItem(KEY)!).movedPanels).toEqual({ distribution: 'trend', detail: 'trend' });
+    expect(JSON.parse(storage.getItem(KEY)!).movedPanels).toEqual({ detail: 'trend' });
   });
 
   it.each(['fit', 'stack'] as const)('%s: persistent float re-docked into the grid marks placement while float-only geometry changes do not', async mode => {
