@@ -258,6 +258,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   }, [eventNames]);
 
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
+  // `relative` makes the chart's own box the tooltip's containing block, so `max-width: 100%` (CHART_TOOLTIP_FIT, #3496) is the chart's
+  // width; a consumer's position class replaces it (tailwind-merge).
   // eslint-disable-next-line shadcn/no-inline-styles -- chart height comes from the height prop at runtime
-  return <div ref={el} role="img" aria-label={ariaLabel} className={cn(className, 'w-full')} style={{ height }} />;
+  return <div ref={el} role="img" aria-label={ariaLabel} className={cn('relative', className, 'w-full')} style={{ height }} />;
 }

@@ -70,6 +70,8 @@ exports[`default donut keeps rendering, events, local selection and CSV unchange
     "tooltip": {
       "backgroundColor": "rgb(255,255,255)",
       "borderColor": "rgb(229,234,240)",
+      "confine": true,
+      "extraCssText": "box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere",
       "renderMode": "richText",
       "textStyle": {
         "color": "rgb(16,24,40)",

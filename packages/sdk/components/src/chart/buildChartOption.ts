@@ -4,7 +4,7 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { isNotApplicable } from './chartApplicability';
 import { REMAINDER_COLOR } from './categoryTopN';
-import { chartTheme, strokeToken, token } from './EChart';
+import { CHART_TOOLTIP_FIT, chartTheme, strokeToken, token } from './EChart';
 import { boundSeries, boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
 import { lineStatusSeries } from './linePointStatus';
 import { noteLabelWidths } from './annotationLayout';
@@ -530,9 +530,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       : { left: 52, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : {}) },
     ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: GRID_TOP, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface })] } : {}),
     tooltip: i.itemTooltipText ? {
-      trigger: 'item', confine: true, renderMode: 'html', textStyle: { fontSize: chartAxisFontSize() }, formatter: itemTooltip,
+      trigger: 'item', ...CHART_TOOLTIP_FIT, renderMode: 'html', textStyle: { fontSize: chartAxisFontSize() }, formatter: itemTooltip,
     } : {
-      trigger: 'axis', confine: true, textStyle: { fontSize: chartAxisFontSize() },
+      trigger: 'axis', ...CHART_TOOLTIP_FIT, textStyle: { fontSize: chartAxisFontSize() },
       ...(groups || statuses.size || bounds || categoryMarks || emptyLabels?.size || other || i.extremes?.size || hasNotApplicable ? { formatter: rowTooltip } : {}),
       valueFormatter: (v: number | null) => (v === null || v === undefined ? unknownLabel(lang) : `${i.valueFormat(v)} ${i.unit}`),
     },
