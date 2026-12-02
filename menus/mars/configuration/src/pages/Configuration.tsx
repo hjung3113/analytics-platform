@@ -13,7 +13,7 @@ import { distribution, distributionText, PrimaryChip, RowStatus, valueMeaning, v
 import { referenceOutsideSet } from './draft-guard';
 import { TargetStateView } from './TargetStateView';
 import { refusalOf, targetEquipment, type TargetAxis, type TargetRequest, type TargetSource, type TargetState } from './target-state';
-import { FIRST_WINDOW, useMatrixQueries, useMatrixRequests, type TreeWindow } from './useMatrixRequests';
+import { FIRST_WINDOW, useMatrixQueries, useMatrixRequests, useMountedTree, type TreeWindow } from './useMatrixRequests';
 import { targetStates, useTargetAnswers, useTargetTracks } from './useTargetState';
 
 const SEGMENTS = ['bg-chart-series-1', 'bg-chart-series-2', 'bg-chart-series-3', 'bg-chart-series-4'];
@@ -194,10 +194,13 @@ function useItemAxisTools(owner: string, conditions: string, swapped: boolean) {
 
 const valueOf = (node: TreeRow, column: MatrixColumn) => node.item?.values[column.id]?.value ?? null;
 type MatrixQueries = ReturnType<typeof useMatrixQueries>;
-function Comparison({ params, treeParams, setWindow, tree: query, pivot: equipmentView, axis, hideSame, itemTools, state, retryTarget, m, openTrend, followSelection, reason, matrixRoot }: {
+function Comparison({ params, treeParams, setWindow, tree, pivot: equipmentView, axis, hideSame, itemTools, state, retryTarget, m, openTrend, followSelection, reason, matrixRoot }: {
   /** The pivot's request and the tree's (`params` plus the row window the page holds): the objects the page's queries are called with. */
   params: PivotParams; treeParams: TreeParams; setWindow: (next: SetStateAction<TreeWindow>) => void;
-  /** The page's two matrix queries (`useMatrixQueries`). The matrix draws them; it owns neither the queries nor the window. */
+  /**
+   * The page's two matrix queries (`useMatrixQueries`). The matrix draws them; it owns neither the queries nor the window.
+   * Of the rows the tree query keeps, it draws only its own (`useMountedTree`).
+   */
   tree: MatrixQueries['tree']; pivot: MatrixQueries['pivot'];
   axis: TargetAxis; hideSame: boolean; itemTools: ReturnType<typeof useItemAxisTools>;
   state: TargetState;
@@ -208,6 +211,7 @@ function Comparison({ params, treeParams, setWindow, tree: query, pivot: equipme
   const { lang } = useI18n();
   const { setPage } = usePlatform();
   const { grouped, setGrouped, hidden, setHidden } = itemTools;
+  const query = useMountedTree(tree);
   // A matrix starts at the top: its scroll position does not outlive it. The page keeps the window an unmounted matrix left
   // (so that window's refusal, its Retry and a page-key warning stand while nothing is mounted), and this one moves it back.
   useLayoutEffect(() => { setWindow(FIRST_WINDOW); }, [setWindow]);

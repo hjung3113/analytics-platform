@@ -3394,4 +3394,51 @@ describe('Configuration target state rewrite', () => {
     await settleQueries();
     expect(treeOffsets()).toEqual([0]);
   });
+
+  // Sol's probe (W-3485-FINAL-FB5 R1): the page's query keeps the rows of the search before, and outlives the matrix that showed them.
+  it('FABLE6-R1 shows a reopened matrix loading while its search is pending, not the rows its earlier mount kept, and keeps rows again once it has shown its own', async () => {
+    const searches = new Map<string, ReturnType<typeof delayedAnswer>>();
+    const menuQuery = vi.fn(async ({ endpoint, params }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint !== configurationTreeEndpoint.id) return ok(null);
+      const asked = params as TreeParams;
+      if (!asked.q) return ok(windowPage(asked, 3, treeUnits));
+      if (!searches.has(asked.q)) searches.set(asked.q, delayedAnswer());
+      return searches.get(asked.q)!.promise;
+    });
+    await render(menuQuery);
+    const rowIds = () => [...host.querySelectorAll('[data-matrix-row]')].map(row => row.getAttribute('data-matrix-row'));
+    const loading = () => host.querySelector('[data-dock-panel="matrix"] .ap-query-view-loading');
+    const searched = () => calls(menuQuery, configurationTreeEndpoint.id).map(([request]) => (request.params as TreeParams).q);
+    await vi.waitFor(() => expect(rowIds()).toHaveLength(3));
+
+    // One mounted matrix keeps its rows while its next search loads.
+    menuQuery.mockClear();
+    await searchFor('Pressure');
+    await vi.waitFor(() => expect(searched()).toEqual(['Pressure']));
+    await settleQueries();
+    expect(rowIds()).toHaveLength(3);
+    expect(loading()).toBeNull();
+
+    // The recipe replaces the matrix and the matrix comes back before the search answers: this mount has shown no rows of
+    // its own, so it loads. The search it asks is the one already in flight.
+    await openMatrixRecipe();
+    await closeMatrixRecipe();
+    await settleQueries();
+    expect(host.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('Pressure');
+    expect(rowIds()).toEqual([]);
+    expect(loading()).not.toBeNull();
+    expect(searched()).toEqual(['Pressure']);
+
+    await act(async () => searches.get('Pressure')!.resolve(ok(windowPage(calls(menuQuery, configurationTreeEndpoint.id)[0]![0].params as TreeParams, 1, treeUnits))));
+    await vi.waitFor(() => expect(rowIds()).toEqual([itemId]));
+    expect(loading()).toBeNull();
+    expect(searched()).toEqual(['Pressure']);
+
+    // Now the rows are this mount's own: its next search keeps them, as the first mount's did.
+    await searchFor('Gas');
+    await vi.waitFor(() => expect(searched()).toEqual(['Pressure', 'Gas']));
+    await settleQueries();
+    expect(rowIds()).toEqual([itemId]);
+    expect(loading()).toBeNull();
+  });
 });

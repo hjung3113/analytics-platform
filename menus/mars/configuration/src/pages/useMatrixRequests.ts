@@ -60,17 +60,42 @@ function sameMatrix(kept: TreeParams, now: TreeParams): boolean {
 
 type TreeQuery = MenuQueryState<TreeParams, TreePage>;
 
+/** `tree` with no result on screen: what a matrix shows until an answer of its own arrives. */
+const withoutRows = (tree: TreeQuery): TreeQuery =>
+  ({ ...tree, status: 'loading', response: null, completedAt: null, resultParams: undefined, showingPrevious: false, previousResult: undefined });
+
 /**
  * The tree query as the matrix of `now` shows it. `keepPrevious` keeps the last rows through every change of the params,
  * and the page's query outlives the matrix it remounts, so rows (and a last good result offered on an error) loaded for
- * another matrix are hidden: that matrix shows loading, as it did when it owned the query.
+ * another matrix are hidden: that matrix shows loading, as it did when it owned the query. This rule knows the requests
+ * only; the mounted matrix adds its own (`useMountedTree`).
  */
 function forMatrix(tree: TreeQuery, now: TreeParams): TreeQuery {
-  if (tree.showingPrevious && tree.resultParams && !sameMatrix(tree.resultParams, now)) {
-    return { ...tree, status: 'loading', response: null, completedAt: null, resultParams: undefined, showingPrevious: false, previousResult: undefined };
-  }
+  if (tree.showingPrevious && tree.resultParams && !sameMatrix(tree.resultParams, now)) return withoutRows(tree);
   const previous = tree.previousResult?.params;
   return previous && !sameMatrix(previous, now) ? { ...tree, previousResult: undefined } : tree;
+}
+
+/**
+ * The page's tree query as one mounted matrix shows it. Call it in the matrix component: its state is the mount.
+ *
+ * Kept rows are what one mounted matrix leaves on screen while its next search or row window loads. The page's query
+ * outlives the matrix (a recipe view or a page-key warning unmounts it), so the rows it keeps may be ones an earlier mount
+ * showed. A mount therefore shows kept rows only after it has shown an answer to a request of its own, and offers a last
+ * good result only after it has shown rows of its own; until then it loads. An answer to its current request is always its
+ * own, also one the page already had when the matrix mounted (that mount reads nothing again).
+ *
+ * The two marks follow what the Kernel keeps: the kept result is the last answer the query showed, the last good result
+ * the last `ok` one. Once this mount has shown one, whatever is kept later was shown by this mount.
+ */
+export function useMountedTree(tree: TreeQuery): TreeQuery {
+  const [shown, setShown] = useState({ answer: false, rows: false });
+  const own = tree.response !== null && !tree.showingPrevious;
+  const answer = shown.answer || own;
+  const rows = shown.rows || (own && tree.response?.outcome === 'ok');
+  if (answer !== shown.answer || rows !== shown.rows) setShown({ answer, rows });
+  if (tree.showingPrevious && !answer) return withoutRows(tree);
+  return tree.previousResult && !rows ? { ...tree, previousResult: undefined } : tree;
 }
 
 /**
