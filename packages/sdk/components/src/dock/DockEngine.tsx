@@ -11,9 +11,9 @@ import {
 } from 'dockview-react';
 import { TransientOverlayScope, prefersReducedMotion } from '@ap/ui';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
-import { groupOf } from './commands';
+import { groupOf, panelOrder } from './commands';
 import { DockSeparators, type DockRect } from './DockSeparators';
-import type { DockLayoutProps, DockPanel, DockRows, DockFloating } from './dockTypes';
+import type { DockLayoutProps, DockPanel, DockPlacementEdit, DockRows, DockFloating } from './dockTypes';
 import { fromEngineLayout, keepStoredSizes, sameDockTree, toEngineLayout, type EngineLayout } from './engineModel';
 import { DockChartHeadProvider, DockChartLayoutActionsSlot, DockChartMaximizeTarget, DockChartPaneEngaged, DockChartPaneId, useDockChartSlot } from './DockChartHead';
 import { PanelBoundary } from './PanelBoundary';
@@ -42,7 +42,8 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'onLay
   mergeChartHead: boolean;
   /** Row mode (see `DockRows`); absent = the layout fills its container. */
   rows?: DockRows;
-  onPanelDrop?: (panelId: string | null, anchor?: string) => void;
+  /** Single report for every accepted, completed placement edit (tab, whole group, or re-docked float). */
+  onPlacement?: (edit: DockPlacementEdit) => void;
   floating?: DockFloating;
 };
 
@@ -267,7 +268,7 @@ function readEngine(api: DockviewApi, stored: DockNode): { tree: DockNode; measu
 
 export default function DockEngine({
   panels, layout, display, interactive, readOnly, maximizedPanelId, visible, minPanelSize, onLayoutChange, onActivate, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, separatorLabel, canDropAt,
-  containerRef, instanceId, rows, floating, onPanelDrop: trackPanelDrop,
+  containerRef, instanceId, rows, floating, onPlacement,
 }: DockEngineProps) {
   const [api, setApi] = useState<DockviewApi | null>(null);
   const apiRef = useRef(api);
@@ -282,7 +283,10 @@ export default function DockEngine({
   const applied = useRef<{ key: string; meta: string } | null>(null);
   // `emitted`: the key of the tree last reported to the parent (it already shows in the engine); `pending`: a report awaits the parent's answer.
   const emitted = useRef<string | null>(null);
+  const emittedFloating = useRef<string | null>(null);
   const pending = useRef(false);
+  // Dockview moves synchronously after onWillDrop and can emit layout events mid-move. Read the tree after the move completes.
+  const pendingPlacement = useRef<Omit<DockPlacementEdit, 'layout' | 'floating'> | null>(null);
   // `dragging`: a sash drag is live or its final notification is still due; `released`: the pointer is up and `dragTimer` is the fallback that lowers it.
   const dragging = useRef(false);
   const released = useRef(false);
@@ -302,8 +306,8 @@ export default function DockEngine({
   // The engine spaces top-level rows by the theme gap and shares only the rest among them. The box adds the gaps, so each row is drawn at its own px
   // and a resize of one row moves no other (the gap was shared out by proportion before: untouched rows changed by a few px while dragging).
   const rowsBox = rows && rowsTotal !== undefined ? (maximizedPanelId && rows.maximizedHeight !== undefined ? rows.maximizedHeight : rowsTotal + Math.max(0, rows.heights.length - 1) * THEME.gap) : undefined;
-  const live = useRef({ layout, interactive, onLayoutChange, canonicalDisplay, panels, minPanelSize, rowsBox, floating });
-  useLayoutEffect(() => { live.current = { layout, interactive, onLayoutChange, canonicalDisplay, panels, minPanelSize, rowsBox, floating }; });
+  const live = useRef({ layout, interactive, onLayoutChange, onPlacement, canonicalDisplay, panels, minPanelSize, rowsBox, floating });
+  useLayoutEffect(() => { live.current = { layout, interactive, onLayoutChange, onPlacement, canonicalDisplay, panels, minPanelSize, rowsBox, floating }; });
   const panelMap = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
 
   const measure = useCallback(() => {
@@ -384,18 +388,19 @@ export default function DockEngine({
     deferred.current = false;
     thaw();
   }, [thaw]);
-  const report = useCallback((next: DockNode) => {
+  const report = useCallback((next: DockNode, placement?: Omit<DockPlacementEdit, 'layout'>) => {
     const nextKey = JSON.stringify(next);
     // The engine fires several events for one change (active, move, layout) before the parent's commit; the same tree is reported once.
     if (nextKey === emitted.current) return;
     emitted.current = nextKey;
     pending.current = true;
-    live.current.onLayoutChange(next);
+    if (placement && live.current.onPlacement) live.current.onPlacement({ ...placement, layout: next });
+    else live.current.onLayoutChange(next);
     // A parent that ignores the change leaves the engine ahead of `layout`; the epoch makes the reconcile below run and win.
     setEpoch(value => value + 1);
   }, []);
-  const check = useCallback((target: DockviewApi) => {
-    if (applying.current) return;
+  const check = useCallback((target: DockviewApi, drop?: Omit<DockPlacementEdit, 'layout' | 'floating'>) => {
+    if (applying.current || pendingPlacement.current) return;
     // A sash drag is measured and reported when it ends, not on every frame of it.
     const sashDrag = dragging.current && !released.current;
     if (!sashDrag) scheduleMeasure();
@@ -409,8 +414,28 @@ export default function DockEngine({
       if (JSON.stringify(persistent) !== JSON.stringify(expected)) {
         // A float's own move or resize is saved even while the dock tree is not editable (compact display): only its geometry changes, and the
         // stored layout stays as it is, since the engine then shows a display projection, not the user's tree.
-        if (current.interactive) current.floating.onChange(persistent, keepStoredSizes(readEngine(target, shown).tree, shown));
-        else if (JSON.stringify(persistent.map(panel => panel.panelId)) === JSON.stringify(expected.map(panel => panel.panelId))) current.floating.onChange(persistent, current.layout);
+        if (current.interactive) {
+          const nextTree = keepStoredSizes(readEngine(target, shown).tree, shown);
+          const floatKey = JSON.stringify([persistent, nextTree]);
+          if (floatKey === emittedFloating.current) return;
+          emittedFloating.current = floatKey;
+          const placed = new Set(panelOrder(nextTree));
+          const returned = expected.filter(item => placed.has(item.panelId) && !persistent.some(panel => panel.panelId === item.panelId));
+          if (returned.length && current.onPlacement) {
+            const panelIds = drop?.panelIds.filter(id => placed.has(id) && returned.some(item => item.panelId === id));
+            current.onPlacement({
+              panelIds: panelIds?.length ? panelIds : returned.map(item => item.panelId),
+              anchor: drop?.anchor,
+              layout: nextTree,
+              singleTab: drop?.singleTab ?? returned.length === 1,
+              floating: persistent,
+            });
+            return;
+          }
+          current.floating.onChange(persistent, nextTree);
+        } else if (JSON.stringify(persistent.map(panel => panel.panelId)) === JSON.stringify(expected.map(panel => panel.panelId))) {
+          current.floating.onChange(persistent, current.layout);
+        }
         return;
       }
     }
@@ -425,7 +450,13 @@ export default function DockEngine({
     // The sizes of a drag in progress are only remembered; the final notification (or the release timer) tells the parent once.
     if (resized && sashDrag) { deferred.current = true; return; }
     // Only a sash drag brings the engine's sizes along; any other change keeps the stored shares (the engine's px are rounded and clamped).
-    report(resized ? read.tree : keepStoredSizes(read.tree, shown));
+    if (structural) {
+      const nextTree = keepStoredSizes(read.tree, shown);
+      const placed = drop && !sameDockTree(nextTree, shown, { sizes: false, ignoreActive: true });
+      report(nextTree, placed ? drop : undefined);
+      return;
+    }
+    report(read.tree);
   }, [scheduleMeasure, endDrag, report, readOnly]);
   useEffect(() => {
     if (!api) return;
@@ -504,6 +535,8 @@ export default function DockEngine({
     }
     applied.current = { key: appliedKey, meta: appliedMeta };
     emitted.current = null;
+    emittedFloating.current = null;
+    pendingPlacement.current = null;
     if (focusedBefore instanceof HTMLElement && !focusedBefore.isConnected) {
       // The same panel's tab if it is still there (the tab is rebuilt when its title changes), else the first active tab.
       const tabs = Array.from(containerRef.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []);
@@ -650,14 +683,26 @@ export default function DockEngine({
   // main.esm.mjs:11510/11538; this makes the refusal explicit). `onUnhandledDragOver` is never accepted.
   const onRowPanelDrop = rows?.onPanelDrop;
   const onWillDrop = useCallback((event: DockviewWillDropEvent) => {
+    pendingPlacement.current = null;
     const data = event.getData();
     if (!data || data.viewId !== event.api.id) { event.preventDefault(); return; }
     if (refused(event)) event.preventDefault();
-    // The next layout report needs the moved tab and the group it was dropped beside.
-    const panelId = event.defaultPrevented ? null : data.panelId;
-    if (trackPanelDrop) trackPanelDrop(panelId, event.group?.panels.find(panel => panel.id !== panelId)?.id);
-    else onRowPanelDrop?.(panelId);
-  }, [onRowPanelDrop, trackPanelDrop, refused]);
+    const acceptedPanelId = event.defaultPrevented ? null : data.panelId;
+    if (!live.current.onPlacement) onRowPanelDrop?.(acceptedPanelId);
+    if (event.defaultPrevented || !live.current.onPlacement) return;
+    const panelIds = data.panelId !== null
+      ? [data.panelId]
+      : (apiRef.current?.getGroup(data.groupId)?.panels.map(panel => panel.id) ?? []);
+    if (!panelIds.length) return;
+    const anchor = event.kind === 'edge' ? undefined : event.group?.panels.find(panel => !panelIds.includes(panel.id))?.id;
+    const drop = { panelIds, anchor, singleTab: data.panelId !== null };
+    pendingPlacement.current = drop;
+    queueMicrotask(() => {
+      if (pendingPlacement.current !== drop) return;
+      pendingPlacement.current = null;
+      check(event.api, drop);
+    });
+  }, [check, onRowPanelDrop, refused]);
 
   // A cancelled native drag (Escape) ends with `dragend` on the dragged tab, which is not inside the group showing the preview, so the engine's own
   // `dragend` listeners never hear it and its in-place overlay stays visible. The tab's `dragend` reaches this container (and the window), so every

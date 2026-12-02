@@ -99,6 +99,23 @@ export type DockLayoutProps = {
 export const DEFAULT_MIN_PANEL_SIZE = { width: 240, height: 160 } as const;
 
 /**
+ * Internal (`DockLayoutBase`, never on public `DockLayoutProps`): one engine report for an accepted,
+ * completed drag placement (tab drop, whole-group drop, or persistent float re-docked into the grid).
+ */
+export type DockPlacementEdit = {
+  /** Panels moved by this drop (one tab or every tab of a dragged group). */
+  panelIds: readonly string[];
+  /** A panel in the target group dropped beside/into; absent for an outer-edge drop. */
+  anchor?: string;
+  /** The resulting dock tree after the accepted move. */
+  layout: DockNode;
+  /** True when a single tab was dragged; false for a whole-group drag (row swaps keep their heights). */
+  singleTab: boolean;
+  /** Present when a persistent float was re-docked into the grid: the remaining persistent floats. */
+  floating?: DockFloatingPanel[];
+};
+
+/**
  * Internal (`DockLayoutBase`, never on the public `DockLayoutProps`): the layout's top-level rows keep their own px height. The layout is
  * `sum(heights)` tall (the caller scrolls), the platform separators own the boundaries between rows and below the last one, and a strip
  * under the last row takes a dropped tab. Absent = the layout fills its container and shares it by percent, as everywhere else.

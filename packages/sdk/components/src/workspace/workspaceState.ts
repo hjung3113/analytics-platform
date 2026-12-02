@@ -22,6 +22,8 @@ export type PanelWorkspaceLayout =
 const AUTO_FILL = Symbol('workspace auto fill');
 // Keep unmapped legacy shares for this mount without adding a field to stored preferences.
 const LEGACY_FIT_SHARES = Symbol('workspace legacy fit shares');
+// Pending kept stack row px waiting for initial row measurement after an automatic rowless away stage.
+const KEPT_ROW_HEIGHTS = Symbol('workspace kept row heights');
 type AutoFill = { kind: 'single' } | { kind: 'below'; panelId: string } | { kind: 'shared'; rowId: string };
 const SINGLE_FILL: AutoFill = { kind: 'single' };
 
@@ -29,7 +31,7 @@ const SINGLE_FILL: AutoFill = { kind: 'single' };
  * `preferredSeen`: the last checked `preferredHeight` px for each panel, including panels temporarily absent from the workspace. A stored stack row
  * under its preferred height is raised once on a new or larger declaration (#2786); after that the user's own smaller height stays.
  */
-export type WorkspaceState = PlacementMemory & { v: 1; preset: string; layout: DockNode; hidden: string[]; mode?: 'stack'; rows?: number[]; preferredSeen?: Record<string, number>; collapsed?: Record<string, PanelEdge>; floating?: DockFloatingPanel[]; sharedRowSizes?: SharedRowSize[]; [AUTO_FILL]?: AutoFill; [LEGACY_FIT_SHARES]?: LegacyFitShare[] };
+export type WorkspaceState = PlacementMemory & { v: 1; preset: string; layout: DockNode; hidden: string[]; mode?: 'stack'; rows?: number[]; preferredSeen?: Record<string, number>; collapsed?: Record<string, PanelEdge>; floating?: DockFloatingPanel[]; sharedRowSizes?: SharedRowSize[]; [AUTO_FILL]?: AutoFill; [LEGACY_FIT_SHARES]?: LegacyFitShare[]; [KEPT_ROW_HEIGHTS]?: ReadonlyMap<string, number> };
 export type WorkspacePreset = { id: string; layout: PanelWorkspaceLayout };
 export type WorkspacePanelSplit = { before: string; share: number } | { below: number };
 
@@ -91,7 +93,7 @@ function withPreferredSeen(state: WorkspaceState, spec: WorkspaceSpec, previous?
 
 /** The height mode of `state`: fit (no `mode`, no `rows`), or stack with `rows` (absent while they are still to be measured). */
 export function withRows(state: WorkspaceState, mode: 'fit' | 'stack', rows?: readonly number[]): WorkspaceState {
-  const { mode: _mode, rows: _rows, [AUTO_FILL]: _autoFill, ...base } = state;
+  const { mode: _mode, rows: _rows, [AUTO_FILL]: _autoFill, [KEPT_ROW_HEIGHTS]: _keptRows, ...base } = state;
   if (mode === 'fit') return base;
   return rows ? { ...base, layout: withRowShares(base.layout, rows), mode: 'stack', rows: [...rows] } : { ...base, mode: 'stack' };
 }
@@ -147,6 +149,23 @@ function automaticFill(state: WorkspaceState, rows: readonly DockNode[], env: Ro
 
 export function measureWorkspaceRows(state: WorkspaceState, env: RowEnv, below: readonly string[] = [], sharedRows: readonly SharedRow[] = []): WorkspaceState {
   const rows = topLevelRows(state.layout);
+  const keptRows = state[KEPT_ROW_HEIGHTS];
+  if (keptRows) {
+    const keptAt = rows.map(row => row.type === 'group' && row.panels.length === 1 ? keptRows.get(row.active) : undefined);
+    if (keptAt.some(px => px !== undefined)) {
+      // Measure the away-stage rows at their own baseline before adding back kept heights.
+      const baseIds = rows.flatMap((row, index) => keptAt[index] === undefined ? panelOrder(row) : []);
+      const baseHeights = baseIds.length
+        ? measureWorkspaceRows({ ...withRows(state, 'stack'), layout: normalizeDockTree(state.layout, baseIds) }, env, below, sharedRows).rows ?? []
+        : [];
+      let nextBase = 0;
+      const heights = rows.map((row, index) => {
+        const saved = keptAt[index];
+        return saved === undefined ? (baseHeights[nextBase++] ?? clampRow(env.preferred?.(row) ?? NEW_ROW_HEIGHT, env.minimum(row), env.maximum)) : clampRow(saved, env.minimum(row), env.maximum);
+      });
+      return withRestoredSharedHeights(state, heights, { sharedRows, rowMinimum: env.minimum });
+    }
+  }
   const fill = automaticFill(state, rows, env, below, sharedRows);
   if (!fill) return withRestoredSharedHeights(state, enterRows(state.layout, env.baseline, env.minimum, env.maximum, env), { sharedRows, rowMinimum: env.minimum });
 
@@ -282,8 +301,29 @@ function restoreRows(raw: Record<string, unknown>, state: WorkspaceState, spec: 
       return raiseToPreferred(withRestoredSharedHeights(state, heights, spec), seen, spec, maxRow);
     }
   }
-  if (stored?.length !== rows.length) return withRows(state, 'stack');
+  if (stored?.length !== rows.length) {
+    const pendingKept = new Map<string, number>();
+    for (const row of rows) {
+      if (row.type !== 'group' || row.panels.length !== 1) continue;
+      const saved = keptHeights.get(row.active);
+      if (saved === undefined) continue;
+      const preferred = spec.rowPreferred?.(row);
+      const raised = validPreferred(preferred) && saved < preferred && declaredPreferredAnew(row, seen, spec.preferredHeights);
+      pendingKept.set(row.active, raised ? preferred : saved);
+    }
+    const rowless = withRows(state, 'stack');
+    return pendingKept.size ? { ...rowless, [KEPT_ROW_HEIGHTS]: pendingKept } : rowless;
+  }
   return raiseToPreferred(withRows(state, 'stack', stored.map((px, index) => Math.max(minimum(rows[index]!), px))), seen, spec, maxRow);
+}
+
+function declaredPreferredAnew(row: DockNode, seen: Record<string, unknown>, preferredHeights?: ReadonlyMap<string, number>): boolean {
+  if (!preferredHeights?.size) return false;
+  return panelOrder(row).some(id => {
+    const declared = preferredHeights.get(id);
+    const before = seen[id];
+    return validPreferred(declared) && (!validPreferred(before) || before < declared);
+  });
 }
 
 /** A row under an unseen preference is raised once (#2786). The cap only limits the raise, so existing taller rows keep their px. */
@@ -292,15 +332,10 @@ function raiseToPreferred(state: WorkspaceState, seen: Record<string, unknown>, 
   const { rowPreferred, preferredHeights } = spec;
   if (!rows || !rowPreferred || !preferredHeights?.size) return state;
   const maximum = Math.min(maxRow, MAX_STORED_ROW_PX);
-  const declaredAnew = (row: DockNode) => panelOrder(row).some(id => {
-    const declared = preferredHeights.get(id);
-    const before = seen[id];
-    return validPreferred(declared) && (!validPreferred(before) || before < declared);
-  });
   const heights = topLevelRows(state.layout).map((row, index) => {
     const px = rows[index]!;
     const preferred = rowPreferred(row);
-    if (validPreferred(preferred) && px < preferred && declaredAnew(row)) {
+    if (validPreferred(preferred) && px < preferred && declaredPreferredAnew(row, seen, preferredHeights)) {
       return Math.max(px, clampRow(preferred, spec.rowMinimum?.(row) ?? ROW_MIN_HEIGHT, maximum));
     }
     return px;

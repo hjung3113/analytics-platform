@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { groupOf, panelOrder } from '../../dock/commands';
 import { dockGroups, isValidDockTree, type DockNode } from '../../dock/schema';
 import { applyPreset, changeMode, hidePanel, initialWorkspaceState, normalizeWorkspaceState, presetTree, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withRows, type PanelWorkspaceLayout, type WorkspacePreset, type WorkspaceSpec, type WorkspaceState } from '../workspaceState';
+import { purgePanelPlacement } from '../workspacePlacement';
 import { topLevelRows } from '../workspaceRows';
 import { readWorkspaceState, writeWorkspaceState } from '../workspaceStorage';
 
@@ -899,5 +900,182 @@ describe('#3451 kept placement', () => {
     const current = load(previous, stage('trend', ids[0]!, ids[1]!, ids.at(-1)!));
     expect(groupsOf(current.layout)).toEqual([['trend', ids[0]], [ids.at(-1)], [ids[1]]]);
     expect(Object.keys(previous.movedPanels ?? {})).toEqual(ids.slice(1));
+  });
+
+  it.each(readers)('%s F1: gives width back to the surviving group when its explicit anchor tab also departs', (_reader, read) => {
+    const layout = row([40, 30, 30], leaf('trend'), leaf('d'), leaf('x', 'b'));
+    const away = read(saved(layout, { d: 'x' }), stage('trend', 'b'));
+    expect(away.layout).toEqual(row([40, 60], leaf('trend'), leaf('b')));
+    expect(read(away, stage('trend', 'b', 'd')).layout).toEqual(row([40, 30, 30], leaf('trend'), leaf('d'), leaf('b')));
+  });
+
+  it.each(readers)('%s F1: follows a chain of departing moved targets to the surviving recipient', (_reader, read) => {
+    const layout = row([30, 15, 15, 40], leaf('trend'), leaf('c'), leaf('d'), leaf('other'));
+    const away = read(saved(layout, { c: 'trend', d: 'c' }), stage('trend', 'other'));
+    expect(away.layout).toEqual(row([60, 40], leaf('trend'), leaf('other')));
+    expect(read(away, stage('trend', 'c', 'd', 'other')).layout).toEqual(layout);
+  });
+
+  it.each(readers)('%s F2: restores staged one-at-a-time fallback returns with the same order and shares as together', (_reader, read) => {
+    const layout = row([50, 30, 20], column([40, 60], leaf('trend'), leaf('a')), leaf('b'), leaf('c'));
+    const away = read(saved(layout, { b: 'trend', c: 'trend' }), stage('trend', 'a'));
+    const edited = { ...away, layout: column([40, 60], leaf('trend'), leaf('a', 'other')) };
+    const together = read(edited, stage('trend', 'a', 'other', 'b', 'c'));
+    const first = read(edited, stage('trend', 'a', 'other', 'b'));
+    const second = read(first, stage('trend', 'a', 'other', 'b', 'c'));
+    expect(second.layout).toEqual(together.layout);
+    expect(second.layout).toEqual(column([40, 60], row([50, 30, 20], leaf('trend'), leaf('b'), leaf('c')), leaf('a', 'other')));
+  });
+
+  it.each(readers)('%s F2: reconciles an overlapping new departure against a partially restored branch record', (_reader, read) => {
+    const layout = row([40, 20, 25, 15], leaf('trend'), leaf('b'), leaf('c'), leaf('e'));
+    const step1 = read(saved(layout, { b: 'trend', c: 'trend', e: 'trend' }), stage('trend', 'e'));
+    const step2 = read(step1, stage('trend', 'c', 'e'));
+    const step3 = read(step2, stage('trend', 'c'));
+    const restored = read(step3, stage('trend', 'b', 'c', 'e'));
+    expect(groupsOf(restored.layout)).toEqual([['trend'], ['b'], ['c'], ['e']]);
+    if (restored.layout.type !== 'branch') throw new Error('Expected row branch');
+    expect(restored.layout.sizes[0]).toBeCloseTo(40, 2);
+    expect(restored.layout.sizes[1]).toBeCloseTo(20, 2);
+    expect(restored.layout.sizes[2]).toBeCloseTo(25, 2);
+    expect(restored.layout.sizes[3]).toBeCloseTo(15, 2);
+  });
+
+  it.each(readers)('%s F2: absorbs an overlapping new departure before any retained siblings have returned', (_reader, read) => {
+    const layout = row([40, 20, 25, 15], leaf('trend'), leaf('b'), leaf('c'), leaf('e'));
+    const away = read(saved(layout, { b: 'trend', c: 'trend', e: 'trend' }), stage('trend', 'e'));
+    const withoutE = read(away, stage('trend'));
+    const restored = read(withoutE, stage('trend', 'b', 'c', 'e'));
+    expect(groupsOf(restored.layout)).toEqual([['trend'], ['b'], ['c'], ['e']]);
+    expect(restored.layout.type === 'branch' && restored.layout.sizes).toEqual([40, 20, 25, 15].map(share => expect.closeTo(share)));
+  });
+
+  it.each(readers)('%s F5: rejects a 10,000-deep optional placement slot without discarding the valid customised base layout', (reader, read) => {
+    // Construct the wire input without recursing through JSON.stringify.
+    const depth = 10_000;
+    const deep = '{"type":"branch","dir":"row","sizes":[50,50],"children":['.repeat(depth)
+      + JSON.stringify(leaf('d'))
+      + Array.from({ length: depth }, (_, index) => `,${JSON.stringify(leaf(`n-${index}`))}]}`).join('');
+    const base = saved(row([65, 35], leaf('trend'), leaf('b')), { d: 'trend' });
+    const raw = JSON.stringify(base).slice(0, -1)
+      + `,"keptPlacements":[{"kind":"split","dir":"row","blocks":[{"anchor":0,"slots":[{"node":${JSON.stringify(leaf('trend'))},"share":50},{"node":${deep},"share":50}]}],"order":[["trend"],["d"]]}]}`;
+    const current = stage('trend', 'b', 'd');
+    const loaded = reader === 'URL'
+      ? readWorkspaceState('workspace', current, { getItem: () => raw, setItem: () => {} })!
+      : read(JSON.parse(raw) as WorkspaceState, current);
+    expect(loaded.layout).toEqual(row([65, 35], leaf('trend', 'd'), leaf('b')));
+    expect(isValidDockTree(loaded.layout, ['trend', 'b', 'd'])).toBe(true);
+  });
+
+  it.each(readers)('%s F5: rejects degenerate shares that would produce a zero-width slot on fallback', (_reader, read) => {
+    const raw = {
+      ...saved(column([40, 60], leaf('trend'), leaf('a', 'other')), { d: 'trend' }),
+      keptPlacements: [{
+        kind: 'split', dir: 'row',
+        blocks: [{ anchor: 0, slots: [{ node: column([40, 60], leaf('trend'), leaf('a')), share: 1e-20 }, { node: leaf('d'), share: 80 }] }],
+        order: [['trend', 'a'], ['d']],
+      }],
+    } as unknown as WorkspaceState;
+    const loaded = read(raw, stage('trend', 'a', 'other', 'd'));
+    expect(isValidDockTree(loaded.layout, ['trend', 'a', 'other', 'd'])).toBe(true);
+    expect(loaded.layout).toEqual(column([40, 60], leaf('trend', 'd'), leaf('a', 'other')));
+  });
+
+  it.each(readers)('%s F5: rejects a split record whose order does not describe its recorded branch', (_reader, read) => {
+    const raw = {
+      ...saved(row([65, 35], leaf('trend'), leaf('b')), { d: 'trend' }),
+      keptPlacements: [{
+        kind: 'split', dir: 'row',
+        blocks: [{ anchor: 0, slots: [{ node: leaf('trend'), share: 50 }, { node: leaf('d'), share: 50 }] }],
+        order: [['b'], ['trend', 'd']],
+      }],
+    } as unknown as WorkspaceState;
+    const loaded = read(raw, stage('trend', 'b', 'd'));
+    expect(loaded.layout).toEqual(row([65, 35], leaf('trend', 'd'), leaf('b')));
+    // Reject the same malformed order even when it would preserve the order of the existing siblings.
+    const reordered = read({ ...raw, layout: row([35, 65], leaf('b'), leaf('trend')) }, stage('trend', 'b', 'd'));
+    expect(reordered.layout).toEqual(row([35, 65], leaf('b'), leaf('trend', 'd')));
+  });
+
+  it.each(readers)('%s F5: rejects conflicting sibling context independently of another valid record', (_reader, read) => {
+    const raw = {
+      ...saved(row([35, 65], leaf('b'), leaf('trend')), { d: 'trend', e: 'b' }),
+      keptPlacements: [{
+        kind: 'split', dir: 'row',
+        blocks: [{ anchor: 0, slots: [{ node: leaf('trend'), share: 50 }, { node: leaf('d'), share: 50 }] }],
+        order: [['trend'], ['b'], ['d']],
+      }, {
+        kind: 'split', dir: 'row',
+        blocks: [{ anchor: 0, slots: [{ node: leaf('b'), share: 50 }, { node: leaf('e'), share: 50 }] }],
+        order: [['b'], ['e']],
+      }],
+    } as unknown as WorkspaceState;
+    const loaded = read(raw, stage('trend', 'b', 'd', 'e'));
+    expect(loaded.layout).toEqual(row([17.5, 17.5, 65], leaf('b'), leaf('e'), leaf('trend', 'd')));
+  });
+
+  it.each(readers)('%s F5 compatibility: prior v1 records cannot reorder siblings outside the tracked span', (_reader, read) => {
+    const raw = {
+      ...saved(row([50, 50], leaf('b'), leaf('trend')), { d: 'trend' }),
+      keptPlacements: [{
+        kind: 'split', dir: 'row',
+        blocks: [{ anchor: 0, slots: [{ node: leaf('trend'), share: 40 }, { node: leaf('d'), share: 10 }] }],
+        order: [['trend'], ['d'], ['b']],
+      }],
+    } as unknown as WorkspaceState;
+    expect(read(raw, stage('trend', 'b', 'd')).layout).toEqual(row([50, 40, 10], leaf('b'), leaf('trend'), leaf('d')));
+  });
+
+  it('F6: restores kept row px on a URL round trip after writing an automatic rowless away-stage preference', async () => {
+    const { measureWorkspaceRows, workspacePreference } = await import('../workspaceState');
+    const presetLayout = column([60, 40], leaf('trend'), leaf('preset-row'));
+    const stackedSpec = (...panelIds: string[]): WorkspaceSpec => ({
+      panelIds, primaryId: 'trend', initialMode: 'stack', initialPreset: 'base',
+      presets: [{ id: 'base', layout: presetLayout }],
+    });
+    const env = { minimum: () => 200, maximum: 900, baseline: 800, oneRow: 800 };
+    const start: WorkspaceState = {
+      ...saved(column([47.0588, 29.4118, 23.5294], leaf('trend'), leaf('d'), leaf('preset-row')), { d: 'trend' }),
+      mode: 'stack', rows: [800, 500, 400],
+    };
+    const withoutD = load(start, stackedSpec('trend', 'preset-row'));
+    expect(withoutD.rows).toEqual([800, 400]);
+    const awayAuto = measureWorkspaceRows(load(withoutD, stackedSpec('trend')), env);
+    expect(awayAuto.rows).toEqual([800]);
+    const serialized = workspacePreference(awayAuto);
+    expect(serialized.rows).toBeUndefined();
+    const returned = measureWorkspaceRows(load(serialized, stackedSpec('trend', 'd')), env);
+    expect(returned.rows).toEqual([800, 500]);
+
+    // Min, max and unseen-preferred policy still apply when the kept row is measured.
+    const capped = measureWorkspaceRows(load(serialized, stackedSpec('trend', 'd')), { ...env, maximum: 450 });
+    expect(capped.rows).toEqual([450, 450]);
+    const raisedMin = measureWorkspaceRows(load(serialized, stackedSpec('trend', 'd')), { ...env, minimum: row => panelOrder(row).includes('d') ? 540 : 200 });
+    expect(raisedMin.rows).toEqual([800, 540]);
+    const unseenPreferredSpec: WorkspaceSpec = {
+      ...stackedSpec('trend', 'd'),
+      preferredHeights: new Map([['d', 600]]),
+      rowPreferred: row => panelOrder(row).includes('d') ? 640 : undefined,
+    };
+    expect(measureWorkspaceRows(load(serialized, unseenPreferredSpec), env).rows).toEqual([800, 640]);
+    const seenPreferred = { ...serialized, preferredSeen: { d: 600 } };
+    expect(measureWorkspaceRows(load(seenPreferred, unseenPreferredSpec), env).rows).toEqual([800, 500]);
+  });
+
+  it.each(readers)('%s F3: purging a deleted anchor keeps remaining valid anchors and sends orphaned members to the primary tab group', (_reader, read) => {
+    // Remaining anchor in a multi-tab anchor group survives when x is deleted.
+    const multiAnchor = row([40, 30, 30], leaf('trend'), leaf('x', 'b'), leaf('d'));
+    const awayMulti = read(saved(multiAnchor, { d: 'x' }), stage('trend', 'x', 'b'));
+    const purgedMulti = purgePanelPlacement(awayMulti, 'x');
+    const withoutX = read(purgedMulti, stage('trend', 'b'));
+    expect(read(withoutX, stage('trend', 'b', 'd')).layout).toEqual(row([40, 30, 30], leaf('trend'), leaf('b'), leaf('d')));
+
+    // Losing the sole anchor ends the old split even when a stage declares a below join.
+    const soleAnchor = row([40, 30, 30], leaf('trend'), leaf('x'), leaf('d'));
+    const awaySole = read(saved(soleAnchor, { d: 'x' }), stage('trend', 'x'));
+    const purgedSole = purgePanelPlacement(awaySole, 'x');
+    const afterDelete = read(purgedSole, stage('trend'));
+    const reused = { ...afterDelete, layout: row([50, 50], leaf('trend'), leaf('x')) };
+    expect(read(reused, { ...stage('trend', 'x', 'd'), below: ['d'] }).layout).toEqual(row([50, 50], leaf('trend', 'd'), leaf('x')));
   });
 });

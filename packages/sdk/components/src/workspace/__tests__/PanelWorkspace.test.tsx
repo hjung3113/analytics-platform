@@ -2304,4 +2304,49 @@ describe('#3451 workspace commands', () => {
     await ready();
     expect(groups()).toEqual([['chart', 'distribution', 'trend']]);
   });
+
+  it('F3: SDK Delete of an unmarked anchor purges stale anchor references before the ID is reused', async () => {
+    const splitPresets = [{
+      id: initialPreset, label: { ko: '기본', en: 'Base' },
+      layout: { type: 'branch' as const, dir: 'row' as const, sizes: [50, 50], children: [group(['trend']), group(['peer', 'distribution'])] },
+    }];
+    function AnchorDeleteScenario() {
+      const [stage, setStage] = useState<'full' | 'away' | 'deleted'>('full');
+      const removablePeer = { ...peer, onRemove: () => setStage('deleted') };
+      const list = stage === 'full' ? [trend, removablePeer, distribution]
+        : stage === 'away' ? [trend, removablePeer]
+        : [trend];
+      return <>
+        <button onClick={() => setStage('away')}>Leave dist</button>
+        <PanelWorkspace {...BASE} initialPreset={initialPreset} presets={splitPresets} panels={list} />
+      </>;
+    }
+    const view = render(shell(<AnchorDeleteScenario />));
+    await ready();
+    expect(groups()).toEqual([['trend'], ['distribution', 'peer']]);
+    // Split distribution beside the unmarked anchor peer via the SDK menu.
+    await userEvent.click(screen.getByRole('tab', { name: '분포 · 히스토그램' }));
+    await chooseFromMenu('분포 · 히스토그램 동작', '오른쪽으로 나누기');
+    await waitFor(() => expect(groups()).toEqual([['trend'], ['peer'], ['distribution']]));
+    // Leave distribution behind while peer stays (unmarked!).
+    await userEvent.click(screen.getByRole('button', { name: 'Leave dist' }));
+    await waitFor(() => expect(groups()).toEqual([['trend'], ['peer']]));
+    // Delete the unmarked anchor peer via SDK Delete menu.
+    await userEvent.click(screen.getByRole('tab', { name: '다른 분석' }));
+    await chooseFromMenu('다른 분석 동작', '삭제');
+    await waitFor(() => expect(groups()).toEqual([['trend']]));
+    // Flush persisted state and check no reference to peer remains.
+    view.unmount();
+    const persisted = JSON.parse(storage.getItem(KEY())!);
+    expect(JSON.stringify(persisted.movedPanels ?? {})).not.toContain('peer');
+    expect(JSON.stringify(persisted.keptPlacements ?? [])).not.toContain('peer');
+    // Reintroduce peer as a new split group, then return distribution: distribution must join primary as a tab, not split peer.
+    storage.setItem(KEY(), JSON.stringify({
+      ...persisted,
+      layout: { type: 'branch', dir: 'row', sizes: [50, 50], children: [{ type: 'group', panels: ['trend'], active: 'trend' }, { type: 'group', panels: ['peer'], active: 'peer' }] },
+    }));
+    render(shell(<PanelWorkspace {...BASE} initialPreset={initialPreset} presets={splitPresets} panels={[trend, peer, distribution]} />));
+    await ready();
+    expect(groups()).toEqual([['distribution', 'trend'], ['peer']]);
+  });
 });
