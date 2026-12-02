@@ -189,10 +189,10 @@ describe('light sidebar', () => {
     expect(within(screen.getByRole('navigation', { name: '주 메뉴' })).getAllByText('예정').length).toBeGreaterThan(0);
   });
 
-  it('renders flat sections, favorites and exact recent URLs without a menu filter', async () => {
+  it('renders flat sections, favorites and recent links following current Context without a menu filter', async () => {
     localStorage.setItem('platform:sidebar-collapsed:v1:u1:', 'false');
     localStorage.setItem('platform:favorites:u1', JSON.stringify(['ops']));
-    localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'ops', url: '/ops?v=1&scopeId=MEM' }]));
+    localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'ops', url: '/ops?v=1&scopeId=MEM', at: 1 }]));
     mount(['platform:view'], true, makeRegistry(true));
     const nav = screen.getByRole('navigation', { name: '주 메뉴' });
     expect(within(nav).queryByRole('link', { name: /운영 홈/ })).toBeNull();
@@ -202,7 +202,11 @@ describe('light sidebar', () => {
     const favorites = screen.getByRole('region', { name: '즐겨찾기' });
     expect(within(favorites).getByRole('link', { name: '홈' })).toBeTruthy();
     const recent = await screen.findByRole('region', { name: '최근 방문' });
-    expect(within(recent).getByRole('link', { name: '최근 방문: 홈' }).getAttribute('href')).toContain('lotIds=kept');
+    const recentHref = within(recent).getByRole('link', { name: '최근 방문: 홈' }).getAttribute('href')!;
+    expect(recentHref).toContain('/mars/home');
+    expect(recentHref).toContain('scopeId=MEM');
+    expect(recentHref).toContain('lotIds=kept');
+    expect(within(recent).queryByRole('link', { name: /운영 홈/ })).toBeNull();
   });
 });
 
@@ -1269,7 +1273,15 @@ describe('favorites inside a carry set (#1099b)', () => {
 
 // #1967: a stored recent URL becomes a sidebar link, so a hostile stored value must never reach an `href`.
 describe('recent links from stored values (#1967)', () => {
-  const recentRegistry = sidebarRegistry(groupId('equipment'), '설비관리', ['m-a', 'm-b']);
+  const recentRegistry = createRegistry({
+    permissions: [menuPermission('equipment:view')],
+    spaces: [testSpace({ homeMenuId: 'm-a' })],
+    groups: [{ id: groupId('equipment'), label: { ko: '설비관리', en: '설비관리' }, icon: House, space: spaceId('mars') }],
+    menus: [
+      { ...menu('m-a', groupId('equipment'), '/m-a', 'platform:view'), label: { ko: '메뉴 1', en: 'Menu 1' }, primary: true },
+      { ...menu('m-b', groupId('equipment'), '/m-b', 'platform:view'), label: { ko: '메뉴 2', en: 'Menu 2' }, primary: false, pageKeys: ['page'] },
+    ],
+  });
   function mountRecent(stored: string, base?: string) {
     localStorage.setItem('platform:sidebar-collapsed:v1:u1:', 'false');
     localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'm-b', url: stored, at: 1 }]));
@@ -1295,9 +1307,9 @@ describe('recent links from stored values (#1967)', () => {
   });
 
   it.each([
-    ['at the root', undefined, '/m-b?v=1&page=2'],
-    ['under a base path', '/app', '/app/m-b?v=1&page=2'],
-  ])('keeps a valid stored path with its query %s', async (_label, base, expected) => {
+    ['at the root', undefined, '/mars/m-b?v=1&page=2'],
+    ['under a base path', '/app', '/app/mars/m-b?v=1&page=2'],
+  ])('keeps a valid stored path with its declared page query %s', async (_label, base, expected) => {
     mountRecent('/m-b?v=1&page=2', base);
     expect((await recentLink())?.getAttribute('href')).toBe(expected);
   });

@@ -133,14 +133,20 @@ function SpaceNavSectionSlot({ spaceId, menu }: { spaceId: SpaceId; menu: MenuEn
 
 /** The recent-visit list, a leaf of its own: a visit wakes only this list, never the menu tree around it (#824). */
 function SidebarRecent() {
-  const { visibleMenus, registry } = useHostPlatform();
+  const { visibleMenus, registry, recentHref } = useHostPlatform();
   const recent = useRecentVisits();
   const { t } = useI18n();
-  const recentItems = recent.filter(r => visibleMenus.some(m => m.id === r.menuId)).slice(0, 5);
+  const recentItems = recent
+    .filter(r => visibleMenus.some(m => m.id === r.menuId))
+    .flatMap(r => {
+      const href = recentHref(r);
+      return href === null ? [] : [{ menu: registry.menuById(r.menuId), href }];
+    })
+    .slice(0, 5);
   return <section aria-label={t('recent')}>
     <p className={cn(SIDEBAR_GROUP_TITLE, 'mt-3.5 flex items-center gap-1')}><Clock3 className="size-3" aria-hidden />{t('recent')}</p>
     {recentItems.length > 0
-      ? <ul className="space-y-0.5">{recentItems.map(r => <li key={r.menuId}><NavItem menu={registry.menuById(r.menuId)} active={false} href={r.url} labelPrefix={t('recent')} /></li>)}</ul>
+      ? <ul className="space-y-0.5">{recentItems.map(({ menu, href }) => <li key={menu.id}><NavItem menu={menu} active={false} href={href} labelPrefix={t('recent')} /></li>)}</ul>
       : <p className="px-3 py-1 text-xs leading-4 text-text-muted">{t('noRecent')}</p>}
   </section>;
 }
