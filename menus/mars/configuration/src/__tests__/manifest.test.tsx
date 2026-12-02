@@ -22,7 +22,7 @@ describe('Configuration manifest and saved-view schema (#3485)', () => {
     expect(menu.query).toMatchObject({ mode: 'apply', required: { anyContext: EXPECTED_TARGET_KEYS } });
     expect(SAVED_VIEW_SUPPORT.menuSchemaVersion).toBe(2);
     expect(SAVED_VIEW_SUPPORT.contextKeys).toEqual(EXPECTED_CONTEXT_KEYS);
-    // Declared only so the screen's always-invalid rule reads it and recovery drops it from old links; no condition, panel or view carries it.
+    // The kernel needs the declaration for `pageParam` to read the retired key and `setPage` to remove it.
     expect(PAGE_KEYS.filter(key => key === 'equipment')).toEqual([LEGACY_EQUIPMENT_KEY]);
     expect(menu.pageKeys).toContain(LEGACY_EQUIPMENT_KEY);
     for (const panel of Object.values(configurationPanels)) {

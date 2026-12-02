@@ -1,10 +1,10 @@
 /** A′ Configuration consumer: targets come from the common Context; the server owns comparison, filtering and hierarchy. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Columns3, Download } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Info, X } from 'lucide-react';
 import { encodeFilterParams, formatNumber, isEquipmentId, type ColumnFilter, type GlobalContext, type Pair, type MatrixCell, type MatrixColumn, type MatrixEmphasisRule } from '@ap/contracts';
 import { formatSummaryTime, useI18n, useMenuFetch, useMenuQuery, useMessages, usePlatform, useQueryDraft, type QueryDraft, type QueryState } from '@ap/kernel';
 import { DataTrustIndicator, DetailDrawer, FilterLine, MatrixEmphasisBar, MatrixLevelOrder, MatrixToneLegend, PageFilterBar, PageKeyWarning, PlatformPage, QueryView, TreeMatrix, WorkbookRefusal, sameValueRule, usePageKeyRules, useWorkbookExport, useTableFilterDeclaration, type PageFilterField } from '@ap/components';
-import { Button, Checkbox, FieldList, FieldRow, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadgeFrame, ToggleGroup, ToggleGroupItem, cn } from '@ap/ui';
+import { Button, Callout, Checkbox, FieldList, FieldRow, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadgeFrame, ToggleGroup, ToggleGroupItem, cn } from '@ap/ui';
 import { AXIS_KEY, COLUMN_LIMIT, EQUIPMENT_AXIS, FILTER_OUTSIDE_CONTEXT, LEGACY_EQUIPMENT_KEY, MIN_EQUIPMENT, REF_OUTSIDE_CONTEXT, STRUCTURAL_COLUMN, configurationPivotEndpoint, configurationDetailEndpoint, configurationExportEndpoint, configurationTreeEndpoint, configurationTreeNavigationEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, LEVELS, STATUS, HW_TREND_CLOSED, HW_TREND_ITEM_KEY, TREND_ITEM_KEY, TREE_WINDOW, filterDeclarations, filterEquipmentIds, isRowId, readFilters, validLevels, type CompareParams, type CompareStatus, type ConfigRow, type PivotParams, type PivotResult, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
 import { MESSAGES } from '../messages';
 import { ConfigurationWorkspace, type TrendActions } from './ConfigurationWorkspace';
@@ -405,7 +405,7 @@ const unsettled = (contextKey: string): ContextResolution => ({ contextKey, equi
 
 export default function Configuration() {
   const m = useMessages(MESSAGES);
-  const { page, pageParam, pageParams, session, revision, global } = usePlatform();
+  const { page, pageParam, pageParams, setPage, session, revision, global } = usePlatform();
   const query = useQueryDraft();
   const contextKey = JSON.stringify([session.user.id, revision, global]);
   const [resolution, setResolution] = useState<ContextResolution>(() => unsettled(contextKey));
@@ -448,6 +448,21 @@ export default function Configuration() {
   const levels = useMemo(() => levelsKey?.split(',') ?? DEFAULT_LEVELS, [levelsKey]);
   const axis = pageParam(AXIS_KEY);
   const swapped = axis === EQUIPMENT_AXIS;
+  const hasLegacyEquipment = pageParam(LEGACY_EQUIPMENT_KEY) !== null;
+  // Keep the note through the URL cleanup and trend panel navigation.
+  const conditionStateKey = JSON.stringify([contextKey, page.filter(([key]) =>
+    key !== LEGACY_EQUIPMENT_KEY && key !== TREND_ITEM_KEY && key !== HW_TREND_ITEM_KEY,
+  )]);
+  const [legacyNoticeKey, setLegacyNoticeKey] = useState<string | null>(() => (hasLegacyEquipment ? conditionStateKey : null));
+  if (hasLegacyEquipment && legacyNoticeKey !== conditionStateKey) {
+    setLegacyNoticeKey(conditionStateKey);
+  } else if (!hasLegacyEquipment && legacyNoticeKey !== null && legacyNoticeKey !== conditionStateKey) {
+    setLegacyNoticeKey(null);
+  }
+  useEffect(() => {
+    if (!hasLegacyEquipment) return;
+    setPage({ [LEGACY_EQUIPMENT_KEY]: null }, { replace: true });
+  }, [hasLegacyEquipment, setPage]);
   useAxisDraft(query, JSON.stringify([session.user.id, revision, global, page.filter(([key]) => key !== AXIS_KEY)]), swapped);
   const rawFilters = pageParams('filter');
   const rawFiltersKey = JSON.stringify(rawFilters);
@@ -462,8 +477,6 @@ export default function Configuration() {
     return { ...conditions, levels, filters: parsedFilters.ok ? parsedFilters.filters : [] };
   }, [page, levels, parsedFilters]);
   const validation = usePageKeyRules([
-    // Always invalid: the retired equipment selection of old links is dropped through recovery, never migrated (#3485).
-    { key: LEGACY_EQUIPMENT_KEY, label: MESSAGES.legacyEquipment, valid: () => false },
     { key: AXIS_KEY, label: MESSAGES.axis, valid: raw => raw === EQUIPMENT_AXIS },
     { key: 'mode', label: MESSAGES.compareMode, valid: raw => raw === 'all' || raw === 'reference' },
     {
@@ -482,10 +495,15 @@ export default function Configuration() {
   ]);
   const identity = JSON.stringify([{ ...params, q: undefined }, session.user.id, revision, global]);
   const tools = useItemAxisTools(JSON.stringify([session.user.id, revision, global.scopeId]), JSON.stringify([identity, params.q]), swapped);
+  const legacyNotice = legacyNoticeKey === conditionStateKey ? <div role="status" className="mb-2 shrink-0">
+    <Callout size="compact" tone="blue" icon={<Info className="size-3.5" aria-hidden />}
+      action={<Button type="button" variant="ghost" size="icon-xs" aria-label={m('dismissNotice')} onClick={() => setLegacyNoticeKey(null)}><X className="size-3.5" aria-hidden /></Button>}>
+      {m('legacyEquipmentDropped')}
+    </Callout>
+  </div> : null;
   let content;
   if (validation.invalid) {
-    const sentences = validation.badKeys.includes(LEGACY_EQUIPMENT_KEY) ? [...validation.sentences, m('legacyEquipmentHint')] : validation.sentences;
-    content = <PageKeyWarning sentences={sentences} onRecover={validation.recover} />;
+    content = <PageKeyWarning sentences={validation.sentences} onRecover={validation.recover} />;
   } else content = <ConfigurationWorkspace itemId={trendItem} params={params} equipment={resolvedEquipment} population={activeResolution.population}>
     {actions => <Comparison key={`matrix:${identity}`} params={params} swapped={swapped} hideSame={pageParam('hideSameCols') === '1'} itemTools={tools}
       resolvedEquipment={resolvedEquipment} contextKey={contextKey} rawFiltersKey={rawFiltersKey}
@@ -493,6 +511,7 @@ export default function Configuration() {
   </ConfigurationWorkspace>;
   return <PlatformPage layout="fill" contextExtension={<Conditions m={m} equipment={resolvedEquipment} />}
     queryBarExtension={{ pageSummary: summaryFor(query.draft.page, m, resolvedEquipment), appliedPageSummary: summaryFor(page, m, resolvedEquipment), historyPageSummary, issues }}>
+    {legacyNotice}
     {content}
   </PlatformPage>;
 }

@@ -340,8 +340,74 @@ describe('Configuration lifecycle regressions', () => {
     expect(summary.classList.contains('px-2')).toBe(false);
     expect(summary.closest('[data-configuration-toolbar]')!.classList.contains('px-2')).toBe(true);
   });
-  it('drops old equipment param, surfaces invalid ref through PageKeyWarning, and falls back to the first resolved unit (#3485)', async () => {
-    window.history.replaceState(null, '', '/mars/configuration?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all&equipment=EQ01,EQ02&mode=reference&ref=EQ03');
+  const LEGACY = 'equipment=EQ01,EQ02';
+  const LEGACY_NOTE = '옛 설비 선택은 옮길 수 없어 뺐습니다. 조회 조건에서 비교 대상을 고르세요';
+  const BASE = '/mars/configuration?v=1&scopeId=MEM';
+  const PERIOD_QUERY = '&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all';
+  const hasResetButton = () => [...host.querySelectorAll('button')].some(button => button.textContent?.includes('초기화'));
+  it('replaces away legacy equipment on mount, runs the query with remaining conditions, and keeps a dismissible note (#3485)', async () => {
+    window.history.replaceState(null, '', `${BASE}&roomNames=PHOTO${PERIOD_QUERY}&mode=all&${LEGACY}`);
+    const historyBefore = window.history.length;
+    const requests = await mount();
+    const params = new URLSearchParams(window.location.search);
+    expect(params.has('equipment')).toBe(false);
+    expect(window.history.length).toBe(historyBefore);
+    expect(params.get('roomNames')).toBe('PHOTO');
+    expect(params.get('from')).toBe('2026-11-16T00:00:00');
+    expect(params.get('to')).toBe('2026-11-18T00:00:00');
+    expect(params.get('status')).toBe('all');
+    expect(params.get('mode')).toBe('all');
+    expect(requests).toHaveBeenCalled();
+    const treeCall = requests.mock.calls.find(([request]) => request.endpoint === configurationTreeEndpoint.id)?.[0];
+    expect(treeCall?.params).toMatchObject({ mode: 'all', status: 'all' });
+    expect(treeCall?.context).toMatchObject({ roomNames: ['PHOTO'], from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00' });
+    expect(requests.mock.calls.flatMap(([request]) => Object.keys(request.params ?? {}))).not.toContain('equipment');
+    expect(host.textContent!.split(LEGACY_NOTE).length - 1).toBe(1);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(LEGACY_NOTE);
+    expect(host.textContent).not.toContain('필터 값이 올바르지 않습니다');
+    expect(hasResetButton()).toBe(false);
+    const dismiss = host.querySelector<HTMLButtonElement>('[role="status"] button');
+    expect(dismiss).not.toBeNull();
+    act(() => dismiss!.click());
+    expect(host.textContent).not.toContain(LEGACY_NOTE);
+  });
+  it('keeps the legacy equipment note through panel changes and clears it when applied conditions change (#3485)', async () => {
+    window.history.replaceState(null, '', `${BASE}&roomNames=PHOTO${PERIOD_QUERY}&${LEGACY}`);
+    await mount();
+    expect(host.textContent).toContain(LEGACY_NOTE);
+    await act(async () => platform.setPage({ trendItem: 'cfg-000000' }));
+    expect(host.textContent).toContain(LEGACY_NOTE);
+    await act(async () => platform.setPage({ status: 'diff' }));
+    await settleQueries();
+    expect(host.textContent).not.toContain(LEGACY_NOTE);
+    await act(async () => platform.setPage({ status: 'all' }));
+    await settleQueries();
+    expect(host.textContent).not.toContain(LEGACY_NOTE);
+  });
+  it('preserves an in-set ref when quietly removing legacy equipment (#3485)', async () => {
+    window.history.replaceState(null, '', `${BASE}&roomNames=PHOTO${PERIOD_QUERY}&mode=reference&ref=PHOTO0105&${LEGACY}`);
+    const historyBefore = window.history.length;
+    const requests = await mount();
+    const params = new URLSearchParams(window.location.search);
+    expect(params.has('equipment')).toBe(false);
+    expect(window.history.length).toBe(historyBefore);
+    expect(params.get('mode')).toBe('reference');
+    expect(params.get('ref')).toBe('PHOTO0105');
+    expect(params.get('roomNames')).toBe('PHOTO');
+    expect(params.get('from')).toBe('2026-11-16T00:00:00');
+    expect(params.get('to')).toBe('2026-11-18T00:00:00');
+    const treeCall = requests.mock.calls.find(([request]) => request.endpoint === configurationTreeEndpoint.id)?.[0];
+    expect(treeCall?.params).toMatchObject({ mode: 'reference', ref: 'PHOTO0105', status: 'all' });
+    expect(host.textContent!.split(LEGACY_NOTE).length - 1).toBe(1);
+    expect(host.textContent).not.toContain('필터 값이 올바르지 않습니다');
+    expect(hasResetButton()).toBe(false);
+    const headers = [...host.querySelectorAll('[role="columnheader"]')].map(node => node.textContent);
+    expect(headers[2]).toContain('PHOTO0105');
+    expect(headers[2]).toContain('기준');
+  });
+  it('removes legacy equipment via replace while an out-of-set ref keeps its normal invalid-key recovery (#3485)', async () => {
+    window.history.replaceState(null, '', `${BASE}&roomNames=PHOTO${PERIOD_QUERY}&${LEGACY}&mode=reference&ref=EQ03`);
+    const historyBefore = window.history.length;
     const menuQuery = vi.fn(async ({ params: query, context }: { endpoint: string; params: unknown; context?: Partial<GlobalContext> }): Promise<ApiResponse<unknown>> => {
       const p = query as TreeParams;
       const units = resolvedFor(context);
@@ -355,61 +421,46 @@ describe('Configuration lifecycle regressions', () => {
     await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Configuration /><DraftProbe /></PlatformProvider></I18nProvider>));
     await settleQueries();
     await vi.waitFor(() => expect(host.textContent).toContain('EQ03'));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.has('equipment')).toBe(false);
+    expect(window.history.length).toBe(historyBefore);
+    expect(params.get('ref')).toBe('EQ03');
+    expect(params.get('mode')).toBe('reference');
+    expect(params.get('roomNames')).toBe('PHOTO');
     expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
-    // Declared only so the always-invalid rule can read it; recovery is what takes it out of the address.
-    expect(new URLSearchParams(window.location.search).get('equipment')).toBe('EQ01,EQ02');
-    expect(host.textContent).toContain('옛 설비 선택');
-    expect(host.textContent).toContain('옛 설비 선택은 복원할 수 없습니다');
+    expect(host.textContent).toContain('필터 값이 올바르지 않습니다');
+    expect(host.textContent).not.toContain('옛 설비 선택은 복원할 수 없습니다');
+    expect(host.textContent!.split(LEGACY_NOTE).length - 1).toBe(1);
     const recover = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('되돌리기') || button.textContent?.includes('초기화'))!;
     expect(recover).toBeDefined();
     await act(async () => recover.click());
     await settleQueries();
-    // The legacy key is refused first; with it gone, the first comparison read refuses the stale reference on its own.
-    expect(new URLSearchParams(window.location.search).has('equipment')).toBe(false);
-    await vi.waitFor(() => expect(host.textContent).toContain('EQ03'));
-    expect(host.textContent).not.toContain('옛 설비 선택');
-    expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
-    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent?.includes('되돌리기') || button.textContent?.includes('초기화'))!.click());
-    await settleQueries();
     await vi.waitFor(() => expect(host.querySelector('[data-matrix-viewport]')).not.toBeNull());
     expect(new URLSearchParams(window.location.search).has('ref')).toBe(false);
     expect(new URLSearchParams(window.location.search).has('equipment')).toBe(false);
+    expect(host.textContent).not.toContain(LEGACY_NOTE);
     expect(menuQuery.mock.calls.flatMap(([request]) => Object.keys(request.params ?? {}))).not.toContain('equipment');
     expect(menuQuery.mock.calls.at(-1)?.[0].params).not.toHaveProperty('eq');
     const headers = [...host.querySelectorAll('[role="columnheader"]')].map(node => node.textContent);
     expect(headers[2]).toContain('PHOTO0103');
     expect(headers[2]).toContain('기준');
   });
-  const LEGACY = 'equipment=EQ01,EQ02';
-  const BASE = '/mars/configuration?v=1&scopeId=MEM';
-  const PERIOD_QUERY = '&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all';
-  it.each([
-    { shape: 'with a target and no ref', query: `${PERIOD_QUERY}&roomNames=PHOTO&${LEGACY}`, after: 'matrix' },
-    { shape: 'with a target and a stale ref', query: `${PERIOD_QUERY}&roomNames=PHOTO&${LEGACY}&mode=reference&ref=EQ03`, after: '옛 설비 선택은' },
-    { shape: 'without a target', query: `&${LEGACY}`, after: '아직 조회하지 않았습니다' },
-  ])('rejects the legacy equipment key of an old link $shape: invalid-key notice, then gone from the address', async ({ query, after }) => {
-    window.history.replaceState(null, '', `${BASE}${query}`);
+  it('removes legacy equipment via replace with no target and shows the normal target prompt with the note (#3485)', async () => {
+    window.history.replaceState(null, '', `${BASE}${PERIOD_QUERY}&${LEGACY}`);
+    const historyBefore = window.history.length;
     const requests = await mountAnswering(vi.fn(async ({ params: query, context }: { endpoint: string; params: unknown; context?: Partial<GlobalContext> }) => ok(windowPage(query as TreeParams, 3, resolvedFor(context)))));
-    await vi.waitFor(() => expect(host.textContent).toContain('옛 설비 선택은 복원할 수 없습니다'));
-    expect(host.textContent).toContain('옛 설비 선택 “EQ01,EQ02”');
-    expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
+    await vi.waitFor(() => expect(host.textContent).toContain('아직 조회하지 않았습니다'));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.has('equipment')).toBe(false);
+    expect(window.history.length).toBe(historyBefore);
+    expect(params.get('from')).toBe('2026-11-16T00:00:00');
+    expect(params.get('to')).toBe('2026-11-18T00:00:00');
+    expect(params.get('status')).toBe('all');
     expect(requests).not.toHaveBeenCalled();
-    const recover = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('되돌리기') || button.textContent?.includes('초기화'))!;
-    expect(recover).toBeDefined();
-    await act(async () => recover.click());
-    await settleQueries();
-    expect(new URLSearchParams(window.location.search).has('equipment')).toBe(false);
-    if (after === '옛 설비 선택은') {
-      // The stale reference is refused next, on its own; nothing compares against another unit meanwhile.
-      await vi.waitFor(() => expect(host.textContent).toContain('EQ03'));
-      expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
-      expect(host.textContent).not.toContain('옛 설비 선택');
-      return;
-    }
-    if (after === 'matrix') await vi.waitFor(() => expect(host.querySelector('[data-matrix-viewport]')).not.toBeNull());
-    else await vi.waitFor(() => expect(host.textContent).toContain(after));
-    expect(host.textContent).not.toContain('옛 설비 선택');
-    expect(requests.mock.calls.flatMap(([request]) => Object.keys(request.params ?? {}))).not.toContain('equipment');
+    expect(host.textContent).toContain('대상을 선택하세요');
+    expect(host.textContent!.split(LEGACY_NOTE).length - 1).toBe(1);
+    expect(host.textContent).not.toContain('필터 값이 올바르지 않습니다');
+    expect(hasResetButton()).toBe(false);
   });
   const ONE_UNIT_PAGE = { equipment: ['PHOTO0103'], nodes: [], offset: 0, totalVisible: 0, totalItems: 0, expanded: ['collapsed'], sameColumns: [], firstItem: null, counts: { all: 0, review: 0, diff: 0, violation: 0, missing: 0 } };
   const TOO_LARGE = { outcome: 'too_large' as const, data: null, assessments: [], trust: null, correlationId: 'too-large', message: 'fixed_equipment_limit: 22/20' };

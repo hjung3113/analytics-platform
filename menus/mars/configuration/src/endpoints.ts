@@ -81,8 +81,8 @@ export function filterEquipmentIds(values: readonly string[]): string[] {
 }
 
 /**
- * The retired equipment-selection key of old links (`equipment=EQ01,EQ02`). Declared only so `pageParam` reads it and the screen's
- * always-invalid rule drops it through the shared invalid-key notice: an old selection is rejected, never migrated.
+ * The retired equipment-selection key of old links (`equipment=EQ01,EQ02`). Declared in `PAGE_KEYS` because the kernel keeps
+ * undeclared keys in `extras`, where `pageParam` cannot read them and `setPage({ equipment: null }, { replace: true })` cannot remove them.
  */
 export const LEGACY_EQUIPMENT_KEY = 'equipment';
 
