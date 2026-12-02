@@ -12,7 +12,7 @@ import { EquipmentAxisTable, itemFromEquipment, validEquipmentResult } from './E
 import { distribution, distributionText, PrimaryChip, RowStatus, valueMeaning, valueTone, type Message } from './comparison';
 import { referenceOutsideSet } from './draft-guard';
 import { TargetStateView } from './TargetStateView';
-import { selectTargetAnswer, targetEquipment, type TargetInput, type TargetState } from './target-state';
+import { selectTargetSource, targetEquipment, type TargetInput, type TargetState } from './target-state';
 import { useTargetState } from './useTargetState';
 
 const SEGMENTS = ['bg-chart-series-1', 'bg-chart-series-2', 'bg-chart-series-3', 'bg-chart-series-4'];
@@ -177,6 +177,13 @@ function useAxisDraft(query: QueryDraft, basis: string, swapped: boolean) {
 }
 
 function checkedPivot(response: QueryState<PivotResult>['response'], params: PivotParams): typeof response {
+  if (response?.outcome === 'empty') {
+    const data: unknown = response.data;
+    if (data != null && (typeof data !== 'object' || !('equipment' in data) || !Array.isArray(data.equipment))) {
+      return { ...response, outcome: 'error', data: null };
+    }
+    return response;
+  }
   if (response?.outcome !== 'ok') return response;
   if (!response.data || !validEquipmentResult(response.data, params)) {
     return { ...response, outcome: 'error', data: null };
@@ -263,12 +270,14 @@ function Comparison({ params, swapped, hideSame, itemTools, state, contextKey, r
     if (node) setSelectedPath(node.item?.key ?? node.label);
   }, [response, selectedId]);
   const axis = swapped ? 'equipment' : 'item';
-  const answer = selectTargetAnswer(axis, query.showingPrevious ? null : response, checkedResponse);
+  const treeAnswer = query.showingPrevious ? null : response;
+  const targetSource = selectTargetSource(axis, treeAnswer, checkedResponse);
+  const answer = targetSource === 'tree' ? treeAnswer : checkedResponse;
   useLayoutEffect(() => {
     dispatchTarget({ contextKey, answer });
   }, [contextKey, axis, answer, dispatchTarget]);
 
-  const refetchMatrix = swapped ? pivotQuery.refetch : query.refetch;
+  const refetchMatrix = targetSource === 'tree' ? query.refetch : pivotQuery.refetch;
   useLayoutEffect(() => {
     retryMatrix.current = refetchMatrix;
     return () => { retryMatrix.current = null; };

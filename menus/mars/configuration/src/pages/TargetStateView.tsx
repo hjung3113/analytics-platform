@@ -14,7 +14,7 @@ export function TargetStateView({ state, m, retry }: {
   const { tx } = useI18n();
   const openConditions = useFocusContextEditor();
   if (state.kind !== 'too_few') {
-    const response: ApiResponse<unknown> = { ...state.refusal, data: null, trust: null, assessments: [] };
+    const response: ApiResponse<unknown> = state.response ?? { ...state.refusal, data: null, trust: null, assessments: [] };
     return <OutcomeView response={response} onRetry={retry}>{() => null}</OutcomeView>;
   }
   return <StateMessage icon={<Users className="size-4" aria-hidden />} title={m('chooseEquipment')}

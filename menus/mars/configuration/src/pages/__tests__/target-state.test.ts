@@ -61,4 +61,38 @@ describe('Configuration target transitions', () => {
     expect(selectTargetAnswer('equipment', tree, pivot)).toBe(pivot);
     expect(selectTargetAnswer('equipment', tree, timeout)).toBe(timeout);
   });
+
+  it('gives forbidden precedence from either source even when the other is pending or ok', () => {
+    const forbidden = answer('forbidden');
+    const okTree = answer('ok', accepted);
+    const okPivot = answer('ok', [first, second]);
+    expect(selectTargetAnswer('equipment', forbidden, null)).toBe(forbidden);
+    expect(selectTargetAnswer('equipment', forbidden, okPivot)).toBe(forbidden);
+    expect(selectTargetAnswer('item', okTree, forbidden)).toBe(forbidden);
+    expect(selectTargetAnswer('item', null, forbidden)).toBe(forbidden);
+  });
+
+  it('treats non-array equipment on empty or ok answers as a malformed refusal without throwing', () => {
+    const malformedEmpty = { ...answer('empty'), data: { equipment: null } } as unknown as Parameters<typeof nextTargetState>[1]['answer'];
+    const malformedOk = { ...answer('ok'), data: { equipment: null } } as unknown as Parameters<typeof nextTargetState>[1]['answer'];
+    expect(nextTargetState(ready, { contextKey: 'A', answer: malformedEmpty })).toEqual({
+      contextKey: 'A',
+      state: { kind: 'refused', refusal: { outcome: 'error', correlationId: 'target-test' } },
+    });
+    expect(nextTargetState(ready, { contextKey: 'A', answer: malformedOk })).toEqual({
+      contextKey: 'A',
+      state: { kind: 'refused', refusal: { outcome: 'error', correlationId: 'target-test' } },
+    });
+  });
+
+  it('keeps the original refusal envelope reference and retains it on value-equal refusals', () => {
+    const original = { ...answer('too_large'), recovery: { maxHours: 12 } };
+    const firstResult = nextTargetState(ready, { contextKey: 'A', answer: original });
+    expect(firstResult.state.kind).toBe('too_large');
+    if (firstResult.state.kind === 'too_large') expect(firstResult.state.response).toBe(original);
+    const equalCopy = { ...answer('too_large'), recovery: { maxHours: 12 } };
+    const secondResult = nextTargetState(firstResult, { contextKey: 'A', answer: equalCopy });
+    expect(secondResult).toBe(firstResult);
+    if (secondResult.state.kind === 'too_large') expect(secondResult.state.response).toBe(original);
+  });
 });
