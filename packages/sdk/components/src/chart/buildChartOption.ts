@@ -1,4 +1,4 @@
-import type { EChartsCoreOption } from 'echarts/core';
+import { format, type EChartsCoreOption } from 'echarts/core';
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -21,6 +21,7 @@ import { barStatusBackingSeries } from './chartStatusBacking';
 import { groupedRowText, rowGroupLayout, rowGroupSeries, rowLabel, type ChartRowGroups } from './chartRowGroups';
 import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories';
 import { helperSeriesId } from './helperSeriesId';
+import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
@@ -184,6 +185,8 @@ export type ChartOptionInput = {
   noteLevels: readonly number[];
   timeExtent: number;
   chartWidth: number;
+  /** Mounted ECharts tooltip layout, read at hover time. */
+  axisTooltip?: () => AxisTooltip | undefined;
   /** Horizontal value axis only: the measured width bucketed by the Frame, so the tick budget follows a resize without the whole option changing. Absent = `chartWidth`. */
   tickRoom?: number;
   markLines?: { y: number; label: string }[];
@@ -451,7 +454,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     symbol: 'diamond', symbolSize: CATEGORY_MARK_SIZE, itemStyle: { color: palette.totalText, borderColor: palette.labelSurface, borderWidth: 1, opacity: 1 },
     data: [...categoryMarks.byCategory].map(([category, value]) => [value, category]),
   } : undefined;
-  type TooltipPoint = { seriesId?: string; seriesIndex?: number; name?: string; dataIndex?: number; value?: unknown; marker?: string };
+  type TooltipPoint = { seriesId?: string; seriesIndex?: number; name?: string; dataIndex?: number; value?: unknown; marker?: string; axisValueLabel?: string };
   function itemTooltip(p: TooltipPoint) {
     const series = i.displayed.find(series => series.id === p.seriesId);
     const point = series?.points[p.dataIndex ?? series.points.findIndex(([x]) => x === p.name)];
@@ -469,47 +472,74 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     return `${group}${rowLabel(groups, x)}`;
   }
   const notApplicableText = formatText(COMPONENTS_MESSAGES.chartNotApplicable, lang);
+  /** The line that names the series lines an axis tooltip left out (#3499), in the axis-label colour (secondary text, as captions read). */
+  const tooltipMore = (rest: number) => `<span style="color:${escapeHtml(theme.axisLabel.color)}">${escapeHtml(formatText(COMPONENTS_MESSAGES.chartTooltipMore, lang, { count: rest }))}</span>`;
+  /** A value as the axis tooltip reads it: on the series' own axis and unit (a right-axis series, or one with its own unit); the unknown label without one. */
+  function seriesTooltipValue(s: ChartSeries, v: number | null | undefined) {
+    const right = i.rightAxis && s.axis === 'right' ? i.rightAxis : null;
+    const axis = right ?? i;
+    return v === null || v === undefined ? unknownLabel(lang) : `${axis.valueFormat(v)} ${s.unit?.trim() || axis.unit}`;
+  }
+  function seriesTooltipRow(index: number, name: string, value: string, extra = '', marker?: string) {
+    const dot = marker || format.getTooltipMarker(palette.series[index].fill);
+    return `${dot}${escapeHtml(name)}: <strong>${escapeHtml(value)}</strong>${escapeHtml(extra)}`;
+  }
   function rowTooltip(params: TooltipPoint[] | TooltipPoint) {
     const items = Array.isArray(params) ? params : [params];
     const liveApplicability = i.axisApplicability?.();
     const hasAbsences = liveApplicability ? liveApplicability.size > 0 : hasNotApplicable;
     const isAbsent = (s: ChartSeries, x: string) => (liveApplicability ? liveApplicability.get(s.id) : s.notApplicable)?.has(x) === true;
     let category: string | undefined;
-    const rows = items.flatMap(p => {
+    const rows: AxisTooltipRow[] = items.flatMap(p => {
       if (p.seriesIndex === categoryMarkSeriesIndex && Array.isArray(p.value) && typeof p.value[1] === 'string') {
         category ??= p.value[1];
         return [];
       }
-      const s = i.displayed.find(series => series.id === p.seriesId);
+      const index = i.displayed.findIndex(series => series.id === p.seriesId);
+      const s = i.displayed[index];
       const point = s?.points[p.dataIndex ?? s.points.findIndex(([x]) => x === p.name)];
       if (!s || !point) return [];
       const [x, y] = point;
       category ??= x;
-      const axis = i.rightAxis && s.axis === 'right' ? i.rightAxis : i;
       let value: string;
       if (y === null && isAbsent(s, x)) value = notApplicableText;
-      else if (y === null) value = emptyLabels?.get(x) ?? unknownLabel(lang);
-      else value = `${axis.valueFormat(y)} ${s.unit?.trim() || axis.unit}`;
-      const text = `${tooltipRowName(x)} · ${s.name}: ${value}`;
+      else if (y === null && emptyLabels?.has(x)) value = emptyLabels.get(x)!;
+      else value = seriesTooltipValue(s, y);
       const status = statuses.get(chartPointKey({ seriesId: s.id, x }));
       const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, i.valueFormat)}` : '';
       // The min/max outlines carry no text, so the tooltip names them (#3325).
       const e = y === null ? undefined : i.extremes?.get(s.id);
       const extreme = e?.min.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMin, lang)}` : e?.max.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMax, lang)}` : '';
-      return [escapeHtml(`${text}${extreme}${status ? ` · ${statusText(status)}` : ''}${bound}`)];
+      const pointPosition = y !== null && p.seriesIndex !== undefined && p.dataIndex !== undefined
+        ? { seriesIndex: p.seriesIndex, dataIndex: p.dataIndex, category: xType === 'time' ? toMs(x) : x, value: y }
+        : undefined;
+      const extra = `${extreme}${status ? ` · ${statusText(status)}` : ''}${bound}`;
+      return [{ value: y, point: pointPosition, html: seriesTooltipRow(index, s.name, value, extra, p.marker) }];
     });
     if (hasAbsences && category !== undefined) {
       const x = category;
       // ECharts can omit a series from axis params when it has no observation at this x.
-      for (const s of i.displayed) {
+      for (const [index, s] of i.displayed.entries()) {
         if (!isAbsent(s, x) || items.some(p => p.seriesId === s.id)) continue;
         const value = s.points.find(([key]) => key === x)?.[1];
-        if (value == null) rows.push(escapeHtml(`${tooltipRowName(x)} · ${s.name}: ${notApplicableText}`));
+        if (value == null) rows.push({ value: null, html: seriesTooltipRow(index, s.name, notApplicableText) });
       }
     }
     const mark = category === undefined ? undefined : categoryMarks?.byCategory.get(category);
-    if (categoryMarks && mark !== undefined) rows.push(escapeHtml(`${categoryMarks.label}: ${i.valueFormat(mark)} ${i.unit}`));
-    return rows.join('<br/>');
+    // The value mark is not a series line: it stays below the series lines and takes one of the fitted lines.
+    const markRow = categoryMarks && mark !== undefined ? escapeHtml(`${categoryMarks.label}: ${i.valueFormat(mark)} ${i.unit}`) : undefined;
+    const fixed = markRow === undefined ? [] : [markRow];
+    // Group and remainder labels carry chart metadata. Other headers use the engine's axis label, including its time precision.
+    const axisLabel = items.find(p => p.axisValueLabel !== undefined)?.axisValueLabel;
+    let header: string | undefined;
+    if (category !== undefined) {
+      const label = groups || category === other?.key ? tooltipRowName(category) : axisLabel ?? category;
+      header = escapeHtml(label);
+    }
+    const layout = i.axisTooltip?.();
+    const lines = layout ? layout.fit(rows, { horizontal, header, fixed, summary: tooltipMore })
+      : [...(header === undefined ? [] : [header]), ...rows.map(row => row.html), ...fixed];
+    return lines.join('<br/>');
   }
   const formatSegment = (value: number) => i.percent ? `${i.valueFormat(value)}${SHARE_UNIT}` : shortNumber(value, lang);
   const shareAxis = i.percent ? { max: SHARE_MAX } : {};
@@ -535,7 +565,11 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       trigger: 'item', ...CHART_TOOLTIP_FIT, renderMode: 'html', textStyle: { fontSize: chartAxisFontSize() }, formatter: itemTooltip,
     } : {
       trigger: 'axis', ...CHART_TOOLTIP_FIT, textStyle: { fontSize: chartAxisFontSize() },
-      ...(groups || statuses.size || bounds || categoryMarks || emptyLabels?.size || other || i.extremes?.size || hasNotApplicable ? { formatter: rowTooltip } : {}),
+      formatter: rowTooltip,
+      ...(i.axisTooltip ? {
+        position: (point: [number, number], _params: unknown, dom: HTMLElement, _rect: unknown, sizes: { contentSize: [number, number] }) =>
+          i.axisTooltip?.()?.position(point, sizes.contentSize, dom),
+      } : {}),
       valueFormatter: (v: number | null) => (v === null || v === undefined ? unknownLabel(lang) : `${i.valueFormat(v)} ${i.unit}`),
     },
     // Lane mode: ticks sit at scale intervals and cannot mark lane starts, so the numbers and the unit go; lane names are drawn by the overlay's markLine.
@@ -622,7 +656,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             : { itemStyle: { borderColor: palette.series[n].stroke, borderWidth: 1 } }) },
           // The tooltip's own formatter is the left axis'; a right series reads its unit and format.
           ...(right ? { yAxisIndex: 1 } : {}),
-          ...(right || s.unit?.trim() ? { tooltip: { valueFormatter: (v: number | null) => (v === null || v === undefined ? unknownLabel(lang) : `${axis.valueFormat(v)} ${unit}`) } } : {}),
+          ...(right || s.unit?.trim() ? { tooltip: { valueFormatter: (v: number | null) => seriesTooltipValue(s, v) } } : {}),
           ...(segments && kind === 'bar' ? {
             label: { show: true, position: 'inside', fontSize: markFontSize, ...insideLabel(n), formatter: (p: { value: unknown }) => (typeof p.value === 'number' ? formatSegment(p.value) : '') },
           } : {}),

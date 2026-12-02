@@ -53,6 +53,9 @@ let warn: MockInstance<typeof console.warn>;
 beforeEach(() => { plotProps = null; warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+// #3499: the axis tooltip is one header line, then a marker dot and a bold value per series row.
+const plain = (html: string) => html.replace(/<span[^>]*><\/span>/g, '').replace(/<\/?strong>/g, '');
+
 describe('valueLabels unset (#580d)', () => {
   it('adds no labels, no total series and no label margin, whatever the new props say (the main-derived option is pinned in buildChartOption.baseline.test.ts)', async () => {
     await mount({ reaggregation: 'sum', serverTotals: new Map([['R1', 1]]) });
@@ -75,8 +78,8 @@ describe('category value marks', () => {
     await mount({ series: [{ ...SERIES[0], id }], horizontal: { categoryValueMarks: marks } });
     const { tooltip } = plotProps!.option as { tooltip: { formatter: (items: object[]) => string } };
     const marker = { seriesIndex: option().series.indexOf(categoryMark()), value: [950, 'R1'] };
-    expect(tooltip.formatter([marker])).toBe('Actual &lt;total&gt;: 950 s');
-    expect(tooltip.formatter([{ seriesId: id, seriesIndex: 0, dataIndex: 0 }, marker])).toBe('R1 · A: 800 s<br/>Actual &lt;total&gt;: 950 s');
+    expect(plain(tooltip.formatter([marker]))).toBe('R1<br/>Actual &lt;total&gt;: 950 s');
+    expect(plain(tooltip.formatter([{ seriesId: id, seriesIndex: 0, dataIndex: 0 }, marker]))).toBe('R1<br/>A: 800 s<br/>Actual &lt;total&gt;: 950 s');
   });
   it('renders an independent diamond and table column only when requested', async () => {
     const view = await mount();
@@ -108,7 +111,7 @@ describe('category value marks', () => {
     await mount({ horizontal: { categoryValueMarks: marks } });
     const { tooltip } = plotProps!.option as { tooltip: { formatter: (items: object[]) => string } };
     const tip = tooltip.formatter([{ seriesId: 'a', dataIndex: 0 }, { seriesId: 'b', dataIndex: 0 }, { seriesIndex: option().series.indexOf(categoryMark()), dataIndex: 0, value: [950, 'R1'] }]);
-    expect(tip).toContain('R1 · A: 800 s');
+    expect(plain(tip)).toContain('R1<br/>A: 800 s');
     expect(tip).toContain('Actual &lt;total&gt;: 950 s');
     expect(tooltip.formatter([{ seriesId: 'b', dataIndex: 2 }])).not.toContain('Actual');
   });
