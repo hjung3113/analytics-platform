@@ -19,6 +19,7 @@
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
+import { parseClaimFilter } from './domain/claim-filter.js';
 import { type ParsedResult, looksSecret, parseResultBody } from './domain/result-payload.js';
 import { isWithinRunWindow } from './domain/run-window.js';
 import { computeVerdict } from './domain/verdict.js';
@@ -126,7 +127,11 @@ export function createQueueService(deps: QueueServiceDeps) {
     (request.state === 'queued' || request.state === 'expired') &&
     request.attemptCount === attempt.attemptNo && attempt.outcome === 'lease_expired';
 
-  async function claim(caller: TokenWorkerCaller): Promise<ClaimBody | null> {
+  /** `body` is the claim body; only its `engineProfiles` is read (#3521), and it is judged before the transaction opens. */
+  async function claim(caller: TokenWorkerCaller, body?: unknown): Promise<ClaimBody | null> {
+    const parsed = parseClaimFilter(body);
+    if (!parsed.ok) throw invalidField(parsed.field.path, parsed.field.code);
+    const { filter } = parsed;
     return workerWrite(caller, async (tx) => {
       const { candidates, expired } = await requeueExpiredLeases(tx, caller.workspaceId, caller);
       for (const e of expired) {
@@ -145,7 +150,7 @@ export function createQueueService(deps: QueueServiceDeps) {
         tx,
         caller.workspaceId,
         { actorId: caller.actorId, tokenId: caller.tokenId },
-        { windowOpen: isWithinRunWindow(settings.runWindow, now()), leaseSeconds: settings.leaseSeconds },
+        { windowOpen: isWithinRunWindow(settings.runWindow, now()), leaseSeconds: settings.leaseSeconds, filter },
       );
       // Both candidate reads are `skip locked` and found nothing: this poll wrote nothing and waited on nothing (#3431 F10). Any
       // other poll, including one that only expired a lease, is judged by `workerWrite`: a revoked token rolls the expiry back too.

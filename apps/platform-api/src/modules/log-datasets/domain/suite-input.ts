@@ -3,6 +3,7 @@
 // What needs the database (datasets, their visibility, revisions, baselines, the run cap) is the handler's. Codes as the other dataset
 // actions: `required`, `too_long`, `malformed`, `too_many`, `duplicate`. A suite holds data references only: no field takes code.
 
+import { ENGINE_PROFILE_REF_MAX } from '@ap/contract-schemas';
 import { z } from 'zod';
 
 import { clearableText, requiredText, uuid } from '../../../lib/input/fields.js';
@@ -11,7 +12,8 @@ import { profilePin } from './baseline-input.js';
 
 export const SUITE_NAME_MAX = 200;
 export const SUITE_ITEMS_MAX = 20;
-export const ENGINE_PROFILE_MAX = 200;
+/** The stored engine profile bound, shared with the request and the worker claim (`@ap/contract-schemas`, #3521). */
+export const ENGINE_PROFILE_MAX = ENGINE_PROFILE_REF_MAX;
 export const IDEMPOTENCY_KEY_MAX = 200;
 
 const NON_TEXT = { required_error: 'required', invalid_type_error: 'malformed' } as const;
