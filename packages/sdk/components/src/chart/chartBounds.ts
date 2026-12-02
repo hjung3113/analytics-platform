@@ -122,7 +122,11 @@ export function boundSeries(p: BoundProjection, takenSeriesIds: Set<string>): Cu
   });
 }
 
+/** `label: value` for each bound side that has a value, ` · `-joined; a missing side is omitted (#2426, #3500). */
+export function boundItemsText(bound: Bound, labels: Record<'lower' | 'upper', string>, format: (v: number) => string) {
+  return (['lower', 'upper'] as const).filter(part => bound[part] !== undefined).map(part => `${labels[part]}: ${format(bound[part]!)}`).join(' · ');
+}
+
 export function boundText(p: BoundProjection, x: string, format: (v: number) => string) {
-  const bound = p.at(x);
-  return (['lower', 'upper'] as const).filter(part => bound[part] !== undefined).map(part => `${p.labels[part]}: ${format(bound[part]!)}`).join(' · ');
+  return boundItemsText(p.at(x), p.labels, format);
 }

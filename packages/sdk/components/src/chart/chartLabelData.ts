@@ -21,9 +21,12 @@ export function labelTooltip(hoverable: boolean) {
 /** A datum that carries its plain tooltip text so `sameDrawing` sees text changes and the HTML tooltip reads the hovered datum. */
 export type TooltipTextDatum = { tooltipText: string };
 
-/** Plain `header: value` tooltip text (` · `-joined) carried on a datum so `sameDrawing` sees renames and the formatter escapes it. */
+/**
+ * Plain `header: value` tooltip text (` · `-joined) carried on a datum so `sameDrawing` sees renames and the formatter escapes it.
+ * An item whose value is empty (a missing bound side, a point without a status) is omitted, as the Chart Frame does (#2426, #3500).
+ */
 export const datumTooltipText = (headers: readonly string[], values: readonly string[]) =>
-  values.map((value, column) => `${headers[column]}: ${value}`).join(' · ');
+  values.flatMap((value, column) => value.trim() ? [`${headers[column]}: ${value}`] : []).join(' · ');
 
 /**
  * HTML-mode tooltip that reads `data.tooltipText` from the hovered datum.

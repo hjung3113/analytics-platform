@@ -6,7 +6,7 @@ import type { ScatterPoint, ScatterSpec } from './AnalysisChart';
 import { legendColor, type KindProjection } from './analysisChartKinds';
 import { rowKey } from './analysisChartShared';
 import { chartMarkFontSize } from './chartMarks';
-import { BOUND_DASH, boundLabelsOf, normalizeBound, type Bound } from './chartBounds';
+import { BOUND_DASH, boundItemsText, boundLabelsOf, normalizeBound, type Bound } from './chartBounds';
 import { referenceValues, scatterReferenceMarks } from './referenceMarks';
 import { chartDiagnostic } from './analysisChartData';
 import { groupedRowText, rowGroup, rowGroupLayout, rowLabel, type ChartRowGroups } from './chartRowGroups';
@@ -158,7 +158,8 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   const pointDetails = ({ point, bound, categoryText }: typeof accepted[number]) => {
     const detail = categories ? [categoryText] : [];
     if (categories?.bounds) {
-      detail.push(`${labels.lower}: ${bound.lower === undefined ? '' : `${bound.lower} ${unit}`}`, `${labels.upper}: ${bound.upper === undefined ? '' : `${bound.upper} ${unit}`}`);
+      const text = boundItemsText(bound, labels, value => `${value} ${unit}`);
+      if (text) detail.push(text);
     }
     if (point.status) detail.push(statusText(point.status));
     return detail.join(' · ');
