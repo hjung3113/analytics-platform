@@ -2267,6 +2267,40 @@ describe('#3451 workspace commands', () => {
     await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
   });
 
+  it.each([['pointer', 456], ['keyboard', 424]] as const)('restores a departed stack row after a %s resize', async (gesture, resizedPx) => {
+    storage.setItem(KEY(), JSON.stringify({
+      v: 1, preset: initialPreset, hidden: [], mode: 'stack', rows: [400, 300, 280],
+      movedPanels: { distribution: 'trend' },
+      layout: { type: 'branch', dir: 'column', sizes: [40, 30, 30], children: [
+        group(['trend']), group(['distribution']), group(['chart']),
+      ] },
+    }));
+    vi.stubGlobal('innerHeight', 900);
+    const heights = () => Array.from(document.querySelectorAll('[data-dock-row-separator]'), row => Number(row.getAttribute('aria-valuenow')));
+    const contents = (panels: PanelWorkspaceProps['panels']) =>
+      shell(<PanelWorkspace {...BASE} initialPreset={initialPreset} presets={presets} initialMode="stack" panels={panels} />);
+    const view = render(contents([...common, distribution]));
+    await ready();
+    await waitFor(() => expect(heights()).toEqual([400, 300, 280]));
+    view.rerender(contents(common));
+    await waitFor(() => expect(heights()).toEqual([400, 280]));
+
+    const separator = document.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+    if (gesture === 'pointer') {
+      vi.stubGlobal('PointerEvent', window.PointerEvent ?? MouseEvent);
+      Object.defineProperty(separator, 'setPointerCapture', { value: vi.fn() });
+      fireEvent.pointerDown(separator, { button: 0, clientY: 100 });
+      fireEvent.pointerMove(separator, { clientY: 156 });
+      fireEvent.pointerUp(separator);
+    } else {
+      fireEvent.keyDown(separator, { key: 'ArrowDown' });
+    }
+    await waitFor(() => expect(heights()).toEqual([resizedPx, 280]));
+    view.rerender(contents([...common, distribution]));
+    await waitFor(() => expect(heights()).toEqual([resizedPx, 300, 280]));
+    expect(groups()).toEqual([['trend'], ['distribution'], ['chart']]);
+  });
+
   it('marks a Dockview drop in fit mode and restores the dropped panel on return', async () => {
     render(shell(<Scenario />));
     await ready();

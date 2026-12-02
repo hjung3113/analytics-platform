@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { groupOf, panelOrder } from '../../dock/commands';
 import { dockGroups, isValidDockTree, type DockNode } from '../../dock/schema';
 import { applyPreset, changeMode, hidePanel, initialWorkspaceState, normalizeWorkspaceState, presetTree, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withRows, type PanelWorkspaceLayout, type WorkspacePreset, type WorkspaceSpec, type WorkspaceState } from '../workspaceState';
-import { purgePanelPlacement } from '../workspacePlacement';
+import { purgePanelPlacement, rememberPlacement } from '../workspacePlacement';
 import { topLevelRows } from '../workspaceRows';
 import { readWorkspaceState, writeWorkspaceState } from '../workspaceStorage';
 
@@ -895,7 +895,7 @@ describe('#3451 kept placement', () => {
     let previous = saved(leaf('trend'));
     const ids = Array.from({ length: 17 }, (_, i) => `item-${i}`);
     for (const id of ids) {
-      previous = load({ ...previous, layout: row([65, 35], leaf('trend'), leaf(id)), movedPanels: { ...previous.movedPanels, [id]: true } }, stage('trend'));
+      previous = load(rememberPlacement({ ...previous, layout: row([65, 35], leaf('trend'), leaf(id)) }, id), stage('trend'));
     }
     const current = load(previous, stage('trend', ids[0]!, ids[1]!, ids.at(-1)!));
     expect(groupsOf(current.layout)).toEqual([['trend', ids[0], ids[1]], [ids.at(-1)]]);
