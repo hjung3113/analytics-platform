@@ -3,12 +3,12 @@
  * Maximize is never part of it. No React, no storage.
  */
 import { isRecord } from '@ap/contracts';
-import { activatePanel, addPanel, addSplitBeside, groupOf, moveToNewRow, panelOrder, removePanel, splitBesideOf } from '../dock/commands';
+import { groupOf, panelOrder, removePanel } from '../dock/commands';
 import { dockTheme } from '../dock/dockPresentation';
-import { dockGroupsInReadingOrder, isValidDockTree, normalizeDockTree, parseFloatingPanels, type DockNode, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
-import { forgetPlacement, MAX_STORED_ROW_PX, namedIds, readPendingHeights, readPlacementMemory, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
+import { isValidDockTree, normalizeDockTree, parseFloatingPanels, type DockNode, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
+import { MAX_STORED_ROW_PX, namedIds, readPendingHeights, readPlacementMemory, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
 import { presetTree, reconcile } from './workspaceReconcile';
-import { legacyFitShares, placeSharedRows, readSharedRowSizes, rememberSharedRowSizes, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
+import { legacyFitShares, readSharedRowSizes, rememberSharedRowSizes, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
 import { ROW_MIN_HEIGHT, topLevelRows, validPreferred, withRowShares, type PreferredHeight, type RowMinimum } from './workspaceRows';
 import { allocateRows, rowConstraintsOf, rowSizingRequests, sameArrangement, type RowAllocation } from './workspaceRowSizing';
 
@@ -205,17 +205,9 @@ const stackPresetOf = (spec: Pick<WorkspaceSpec, 'presets' | 'stackPreset'>) => 
 export function initialWorkspaceState(spec: WorkspaceSpec): WorkspaceState {
   const stack = spec.initialMode !== 'fit';
   const preset = (stack ? stackPresetOf(spec) : undefined) ?? presetOf(spec, spec.initialPreset);
-  const state = withPreferredSeen({ v: 1, preset: preset.id, layout: presetTree(preset.layout, spec.panelIds, spec.below, spec.sharedRows), hidden: [] }, spec);
+  const { tree } = reconcile({ kind: 'preset', preset, shown: spec.panelIds, declarations: spec });
+  const state = withPreferredSeen({ v: 1, preset: preset.id, layout: tree, hidden: [] }, spec);
   return stack ? { ...state, mode: 'stack' } : state;
-}
-
-/** `state` moved from the arrangement of preset `from` to that of preset `to`, only while it still is `from`'s (the user's own arrangement is the user's). */
-function moveArrangement(state: WorkspaceState, presets: readonly WorkspacePreset[], from: string, to: string | undefined, below?: readonly string[], sharedRows?: readonly SharedRow[]): WorkspaceState {
-  const source = presets.find(preset => preset.id === from);
-  const target = to === undefined ? undefined : presets.find(preset => preset.id === to);
-  if (!source || !target) return state;
-  const shown = panelOrder(state.layout);
-  return sameArrangement(state.layout, presetTree(source.layout, shown, below, sharedRows)) ? applyPreset(state, target, below, sharedRows) : state;
 }
 
 /**
@@ -223,15 +215,24 @@ function moveArrangement(state: WorkspaceState, presets: readonly WorkspacePrese
  * initial preset when it is still the `stackPreset`'s; any other arrangement is kept. Without a usable `stackPreset` the arrangement is always kept.
  */
 export function changeMode(current: WorkspaceState, mode: 'fit' | 'stack', spec: Pick<WorkspaceSpec, 'presets' | 'initialPreset' | 'stackPreset' | 'below' | 'sharedRows'>, env: RowEnv): WorkspaceState {
-  const stackPreset = stackPresetOf(spec)?.id;
-  if (mode === 'fit') {
-    if (current.mode !== 'stack') return current;
-    return withRows(stackPreset === undefined ? current : moveArrangement(current, spec.presets, stackPreset, spec.initialPreset, spec.below, spec.sharedRows), 'fit');
-  }
-  if (current.mode === 'stack') return current;
-  const arranged = stackPreset === undefined ? current : moveArrangement(current, spec.presets, spec.initialPreset, stackPreset, spec.below, spec.sharedRows);
+  if ((current.mode ?? 'fit') === mode) return current;
+  const result = reconcile({ kind: 'modeChange', target: mode, tree: current.layout, spec });
+  const arranged = result.preset === undefined ? current : { ...withoutPlacement(current), preset: result.preset, layout: result.tree };
+  if (mode === 'fit') return withRows(arranged, 'fit');
   const requests = rowSizingRequests(arranged.layout, { kind: 'enter', viewport: viewportOf(env), automatic: false }, spec, arranged.sharedRowSizes);
   return withAllocation(arranged, allocateRows(requests, rowConstraintsOf(requests, env.minimum, env.preferred)));
+}
+
+/** Keep already normalized shares from a validated tree where dock repair kept the split intact. */
+function preserveDockShares(source: DockNode, repaired: DockNode): DockNode {
+  if (source.type !== 'branch' || repaired.type !== 'branch' ||
+      source.dir !== repaired.dir || source.children.length !== repaired.children.length) return repaired;
+  const total = source.sizes.reduce((sum, size) => sum + size, 0);
+  return {
+    ...repaired,
+    sizes: Math.abs(total - 100) <= 1e-9 ? [...source.sizes] : repaired.sizes,
+    children: repaired.children.map((child, index) => preserveDockShares(source.children[index]!, child)),
+  };
 }
 
 /**
@@ -280,7 +281,10 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, {
     const keptHeights = readPendingHeights(raw.mode === 'stack' ? raw.pendingRowHeights : undefined);
     for (const id of keptHeights.keys()) { if (!Object.hasOwn(memory.movedPanels ?? {}, id)) keptHeights.delete(id); }
     const previous = normalizeDockTree(raw.layout, [...named]);
-    const survivors = normalizeDockTree(raw.layout, placed);
+    const repaired = normalizeDockTree(raw.layout, placed);
+    const survivors = shared.length && placed.length === shown.length && isValidDockTree(raw.layout, placed)
+      ? preserveDockShares(raw.layout as DockNode, repaired)
+      : repaired;
     const mode: 'fit' | 'stack' = raw.mode === 'stack' ? 'stack' : 'fit';
     const previousLayout = { tree: previous, rows: mode === 'stack' ? readStoredRows(raw.rows) : undefined, mode };
     const seen = isRecord(raw.preferredSeen) ? raw.preferredSeen : {};
@@ -289,7 +293,7 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, {
       return validPreferred(px) && (!validPreferred(prior) || prior < px) ? [id] : [];
     }));
     const stage = reconcile({
-      command: { kind: 'stage', previousDeclarations },
+      kind: 'stage', previousDeclarations,
       previous: previousLayout,
       departing: new Set([...named].filter(id => !visible.has(id))),
       returning: new Set(shown.filter(id => !named.has(id) && id !== spec.primaryId)),
@@ -312,27 +316,22 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, {
   }
 }
 
-function joinPrimary(layout: DockNode, id: string, primaryId: string): DockNode {
-  const before = groupActive(layout, primaryId);
-  const joined = addPanel(layout, id, { panelId: primaryId, position: 'center' });
-  return before ? activatePanel(joined, before) : joined;
-}
-
-function groupActive(tree: DockNode, panelId: string): string | undefined {
-  const find = (node: DockNode): string | undefined => (node.type === 'group' ? (node.panels.includes(panelId) ? node.active : undefined) : node.children.map(find).find(Boolean));
-  return find(tree);
+function withoutPlacement(state: WorkspaceState): WorkspaceState {
+  const { movedPanels: _moved, keptPlacements: _kept, tabOnReturn: _tabs, pendingRowHeights: _pending, ...rest } = state;
+  return rest;
 }
 
 /** Switches to `preset`: its arrangement of the panels that are shown; hidden panels stay hidden. The panels stay the same, so nothing remounts. */
 export function applyPreset(state: WorkspaceState, preset: WorkspacePreset, below?: readonly string[], sharedRows?: readonly SharedRow[]): WorkspaceState {
-  const { movedPanels: _moved, keptPlacements: _kept, tabOnReturn: _tabs, pendingRowHeights: _pending, ...rest } = state;
-  return { ...rest, preset: preset.id, layout: presetTree(preset.layout, panelOrder(state.layout), below, sharedRows) };
+  const { tree } = reconcile({ kind: 'preset', preset, shown: panelOrder(state.layout), declarations: { below, sharedRows } });
+  return { ...withoutPlacement(state), preset: preset.id, layout: tree };
 }
 
 /** `기본 배치`: the current preset's arrangement of every panel; nothing hidden. The height mode is the user's and stays as it is (never reset to `initialMode`). */
 export function resetLayout(state: WorkspaceState, preset: WorkspacePreset, below?: readonly string[], sharedRows?: readonly SharedRow[]): WorkspaceState {
-  const { sharedRowSizes: _sizes, movedPanels: _moved, keptPlacements: _kept, tabOnReturn: _tabs, pendingRowHeights: _pending, [LEGACY_FIT_SHARES]: _legacy, ...rest } = state;
-  return { ...rest, preset: preset.id, layout: presetTree(preset.layout, [...panelOrder(state.layout), ...state.hidden], below, sharedRows), hidden: [], floating: [] };
+  const { sharedRowSizes: _sizes, [LEGACY_FIT_SHARES]: _legacy, ...rest } = withoutPlacement(state);
+  const { tree } = reconcile({ kind: 'reset', preset, shown: [...panelOrder(state.layout), ...state.hidden], declarations: { below, sharedRows } });
+  return { ...rest, preset: preset.id, layout: tree, hidden: [], floating: [] };
 }
 
 export function collapsePanel(state: WorkspaceState, panelId: string, primaryId: string, edge: PanelEdge): WorkspaceState {
@@ -362,29 +361,21 @@ export function hidePanel(state: WorkspaceState, panelId: string, primaryId: str
  * does not hold the primary; else to the right of the primary. For a panel listed in `below`, the fallback is a new last row.
  * `declaredBelow` (default `below`) names the declared bottom rows that never return through the beside-neighbour split.
  */
-export function showPanel(state: WorkspaceState, panelId: string, primaryId: string, preset: WorkspacePreset, below: readonly string[] = [], sharedRows: readonly SharedRow[] = [], declaredBelow: readonly string[] = below): WorkspaceState {
+export function showPanel(state: WorkspaceState, panelId: string, primaryId: string, preset: WorkspacePreset,
+  below: readonly string[] = [], sharedRows: readonly SharedRow[] = [], declaredBelow?: readonly string[],
+  belowPolicy: 'allow' | 'automatic' | 'pin' = declaredBelow === undefined ? 'allow' : 'pin',
+): WorkspaceState {
   if (!state.hidden.includes(panelId)) return state;
-  const shown = panelOrder(state.layout);
-  const after = { ...forgetPlacement(state, panelId), hidden: state.hidden.filter(id => id !== panelId), ...(state.floating ? { floating: state.floating.filter(panel => panel.panelId !== panelId) } : {}) };
-  if (state.tabOnReturn?.includes(panelId)) return { ...after, layout: joinPrimary(state.layout, panelId, primaryId) };
-  if (sharedRows.some(row => row.panels.includes(panelId))) {
-    return { ...after, layout: placeSharedRows(state.layout, [...shown, panelId], sharedRows, state.sharedRowSizes ?? [], below) };
-  }
-  const presetLayout = presetTree(preset.layout, [...shown, ...state.hidden], below);
-  // A collapsed panel pinned open returns beside its preset neighbour, not into another group as a tab; its remembered edge stays (#2435, #3450).
-  // A declared bottom row (`declaredBelow`, also when `below` is not forwarded) never gets a new split beside an upper pane (#3450).
-  const beside = state.collapsed?.[panelId] !== undefined && !declaredBelow.includes(panelId) ? splitBesideOf(presetLayout, panelId, new Set(shown)) : undefined;
-  if (beside) return { ...after, layout: addSplitBeside(state.layout, panelId, beside) };
-  const home = groupOf(presetLayout, panelId);
-  const sibling = home?.panels.find(id => id !== panelId && shown.includes(id));
-  const appendBelow = sibling === undefined && below.includes(panelId);
-  const other = dockGroupsInReadingOrder(state.layout).find(group => !group.panels.includes(primaryId));
-  const into = appendBelow ? primaryId : sibling ?? other?.active;
-  const primaryActive = groupActive(state.layout, primaryId);
-  let layout = addPanel(state.layout, panelId, into !== undefined ? { panelId: into, position: 'center' } : { panelId: primaryId, position: 'right' });
-  if (into !== undefined && groupOf(layout, panelId)?.panels.includes(primaryId) && primaryActive) layout = activatePanel(layout, primaryActive);
-  if (appendBelow) layout = moveToNewRow(layout, panelId);
-  return { ...after, layout };
+  const { movedPanels, keptPlacements, tabOnReturn, ...rest } = state;
+  const result = reconcile({
+    kind: 'show', id: panelId, belowPolicy, tree: state.layout, primaryId, preset, hidden: state.hidden, edge: state.collapsed?.[panelId],
+    below, declaredBelow: declaredBelow ?? below, sharedRows, sharedRowSizes: state.sharedRowSizes ?? [],
+    memory: { movedPanels, keptPlacements, tabOnReturn }, automatic: hasAutomaticRows(state),
+  });
+  return {
+    ...rest, ...result.memory, hidden: state.hidden.filter(id => id !== panelId), layout: result.tree,
+    ...(state.floating ? { floating: state.floating.filter(panel => panel.panelId !== panelId) } : {}),
+  };
 }
 
 /** The tab that should take focus after `panelId` was hidden: the one now active in the group it left, else the primary's. */
