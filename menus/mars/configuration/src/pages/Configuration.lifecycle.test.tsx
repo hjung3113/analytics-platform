@@ -3218,4 +3218,180 @@ describe('Configuration target state rewrite', () => {
     await vi.waitFor(() => expect(host.querySelector(`[data-matrix-row="${itemId}"]`)).not.toBeNull());
     expect(trendPanel()?.textContent).not.toContain(NOTICE);
   });
+
+  // Sol's probe (W-3485-FINAL-FB4 R1): the unit a page key names leaves the applied Context between two windows of one request.
+  it.each([
+    { key: 'ref', keys: 'mode=reference&ref=PHOTO0103', outside: REF_OUTSIDE_CONTEXT },
+    { key: 'filter', keys: 'filter=value.PHOTO0103.number%3Agt%3A0', outside: null },
+  ])('FABLE5-R1 keeps the warning for a $key the tree rejects at a later window: the page asks nothing again and shows no rows under the key', async ({ keys, outside }) => {
+    const message = outside ?? (await import('../endpoints')).FILTER_OUTSIDE_CONTEXT;
+    window.history.replaceState(null, '', pageLink(keys));
+    const afterRejection = delayedAnswer();
+    let rejected = false;
+    const menuQuery = vi.fn(async ({ endpoint, params }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint !== configurationTreeEndpoint.id) return ok(null);
+      const asked = params as TreeParams;
+      if (!JSON.stringify(asked).includes('PHOTO0103')) return ok(windowPage(asked, FULL_TREE, treeUnits));
+      if (asked.offset > 0) {
+        rejected = true;
+        return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'outside-context', message };
+      }
+      // Once rejected, a read of the key the page should not send is held: its rows would otherwise hide that it was sent.
+      return rejected ? afterRejection.promise : ok(windowPage(asked, FULL_TREE, treeUnits));
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(host.querySelector(`[data-matrix-row="${itemId}"]`)).not.toBeNull());
+    const treeRequests = () => calls(menuQuery, configurationTreeEndpoint.id).map(([request]) => request.params as TreeParams);
+
+    scrollMatrixDown();
+    await vi.waitFor(() => expect(treeRequests()).toHaveLength(2));
+    const scrolled = treeRequests()[1]!.offset;
+    expect(scrolled).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(host.textContent).toContain(KEY_WARNING));
+    await settleQueries();
+    // The warning replaced the matrix. That changes nothing the tree is asked: the rejected request stays the page's
+    // request, so the warning stands with no read behind it and no rows of the earlier window under the rejected key.
+    expect(treeRequests().map(({ offset }) => offset)).toEqual([0, scrolled]);
+    expect(host.textContent).toContain(KEY_WARNING);
+    expect(host.querySelector('[data-matrix-row]')).toBeNull();
+    // The applied page keys (a value filter is not written to the address bar).
+    expect(JSON.stringify(platform.page)).toContain('PHOTO0103');
+
+    // Removing the key is the user's action: the request changes, and the matrix that follows starts at the top, asked once.
+    menuQuery.mockClear();
+    const recover = recoverButton();
+    expect(recover).toBeDefined();
+    await act(async () => recover!.click());
+    await vi.waitFor(() => expect(host.querySelector(`[data-matrix-row="${itemId}"]`)).not.toBeNull());
+    await settleQueries();
+    expect(host.textContent).not.toContain(KEY_WARNING);
+    expect(JSON.stringify(platform.page)).not.toContain('PHOTO0103');
+    expect(treeRequests().map(({ offset, expanded }) => [offset, expanded])).toEqual([[0, []]]);
+    expect(JSON.stringify(treeRequests())).not.toContain('PHOTO0103');
+  });
+
+  const RECIPE = '이 패널 만든 방법';
+  const matrixToolbar = () => host.querySelector('[data-configuration-toolbar]');
+  const recipeBack = () => [...host.querySelectorAll<HTMLButtonElement>('[data-dock-panel="matrix"] button')].find(button => (button.getAttribute('aria-label') ?? button.textContent)?.includes('앞면으로'));
+  // The matrix panel's menu item turns the panel over: the matrix component unmounts while its panel shows how it is built.
+  async function openMatrixRecipe() {
+    const trigger = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLElement>('[data-dock-group-actions][data-dock-active="matrix"] [data-dock-group-menu]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    const item = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.includes(RECIPE));
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await act(async () => item.click());
+    await vi.waitFor(() => expect(recipeBack()).toBeDefined());
+    expect(matrixToolbar()).toBeNull();
+  }
+  async function closeMatrixRecipe() {
+    await act(async () => recipeBack()!.click());
+    await vi.waitFor(() => expect(matrixToolbar()).not.toBeNull());
+  }
+  const retryIn = (panel: HTMLElement | null) => panel?.querySelector<HTMLButtonElement>('[data-outcome-retry]') ?? null;
+
+  // Sol's probe (W-3485-FINAL-FB4 R2).
+  it('FABLE5-R2 Retry in the history re-asks the tree while the matrix shows its recipe, and the matrix coming back reads nothing again', async () => {
+    openTrend(false);
+    let timedOut = true;
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) return timedOut ? timeout : ok(windowPage(params as TreeParams, 3, treeUnits));
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(retryIn(trendPanel())).toBeTruthy());
+
+    await openMatrixRecipe();
+    // The history still shows the tree's timeout and its Retry: no matrix is mounted to ask the tree.
+    const retry = retryIn(trendPanel());
+    expect(retry).toBeTruthy();
+    menuQuery.mockClear();
+    timedOut = false;
+    await act(async () => retry!.click());
+    await awaitHistory();
+    expect(calls(menuQuery, configurationTreeEndpoint.id).map(([request]) => (request.params as TreeParams).offset)).toEqual([0]);
+    expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(0);
+    expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId, equipment: treeUnits }]);
+    expect(matrixToolbar()).toBeNull();
+
+    // The page asked the tree, not the matrix: the matrix that comes back draws the answer the page already has.
+    menuQuery.mockClear();
+    await closeMatrixRecipe();
+    await vi.waitFor(() => expect(host.querySelector(`[data-matrix-row="${itemId}"]`)).not.toBeNull());
+    await settleQueries();
+    expect(menuQuery.mock.calls.map(([request]) => request.endpoint)).toEqual([]);
+  });
+
+  it('FABLE5-R2 keeps the refused window and its Retry while no matrix is mounted, and each next matrix starts at the top with one read', async () => {
+    openTrend(false);
+    const heldWindow = delayedAnswer();
+    let later: 'held' | 'ok' = 'held';
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        const asked = params as TreeParams;
+        return asked.offset > 0 && later === 'held' ? heldWindow.promise : ok(windowPage(asked, FULL_TREE, treeUnits));
+      }
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await awaitHistory();
+    const treeOffsets = () => calls(menuQuery, configurationTreeEndpoint.id).map(([request]) => (request.params as TreeParams).offset);
+
+    // A later window times out: the history shows that refusal and its Retry.
+    menuQuery.mockClear();
+    scrollMatrixDown();
+    await vi.waitFor(() => expect(treeOffsets()).toHaveLength(1));
+    const scrolled = treeOffsets()[0]!;
+    expect(scrolled).toBeGreaterThan(0);
+    await act(async () => heldWindow.resolve(timeout));
+    await vi.waitFor(() => expect(retryIn(trendPanel())).toBeTruthy());
+
+    // The recipe replaces the matrix. The page still asks the refused window, so its refusal and Retry stand, and Retry
+    // re-asks that window, not the first one.
+    menuQuery.mockClear();
+    await openMatrixRecipe();
+    await settleQueries();
+    expect(treeOffsets()).toEqual([]);
+    const retry = retryIn(trendPanel());
+    expect(retry).toBeTruthy();
+    later = 'ok';
+    await act(async () => retry!.click());
+    await awaitHistory();
+    expect(treeOffsets()).toEqual([scrolled]);
+    expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId, equipment: treeUnits }]);
+
+    // The matrix that comes back has no scroll position: it starts at the top, with one read of the first window.
+    menuQuery.mockClear();
+    await closeMatrixRecipe();
+    await vi.waitFor(() => expect(host.querySelector(`[data-matrix-row="${itemId}"]`)).not.toBeNull());
+    await settleQueries();
+    expect(treeOffsets()).toEqual([0]);
+    expect(trendReads(menuQuery)).toEqual([]);
+
+    // The same after a page-key warning: the window is held while the warning shows (no read), and the page asks the first
+    // window once when the warning ends, never the window the earlier matrix had moved to.
+    scrollMatrixDown();
+    await vi.waitFor(() => expect(treeOffsets()).toEqual([0, scrolled]));
+    await vi.waitFor(() => expect(host.querySelector('[data-matrix-viewport]')?.getAttribute('aria-busy')).toBe('false'));
+    menuQuery.mockClear();
+    const invalid = pageLink('hwTrendItem=not-a-row');
+    await act(async () => platform.navigate(invalid.pathname + invalid.search));
+    await vi.waitFor(() => expect(host.textContent).toContain(KEY_WARNING));
+    await settleQueries();
+    expect(treeOffsets()).toEqual([]);
+    const recover = recoverButton();
+    expect(recover).toBeDefined();
+    await act(async () => recover!.click());
+    await vi.waitFor(() => expect(host.querySelector(`[data-matrix-row="${itemId}"]`)).not.toBeNull());
+    await settleQueries();
+    expect(treeOffsets()).toEqual([0]);
+  });
 });

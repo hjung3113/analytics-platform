@@ -1,5 +1,5 @@
 import { useLayoutEffect, useReducer, type Dispatch } from 'react';
-import { axisQueryStateOn, membershipEquipment, nextTargetTracks, pendingTargetTracks, targetStateOn, type TargetAxis, type TargetInput, type TargetSource, type TargetTracks } from './target-state';
+import { axisQueryStateOn, membershipEquipment, nextTargetTracks, pendingTargetTracks, targetStateOn, type MatrixAnswer, type TargetAxis, type TargetInput, type TargetSource, type TargetTracks } from './target-state';
 
 /**
  * The page's target tracks, and the unit list its page keys are checked against: the list the axis's own query answered
@@ -16,20 +16,26 @@ export function useTargetTracks(contextKey: string, axis: TargetAxis) {
  * evidence for a link's page keys. Both are read per axis, per Context and per request at render: no consumer sees a state
  * from a source that is off or from another Context, or a refusal that answered another request of its source.
  */
-export function useTargetState(
-  { tracks, dispatch }: { tracks: TargetTracks; dispatch: Dispatch<TargetInput> },
-  contextKey: string, axis: TargetAxis, request: Readonly<Record<TargetSource, string>>,
-) {
-  const { tree, pivot } = request;
-  // The matrix dispatches its answers, but it is not mounted while a page key is rejected. An input without answers still
-  // moves the tracks to the current Context, axis and requests, so a pivot state ends when the pivot goes off even then, and
-  // a refusal ends when its source is asked another request. The matrix's layout effect runs first; after its dispatch this
-  // one changes nothing.
-  useLayoutEffect(() => {
-    dispatch({ contextKey, axis, tree: null, pivot: null, request: { tree, pivot } });
-  }, [dispatch, contextKey, axis, tree, pivot]);
+export function targetStates(tracks: TargetTracks, contextKey: string, axis: TargetAxis, request: Readonly<Record<TargetSource, string>>) {
   return {
     state: targetStateOn(tracks, contextKey, axis, request),
     axisState: axisQueryStateOn(tracks, contextKey, axis, request),
   };
+}
+
+/**
+ * Gives the tracks what the page's two matrix queries answer now (`useMatrixQueries`), before paint. It is the one
+ * dispatch: an input whose answers are null (a query that is off, loading, or not asked while a page-key warning shows)
+ * still moves the tracks to the current Context, axis and requests, so a pivot state ends when the pivot goes off, and a
+ * refusal ends when its source is asked another request.
+ */
+export function useTargetAnswers(
+  dispatch: Dispatch<TargetInput>, contextKey: string, axis: TargetAxis,
+  request: Readonly<Record<TargetSource, string>>, answers: Readonly<Record<TargetSource, MatrixAnswer>>,
+) {
+  const { tree, pivot } = request;
+  const { tree: treeAnswer, pivot: pivotAnswer } = answers;
+  useLayoutEffect(() => {
+    dispatch({ contextKey, axis, tree: treeAnswer, pivot: pivotAnswer, request: { tree, pivot } });
+  }, [dispatch, contextKey, axis, treeAnswer, pivotAnswer, tree, pivot]);
 }
