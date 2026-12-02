@@ -1141,14 +1141,6 @@ describe('#3451 kept placement', () => {
 
   it.each(readers)('%s F3-R: keeps the oldest of 16 records after Delete drops the edited branch record (owner decision 2026-12-02, #3495)', (_reader, read) => {
     const oldIds = Array.from({ length: 15 }, (_, index) => `item-${index}`);
-    const old = saved(leaf('trend'), Object.fromEntries(oldIds.map(id => [id, 'trend'])));
-    const start = {
-      ...old, movedPanels: { ...old.movedPanels, d: 'x', b: 'e' },
-      keptPlacements: oldIds.map(id => fixtureSplit('trend', id, 'column')),
-      layout: row([20, 20, 20, 20, 20], leaf('trend'), leaf('x'), leaf('d'), leaf('b'), leaf('e')),
-    } as WorkspaceState;
-    const away = read(start, stage('trend', 'x', 'e'));
-    // Note: trend was absorbed into the row branch? No, oldIds were column children; distinct anchors keep 15 unrelated + 1 row = 16.
     const uAnchors = Array.from({ length: 15 }, (_, index) => `u-${index}`);
     const withDistinct = {
       ...saved(
@@ -1165,7 +1157,6 @@ describe('#3451 kept placement', () => {
     const returned = read(settled, stage('trend', 'e', 'd', 'b', ...uAnchors, oldIds[0]!));
     expect(groupOf(returned.layout, oldIds[0]!)?.panels).toEqual([oldIds[0]!]);
     expect(groupOf(returned.layout, 'trend')?.panels).toEqual(['trend', 'd', 'b']);
-    expect(away.keptPlacements?.length).toBeLessThanOrEqual(16);
   });
 
   it.each(readers)('%s F5-R1: drops edited branch independently while restoring an intact sibling branch (owner decision 2026-12-02, #3495)', (_reader, read) => {

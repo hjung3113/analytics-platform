@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fromEngineLayout, keepStoredSizes, sameDockTree, toEngineLayout, type EngineLayout } from '../engineModel';
+import { ENGINE_RESIZE_FLOOR, fromEngineLayout, keepStoredSizes, keepUnchangedSizes, sameDockTree, toEngineLayout, type EngineLayout } from '../engineModel';
 import type { DockNode } from '../schema';
 
 const group = (panels: string[], active = panels[0]!): DockNode => ({ type: 'group', panels, active });
@@ -93,5 +93,15 @@ describe('keepStoredSizes (C2)', () => {
   it('equal shares add up to 100', () => {
     const next = keepStoredSizes(row([1, 1, 1], group(['a']), group(['b']), group(['c'])), group(['z'])) as Extract<DockNode, { type: 'branch' }>;
     expect(next.sizes.reduce((sum, size) => sum + size, 0)).toBeCloseTo(100, 5);
+  });
+});
+
+describe('keepUnchangedSizes (F5-1)', () => {
+  it('preserves stored shares on untouched branches within the resize floor while accepting a resized branch', () => {
+    const stored = column([50, 50], row([200 / 3, 100 / 3], group(['a']), group(['b'])), row([50, 50], group(['c']), group(['d'])));
+    const read = column([50, 50], row([66.67, 33.33], group(['a']), group(['b'])), row([70, 30], group(['c']), group(['d'])));
+    expect(keepUnchangedSizes(read, stored, ENGINE_RESIZE_FLOOR)).toEqual(
+      column([50, 50], row([200 / 3, 100 / 3], group(['a']), group(['b'])), row([70, 30], group(['c']), group(['d']))),
+    );
   });
 });

@@ -55,10 +55,16 @@ export function toEngineLayout(
   };
 }
 
+/** Precision of shares reported by `fromEngineLayout` (0.01 percentage points). */
+export const ENGINE_SHARE_STEP = 0.01;
+/** Minimum share change `DockEngine` treats as a user sash resize (0.05 percentage points). */
+export const ENGINE_RESIZE_FLOOR = 5 * ENGINE_SHARE_STEP;
+const SHARE_SCALE = Math.round(1 / ENGINE_SHARE_STEP);
+
 const roundShares = (sizes: number[]): number[] => {
   const total = sizes.reduce((sum, size) => sum + size, 0);
-  const shares = sizes.map(size => Math.round((size / total) * 1e4) / 1e2);
-  shares[shares.length - 1] = Math.round((100 - shares.slice(0, -1).reduce((sum, share) => sum + share, 0)) * 100) / 100;
+  const shares = sizes.map(size => Math.round((size / total) * 100 * SHARE_SCALE) / SHARE_SCALE);
+  shares[shares.length - 1] = Math.round((100 - shares.slice(0, -1).reduce((sum, share) => sum + share, 0)) * SHARE_SCALE) / SHARE_SCALE;
   return shares;
 };
 
@@ -123,4 +129,18 @@ export function keepStoredSizes(read: DockNode, stored: DockNode): DockNode {
     return { ...node, sizes: sizes ? [...sizes] : equalShares(node.children.length), children };
   };
   return fill(read);
+}
+
+/**
+ * Keeps stored shares on every branch whose engine-reported shares stayed within `tolerance` of `stored`, so dragging
+ * one sash never rewrites unrelated untouched branches with engine rounding or integer-pixel drift.
+ */
+export function keepUnchangedSizes(read: DockNode, stored: DockNode, tolerance = ENGINE_RESIZE_FLOOR): DockNode {
+  if (read.type === 'group' || stored.type === 'group' || read.dir !== stored.dir || read.children.length !== stored.children.length) return read;
+  const unchanged = read.sizes.every((size, index) => Math.abs(size - stored.sizes[index]!) <= tolerance);
+  return {
+    ...read,
+    sizes: unchanged ? [...stored.sizes] : read.sizes,
+    children: read.children.map((child, index) => keepUnchangedSizes(child, stored.children[index]!, tolerance)),
+  };
 }
