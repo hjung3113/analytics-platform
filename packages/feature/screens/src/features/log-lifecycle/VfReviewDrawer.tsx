@@ -97,7 +97,11 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
   const locked = pending || unconfirmed || nonConflictError?.outcome === 'error';
   // The answered failure stays visible whether or not the re-read still offers the form (a closed Round or a lost right hides it).
   const failure = roundClosedError ? <p role="alert" className="text-xs text-text-danger-label">{copy.roundClosed}</p>
-    : nonConflictError ? <WriteError result={nonConflictError} {...(onRetryWrite ? { onRetry: onRetryWrite } : {})} retryDisabled={pending || !canDecide} /> : null;
+    : nonConflictError ? <>
+      <WriteError result={nonConflictError} {...(onRetryWrite ? { onRetry: () => { if (canDecide) onRetryWrite(); } } : {})} retryDisabled={pending || !canDecide} />
+      {/* A re-read took the right away: say why the same-request recheck waits (recheck R3). */}
+      {nonConflictError.retry && onRetryWrite && !canDecide ? <p className="text-xs text-text-secondary">{copy.recheckRefused}</p> : null}
+    </> : null;
 
   const updateDraft = (patch: Partial<VfDraft>) => {
     onChangeDraft?.({

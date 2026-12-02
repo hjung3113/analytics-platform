@@ -101,15 +101,18 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
 
   const [listPending, setListPending] = useState<number | null>(null);
   const [applyShortcut, setApplyShortcut] = useState<{ trigger: HTMLElement | null; seq: number } | null>(null);
-  const { observeRead } = writes;
+  const { observeRead, clearFollowup } = writes;
   const handleListAnswer = useCallback((overview: VfOverview | null) => {
     onAnswer(overview);
     setListPending(overview ? overview.counts.pending : null);
     if (overview) observeRead(overview.counts.pending, true);
   }, [onAnswer, observeRead]);
   const requestApplyFromDrawer = useCallback((trigger: HTMLElement) => {
+    // Like the section's own apply button, a fresh confirmation drops the earlier answered notice (recheck R5). The
+    // write owner is cleared here, in the click, never while the section renders.
+    clearFollowup();
     setApplyShortcut(old => ({ trigger, seq: (old?.seq ?? 0) + 1 }));
-  }, []);
+  }, [clearFollowup]);
 
   const opener = useRef<HTMLElement | null>(null);
   const updateItem = useCallback((id: string) => { setBrowse(old => ({ ...old, itemId: id })); onItem(id); }, [onItem]);

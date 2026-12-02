@@ -283,8 +283,13 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   const retryScan = useCallback(() => {
     update(key, old => {
       if (old.postSave?.kind !== 'scan_failed') return old;
+      // The pending count that made the scan fail may be stale (another reviewer decided the item): drop it and re-read
+      // the list and detail, so this scan is judged against fresh answers (recheck R2).
       const scanId = old.scanSeq + 1;
-      return { ...old, scanSeq: scanId, postSave: { kind: 'scanning', fromItemId: old.postSave.itemId, scanId, rescanTried: false } };
+      return {
+        ...old, scanSeq: scanId, observed: null, reads: old.reads + 1,
+        postSave: { kind: 'scanning', fromItemId: old.postSave.itemId, scanId, rescanTried: false },
+      };
     });
   }, [key, update]);
 

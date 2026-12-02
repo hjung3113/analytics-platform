@@ -51,9 +51,25 @@ function unsafeUrlCharacter(raw: string): boolean {
 }
 
 /**
- * Validates an approved resolver's URL the way the browser will resolve it. A relative candidate must be a plain
- * root-relative path (no backslash, control character or `//`) that still resolves to this app's origin; anything else
- * must be an absolute `http(s):` URL. Raw `artifact:` locators and other schemes are never drawn as links.
+ * The Kernel's app-path rule (`isAppPath`/`hasDotSegment`, kernel `context/location.ts`), applied to a report path: no
+ * empty segment (`//` anywhere) and no raw or percent-encoded dot segment, because parsing folds `/..//host` into the
+ * path `//host`, which a browser reads as another origin. An undecodable segment fails closed.
+ */
+function plainAppPath(path: string): boolean {
+  if (!path.startsWith('/') || path.includes('//')) return false;
+  for (const segment of path.split('/')) {
+    let decoded: string;
+    try { decoded = decodeURIComponent(segment); } catch { return false; }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) return false;
+  }
+  return true;
+}
+
+/**
+ * Validates an approved resolver's URL the way the browser will resolve it. A relative candidate must be a plain app
+ * path (no backslash, control character, empty or dot segment) that still resolves to this app's origin and keeps its
+ * path; anything else must be an absolute `http(s):` URL. Raw `artifact:` locators and other schemes are never drawn as
+ * links.
  */
 function approvedReportHref(resolve: ScreenProps['resolveVfReport'], ref: VfReference | null): ReportHref | null {
   if (!resolve || !ref) return null;
@@ -61,10 +77,12 @@ function approvedReportHref(resolve: ScreenProps['resolveVfReport'], ref: VfRefe
   if (!raw || unsafeUrlCharacter(raw)) return null;
   try {
     if (raw.startsWith('/')) {
-      if (raw.startsWith('//')) return null;
+      const [path = ''] = raw.split(/[?#]/);
+      if (!plainAppPath(path)) return null;
       const origin = window.location.origin;
       const parsed = new URL(raw, origin);
-      return parsed.origin === origin ? { href: `${parsed.pathname}${parsed.search}${parsed.hash}`, external: false } : null;
+      if (parsed.origin !== origin || parsed.pathname.startsWith('//')) return null;
+      return { href: `${parsed.pathname}${parsed.search}${parsed.hash}`, external: false };
     }
     const parsed = new URL(raw);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? { href: parsed.toString(), external: true } : null;
@@ -159,6 +177,9 @@ function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, de
       if (old.cursor && code === CURSOR_INVALID && !old.restarted) {
         return { rows: [], status: 'loading', restarted: true, step: old.step + 1 };
       }
+      // An expired cursor is never retried: a second `cursor_invalid` fails with the cursor dropped, so the retry reads
+      // the list again from its first page (recheck R4).
+      if (code === CURSOR_INVALID) return { rows: [], status: 'failed', restarted: true, step: old.step };
       return { ...old, status: 'failed' };
     });
   }, []);

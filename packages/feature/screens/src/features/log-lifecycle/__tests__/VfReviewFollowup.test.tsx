@@ -778,7 +778,9 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
       else expect(link).not.toHaveAttribute('target');
       r.unmount();
     }
-    for (const bad of ['/\\evil.example/x', '/\\/evil.example', '\\\\evil.example', '/\t/evil.example', '/\n/evil.example', '//evil.example/x', 'ftp://evil.example/x']) {
+    for (const bad of ['/\\evil.example/x', '/\\/evil.example', '\\\\evil.example', '/\t/evil.example', '/\n/evil.example', '//evil.example/x', 'ftp://evil.example/x',
+      // R1: dot segments fold to `//host` after parsing; a percent-encoded slash decodes to it.
+      '/..//evil.example/x', '/.//evil.example', '/%2e%2e//evil.example', '/a/..//evil.example', '/%2F/evil.example']) {
       const r = setup({ resolveVfReport: () => bad, read: withReport });
       expect(followups().queryByRole('link', { name: '보고서 열기' })).toBeNull();
       r.unmount();
@@ -965,5 +967,119 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
     await waitFor(() => expect(drawer().getByRole('button', { name: '다음 항목 다시 찾기' })).toBeVisible());
     expect(drawer().queryByText(/모두 처리했습니다/)).toBeNull();
     expect(itemDecide).toHaveBeenCalledTimes(1);
+  });
+  it('R2: «다음 항목 다시 찾기» drops the stale pending count and re-reads, so it completes once another reviewer decided the item', async () => {
+    let saved = false;
+    let otherDecided = false;
+    const { itemDecide } = setup({
+      initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-002' },
+      read: params => {
+        const vf2 = makeDetail('VF-002', { pending: !saved, waitingReason: saved ? null : 'undecided', decisionVersion: saved ? 1 : 0, currentDecision: saved ? decision('confirm', '나검토', 1) : null });
+        const vf5 = makeDetail('VF-005', { pending: !otherDecided, waitingReason: otherDecided ? null : 'undecided', decisionVersion: otherDecided ? 1 : 0, currentDecision: otherDecided ? decision('reject', '다른검토', 1) : null });
+        const pendingCount = (saved ? 0 : 1) + (otherDecided ? 0 : 1);
+        if (params.limit === 100) return done(makeReview({ counts: { all: 2, pending: 0, stale: 0, hold: 0, missing: 0 }, rows: [] }));
+        return done(makeReview({ counts: { all: 2, pending: pendingCount, stale: 0, hold: 0, missing: 0 }, rows: [vf2, vf5], selected: params.itemId === 'VF-002' ? vf2 : null }));
+      },
+      decide: async () => { saved = true; return okWrite({ decisionVersion: 1 }); },
+    });
+    fillAndSave('확인', '낡은 관측');
+    await waitFor(() => expect(drawer().getByRole('button', { name: '다음 항목 다시 찾기' })).toBeVisible());
+    // Another reviewer decides VF-005; nothing re-reads the list until the retry does.
+    otherDecided = true;
+    fireEvent.click(drawer().getByRole('button', { name: '다음 항목 다시 찾기' }));
+    await waitFor(() => expect(drawer().getByText('결정을 기록했습니다. 이 시도에서 결정할 항목을 모두 처리했습니다.')).toBeVisible());
+    expect(drawer().queryByRole('button', { name: '다음 항목 다시 찾기' })).toBeNull();
+    expect(itemDecide).toHaveBeenCalledTimes(1);
+  });
+
+  it('R3: a decision-error retry blocked by canDecide false says why, and sends nothing until the right returns', async () => {
+    let rightLost = false;
+    const retry = vi.fn(async (): Promise<WriteResult> => okWrite({ decisionVersion: 1 }));
+    const { itemDecide, refreshReads } = setup({
+      initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-002' },
+      read: params => {
+        const item = makeDetail('VF-002');
+        return done(makeReview({ canDecide: !rightLost, selected: params.itemId ? item : null }));
+      },
+      decide: async () => ({ outcome: 'error', data: null, version: null, fieldErrors: [], message: 'http_503', retry }),
+    });
+    fillAndSave('확인', '오류 뒤 권한 상실');
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    expect(drawer().queryByText('기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeNull();
+    rightLost = true;
+    refreshReads();
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled());
+    expect(drawer().getByText('기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeVisible();
+    fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
+    expect(retry).not.toHaveBeenCalled();
+    rightLost = false;
+    refreshReads();
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    expect(drawer().queryByText('기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeNull();
+    fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    expect(itemDecide).toHaveBeenCalledTimes(1);
+  });
+
+  it('R4: a second cursor_invalid drops the expired cursor, so the missing-items retry restarts from the first page', async () => {
+    // Cursors issued while the store is churning expire before use; after it settles, page one issues a usable cursor.
+    let churning = true;
+    const missingRow = (id: string) => makeRow(id, { reviewState: 'missing', pending: false, waitingReason: null });
+    const { vfFollowupCreate, vfRead } = setup({
+      read: params => {
+        if (isMissingRead(params)) {
+          if (params.cursor === undefined) return done(makeReview({ rows: [missingRow('VF-006')], nextCursor: churning ? 'missing-expired' : 'missing-live', apply: missingApply(2) }));
+          if (params.cursor === 'missing-live') return done(makeReview({ rows: [missingRow('VF-008')], nextCursor: null, apply: missingApply(2) }));
+          return { status: 'error', data: null, code: 'cursor_invalid' };
+        }
+        return done(makeReview({ apply: missingApply(2) }));
+      },
+    });
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    await waitFor(() => expect(dialog().getByText('빠진 항목을 불러오지 못했습니다.')).toBeVisible());
+    expect(dialog().getByRole('button', { name: '요청 만들기' })).toBeDisabled();
+    churning = false;
+    fireEvent.click(dialog().getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(dialog().getByText(/VF-008/)).toBeVisible());
+    expect(dialog().getByText(/VF-006/)).toBeVisible();
+    expect(dialog().getByRole('button', { name: '요청 만들기' })).toBeEnabled();
+    const cursors = vfRead.mock.calls.filter(([params]) => isMissingRead(params)).map(([params]) => params.cursor ?? 'first');
+    // Page one, expired cursor, one automatic restart, expired again (failed); the retry starts over from page one.
+    expect(cursors).toEqual(['first', 'missing-expired', 'first', 'missing-expired', 'first', 'missing-live']);
+    fireEvent.click(dialog().getByRole('button', { name: '요청 만들기' }));
+    await waitFor(() => expect(vfFollowupCreate).toHaveBeenCalledTimes(1));
+  });
+
+  it('R5: opening the apply confirm from the completion banner clears an earlier «결정이 바뀌었습니다» notice', async () => {
+    let phase: 'v1' | 'v2' = 'v1';
+    let saved = false;
+    const revision = () => (phase === 'v1' ? 'revision-1' : 'revision-2');
+    const digest = () => (phase === 'v1' ? DIGEST_1 : DIGEST_2);
+    setup({
+      read: params => {
+        if (isMissingRead(params)) {
+          phase = 'v2';
+          return done(makeReview({ verdictRevision: revision(), decisionSetDigest: digest(), rows: [makeRow('VF-006', { reviewState: 'missing', pending: false, waitingReason: null })], apply: missingApply(1) }));
+        }
+        const vf2 = makeDetail('VF-002', { pending: !saved, waitingReason: saved ? null : 'undecided', decisionVersion: saved ? 1 : 0, currentDecision: saved ? decision('confirm', '나검토', 1) : null });
+        const vf1 = makeDetail('VF-001', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: decision('confirm', '김검토', 1) });
+        return done(makeReview({
+          verdictRevision: revision(), decisionSetDigest: digest(), apply: missingApply(1),
+          counts: { all: 2, pending: saved ? 0 : 1, stale: 0, hold: 0, missing: 1 }, rows: [vf1, vf2],
+          selected: params.itemId === 'VF-002' ? vf2 : null,
+        }));
+      },
+      decide: async () => { saved = true; return okWrite({ decisionVersion: 1 }); },
+    });
+    const notice = '결정이 바뀌었습니다. 포함할 결정을 다시 확인해 주세요.';
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    await waitFor(() => expect(followups().getByText(notice)).toBeVisible());
+
+    fireEvent.click(panel().getByRole('button', { name: 'VF-002' }));
+    fillAndSave('확인', '마지막 저장');
+    await waitFor(() => expect(drawer().getByText('결정을 기록했습니다. 이 시도에서 결정할 항목을 모두 처리했습니다.')).toBeVisible());
+    fireEvent.click(drawer().getByRole('button', { name: '검토 묶음 적용' }));
+    await waitFor(() => expect(dialog().getByText(/VF-006/)).toBeVisible());
+    expect(screen.queryByText(notice)).toBeNull();
   });
 });

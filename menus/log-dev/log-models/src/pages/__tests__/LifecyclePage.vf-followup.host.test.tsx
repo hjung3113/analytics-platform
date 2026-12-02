@@ -510,4 +510,49 @@ describe('VF after-save scan on the real Kernel host — review-final F1 (#3426 
     expect(drawerHost().textContent).toContain('결정을 기록했습니다. 다음 항목입니다.');
     expect(host.actions).toHaveLength(1);
   });
+  it('R2: the scan-only retry drops the stale pending count, so a 0 scan while the re-read list is held does not fail again', async () => {
+    let saved = false;
+    let otherDecided = false;
+    const heldReads: Array<() => void> = [];
+    const drawerHost = () => document.querySelector('aside') as HTMLElement;
+    const host = mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        const vf2 = detail('VF-002', {
+          pending: !saved, waitingReason: saved ? null : 'undecided', decisionVersion: saved ? 1 : 0,
+          currentDecision: saved ? { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 1 } : null,
+          reason: saved ? '저장 사유' : null,
+        });
+        const vf5 = detail('VF-005', otherDecided ? {
+          pending: false, waitingReason: null, decisionVersion: 1,
+          currentDecision: { decisionId: ID, choice: 'reject', actor: { id: ID, displayName: '다른검토' }, recordedAt: AT, version: 1 },
+        } : {});
+        const pending = (saved ? 0 : 1) + (otherDecided ? 0 : 1);
+        if (q.params.limit === 100) return ok(review({ counts: { all: 2, pending: 0, stale: 0, hold: 0, missing: 0 }, rows: [] }));
+        const answer = ok(review({
+          counts: { all: 2, pending, stale: 0, hold: 0, missing: 0 }, rows: [vf2, vf5],
+          selected: q.params.itemId === 'VF-002' ? vf2 : q.params.itemId === 'VF-005' ? vf5 : null,
+        }));
+        // After the other reviewer decides, the re-reads the retry starts are held until released.
+        if (otherDecided) return new Promise<ApiResponse<never>>(resolve => { heldReads.push(() => resolve(answer)); });
+        return answer;
+      },
+      () => { saved = true; return { outcome: 'ok', data: { decisionVersion: 1 }, version: null, fieldErrors: [], replayed: false, correlationId: 'c1' }; },
+    );
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '저장 사유');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(button('다음 항목 다시 찾기', drawerHost())).toBeTruthy());
+
+    otherDecided = true;
+    act(() => button('다음 항목 다시 찾기', drawerHost()).click());
+    await waitFor(() => expect(heldReads.length).toBeGreaterThan(0));
+    await act(async () => {});
+    // The fresh scan answered 0 while the list re-read is held: no contradiction with a stale count, no second failure.
+    expect(drawerHost().textContent).not.toContain('다음 항목 다시 찾기');
+    await act(async () => { for (const release of heldReads.splice(0)) release(); });
+    await waitFor(() => expect(drawerHost().textContent).toContain('결정을 기록했습니다. 이 시도에서 결정할 항목을 모두 처리했습니다.'));
+    expect(host.actions).toHaveLength(1);
+  });
 });
