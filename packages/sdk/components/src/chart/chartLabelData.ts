@@ -17,3 +17,26 @@ export function labelTooltip(hoverable: boolean) {
   if (!hoverable) return { show: false };
   return { trigger: 'item', formatter: (p: { data?: LabelDatum }) => (p.data ? escapeHtml(`${p.data.header}: ${p.data.name}`) : '') };
 }
+
+/** A datum that carries its plain tooltip text so `sameDrawing` sees text changes and the HTML tooltip reads the hovered datum. */
+export type TooltipTextDatum = { tooltipText: string };
+
+/** Plain `header: value` tooltip text (` · `-joined) carried on a datum so `sameDrawing` sees renames and the formatter escapes it. */
+export const datumTooltipText = (headers: readonly string[], values: readonly string[]) =>
+  values.map((value, column) => `${headers[column]}: ${value}`).join(' · ');
+
+/**
+ * HTML-mode tooltip that reads `data.tooltipText` from the hovered datum.
+ * `fallback` only supports unit callers that pass `{ seriesIndex, dataIndex }` without `data`; it reads option data, never closures.
+ */
+export function htmlDatumTooltip<P extends { data?: Partial<TooltipTextDatum> }>(
+  fallback?: (params: P) => Partial<TooltipTextDatum> | undefined,
+) {
+  return {
+    renderMode: 'html' as const,
+    formatter: (p: P) => {
+      const text = (p.data !== undefined ? p.data : fallback?.(p))?.tooltipText;
+      return text === undefined ? '' : escapeHtml(text);
+    },
+  };
+}
