@@ -2549,4 +2549,167 @@ describe('Configuration target state rewrite', () => {
     expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationHistoryEndpoint.id).map(([request]) => request.params))
       .toEqual([{ itemId, equipment: pivotUnits }]);
   });
+
+  const DENIED = '이 Scope에 접근 권한이 없습니다';
+  const KEY_WARNING = '필터 값이 올바르지 않습니다';
+  const calls = (menuQuery: { mock: { calls: [Request, ...unknown[]][] } }, endpoint: string) =>
+    menuQuery.mock.calls.filter(([request]) => request.endpoint === endpoint);
+
+  it('FABLE-1 drops the disabled pivot denial on the item axis while the tree is still pending', async () => {
+    openTrend(true);
+    const heldTree = delayedAnswer();
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) return heldTree.promise;
+      if (endpoint === configurationPivotEndpoint.id) return { ...ok(null), outcome: 'forbidden' };
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(trendPanel()?.textContent).toContain(DENIED));
+    menuQuery.mockClear();
+
+    await act(async () => platform.setPage({ axis: null }));
+    await settleQueries();
+    // The pivot is off on the item axis and the tree has not answered: nothing has refused, so history waits.
+    expect(host.textContent).not.toContain(DENIED);
+    expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeTruthy();
+    expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(0);
+    expect(calls(menuQuery, configurationHistoryEndpoint.id)).toHaveLength(0);
+
+    await act(async () => heldTree.resolve(ok(windowPage({ offset: 0 } as TreeParams, 3, treeUnits))));
+    await awaitHistory();
+    expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId, equipment: treeUnits }]);
+  });
+
+  it('FABLE-1 does not bring the old pivot denial back on the equipment axis while the reopened pivot and the tree are pending', async () => {
+    openTrend(true);
+    const heldTree = delayedAnswer();
+    const reopenedPivot = delayedAnswer();
+    let pivotReads = 0;
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) return heldTree.promise;
+      if (endpoint === configurationPivotEndpoint.id) {
+        pivotReads += 1;
+        return pivotReads === 1 ? { ...ok(null), outcome: 'forbidden' } : reopenedPivot.promise;
+      }
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(trendPanel()?.textContent).toContain(DENIED));
+
+    await act(async () => platform.setPage({ axis: null }));
+    await settleQueries();
+    menuQuery.mockClear();
+    await act(async () => platform.setPage({ axis: 'equipment' }));
+    await vi.waitFor(() => expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(1));
+    await settleQueries();
+    // The pivot was reopened, so its old denial is discarded; neither query that is on has answered.
+    expect(host.textContent).not.toContain(DENIED);
+    expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeTruthy();
+    expect(calls(menuQuery, configurationHistoryEndpoint.id)).toHaveLength(0);
+
+    await act(async () => reopenedPivot.resolve(pivot({ offset: 0 }, pivotUnits)));
+    await awaitHistory();
+    expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId, equipment: pivotUnits }]);
+    expect(calls(menuQuery, configurationTreeEndpoint.id)).toHaveLength(0);
+  });
+
+  it('FABLE-2 offers no Retry for a disabled pivot timeout, and Retry re-asks the tree once it is the source', async () => {
+    openTrend(true);
+    const heldTree = delayedAnswer();
+    let treeReads = 0;
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        treeReads += 1;
+        return treeReads === 1 ? heldTree.promise : ok(windowPage(params as TreeParams, 3, treeUnits));
+      }
+      if (endpoint === configurationPivotEndpoint.id) return timeout;
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(trendPanel()?.querySelector('[data-outcome-retry]')).toBeTruthy());
+    menuQuery.mockClear();
+
+    await act(async () => platform.setPage({ axis: null }));
+    await settleQueries();
+    // A Retry here could only target the disabled pivot, which sends nothing.
+    expect(host.querySelector('[data-outcome-retry]')).toBeNull();
+    expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeTruthy();
+    expect(menuQuery).not.toHaveBeenCalled();
+
+    await act(async () => heldTree.resolve(timeout));
+    const retry = await vi.waitFor(() => {
+      const button = trendPanel()?.querySelector<HTMLButtonElement>('[data-outcome-retry]');
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    await act(async () => retry.click());
+    await awaitHistory();
+    expect(calls(menuQuery, configurationTreeEndpoint.id)).toHaveLength(1);
+    expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(0);
+    expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId, equipment: treeUnits }]);
+  });
+
+  it.each([
+    { key: 'ref', links: ['mode=reference&ref=ETCH0125', 'mode=reference&ref=ETCH0227'], outside: REF_OUTSIDE_CONTEXT },
+    { key: 'filter', links: ['filter=value.ETCH0125.number%3Agt%3A0', 'filter=value.ETCH0227.number%3Agt%3A0'], outside: null },
+  ])('FABLE-3 warns for each of two out-of-Context $key links in a row when the server repeats one refusal', async ({ links, outside }) => {
+    const message = outside ?? (await import('../endpoints')).FILTER_OUTSIDE_CONTEXT;
+    const [first, second] = links.map(keys => {
+      const url = new URL(window.location.href);
+      for (const [key, value] of new URLSearchParams(keys)) url.searchParams.set(key, value);
+      return url;
+    });
+    const secondAnswer = delayedAnswer();
+    // The same outcome, message and correlation ID for every rejected request, each time as a new envelope.
+    const refusal = (): ApiResponse<unknown> => ({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'outside-context', message });
+    const menuQuery = vi.fn(async ({ params }: Request): Promise<ApiResponse<unknown>> => {
+      const asked = JSON.stringify(params);
+      if (asked.includes('ETCH0227')) return secondAnswer.promise;
+      return asked.includes('ETCH0125') ? refusal() : ok(windowPage(params as TreeParams, 3, treeUnits));
+    });
+    window.history.replaceState(null, '', first);
+    await render(menuQuery);
+    await vi.waitFor(() => expect(host.textContent).toContain(KEY_WARNING));
+    expect(calls(menuQuery, configurationTreeEndpoint.id)).toHaveLength(1);
+
+    menuQuery.mockClear();
+    await act(async () => platform.navigate(second.pathname + second.search));
+    await vi.waitFor(() => expect(calls(menuQuery, configurationTreeEndpoint.id)).toHaveLength(1));
+    await settleQueries();
+    // The second link has not been answered: the first link's rejection does not apply to its keys.
+    expect(host.textContent).not.toContain(KEY_WARNING);
+
+    await act(async () => secondAnswer.resolve(refusal()));
+    await vi.waitFor(() => expect(host.textContent).toContain(KEY_WARNING));
+    const recover = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('되돌리기') || button.textContent?.includes('초기화'))!;
+    expect(recover).toBeDefined();
+    await act(async () => recover.click());
+    await vi.waitFor(() => expect(host.querySelector('[data-matrix-viewport]')).not.toBeNull());
+    expect(window.location.search).not.toContain('ETCH');
+  });
+
+  it('FABLE-4 checks an item-axis link against the tree, not against the units of the pivot that the link turns off', async () => {
+    const equipmentLink = new URL(window.location.href);
+    equipmentLink.searchParams.set('axis', 'equipment');
+    equipmentLink.searchParams.set('mode', 'reference');
+    window.history.replaceState(null, '', equipmentLink);
+    // The two endpoints disagree on the set (the R4.2 fixture): only then can the pivot's units mislead the item axis.
+    const menuQuery = vi.fn(async ({ endpoint, params }: Request): Promise<ApiResponse<unknown>> =>
+      endpoint === configurationPivotEndpoint.id ? pivot(params, pivotUnits) : ok(windowPage(params as TreeParams, 3, treeUnits)));
+    await render(menuQuery);
+    await vi.waitFor(() => expect(host.querySelector('[role="grid"]')?.textContent).toContain(pivotUnits[0]));
+    menuQuery.mockClear();
+
+    const itemLink = new URL(window.location.href);
+    itemLink.searchParams.delete('axis');
+    itemLink.searchParams.set('ref', treeUnits[0]);
+    await act(async () => platform.navigate(itemLink.pathname + itemLink.search));
+    await vi.waitFor(() => expect(calls(menuQuery, configurationTreeEndpoint.id).map(([request]) => (request.params as TreeParams).ref)).toEqual([treeUnits[0]]));
+    await vi.waitFor(() => expect(host.querySelector(`[role="columnheader"][aria-label="${treeUnits[0]} 기준"]`)).not.toBeNull());
+    expect(host.textContent).not.toContain(KEY_WARNING);
+    expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(0);
+  });
 });

@@ -207,7 +207,7 @@ describe('Source-selection rule table', () => {
     })));
 
   it.each(matrix)(
-    'axis=%s tree=%s pivot=%s -> %s',
+    'axis=$0 tree=$1 pivot=$3 -> $5',
     (axis, _treeLabel, treeValue, _pivotLabel, pivotValue, expectedSource) => {
       const selected = selectTargetSource(axis, treeValue, pivotValue);
       const expectedAnswer = expectedSource === 'tree' ? treeValue : pivotValue;
@@ -282,5 +282,95 @@ describe('Source-selection rule table', () => {
     const treeTimeout = { ...retryableAnswer, correlationId: 'tree-timeout' };
     const s3 = nextTargetState(s2, { contextKey: 'A', axis: 'equipment', tree: treeTimeout, pivot: overPivot });
     expect(s3.state).toMatchObject({ kind: 'refused', source: 'tree', response: treeTimeout });
+  });
+});
+
+describe('A source that is off never drives the state', () => {
+  const overPivot = { ...answer('ok'), data: { over: true as const } };
+  // The Kernel keeps a disabled query's accepted answer readable (packages/sdk/kernel/src/query/query.ts, `same`), so the
+  // item-axis input still carries the pivot's old answer; a reopened pivot starts again from null.
+  const pivotStates: readonly (readonly [string, MatrixAnswer, TargetState['kind']])[] = [
+    ['denial', answer('forbidden'), 'refused'],
+    ['retryable timeout', retryableAnswer, 'refused'],
+    ['malformed reply', { ...answer('ok'), data: { equipment: null } } as unknown as MatrixAnswer, 'refused'],
+    ['unit cap', tooLargeAnswer, 'too_large'],
+    ['unit list', answer('ok', pivotAccepted), 'ok'],
+    ['single unit', answer('ok', [first]), 'too_few'],
+  ];
+
+  it.each(pivotStates)('drops the pivot %s on the item axis while the tree is pending, then takes the tree', (_label, pivot, kind) => {
+    const onEquipment = nextTargetState(pending, { contextKey: 'A', axis: 'equipment', tree: null, pivot });
+    expect(onEquipment.state).toMatchObject({ kind, source: 'pivot' });
+
+    const onItem = nextTargetState(onEquipment, { contextKey: 'A', axis: 'item', tree: null, pivot });
+    expect(onItem).toEqual({ contextKey: 'A', state: { kind: 'pending' } });
+    // The dropped state stays one object while the tree is pending: no update loop.
+    expect(nextTargetState(onItem, { contextKey: 'A', axis: 'item', tree: null, pivot })).toBe(onItem);
+
+    const settled = nextTargetState(onItem, { contextKey: 'A', axis: 'item', tree: answer('ok', accepted), pivot });
+    expect(settled.state).toEqual({ kind: 'ok', source: 'tree', equipment: accepted, identity });
+  });
+
+  it('does not bring the pivot denial back on the equipment axis after the pivot was disabled, with the tree pending throughout', () => {
+    const denied = answer('forbidden');
+    const s1 = nextTargetState(pending, { contextKey: 'A', axis: 'equipment', tree: null, pivot: denied });
+    expect(s1.state).toMatchObject({ kind: 'refused', source: 'pivot', refusal: { outcome: 'forbidden' } });
+    const s2 = nextTargetState(s1, { contextKey: 'A', axis: 'item', tree: null, pivot: denied });
+    // Reopened pivot: its old answer is discarded and the new one is pending.
+    const s3 = nextTargetState(s2, { contextKey: 'A', axis: 'equipment', tree: null, pivot: null });
+    expect(s3.state).toEqual({ kind: 'pending' });
+    const s4 = nextTargetState(s3, { contextKey: 'A', axis: 'equipment', tree: null, pivot: answer('ok', pivotAccepted) });
+    expect(s4.state).toMatchObject({ kind: 'ok', source: 'pivot', equipment: pivotAccepted });
+  });
+
+  it('keeps a tree state on both axes (the tree is on for both) and a pivot state only on the equipment axis', () => {
+    const fromTree = nextTargetState(pending, { contextKey: 'A', axis: 'item', tree: retryableAnswer, pivot: null });
+    expect(fromTree.state).toMatchObject({ kind: 'refused', source: 'tree' });
+    // item -> equipment with the tree re-reading and the pivot not answered yet: the tree's state stays, the same object.
+    const onEquipment = nextTargetState(fromTree, { contextKey: 'A', axis: 'equipment', tree: null, pivot: null });
+    expect(onEquipment).toBe(fromTree);
+    // The over-limit pivot hands the equipment axis to the pending tree: the tree's own state still stays.
+    expect(nextTargetState(onEquipment, { contextKey: 'A', axis: 'equipment', tree: null, pivot: overPivot })).toBe(fromTree);
+    // equipment -> item: back on the item axis the tree's state is still the tree's.
+    expect(nextTargetState(onEquipment, { contextKey: 'A', axis: 'item', tree: null, pivot: overPivot })).toBe(fromTree);
+
+    const fromPivot = nextTargetState(pending, { contextKey: 'A', axis: 'equipment', tree: null, pivot: retryableAnswer });
+    expect(fromPivot.state).toMatchObject({ kind: 'refused', source: 'pivot' });
+    expect(nextTargetState(fromPivot, { contextKey: 'A', axis: 'equipment', tree: null, pivot: null })).toBe(fromPivot);
+    expect(nextTargetState(fromPivot, { contextKey: 'A', axis: 'item', tree: null, pivot: retryableAnswer }).state).toEqual({ kind: 'pending' });
+  });
+});
+
+describe('A refusal is the answer to one request', () => {
+  const outside = 'Reference equipment is outside the applied context';
+  const rejection = (): MatrixAnswer => ({ ...answer('error'), message: outside });
+
+  it.each(['tree', 'pivot'] as const)('takes a value-equal %s refusal for another request as a new state with the live envelope', source => {
+    const axis: TargetAxis = source === 'tree' ? 'item' : 'equipment';
+    const input = (reply: MatrixAnswer, request: string) =>
+      ({ contextKey: 'A', axis, tree: source === 'tree' ? reply : null, pivot: source === 'pivot' ? reply : null, request });
+    const firstReply = rejection();
+    const first = nextTargetState(pending, input(firstReply, 'ref=ETCH0125'));
+    expect(first.state).toMatchObject({ kind: 'refused', source, response: firstReply, evidence: { request: 'ref=ETCH0125' } });
+
+    // The same request answered again with equal values keeps the state: the same object, the first envelope.
+    expect(nextTargetState(first, input(rejection(), 'ref=ETCH0125'))).toBe(first);
+    // A pending answer for another request keeps the state and the request it answered.
+    const waiting = nextTargetState(first, input(null, 'ref=ETCH0227'));
+    expect(waiting).toBe(first);
+
+    const secondReply = rejection();
+    const second = nextTargetState(waiting, input(secondReply, 'ref=ETCH0227'));
+    expect(second).not.toBe(first);
+    expect(second.state).toMatchObject({ kind: 'refused', source, response: secondReply, evidence: { request: 'ref=ETCH0227' } });
+    if (second.state.kind === 'refused') expect(second.state.response).toBe(secondReply);
+  });
+
+  it('keeps the request apart from the unit cap refusal too', () => {
+    const first = nextTargetState(pending, { contextKey: 'A', axis: 'item', tree: tooLargeAnswer, pivot: null, request: 'one' });
+    expect(nextTargetState(first, { contextKey: 'A', axis: 'item', tree: { ...tooLargeAnswer }, pivot: null, request: 'one' })).toBe(first);
+    const secondReply = { ...tooLargeAnswer };
+    const second = nextTargetState(first, { contextKey: 'A', axis: 'item', tree: secondReply, pivot: null, request: 'two' });
+    expect(second.state).toMatchObject({ kind: 'too_large', response: secondReply, evidence: { request: 'two' } });
   });
 });

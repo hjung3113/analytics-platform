@@ -12,7 +12,7 @@ import { EquipmentAxisTable, itemFromEquipment, validEquipmentResult } from './E
 import { distribution, distributionText, PrimaryChip, RowStatus, valueMeaning, valueTone, type Message } from './comparison';
 import { referenceOutsideSet } from './draft-guard';
 import { TargetStateView } from './TargetStateView';
-import { targetEquipment, type TargetInput, type TargetSource, type TargetState } from './target-state';
+import { isSourceOn, targetEquipment, type TargetInput, type TargetSource, type TargetState } from './target-state';
 import { useTargetState } from './useTargetState';
 
 const SEGMENTS = ['bg-chart-series-1', 'bg-chart-series-2', 'bg-chart-series-3', 'bg-chart-series-4'];
@@ -252,7 +252,8 @@ function Comparison({ params, swapped, hideSame, itemTools, state, contextKey, r
   }
   const treeParams: TreeParams = { ...params, expanded: window.expanded, offset: window.offset, limit: TREE_WINDOW };
   const query = useMenuQuery(configurationTreeEndpoint, treeParams, { keepPrevious: true });
-  const pivotQuery = useMenuQuery(configurationPivotEndpoint, params, { enabled: swapped });
+  const axis = swapped ? 'equipment' : 'item';
+  const pivotQuery = useMenuQuery(configurationPivotEndpoint, params, { enabled: isSourceOn(axis, 'pivot') });
   const checkedResponse = useMemo(() => checkedPivot(pivotQuery.response, params), [pivotQuery.response, params]);
   const equipmentView = { ...pivotQuery, response: checkedResponse };
   const equipmentResult = equipmentView.response?.outcome === 'ok' && equipmentView.response.data?.over === false ? equipmentView.response.data : null;
@@ -269,29 +270,30 @@ function Comparison({ params, swapped, hideSame, itemTools, state, contextKey, r
     const node = response?.data?.nodes.find(row => row.id === selectedId);
     if (node) setSelectedPath(node.item?.key ?? node.label);
   }, [response, selectedId]);
-  const axis = swapped ? 'equipment' : 'item';
   const treeAnswer = query.showingPrevious ? null : response;
+  // The page keys the server can reject. Both matrix requests carry them, so a refusal state records which ones it answers.
+  const requestKey = JSON.stringify([params.ref ?? null, rawFiltersKey]);
   useLayoutEffect(() => {
-    dispatchTarget({ contextKey, axis, tree: treeAnswer, pivot: checkedResponse });
-  }, [contextKey, axis, treeAnswer, checkedResponse, dispatchTarget]);
+    dispatchTarget({ contextKey, axis, tree: treeAnswer, pivot: checkedResponse, request: requestKey });
+  }, [contextKey, axis, treeAnswer, checkedResponse, requestKey, dispatchTarget]);
 
   useLayoutEffect(() => {
     retrySources.current = { tree: query.refetch, pivot: pivotQuery.refetch };
     return () => { retrySources.current = null; };
   }, [retrySources, query.refetch, pivotQuery.refetch]);
 
-  const currentRejection = state.kind === 'refused'
-    && (state.source === 'tree' ? treeAnswer : checkedResponse) === state.response
-    ? state.refusal
-    : null;
+  // A refusal rejects the page keys it was asked with. The state says which request it answers, so a kept refusal of
+  // another link never rejects this link's keys, and an equal refusal of this link's request does.
+  const rejected = state.kind === 'refused' && state.refusal.outcome === 'error' && state.evidence.request === requestKey
+    ? state.refusal.message
+    : undefined;
   useLayoutEffect(() => {
-    if (currentRejection?.outcome !== 'error') return;
-    if (currentRejection.message === REF_OUTSIDE_CONTEXT && params.ref !== undefined) {
+    if (rejected === REF_OUTSIDE_CONTEXT && params.ref !== undefined) {
       onRejectedRef(contextKey, params.ref);
-    } else if (currentRejection.message === FILTER_OUTSIDE_CONTEXT) {
+    } else if (rejected === FILTER_OUTSIDE_CONTEXT) {
       onRejectedFilters(contextKey, rawFiltersKey);
     }
-  }, [currentRejection, contextKey, onRejectedRef, onRejectedFilters, params.ref, rawFiltersKey]);
+  }, [rejected, contextKey, onRejectedRef, onRejectedFilters, params.ref, rawFiltersKey]);
 
   const resolved = targetEquipment(state);
   const matrixBlocked = state.kind === 'too_few' || state.kind === 'too_large';
@@ -418,7 +420,9 @@ export default function Configuration() {
   const query = useQueryDraft();
   const projectedContextKey = JSON.stringify([session.user.id, revision, projectContext(configurationTreeEndpoint, global)]);
   const contextKey = JSON.stringify([projectedContextKey, scopeValidationId]);
-  const { state, dispatch: dispatchTarget } = useTargetState(contextKey);
+  const axis = pageParam(AXIS_KEY);
+  const swapped = axis === EQUIPMENT_AXIS;
+  const { state, dispatch: dispatchTarget } = useTargetState(contextKey, swapped ? 'equipment' : 'item');
   const resolvedEquipment = targetEquipment(state);
   const retrySources = useRef<Record<TargetSource, () => void> | null>(null);
   const retryTarget = useCallback((source: TargetSource) => { retrySources.current?.[source](); }, []);
@@ -443,8 +447,6 @@ export default function Configuration() {
   const historyPageSummary = useCallback((_global: GlobalContext, candidate: readonly Pair[]) => summaryFor(candidate, m), [m]);
   const levelsKey = pageParam('levels');
   const levels = useMemo(() => levelsKey?.split(',') ?? DEFAULT_LEVELS, [levelsKey]);
-  const axis = pageParam(AXIS_KEY);
-  const swapped = axis === EQUIPMENT_AXIS;
   const hasLegacyEquipment = pageParam(LEGACY_EQUIPMENT_KEY) !== null;
   const hasTarget = missingRequiredContext(CONFIGURATION_TARGET_KEYS, global).length < CONFIGURATION_TARGET_KEYS.length;
   // Keep the note through the URL cleanup, trend panel navigation, and (when opened without a target) the first applied target.

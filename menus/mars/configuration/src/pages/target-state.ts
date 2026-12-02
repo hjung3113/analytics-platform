@@ -8,14 +8,19 @@ export type MatrixAnswer = ApiResponse<{ equipment: readonly string[] } | { over
 type Refusal = Pick<ApiResponse<unknown>, 'outcome' | 'message' | 'correlationId' | 'recovery'>;
 
 /**
- * Evidence identity of a refusal: correlationId plus the exact settled envelope reference when SDK recovery
- * performs per-response equipment verification (`affectedEquipmentIds` + `authorizedEquipmentIds` in
- * packages/sdk/kernel/src/query/recovery-evidence.ts:35-63). Period/scope recovery (`maxHours`, `deniedScope`)
- * depends solely on Context and source, which are already part of state identity.
+ * Evidence identity of a refusal: which reply it is, beyond its values.
+ * - `correlationId`.
+ * - `boundResponse`: the exact settled envelope when SDK recovery performs per-response equipment verification
+ *   (`affectedEquipmentIds` + `authorizedEquipmentIds` in packages/sdk/kernel/src/query/recovery-evidence.ts:35-63).
+ *   Period/scope recovery (`maxHours`, `deniedScope`) depends solely on Context and source, which are already part of
+ *   state identity.
+ * - `request`: the request the refusal answers (see `TargetInput.request`). The server can reject two different requests
+ *   with equal values, and what a consumer does with the refusal (which page keys it rejects) depends on the request.
  */
 export type TargetEvidence = {
   correlationId: string;
   boundResponse: ApiResponse<unknown> | null;
+  request?: string;
 };
 
 type RefusalState =
@@ -37,6 +42,11 @@ export type TargetInput = {
   axis: TargetAxis;
   tree: MatrixAnswer;
   pivot: MatrixAnswer;
+  /**
+   * Identity of the request inputs outside the Context that a refusal can be about (Configuration: the `ref` and
+   * `filter` page keys). A non-pending answer in the same input was asked with it. Omit when there are none.
+   */
+  request?: string;
 };
 export type SelectedTargetSource = {
   source: TargetSource;
@@ -48,14 +58,21 @@ function isOverLimitPivot(answer: MatrixAnswer): boolean {
 }
 
 /**
+ * The one definition of "on" (enabled): the tree on both axes, the pivot only on the equipment axis. The page enables
+ * its pivot query with it, source selection reads only sources that are on, and a kept state whose source is off is dropped.
+ */
+export function isSourceOn(axis: TargetAxis, source: TargetSource): boolean {
+  return source === 'tree' || axis === 'equipment';
+}
+
+/**
  * Single source-selection rule at the reducer's input (lead decision B: fail closed at the access boundary).
- * Enabled ("on") queries: tree is enabled on both axes; pivot is enabled only on the equipment axis.
- * - item axis: tree only (pivot is disabled and never read, whatever it holds);
- * - equipment axis: if any enabled query currently answers `forbidden`, that answer is the source and wins
+ * - item axis: tree only (pivot is off and never read, whatever it holds);
+ * - equipment axis: if any query that is on currently answers `forbidden`, that answer is the source and wins
  *   (pivot checked first as the axis primary, then tree); otherwise pivot, or tree when pivot is `ok` with `over: true`.
  */
 export function selectTargetSource(axis: TargetAxis, tree: MatrixAnswer, pivot: MatrixAnswer): SelectedTargetSource {
-  if (axis === 'item') return { source: 'tree', answer: tree };
+  if (!isSourceOn(axis, 'pivot')) return { source: 'tree', answer: tree };
   if (pivot?.outcome === 'forbidden') return { source: 'pivot', answer: pivot };
   if (tree?.outcome === 'forbidden') return { source: 'tree', answer: tree };
   if (isOverLimitPivot(pivot)) return { source: 'tree', answer: tree };
@@ -80,15 +97,16 @@ function hasEquipmentVerification(recovery: ApiResponse<unknown>['recovery']): b
   return Boolean(parsed?.affectedEquipmentIds && parsed.authorizedEquipmentIds);
 }
 
-function evidenceOf(answer: ApiResponse<unknown>): TargetEvidence {
+function evidenceOf(answer: ApiResponse<unknown>, request: string | undefined): TargetEvidence {
   return {
     correlationId: answer.correlationId,
     boundResponse: hasEquipmentVerification(answer.recovery) ? answer : null,
+    ...(request === undefined ? {} : { request }),
   };
 }
 
 function equalEvidence(a: TargetEvidence, b: TargetEvidence): boolean {
-  return a.correlationId === b.correlationId && a.boundResponse === b.boundResponse;
+  return a.correlationId === b.correlationId && a.boundResponse === b.boundResponse && a.request === b.request;
 }
 
 function equalRefusals(a: Refusal, b: Refusal): boolean {
@@ -96,11 +114,11 @@ function equalRefusals(a: Refusal, b: Refusal): boolean {
     && stableRecovery(a.recovery) === stableRecovery(b.recovery);
 }
 
-function nextRefusal(current: Keyed<TargetState>, source: TargetSource, answer: ApiResponse<unknown>): Keyed<TargetState> {
+function nextRefusal(current: Keyed<TargetState>, source: TargetSource, answer: ApiResponse<unknown>, request: string | undefined): Keyed<TargetState> {
   const { outcome, message, correlationId, recovery } = answer;
   const kind = outcome === 'too_large' ? 'too_large' : 'refused';
   const refusal: Refusal = { outcome, message, correlationId, recovery };
-  const evidence = evidenceOf(answer);
+  const evidence = evidenceOf(answer, request);
   if (
     current.state.kind === kind
     && current.state.source === source
@@ -118,15 +136,22 @@ function readEquipment(answer: ApiResponse<unknown>): readonly string[] | null {
   return Array.isArray(answer.data.equipment) ? (answer.data.equipment as readonly string[]) : null;
 }
 
-export function nextTargetState(previous: Keyed<TargetState>, { contextKey, axis, tree, pivot }: TargetInput): Keyed<TargetState> {
-  const current = previous.contextKey === contextKey ? previous : { contextKey, state: PENDING_TARGET };
+/** A kept state stands only under its own Context identity and while its source is on. */
+function keptState(previous: Keyed<TargetState>, contextKey: string, axis: TargetAxis): Keyed<TargetState> {
+  const { state } = previous;
+  const kept = previous.contextKey === contextKey && (state.kind === 'pending' || isSourceOn(axis, state.source));
+  return kept ? previous : { contextKey, state: PENDING_TARGET };
+}
+
+export function nextTargetState(previous: Keyed<TargetState>, { contextKey, axis, tree, pivot, request }: TargetInput): Keyed<TargetState> {
+  const current = keptState(previous, contextKey, axis);
   const { source, answer } = selectTargetSource(axis, tree, pivot);
   if (answer == null) return current;
 
-  if (!isAnswered(answer.outcome)) return nextRefusal(current, source, answer);
+  if (!isAnswered(answer.outcome)) return nextRefusal(current, source, answer, request);
 
   const equipment = readEquipment(answer);
-  if (equipment === null) return nextRefusal(current, source, { ...answer, outcome: 'error', data: null, recovery: undefined });
+  if (equipment === null) return nextRefusal(current, source, { ...answer, outcome: 'error', data: null, recovery: undefined }, request);
 
   const { state } = current;
   const kind = equipment.length >= MIN_EQUIPMENT ? 'ok' : 'too_few';
