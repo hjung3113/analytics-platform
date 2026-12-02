@@ -69,6 +69,17 @@ export const chartReferenceLineTheme = {
   }),
 };
 
+/**
+ * Every chart tooltip stays inside its chart, whatever its length (#3496). `confine` keeps the box's left and top edges in the chart's box
+ * (an HTML tooltip without it flips to the pointer's left when it does not fit on the right, and a box wider than the chart leaves the
+ * chart). The CSS then makes a long box wrap to the chart's width instead of running past it on ECharts' one `white-space: nowrap` line;
+ * a box that fits keeps its line and size. The CSS reaches HTML tooltips only: a rich-text one confines by default and ignores it.
+ */
+export const CHART_TOOLTIP_FIT = {
+  confine: true,
+  extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+} as const;
+
 /** Shared ECharts role styles, resolved from the current CSS token source. */
 export function chartTheme() {
   const referenceText = token(chartThemeTokens.referenceText);
@@ -79,6 +90,7 @@ export function chartTheme() {
     splitLine: { lineStyle: { color: token(chartThemeTokens.splitLine) } },
     axisLabel: { color: token(chartThemeTokens.axisLabel) },
     tooltip: {
+      ...CHART_TOOLTIP_FIT,
       backgroundColor: token(chartThemeTokens.tooltipBackground),
       borderColor: token(chartThemeTokens.tooltipBorder),
       textStyle: { color: token(chartThemeTokens.tooltipText) },

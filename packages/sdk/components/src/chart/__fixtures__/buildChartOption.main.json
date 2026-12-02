@@ -9,6 +9,7 @@
  "tooltip": {
   "trigger": "axis",
   "confine": true,
+  "extraCssText": "box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere",
   "textStyle": {
    "fontSize": 12
   }
