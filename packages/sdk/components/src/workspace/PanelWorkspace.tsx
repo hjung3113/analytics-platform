@@ -551,7 +551,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       })),
       ...parsed.hidden.map(([id, text, description, warning, chip]): WorkspaceCommand => ({
         id: `${SHOW_PREFIX}${id}`, label: m('workspaceShowPanel', { title: text }), kind: 'action', description: description ?? undefined, warning: warning || undefined, chip: chip ?? undefined,
-        run: () => { update(current => showPanel(current, id, live.current.primaryId, preset(current.preset) ?? live.current.presets[0]!, hasAutomaticRows(current) ? live.current.below : [], live.current.sharedRows)); },
+        run: () => { update(current => showPanel(current, id, live.current.primaryId, preset(current.preset) ?? live.current.presets[0]!, live.current.below, live.current.sharedRows, undefined, 'automatic')); },
       })),
       {
         id: RESET_ID, label: m('workspaceResetLayout'), kind: 'action',
@@ -781,7 +781,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     };
     const pinOpen = () => {
       setPeek(null);
-      update(current => showPanel(current, id, primaryId, presets.find(preset => preset.id === current.preset) ?? presets[0]!, [], sharedRows, live.current.below));
+      update(current => showPanel(current, id, primaryId, presets.find(preset => preset.id === current.preset) ?? presets[0]!, [], sharedRows, live.current.below, 'pin'));
       focusTab(id);
     };
     const changeBox = (change: Partial<DockFloatingPanel>) => {

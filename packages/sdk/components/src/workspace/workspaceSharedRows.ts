@@ -79,29 +79,61 @@ export function rememberSharedRowSizes(previous: DockNode, layout: DockNode, dec
   return [...result.values()];
 }
 
-/** Named rows follow the base arrangement and precede independent last rows. Their members follow declaration order. */
-export function placeSharedRows(layout: DockNode, shown: readonly string[], declarations: readonly SharedRow[], sizes: readonly SharedRowSize[], below: readonly string[]): DockNode {
-  const rows = declarations.map(row => ({ ...row, panels: row.panels.filter(id => shown.includes(id)) })).filter(row => row.panels.length > 0);
-  if (!rows.length) return layout;
-  const managed = new Set(rows.flatMap(row => row.panels));
-  const base = normalizeDockTree(layout, shown.filter(id => !managed.has(id)));
-  const baseRows = topLevelRows(base);
-  const baseShares = base.type === 'branch' && base.dir === 'column' ? base.sizes : [100];
-  const fallback = 100 / (baseRows.length + rows.length);
-  const remembered = rows.map(row => sizes.find(item => item.id === row.id));
-  const rowShares = remembered.map(item => item?.share ?? fallback);
-  const reserved = sum(rowShares);
-  // A row saved while other rows were absent can claim too much when all return together.
-  const budget = reserved < 100 ? reserved : 100 - fallback;
-  const entries = baseRows.map((node, index) => ({ node, size: (baseShares[index]! * (100 - budget)) / 100 }));
-  const firstBelow = entries.findIndex(({ node }) => node.type === 'group' && node.panels.length === 1 && below.includes(node.active));
-  const shared = rows.map((row, index) => {
-    const children: DockNode[] = row.panels.map(id => ({ type: 'group', panels: [id], active: id }));
-    const widths = remembered[index]?.widths ?? {};
-    const weights = row.panels.map(id => Object.hasOwn(widths, id) ? widths[id]! : 100 / row.panels.length);
-    const node = children.length === 1 ? children[0]! : dockBranch('row', weights.map(weight => stableShare((weight * 100) / sum(weights))), children);
-    return { node, size: (rowShares[index]! * budget) / reserved };
+
+/** Rebuild affected slots, using actual standalone rows as anchors and for the shared budget. */
+export function emitSharedRows(layout: DockNode, declarations: readonly SharedRow[], sizes: readonly SharedRowSize[], below: readonly string[], {
+  affected, arriving, reserved, moved,
+}: { affected: ReadonlySet<string>; arriving: ReadonlySet<string>; reserved?: ReadonlySet<string>; moved?: ReadonlySet<string> }): DockNode {
+  if (!affected.size) return layout;
+  const slots = new Map<string, DockNode>();
+  const order = new Map(declarations.map((row, index) => [row.id, index]));
+  const entries = topLevelRows(layout).map((node, index) => {
+    const row = sharedRowOf(node, declarations);
+    const ids = panelOrder(node);
+    const id = row && !ids.some(id => reserved?.has(id)) && !ids.every(id => moved?.has(id)) ? row.id : undefined;
+    if (id !== undefined && (!slots.has(id) || ids.length > panelOrder(slots.get(id)!).length)) slots.set(id, node);
+    const weight = layout.type === 'branch' && layout.dir === 'column' ? layout.sizes[index]! : 100;
+    return { node, weight, id };
   });
-  entries.splice(firstBelow < 0 ? entries.length : firstBelow, 0, ...shared);
-  return dockBranch('column', entries.map(entry => entry.size), entries.map(entry => entry.node));
+  for (const entry of entries) if (entry.id !== undefined && slots.get(entry.id) !== entry.node) entry.id = undefined;
+  const remembered = new Map(sizes.map(size => [size.id, size]));
+  for (const row of declarations) {
+    if (!affected.has(row.id)) continue;
+    const slot = slots.get(row.id);
+    const existing = new Set(slot ? panelOrder(slot) : []);
+    const panels = row.panels.filter(id => existing.has(id) || arriving.has(id));
+    if (!panels.length) continue;
+    const children: DockNode[] = panels.map(id => ({ type: 'group', panels: [id], active: id }));
+    const widths = remembered.get(row.id)?.widths ?? {};
+    const weights = panels.map(id => Object.hasOwn(widths, id) ? widths[id]! : 100 / panels.length);
+    const node = children.length === 1 ? children[0]! : dockBranch('row', weights.map(weight => stableShare((weight * 100) / sum(weights))), children);
+    const current = entries.find(entry => entry.node === slot);
+    if (current) {
+      current.node = node;
+      continue;
+    }
+    const next = entries.findIndex(entry => entry.id !== undefined && order.get(entry.id)! > order.get(row.id)!);
+    const tail = entries.findIndex(entry => entry.id === undefined && entry.node.type === 'group'
+      && entry.node.panels.length === 1 && below.includes(entry.node.active));
+    const position = next >= 0 ? next : tail >= 0 ? tail : entries.length;
+    entries.splice(position, 0, { node, weight: 0, id: row.id });
+  }
+  if (!entries.some(entry => entry.id !== undefined)) return layout;
+  if (entries.length === 1) return entries[0]!.node;
+  const fallback = 100 / entries.length;
+  const baseTotal = sum(entries.flatMap(entry => entry.id === undefined ? [entry.weight] : []));
+  const sharedTotal = sum(entries.flatMap(entry => entry.id === undefined ? [] : [remembered.get(entry.id)?.share ?? fallback]));
+  // A row saved while other rows were absent can claim too much when all return together.
+  const budget = sharedTotal < 100 ? sharedTotal : 100 - fallback;
+  return dockBranch('column', entries.map(entry => {
+    if (entry.id !== undefined) return ((remembered.get(entry.id)?.share ?? fallback) * budget) / sharedTotal;
+    return (((entry.weight / baseTotal) * 100) * (100 - budget)) / 100;
+  }), entries.map(entry => entry.node));
+}
+
+export function presetSharedRows(layout: DockNode, shown: readonly string[], declarations: readonly SharedRow[], below: readonly string[]): DockNode {
+  const arriving = new Set(declarations.flatMap(row => row.panels.filter(id => shown.includes(id))));
+  if (!arriving.size) return layout;
+  const base = normalizeDockTree(layout, shown.filter(id => !arriving.has(id)));
+  return emitSharedRows(base, declarations, [], below, { affected: new Set(declarations.map(row => row.id)), arriving });
 }

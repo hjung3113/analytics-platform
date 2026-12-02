@@ -1,11 +1,11 @@
 import { isRecord } from '@ap/contracts';
-import { moveToNewRow, panelOrder, removeSplitToAnchor } from '../dock/commands';
-import { canonicalDockTree, dockBranch, dockGroups, normalizeDockTree, type DockNode } from '../dock/schema';
-import { captureDepartures, hasTrackedDeparture, isPlacementReturn, keepAbsentPlacements, MAX_STORED_ROW_PX, matchReturningPlacements, namedIds, restoreSlot, type PlacementMemory } from './workspacePlacement';
+import { addPanel, addSplitBeside, groupOf, moveToNewRow, panelOrder, removeSplitToAnchor, splitBesideOf } from '../dock/commands';
+import { canonicalDockTree, dockBranch, dockGroups, dockGroupsInReadingOrder, normalizeDockTree, type DockNode, type PanelEdge } from '../dock/schema';
+import { captureDepartures, forgetPlacement, hasTrackedDeparture, isPlacementReturn, keepAbsentPlacements, MAX_STORED_ROW_PX, matchReturningPlacements, namedIds, restoreSlot, type PlacementMemory } from './workspacePlacement';
 import { topLevelRows } from './workspaceRows';
-import { rowSizingRequests, type RowSizingRequest } from './workspaceRowSizing';
-import { placeSharedRows, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
-import type { PanelWorkspaceLayout, WorkspacePanelSplit } from './workspaceState';
+import { rowSizingRequests, sameArrangement, type RowSizingRequest } from './workspaceRowSizing';
+import { emitSharedRows, presetSharedRows, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
+import type { PanelWorkspaceLayout, WorkspacePanelSplit, WorkspacePreset, WorkspaceSpec } from './workspaceState';
 
 type Group = Extract<DockNode, { type: 'group' }>;
 
@@ -21,18 +21,27 @@ type Declarations = {
  * | Command | Placement sources, highest priority first |
  * | --- | --- |
  * | Stage | Surviving slot → tracked record or tracked primary fallback → shared row → resolved split-before → declared below → primary tab. Bootstrap uses the preset for untracked panels. |
- * | Show | Surviving slot → explicit fallback → affected shared row → pin-open at its own declared preset bottom slot → collapsed-neighbour split → shown preset sibling → allowed below → nonprimary group or primary-right. Consume show history. |
+ * | Show | Surviving slot → explicit fallback → affected shared row → collapsed-neighbour split → shown preset sibling → allowed below → nonprimary group or primary-right. Consume show history. |
  * | Preset/reset | Shared row → named slot → unnamed below → first preset group. Clear placement history. |
  * | Mode change | Surviving slot, or target preset when the arrangement matches the source of a usable preset pair. |
- *
- * Stage is the active command in this pass. Explicit commands move here after row allocation.
  */
-export type ReconcileCommand =
-  | { kind: 'stage'; previousDeclarations?: Declarations }
-  | { kind: 'show'; id: string; belowPolicy: 'allow' | 'automatic' | 'pin' }
-  | { kind: 'preset'; id: string }
-  | { kind: 'reset' }
-  | { kind: 'modeChange'; target: 'fit' | 'stack' };
+type Mode = 'fit' | 'stack';
+type PreviousLayout = { tree: DockNode; rows?: readonly number[]; mode: Mode };
+type PresetDeclarations = Pick<Declarations, 'below' | 'sharedRows'>;
+type ModePresets = Pick<WorkspaceSpec, 'presets' | 'initialPreset' | 'stackPreset' | 'below' | 'sharedRows'>;
+type StageCommand = {
+  kind: 'stage'; previousDeclarations?: Declarations; previous: PreviousLayout;
+  departing: ReadonlySet<string>; returning: ReadonlySet<string>; context: ReconcileContext;
+};
+type ShowCommand = {
+  kind: 'show'; id: string; belowPolicy: 'allow' | 'automatic' | 'pin'; tree: DockNode;
+  primaryId: string; preset: WorkspacePreset; hidden: readonly string[]; edge?: PanelEdge;
+  below: readonly string[]; declaredBelow: readonly string[]; sharedRows: readonly SharedRow[];
+  sharedRowSizes: readonly SharedRowSize[]; memory: PlacementMemory; automatic: boolean;
+};
+type ReconcileCommand = StageCommand | ShowCommand
+  | { kind: 'preset' | 'reset'; preset: WorkspacePreset; shown: readonly string[]; declarations: PresetDeclarations }
+  | { kind: 'modeChange'; target: Mode; tree: DockNode; spec: ModePresets };
 
 type ReconcileContext = {
   primaryId: string;
@@ -74,20 +83,74 @@ export function presetTree(layout: PanelWorkspaceLayout, ids: readonly string[],
   // #2398: a `placement: 'below'` panel the preset does not name becomes a new last row instead of a tab in the first group.
   const named = namedIds(layout);
   for (const id of below) if (ids.includes(id) && !named.has(id) && panelOrder(tree).length > 1) tree = moveToNewRow(tree, id);
-  return placeSharedRows(tree, ids, sharedRows, [], below);
+  return presetSharedRows(tree, ids, sharedRows, below);
 }
 
 const singleton = (id: string): Group => ({ type: 'group', panels: [id], active: id });
 const validShare = (share: number) => Number.isFinite(share) && share > 0 && share < 100;
 
+export function reconcile(command: StageCommand): ReconciledLayout;
+export function reconcile(command: ShowCommand): Pick<ReconciledLayout, 'tree' | 'memory'>;
+export function reconcile(command: Extract<ReconcileCommand, { kind: 'preset' | 'reset' | 'modeChange' }>): { tree: DockNode; preset?: string };
+export function reconcile(command: ReconcileCommand) {
+  switch (command.kind) {
+    case 'stage': return reconcileStage(command);
+    case 'show': return reconcileShow(command);
+    case 'preset':
+    case 'reset': return {
+      tree: presetTree(command.preset.layout, command.shown, command.declarations.below, command.declarations.sharedRows),
+      preset: command.preset.id,
+    };
+    case 'modeChange': {
+      const { tree, target, spec } = command;
+      const initial = spec.presets.find(preset => preset.id === spec.initialPreset);
+      const stack = spec.stackPreset === undefined ? undefined : spec.presets.find(preset => preset.id === spec.stackPreset);
+      const [from, to] = target === 'stack' ? [initial, stack] : [stack, initial];
+      if (from && to) {
+        const shown = panelOrder(tree);
+        if (sameArrangement(tree, presetTree(from.layout, shown, spec.below, spec.sharedRows))) {
+          return reconcile({ kind: 'preset', preset: to, shown, declarations: spec });
+        }
+      }
+      return { tree };
+    }
+  }
+}
+
+function reconcileShow({ id, belowPolicy, tree, primaryId, preset, hidden, edge, below, declaredBelow, sharedRows,
+  sharedRowSizes, memory, automatic }: ShowCommand): Pick<ReconciledLayout, 'tree' | 'memory'> {
+  const nextMemory = forgetPlacement(memory, id);
+  if (memory.tabOnReturn?.includes(id)) {
+    return { tree: appendPrimaryTabs(tree, primaryId, new Set([id])), memory: nextMemory };
+  }
+  const allowedBelow = belowPolicy === 'automatic' && !automatic ? [] : below;
+  const affected = new Set(sharedRows.filter(row => row.panels.includes(id)).map(row => row.id));
+  if (affected.size) {
+    const layout = emitSharedRows(tree, sharedRows, sharedRowSizes, allowedBelow, {
+      affected, arriving: new Set([id]), moved: new Set(Object.keys(memory.movedPanels ?? {})),
+    });
+    return { tree: layout, memory: nextMemory };
+  }
+  const shown = new Set(panelOrder(tree));
+  const presetLayout = presetTree(preset.layout, [...shown, ...hidden], allowedBelow);
+  const noBeside = belowPolicy === 'pin' ? declaredBelow : allowedBelow;
+  const beside = edge !== undefined && !noBeside.includes(id) ? splitBesideOf(presetLayout, id, shown) : undefined;
+  if (beside) return { tree: addSplitBeside(tree, id, beside), memory: nextMemory };
+  const sibling = groupOf(presetLayout, id)?.panels.find(panel => panel !== id && shown.has(panel));
+  if (sibling === undefined && allowedBelow.includes(id)) {
+    const tabbed = appendPrimaryTabs(tree, primaryId, new Set([id]));
+    return { tree: moveToNewRow(tabbed, id), memory: nextMemory };
+  }
+  const other = dockGroupsInReadingOrder(tree).find(group => !group.panels.includes(primaryId));
+  const into = sibling ?? other?.active;
+  const layout = into !== undefined && groupOf(tree, into)?.panels.includes(primaryId)
+    ? appendPrimaryTabs(tree, primaryId, new Set([id]))
+    : addPanel(tree, id, into !== undefined ? { panelId: into, position: 'center' } : { panelId: primaryId, position: 'right' });
+  return { tree: layout, memory: nextMemory };
+}
+
 /** Finalize stage positions and history, then emit row facts for allocation. */
-export function reconcile({ command, previous, departing, returning, context }: {
-  command: Extract<ReconcileCommand, { kind: 'stage' }>;
-  previous: { tree: DockNode; rows?: readonly number[]; mode: 'fit' | 'stack' };
-  departing: ReadonlySet<string>;
-  returning: ReadonlySet<string>;
-  context: ReconcileContext;
-}): ReconciledLayout {
+function reconcileStage({ previousDeclarations, previous, departing, returning, context }: StageCommand): ReconciledLayout {
   const { primaryId, catalog, shown, named, declarations, survivors, preset, sharedRowSizes } = context;
   const { sharedRows = [], below = [], panelSplits = {} } = declarations;
   const known = new Set(catalog);
@@ -97,82 +160,82 @@ export function reconcile({ command, previous, departing, returning, context }: 
   const bootstrap = !shown.some(id => named.has(id));
   let base = survivors;
 
-  switch (command.kind) {
-    case 'stage': {
-      const movedDeparture = hasTrackedDeparture(memory, named, visible);
-      const credited = Object.entries(panelSplits).filter(([id, split]) =>
-        'before' in split && departing.has(id) && !known.has(id) && !Object.hasOwn(memory.movedPanels ?? {}, id));
-      if (credited.length || movedDeparture) {
-        let tree = previous.tree;
-        for (const [id, split] of credited) {
-          if ('before' in split) tree = removeSplitToAnchor(tree, id, split.before);
-        }
-        if (movedDeparture) {
-          const heights = new Map<string, number | undefined>();
-          const rows = previous.mode === 'stack' && !context.automatic ? previous.rows : undefined;
-          if (rows || keptHeights.size) {
-            topLevelRows(previous.tree).forEach((row, index) => {
-              const ids = panelOrder(row);
-              if (ids.some(id => visible.has(id))) return;
-              for (const id of ids) heights.set(id, keptHeights.get(id) ?? rows?.[index]);
-            });
-          }
-          const captured = captureDepartures(tree, visible, memory, heights);
-          tree = captured.layout ?? survivors;
-          memory = captured.memory;
-        }
-        if (!bootstrap) base = normalizeDockTree(tree, shown.filter(id => named.has(id) || id === primaryId));
-      }
-
-      if (bootstrap) base = presetTree(preset, shown.filter(id => id === primaryId || !isPlacementReturn(memory, id)), below, sharedRows);
-      const initiallyPlaced = new Set(panelOrder(base));
-      const incoming = bootstrap ? new Set([...returning].filter(id => !initiallyPlaced.has(id))) : returning;
-      const matched = matchReturningPlacements(base, memory, incoming);
-      const reserved = new Set<string>();
-      const replay = (node: DockNode): DockNode => {
-        const current = node.type === 'branch' ? { ...node, children: node.children.map(replay) } : node;
-        const record = matched.claims.get(node);
-        if (record === undefined) return current;
-        const [id] = record.absent;
-        if (record.height !== undefined) keptHeights.set(id, record.height);
-        panelOrder(node).forEach(peer => reserved.add(peer));
-        return restoreSlot(record, current);
-      };
-      const restored = matched.claims.size ? canonicalDockTree(replay(base)) : base;
-      const sharedChanged = sharedRows.some(row => row.panels.some(id => visible.has(id) !== named.has(id)));
-      const sharedArrivals = sharedRows.filter(row => row.panels.some(id => incoming.has(id) && !isPlacementReturn(memory, id)));
-      const managed = sharedChanged ? sharedRows.map(row => {
-        // Preserve the restored slot across an arrival in a separate declared row (F10-1).
-        // The stage still uses the legacy shared rebuild for departures and same-row changes.
-        const protectRestoredPeers = sharedArrivals.some(arrival => arrival.id !== row.id);
-        const panels = row.panels.filter(id => !isPlacementReturn(memory, id) && !(protectRestoredPeers && reserved.has(id)));
-        return { ...row, panels };
-      }) : sharedRows;
-      const sharedMembers = new Set(managed.flatMap(row => row.panels));
-      const arrivals = planArrivals(restored, incoming, memory, sharedMembers, panelSplits, below);
-      // The declared weights feed the shared budget when it changes. The emitted tree supplies the final fit shares.
-      let tree = emitDeclarations(restored, arrivals.splits, arrivals.bottom);
-      if (!bootstrap && sharedChanged) {
-        const placed = new Set(panelOrder(tree));
-        tree = placeSharedRows(tree, shown.filter(id => placed.has(id) || sharedMembers.has(id)), managed, sharedRowSizes, below);
-      }
-      const placed = new Set(panelOrder(tree));
-      const tabs = new Set([...incoming].filter(id => !placed.has(id)));
-      tree = appendPrimaryTabs(tree, primaryId, tabs);
-      const placementChanged = movedDeparture || matched.claims.size > 0;
-      const match = arrivals.bottom.length > 0 || placementChanged ||
-        (!bootstrap && (sharedChanged || (sharedRowSizes.length > 0 && named.size !== shown.length)));
-      const sizing = rowSizingRequests(tree, previous.mode === 'fit' ? { kind: 'fit' } : {
-        kind: 'stage', before: {
-          tree: previous.tree, rows: previous.rows, automatic: context.automatic,
-          declarations: command.previousDeclarations ?? declarations,
-        },
-        match, tracked: placementChanged, live: command.previousDeclarations !== undefined, liveRows: context.liveRows,
-        maximum: context.maximum, storedMaximum: MAX_STORED_ROW_PX,
-      }, declarations, sharedRowSizes, keptHeights, context.unseen);
-      return { tree, memory: keepAbsentPlacements(matched.memory, known, tree, tabs), sizing };
+  const movedDeparture = hasTrackedDeparture(memory, named, visible);
+  const credited = Object.entries(panelSplits).filter(([id, split]) =>
+    'before' in split && departing.has(id) && !known.has(id) && !Object.hasOwn(memory.movedPanels ?? {}, id));
+  if (credited.length || movedDeparture) {
+    let tree = previous.tree;
+    for (const [id, split] of credited) {
+      if ('before' in split) tree = removeSplitToAnchor(tree, id, split.before);
     }
+    if (movedDeparture) {
+      const heights = new Map<string, number | undefined>();
+      const rows = previous.mode === 'stack' && !context.automatic ? previous.rows : undefined;
+      if (rows || keptHeights.size) {
+        topLevelRows(previous.tree).forEach((row, index) => {
+          const ids = panelOrder(row);
+          if (ids.some(id => visible.has(id))) return;
+          for (const id of ids) heights.set(id, keptHeights.get(id) ?? rows?.[index]);
+        });
+      }
+      const captured = captureDepartures(tree, visible, memory, heights);
+      tree = captured.layout ?? survivors;
+      memory = captured.memory;
+    }
+    if (!bootstrap) base = normalizeDockTree(tree, shown.filter(id => named.has(id) || id === primaryId));
   }
+
+  if (bootstrap) base = presetTree(preset, shown.filter(id => id === primaryId || !isPlacementReturn(memory, id)), below, sharedRows);
+  const initiallyPlaced = new Set(panelOrder(base));
+  const incoming = bootstrap ? new Set([...returning].filter(id => !initiallyPlaced.has(id))) : returning;
+  const matched = matchReturningPlacements(base, memory, incoming);
+  const reserved = new Set<string>();
+  const replay = (node: DockNode): DockNode => {
+    const current = node.type === 'branch' ? { ...node, children: node.children.map(replay) } : node;
+    const record = matched.claims.get(node);
+    if (record === undefined) return current;
+    const [id] = record.absent;
+    if (record.height !== undefined) keptHeights.set(id, record.height);
+    panelOrder(node).forEach(peer => reserved.add(peer));
+    return restoreSlot(record, current);
+  };
+  const restored = matched.claims.size ? canonicalDockTree(replay(base)) : base;
+  const affected = changedSharedRows(sharedRows, previousDeclarations?.sharedRows, visible, named);
+  const sharedMembers = new Set(sharedRows.flatMap(row => row.panels));
+  const arrivals = planArrivals(restored, incoming, memory, sharedMembers, panelSplits, below);
+  let tree = emitDeclarations(restored, arrivals.splits, arrivals.bottom);
+  if (!bootstrap && affected.size) {
+    const enteringShared = new Set([...incoming].filter(id => sharedMembers.has(id) && !isPlacementReturn(memory, id)));
+    tree = emitSharedRows(tree, sharedRows, sharedRowSizes, below, {
+      affected, arriving: enteringShared, reserved, moved: new Set(Object.keys(memory.movedPanels ?? {})),
+    });
+  }
+  const placed = new Set(panelOrder(tree));
+  const tabs = new Set([...incoming].filter(id => !placed.has(id)));
+  tree = appendPrimaryTabs(tree, primaryId, tabs);
+  const placementChanged = movedDeparture || matched.claims.size > 0;
+  const match = arrivals.bottom.length > 0 || placementChanged ||
+    (!bootstrap && (affected.size > 0 || (sharedRowSizes.length > 0 && named.size !== shown.length)));
+  const sizing = rowSizingRequests(tree, previous.mode === 'fit' ? { kind: 'fit' } : {
+    kind: 'stage', before: {
+      tree: previous.tree, rows: previous.rows, automatic: context.automatic,
+      declarations: previousDeclarations ?? declarations,
+    },
+    match, tracked: placementChanged, live: previousDeclarations !== undefined, liveRows: context.liveRows,
+    maximum: context.maximum, storedMaximum: MAX_STORED_ROW_PX,
+  }, declarations, sharedRowSizes, keptHeights, context.unseen);
+  return { tree, memory: keepAbsentPlacements(matched.memory, known, tree, tabs), sizing };
+}
+
+function changedSharedRows(rows: readonly SharedRow[], previous: readonly SharedRow[] | undefined,
+  visible: ReadonlySet<string>, named: ReadonlySet<string>): ReadonlySet<string> {
+  const before = new Map((previous ?? rows).map(row => [row.id, row.panels.filter(id => named.has(id))]));
+  const after = new Map(rows.map(row => [row.id, row.panels.filter(id => visible.has(id))]));
+  return new Set([...before.keys(), ...after.keys()].filter(id => {
+    const old = before.get(id) ?? [];
+    const current = after.get(id) ?? [];
+    return old.length !== current.length || old.some((panel, index) => panel !== current[index]);
+  }));
 }
 
 type DeclaredSlot = { node: Group; share: number };
