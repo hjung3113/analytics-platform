@@ -12,6 +12,7 @@ import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { WorkspaceCommandsHost, useWorkspaceCommands, type WorkspaceCommand } from '../../dock';
 import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { movePanel } from '../../dock/commands';
+import type { DockLayoutBase } from '../../dock/DockLayout';
 import type { DockFloating } from '../../dock/dockTypes';
 import { PageFlowContext } from '../../pageFlow';
 import { PanelSettingsDrawer } from '../PanelSettingsDrawer';
@@ -20,15 +21,17 @@ import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } f
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 
+type CapturedDockProps = Parameters<typeof DockLayoutBase>[0];
+
 // The props the workspace hands the layout, to play the engine's drop report (a real drop needs engine geometry jsdom has not).
 const dockProps = vi.hoisted(() => ({
-  current: null as null | { layout: unknown; onLayoutChange: (layout: unknown) => void; rows?: { onPanelDrop?: (panelId: string | null) => void } },
+  current: null as CapturedDockProps | null,
   inspectFloating: undefined as ((floating?: DockFloating) => void) | undefined,
 }));
 vi.mock('../../dock/DockLayout', async importOriginal => {
   const actual = await importOriginal<typeof import('../../dock/DockLayout')>();
-  return { ...actual, DockLayoutBase: (props: Parameters<typeof actual.DockLayoutBase>[0]) => {
-    dockProps.current = props as typeof dockProps.current;
+  return { ...actual, DockLayoutBase: (props: CapturedDockProps) => {
+    dockProps.current = props;
     dockProps.inspectFloating?.(props.floating);
     return <actual.DockLayoutBase {...props} />;
   } };
@@ -1062,9 +1065,9 @@ describe('PanelWorkspace: height mode (#686)', () => {
   describe('the engine\'s own drag carries the moved panel (the layout alone cannot say which panel moved)', () => {
     const engineDrop = (panelId: string, position: 'top' | 'center', onto: string) => {
       // Delivered as the engine's one placement report (#3451); the moved panel and resulting tree are unchanged.
-      const props = dockProps.current! as NonNullable<typeof dockProps.current> & { onPlacement: (edit: import('../../dock/dockTypes').DockPlacementEdit) => void };
+      const props = dockProps.current!;
       act(() => {
-        props.onPlacement({ panelIds: [panelId], anchor: onto, singleTab: true, layout: movePanel(props.layout as Parameters<typeof movePanel>[0], panelId, { panelId: onto, position }) });
+        props.onPlacement!({ panelIds: [panelId], anchor: onto, singleTab: true, layout: movePanel(props.layout, panelId, { panelId: onto, position }) });
       });
     };
 
@@ -1100,7 +1103,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
       await waitFor(() => { expect(rowHeights()).toEqual([300, 400]); });
       // No drop was reported for this one: with a stale `kpi` it would be the new 360 row at the top; without, the earlier row keeps the shared 300.
       const props = dockProps.current!;
-      act(() => { props.onLayoutChange(movePanel(props.layout as Parameters<typeof movePanel>[0], 'kpi', { panelId: 'trend', position: 'top' })); });
+      act(() => { props.onLayoutChange(movePanel(props.layout, 'kpi', { panelId: 'trend', position: 'top' })); });
       await waitFor(() => { expect(rowHeights()).toEqual([300, 360, 400]); });
     });
   });
@@ -2086,9 +2089,9 @@ it.each(['settings', 'runs'])('joins the shared trend row after %s without remou
   const [top, bottom] = ['trend', 'settings'];
   rerender(view(['settings', 'runs']));
   await screen.findByTestId('probe-runs');
-  const original = dockProps.current!.layout as { children: { type: string }[] };
+  const original = dockProps.current!.layout as Extract<CapturedDockProps['layout'], { type: 'branch' }>;
   expect(original.children.map(row => row.type)).toEqual(['group', 'branch']);
-  const resized = { ...original, sizes: [62, 38], children: [original.children[0], { ...original.children[1], sizes: [31, 69] }] };
+  const resized: CapturedDockProps['layout'] = { ...original, sizes: [62, 38], children: [original.children[0]!, { ...(original.children[1] as typeof original), sizes: [31, 69] }] };
   act(() => dockProps.current!.onLayoutChange(resized));
   rerender(view([first]));
   await waitFor(() => expect(dockProps.current!.layout).toMatchObject({ children: [{ panels: [top] }, { panels: [first] }] }));
@@ -2267,11 +2270,9 @@ describe('#3451 workspace commands', () => {
   it('marks a Dockview drop in fit mode and restores the dropped panel on return', async () => {
     render(shell(<Scenario />));
     await ready();
-    const dock = dockProps.current as NonNullable<typeof dockProps.current> & {
-      onPlacement: (edit: import('../../dock/dockTypes').DockPlacementEdit) => void;
-    };
+    const dock = dockProps.current!;
     act(() => {
-      dock.onPlacement({
+      dock.onPlacement!({
         panelIds: ['distribution'], anchor: 'trend', singleTab: true,
         layout: { type: 'branch', dir: 'row', sizes: [50, 50], children: [
           { type: 'group', panels: ['trend', 'chart'], active: 'trend' },
