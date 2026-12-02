@@ -1,6 +1,7 @@
 import { isRecord } from '@ap/contracts';
 import { panelOrder } from '../dock/commands';
 import { canonicalDockTree, dockBranch, dockGroups, equalDockTrees, isValidDockTree, normalizeDockTree, type DockNode } from '../dock/schema';
+import { roundRowPx } from './workspaceRows';
 
 /** A taller stored value is corrupt. */
 export const MAX_STORED_ROW_PX = 20000;
@@ -72,7 +73,7 @@ function usableShares(shares: readonly number[]): number[] | undefined {
 
 function rowHeight(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value > MAX_STORED_ROW_PX) return undefined;
-  const px = Math.round(value);
+  const px = roundRowPx(value);
   return px > 0 ? px : undefined;
 }
 

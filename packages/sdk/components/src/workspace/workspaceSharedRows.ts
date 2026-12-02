@@ -1,7 +1,7 @@
 import { isRecord } from '@ap/contracts';
 import { panelOrder } from '../dock/commands';
 import { dockBranch, normalizeDockTree, type DockNode } from '../dock/schema';
-import { topLevelRows } from './workspaceRows';
+import { roundRowPx, topLevelRows } from './workspaceRows';
 
 export type SharedRow = { id: string; panels: readonly string[] };
 export type SharedRowSize = { id: string; share?: number; height?: number; widths?: Record<string, number> };
@@ -19,7 +19,7 @@ export function readSharedRowSizes(raw: unknown): SharedRowSize[] {
     return [{
       id: entry.id,
       ...(share(entry.share) && entry.share < 100 ? { share: entry.share } : {}),
-      ...(positive(entry.height) && entry.height <= 20000 ? { height: Math.round(entry.height) } : {}),
+      ...(positive(entry.height) && entry.height <= 20000 ? { height: roundRowPx(entry.height) } : {}),
       ...(widths.length > 1 ? { widths: Object.fromEntries(widths) } : {}),
     }];
   });
@@ -112,10 +112,16 @@ export function emitSharedRows(layout: DockNode, declarations: readonly SharedRo
       current.node = node;
       continue;
     }
-    const next = entries.findIndex(entry => entry.id !== undefined && order.get(entry.id)! > order.get(row.id)!);
-    const tail = entries.findIndex(entry => entry.id === undefined && entry.node.type === 'group'
-      && entry.node.panels.length === 1 && below.includes(entry.node.active));
-    const position = next >= 0 ? next : tail >= 0 ? tail : entries.length;
+    const rank = order.get(row.id)!;
+    const next = entries.findIndex(entry => entry.id !== undefined && order.get(entry.id)! > rank);
+    const previous = entries.reduce((anchor, entry, index) =>
+      entry.id !== undefined && order.get(entry.id)! < rank ? index : anchor, -1);
+    let position = next >= 0 ? next : previous + 1;
+    if (next < 0 && previous < 0) {
+      const tail = entries.findIndex(entry => entry.id === undefined && entry.node.type === 'group'
+        && entry.node.panels.length === 1 && below.includes(entry.node.active));
+      position = tail >= 0 ? tail : entries.length;
+    }
     entries.splice(position, 0, { node, weight: 0, id: row.id });
   }
   if (!entries.some(entry => entry.id !== undefined)) return layout;

@@ -134,7 +134,7 @@ function allocateStage(
   if (!belowRemoved && !lineage && before.rows?.length !== requests.length) {
     const pending = requests.flatMap(({ kept, raise }, index) => {
       const { preferred } = constraints[index]!;
-      return kept.map(([id, px]) => [id, raise && validPreferred(preferred) && px < preferred ? Math.round(Math.min(preferred, storedMaximum)) : px] as const);
+      return kept.map(([id, px]) => [id, raise && validPreferred(preferred) && px < preferred ? Math.min(preferred, storedMaximum) : px] as const);
     });
     return { automatic, pendingRowHeights: pending.length ? Object.fromEntries(pending) : undefined };
   }

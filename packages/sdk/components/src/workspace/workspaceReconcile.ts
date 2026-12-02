@@ -222,7 +222,7 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
     return restoreSlot(record, current);
   };
   const restored = matched.claims.size ? canonicalDockTree(replay(base)) : base;
-  const affected = changedSharedRows(sharedRows, previousDeclarations?.sharedRows, visible, named);
+  const affected = changedSharedRows(sharedRows, visible, named);
   const sharedMembers = new Set(sharedRows.flatMap(row => row.panels));
   const arrivals = planArrivals(restored, incoming, memory, sharedMembers, panelSplits, below);
   let tree = emitDeclarations(restored, arrivals.splits, arrivals.bottom);
@@ -249,15 +249,8 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
   return { tree, memory: keepAbsentPlacements(matched.memory, known, tree, tabs), sizing };
 }
 
-function changedSharedRows(rows: readonly SharedRow[], previous: readonly SharedRow[] | undefined,
-  visible: ReadonlySet<string>, named: ReadonlySet<string>): ReadonlySet<string> {
-  const before = new Map((previous ?? rows).map(row => [row.id, row.panels.filter(id => named.has(id))]));
-  const after = new Map(rows.map(row => [row.id, row.panels.filter(id => visible.has(id))]));
-  return new Set([...before.keys(), ...after.keys()].filter(id => {
-    const old = before.get(id) ?? [];
-    const current = after.get(id) ?? [];
-    return old.length !== current.length || old.some((panel, index) => panel !== current[index]);
-  }));
+function changedSharedRows(rows: readonly SharedRow[], visible: ReadonlySet<string>, named: ReadonlySet<string>): ReadonlySet<string> {
+  return new Set(rows.filter(row => row.panels.some(id => visible.has(id) !== named.has(id))).map(row => row.id));
 }
 
 type DeclaredSlot = { node: Group; share: number };

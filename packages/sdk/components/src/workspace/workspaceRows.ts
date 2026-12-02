@@ -25,6 +25,9 @@ export const rowMinimumOf = (panels: PanelMinimums): RowMinimum => row => Math.m
 /** Within `[minimum, maximum]`; a minimum above the maximum wins (a row never gets less than it needs, even when that is more than one screen). */
 export const clampRow = (px: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(px, maximum));
 
+/** The whole-pixel precision of committed workspace row heights. */
+export const roundRowPx = (px: number) => Math.round(px);
+
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
 /** The px a row asks for, or undefined when no panel in it declares a `preferredHeight` (the row then follows the share formula). */
