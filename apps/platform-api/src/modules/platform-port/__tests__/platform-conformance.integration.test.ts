@@ -188,7 +188,8 @@ const NO_ROW_2 = '16690000-0000-4000-8000-000000000002';
 const listPage = { page: 0, pageSize: 10, sorting: [] as never[] };
 const pagedList = { page: 0, pageSize: 10 };
 const nilEqvLayout = 'conformance-layout';
-const nilEqvEquipment = 'conformance-equipment';
+// A well-formed id (#3448: Latin letters and digits, at most 10) that no row has, so reads answer empty, not invalid.
+const nilEqvEquipment = 'CONFORM01';
 const nilEqvHash = `sha256:${'0'.repeat(64)}`;
 
 /** Params the granted actor's request succeeds with (`ok` or `empty`) on a database with no domain rows. */
