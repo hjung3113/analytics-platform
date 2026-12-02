@@ -19,16 +19,35 @@ export const NEW_ROW_HEIGHT = 360;
 /** The least height a row keeps, in px. */
 export type RowMinimum = (row: DockNode) => number;
 
-/** `max(200, the row's own minimum along the column axis)`: the recursive rule of the separators (nested columns add up, a split row takes its tallest part) plus one strip per group. */
-export const rowMinimumOf = (panels: PanelMinimums): RowMinimum => row => Math.max(ROW_MIN_HEIGHT, minAlong(row, 'column', DEFAULT_MIN_PANEL_SIZE, panels, DOCK_STRIP_HEIGHT));
+/** A taller stored value is corrupt. The storage limit takes precedence over the declared minimum and effective viewport cap. */
+export const MAX_STORED_ROW_PX = 20000;
+
+/** Nested columns add up and a split row takes its tallest part, including one strip per group. */
+export const rowMinimumOf = (panels: PanelMinimums): RowMinimum => row =>
+  Math.min(MAX_STORED_ROW_PX, Math.max(ROW_MIN_HEIGHT, minAlong(row, 'column', DEFAULT_MIN_PANEL_SIZE, panels, DOCK_STRIP_HEIGHT)));
+
+/**
+ * Dockview enforces panel minimums independently. Scale the minimums inside an oversized row together so even a nested vertical split fits.
+ * Bound each declaration before summing so a declaration larger than the storage limit cannot dominate the other panels' minimums.
+ */
+export function stackPanelMinimums(layout: DockNode, panels: PanelMinimums, minimum: RowMinimum): ReadonlyMap<string, number> {
+  const result = new Map<string, number>();
+  for (const row of topLevelRows(layout)) {
+    if (minimum(row) < MAX_STORED_ROW_PX) continue;
+    const bounded = new Map(panelOrder(row).map(id => [id, {
+      minHeight: Math.min(panels.get(id)?.minHeight ?? DEFAULT_MIN_PANEL_SIZE.height, MAX_STORED_ROW_PX - DOCK_STRIP_HEIGHT),
+    }]));
+    const total = minAlong(row, 'column', DEFAULT_MIN_PANEL_SIZE, bounded, DOCK_STRIP_HEIGHT);
+    const scale = Math.min(1, MAX_STORED_ROW_PX / total);
+    for (const [id, panel] of bounded) result.set(id, panel.minHeight * scale);
+  }
+  return result;
+}
 
 /** Within `[minimum, maximum]`; a minimum above the maximum wins (a row never gets less than it needs, even when that is more than one screen). */
 export const clampRow = (px: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(px, maximum));
 
 export type AllocatedRowHeight = { px: number; minimum: number; maximum: number };
-
-/** A taller stored value is corrupt. The storage limit takes precedence over the declared minimum and effective viewport cap. */
-export const MAX_STORED_ROW_PX = 20000;
 
 /** Round within the effective whole-pixel interval. The minimum wins over the viewport cap if the interval is empty. */
 export function commitRowPx({ px, minimum = 0, maximum = Infinity }: { px: number; minimum?: number; maximum?: number }): number {

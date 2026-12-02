@@ -46,6 +46,10 @@ PageActionButton
 EquipmentDeactivateButton
 ```
 
+### PanelWorkspace panel minimum height
+
+`PanelWorkspacePanel.minHeight` declares the panel body minimum in px (default 160). In stack mode, the SDK applies the row minimum limit, including tab strips, from [Layout §12.8](layout.md#128-panelworkspace-decided-adr-0067-결정-391822).
+
 ### PanelWorkspace menu-declared panel actions
 
 Decided (#2432). `PanelWorkspaceProps.panelMenuItems?: (panelId: string) => readonly { id: string; label: Text; onSelect: () => void }[]` lets a menu declare actions for each active panel. Translated items follow **all** platform items (collapse/float included), preceded by one separator. Absent or empty results leave the existing menu unchanged. The SDK does not filter primary panels: the menu decides by returning items or an empty list. Items use the existing dropdown keyboard selection, close and trigger-focus return behavior. Selection calls `onSelect`; the SDK owns no menu content or panel presentation state.

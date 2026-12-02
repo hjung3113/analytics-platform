@@ -11,7 +11,7 @@ import { stackedTree, visiblePanelIds } from './displayModel';
 import { DEFAULT_MIN_PANEL_SIZE, type DockLayoutProps, type DockPlacementEdit, type DockRows } from './dockTypes';
 import { focusRevealing } from './focusTab';
 import { programmaticFocus } from './programmaticFocus';
-import { dockGroups, dockGroupsInReadingOrder, type DockNode } from './schema';
+import { dockGroups, dockGroupsInReadingOrder } from './schema';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
 const tabOf = (target: EventTarget | null, root: Element | null) => {
@@ -173,8 +173,8 @@ export function DockLayout(props: DockLayoutProps) {
 }
 
 /** Internal workspace capabilities: rows, reveal, floating and a narrow projection measured once outside the edge strips. */
-export function DockLayoutBase(props: DockLayoutProps & { rows?: DockRows; rowDisplay?: DockNode; reveal?: { panelId: string; seq: number } | null; floating?: import('./dockTypes').DockFloating; narrow?: boolean; onPlacement?: (edit: DockPlacementEdit) => void }) {
-  const { rows, rowDisplay, reveal, panels, layout, onLayoutChange, onActivate, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, stackBelow, label, currentPanelId, tabA11y, canDropAt } = props;
+export function DockLayoutBase(props: DockLayoutProps & { rows?: DockRows; reveal?: { panelId: string; seq: number } | null; floating?: import('./dockTypes').DockFloating; narrow?: boolean; onPlacement?: (edit: DockPlacementEdit) => void }) {
+  const { rows, reveal, panels, layout, onLayoutChange, onActivate, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, stackBelow, label, currentPanelId, tabA11y, canDropAt } = props;
   const { t } = useI18n();
   const instanceId = useId();
   const container = useRef<HTMLDivElement>(null);
@@ -212,7 +212,7 @@ export function DockLayoutBase(props: DockLayoutProps & { rows?: DockRows; rowDi
   }
   // The host's current panel wins over the display-only choice: it is the panel the host works on, so it is the one shown.
   const shown = currentPanelId !== undefined && known.has(currentPanelId) ? currentPanelId : stackedChoice;
-  const projection = useMemo(() => (narrow ? stackedTree(layout, shown, panels.map(panel => panel.id)) : rowDisplay ?? layout), [narrow, layout, shown, panels, rowDisplay]);
+  const projection = useMemo(() => (narrow ? stackedTree(layout, shown, panels.map(panel => panel.id)) : layout), [narrow, layout, shown, panels]);
   const display = useMemo(() => {
     if (!previewTabs) return projection;
     let display = projection;
