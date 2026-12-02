@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { formatWallClock, isAnswered, type Text } from '@ap/contracts';
 import { formatText, HeldAnalysisSelections, LentPanel, PlatformLink, useI18n, useLentPanel, useMenuQuery, useMessages, usePlatform, useQueryContext, type HeldAnalysisSelection, type LinkResolution } from '@ap/kernel';
 import { LoadingBlock, PANEL_RECIPE_ITEM, PanelRecipeBack, PanelRecipeFrame, PanelWorkspace, StateMessage, focusPageFallback, panelRecipe, type AnalysisPanelDraft, type PanelWorkspacePanel, type PanelWorkspacePreset } from '@ap/components';
@@ -11,6 +11,8 @@ import { MESSAGES } from '../messages';
 import { configurationPanels } from '../panels';
 import { COMPARISON_OPTIONS, HW_TIME_COMPARISON_ID, HW_TIME_PANEL_ID, useHwTimePanels } from './heldTrend';
 import { TrendPanel } from './TrendPanel';
+import { TargetStateView } from './TargetStateView';
+import type { TargetSource, TargetState } from './target-state';
 
 const { matrix, trend } = configurationPanels;
 const PRESETS: PanelWorkspacePreset[] = [{ id: 'comparison', label: MESSAGES.title, layout: { type: 'group', panels: [matrix.id], active: matrix.id } }];
@@ -18,12 +20,14 @@ const TREND_HEIGHT = 420;
 const TREND_ROW = { row: 'trends' };
 const COMPARISON_ROW = { row: 'hw-time-comparison' };
 
-function HwTimeComparison({ values, time, badge, waiting, reason, follow, close }: {
-  values: ReturnType<typeof hwTimeTrendBinding>['values'];
+function HwTimeComparison({ values, time, badge, waiting, reason, state, retryTarget, follow, close }: {
+  values: LinkedMotion | undefined;
   time?: HeldAnalysisSelection;
   badge?: Text;
   waiting: boolean;
   reason: string | null;
+  state: TargetState;
+  retryTarget: (source: TargetSource) => void;
   follow?: () => void;
   close: () => void;
 }) {
@@ -36,16 +40,17 @@ function HwTimeComparison({ values, time, badge, waiting, reason, follow, close 
       <Button variant="ghost" size="icon-sm" aria-label={m('closeHwTimeComparison')} onClick={close}><X className="size-4" aria-hidden /></Button>
     </div>
     <div className="min-h-0 flex-1">
-      {waiting && <LoadingBlock />}
-      {!waiting && reason && <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={reason} />}
-      {!waiting && !reason && <HeldAnalysisSelections held={time ? { [COMPARISON_OPTIONS.holdTime.key]: time } : {}}>
-        <ComparisonLentPanel values={values} />
-      </HeldAnalysisSelections>}
+      {reason ? <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={reason} />
+        : waiting || state.kind === 'pending' ? <LoadingBlock />
+        : state.kind === 'ok' ? <HeldAnalysisSelections held={time ? { [COMPARISON_OPTIONS.holdTime.key]: time } : {}}>
+          <ComparisonLentPanel key={state.identity} values={values} />
+        </HeldAnalysisSelections>
+        : <div className="p-3"><TargetStateView state={state} m={m} retry={retryTarget} /></div>}
     </div>
   </div>;
 }
 
-function ComparisonLentPanel({ values }: { values: ReturnType<typeof hwTimeTrendBinding>['values'] }) {
+function ComparisonLentPanel({ values }: { values: LinkedMotion | undefined }) {
   const { tx } = useI18n();
   const verdict = useLentPanel(HW_TIME_TREND, values, COMPARISON_OPTIONS);
   if (!verdict.allowed) return <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={tx(verdict.reason.text)} />;
@@ -84,12 +89,48 @@ function RecipeBack({ id, close, fallback }: { id: string; close: () => void; fa
   return <PanelRecipeBack recipe={recipe} onClose={close} />;
 }
 
-export function ConfigurationWorkspace({ itemId, params, children }: {
-  itemId: string | null; params: CompareParams; children: (actions: TrendActions) => ReactNode;
-}) {
-  const { registry, pageParam, resolveLink, setPage, session, revision, global } = usePlatform();
-  const context = useQueryContext();
+function useLending(mappingItem: string | null, state: TargetState) {
+  const { registry } = usePlatform();
   const { tx } = useI18n();
+  const m = useMessages(MESSAGES);
+  const identity = state.kind === 'ok' ? state.identity : null;
+  const [gate, setGate] = useState({ identity, switching: false });
+  if (gate.identity !== identity) {
+    setGate({ identity, switching: gate.identity !== null && identity !== null });
+  }
+  // Close for one commit on a unit-set change so reopening discards the old cached/in-flight answer
+  // (packages/sdk/kernel/src/query/query.ts:153–154, 183, 198–201).
+  useLayoutEffect(() => {
+    if (gate.switching) setGate({ identity, switching: false });
+  }, [identity, gate.switching]);
+  const enabled = mappingItem !== null && registry.has('hw-time') && state.kind === 'ok' && !gate.switching;
+  const lending = useMenuQuery(configurationLendingEndpoint, { itemId: mappingItem ?? '' }, { enabled, keepPrevious: true });
+  const mapping = enabled && !lending.showingPrevious ? lending.response : null;
+  const values = hwTimeTrendBinding(mapping?.outcome === 'ok' ? mapping.data : null);
+  const verdict = useLentPanel(HW_TIME_TREND, values);
+  const mappingFailed = mapping !== null && !isAnswered(mapping.outcome);
+  const mappingReason = mappingFailed ? m(mapping.outcome === 'forbidden' ? 'hwTimeMappingDenied' : 'hwTimeMappingFailed') : null;
+  let reason = mappingReason;
+  if ((values || mappingFailed) && verdict.reason?.kind === 'permission') {
+    reason = tx(verdict.reason.text);
+  } else if (!mappingReason && values && verdict.reason && verdict.reason.kind !== 'not-registered') {
+    reason = tx(verdict.reason.text);
+  }
+  const comparisonReason = state.kind === 'ok'
+    ? mappingReason ?? (mappingItem === null || (mapping && !values) ? m('hwTimeComparisonNeedsMotion') : null)
+    : null;
+  return { values, verdict, reason, comparisonReason, waiting: enabled && mapping === null };
+}
+
+export function ConfigurationWorkspace({ itemId, params, state, retryTarget, children }: {
+  itemId: string | null;
+  params: CompareParams;
+  state: TargetState;
+  retryTarget: (source: TargetSource) => void;
+  children: (actions: TrendActions) => ReactNode;
+}) {
+  const { pageParam, resolveLink, setPage, session, revision, global } = usePlatform();
+  const context = useQueryContext();
   const m = useMessages(MESSAGES);
   const matrixRoot = useRef<HTMLDivElement>(null);
   const returnHwTrendFocus = useRef(false);
@@ -100,26 +141,8 @@ export function ConfigurationWorkspace({ itemId, params, children }: {
   const { originalOpen, comparison } = hwPanels;
   const hwItem = originalOpen ? target : null;
   const mappingItem = comparison ? target : hwItem;
-  const canMap = mappingItem !== null && registry.has('hw-time');
-  const lending = useMenuQuery(configurationLendingEndpoint, { itemId: mappingItem ?? '', equipment: params.eq }, {
-    enabled: canMap, keepPrevious: true,
-  });
-  const mapping = lending.showingPrevious ? null : lending.response;
-  const { values, unmappedLabels, incomplete } = hwTimeTrendBinding(mapping?.outcome === 'ok' ? mapping.data : null, params.eq, context.selection);
-  const verdict = useLentPanel(HW_TIME_TREND, values);
-  const mappingFailed = mapping !== null && !isAnswered(mapping.outcome);
-  let mappingReason: string | null = null;
-  if (mappingFailed) mappingReason = mapping.outcome === 'forbidden' ? m('hwTimeMappingDenied') : m('hwTimeMappingFailed');
-  else if (incomplete && verdict.reason?.kind !== 'not-registered') {
-    mappingReason = unmappedLabels.length ? m('hwTimeUnmappedColumns', { columns: unmappedLabels.join(', ') }) : m('hwTimeUnmapped');
-  }
-  let reason = mappingReason;
-  if ((values || mappingFailed) && verdict.reason?.kind === 'permission') {
-    reason = tx(verdict.reason.text);
-  } else if (!mappingReason && values && verdict.reason && verdict.reason.kind !== 'not-registered') {
-    reason = tx(verdict.reason.text);
-  }
-  const showHwTime = hwItem !== null && verdict.allowed && Boolean(values?.equipmentIds?.length);
+  const { values, verdict, reason, comparisonReason, waiting } = useLending(mappingItem, state);
+  const showHwTime = hwItem !== null && verdict.allowed && values !== undefined;
   const [explained, setExplained] = useState<string | null>(null);
   const [reveal, setReveal] = useState<{ panelId: string; seq: number; itemId: string; restoreHidden?: boolean; restoreLinked?: boolean } | null>(null);
 
@@ -172,18 +195,34 @@ export function ConfigurationWorkspace({ itemId, params, children }: {
     if (!originalOpen) setPage({ [HW_TREND_ITEM_KEY]: itemId && HW_TREND_CLOSED });
     hwPanels.closeComparison();
   }
-  function lentPanel() {
-    if (!verdict.allowed || !values?.equipmentIds?.length) return null;
-    const link = resolveLink('hw-time', {
-      global: { from: context.from, to: context.to, selection: values.equipmentIds },
-      page: { moduleType: values.moduleType, drillModule: values.module, drillMotion: values.motion },
-    });
-    return <div data-configuration-lent-hwtime className="h-full min-h-0 min-w-0 break-keep">
-      <LentPanel source={HW_TIME_TREND} values={values} actions={<>
-        <OpenHwTimeLink link={link} />
-        <Button size="icon-sm" variant="ghost" aria-label={m('closeHwTime')} onClick={closeHwTrend}><X className="size-4" /></Button>
-      </>} />
-    </div>;
+  function originalContent() {
+    if (hwItem === null) return null;
+    switch (state.kind) {
+      case 'pending':
+      case 'refused':
+        return null;
+      case 'too_few':
+      case 'too_large':
+        return <div data-configuration-lent-hwtime className="flex h-full min-h-0 min-w-0 flex-col break-keep">
+          <div className="flex shrink-0 justify-end border-b border-border-subtle px-4 py-2">
+            <Button size="icon-sm" variant="ghost" aria-label={m('closeHwTime')} onClick={closeHwTrend}><X className="size-4" /></Button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto p-3"><TargetStateView state={state} m={m} retry={retryTarget} /></div>
+        </div>;
+      case 'ok': {
+        if (!verdict.allowed || !values) return null;
+        const link = resolveLink('hw-time', {
+          global: { from: context.from, to: context.to },
+          page: { moduleType: values.moduleType, drillModule: values.module, drillMotion: values.motion },
+        });
+        return <div data-configuration-lent-hwtime className="h-full min-h-0 min-w-0 break-keep">
+          <LentPanel key={state.identity} source={HW_TIME_TREND} values={values} actions={<>
+            <OpenHwTimeLink link={link} />
+            <Button size="icon-sm" variant="ghost" aria-label={m('closeHwTime')} onClick={closeHwTrend}><X className="size-4" aria-hidden /></Button>
+          </>} />
+        </div>;
+      }
+    }
   }
   function recipeFace(id: string, front: ReactNode) {
     return <PanelRecipeFrame open={explained === id} onClose={() => setExplained(null)}
@@ -195,11 +234,12 @@ export function ConfigurationWorkspace({ itemId, params, children }: {
   ];
   if (itemId) panels.push({
     id: trend.id, title: trend.title, placement: TREND_ROW, preferredHeight: TREND_HEIGHT,
-    render: () => recipeFace(trend.id, <TrendPanel key={itemId} itemId={itemId} params={params} close={closeTrend} />),
+    render: () => recipeFace(trend.id, <TrendPanel key={itemId} itemId={itemId} params={params} state={state} retryTarget={retryTarget} close={closeTrend} />),
   });
 
-  if (showHwTime) panels.push({
-    id: HW_TIME_PANEL_ID, title: MESSAGES.hwTimeTrend, placement: TREND_ROW, preferredHeight: TREND_HEIGHT, render: lentPanel,
+  const original = originalContent();
+  if (original) panels.push({
+    id: HW_TIME_PANEL_ID, title: MESSAGES.hwTimeTrend, placement: TREND_ROW, preferredHeight: TREND_HEIGHT, render: () => original,
     // The lent trend writes `hwDays` as `hw-time/trend`, so a chip hover or focus outlines this panel and its tab (#2763 R C7).
     analysisSelectionSourceId: HW_TIME_TREND,
   });
@@ -212,15 +252,12 @@ export function ConfigurationWorkspace({ itemId, params, children }: {
       const period = { from: formatWallClock(range.from), to: formatWallClock(range.to) };
       badge = { ko: formatText(MESSAGES.hwTimeHeldPeriod, 'ko', period), en: formatText(MESSAGES.hwTimeHeldPeriod, 'en', period) };
     }
-    const waiting = comparison.mode !== 'unreadable' && canMap && (lending.status === 'loading' || lending.showingPrevious === true);
-    let comparisonReason = mappingReason;
-    if (comparison.mode === 'unreadable') comparisonReason = m('hwTimeHeldUnreadable');
-    else if (mappingItem === null || (mapping && !values)) comparisonReason ??= m('hwTimeComparisonNeedsMotion');
+    const slotReason = comparison.mode === 'unreadable' ? m('hwTimeHeldUnreadable') : comparisonReason;
     panels.push({
       id: HW_TIME_COMPARISON_ID, title: MESSAGES.hwTimeComparison, placement: COMPARISON_ROW, preferredHeight: TREND_HEIGHT,
       badge: badge && { description: badge },
       onRemove: closeComparison,
-      render: () => <HwTimeComparison values={values} time={time} badge={badge} waiting={waiting} reason={comparisonReason}
+      render: () => <HwTimeComparison values={values} time={time} badge={badge} waiting={waiting} reason={slotReason} state={state} retryTarget={retryTarget}
         follow={comparison.mode === 'follow' ? undefined : hwPanels.follow} close={closeComparison} />,
     });
   }

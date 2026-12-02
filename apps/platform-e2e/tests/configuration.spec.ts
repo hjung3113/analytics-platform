@@ -1,12 +1,14 @@
 import { type Page } from '@playwright/test';
+import { railSection } from './contract-helpers';
 import { expect, test } from './origin-guard';
-import { evidence, expandPageHead, expandQueryBar, query, queryBar, queryEditor, signInAs } from './support';
+import { evidence, expandPageHead, expandQueryBar, pickTargetRoom, query, queryBar, queryEditor, signInAs } from './support';
 
-const SCREEN = '/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00';
+const BASE = '/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00';
+const SCREEN = `${BASE}&roomNames=PHOTO`;
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Configuration', exact: true });
 const summary = (page: Page) => page.locator('[data-configuration-summary]');
-async function open(page: Page, suffix = '') {
-  await page.goto(`${SCREEN}${suffix}`);
+async function open(page: Page, suffix = '', base = SCREEN) {
+  await page.goto(`${base}${suffix}`);
   await expect(grid(page)).toBeVisible();
   await expect(grid(page)).toHaveAttribute('aria-busy', 'false');
 }
@@ -22,42 +24,49 @@ async function filter(page: Page, field: string, value: string) {
 test.describe('Configuration', () => {
   test.beforeEach(async ({ page }) => { await signInAs(page, 'engineer'); });
 
-  test('Scope-only route shows the matrix with default conditions and a folded query bar', async ({ page }, testInfo) => {
+  test('Scope-only route stays idle until a target is applied from the shell target picker', async ({ page }, testInfo) => {
     await page.goto('/mars/configuration?v=1&scopeId=MEM');
-    await expect(grid(page)).toBeVisible();
-    await expect(queryBar(page).getByRole('button', { name: '조회 조건 펼치기', exact: true })).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByText('아직 조회하지 않았습니다', { exact: true })).toBeVisible();
+    await expect(grid(page)).toHaveCount(0);
     await expect(page.getByRole('button', { name: '비교 실행', exact: true })).toHaveCount(0);
-    await expect(page.getByText('아직 조회하지 않았습니다', { exact: true })).toHaveCount(0);
+    const bar = queryBar(page);
+    await queryEditor(page, bar).getByRole('button', { name: '대상을 선택하세요', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '대상', exact: true });
+    const process = dialog.getByRole('button', { name: /^공정 / });
+    if (await process.getAttribute('aria-expanded') !== 'true') await process.click();
+    await dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true }).click();
+    await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
+    expect(query(page).get('roomNames')).toBeNull();
+    await queryEditor(page, bar).getByRole('button', { name: '적용', exact: true }).click();
+    await expect.poll(() => query(page).get('roomNames')).toBe('PHOTO');
+    await expect(grid(page)).toBeVisible();
+    await expect(grid(page).getByRole('columnheader', { name: 'PHOTO0103', exact: true })).toBeVisible();
+    await expect(grid(page).getByRole('columnheader', { name: 'EQ01', exact: true })).toHaveCount(0);
     await expect(grid(page).locator('[data-matrix-row="cfg-000000"]')).toHaveAttribute('aria-level', '3');
     await expect(grid(page).locator('[data-matrix-row="cfg-000000"]')).toContainText('config.cfg');
     await expect.poll(() => query(page).has('from') && query(page).has('to')).toBe(true);
     await evidence(page, testInfo, 'configuration-default-condition');
   });
 
-  test('edits comparison conditions in the kernel draft and blocks explicit-empty equipment', async ({ page }, testInfo) => {
+  test('edits comparison mode and reference in the kernel draft without a menu-owned equipment picker', async ({ page }, testInfo) => {
     await open(page);
     await expandPageHead(page);
+    await expect(page.getByRole('button', { name: /^설비 \d+대 선택$/ })).toHaveCount(0);
     await page.getByRole('combobox', { name: '비교 모드', exact: true }).click();
     await page.getByRole('option', { name: '기준 설비 비교', exact: true }).click();
-    await expect(page.getByRole('combobox', { name: '기준 설비', exact: true })).toBeVisible();
+    const refSelect = page.getByRole('combobox', { name: '기준 설비', exact: true });
+    await expect(refSelect).toBeVisible();
+    await refSelect.click();
+    await page.getByRole('option', { name: 'PHOTO0105', exact: true }).click();
     await expect.poll(() => query(page).has('mode')).toBe(false);
     await expandQueryBar(page);
     await queryEditor(page).getByRole('button', { name: '적용', exact: true }).click();
     await expect.poll(() => query(page).get('mode')).toBe('reference');
+    await expect.poll(() => query(page).get('ref')).toBe('PHOTO0105');
+    await expect(grid(page).getByRole('columnheader', { name: 'PHOTO0105 기준', exact: true })).toHaveCount(1);
     await expect(page.locator('[data-platform-page]')).toContainText('기준 설비 비교');
     await expect(page.locator('[data-platform-page]')).not.toContainText('mode reference');
-    const bar = queryBar(page);
-    await expect(bar.getByRole('button', { name: '조회 조건 펼치기', exact: true })).toBeVisible();
-    await bar.getByRole('button', { name: /^페이지 조건/ }).click();
-    const conditions = page.getByRole('dialog', { name: '페이지 조건', exact: true });
-    await conditions.getByRole('button', { name: '설비 12대 선택', exact: true }).click();
-    await page.getByRole('button', { name: '모두 지우기', exact: true }).click();
-    await page.keyboard.press('Escape');
-    await expandQueryBar(page);
-    await expect(queryEditor(page).getByRole('button', { name: '적용', exact: true })).toBeDisabled();
-    await expect(queryEditor(page)).toContainText('설비를 2대 이상 선택하세요');
-    await expect.poll(() => query(page).has('equipment')).toBe(false);
-    await evidence(page, testInfo, 'configuration-kernel-draft-empty');
+    await evidence(page, testInfo, 'configuration-kernel-draft-reference');
   });
 
   test('expands and collapses the server tree', async ({ page }, testInfo) => {
@@ -73,7 +82,7 @@ test.describe('Configuration', () => {
   test('keeps the matrix rows visible while the item drawer is open', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page);
-    await page.locator('[data-matrix-row="cfg-000000"] [data-matrix-column="EQ01"]').click();
+    await page.locator('[data-matrix-row="cfg-000000"] [data-matrix-column="PHOTO0103"]').click();
     await page.getByRole('button', { name: '선택 상세 열기', exact: true }).click();
     await expect(page.getByRole('tab', { name: '비교 상세', exact: true })).toBeVisible();
     const viewport = page.locator('[data-matrix-viewport]');
@@ -121,13 +130,13 @@ test.describe('Configuration', () => {
   });
 
   test('hides whole-result unchanged columns while retaining the reference', async ({ page }, testInfo) => {
-    await open(page, '&mode=reference&ref=EQ01&status=all');
+    await open(page, '&mode=reference&ref=PHOTO0103&status=all');
     await filter(page, 'Item', 'Valve Mode');
-    await expect(grid(page).getByRole('columnheader', { name: 'EQ12', exact: true })).toHaveCount(1);
+    await expect(grid(page).getByRole('columnheader', { name: 'PHOTO0106', exact: true })).toHaveCount(1);
     await page.getByRole('button', { name: '차이 없는 설비 숨기기', exact: true }).click();
     await expect.poll(() => query(page).get('hideSameCols')).toBe('1');
-    await expect(grid(page).getByRole('columnheader', { name: 'EQ12', exact: true })).toHaveCount(0);
-    await expect(grid(page).getByRole('columnheader', { name: 'EQ01 기준', exact: true })).toHaveCount(1);
+    await expect(grid(page).getByRole('columnheader', { name: 'PHOTO0106', exact: true })).toHaveCount(0);
+    await expect(grid(page).getByRole('columnheader', { name: 'PHOTO0103 기준', exact: true })).toHaveCount(1);
     await evidence(page, testInfo, 'configuration-hidden-columns');
   });
 
@@ -158,7 +167,7 @@ test.describe('Configuration', () => {
       const bounds = await matrixPanel.boundingBox();
       return bounds ? Math.abs(viewport.height - (bounds.y + bounds.height)) : Infinity;
     }).toBeLessThanOrEqual(24);
-    await grid(page).locator('[data-matrix-row="cfg-000000"] [data-matrix-column="identity"]').dblclick();
+    await grid(page).locator('[data-matrix-row="cfg-000000"] [data-matrix-column=":identity"]').dblclick();
     await expect(trend.locator('[data-configuration-numeric]')).toBeVisible();
     await expect(trend.getByRole('img', { name: /^설비별 값/ })).toBeVisible();
     await expect.poll(() => query(page).get('trendItem')).toBe('cfg-000000');
@@ -176,13 +185,13 @@ test.describe('Configuration', () => {
     const more = page.getByRole('dialog', { name: '더보기', exact: true });
     await more.getByRole('group', { name: '배치', exact: true }).getByRole('button', { name: '숨기기', exact: true }).click();
     await expect(trend).toHaveCount(0);
-    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column="identity"]').dblclick();
+    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column=":identity"]').dblclick();
     await expect(trend.locator('[data-lane-scroll]')).toBeVisible();
     const reopenedBounds = await trend.boundingBox();
     const currentPanelBounds = await matrixPanel.boundingBox();
     expect(reopenedBounds!.y).toBeGreaterThanOrEqual(currentPanelBounds!.y + currentPanelBounds!.height);
     await evidence(page, testInfo, 'configuration-trend-reopened');
-    await expect(trend.getByText('EQ01', { exact: true })).toBeVisible();
+    await expect(trend.getByText('PHOTO0103', { exact: true })).toBeVisible();
     await expect(trend.getByText('AUTO', { exact: true })).toBeVisible();
     await trend.getByRole('button', { name: '추세 닫기' }).click();
     await expect(trend).toHaveCount(0);
@@ -198,7 +207,7 @@ test.describe('Configuration', () => {
     const trendPanel = workspace.locator('[data-dock-panel="trend"]');
     const row = grid(page).locator('[data-matrix-row^="cfg-"]').nth(10);
     const id = await row.getAttribute('data-matrix-row');
-    await row.locator('[data-matrix-column="identity"]').dblclick();
+    await row.locator('[data-matrix-column=":identity"]').dblclick();
     await expect.poll(() => query(page).get('trendItem')).toBe(id);
     await expect(trendPanel).toBeInViewport({ ratio: 1 });
     // The split gives both panes the same outer height. Their headers have different heights.
@@ -223,7 +232,7 @@ test.describe('Configuration', () => {
   test('the wheel over string lanes that fit scrolls the trend panel (#2518)', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await open(page, '&status=all');
-    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column="identity"]').dblclick();
+    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column=":identity"]').dblclick();
     const trend = page.locator('[data-configuration-trend]');
     const lanes = trend.locator('[data-lane-scroll]');
     await expect(lanes).toBeVisible();
@@ -237,7 +246,7 @@ test.describe('Configuration', () => {
   test('captures and restores the trend item in a saved menu view', async ({ page }, testInfo) => {
     await open(page, '&status=all');
     const trend = page.locator('[data-configuration-trend]');
-    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column="identity"]').dblclick();
+    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column=":identity"]').dblclick();
     await expect(trend.locator('[data-lane-scroll]')).toBeVisible();
     await saveConfigurationView(page, 'Configuration 추세');
 
@@ -252,6 +261,78 @@ test.describe('Configuration', () => {
 
 const equipmentGrid = (page: Page) => page.getByRole('grid', { name: 'Configuration', exact: true });
 const axis = (page: Page, name: '설비 기준' | '항목 기준') => page.getByRole('radio', { name, exact: true });
+
+test.describe('Configuration Context round trip with HW Time (#3485)', () => {
+  test('keeps the line and selected equipment after applying a reference comparison', async ({ page }, testInfo) => {
+    const units = ['PHOTO0103', 'PHOTO0105'];
+    const line = 'L2';
+    await signInAs(page, 'engineer');
+    // The menus are in different sections. Sidebar favorites expose both links throughout the trip.
+    const favorites = page.getByRole('complementary').getByRole('region', { name: '즐겨찾기', exact: true });
+    const configuration = favorites.getByRole('link', { name: 'Configuration', exact: true });
+    const hwTime = favorites.getByRole('link', { name: 'HW Time', exact: true });
+    const addFavorite = page.getByRole('main').getByRole('button', { name: '즐겨찾기에 추가', exact: true });
+    await open(page);
+    await addFavorite.click();
+    await expect(configuration).toBeVisible();
+    await railSection(page, '동작시간분석').click();
+    await expect(page).toHaveURL(/\/mars\/hw-time\?/);
+    await addFavorite.click();
+    await expect(hwTime).toBeVisible();
+    const bar = queryBar(page);
+    const editor = queryEditor(page, bar);
+    const target = editor.getByRole('button', { name: /^대상 (설비|확인 중|고정)/ });
+    const dialog = page.getByRole('dialog', { name: '대상', exact: true });
+    const apply = editor.getByRole('button', { name: '적용', exact: true });
+    const readTargets = () => ({
+      lineNames: query(page).getAll('lineNames'),
+      selectedEquipmentIds: query(page).getAll('selectedEquipmentIds'),
+    });
+    const targets = { lineNames: [line], selectedEquipmentIds: units };
+    const fixedSummary = editor.getByRole('button', { name: '대상 고정 2대', exact: true });
+
+    await expandQueryBar(page, bar);
+    await target.click();
+    await dialog.getByRole('button', { name: /^Line / }).click();
+    await dialog.getByRole('button', { name: `${line}만 선택`, exact: true }).click();
+    for (const id of units) await dialog.getByRole('checkbox', { name: `${id} 선택`, exact: true }).click();
+    await dialog.getByRole('button', { name: '고정 2대 적용', exact: true }).click();
+    await apply.click();
+    await expect.poll(readTargets).toEqual(targets);
+
+    await configuration.click();
+    await expect(grid(page)).toHaveAttribute('aria-busy', 'false');
+    const headers = grid(page).getByRole('columnheader');
+    await expect(headers).toHaveCount(units.length + 2); // Item identity and comparison status.
+    for (const id of units) await expect(grid(page).getByRole('columnheader', { name: id, exact: true })).toBeVisible();
+    expect(readTargets()).toEqual(targets);
+
+    await expandPageHead(page);
+    await page.getByRole('combobox', { name: '비교 모드', exact: true }).click();
+    await page.getByRole('option', { name: '기준 설비 비교', exact: true }).click();
+    await page.getByRole('combobox', { name: '기준 설비', exact: true }).click();
+    await page.getByRole('option', { name: units[1], exact: true }).click();
+    await expandQueryBar(page, bar);
+    await apply.click();
+    await expect.poll(() => [query(page).get('mode'), query(page).get('ref')]).toEqual(['reference', units[1]]);
+    await expect(grid(page).getByRole('columnheader', { name: `${units[1]} 기준`, exact: true })).toBeVisible();
+    await evidence(page, testInfo, 'configuration-context-reference');
+
+    await hwTime.click();
+    await expect(page).toHaveURL(/\/mars\/hw-time\?/);
+    expect(readTargets()).toEqual(targets);
+    await expandQueryBar(page, bar);
+    // The returning HW Time workspace can still be mounting its query bar under load; a click before that is lost.
+    await expect(fixedSummary).toBeVisible();
+    await expect(async () => {
+      if (!(await dialog.isVisible())) await fixedSummary.click();
+      await expect(dialog).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await expect(dialog.getByRole('group', { name: 'Line', exact: true }).getByRole('checkbox', { name: line, exact: true })).toBeChecked();
+    for (const id of units) await expect(dialog.getByRole('checkbox', { name: `${id} 선택`, exact: true })).toBeChecked();
+    await evidence(page, testInfo, 'configuration-context-returned-to-hw-time');
+  });
+});
 
 async function saveConfigurationView(page: Page, name: string) {
   await expandQueryBar(page);
@@ -268,8 +349,8 @@ async function saveConfigurationView(page: Page, name: string) {
 
 test.describe('Configuration lent HW Time trend', () => {
   const lent = (page: Page) => page.locator('[data-configuration-lent-hwtime]');
-  const cell = (page: Page, item: string) => grid(page).locator(`[data-matrix-row="${item}"] [data-matrix-column="EQ03"]`);
-  const scopeComparison = '&status=all&equipment=EQ01,EQ03';
+  const cell = (page: Page, item: string) => grid(page).locator(`[data-matrix-row="${item}"] [data-matrix-column="PHOTO0108"]`);
+  const scopeComparison = '&status=all&selectedEquipmentIds=PHOTO0103&selectedEquipmentIds=PHOTO0108';
   const requests = (page: Page) => page.evaluate(() => performance.getEntriesByName('platform:mock-menu-query')
     .filter(entry => (entry as PerformanceMark).detail?.endpoint === 'hwTime.runs').length);
 
@@ -277,13 +358,13 @@ test.describe('Configuration lent HW Time trend', () => {
 
   test('opens both trends side by side, closes to the selected cell, and restores the saved and shared views', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1600, height: 900 });
-    await open(page, scopeComparison);
+    await open(page, scopeComparison, BASE);
     const selected = cell(page, 'cfg-000000');
     await selected.dblclick();
     const settings = page.locator('[data-dock-panel="trend"]');
     const hwTime = page.locator('[data-dock-panel="hw-time-trend"]');
     await expect(lent(page)).toBeVisible();
-    await expect(lent(page).getByRole('img', { name: /EQ01.*EQ03/ })).toBeVisible();
+    await expect(lent(page).getByRole('img', { name: /PHOTO0103.*PHOTO0108/ })).toBeVisible();
     await expect.poll(async () => {
       const [left, right] = await Promise.all([settings.boundingBox(), hwTime.boundingBox()]);
       return !!left && !!right && Math.abs(left.y - right.y) <= 1 && left.x + left.width <= right.x + 1;
@@ -312,9 +393,28 @@ test.describe('Configuration lent HW Time trend', () => {
     await expect(settings).toBeVisible();
   });
 
+  test('carries targets from HW Time to Configuration and shows those IDs in the matrix and lent trend (#3485)', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.goto('/mars/hw-time?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&roomNames=ETCH');
+    // The workspace replaces the initial shell QueryBar with its own row.
+    await expect(page.getByRole('region', { name: 'HW Time 분석 영역', exact: true }).locator('[data-dock-panel="current"]').getByRole('img')).toBeVisible();
+    const bar = queryBar(page);
+    await pickTargetRoom(page, bar, 'PHOTO');
+    await queryEditor(page, bar).getByRole('button', { name: '적용', exact: true }).click();
+    await expect.poll(() => query(page).get('roomNames')).toBe('PHOTO');
+    await railSection(page, 'Configuration').click();
+    await expect(grid(page)).toBeVisible();
+    expect(query(page).get('roomNames')).toBe('PHOTO');
+    await expect(grid(page).getByRole('columnheader', { name: 'PHOTO0103', exact: true })).toBeVisible();
+    await expect(grid(page).getByRole('columnheader', { name: 'PHOTO0108', exact: true })).toBeVisible();
+    await cell(page, 'cfg-000000').dblclick();
+    await expect(lent(page)).toBeVisible();
+    await expect(lent(page).getByRole('img', { name: /PHOTO0103/ })).toBeVisible();
+  });
+
   test('keeps a permitted Configuration trend and sends zero HW Time requests when the source is denied', async ({ page }, testInfo) => {
     await page.addInitScript(() => localStorage.setItem('platform:test:configuration-lending-denial', '1'));
-    await open(page, `${scopeComparison}&trendItem=cfg-000000`);
+    await open(page, `${scopeComparison}&trendItem=cfg-000000`, BASE);
     await expect(page.locator('[data-configuration-trend]')).toBeVisible();
     await expect(page.locator('[data-configuration-bottom]')).toContainText('HW Time의 HTM 추세 패널을 볼 권한이 없습니다.');
     await expect(lent(page)).toHaveCount(0);
@@ -323,7 +423,7 @@ test.describe('Configuration lent HW Time trend', () => {
   });
 
   test('asks for Scope before sending a request for the linked item', async ({ page }) => {
-    await page.goto(SCREEN.replace('&scopeId=MEM', '') + scopeComparison + '&trendItem=cfg-000000');
+    await page.goto(BASE.replace('&scopeId=MEM', '') + scopeComparison + '&trendItem=cfg-000000');
     await expect(page.getByRole('main').getByText('Scope를 선택하세요')).toBeVisible();
     await expect(lent(page)).toHaveCount(0);
     expect(await requests(page)).toBe(0);
@@ -345,7 +445,7 @@ test.describe('Configuration equipment axis', () => {
     await open(page, '&status=all&q=cfg-0000');
     await axis(page, '설비 기준').click();
     await expect(axis(page, '설비 기준')).toBeChecked();
-    const cell = equipmentGrid(page).getByRole('gridcell', { name: /^EQ01 · PM1 › Gas Line 01 · Pressure Setpoint \(config\.cfg\) ·/ }).first();
+    const cell = equipmentGrid(page).getByRole('gridcell', { name: /^PHOTO0103 · PM1 › Gas Line 01 · Pressure Setpoint \(config\.cfg\) ·/ }).first();
     await cell.click();
     await expect(cell).toHaveAttribute('aria-selected', 'true');
     await page.getByRole('button', { name: '선택 상세 열기', exact: true }).click();

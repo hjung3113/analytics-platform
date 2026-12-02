@@ -73,7 +73,7 @@ it('uses the bound props for the run query and plots both server HTM bounds with
 });
 
 it.each([
-  ['no equipment', '', 'Pump', 'No equipment is selected for this panel.'],
+  ['an explicit empty equipment selection', '&equipmentSelection=none', 'Pump', 'No equipment is selected for this panel.'],
   ['more equipment than fit in a comparison', Array.from({ length: HW_TIME_LENT_EQUIPMENT_LIMIT + 1 }, (_, index) => `&selectedEquipmentIds=PHOTO${index}`).join(''), 'Pump', 'No equipment is selected for this panel.'],
   ['a malformed Motion', '&selectedEquipmentIds=EQ01', 'Pump/extra', 'Check the panel’s required input (Motion).'],
 ])('denies lending for %s before mounting or querying the source', async (_case, equipment, motion, reason) => {
@@ -190,4 +190,38 @@ it.each([
   await settleQueries();
   expect(component).toHaveBeenCalled();
   expect(component.mock.lastCall?.[0].outputs).toEqual(expected);
+});
+
+it('accepts a non-selection Context target (e.g. roomNames) and queries hwTime.runs without fixed equipmentIds (#3485)', async () => {
+  const source = 'hw-time/trend';
+  const component = vi.fn((props: LentPanelProps) => <LentTrendPanel {...props} />);
+  registerLentPanel(source, { ...lentTrendPanel, component });
+  const receiver = testMenu({
+    id: 'receiver', path: '/receiver', group: groupId('hwTime'), primary: false, requiresScope: true,
+    lentPanels: [{
+      source,
+      context: {
+        scopeId: { kind: 'context', key: 'scopeId' }, time: { kind: 'context', key: 'time' },
+        roomNames: { kind: 'context', key: 'roomNames' }, line: { kind: 'context', key: 'line' }, condition: { kind: 'context', key: 'condition' }, prcGroup: { kind: 'context', key: 'prcGroup' },
+        selection: { kind: 'context', key: 'selection' },
+      },
+      page: { moduleType: { kind: 'value', key: 'moduleType' }, drillModule: { kind: 'value', key: 'module' }, drillMotion: { kind: 'value', key: 'motion' } },
+    }],
+  });
+  const testRegistry = createRegistry({
+    spaces: registry.spaces, groups: registry.groups, permissions: [menuPermission('analytics:view')], menus: [...registry.menus, receiver],
+  });
+  const menuQuery = vi.fn(async (request: MenuQuery) => answer(request));
+  const adapter = testAdapter({ session: () => session, menuQuery });
+  window.history.replaceState(null, '', '/mars/receiver?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-20T00:00:00&to=2026-09-22T00:00:00');
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={testRegistry}>
+    <LentPanel source={source} values={{ moduleType: 'LK', module: 'LK1', motion: 'Pump' }} />
+  </PlatformProvider></I18nProvider>);
+  await settleQueries();
+  expect(component).toHaveBeenCalled();
+  expect(menuQuery).toHaveBeenCalledWith(expect.objectContaining({
+    endpoint: 'hwTime.runs',
+    params: { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
+    context: expect.objectContaining({ roomNames: ['PHOTO'], selection: null }),
+  }), expect.any(AbortSignal));
 });

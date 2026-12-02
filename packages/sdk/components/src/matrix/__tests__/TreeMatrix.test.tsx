@@ -46,6 +46,75 @@ it('fits unpinned compact columns down to the shared minimum', () => {
   for (const id of ['name', 'z']) expect(cell('a', id)).toHaveClass('shrink-0');
 });
 
+it.each(['MMMMMMMMMM', 'WWWWWWWWWW', 'PHOTO01234'])('fits %s in a default value header', label => {
+  mount({ columns: [columns[0], { id: 'x', label, width: 'value' }] });
+  const header = screen.getByRole('columnheader', { name: label });
+  const text = within(header).getByText(label);
+  expect(header.style.getPropertyValue('--matrix-width')).toBe('96px');
+  // The 12px SDK mono face gives these glyphs a 72px advance with normal tracking.
+  expect(text).toHaveClass('font-mono', 'tracking-normal');
+  Object.defineProperties(text, { clientWidth: { value: 79 }, scrollWidth: { value: 72 } });
+  fireEvent.mouseEnter(text);
+  expect(header).not.toHaveAttribute('title');
+});
+
+it('shows a pinned value label and its note on separate lines at the existing header height', () => {
+  const label = 'WWWWWWWWWW';
+  const note = '기준';
+  const column: MatrixColumn = { id: 'x', label, headerNote: note, width: 'value', pin: 'left' };
+  const view = (noted: MatrixColumn) => <I18nProvider><TreeMatrix {...base} columns={[columns[0], noted]} /></I18nProvider>;
+  const { rerender } = render(view(column));
+
+  const header = screen.getByRole('columnheader', { name: `${label} ${note}` });
+  const text = within(header).getByText(label);
+  const mark = within(header).getByText(note);
+  expect(text.parentElement).toBe(header);
+  expect(mark.parentElement).toBe(header);
+  expect(header).toHaveClass('flex-col', 'h-(--ap-table-row-h)');
+  expect(text).toHaveClass('font-mono', 'tracking-normal');
+  Object.defineProperties(text, { clientWidth: { value: 79 }, scrollWidth: { value: 72 } });
+  Object.defineProperties(mark, { clientWidth: { value: 79 }, scrollWidth: { value: 24 } });
+  fireEvent.mouseEnter(text);
+  expect(header).not.toHaveAttribute('title');
+
+  rerender(view({ ...column, headerNote: undefined }));
+  const plainHeader = screen.getByRole('columnheader', { name: label });
+  expect(plainHeader).not.toHaveClass('flex-col');
+  expect(plainHeader).toHaveClass('h-(--ap-table-row-h)');
+  expect(plainHeader.parentElement).toHaveClass('h-(--ap-table-row-h)');
+  expect(screen.getByRole('region', { name: 'Matrix' }).style.getPropertyValue('--ap-table-row-h')).toBe('32px');
+  expect(within(plainHeader).queryByText(note)).toBeNull();
+});
+
+it.each([
+  { name: 'LongUnbrokenColumnLabel', label: 'LongUnbrokenColumnLabel', column: { id: 'x', label: 'LongUnbrokenColumnLabel', width: 'value' } },
+  { name: 'LongUnbrokenColumnLabel 기준', label: 'LongUnbrokenColumnLabel', column: { id: 'x', label: 'LongUnbrokenColumnLabel', headerNote: '기준', width: 'value', pin: 'left' } },
+  { name: 'LongUnbrokenEmphasisLabel', label: 'LongUnbrokenEmphasisLabel', emphasisColumnLabel: 'LongUnbrokenEmphasisLabel' },
+] satisfies Array<{ name: string; label: string; column?: MatrixColumn; emphasisColumnLabel?: string }>)(
+  'truncates a fixed header and exposes its full text ($name)',
+  ({ name, label, column, emphasisColumnLabel }) => {
+    mount({
+      columns: column ? [columns[0], column, columns[2]] : columns,
+      emphasis: emphasisColumnLabel ? [{ row: 'a', match: { kind: 'values', values: [1] } }] : [],
+      emphasisColumnLabel,
+    });
+
+    const header = screen.getByRole('columnheader', { name });
+    const text = within(header).getByText(label);
+    expect(text).toHaveClass('min-w-0', 'truncate');
+    if (column?.headerNote) expect(text).not.toContainElement(within(header).getByText(column.headerNote));
+    Object.defineProperties(text, { clientWidth: { configurable: true, value: 64 }, scrollWidth: { value: 120 } });
+    fireEvent.mouseEnter(text);
+    expect(header).toHaveAttribute('title', name);
+    expect(header).toHaveAccessibleName(name);
+
+    fireEvent.mouseLeave(text);
+    Object.defineProperty(text, 'clientWidth', { value: 120 });
+    fireEvent.mouseEnter(text);
+    expect(header).not.toHaveAttribute('title');
+  },
+);
+
 it('shows a surface fade only where more columns can be scrolled into view', () => {
   mount();
   const grid = screen.getByRole('treegrid');

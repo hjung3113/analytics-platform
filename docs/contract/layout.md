@@ -62,6 +62,7 @@ Page
 ├─ description
 ├─ primaryAction
 ├─ secondaryActions
+├─ notice (조회 바 위에 그리는 페이지 수준 안내, 선택)
 ├─ contextNotes
 ├─ contextExtension
 ├─ pageConditionLayer (선언 메뉴의 본문 시작 가장자리 overlay, Candidate)
@@ -71,6 +72,8 @@ Page
 ```
 
 `contextNotes`(`ReactNode[]`, 요소 하나가 안내 하나; `null`·`false` 요소는 세지도 그리지도 않는다)는 `contextExtension` 위에 그리는 설명 안내 슬롯이다. 페이지가 필터 컨트롤(`contextExtension`)과 설명 문장을 한 덩어리로 섞어 넘기면 접힌 줄이 안내 개수를 알 수 없고 안내만 따로 위·아래로 둘 수도 없다 — 그래서 별도 슬롯으로 둔다(#680, [ADR-0075](../adr/0075-page-head-one-line-fold-thin-outcome-strip.md)). 머리 영역은 `(contextNotes가 비어 있지 않음 || contextExtension) && 게이트 없음`일 때 그린다. flow 페이지는 안내를 확장 위에 항상 그리고(접기 없음), fill 페이지는 §12.8의 머리 접기를 쓴다.
+
+`notice`(`ReactNode`, `null`·`false`이면 그리지 않음)는 Apply 조회 바(`slots.contextBar`) 바로 위에 그리는 선택 페이지 수준 안내 슬롯이다. 링크 이관 안내처럼 자동으로 열리는 조회 조건 편집기에 가려지면 안 되는 안내에 쓴다.
 
 **페이지 조건 레이어(Candidate, #2339, 소유자 시각 확인 전):** `pageConditions`를 선언한 analysis/overview 메뉴에서만 `PlatformPage`가 자동 제공하는 본문 overlay 자리다. fill/flow 모두 sticky 머리·조회 바 아래 본문 시작 가장자리에 놓고, 보드에서는 칸의 본문 안에 둔다(ADR-0049). 폭은 `--page-condition-layer-width` 360px이며 칸이 더 좁으면 칸 폭을 따른다. 높이는 `visibleArea`와 `--page-sticky-offset`이 계산한 보이는 본문 끝까지다. 내부 스크롤은 하나이며 레이어를 열어도 본문의 폭과 결과를 바꾸지 않는다. scrim·바깥 클릭 닫기·본문 inert·포커스 가두기를 쓰지 않는다. 본문 콘텐츠 위 z-10, sticky 머리/조회 바 z-20 아래이며, 별도 오른쪽 DetailDrawer aside와 사이드바·Context 바를 덮지 않는다. 상세 크게 보기와 모달은 레이어보다 위에 놓이고 기존 상세의 본문 inert가 우선한다. 레이어의 상호작용 원본은 [Components §13](components.md#13-shared-component-layers)이다. pin/rail은 제공하지 않는다.
 

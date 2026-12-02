@@ -188,4 +188,20 @@ describe('PlatformPage fill head disclosure (#680)', () => {
     expect(live()).toHaveTextContent('버킷 10:00 → 11:00');
     expect(live().textContent).toBe('버킷 10:00 → 11:00');
   });
+
+  it('renders an optional page notice above the apply query bar and outside the content region (#3485)', () => {
+    const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} slots={{ contextBar: <section data-query-bar /> }}>
+      <PlatformPage layout="fill" notice={<div role="status">옛 링크 안내</div>}><p>본문</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    const notice = screen.getByRole('status');
+    const queryBar = document.querySelector('[data-query-bar]')!;
+    const pageContent = document.querySelector('[data-platform-page-content]')!;
+    expect(notice).toHaveTextContent('옛 링크 안내');
+    expect(pageContent.contains(notice)).toBe(false);
+    expect(notice.compareDocumentPosition(queryBar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    view.rerender(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} slots={{ contextBar: <section data-query-bar /> }}>
+      <PlatformPage layout="fill" notice={null}><p>본문</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    expect(document.querySelector('[data-platform-page-notice]')).toBeNull();
+  });
 });

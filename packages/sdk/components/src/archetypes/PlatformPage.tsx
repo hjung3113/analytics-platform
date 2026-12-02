@@ -126,6 +126,12 @@ export type PlatformPageProps = {
    * The context line puts them in the notices popover. Other pages show them above `contextExtension`.
    */
   contextNotes?: readonly ReactNode[];
+  /**
+   * Page-level arrival or state notice (`null`/`false` omits it). On Apply pages it renders directly above the Apply
+   * query bar (`slots.contextBar`), so an automatically opened conditions editor never covers it; on live pages it
+   * renders at the top of the page body below the sticky header and live context/query bar.
+   */
+  notice?: ReactNode;
   dataTrustSummary?: ReactNode;
   queryBarExtension?: QueryBarExtension;
   /** Optional S2 option adapter for declared page conditions; the SDK mounts the layer. */
@@ -169,7 +175,7 @@ export const PlatformPageBodyBoundary = createContext<((body: ReactNode) => Reac
 /** Host control drawn first in a main screen's title row, before the breadcrumb: the shell's analytics Scope chip (#2727). A pane has no title row. */
 export const PlatformPageTitleLead = createContext<ReactNode>(null);
 
-function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, dataTrustSummary, queryBarExtension, queryResult, crumbs = [], layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
+function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = [], layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
   const wrapBody = useContext(PlatformPageBodyBoundary);
   const titleLead = useContext(PlatformPageTitleLead);
   const { global, equipmentAxes, route, objectLinks, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, linkTo, registry, slots, url, currentSpace, screenMode, arrivalNotice, canOpen, queryDraft, pageParams, scopeSelector } = useHostPlatform();
@@ -445,6 +451,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     </div>}
     <div data-platform-page-body className="contents" inert={covered || undefined}>
     {showReturn && <ReturnRow navigation={navigation} />}
+    {!gate && notice != null && notice !== false && <div data-platform-page-notice className={cn('shrink-0 border-b border-border-subtle bg-surface-band py-2', pageInsetX(density === 'compact'))}>{notice}</div>}
     {liveCandidate && toolbarTarget && <div ref={setLivePinTarget} className="empty:hidden" />}
     {!inPane && menu.query?.mode === 'apply' && slots.contextBar}
     {!contextLineReady && !legacyQueryRowReady && !gate && menu.query?.mode === 'apply' && queryResult && (appliedValuesShown || completionShown) && <section role="region" aria-label={m('pageAppliedQueryConditions')} className="flex flex-wrap gap-2 border-b border-border-subtle px-4 py-2 text-xs text-text-secondary">

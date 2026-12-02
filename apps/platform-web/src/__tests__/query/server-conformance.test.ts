@@ -41,14 +41,14 @@ const ONBOARDING_MAPPING = 'sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c2
 const slowFilter = { tail: 'p95', granularity: 'hour', bucket: null, bin: null };
 /** One request per endpoint that the granted actor (engineer at MEM) runs successfully. Endpoints with no params default to `{}`. */
 const PARAMS: Record<string, Record<string, unknown>> = {
-  // New Configuration reads: bounded synthetic requests, including an export below its declared cap.
-  'configuration.history': { itemId: 'cfg-000000', equipment: ['EQ01', 'EQ02'] },
-  'configuration.lending': { itemId: 'cfg-000000', equipment: ['EQ01', 'EQ02'] },
-  'configuration.pivot': { eq: ['EQ01', 'EQ02'], mode: 'all', ref: 'EQ01', status: 'all', q: 'Auxiliary Chamber', asOf: 'latest', levels: ['module', 'category', 'item', 'filename'], filters: [] },
-  'configuration.tree': { eq: ['EQ01', 'EQ02'], mode: 'all', ref: 'EQ01', status: 'all', q: 'Auxiliary Chamber', asOf: 'latest', levels: ['module', 'category', 'item', 'filename'], expanded: [], offset: 0, limit: 80, filters: [] },
-  'configuration.tree-navigation': { eq: ['EQ01', 'EQ02'], mode: 'all', ref: 'EQ01', status: 'all', q: '', asOf: 'latest', levels: ['module'], expanded: [], offset: 0, limit: 80, filters: [], focus: null, direction: 'next' },
-  'configuration.detail': { eq: ['EQ01', 'EQ02'], mode: 'all', ref: 'EQ01', status: 'all', q: '', asOf: 'latest', levels: ['module'], expanded: [], offset: 0, limit: 80, filters: [], focus: 'cfg-000000' },
-  'configuration.export': { eq: ['EQ01', 'EQ02'], mode: 'all', ref: 'EQ01', status: 'all', q: 'Auxiliary Chamber', asOf: 'latest', levels: ['module'], expanded: [], offset: 0, limit: 80, filters: [] },
+  // Configuration reads: Context-resolved equipment (roomNames: ['PHOTO']), including an export below its declared cap.
+  'configuration.history': { itemId: 'cfg-000000', equipment: ['PHOTO0103', 'PHOTO0105'] },
+  'configuration.lending': { itemId: 'cfg-000000' },
+  'configuration.pivot': { mode: 'all', status: 'all', q: 'Auxiliary Chamber', asOf: 'latest', levels: ['module', 'category', 'item', 'filename'], filters: [] },
+  'configuration.tree': { mode: 'all', status: 'all', q: 'Auxiliary Chamber', asOf: 'latest', levels: ['module', 'category', 'item', 'filename'], expanded: [], offset: 0, limit: 80, filters: [] },
+  'configuration.tree-navigation': { mode: 'all', status: 'all', q: '', asOf: 'latest', levels: ['module'], expanded: [], offset: 0, limit: 80, filters: [], focus: null, direction: 'next' },
+  'configuration.detail': { mode: 'all', status: 'all', q: '', asOf: 'latest', levels: ['module'], expanded: [], offset: 0, limit: 80, filters: [], focus: 'cfg-000000' },
+  'configuration.export': { mode: 'all', status: 'all', q: 'Auxiliary Chamber', asOf: 'latest', levels: ['module'], expanded: [], offset: 0, limit: 80, filters: [] },
   'logExplorer.investigations': { status: 'open', page: 0, pageSize: 50 },
   'logExplorer.investigationDetail': { investigationId: '14730000-0000-4000-8000-000000000001' },
   'logExplorer.records': { sampleSet: EXPLORER_SET, query: {}, cursor: null, limit: 50 },
@@ -191,7 +191,7 @@ const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(sp
   const context = spec.id.startsWith('eqv.topview-') ? EQV_CONTEXT : undefined;
   return {
     spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id],
-    context: spec.id.startsWith('hwTime.') ? { roomNames: ['PHOTO'] } : context,
+    context: spec.id.startsWith('hwTime.') || spec.id.startsWith('configuration.') ? { roomNames: ['PHOTO'] } : context,
   };
 });
 // One fixed action checks the mock write engine independently of the registered menu actions (ADR-0054).
