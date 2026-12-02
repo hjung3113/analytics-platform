@@ -2,10 +2,15 @@ import { createElement, useCallback, useLayoutEffect, useRef, useState } from 'r
 import type { Action, LifecycleApi, WriteResult } from './contracts';
 import { writeFailure } from './presentation';
 import { vfConflictCode } from './VfReviewConflict';
-import type { VfBinding, VfChoice, VfDraft, VfTarget } from './VfReview.types';
+import type { VfBinding, VfChoice, VfDraft, VfFollowup, VfTarget } from './VfReview.types';
 
 /** The HTTP adapter's `unknown` message for a 404 write reply: the target is gone or hidden (API doc §Human actions). */
 const WRITE_TARGET_GONE = 'http_404';
+/** Follow-up invalid codes that reflect changed server state and require an explicit re-read. */
+const FOLLOWUP_REREAD_CODES = new Set([
+  'projection_changed', 'no_applicable_decisions', 'followup_already_open',
+  'proposal_pending', 'round_closed', 'illegal_transition', 'idempotency_key_reuse',
+]);
 
 export type VfSubmitted = { choice: VfChoice; reason: string; expectedVersion: number; binding: VfBinding };
 /**
@@ -15,26 +20,76 @@ export type VfSubmitted = { choice: VfChoice; reason: string; expectedVersion: n
  */
 export type VfItemWrite = { result: WriteResult; submitted: VfSubmitted; refused?: WriteResult };
 
-type State = { key: string; drafts: ReadonlyMap<string, VfDraft>; writes: ReadonlyMap<string, VfItemWrite>; reads: number };
-const fresh = (key: string): State => ({ key, drafts: new Map(), writes: new Map(), reads: 0 });
+/** After-save next-item scan and receipt state (F3, F5, C3, C5), scoped to one generation. */
+export type VfPostSave =
+  | { kind: 'scanning'; fromItemId: string; scanId: number; rescanTried: boolean }
+  | { kind: 'moved'; itemId: string }
+  | { kind: 'settled'; itemId: string; completionValid: boolean; rescanTried: boolean }
+  | { kind: 'scan_failed'; itemId: string };
+
+/** The item whose drawer displays the current after-save receipt or scan status. */
+export function postSaveItemId(postSave: VfPostSave | null): string | null {
+  if (!postSave) return null;
+  return postSave.kind === 'scanning' ? postSave.fromItemId : postSave.itemId;
+}
+
+export type VfFollowupOperation =
+  | { op: 'create'; kind: VfFollowup['kind'] }
+  | { op: 'cancel'; followupId: string };
+
+/** Last answered follow-up failure, or (`outcome: 'unknown'`) an unconfirmed follow-up write with its same-key recheck. */
+export type VfFollowupWrite = { operation: VfFollowupOperation; result: WriteResult; refused?: WriteResult };
+
+export type VfFollowupCreateInput =
+  | { kind: 'apply'; verdictRevision: string; decisionSetDigest: string }
+  | { kind: 'remerge'; verdictRevision: string };
+
+type VfActions = { decide: Action; followupCreate: Action; followupCancel: Action };
+type State = {
+  key: string;
+  drafts: ReadonlyMap<string, VfDraft>;
+  writes: ReadonlyMap<string, VfItemWrite>;
+  postSave: VfPostSave | null;
+  scanSeq: number;
+  followup: VfFollowupWrite | null;
+  reads: number;
+};
+
+const fresh = (key: string): State => ({
+  key, drafts: new Map(), writes: new Map(), postSave: null, scanSeq: 0, followup: null, reads: 0,
+});
 
 /** A write reply that says the target itself is gone or hidden: the same withdrawal as a refused or `ok/null` read. */
 function targetGone(result: WriteResult): boolean {
   return result.outcome === 'not_found' || (result.outcome === 'unknown' && result.message === WRITE_TARGET_GONE);
 }
 
-/**
- * The generation's Kernel action slot. Keyed by the generation, so a new generation mounts a fresh slot with its own
- * `pending`; unmounting the old one makes the Kernel reject that slot's late delivery (the server write may still finish).
- */
-function VfActionSlot({ api, onAction }: { api: LifecycleApi; onAction(action: Action): void }) {
-  const action = api.useAction('itemDecide');
-  // Only `pending` changes are reported; the slot's `run` is stable and calls the action's latest `run`.
+function useForwardingAction(action: Action): Action {
   const latest = useRef(action.run);
   useLayoutEffect(() => { latest.current = action.run; });
   const run = useCallback((...args: Parameters<Action['run']>) => latest.current(...args), []);
-  const { pending } = action;
-  useLayoutEffect(() => { onAction({ pending, run }); }, [pending, run, onAction]);
+  return { pending: action.pending, run };
+}
+
+/**
+ * The generation's Kernel action slot for all three VF writes (`itemDecide`, `vfFollowupCreate`, `vfFollowupCancel`).
+ * Keyed by the generation, so a new generation mounts fresh slots with their own `pending`; unmounting the old one makes
+ * the Kernel reject late deliveries from the ended generation (the server write may still finish).
+ */
+function VfActionSlot({ api, onActions }: { api: LifecycleApi; onActions(actions: VfActions): void }) {
+  const decide = useForwardingAction(api.useAction('itemDecide'));
+  const followupCreate = useForwardingAction(api.useAction('vfFollowupCreate'));
+  const followupCancel = useForwardingAction(api.useAction('vfFollowupCancel'));
+  const { pending: decidePending, run: decideRun } = decide;
+  const { pending: createPending, run: createRun } = followupCreate;
+  const { pending: cancelPending, run: cancelRun } = followupCancel;
+  useLayoutEffect(() => {
+    onActions({
+      decide: { pending: decidePending, run: decideRun },
+      followupCreate: { pending: createPending, run: createRun },
+      followupCancel: { pending: cancelPending, run: cancelRun },
+    });
+  }, [decidePending, decideRun, createPending, createRun, cancelPending, cancelRun, onActions]);
   return null;
 }
 
@@ -46,30 +101,29 @@ function withEntry<T>(map: ReadonlyMap<string, T>, itemId: string, value: T | nu
 }
 
 /**
- * The one owner of a VF target's drafts and writes (ADR-0181 decision 4, K6), living in the Round workbench like the Gate
- * write owner. One generation = session, Workspace, Round, request, attempt and access epoch; every read withdrawal bumps
- * the access epoch in the transition that hides VF. A new generation starts empty, and an answer sent in an earlier one is
- * dropped, so it can never recreate a draft, a conflict or a write state. Leaving the Round unmounts this owner, which
- * ends its drafts by construction. Tab switches, the rule drawer and drawer close/reopen keep the generation.
- * The `itemDecide` action belongs to the generation too: `slot` (rendered by the owner's host) mounts one Kernel action per
- * generation, so a request still in flight from an ended generation never locks, settles into or shows as pending in the new one.
- * Reads stay with their per-instance readers; `reads` keys the explicit re-read after an answer.
+ * The one owner of a VF target's drafts, item writes, after-save scan state and follow-up writes (ADR-0181, K6, D1),
+ * living in the Round workbench like the Gate write owner. One generation = session, Workspace, Round, request, attempt
+ * and access epoch; every read withdrawal bumps the access epoch in the transition that hides VF. A new generation starts
+ * empty, and an answer sent in an earlier one is dropped, so it can never recreate a draft, conflict, receipt or write state.
+ * Leaving the Round unmounts this owner, which ends its state by construction. Tab switches, the rule drawer and drawer
+ * close/reopen keep the generation.
  */
 export function useVfWriteController({ api, target, sessionGeneration, workspaceId, epoch, onWithdraw }: {
   api: LifecycleApi; target: VfTarget; sessionGeneration: string; workspaceId: string; epoch: number; onWithdraw(reason: 'hidden'): void;
 }) {
   const key = JSON.stringify([sessionGeneration, workspaceId, target.roundId, target.requestId, target.attemptId, epoch]);
-  const [slot, setSlot] = useState<{ key: string; action: Action } | null>(null);
-  const reportAction = useCallback((reported: Action) => setSlot({ key, action: reported }), [key]);
-  const action = slot?.key === key ? slot.action : null;
-  const pending = action?.pending ?? false;
+  const [slot, setSlot] = useState<{ key: string; actions: VfActions } | null>(null);
+  const reportActions = useCallback((reported: VfActions) => setSlot({ key, actions: reported }), [key]);
+  const actions = slot?.key === key ? slot.actions : null;
+  const pending = actions?.decide.pending ?? false;
+  const followupPending = (actions?.followupCreate.pending ?? false) || (actions?.followupCancel.pending ?? false);
   const [stored, setState] = useState<State>(() => fresh(key));
   if (stored.key !== key) setState(fresh(key));
   const state = stored.key === key ? stored : fresh(key);
   const live = useRef({ key, onWithdraw });
   useLayoutEffect(() => { live.current = { key, onWithdraw }; });
   /** Applies a change only while `forKey` is still the live generation. */
-  const update = (forKey: string, change: (old: State) => State) => setState(old => old.key === forKey ? change(old) : old);
+  const update = useCallback((forKey: string, change: (old: State) => State) => setState(old => old.key === forKey ? change(old) : old), []);
 
   function settle(forKey: string, itemId: string, submitted: VfSubmitted, result: WriteResult, recheckOf?: VfItemWrite) {
     if (live.current.key !== forKey) return;
@@ -82,8 +136,17 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
     }
     if (result.outcome === 'unknown') { update(forKey, old => ({ ...old, writes: withEntry(old.writes, itemId, { result, submitted }) })); return; }
     if (result.outcome === 'ok') {
-      // The saved item stays open; the re-read shows its decided summary. After-save automation belongs to part c.
-      update(forKey, old => ({ ...old, drafts: withEntry(old.drafts, itemId, null), writes: withEntry(old.writes, itemId, null), reads: old.reads + 1 }));
+      update(forKey, old => {
+        const scanId = old.scanSeq + 1;
+        return {
+          ...old,
+          drafts: withEntry(old.drafts, itemId, null),
+          writes: withEntry(old.writes, itemId, null),
+          scanSeq: scanId,
+          postSave: { kind: 'scanning', fromItemId: itemId, scanId, rescanTried: false },
+          reads: old.reads + 1,
+        };
+      });
       return;
     }
     const conflict = vfConflictCode(result);
@@ -120,21 +183,112 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
     }
   }
 
+  function settleFollowup(forKey: string, operation: VfFollowupOperation, result: WriteResult, recheckOf?: VfFollowupWrite) {
+    if (live.current.key !== forKey) return;
+    if (targetGone(result)) { live.current.onWithdraw('hidden'); return; }
+    if (recheckOf && result.outcome === 'forbidden') {
+      update(forKey, old => ({ ...old, followup: { ...recheckOf, refused: result }, reads: old.reads + 1 }));
+      return;
+    }
+    if (result.outcome === 'unknown') {
+      update(forKey, old => ({ ...old, followup: { operation, result } }));
+      return;
+    }
+    if (result.outcome === 'ok') {
+      update(forKey, old => ({ ...old, followup: null, reads: old.reads + 1 }));
+      return;
+    }
+    const code = result.fieldErrors[0]?.code;
+    const reread = result.outcome === 'forbidden'
+      || result.outcome === 'conflict'
+      || (result.outcome === 'invalid' && code !== undefined && FOLLOWUP_REREAD_CODES.has(code))
+      || (result.outcome === 'error' && result.message === 'idempotency_key_reuse');
+    update(forKey, old => ({
+      ...old,
+      followup: { operation, result },
+      reads: reread ? old.reads + 1 : old.reads,
+    }));
+  }
+
+  async function sendFollowup(forKey: string, operation: VfFollowupOperation, start: () => Promise<WriteResult>, recheckOf?: VfFollowupWrite) {
+    try {
+      settleFollowup(forKey, operation, await start(), recheckOf);
+    } catch (cause) {
+      const failure = writeFailure(cause);
+      if (failure) settleFollowup(forKey, operation, failure, recheckOf);
+    }
+  }
+
   const unconfirmed = (itemId: string) => state.writes.get(itemId)?.result.outcome === 'unknown';
+  const followupUnconfirmed = state.followup?.result.outcome === 'unknown';
+  const followupLocked = followupPending || followupUnconfirmed;
+
+  const deleteDraft = useCallback((itemId: string) => {
+    update(key, old => old.drafts.has(itemId) ? { ...old, drafts: withEntry(old.drafts, itemId, null) } : old);
+  }, [key, update]);
+
+  const observeRead = useCallback((pendingCount: number, inTab: boolean) => {
+    if (pendingCount <= 0) return;
+    update(key, old => {
+      if (old.postSave?.kind !== 'settled') return old;
+      if (inTab && !old.postSave.rescanTried) {
+        const scanId = old.scanSeq + 1;
+        return { ...old, scanSeq: scanId, postSave: { kind: 'scanning', fromItemId: old.postSave.itemId, scanId, rescanTried: true } };
+      }
+      if (!old.postSave.completionValid) return old;
+      return { ...old, postSave: { ...old.postSave, completionValid: false } };
+    });
+  }, [key, update]);
+
+  const scanFound = useCallback((scanId: number, nextItemId: string) => {
+    update(key, old => old.postSave?.kind === 'scanning' && old.postSave.scanId === scanId
+      ? { ...old, postSave: { kind: 'moved', itemId: nextItemId } }
+      : old);
+  }, [key, update]);
+
+  const scanEmpty = useCallback((scanId: number, pendingCount: number) => {
+    update(key, old => old.postSave?.kind === 'scanning' && old.postSave.scanId === scanId
+      ? { ...old, postSave: { kind: 'settled', itemId: old.postSave.fromItemId, completionValid: pendingCount === 0, rescanTried: old.postSave.rescanTried } }
+      : old);
+  }, [key, update]);
+
+  const scanFailed = useCallback((scanId: number) => {
+    update(key, old => old.postSave?.kind === 'scanning' && old.postSave.scanId === scanId
+      ? { ...old, postSave: { kind: 'scan_failed', itemId: old.postSave.fromItemId } }
+      : old);
+  }, [key, update]);
+
+  const retryScan = useCallback(() => {
+    update(key, old => {
+      if (old.postSave?.kind !== 'scan_failed') return old;
+      const scanId = old.scanSeq + 1;
+      return { ...old, scanSeq: scanId, postSave: { kind: 'scanning', fromItemId: old.postSave.itemId, scanId, rescanTried: false } };
+    });
+  }, [key, update]);
 
   return {
-    /** This generation's action slot; the owner's host renders it outside any tab or drawer, so both can close freely. */
-    slot: createElement(VfActionSlot, { key, api, onAction: reportAction }),
+    /** This generation's action slots; the owner's host renders it outside any tab or drawer, so both can close freely. */
+    slot: createElement(VfActionSlot, { key, api, onActions: reportActions }),
     pending,
     reads: state.reads,
+    postSave: state.postSave,
+    followup: state.followup,
+    followupPending,
+    followupUnconfirmed,
+    followupLocked,
     draft: (itemId: string): VfDraft | undefined => state.drafts.get(itemId),
     setDraft(itemId: string, draft: VfDraft) { update(key, old => ({ ...old, drafts: withEntry(old.drafts, itemId, draft) })); },
-    deleteDraft(itemId: string) { update(key, old => old.drafts.has(itemId) ? { ...old, drafts: withEntry(old.drafts, itemId, null) } : old); },
+    deleteDraft,
     write: (itemId: string): VfItemWrite | null => state.writes.get(itemId) ?? null,
     unconfirmed,
+    observeRead,
+    scanFound,
+    scanEmpty,
+    scanFailed,
+    retryScan,
     /** Sends a new decision unless a write is in flight or this item's last write is unconfirmed. */
     submit(itemId: string, choice: VfChoice, reason: string, options: { expectedVersion: number; binding: VfBinding }) {
-      if (!action || pending || unconfirmed(itemId)) return;
+      if (!actions || pending || unconfirmed(itemId)) return;
       const submitted: VfSubmitted = { choice, reason, expectedVersion: options.expectedVersion, binding: options.binding };
       update(key, old => ({ ...old, writes: withEntry(old.writes, itemId, null) }));
       const { binding } = options;
@@ -144,7 +298,7 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
         membershipDigest: binding.membershipDigest, evidenceDigest: binding.evidenceDigest, ruleDigest: binding.ruleDigest,
         expectedVersion: options.expectedVersion, choice, reason: reason.trim(),
       };
-      const { run } = action;
+      const { run } = actions.decide;
       void send(key, itemId, submitted, () => run(payload));
     },
     /** Re-sends the item's failed or unconfirmed request: same idempotency key, same body. */
@@ -154,11 +308,41 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
       if (!write || !resend) return;
       void send(key, itemId, write.submitted, resend, write.result.outcome === 'unknown' ? write : undefined);
     },
-    /** The reviewer opened another item: answered failures end; unconfirmed writes stay until their retry settles. */
-    dismiss() {
+    /** Creates a follow-up request (`apply` with `decisionSetDigest`, or `remerge` without it). */
+    createFollowup(input: VfFollowupCreateInput) {
+      if (!actions || followupLocked) return;
+      update(key, old => old.followup ? { ...old, followup: null } : old);
+      const payload = input.kind === 'apply'
+        ? { requestId: target.requestId, kind: 'apply', verdictRevision: input.verdictRevision, decisionSetDigest: input.decisionSetDigest }
+        : { requestId: target.requestId, kind: 'remerge', verdictRevision: input.verdictRevision };
+      const { run } = actions.followupCreate;
+      void sendFollowup(key, { op: 'create', kind: input.kind }, () => run(payload));
+    },
+    /** Cancels an open follow-up request with a trimmed one-line reason. */
+    cancelFollowup(followupId: string, reason: string) {
+      if (!actions || followupLocked) return;
+      update(key, old => old.followup ? { ...old, followup: null } : old);
+      const { run } = actions.followupCancel;
+      void sendFollowup(key, { op: 'cancel', followupId }, () => run({ followupId, reason: reason.trim() }));
+    },
+    /** Re-sends the failed or unconfirmed follow-up request: same idempotency key, same body. */
+    retryFollowup() {
+      const current = state.followup;
+      const resend = current?.result.retry;
+      if (!current || !resend || followupPending) return;
+      void sendFollowup(key, current.operation, resend, current.result.outcome === 'unknown' ? current : undefined);
+    },
+    /** Clears an answered follow-up notice when starting a fresh confirmation (never drops an unconfirmed write). */
+    clearFollowup() {
+      update(key, old => old.followup && old.followup.result.outcome !== 'unknown' ? { ...old, followup: null } : old);
+    },
+    /** The reviewer opened a row: answered failures end; unconfirmed writes stay; `postSave` stays on the same item (C5). */
+    dismiss(nextItemId?: string) {
       update(key, old => {
         const writes = new Map([...old.writes].filter(([, write]) => write.result.outcome === 'unknown'));
-        return writes.size === old.writes.size ? old : { ...old, writes };
+        const keepPostSave = nextItemId !== undefined && postSaveItemId(old.postSave) === nextItemId;
+        const postSave = keepPostSave ? old.postSave : null;
+        return writes.size === old.writes.size && postSave === old.postSave ? old : { ...old, writes, postSave };
       });
     },
   };

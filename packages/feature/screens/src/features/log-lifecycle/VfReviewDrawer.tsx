@@ -1,27 +1,11 @@
 import { useId, useState, type FormEvent } from 'react';
-import { Button, Callout, DecisionReasonField, FieldList, FieldRow, RadioGroup, RadioGroupItem, StatusBadge, requiredDecisionReasonError, useImeEnterGuard } from '@ap/ui';
+import { Button, Callout, DecisionReasonField, FieldList, FieldRow, RadioGroup, RadioGroupItem, StatusBadge, useImeEnterGuard } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { WriteResult } from './contracts';
 import { Disclosure, WriteError } from './presentation';
-import { sameVfBinding, vfConflictCode } from './VfReviewConflict';
+import { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError } from './VfReviewConflict';
 import { vfCopy as copy } from './VfReview.messages';
-import { VF_REASON_MAX_LENGTH } from '@ap/feature-shared';
 import { VF_CHOICES, type VfBinding, type VfChoice, type VfConflictCode, type VfDecision, type VfDetail, type VfDraft, type VfRow } from './VfReview.types';
-
-const CONTROL_OR_LINE_BREAK = /[\p{Cc}\p{Zl}\p{Zp}]/u;
-
-/** The server counts the trimmed reason in Unicode code points (`vfHumanReason`), not UTF-16 units as HTML `maxLength` would. */
-function reasonTooLong(value: string): boolean {
-  return [...value.trim()].length > VF_REASON_MAX_LENGTH;
-}
-
-function reasonValidationError(value: string): string | undefined {
-  const required = requiredDecisionReasonError(value);
-  if (required) return required;
-  if (CONTROL_OR_LINE_BREAK.test(value)) return copy.reasonMalformed;
-  if (reasonTooLong(value)) return copy.reasonTooLong(VF_REASON_MAX_LENGTH);
-  return undefined;
-}
 
 function activeConflict(item: VfDetail, draft: VfDraft | undefined): VfConflictCode | null {
   if (!draft) return null;
@@ -106,7 +90,7 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
   const input: VfDraft = draft ?? { choice: '', reason: '', baseVersion: version, baseBinding: item.binding ?? null };
   const showForm = itemDecidable && !conflict && (!!draft || !item.currentDecision);
   const choiceError = checked && !input.choice;
-  const reasonError = reasonValidationError(input.reason);
+  const reasonError = vfReasonValidationError(input.reason);
   // An unconfirmed write is shown (with its retry) by the write owner's status region, not here.
   const nonConflictError = writeResult && writeResult.outcome !== 'ok' && writeResult.outcome !== 'unknown' && !vfConflictCode(writeResult) ? writeResult : null;
   const roundClosedError = nonConflictError?.outcome === 'invalid' && nonConflictError.fieldErrors[0]?.code === 'round_closed';
@@ -188,7 +172,7 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
         {choiceError ? <p id={`${formId}-choice-error`} role="alert" className="text-xs text-text-danger-label">{copy.selectDecision}</p> : null}
       </fieldset>
       <DecisionReasonField kind="judgment" id={`${formId}-reason`} value={input.reason} disabled={locked}
-        onChange={reason => updateDraft({ reason })} error={checked || reasonTooLong(input.reason) ? reasonError : undefined} messages={{ reasonLabel: copy.reasonOneLine }} />
+        onChange={reason => updateDraft({ reason })} error={checked || vfReasonTooLong(input.reason) ? reasonError : undefined} messages={{ reasonLabel: copy.reasonOneLine }} />
       {failure}
       <Button type="submit" size="toolbar" variant="primary" className="w-full" disabled={locked}>{pending ? copy.saving : copy.save}</Button>
     </form> : null}

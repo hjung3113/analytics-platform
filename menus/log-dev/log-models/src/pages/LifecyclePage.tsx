@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type SyntheticEvent } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PlatformLink, useEndpointRefreshEpoch, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useTimeNotation, type PageProps } from '@ap/kernel';
 import { defineEndpoint, type AuditEvent, type EndpointSpec, isAnswered } from '@ap/contracts';
@@ -25,20 +25,22 @@ function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> 
   ] } : params;
   const spec = endpoints[name] ?? lookupEndpoints[name];
   if (!spec) throw new Error(`Unknown lifecycle read: ${name}`);
-  // Protected reads run on a per-instance query (the #1815 A3 mechanism): each mount (drawer open, page, list) starts with no
-  // prior result and shows only what that instance itself received, so a cached body never outlives a close or a revoked
-  // right, also offline (a paused re-read of a shared key would show the old answer as `done`). Write invalidation still
-  // re-reads through the endpoint refresh epoch. Every other read stays on the shared menu query.
+  // Protected reads run on a per-instance query (the #1815 A3 mechanism): each mount (drawer open, page, list), endpoint
+  // refresh epoch (#3477) and retry keys a new query instance so a cached body never outlives a close, invalidation or
+  // revoked right — including when a refetch pauses offline (TanStack keeps `data` with `fetchStatus: 'paused'`).
+  // Every other read stays on the shared menu query.
   const gated = PROTECTED_READS.has(name);
   const shared = useMenuQuery(spec, projected, enabled && !gated);
   const { ready, fetch } = useMenuFetch(spec);
   const epoch = useEndpointRefreshEpoch(gated ? [spec.id] : []);
-  const own = usePlatformQuery(signal => fetch(projected, signal), { pageInputs: [spec.id, projected], enabled: enabled && gated && ready, refreshEpoch: epoch });
+  const [retryCount, setRetryCount] = useState(0);
+  const retryOwn = useCallback(() => setRetryCount(count => count + 1), []);
+  const own = usePlatformQuery(signal => fetch(projected, signal), { pageInputs: [spec.id, projected, epoch, retryCount], enabled: enabled && gated && ready });
   const query = gated ? own : shared;
   // Within one instance a re-read (retry, write refresh) never shows the prior answer either: a revoked right must not re-show it.
   const response = gated && query.status === 'refreshing' ? undefined : query.response;
   const answered = response ? isAnswered(response.outcome) : false;
-  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: query.completedAt, data: response?.data as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: query.refetch };
+  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: query.completedAt, data: response?.data as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
 }
 function useAction(name: string): Action {
   const spec = actions[name];
