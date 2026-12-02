@@ -17,7 +17,8 @@
 //     (it would become a regex filter)                    → all
 //   every other path (product code, helpers, config, docs) → needs nothing; main push runs every spec after the merge
 // A PR selection's shard count comes from its estimated test time (#3471): test calls counted statically in each spec × that file's seconds a test
-// (apps/platform-e2e/shard-weights.json). It is an estimate: tests generated in a loop count once, and the budget's margin covers that.
+// (apps/platform-e2e/shard-weights.json). The count is an estimate calibrated on the observed suite (see TEST_CALL below); the budget's margin
+// is its only allowance. An invalid weights file fails the estimate, so the PR runs the full suite.
 // Uncomputable/empty diffs, full=true and non-PR events use the full matrix.
 // Fail-safe: an exception (the time estimate included) prints e2e=all e2e_base_path=true e2e_shards=[1,2,3,4,5,6,7,8] e2e_total=8 and exits 0 (stderr says why).
 // If the job itself fails the outputs are empty and ci.yml treats empty as "run everything".
@@ -30,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { changedFiles } from './classify-changes.mjs';
+import { readWeights } from './lib/shard-weights.mjs';
 
 const SPEC_DIR = 'apps/platform-e2e/tests';
 const SPEC = /^apps\/platform-e2e\/tests\/([^/]+\.spec\.ts)$/;
@@ -40,14 +42,16 @@ const E2E_TEST_FILE = /^apps\/platform-e2e\/tests\/.*\.(?:spec|test)\.[cm]?[jt]s
 // Playwright reads positional arguments as regexes. Allow plain names starting with a letter or digit.
 // `.` can over-match; other regex metacharacters or line breaks could miss a file or inject output lines.
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.spec\.ts$/;
-const WEIGHTS_FILE = 'apps/platform-e2e/shard-weights.json';
-// A static count of test calls in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`.
+// A static count of test calls in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`. Calibrated on the observed
+// suite, not exact: a loop or `.each` that registers many tests on one line counts once, and nothing bounds that
+// (contract-chart.spec.ts:309–310, features-admin.spec.ts:45–53,83–91). There is no parser for it by design.
 const TEST_CALL = /\btest(?:\.(?:only|skip|fixme|fail|slow))?\s*\(/g;
 
 const FULL_SHARDS = 8;
-// #3471: estimated test time one shard of a PR selection may get. The shard job's timeout is 30 minutes, and CI is slower per test than the
-// weights (measured on one worker): #3469's 13 specs (329 tests) estimate at about 30 minutes, and its single shard passed 276 tests before it
-// was cancelled at 30 minutes, setup included. Ten minutes of estimate leaves a wide margin for setup and for that slower pace.
+// #3471: estimated test time one shard of a PR selection may get, 600 s, chosen from #3469's numbers. The shard job's timeout is 30 minutes, and
+// CI is slower per test than the weights (measured on one worker): #3469's 13 specs (329 tests) estimate at about 30 minutes, and its single
+// shard passed 276 tests before it was cancelled at 30 minutes, setup included. The margin covers setup, that slower pace and the uncounted
+// generated tests above.
 export const SHARD_BUDGET_SECONDS = 600;
 // A PR fail-safe 'all' runs its eight shards three at a time, so it stays inside the PR runner budget (.github/ci-budget.json).
 export const PR_ALL_PARALLEL = 3;
@@ -97,7 +101,7 @@ export function select({ event, files, fullInput, exists, estimate }) {
   const base = String(basePath);
   if (names.length > 0) {
     const seconds = estimateOrNaN(names, estimate);
-    if (!Number.isFinite(seconds) || seconds < 0) return { ...ALL };
+    if (!usableSeconds(seconds)) return { ...ALL };
     const total = Math.min(FULL_SHARDS, Math.max(1, Math.ceil(seconds / SHARD_BUDGET_SECONDS)));
     return { e2e: names.join(' '), e2e_base_path: base, ...matrix(total) };
   }
@@ -105,28 +109,33 @@ export function select({ event, files, fullInput, exists, estimate }) {
   return { ...NONE };
 }
 
-// A throwing estimate reads as an unusable number, so that `select` stays a decision without a catch-all per call site.
+const usableSeconds = (seconds) => Number.isFinite(seconds) && seconds >= 0;
+
 function estimateOrNaN(names, estimate) {
   try { return estimate(names); } catch { return Number.NaN; }
 }
 
-/** Estimated test time of `names` in seconds: the spec's test calls × its seconds a test (`files[name] ?? default` in the weights file). Throws when a file is unreadable. */
+/** Estimated test time of `names` in seconds: the spec's test calls × its seconds a test (`files[name] ?? default` in the weights file). Throws when a file is unreadable or the weights are invalid. */
 export function estimateSeconds(names, cwd) {
-  const { default: defaultWeight, files } = JSON.parse(readFileSync(join(cwd, WEIGHTS_FILE), 'utf8'));
+  const { default: defaultWeight, files } = readWeights(cwd);
   return names.reduce((seconds, name) => {
     const calls = readFileSync(join(cwd, SPEC_DIR, name), 'utf8').match(TEST_CALL)?.length ?? 0;
     return seconds + calls * (files[name] ?? defaultWeight);
   }, 0);
 }
-export function run(env, cwd) {
+export function run(env, cwd, { stderr = process.stderr, exists = (name) => existsSync(join(cwd, SPEC_DIR, name)), estimateWith = estimateSeconds } = {}) {
   const event = env.EVENT;
-  const exists = (name) => existsSync(join(cwd, SPEC_DIR, name));
   let files = null;
   if (event === 'pull_request') files = changedFiles({ event, base: env.BASE, head: env.HEAD }, cwd);
-  // `select` turns a failed estimate into 'all'; the reason is kept for the message below.
+  // `select` turns an estimate that throws or returns no usable number into 'all'; the value or message is kept for the line below.
+  // `select` asks for the estimate only after every changed spec name is known safe, so a set `estimateWhy` with an 'all' result is its cause.
   let estimateWhy = null;
   const estimate = (names) => {
-    try { return estimateSeconds(names, cwd); } catch (error) { estimateWhy = error.message; throw error; }
+    try {
+      const seconds = estimateWith(names, cwd);
+      if (!usableSeconds(seconds)) estimateWhy = String(seconds);
+      return seconds;
+    } catch (error) { estimateWhy = error.message; throw error; }
   };
   const result = select({ event, files, fullInput: env.FULL_INPUT, exists, estimate });
   if (result.e2e === 'all' && env.FULL_INPUT !== 'true') {
@@ -135,26 +144,28 @@ export function run(env, cwd) {
     else if (files === null) why = 'changed files unknown (base missing or git failed)';
     else if (files.length === 0) why = 'empty diff';
     else if (estimateWhy !== null) why = `the time estimate failed (${estimateWhy})`;
-    process.stderr.write(`select-e2e: all because of ${why}\n`);
+    stderr.write(`select-e2e: all because of ${why}\n`);
   }
   return { result, files };
 }
 
-function main() {
+export function main({ env = process.env, cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr, exists } = {}) {
   let result = { ...ALL };
   let files = null;
   try {
-    ({ result, files } = run(process.env, process.cwd()));
+    ({ result, files } = run(env, cwd, { stderr, exists }));
   } catch (error) {
+    stderr.write(`select-e2e: ${error.stack ?? error}\n`);
     result = { ...ALL };
   }
-  if (files) process.stdout.write(`changed files:\n${files.join('\n')}\n`);
-  const isPr = process.env.EVENT === 'pull_request';
+  if (files) stdout.write(`changed files:\n${files.join('\n')}\n`);
+  const isPr = env.EVENT === 'pull_request';
   const parallel = e2eParallel({ isPr, e2e: result.e2e, total: Number(result.e2e_total) });
   const text = Object.entries({ ...result, e2e_parallel: String(parallel), e2e_kit: String(!isPr) }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
-  process.stdout.write(text);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, text);
+  stdout.write(text);
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, text);
 }
+
 
 function selfTest() {
   let bad = 0;
@@ -182,7 +193,7 @@ function selfTest() {
     'apps/platform-e2e/tests-real/console.admin.real.spec.ts', 'apps/platform-e2e/tests-kit/kit.spec.ts', 'README.md', '.agents/conductor/PROFILE.md',
   ]) check(`none: PR ${f}`, pr([f]), NONEV);
   check('none: PR code + helper + docs', pr(['packages/sdk/ui/src/a.tsx', `${T}support.ts`, 'a.md']), NONEV);
-  // Spec changes: only the changed specs, one shard.
+  // Spec changes: only the changed specs, on as many shards as their estimated test time needs (one for a small selection).
   check('spec: one existing spec', pr([`${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
   check('spec: with product code', pr(['menus/mars/hw-time/src/a.ts', `${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
   check('spec: several, sorted, deduplicated', pr([`${T}hw-time.spec.ts`, `${T}contract-board.spec.ts`, `${T}hw-time.spec.ts`]), sub('contract-board.spec.ts hw-time.spec.ts'));
@@ -236,7 +247,7 @@ function selfTest() {
     check(`push: ${f} → all`, push([f]), ALLV);
   }
   check('push: baseline unknown (null) → all', push(null), ALLV);
-  // Parallelism: push and dispatch run the whole matrix; a PR selection one shard; a PR fail-safe all at most PR_ALL_PARALLEL.
+  // Parallelism: push and dispatch run the whole matrix; a PR selection as many shards at once as it has, at most PR_ALL_PARALLEL; a PR fail-safe all at most PR_ALL_PARALLEL.
   check('parallel: push', e2eParallel({ isPr: false, e2e: 'all' }), FULL_SHARDS);
   check('parallel: PR selection', e2eParallel({ isPr: true, e2e: 'hw-time.spec.ts' }), 1);
   check('parallel: PR none', e2eParallel({ isPr: true, e2e: 'none' }), 1);
@@ -265,7 +276,17 @@ function selfTest() {
     const spec = commit('spec', [`${T}hw-time.spec.ts`]);
     const code = commit('code', ['packages/sdk/kernel/src/a.ts']);
     const del = commit('delete', [], [`${T}eqv.spec.ts`]);
-    const r = (env) => run(env, dir).result;
+    const r = (env, deps) => run(env, dir, deps).result;
+    // Captures what a run or a CLI call writes to stderr, one string per call.
+    const errs = [];
+    const stderr = { write: (text) => { errs.push(text); return true; } };
+    const err = () => errs.pop();
+    // A CLI call with the given dependencies; returns its stdout and the line stderr got.
+    const cli = (env, deps) => {
+      const out = [];
+      main({ env, cwd: dir, stdout: { write: (text) => { out.push(text); return true; } }, stderr, ...deps });
+      return { out: out.join(''), err: errs.pop() };
+    };
     check('git pr: docs range → none', r({ EVENT: 'pull_request', BASE: base, HEAD: docs }), NONEV);
     check('git pr: spec range', r({ EVENT: 'pull_request', BASE: docs, HEAD: spec }), sub('hw-time.spec.ts'));
     check('git pr: code range → none', r({ EVENT: 'pull_request', BASE: spec, HEAD: code }), NONEV);
@@ -294,6 +315,30 @@ function selfTest() {
     check('git pr: estimate failure → all', r({ EVENT: 'pull_request', BASE: big, HEAD: noWeights }), ALLV);
     check('git dispatch: needs no git', run({ EVENT: 'workflow_dispatch', FULL_INPUT: 'true' }, join(dir, 'does-not-exist')).result, ALLV);
     check('git pr: not a repository → all', run({ EVENT: 'pull_request', BASE: base, HEAD: spec }, tmpdir()).result, ALLV);
+    // #3471: both scripts check the weights before using them. A bad entry makes the estimate fail, so the PR runs the full suite
+    // (eight shards, three at a time), and stderr names the entry. The spec has two test calls, so its weight is used.
+    const CALLS = `${"test('t', async () => {});\n".repeat(2)}`;
+    for (const [label, json, why, got] of [
+      ['default = 1e400', '{"default":1e400,"files":{}}', '"default" must be a finite number > 0', 'Infinity'],
+      ['default = "x"', '{"default":"x","files":{}}', '"default" must be a finite number > 0', 'x'],
+      ['default = 0', '{"default":0,"files":{}}', '"default" must be a finite number > 0', '0'],
+      ['default = -1', '{"default":-1,"files":{}}', '"default" must be a finite number > 0', '-1'],
+      ['a files value of -250', '{"default":3,"files":{"late.spec.ts":-250}}', 'files["late.spec.ts"] must be a finite number > 0', '-250'],
+      ['files is an array', '{"default":3,"files":[]}', '"files" must be a plain object', null],
+    ]) {
+      const bad = commit(`bad weights: ${label}`, [weights, `${T}late.spec.ts`], [], { [weights]: json, [`${T}late.spec.ts`]: CALLS });
+      check(`weights: ${label} → all`, r({ EVENT: 'pull_request', BASE: noWeights, HEAD: bad }, { stderr }), ALLV);
+      check(`weights: ${label} → the estimate failed and names the entry`, err(), `select-e2e: all because of the time estimate failed (${weights}: ${why}${got === null ? '' : `, got ${got}`})\n`);
+    }
+    // An estimate that returns no usable number is an estimate failure, not an unsafe spec name.
+    for (const [label, value] of [['NaN', Number.NaN], ['Infinity', Number.POSITIVE_INFINITY], ['-1', -1]]) {
+      check(`estimate ${label} → all`, r({ EVENT: 'pull_request', BASE: docs, HEAD: spec }, { stderr, estimateWith: () => value }), ALLV);
+      check(`estimate ${label} → the reason is the estimate`, err(), `select-e2e: all because of the time estimate failed (${value})\n`);
+    }
+    // An exception that escapes run() keeps its diagnostic: the full matrix, and the stack on stderr.
+    const escaped = cli({ EVENT: 'pull_request', BASE: docs, HEAD: spec }, { exists: () => { throw new Error('injected exists failure'); } });
+    check('exception: escaping run() → the full matrix', escaped.out.trim().split('\n').slice(0, 4).join('\n'), 'e2e=all\ne2e_base_path=true\ne2e_shards=[1,2,3,4,5,6,7,8]\ne2e_total=8');
+    check('exception: escaping run() → the stack on stderr', /^select-e2e: Error: injected exists failure\n\s+at [\s\S]*\n$/.test(escaped.err), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

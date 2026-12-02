@@ -274,7 +274,7 @@ test('PR job graph stays within the CI runner slot budget', () => {
     { code: 'true', server: 'true', e2e: 'contract-board.spec.ts contract-shell.spec.ts', e2e_parallel: String(e2eParallel({ isPr: true, e2e: 'contract-board.spec.ts', total: 8 })) },
   ];
   for (const outputs of scenarios) assertPrBudget(jobs, budget.maxParallelPrJobs, outputs);
-  // #3355: a PR selection runs one E2E shard beside the workspace jobs; the fail-safe 'all' and a failed changes job run three at a time.
+  // #3355, #3471: a PR selection runs its shards (one for a small selection) beside the workspace jobs; the fail-safe 'all' and a failed changes job run three at a time.
   const selection = { code: 'true', server: 'true', e2e: 'contract-shell.spec.ts', e2e_parallel: '1' };
   const failSafe = { code: 'true', server: 'true', e2e: 'all', e2e_shards: '[1,2,3,4,5,6,7,8]', e2e_parallel: '3' };
   assert.equal(prSlots(jobs, failSafe) - prSlots(jobs, selection), 2);
