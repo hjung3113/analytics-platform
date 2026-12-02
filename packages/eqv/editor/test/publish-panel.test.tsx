@@ -89,7 +89,7 @@ it('publishes the computed plan and shows the receipt and the host failure', asy
   await waitFor(() => expect(publishButton().getAttribute('aria-disabled')).toBe('false'));
   fireEvent.click(publishButton());
   await waitFor(() => expect(publishStatus().textContent).toBe('bindings 저장 실패: 400'));
-  expect(onPublish).toHaveBeenCalledWith(expect.objectContaining({ problems: [], bindings: expect.objectContaining({ equipmentId: 'eq-synth-01' }) }));
+  expect(onPublish).toHaveBeenCalledWith(expect.objectContaining({ problems: [], bindings: expect.objectContaining({ equipmentId: 'eqsynth01' }) }));
   rerender(<PublishPanel {...props({ onPublish, publishing: true })} />);
   expect(publishStatus().textContent).toBe('게시 중…');
   rerender(<PublishPanel {...props({ onPublish, receipt: { mappingHash: 'sha256:' + 'ab'.repeat(32), effectiveFrom: '2026-01-01T10:30:00.000' } })} />);

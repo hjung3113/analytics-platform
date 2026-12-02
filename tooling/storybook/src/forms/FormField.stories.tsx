@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
+import { isEquipmentId } from '@ap/contracts';
 import { Checkbox, FieldLabel, FormField, Input, Label, LineErrorList, RequiredMark, Textarea, validateLines } from '@ap/ui';
 import { guidedPage } from '../guidance';
 
@@ -10,7 +11,7 @@ import { guidedPage } from '../guidance';
 const meta = {
   title: '폼/폼 필드',
   component: FormField,
-  args: { label: '설비 ID', hint: '예: EQ-0142', children: control => <Input {...control} defaultValue="EQ-0142" /> },
+  args: { label: '설비 ID', hint: '예: EQ0142', children: control => <Input {...control} defaultValue="EQ0142" /> },
   argTypes: { children: { control: false } },
   decorators: [Story => <div className="w-80"><Story /></div>],
   parameters: {
@@ -34,7 +35,7 @@ export const Default: Story = {};
 export const Required: Story = { args: { required: true, tip: '설비 대장에 등록된 ID' } };
 
 /** 제출 뒤 오류: 도움말은 남고 그 아래 오류가 더해지며 입력 테두리가 danger가 된다. */
-export const WithError: Story = { args: { required: true, error: '등록되지 않은 설비 ID입니다.', children: control => <Input {...control} defaultValue="EQ-9999" /> } };
+export const WithError: Story = { args: { required: true, error: '등록되지 않은 설비 ID입니다.', children: control => <Input {...control} defaultValue="EQ9999" /> } };
 
 /** `FieldLabel`·`RequiredMark`·`Label`: 필수 표식 두 모양(`*`, «· 필수»), 구역 라벨(`appearance="section"`), 체크박스 옆 기본 `Label`. */
 export const Labels: Story = {
@@ -48,9 +49,10 @@ export const Labels: Story = {
 };
 
 // One equipment ID per line; at most 4 lines.
-const rule = (line: string) => (/^EQ-\d{4}$/.test(line.trim()) ? null : '설비 ID 형식(EQ-0000)이 아닙니다.');
+const rule = (line: string) => (isEquipmentId(line.trim()) ? null : '설비 ID는 영문·숫자 10자 이내여야 합니다.');
 function BulkIds() {
-  const [text, setText] = useState('EQ-0142\nEQ-14\nEQ-0408\nEQ-04O8\nEQ-0604');
+  // `EQ_0408` breaks the contract rule (`_`), so line 3 shows the format error; the other lines are valid ids.
+  const [text, setText] = useState('EQ0142\nEQ14\nEQ_0408\nEQ04O8\nEQ0604');
   const errors = validateLines(text, rule, { maxLines: 4, maxLinesMessage: '최대 4행까지 입력할 수 있습니다.' });
   // The list is a <ul>, so it sits after the field and joins the input's description through `describedBy`.
   return <div className="grid gap-1.5">

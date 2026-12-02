@@ -142,7 +142,7 @@ describe('saved panel instances (#2760)', () => {
   it('round-trips a held raw table and its output-only source the way HW Time saves them', () => {
     const hwTime = { version: 1, instances: [
       { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
-        inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] } }] },
+        inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }] },
       { id: 'held-source', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [{ key: 'motionEquipment', dimension: 'equipmentId', shape: 'set' }] },
     ] };
     const draft = { ...menuDraft, panels: JSON.parse(JSON.stringify(hwTime)) };

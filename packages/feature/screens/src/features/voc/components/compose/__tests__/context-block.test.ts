@@ -47,17 +47,17 @@ describe('VOC screen context attachment', () => {
 
   it.each([
     [63, 2045, false],
-    [64, 2074, true],
+    [64, 2073, true],
   ])('attaches a link or a visible notice for %i selected equipment', (count, length, tooLong) => {
     const context = freezeVocContext({
       route: { menu: registry.menus[0], params: {}, viaAlias: false },
       platformScreen: null, registry, page: [], lang: 'ko', axes: [], asOf: '',
-      // Synthetic deployment prefix makes these the issue's exact 2,045/2,074-character links.
-      absoluteUrl: (path: string) => `https://app.test/${'p'.repeat(109)}${path}`,
+      // Synthetic deployment prefix keeps the 63-equipment link at the issue's 2,045 characters (64 is 2,073 after the shorter IDs of #3448).
+      absoluteUrl: (path: string) => `https://app.test/${'p'.repeat(172)}${path}`,
       global: {
         ...emptyGlobal,
         from: '2026-10-20T09:00:00', to: '2026-10-23T18:00:00', lineNames: ['L1'],
-        selection: Array.from({ length: count }, (_, i) => `EQ-${String(i + 1).padStart(4, '0')}`),
+        selection: Array.from({ length: count }, (_, i) => `EQ${String(i + 1).padStart(4, '0')}`),
       },
     });
     expect(context.href).toHaveLength(length);

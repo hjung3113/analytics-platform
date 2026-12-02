@@ -1268,7 +1268,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     const initial = {
       roomNames: ['PHOTO', 'ETCH'],
       condition: { stgroup: ['Etch-A'] } as GlobalContext['condition'],
-      selection: Array.from({ length: 12 }, (_, i) => `EQ-${i}`),
+      selection: Array.from({ length: 12 }, (_, i) => `EQ${i}`),
       lotIds: ['LOT-1'],
       ppid: 'PP-9',
       recipeIds: ['RCP-1'],

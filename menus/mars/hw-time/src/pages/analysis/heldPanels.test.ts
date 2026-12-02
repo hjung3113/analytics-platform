@@ -6,7 +6,7 @@ import { buildSavedPanels, heldOf, heldSourceFor, isHeldSource, keepHeld, panelA
 const equipment = { key: 'motionEquipment', dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' } as const;
 const source = (id: string, outputs: PanelInstance['outputs'] = [equipment]): PanelInstance => ({ id, source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs });
 const declared = (id: string, inputs: PanelInstance['inputs'] = []): PanelInstance => ({ id, source: { kind: 'declared', panel: id }, inputs, outputs: [] });
-const hold = (from: string, value: AnalysisSelection = { shape: 'set', values: ['MEM-PHOTO-0105'] }, key = 'motionEquipment') =>
+const hold = (from: string, value: AnalysisSelection = { shape: 'set', values: ['PHOTO0105'] }, key = 'motionEquipment') =>
   ({ key, from, mode: 'hold' as const, value });
 const custom = (added: PanelInstance[], sources: PanelInstance[] = []): PanelConfiguration => ({ kind: 'custom', added: added.map(instance => ({ slot: instance.id, instance })), sources });
 
@@ -39,7 +39,7 @@ describe('buildSavedPanels', () => {
 
 describe('panelAdditionOverflows', () => {
   const full = (count: number) => Array.from({ length: count }, (_, index) => declared(`panel-${index}`));
-  const holding: AddIntent = { mode: 'hold', held: { motionEquipment: { shape: 'set', values: ['MEM-PHOTO-0105'] } } };
+  const holding: AddIntent = { mode: 'hold', held: { motionEquipment: { shape: 'set', values: ['PHOTO0105'] } } };
   it('tells before a hold would pass the saved panel limit, counting a new source', () => {
     expect(panelAdditionOverflows(custom(full(PANEL_INSTANCES_MAX - 2)), 4, 'table', holding)).toBe(false);
     expect(panelAdditionOverflows(custom(full(PANEL_INSTANCES_MAX - 1)), 4, 'table', holding)).toBe(true);
@@ -90,7 +90,7 @@ describe('heldOf', () => {
   const kept = source('held-source');
   it('reads the held equipment with the dimension of the saved source output', () => {
     expect(heldOf(declared('table', [hold('held-source.motionEquipment')]), [kept])).toEqual({
-      held: { motionEquipment: { dimension: EQUIPMENT_SELECTION_DIMENSION, selection: { shape: 'set', values: ['MEM-PHOTO-0105'] } } }, unread: false, count: 1,
+      held: { motionEquipment: { dimension: EQUIPMENT_SELECTION_DIMENSION, selection: { shape: 'set', values: ['PHOTO0105'] } } }, unread: false, count: 1,
     });
   });
   it.each([
@@ -110,7 +110,7 @@ describe('heldOf', () => {
 });
 
 describe('withAdded: the same panel twice (#2862 ②)', () => {
-  const holding: AddIntent = { mode: 'hold', held: { motionEquipment: { shape: 'set', values: ['MEM-PHOTO-0105'] } } };
+  const holding: AddIntent = { mode: 'hold', held: { motionEquipment: { shape: 'set', values: ['PHOTO0105'] } } };
   const following = declared('table');
   const heldTable = (id: string) => ({ ...declared('table', [hold('held-source.motionEquipment')]), id });
   const slots = (config: PanelConfiguration | null) => config?.kind === 'custom' ? config.added.map(panel => [panel.slot, panel.instance.inputs.map(input => input.mode).join()]) : [];

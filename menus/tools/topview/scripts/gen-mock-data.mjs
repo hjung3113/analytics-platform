@@ -15,9 +15,9 @@ export const hashHex = (hash) => {
 };
 const json = (path) => JSON.parse(readFileSync(resolve(fixtures, path), 'utf8'));
 
-const bindings = json('onboarding/bindings/eq-synth-01.bindings.json');
+const bindings = json('onboarding/bindings/eqsynth01.bindings.json');
 const mappings = bindings.bindings.map(({ mappingHash }) =>
-  json(`onboarding/mappings/eq-synth-01/${hashHex(mappingHash)}.mapping.json`));
+  json(`onboarding/mappings/eqsynth01/${hashHex(mappingHash)}.mapping.json`));
 const constant = (name, type, value) => `export const ${name}: ${type} = ${JSON.stringify(value, null, 2)};\n`;
 
 export const render = () => [

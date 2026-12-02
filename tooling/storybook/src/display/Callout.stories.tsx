@@ -6,7 +6,7 @@ import { guidedPage } from '../guidance';
 const meta = {
   title: '표시/Callout',
   component: Callout,
-  args: { tone: 'amber', title: '측정값 일부 누락', children: 'EQ-0207의 11-06~11-07 가동률이 수집되지 않아 평균에서 뺐습니다.' },
+  args: { tone: 'amber', title: '측정값 일부 누락', children: 'EQ0207의 11-06~11-07 가동률이 수집되지 않아 평균에서 뺐습니다.' },
   decorators: [Story => <div className="w-[480px]"><Story /></div>],
   parameters: {
     docs: {

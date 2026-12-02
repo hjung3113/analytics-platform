@@ -12,8 +12,8 @@ describe('equipment-master export params', () => {
   const filter: EquipmentFilter = { q: 'etch' };
 
   it('carries the page filters, ids and the table sort for a selection export', () => {
-    expect(exportParams(filter, { scope: { kind: 'selected', ids: ['MEM-PHOTO-0103', 'MEM-ETCH-0102'] }, sorting }))
-      .toEqual({ q: 'etch', ids: ['MEM-PHOTO-0103', 'MEM-ETCH-0102'], sorting });
+    expect(exportParams(filter, { scope: { kind: 'selected', ids: ['PHOTO0103', 'ETCH0102'] }, sorting }))
+      .toEqual({ q: 'etch', ids: ['PHOTO0103', 'ETCH0102'], sorting });
   });
 
   it('uses ids: null for the all-filtered export so the server reads the whole filtered set', () => {

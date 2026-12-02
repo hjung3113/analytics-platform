@@ -12,7 +12,7 @@ const read = (path: string): unknown => JSON.parse(readFileSync(new URL(path, ro
 const batch = () => occurrenceBatchSchema.parse(read('occurrence-batch.json'));
 const aliases = () => [...new Set(batch().occurrences.flatMap((row) =>
   [row.location, row.from, row.to].flatMap((ref) => ref ? [ref.moduleAlias] : [])))].sort();
-const bindings = () => bindingsFileSchema.parse(read('onboarding/bindings/eq-synth-01.bindings.json'));
+const bindings = () => bindingsFileSchema.parse(read('onboarding/bindings/eqsynth01.bindings.json'));
 const states = (): SceneState[] => z.strictObject({ equipmentId: z.string(), states: z.array(sceneStateSchema) })
   .parse(read('expected-scene-states.json')).states;
 const state = (time: string) => {
@@ -27,8 +27,8 @@ it('validates the synthetic equipment layout', () => {
 
 it('re-publishes both immutable Mapping Versions and validates their bindings', async () => {
   const model = aliasRulesFileSchema.parse(read('onboarding/scopes/model/synth-maker/synth-model/alias-rules.json'));
-  const equipment = aliasRulesFileSchema.parse(read('onboarding/scopes/equipment/eq-synth-01/alias-rules.json'));
-  const directory = 'onboarding/mappings/eq-synth-01/';
+  const equipment = aliasRulesFileSchema.parse(read('onboarding/scopes/equipment/eqsynth01/alias-rules.json'));
+  const directory = 'onboarding/mappings/eqsynth01/';
   const files = readdirSync(new URL(directory, root)).sort();
   expect(files).toHaveLength(2);
   const committed = files.map((file) => mappingVersionSchema.parse(read(directory + file)));

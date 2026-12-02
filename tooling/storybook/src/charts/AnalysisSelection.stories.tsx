@@ -59,5 +59,5 @@ type Story = StoryObj<typeof meta>;
 
 /** 선택 전. 막대를 고르고 «지점 동작» → «선택에 더하기»를 누르면 칩이 생기고 오른쪽 표가 그 설비로 걸러진다. */
 export const BeforeSelection: Story = { decorators: [selectionPage()] };
-/** 공유 링크로 연 상태: 주소의 `alarmEquipment=EQ-0207&alarmEquipment=EQ-0519`가 칩과 표 필터로 되살아난다. 칩의 ×나 «모두 지우기»로 지운다. */
-export const Selected: Story = { decorators: [selectionPage('/?alarmEquipment=EQ-0207&alarmEquipment=EQ-0519')] };
+/** 공유 링크로 연 상태: 주소의 `alarmEquipment=EQ0207&alarmEquipment=EQ0519`가 칩과 표 필터로 되살아난다. 칩의 ×나 «모두 지우기»로 지운다. */
+export const Selected: Story = { decorators: [selectionPage('/?alarmEquipment=EQ0207&alarmEquipment=EQ0519')] };

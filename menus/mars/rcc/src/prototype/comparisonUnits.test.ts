@@ -30,12 +30,12 @@ describe('RCC round-two comparison', () => {
       { equipmentId: second!.targetId, room: 'PHOTO', axes: { prcGroups: ['PRC-PHOTO-1'] } },
     ];
     const { equipment: targets } = equipmentForTarget(facts, { roomNames: ['PHOTO'], prcGroups: ['PRC-PHOTO-1'], condition: null, selection: [first!.targetId, second!.targetId] });
-    expect(comparisonFor(14, 'A', null, COHORTS[0], targets).equipment.map(item => item.id)).toEqual(['EQ-002']);
-    expect(evidenceFor(14, 'A', '20:3', null, null, COHORTS[0], targets).equipment).toEqual(['EQ-002']);
+    expect(comparisonFor(14, 'A', null, COHORTS[0], targets).equipment.map(item => item.id)).toEqual(['EQ002']);
+    expect(evidenceFor(14, 'A', '20:3', null, null, COHORTS[0], targets).equipment).toEqual(['EQ002']);
   });
 
   it('includes Lot IDs with several unique wafers in an equipment lot', () => {
-    const { runs } = evidenceFor(1, 'A', '20:3', 'EQ-008');
+    const { runs } = evidenceFor(1, 'A', '20:3', 'EQ008');
     expect(new Set(runs.map(run => run.lot)).size).toBe(1);
     expect(runs[0]?.lot).toMatch(/^LOT-/);
     expect(new Set(runs.map(run => run.wafer)).size).toBeGreaterThan(1);

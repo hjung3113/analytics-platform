@@ -51,6 +51,7 @@ export function round1(n: number): number {
 function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
+/** `value` plus whole seconds, as `YYYY-MM-DDTHH:mm:ss`. Callers keep the result at or before 9999-12-31T23:59:59; a later instant has no such form. */
 function addSeconds(value: string, seconds: number): string {
   return formatDateTime(new Date(parseDateTime(value, 'startedAt').getTime() + seconds * 1000));
 }
@@ -111,12 +112,15 @@ function hourlyJobCount(equipment: Equipment, day: string, hour: number): number
   return Math.max(0, Math.min(cap, count));
 }
 
-/** Hourly varied synthetic jobs per equipment and calendar day (cached). */
+const LAST_INSTANT_MS = Date.UTC(9999, 11, 31, 23, 59, 59);
+
+/** Hourly varied synthetic jobs per equipment and calendar day (cached). A job whose end would pass the last representable instant is not emitted, so every emitted job keeps exact intervals; it still takes its rank, so its anchor stays missing instead of moving to a later job. */
 export function jobsForEquipmentDay(equipment: Equipment, day: string): Job[] {
   const key = `${equipment.equipmentId}|${day}`;
   const hit = dayCache.get(key);
   if (hit) return hit;
   const jobs: Job[] = [];
+  const overflow = new Set<Job>();
   for (let hour = 0; hour < 24; hour++) {
     const perHour = hourlyJobCount(equipment, day, hour);
     for (let j = 0; j < perHour; j++) {
@@ -124,13 +128,15 @@ export function jobsForEquipmentDay(equipment: Equipment, day: string): Job[] {
       const startedAt = `${day}T${pad(hour)}:${pad(Math.floor(rnd() * 60))}:${pad(Math.floor(rnd() * 60))}`;
       const queueMin = round1(2 + rnd() * 6);
       const processMin = round1(18 + rnd() * 30 + (rnd() < 0.08 ? 20 + rnd() * 30 : 0));
-      const segments = segmentsFor(startedAt, processMin, equipment.equipmentId);
-      jobs.push({
+      const endSeconds = Math.round((processMin + queueMin) * 60);
+      const pastLastInstant = parseDateTime(startedAt, 'startedAt').getTime() + endSeconds * 1000 > LAST_INSTANT_MS;
+      const segments = pastLastInstant ? [] : segmentsFor(startedAt, processMin, equipment.equipmentId);
+      const job: Job = {
         equipmentId: equipment.equipmentId,
         room: equipment.room,
         anchor: '',
         startedAt,
-        end: addSeconds(startedAt, Math.round((processMin + queueMin) * 60)),
+        end: pastLastInstant ? startedAt : addSeconds(startedAt, endSeconds),
         recipe: RECIPES[Math.floor(rnd() * RECIPES.length)],
         lotId: `LOT-${day.replace(/-/g, '')}-${equipment.equipmentId}-${hour}-${j + 1}`,
         ppid: PPIDS[Math.floor(rnd() * PPIDS.length)],
@@ -141,7 +147,9 @@ export function jobsForEquipmentDay(equipment: Equipment, day: string): Job[] {
         dwellMin: queueMin,
         occupiedMin: Math.min(processMin, Math.floor(60 / perHour)),
         segments,
-      });
+      };
+      jobs.push(job);
+      if (pastLastInstant) overflow.add(job);
     }
   }
   // Sequence by start time on a sorted copy; the generated order and seeds stay as they were.
@@ -149,8 +157,9 @@ export function jobsForEquipmentDay(equipment: Equipment, day: string): Job[] {
   [...jobs]
     .sort((a, b) => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : 0))
     .forEach((job, index) => { job.anchor = String(base + index + 1); });
-  dayCache.set(key, jobs);
-  return jobs;
+  const emitted = overflow.size ? jobs.filter(job => !overflow.has(job)) : jobs;
+  dayCache.set(key, emitted);
+  return emitted;
 }
 
 function utcMs(year: number, month: number, day: number): number {
@@ -194,6 +203,8 @@ function eachDay(from: string, to: string): string[] {
   const last = to.slice(0, 10);
   while (cursor <= last && days.length < 400) {
     days.push(cursor);
+    // 9999-12-31 has no next `YYYY-MM-DD` day.
+    if (cursor === '9999-12-31') break;
     const next = new Date(parseDateTime(`${cursor}T00:00:00`, 'day').getTime() + 86_400_000);
     cursor = formatDateTime(next).slice(0, 10);
   }

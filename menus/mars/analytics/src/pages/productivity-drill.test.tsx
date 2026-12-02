@@ -50,8 +50,8 @@ const drillData: DrillData = {
   roomFound: true, stgroupFound: true, kpi,
   stgroups: [{ stgroup: 'st-01', equipmentCount: 2, occupancyPct: 50, jobs: 4 }],
   equipment: [
-    { equipmentId: 'EQ-01', occupancyPct: 40, jobs: 3, p95Min: 1.5 },
-    { equipmentId: 'EQ-02', occupancyPct: 60, jobs: 5, p95Min: 2.5 },
+    { equipmentId: 'EQ01', occupancyPct: 40, jobs: 3, p95Min: 1.5 },
+    { equipmentId: 'EQ02', occupancyPct: 60, jobs: 5, p95Min: 2.5 },
   ],
 };
 const fmt = { n1: (v: number) => v.toFixed(1), ni: (v: number) => String(v) };
@@ -72,10 +72,10 @@ function mount(equipment: string | null) {
 
 describe('equipment drill current row (#301)', () => {
   it('marks the drill target row with aria-current and a visible 2px accent bar, not colour alone', () => {
-    mount('EQ-02');
+    mount('EQ02');
     const rows = screen.getAllByRole('row');
-    const current = rows.find(row => row.textContent?.includes('EQ-02'))!;
-    const other = rows.find(row => row.textContent?.includes('EQ-01'))!;
+    const current = rows.find(row => row.textContent?.includes('EQ02'))!;
+    const other = rows.find(row => row.textContent?.includes('EQ01'))!;
     expect(current.getAttribute('aria-current')).toBe('true');
     expect(other.getAttribute('aria-current')).toBeNull();
     // Shape cue: an unfaded accent bar precedes the id; weight accompanies the selected surface.

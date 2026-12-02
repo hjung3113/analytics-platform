@@ -1,6 +1,6 @@
 // #1658 Sample Window·Fleet PR — the Sample Window and Fleet reads and actions of the eqv module through the real `buildServer` over
 // `app.inject`, against a real Postgres (throwaway DB only; app as platform_app, fixtures and cleanup as platform_migrate). Needs migrations
-// 0124 and 0125. Synthetic data only (`eq-synth-*` equipment, synthetic vendor and model rows, generated batches). Uploads go through the real
+// 0124 and 0125. Synthetic data only (`eq<EQ_TAG>…` equipment, synthetic vendor and model rows, generated batches). Uploads go through the real
 // `POST /api/v1/platform/files` into an in-memory object store. Actors differ in exactly the capability under test.
 
 import { randomUUID } from 'node:crypto';
@@ -27,6 +27,9 @@ const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
 const TAG = `win${randomUUID().replace(/[^a-f]/g, '').slice(0, 6)}`;
+/** Equipment ids must fit the platform rule `^[A-Za-z0-9]{1,10}$`: `eq` + this run's 4-hex tag + at most 4 characters. */
+const EQ_TAG = randomUUID().replace(/[^a-f]/g, '').slice(0, 4);
+const ANY = `eq${EQ_TAG}any`;
 
 interface Person {
   id: string;
@@ -131,7 +134,7 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
   }
 
   async function newEquipment(model: string = modelId): Promise<string> {
-    const equipmentId = `eq-synth-${TAG}-${seq++}`;
+    const equipmentId = `eq${EQ_TAG}${seq++}`;
     await sql('insert into eqv.equipment (workspace_id, equipment_id, label, model_id) values ($1, $2, $3, $4)', [WORKSPACE_ID, equipmentId, 'Synthetic', model]);
     return equipmentId;
   }
@@ -213,7 +216,7 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     await sql('delete from eqv.alias_rules where workspace_id = $1 and created_by = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from eqv.layout_revision where workspace_id = $1 and published_by = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from eqv.layout_draft where workspace_id = $1 and created_by = any($2)', [WORKSPACE_ID, actorIds]);
-    await sql('delete from eqv.equipment where workspace_id = $1 and lower(equipment_id) like $2', [WORKSPACE_ID, `eq-synth-${TAG.toLowerCase()}%`]);
+    await sql('delete from eqv.equipment where workspace_id = $1 and lower(equipment_id) like $2', [WORKSPACE_ID, `eq${EQ_TAG}%`]);
     await sql('delete from knowledge.equipment_model where workspace_id = $1 and code like $2', [WORKSPACE_ID, `${TAG}%`]);
     await sql('delete from knowledge.vendor where workspace_id = $1 and code like $2', [WORKSPACE_ID, `${TAG}%`]);
     await sql('delete from voc.voc_attachments where uploaded_by_actor_id = any($1)', [actorIds]);
@@ -236,8 +239,8 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     const hex = 'a'.repeat(64);
     it.each([
       ['eqv.fleet', {}],
-      ['eqv.sampleWindows', { equipmentId: 'eq-synth-any' }],
-      ['eqv.observedInventory', { equipmentId: 'eq-synth-any', windowHash: hex }],
+      ['eqv.sampleWindows', { equipmentId: ANY }],
+      ['eqv.observedInventory', { equipmentId: ANY, windowHash: hex }],
       ['eqv.bundledTemplates', {}],
     ] as [string, Record<string, unknown>][])('read %s without eqv.view → forbidden; with it → not forbidden', async (endpoint, params) => {
       expect((await read(endpoint, params, nobody)).outcome, endpoint).toBe('forbidden');
@@ -245,18 +248,18 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     });
 
     it.each([
-      ['eqv.importSampleWindow', { equipmentId: 'eq-synth-any', uploadId: randomUUID() }],
-      ['eqv.replaceSampleWindow', { equipmentId: 'eq-synth-any', windowHash: hex }],
-      ['eqv.retireSampleWindow', { equipmentId: 'eq-synth-any', windowHash: hex }],
-      ['eqv.registerEquipment', { equipmentId: `eq-synth-${TAG}-denied`, label: 'x', vendorId: randomUUID(), modelId: randomUUID() }],
+      ['eqv.importSampleWindow', { equipmentId: ANY, uploadId: randomUUID() }],
+      ['eqv.replaceSampleWindow', { equipmentId: ANY, windowHash: hex }],
+      ['eqv.retireSampleWindow', { equipmentId: ANY, windowHash: hex }],
+      ['eqv.registerEquipment', { equipmentId: `eq${EQ_TAG}den`, label: 'x', vendorId: randomUUID(), modelId: randomUUID() }],
     ] as [string, Record<string, unknown>][])('%s needs eqv.window.import: nobody and a viewer are refused and nothing is written', async (action, input) => {
       for (const who of [nobody, viewer]) expect((await act(action, input, { who })).outcome, action).toBe('forbidden');
-      expect(await count('equipment', 'workspace_id = $1 and equipment_id = $2', [WORKSPACE_ID, `eq-synth-${TAG}-denied`])).toBe(0);
+      expect(await count('equipment', 'workspace_id = $1 and equipment_id = $2', [WORKSPACE_ID, `eq${EQ_TAG}den`])).toBe(0);
     });
 
     it('a mapping publisher without window import cannot import or register either (the capabilities are separate)', async () => {
       const publisher = await person('developer', 'eqv.view', 'eqv.mapping.publish');
-      expect((await act('eqv.retireSampleWindow', { equipmentId: 'eq-synth-any', windowHash: hex }, { who: publisher })).outcome).toBe('forbidden');
+      expect((await act('eqv.retireSampleWindow', { equipmentId: ANY, windowHash: hex }, { who: publisher })).outcome).toBe('forbidden');
     });
   });
 
@@ -354,7 +357,7 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
       const before = await count('sample_window', 'workspace_id = $1 and equipment_id = $2', [WORKSPACE_ID, equipmentId]);
       const notJson = await act('eqv.importSampleWindow', { equipmentId, uploadId: await upload(importer, Buffer.from('{"truncated":')) });
       expect(notJson.fieldErrors).toEqual([{ path: ['file'], code: 'not_json' }]);
-      const foreign = await act('eqv.importSampleWindow', { equipmentId, uploadId: await upload(importer, sampleBatch('eq-synth-someone-else')) });
+      const foreign = await act('eqv.importSampleWindow', { equipmentId, uploadId: await upload(importer, sampleBatch(`eq${EQ_TAG}els`)) });
       expect(foreign.outcome).toBe('invalid');
       for (const e of foreign.fieldErrors ?? []) {
         expect(e.path[0]).toBe('file');
@@ -508,7 +511,7 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     });
 
     it('hidden equipment takes no slot of the 500-row cap, so the row count does not reveal how many exist (#1878)', async () => {
-      const first = `0-${TAG.toLowerCase()}`;
+      const first = `0${EQ_TAG}`;
       const ids = (rows: FleetRow[]) => rows.map((r) => r.equipmentId);
       const fleet = async () => (await read('eqv.fleet', {})).data.rows as FleetRow[];
       try {
@@ -516,14 +519,14 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
         const have = (await fleet()).length;
         await sql(
           `insert into eqv.equipment (workspace_id, equipment_id, label, model_id)
-           select $1, 'eq-synth-' || $2 || '-cap-' || g, 'Cap', $3 from generate_series(1, $4::int) g`,
-          [WORKSPACE_ID, TAG.toLowerCase(), modelId, 500 - have],
+           select $1, '1' || $2 || 'g' || g, 'Cap', $3 from generate_series(1, $4::int) g`,
+          [WORKSPACE_ID, EQ_TAG, modelId, 500 - have],
         );
         const withoutHidden = await fleet();
         expect(withoutHidden).toHaveLength(500);
         await sql(
           `insert into eqv.equipment (workspace_id, equipment_id, label, model_id)
-           select $1, $2 || '-' || g, 'Hidden', $3 from generate_series(1, 3) g`,
+           select $1, $2 || 'h' || g, 'Hidden', $3 from generate_series(1, 3) g`,
           [WORKSPACE_ID, first, hiddenModelId],
         );
         const withHidden = await fleet();
@@ -531,7 +534,7 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
         expect(ids(withHidden)).toEqual(ids(withoutHidden));
         expect(withHidden).toHaveLength(500);
       } finally {
-        await sql('delete from eqv.equipment where workspace_id = $1 and (equipment_id like $2 or equipment_id like $3)', [WORKSPACE_ID, `${first}-%`, `eq-synth-${TAG.toLowerCase()}-cap-%`]);
+        await sql('delete from eqv.equipment where workspace_id = $1 and (equipment_id like $2 or equipment_id like $3)', [WORKSPACE_ID, `${first}%`, `1${EQ_TAG}%`]);
       }
     }, 60_000);
   });
@@ -540,7 +543,7 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     it('reads answer empty and actions answer equipmentId/not_found, identically, with no audit row naming it', async () => {
       const hidden = await newEquipment(hiddenModelId);
       const hex = await fixtureWindow(hidden, ['PM1']);
-      const missing = `eq-synth-${TAG}-missing`;
+      const missing = `eq${EQ_TAG}mis`;
       const uploadId = await upload(importer, sampleBatch(hidden));
       for (const equipmentId of [hidden, missing]) {
         expect((await read('eqv.sampleWindows', { equipmentId })).outcome).toBe('empty');
@@ -565,7 +568,7 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     });
 
     it('registration under a hidden model is modelId/not_found, the same as an unknown model; a model of another vendor too', async () => {
-      const input = (model: string) => ({ equipmentId: `eq-synth-${TAG}-reg${seq++}`, label: 'Hidden', vendorId, modelId: model });
+      const input = (model: string) => ({ equipmentId: `eq${EQ_TAG}g${seq++}`, label: 'Hidden', vendorId, modelId: model });
       const hiddenAnswer = await act('eqv.registerEquipment', input(hiddenModelId));
       const unknownAnswer = await act('eqv.registerEquipment', input(randomUUID()));
       const otherVendor = await act('eqv.registerEquipment', input(otherVendorModelId));
@@ -573,14 +576,14 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
       expect(unknownAnswer.fieldErrors).toEqual(hiddenAnswer.fieldErrors);
       expect(otherVendor.fieldErrors).toEqual(hiddenAnswer.fieldErrors);
       expect((await act('eqv.registerEquipment', { ...input(modelId), vendorId: randomUUID() })).fieldErrors).toEqual([{ path: ['vendorId'], code: 'not_found' }]);
-      expect(await count('equipment', 'workspace_id = $1 and equipment_id like $2', [WORKSPACE_ID, `eq-synth-${TAG}-reg%`])).toBe(0);
-      expect((await auditRows('eqv_equipment')).filter((r) => String(r.detail.equipmentId).startsWith(`eq-synth-${TAG}-reg`))).toEqual([]);
+      expect(await count('equipment', 'workspace_id = $1 and equipment_id like $2', [WORKSPACE_ID, `eq${EQ_TAG}g%`])).toBe(0);
+      expect((await auditRows('eqv_equipment')).filter((r) => String(r.detail.equipmentId).startsWith(`eq${EQ_TAG}g`))).toEqual([]);
     });
   });
 
   describe('registerEquipment', () => {
     it('inserts the equipment, shows it in Fleet as no-observations and writes one audit row without the label', async () => {
-      const equipmentId = `eq-synth-${TAG}-Reg${seq++}`;
+      const equipmentId = `eq${EQ_TAG}r${seq++}`;
       const answer = await act('eqv.registerEquipment', { equipmentId, label: '  Registered one  ', vendorId, modelId });
       expect(answer).toMatchObject({ outcome: 'ok', data: { equipmentId } });
       expect((await sql('select label, model_id from eqv.equipment where workspace_id = $1 and equipment_id = $2', [WORKSPACE_ID, equipmentId])).rows[0]).toEqual({ label: 'Registered one', model_id: modelId });
@@ -593,13 +596,13 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     });
 
     it('an id that exists, also one differing only by letter case, is equipmentId/exists; concurrent case variants register once', async () => {
-      const equipmentId = `eq-synth-${TAG}-Case${seq++}`;
+      const equipmentId = `eq${EQ_TAG}c${seq++}`;
       const base = { label: 'Case', vendorId, modelId };
       expect((await act('eqv.registerEquipment', { ...base, equipmentId })).outcome).toBe('ok');
       for (const id of [equipmentId, equipmentId.toLowerCase(), equipmentId.toUpperCase()]) {
         expect((await act('eqv.registerEquipment', { ...base, equipmentId: id })).fieldErrors, id).toEqual([{ path: ['equipmentId'], code: 'exists' }]);
       }
-      const raceId = `eq-synth-${TAG}-Race${seq++}`;
+      const raceId = `eq${EQ_TAG}a${seq++}`;
       const answers = await Promise.all([
         act('eqv.registerEquipment', { ...base, equipmentId: raceId }),
         act('eqv.registerEquipment', { ...base, equipmentId: raceId.toLowerCase() }, { who: importer2 }),
@@ -616,7 +619,7 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     });
 
     it('refuses a bad id, an empty, long or control-character label and non-uuid ids at validation', async () => {
-      const base = { equipmentId: `eq-synth-${TAG}-bad${seq++}`, label: 'ok', vendorId, modelId };
+      const base = { equipmentId: `eq${EQ_TAG}b${seq++}`, label: 'ok', vendorId, modelId };
       const cases: [Record<string, unknown>, { path: string[]; code: string }][] = [
         [{ equipmentId: '-bad' }, { path: ['equipmentId'], code: 'invalid' }],
         [{ equipmentId: 'a'.repeat(201) }, { path: ['equipmentId'], code: 'invalid' }],
@@ -641,7 +644,7 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
       await expect(run(`delete from eqv.equipment`)).rejects.toThrow(/permission denied/);
       await expect(run(`update eqv.baseline_inventory set window_id = window_id`)).rejects.toThrow(/permission denied/);
       await expect(
-        dbHandle.pool.query(`insert into eqv.equipment (workspace_id, equipment_id, label, model_id, created_at) values ($1,$2,'x',$3, now())`, [WORKSPACE_ID, `eq-synth-${TAG}-col`, modelId]),
+        dbHandle.pool.query(`insert into eqv.equipment (workspace_id, equipment_id, label, model_id, created_at) values ($1,$2,'x',$3, now())`, [WORKSPACE_ID, `eq${EQ_TAG}col`, modelId]),
       ).rejects.toThrow(/permission denied/);
     });
 

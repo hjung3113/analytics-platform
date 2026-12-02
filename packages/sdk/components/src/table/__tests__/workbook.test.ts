@@ -54,13 +54,13 @@ describe('toWorkbookXlsx (#860)', () => {
   it('writes the sheets in order with their names, header and cells', async () => {
     const long = 'x'.repeat(XLSX_CELL_MAX + 5);
     const blob = await toWorkbookXlsx([
-      { name: '요약', header: ['설비', '가동률', ''], rows: [['EQ-1', 0.93], ['EQ-2', null]] },
+      { name: '요약', header: ['설비', '가동률', ''], rows: [['EQ1', 0.93], ['EQ2', null]] },
       { name: '원본', rows: [['=SUM(A1)', 42], ['2026-09-25T09:00:00', Number.NaN], ['', Number.POSITIVE_INFINITY], [long, -1.5]] },
       { name: '조회 정보', rows: [['기간', '2026-09-25 09:00 – 2026-09-26 09:00']] },
     ]);
     const { sheetNames, sheets: [summary, raw, info], sheetXml } = await readXlsx(blob);
     expect(sheetNames).toEqual(['요약', '원본', '조회 정보']);
-    expect(summary).toEqual({ A1: '설비', B1: '가동률', A2: 'EQ-1', B2: 0.93, A3: 'EQ-2' });
+    expect(summary).toEqual({ A1: '설비', B1: '가동률', A2: 'EQ1', B2: 0.93, A3: 'EQ2' });
     expect(raw.A1).toBe('=SUM(A1)'); // a string cell, never evaluated
     expect(raw.B1).toBe(42);
     expect(raw.A2).toBe('2026-09-25T09:00:00'); // wall-clock text kept as written, not a date cell

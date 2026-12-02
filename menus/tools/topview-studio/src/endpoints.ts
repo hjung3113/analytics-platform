@@ -4,7 +4,7 @@
  * Client-safe: no `@eqv/*` import here, because the mock and the server test import this file. Documents are plain JSON
  * (`LayoutJson`); the screen validates them with `@eqv/core`.
  */
-import { defineAction, defineEndpoint, menuPermission } from '@ap/contracts';
+import { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN, defineAction, defineEndpoint, isEquipmentId, menuPermission } from '@ap/contracts';
 
 export const EQV_STUDIO_MENU_ID = 'eqv-studio';
 
@@ -121,10 +121,10 @@ export type SampleWindowRow = {
 };
 export type BundledTemplateRow = { templateId: string; name: string; document: LayoutJson };
 
-/** Site Wall-clock (EV ADR-0009) and the 64-hex part of a `sha256:` hash. */
+/** Site Wall-clock (EV ADR-0009), the 64-hex part of a `sha256:` hash, and the platform equipment ID rule (`@ap/contracts`, #3448). */
 export const WALL_CLOCK_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}$/;
 export const WINDOW_HEX_PATTERN = /^[0-9a-f]{64}$/;
-export const EQUIPMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN, isEquipmentId };
 
 const onboardingRead = <P, T>(id: string, paramKeys: Record<keyof P & string, true>) =>
   defineEndpoint<P, T>({ id, menuId: EQV_ONBOARDING_MENU_ID, paramKeys, permission: EQV_READ_PERMISSION, requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false });
@@ -167,8 +167,7 @@ export type ImportWindowInput = { equipmentId: string; uploadId: string };
 /** `vendorId`/`modelId` are Hub ids (EV `maker`/`model` scopes); `label` is what Fleet shows next to the id. */
 export type RegisterEquipmentInput = { equipmentId: string; label: string; vendorId: string; modelId: string };
 export type RegisterEquipmentResult = { equipmentId: string };
-/** Longest equipment id the server accepts (`isEquipmentId`) and longest Fleet label. */
-export const EQUIPMENT_ID_MAX = 200;
+/** Longest Fleet label the server accepts. */
 export const EQUIPMENT_LABEL_MAX = 120;
 /** The file a Sample Window import takes (EV ADR-0010); the screen pre-checks it, the server decides. */
 export const SAMPLE_WINDOW_FILE_SUFFIX = '.batch.json';

@@ -19,7 +19,7 @@ function Picker(props: Partial<MultiComboboxProps>) {
 const meta = {
   title: '폼/MultiCombobox',
   component: MultiCombobox,
-  args: { ...COPY, options: OPTIONS, values: ['EQ-0142', 'EQ-0408'], onValuesChange: () => {} },
+  args: { ...COPY, options: OPTIONS, values: ['EQ0142', 'EQ0408'], onValuesChange: () => {} },
   render: args => <Picker {...args} />,
   parameters: {
     docs: {
@@ -38,7 +38,7 @@ type Story = StoryObj<typeof meta>;
 export const Selected: Story = {};
 
 /** 고른 것이 칩 수를 넘으면 «+N»으로 접힌다(기본 2개). */
-export const Overflow: Story = { args: { values: ['EQ-0142', 'EQ-0408', 'EQ-0604', 'EQ-0207'] } };
+export const Overflow: Story = { args: { values: ['EQ0142', 'EQ0408', 'EQ0604', 'EQ0207'] } };
 
 /** 선택 상한: `maxSelected`와 그 안내 문구를 함께 준다. */
 export const MaxSelected: Story = { args: { maxSelected: 3, maxSelectedText: '최대 3대까지 고를 수 있습니다.' } };

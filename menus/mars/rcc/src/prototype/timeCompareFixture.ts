@@ -27,12 +27,12 @@ export function daysInPeriod(from: string | null, to: string | null): string[] {
 
 // Stable aliases for the mock shell's MEM equipment. Facts still determine grant and target membership.
 const TARGET_IDS = [
-  'MEM-PHOTO-0103', 'MEM-PHOTO-0105', 'MEM-PHOTO-0106', 'MEM-PHOTO-0107',
-  'MEM-PHOTO-0108', 'MEM-PHOTO-0111', 'MEM-PHOTO-0114', 'MEM-PHOTO-0116',
-  'MEM-PHOTO-0119', 'MEM-PHOTO-0120', 'MEM-ETCH-0122', 'MEM-ETCH-0123',
+  'PHOTO0103', 'PHOTO0105', 'PHOTO0106', 'PHOTO0107',
+  'PHOTO0108', 'PHOTO0111', 'PHOTO0114', 'PHOTO0116',
+  'PHOTO0119', 'PHOTO0120', 'ETCH0122', 'ETCH0123',
 ];
 export const EQUIPMENT = TARGET_IDS.map((targetId, i) => ({
-  id: `EQ-${String(i + 1).padStart(3, '0')}`,
+  id: `EQ${String(i + 1).padStart(3, '0')}`,
   structure: i < TYPE_A_COUNT ? 'A' as const : 'B' as const,
   targetId,
 }));
@@ -57,7 +57,7 @@ type Daily = { day: string; total: DailyValue; layer: DailyValue; steps: Record<
 
 const round = (value: number) => Math.round(value * 100) / 100;
 const dailyForCohort = (cohortIndex: number) => new Map(EQUIPMENT.map((equipment, equipmentIndex) => {
-  const isSlow = equipment.id === 'EQ-008' || equipment.id === 'EQ-009';
+  const isSlow = equipment.id === 'EQ008' || equipment.id === 'EQ009';
   const dailyRows: Daily[] = DAYS.map((day, dayIndex) => {
     const count = WAFERS_PER_DAY_MIN + (equipmentIndex + dayIndex) % WAFER_COUNT_VARIATION;
     const values = STRUCTURES[equipment.structure].map(step => {

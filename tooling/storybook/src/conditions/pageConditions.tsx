@@ -19,9 +19,9 @@ export const DECLARATION: PageConditions = {
   sections: [{ id: 'target', label: t('대상'), categories: ['process', 'equipment', 'line'] }, { id: 'measure', label: t('측정'), categories: ['util', 'period', 'recipe'] }],
 };
 
-// Options loader: the server answers the endpoint categories; EQ-0519 is listed but not selectable.
+// Options loader: the server answers the endpoint categories; EQ0519 is listed but not selectable.
 export const loadOptions: PageConditionOptionsLoader = async () => ({
-  options: EQUIPMENT.map(e => ({ value: e.id, label: t(e.id), ...(e.id === 'EQ-0519' ? { disabledReason: t('정비 중') } : {}) })),
+  options: EQUIPMENT.map(e => ({ value: e.id, label: t(e.id), ...(e.id === 'EQ0519' ? { disabledReason: t('정비 중') } : {}) })),
 });
 
 // Hierarchy source for the tree category: 1공장 → process → equipment.
@@ -52,4 +52,4 @@ export function useConditionValues(initial: PageConditionValues) {
   });
   return { values, onChange };
 }
-export const INITIAL: PageConditionValues = { process: ['식각'], eq: ['EQ-0142', 'EQ-0604'], from: ['2026-11-01T00:00:00'], to: ['2026-11-08T00:00:00'], util: { min: 80, max: null } };
+export const INITIAL: PageConditionValues = { process: ['식각'], eq: ['EQ0142', 'EQ0604'], from: ['2026-11-01T00:00:00'], to: ['2026-11-08T00:00:00'], util: { min: 80, max: null } };

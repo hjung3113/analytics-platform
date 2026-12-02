@@ -24,10 +24,10 @@ const fixture: CatalogData = {
   previous: [{ at: '2026-09-25T09:00:00', sourceAt: '2026-09-24T09:00:00', value: 21 }, { at: '2026-09-25T21:00:00', sourceAt: '2026-09-24T21:00:00', value: 29 }],
   previousFrom: '2026-09-24T09:00:00', previousTo: '2026-09-25T09:00:00',
   heatmap: { xLabels: ['2026-09-25T09:00:00', '2026-09-25T21:00:00'], yLabels: ['PHOTO'], cells: [{ x: '2026-09-25T09:00:00', y: 'PHOTO', value: 24 }, { x: '2026-09-25T21:00:00', y: 'PHOTO', value: null }] },
-  donut: [{ id: 'EQ-1', label: 'EQ-1', value: 24 }, { id: 'EQ-2', label: 'EQ-2', value: 32 }],
-  scatter: [{ id: 'EQ-1', x: 24, y: 32, group: 'PHOTO' }, { id: 'EQ-2', x: null, y: 40, group: 'PHOTO' }],
-  boxPlot: [{ id: 'EQ-1', label: 'EQ-1', stats: { min: 10, q1: 20, median: 25, q3: 30, max: 40, n: 18 } }],
-  pareto: Array.from({ length: 6 }, (_, i) => ({ id: `EQ-${i + 1}`, label: `EQ-${i + 1}`, value: 40 - i * 5 })),
+  donut: [{ id: 'EQ1', label: 'EQ1', value: 24 }, { id: 'EQ2', label: 'EQ2', value: 32 }],
+  scatter: [{ id: 'EQ1', x: 24, y: 32, group: 'PHOTO' }, { id: 'EQ2', x: null, y: 40, group: 'PHOTO' }],
+  boxPlot: [{ id: 'EQ1', label: 'EQ1', stats: { min: 10, q1: 20, median: 25, q3: 30, max: 40, n: 18 } }],
+  pareto: Array.from({ length: 6 }, (_, i) => ({ id: `EQ${i + 1}`, label: `EQ${i + 1}`, value: 40 - i * 5 })),
 };
 const session = testSession(['analytics:view', 'platform:view']);
 const query = vi.fn(async () => ({ outcome: 'ok' as const, data: fixture, assessments: [{ kind: 'collection' as const, state: 'confirmed' as const }, { kind: 'coverage' as const, state: 'confirmed' as const }], trust: null, correlationId: 'catalog' }));
@@ -320,7 +320,7 @@ describe('chart catalog route and lifetime', () => {
     expect(checkbox.getAttribute('aria-checked')).toBe('true');
     expect(screen.queryByRole('status', { name: '상세 결과' })).toBeNull();
     fireEvent.click(within(summary()).getByRole('button', { name: '상세' }));
-    expect(screen.getByRole('status', { name: '상세 결과' }).textContent).toContain(kind === 'heatmap' ? 'PHOTO' : 'EQ-1');
+    expect(screen.getByRole('status', { name: '상세 결과' }).textContent).toContain(kind === 'heatmap' ? 'PHOTO' : 'EQ1');
     const init = canvas.init.mock.calls.length; expect(init).toBeGreaterThan(0); const fetches = query.mock.calls.length;
     click('동작·지원 열기');
     fireEvent.keyDown(screen.getByRole('separator'), { key: 'End' });
@@ -332,7 +332,7 @@ describe('chart catalog route and lifetime', () => {
     expect(checkbox.getAttribute('aria-checked')).toBe('false');
     expect(within(summary()).queryByRole('button', { name: '상세' })).toBeNull();
     fireEvent.click(within(dataTable).getAllByRole('button', { name: '상세' })[0]);
-    expect(screen.getByRole('status', { name: '상세 결과' }).textContent).toContain(kind === 'heatmap' ? 'PHOTO' : 'EQ-1');
+    expect(screen.getByRole('status', { name: '상세 결과' }).textContent).toContain(kind === 'heatmap' ? 'PHOTO' : 'EQ1');
   });
   it('formats heatmap wall-clock coordinates, ranges and trust, and reveals Details without moving focus', async () => {
     mount('heatmap'); await screen.findByRole('img');
@@ -371,7 +371,7 @@ describe('chart catalog route and lifetime', () => {
     const dataTable = await table();
     fireEvent.click(within(dataTable).getAllByRole('checkbox')[0]);
     fireEvent.click(within(summary()).getByRole('button', { name: '상세' }));
-    expect(screen.getByRole('status', { name: '상세 결과' }).textContent).toContain('EQ-1');
+    expect(screen.getByRole('status', { name: '상세 결과' }).textContent).toContain('EQ1');
     const fetches = query.mock.calls.length;
     const instances = canvas.init.mock.calls.length;
     click('Remove room');

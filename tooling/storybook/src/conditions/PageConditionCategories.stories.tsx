@@ -27,7 +27,7 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
-/** 식각·설비 둘·기간을 고른 상태. 설비 목록은 옵션 로더가 주고 EQ-0519는 «정비 중»으로 막혀 있다. 레시피는 비활성 사유를 보인다. */
+/** 식각·설비 둘·기간을 고른 상태. 설비 목록은 옵션 로더가 주고 EQ0519는 «정비 중»으로 막혀 있다. 레시피는 비활성 사유를 보인다. */
 export const Selected: Story = {};
 /** 아무 조건도 없는 상태: 키가 없으면 «제약 없음», 필수인 기간은 값을 요구한다. */
 export const Empty: Story = { render: () => <Categories initial={{}} /> };

@@ -12,8 +12,8 @@ const meta = {
   title: '셸·패널/DetailPanelHeader',
   component: DetailPanelHeader,
   args: {
-    label: '설비', accent: 'info', id: 'EQ-0207', title: '증착 2라인 챔버 B', metadata: '최근 보전 11-04', onClose: () => {}, closeLabel: '닫기',
-    extras: <DetailPanelHeaderActions copyUrl="/equipment?focus=EQ-0207" notify={notify}
+    label: '설비', accent: 'info', id: 'EQ0207', title: '증착 2라인 챔버 B', metadata: '최근 보전 11-04', onClose: () => {}, closeLabel: '닫기',
+    extras: <DetailPanelHeaderActions copyUrl="/equipment?focus=EQ0207" notify={notify}
       extraMore={<><DropdownMenuItem>보전 이력 열기</DropdownMenuItem><DropdownMenuItem>알람 규칙 보기</DropdownMenuItem></>} />,
   },
   argTypes: { extras: { control: false } },

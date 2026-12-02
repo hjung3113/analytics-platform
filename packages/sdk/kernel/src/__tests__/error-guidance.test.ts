@@ -7,7 +7,7 @@ const ALLOWED_KEYS: readonly string[] = [];
 
 describe('contract error copy (#304)', () => {
   it.each([
-    ['time_domain_unverified: MEM-PHOTO-0103, MEM-PHOTO-0105', 'time_domain_unverified', 'timeDomainUnverifiedCause', 'timeDomainUnverifiedAction', false],
+    ['time_domain_unverified: PHOTO0103, PHOTO0105', 'time_domain_unverified', 'timeDomainUnverifiedCause', 'timeDomainUnverifiedAction', false],
     ['time_domain_mismatch: TD-A, TD-B', 'time_domain_mismatch', 'timeDomainMismatchCause', 'timeDomainMismatchAction', false],
     ['customGroup blocked: gone-9 (not-found)', 'customGroup blocked', 'customGroupBlockedCause', 'customGroupBlockedAction', true],
     ['customGroup blocked: g1, g2 (endpoint cannot receive custom-group members; Selection must apply)', 'customGroup blocked', 'customGroupBlockedCause', 'customGroupBlockedAction', true],

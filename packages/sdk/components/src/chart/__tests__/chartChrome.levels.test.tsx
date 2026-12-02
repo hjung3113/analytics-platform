@@ -172,7 +172,7 @@ describe('Chart chrome levels (#2372)', () => {
     }
   });
   it.each(['side', 'top', 'bottom'] as const)('%s Frame legend truncates long series labels and keeps the full checkbox name', legendPlacement => {
-    const name = 'MEM-PHOTO-0103';
+    const name = 'PHOTO0103';
     render(<I18nProvider>
       <AnalysisChartFrame chartId="chart" title="Chart" unit="s" xType="category" chrome="standard"
         legendPlacement={legendPlacement} series={[{ ...series[0], name }]} />

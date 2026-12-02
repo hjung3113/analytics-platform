@@ -18,7 +18,7 @@ const registry = createRegistry({
   menus: [...manifests, { ...manifests[0]!, id: 'productivity-overview', primary: false, path: '/mars/productivity-overview' }],
 });
 const session = testSession(['equipment:view', 'platform:view'], { user: { id: 'analyst-a', name: 'analyst-a', title: { ko: '분석가', en: 'Analyst' } }, scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 }] });
-const row = { equipmentId: 'EQ-1', site: 'MEM', room: 'PHOTO', line: 'L1', stgroup: 'G', team: 'T', maker: 'M', model: 'X', chamberType: 'C', status: 'active', validFrom: '2026-01-01', validTo: null, updatedAt: '2026-01-02', updatedBy: 'u' };
+const row = { equipmentId: 'EQ1', site: 'MEM', room: 'PHOTO', line: 'L1', stgroup: 'G', team: 'T', maker: 'M', model: 'X', chamberType: 'C', status: 'active', validFrom: '2026-01-01', validTo: null, updatedAt: '2026-01-02', updatedBy: 'u' };
 const assessments = (['collection', 'processing_delay', 'coverage'] as const).map(kind => ({ kind, state: 'clear' as const }));
 const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments, trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
 const empty: ApiResponse<never> = { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' };
@@ -45,17 +45,17 @@ describe('EquipmentMaster compact action', () => {
     window.history.replaceState(null, '', '/equipment?v=1&scopeId=MEM');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><EquipmentMaster /><DetailSlotHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
     // The first render of this page (page, table, accessible-name lookup) exceeds the 1s default under parallel load (#434).
-    const button = await screen.findByRole('button', { name: 'EQ-1 보기' }, { timeout: 8000 });
+    const button = await screen.findByRole('button', { name: 'EQ1 보기' }, { timeout: 8000 });
     fireEvent.click(button);
-    expect(new URLSearchParams(window.location.search).get('focus')).toBe('EQ-1');
-    expect(await screen.findByRole('heading', { name: 'EQ-1' })).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).get('focus')).toBe('EQ1');
+    expect(await screen.findByRole('heading', { name: 'EQ1' })).toBeTruthy();
   });
 });
 
 it('explains why all-result selection cannot be used as analysis IDs (#2056)', async () => {
   window.history.replaceState(null, '', '/equipment?v=1&scopeId=MEM');
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><EquipmentMaster /><DetailSlotHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
-  await screen.findByRole('button', { name: 'EQ-1 보기' });
+  await screen.findByRole('button', { name: 'EQ1 보기' });
   fireEvent.click(screen.getByRole('checkbox', { name: /현재 페이지/ }));
   fireEvent.click(await screen.findByRole('button', { name: /필터 결과 전체.*선택/ }));
   expect(await screen.findByText('선택 설비로 분석은 개별 선택에서만 가능합니다. 필터 결과 전체는 내보내기를 이용하세요.')).toBeTruthy();

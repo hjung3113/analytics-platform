@@ -482,7 +482,7 @@ function stateMaterial(partial: Pick<StateMaterial, 'key' | 'kind' | 'id' | 'loc
 
 function replayState(parts: Pick<SceneState, 'materials' | 'components'> & Partial<Pick<SceneState, 'markers'>>): SceneState {
   return {
-    equipmentId: 'EQ-FX',
+    equipmentId: 'EQFX',
     at: '2026-10-17T09:00:00.000',
     appliedSeq: 4,
     binding: { layoutId: 'fixture', mappingHash: `sha256:${'a'.repeat(64)}` },

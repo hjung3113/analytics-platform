@@ -49,7 +49,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('alias entry redirects to the canonical path (ADR-0093)', () => {
-  const search = '?v=1&unknown=%2f%20x&tab=a&focus=EQ-1&returnTo=%2Fequipment%3Fv%3D1';
+  const search = '?v=1&unknown=%2f%20x&tab=a&focus=EQ1&returnTo=%2Fequipment%3Fv%3D1';
 
   it('replaces the legacy path once, keeping search and hash byte for byte, with no new history entry', () => {
     window.history.replaceState(null, '', `/hw-time/steps${search}#frag`);

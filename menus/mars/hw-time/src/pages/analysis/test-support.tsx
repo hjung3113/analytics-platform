@@ -33,7 +33,7 @@ vi.mock('@ap/components', async importOriginal => {
       return <div data-testid="workspace" data-config={JSON.stringify({ revealRequest: p.revealRequest, ids: p.panels.map(panel => panel.id), primary: p.panels.find(panel => panel.primary)?.id, preset: p.presets[0], persistKey: p.persistKey, placement: Object.fromEntries(p.panels.map(panel => [panel.id, panel.placement])), pins: Object.fromEntries(p.panels.map(panel => [panel.id, panel.pin?.pinned])), keep: p.panels.flatMap(panel => panel.keep ? [panel.id] : []), titles: Object.fromEntries(p.panels.map(panel => [panel.id, panel.title.ko])) })}>
       <div role="tablist" aria-label="workspace test tabs">{p.panels.map(panel => <button key={panel.id} role="tab" aria-description={panel.badge?.description.ko} data-count={panel.badge?.count} aria-selected={active === panel.id} onClick={() => setActive(panel.id)}>{panel.id}</button>)}</div>
       <div data-testid="workspace-actions">{p.toolbarActions}</div>
-      {p.analysisPanelAddition && <button onClick={() => p.analysisPanelAddition!.onAdd({ source: 'hw-time/table', mode: 'hold', inputs: { motionEquipment: { shape: 'set', values: ['MEM-PHOTO-0105'] } } })}>hold table</button>}
+      {p.analysisPanelAddition && <button onClick={() => p.analysisPanelAddition!.onAdd({ source: 'hw-time/table', mode: 'hold', inputs: { motionEquipment: { shape: 'set', values: ['PHOTO0105'] } } })}>hold table</button>}
       {p.panels.map(panel => <section key={panel.id} aria-label={`panel ${panel.id}`}>{panel.pin && <button onClick={panel.pin.onToggle}>{`pin ${panel.id}`}</button>}{panel.onRemove && <button onClick={panel.onRemove}>{`remove ${panel.id}`}</button>}{panel.render()}</section>)}
     </div>;
     },
@@ -76,7 +76,7 @@ export const requests: MenuQuery[] = [];
 const normal = (value: number) => ({ value, lower: 1, upper: 7, status: 'normal' as const });
 export const fixtureMatrix = (typeId: string): HwTimeMatrix => {
   const type = fixtureTypes.find(t => t.id === typeId)!;
-  const equipment = ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'];
+  const equipment = ['PHOTO0103', 'PHOTO0105'];
   const modules = [...type.modules];
   return { equipment, modules, motions: type.motions.map((id, i) => ({ id, color: HW_TIME_MOTION_COLORS[i]! })),
     cells: equipment.flatMap(equipmentId => modules.map(moduleId => ({ equipmentId, moduleId,
@@ -92,10 +92,10 @@ export const stats: HwTimeMotionStats = { rows: [
 const runFixture: HwTimeRuns = {
   points: [9, 2].map((seconds, index) => {
     const judgement = { value: seconds, lower: 3, upper: 4, status: index === 0 ? 'over' as const : 'under' as const };
-    return { id: `run-${index}`, equipmentId: ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'][index]!, moduleId: 'PM1', motion: 'Chuck', at: '2026-09-19T10:00:00', seconds, judgement,
+    return { id: `run-${index}`, equipmentId: ['PHOTO0103', 'PHOTO0105'][index]!, moduleId: 'PM1', motion: 'Chuck', at: '2026-09-19T10:00:00', seconds, judgement,
       motions: Object.fromEntries(fixtureTypes[0].motions.map(motion => [motion, judgement])), module: { ...judgement, lower: null, upper: null } };
   }), daily: [], shown: 2, total: 576,
-  bounds: ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'].map(equipmentId => ({ equipmentId, moduleId: 'PM1', motion: 'Chuck', lower: 3, upper: 4 })),
+  bounds: ['PHOTO0103', 'PHOTO0105'].map(equipmentId => ({ equipmentId, moduleId: 'PM1', motion: 'Chuck', lower: 3, upper: 4 })),
 };
 runFixture.daily = runFixture.points.map(point => ({ ...point, at: '2026-09-19T00:00:00' }));
 export const answer = (request: MenuQuery): ApiResponse<unknown> => {

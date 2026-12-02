@@ -18,7 +18,7 @@ const meta = {
     subtitle: '@ap/components · packages/sdk/components/src/filters/PageConditionTree.tsx',
     page: guidedPage([['docs/contract/components.md', '연결한 source는 메뉴가 Kernel 요청 게이트와 서버 권한 판정을 보존해']]),
   } },
-  render: () => <Tree initial={['EQ-0207', 'EQ-0412']} />,
+  render: () => <Tree initial={['EQ0207', 'EQ0412']} />,
 } satisfies Meta<typeof PageConditionTree>;
 export default meta;
 type Story = StoryObj;

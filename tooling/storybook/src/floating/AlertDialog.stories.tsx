@@ -25,7 +25,7 @@ const meta = {
     <AlertDialogContent>
       <AlertDialogHeader>
         <AlertDialogTitle>설비를 폐기 처리할까요?</AlertDialogTitle>
-        <AlertDialogDescription>EQ-0315는 목록·조회 조건에서 빠지고, 남은 알람 기록은 더 이상 이 설비로 묶이지 않습니다.</AlertDialogDescription>
+        <AlertDialogDescription>EQ0315는 목록·조회 조건에서 빠지고, 남은 알람 기록은 더 이상 이 설비로 묶이지 않습니다.</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel>취소</AlertDialogCancel>

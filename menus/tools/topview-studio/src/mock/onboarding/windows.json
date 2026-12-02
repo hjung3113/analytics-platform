@@ -1,7 +1,7 @@
 {
-  "eq-synth-01": [
+  "eqsynth01": [
     {
-      "hash": "sha256:23e9e214b396bfaa4539e7b30c5f8f9163fbac6c50201430231f641ff7c822ba",
+      "hash": "sha256:b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6",
       "from": "2026-01-01T10:00:00.000",
       "to": "2026-01-01T10:30:00.000",
       "dataGeneration": "g1",
@@ -19,13 +19,13 @@
       "timeDomain": "site-synth",
       "occurrences": 29,
       "state": "staged",
-      "counterpart": "sha256:23e9e214b396bfaa4539e7b30c5f8f9163fbac6c50201430231f641ff7c822ba",
+      "counterpart": "sha256:b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6",
       "mappingCount": 0
     }
   ],
-  "eq-synth-02": [
+  "eqsynth02": [
     {
-      "hash": "sha256:38098e59b24809a728006d2b635e8034d7303ea9403f69f6da7201fe635f9da8",
+      "hash": "sha256:3f3cd4f75373461a0740bd306c153acdb3a2018af6ee7722f433c8e1a9718bc0",
       "from": "2026-01-01T10:00:00.000",
       "to": "2026-01-01T10:30:00.000",
       "dataGeneration": "g1",
@@ -36,5 +36,5 @@
       "mappingCount": 0
     }
   ],
-  "eq-synth-03": []
+  "eqsynth03": []
 }

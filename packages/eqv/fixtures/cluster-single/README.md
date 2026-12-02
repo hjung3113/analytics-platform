@@ -2,7 +2,7 @@
 
 This source-shaped fixture is synthetic: generic aliases, materials and times, with no real equipment vocabulary or logs. It supplies contract examples for reducer and Onboarding tests, not a physical layout or validated kinematics. The EV#9b files below supply the expected ObservedInventory, published Mappings, Bindings and Scene States.
 
-The batch is for `eq-synth-01`, `timeDomain: site-synth`, `parserContractVersion: synthetic-1`, `dataGeneration: g1`, with window `[2026-01-01T10:00:00.000, 2026-01-01T10:30:00.000)`. All times are naive Site Wall-clock strings, compared as strings without timezone conversion. Intervals are `[start, end)` and the source has already paired each Occurrence. Record Sequence is global per equipment across boundaries and Data Quality Issues; timestamps do not determine application order.
+The batch is for `eqsynth01`, `timeDomain: site-synth`, `parserContractVersion: synthetic-1`, `dataGeneration: g1`, with window `[2026-01-01T10:00:00.000, 2026-01-01T10:30:00.000)`. All times are naive Site Wall-clock strings, compared as strings without timezone conversion. Intervals are `[start, end)` and the source has already paired each Occurrence. Record Sequence is global per equipment across boundaries and Data Quality Issues; timestamps do not determine application order.
 
 ## Conventions
 
@@ -59,10 +59,10 @@ Schema validation deliberately transcribes the DTO without pairing, chronology, 
 
 - `layout.json`: eight Components using the primitive catalog (`primitive:*` assetRefs, illustrative symbols), explicit ports, Physical Interfaces, Transfer Capabilities and one Process Route. All geometry/connectivity provenance is synthetic and assumed; no arm count or kinematics is claimed. The LP carrier site exists but the carrier Occurrence supplies no slot, so its mapped Location remains Component-level.
 - `onboarding/scopes/model/synth-maker/synth-model/alias-rules.json`: verified model rules, slot-free `PM{n}` pattern and exact PM2 station map. PM1 has no station-2, so a shared two-station pattern would be invalid. PM9 has no target Component and stays unmapped. EFEM has no SlotMap, so no blade is inferred.
-- `onboarding/scopes/equipment/eq-synth-01/alias-rules.json`: one PM2 exception with the same stations and assumed certainty.
-- `onboarding/mappings/eq-synth-01/30d2c1a312841e4cfb9d293107651d4125c0ea37806e473e564b03ff52bf8ca2.mapping.json`: v1, published from the model file alone.
-- `onboarding/mappings/eq-synth-01/0abf3e9ff0b22cb0e7993bfe143461f44ef1b8828df2cdce8e25af3d02987aef.mapping.json`: v2, published from model and equipment files. Both filenames are the canonical SHA-256 hash without `sha256:`; the full hash is in each document.
-- `onboarding/bindings/eq-synth-01.bindings.json`: v1 `[09:00:00, T_BIND)`, v2 `[T_BIND, open)` on eq-synth-01-layout.
+- `onboarding/scopes/equipment/eqsynth01/alias-rules.json`: one PM2 exception with the same stations and assumed certainty.
+- `onboarding/mappings/eqsynth01/cf4fadad567fdff29d7388dfa6d241edb329342173d9096ef72a6f9399a49310.mapping.json`: v1, published from the model file alone.
+- `onboarding/mappings/eqsynth01/5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e.mapping.json`: v2, published from model and equipment files. Both filenames are the canonical SHA-256 hash without `sha256:`; the full hash is in each document.
+- `onboarding/bindings/eqsynth01.bindings.json`: v1 `[09:00:00, T_BIND)`, v2 `[T_BIND, open)` on eqsynth01-layout.
 - `expected-inventory.json`: hand-counted over all 29 Occurrences, eight aliases and six directed transfer pairs (seven transfers). Each alias reference counts once per Occurrence; boundaries outside the query window are retained. ModuleType/Port/Robot metadata is absent because the batch cannot supply it. Role is not a DTO field.
 - `expected-scene-states.json`: sixteen static answers using the nine numbered rules in [Scene State 계약 (EV#9b)](../../../../docs/design/features/equipment-visualization/REPLAY-CONTRACT.md#scene-state-계약-9b). These are fixtures for EV#10, not reducer output. Each lists all eight bound Components in code-unit order; unlisted activities below mean `no recorded activity`/`unknown`/`[]`.
 

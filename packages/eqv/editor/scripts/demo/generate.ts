@@ -64,7 +64,7 @@ const aliasMetadata: AliasMetadataFile = aliasMetadataFileSchema.parse({
 const text = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
 /**
- * The files of the synthetic demo equipment `eq-demo-01`, by data-root-relative path. Pure and deterministic: the files are
+ * The files of the synthetic demo equipment `eqdemo01`, by data-root-relative path. Pure and deterministic: the files are
  * built through the same core and editor functions Onboarding and Publish use, and nothing is read or written here.
  */
 export async function generateDemo(): Promise<Map<string, string>> {

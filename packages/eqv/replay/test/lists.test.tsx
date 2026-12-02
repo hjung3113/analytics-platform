@@ -40,8 +40,8 @@ it('shows facet evidence, the Binding Mapping Version, the Data Quality ids and 
   list('10:06:00', { renderRecordRef: (o) => <a href={`#${o.id}`}>열기 {o.id}</a> });
   expect(row('occ-time-anomaly').getByText('dqi-end-before-start')).toBeTruthy();
   expect(row('occ-forced').getByText(/끝 파생/)).toBeTruthy();
-  expect(row('occ-efem-out').getByText(/sha256:30d2c1a3/)).toBeTruthy();
-  expect(row('occ-forced').getByText(/sha256:0abf3e9f/)).toBeTruthy();
+  expect(row('occ-efem-out').getByText(/sha256:cf4fadad/)).toBeTruthy();
+  expect(row('occ-forced').getByText(/sha256:5e0fd08d/)).toBeTruthy();
   expect(row('occ-null-time').getAllByText('—').length).toBeGreaterThan(0);
   expect(row('occ-pm1-process').getByRole('link', { name: '열기 occ-pm1-process' })).toBeTruthy();
 });
@@ -126,7 +126,7 @@ it('reads an unlocated wafer as 위치 미확인 with unknown location evidence 
   const identityLabel = detail.getByText('식별', { exact: true });
   expect(locationLabel.parentElement?.lastElementChild?.textContent).toBe('위치 미확인 · 위치 근거 미확인');
   expect(identityLabel.parentElement?.lastElementChild?.textContent).toBe('wafer W01 · 식별 근거 관측');
-  expect(detail.getByText(/^sha256:0abf3e9f/)).toBeTruthy();
+  expect(detail.getByText(/^sha256:5e0fd08d/)).toBeTruthy();
   expect(screen.queryByText('Watermark 이후', { exact: false })).toBeNull();
 });
 

@@ -7,13 +7,13 @@ import { guidedPage } from '../guidance';
 const GROUPS: GroupedSelectionGroup[] = PROCESSES.map(p => ({ id: p, label: p, items: EQUIPMENT.filter(e => e.process === p).map(e => ({
   id: e.id, label: e.id, description: `가동률 ${e.util.toFixed(1)}% · 사이클타임 ${e.cycle}초`,
   ...(e.alarms >= 5 ? { badge: { label: `알람 ${e.alarms}`, tone: 'warning' as const } } : {}),
-  ...(e.id === 'EQ-0315' ? { disabledReason: '정기 보전 중이라 이번 점검에 넣을 수 없음' } : {}),
+  ...(e.id === 'EQ0315' ? { disabledReason: '정기 보전 중이라 이번 점검에 넣을 수 없음' } : {}),
 })) }));
-const PRESETS = [{ id: 'alarm', label: '알람 많은 설비', description: '최근 7일 알람 5건 이상', itemIds: ['EQ-0207', 'EQ-0519'] }];
+const PRESETS = [{ id: 'alarm', label: '알람 많은 설비', description: '최근 7일 알람 5건 이상', itemIds: ['EQ0207', 'EQ0519'] }];
 
 function Controlled(props: Partial<GroupedSelectionListProps>) {
-  const [many, setMany] = useState<string[]>(['EQ-0142']);
-  const [one, setOne] = useState<string | null>('EQ-0142');
+  const [many, setMany] = useState<string[]>(['EQ0142']);
+  const [one, setOne] = useState<string | null>('EQ0142');
   const common = { groups: GROUPS, 'aria-label': '점검 대상 설비', searchPlaceholder: '설비·공정 검색' };
   return <div className="w-[420px] rounded-md border border-border-subtle p-3">{props.mode === 'single'
     ? <GroupedSelectionList {...common} {...props} mode="single" value={one} onChange={setOne} />

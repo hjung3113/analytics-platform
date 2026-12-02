@@ -9,7 +9,7 @@ import type { EquipmentOptions } from '../endpoints.js';
 
 /** Synthetic endpoint responses for a host's mock server (`eqv.equipment-options`, `eqv.topview-context`, `eqv.topview-events`). Never import from production code. */
 
-export const EQV_MOCK_EQUIPMENT = 'eq-synth-01';
+export const EQV_MOCK_EQUIPMENT = 'eqsynth01';
 /** The host Global Context for the fixture's 30-minute sample window (naive seconds, as the host carries them). */
 export const EQV_MOCK_WINDOW = { from: '2026-01-01T10:00:00', to: '2026-01-01T10:30:00' };
 
@@ -17,7 +17,7 @@ export const EQV_MOCK_WINDOW = { from: '2026-01-01T10:00:00', to: '2026-01-01T10
 export function eqvMockEquipmentOptions(): EquipmentOptions {
   return { options: [
     { id: EQV_MOCK_EQUIPMENT, label: EQV_MOCK_EQUIPMENT, dataRange: { ...EQV_MOCK_WINDOW } },
-    { id: 'eq-synth-02', label: 'eq-synth-02', dataRange: null },
+    { id: 'eqsynth02', label: 'eqsynth02', dataRange: null },
   ] };
 }
 
@@ -25,7 +25,7 @@ const PAGE_SIZE = 15;
 const FIRST_PAGE_WATERMARK = { seq: 30, at: '2026-01-01T10:13:00.000' };
 const NEXT_PAGE = 'p2';
 
-/** The fixture context for `eq-synth-01`; any other equipment gets a ready context with no Binding. */
+/** The fixture context for `eqsynth01`; any other equipment gets a ready context with no Binding. */
 export function eqvMockContext(equipmentId: string): Omit<ReplayInput, 'batch'> {
   if (equipmentId === EQV_MOCK_EQUIPMENT) return { layouts, bindings, mappings };
   return { layouts: [], mappings: [], bindings: { schemaVersion: '0.4', equipmentId, bindings: [] } };

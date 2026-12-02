@@ -41,7 +41,7 @@ describe('Back/Forward arrival focus (#356 FIX1)', () => {
   it('treats a popstate across menus as a menu arrival: the title claims focus, focus= does not', () => {
     mount('/mars/detail?v=1&returnTo=%2Fmars%2Fequipment%3Fv%3D1');
     act(() => {
-      window.history.replaceState(null, '', '/mars/equipment?v=1&focus=EQ-1');
+      window.history.replaceState(null, '', '/mars/equipment?v=1&focus=EQ1');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(platform.route?.menu.id).toBe('equipment');
@@ -52,7 +52,7 @@ describe('Back/Forward arrival focus (#356 FIX1)', () => {
   it('keeps the same-screen history rule: a focus change claims the close button, without a request', () => {
     mount('/mars/equipment?v=1');
     act(() => {
-      window.history.replaceState(null, '', '/mars/equipment?v=1&focus=EQ-1');
+      window.history.replaceState(null, '', '/mars/equipment?v=1&focus=EQ1');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(platform.route?.menu.id).toBe('equipment');

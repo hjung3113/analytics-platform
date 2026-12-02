@@ -4,13 +4,10 @@
 import { checkSampleWindowImport, type SampleWindowImportCheck } from '@eqv/core';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
-import { isUuid } from './mapping-checks.js';
+import { isEquipmentId, isUuid } from './mapping-checks.js';
 
 const ISSUES_MAX = 20;
 export const WINDOW_HEX_PATTERN = /^[0-9a-f]{64}$/;
-/** The id an equipment may be registered under (the `equipmentRecordSchema` name rule) and its length cap. */
-export const REGISTER_EQUIPMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-export const EQUIPMENT_ID_MAX = 200;
 export const EQUIPMENT_LABEL_MAX = 120;
 // eslint-disable-next-line no-control-regex -- a Fleet label is printable text; control characters are refused
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -46,8 +43,7 @@ export type RegisterInput = { equipmentId: string; label: string; vendorId: stri
 /** The shape of a registration; existence of the ids is judged in the action against the Hub and the table. */
 export function registerErrors(input: Record<string, unknown>): FieldError[] {
   const errors: FieldError[] = [];
-  const id = input.equipmentId;
-  if (typeof id !== 'string' || id.length > EQUIPMENT_ID_MAX || !REGISTER_EQUIPMENT_ID_PATTERN.test(id)) errors.push({ path: ['equipmentId'], code: 'invalid' });
+  if (!isEquipmentId(input.equipmentId)) errors.push({ path: ['equipmentId'], code: 'invalid' });
   const label = typeof input.label === 'string' ? input.label.trim() : '';
   if (label === '' || label.length > EQUIPMENT_LABEL_MAX || CONTROL.test(label)) errors.push({ path: ['label'], code: 'invalid' });
   if (!isUuid(input.vendorId)) errors.push({ path: ['vendorId'], code: 'invalid' });

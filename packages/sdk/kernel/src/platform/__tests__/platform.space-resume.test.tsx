@@ -131,8 +131,8 @@ describe('spaceResume (06 §9.1)', () => {
   });
 
   it.each([
-    ['a plain id', '/equipment/MEM-PHOTO-0103', 'equipment-detail|/mars/equipment-detail/MEM-PHOTO-0103?v=1&scopeId=MEM'],
-    ['an encoded ordinary id', '/equipment/MEM%2DPHOTO%2D0103', 'equipment-detail|/mars/equipment-detail/MEM-PHOTO-0103?v=1&scopeId=MEM'],
+    ['a plain id', '/equipment/PHOTO0103', 'equipment-detail|/mars/equipment-detail/PHOTO0103?v=1&scopeId=MEM'],
+    ['an encoded ordinary id', '/equipment/PHOTO%30103', 'equipment-detail|/mars/equipment-detail/PHOTO0103?v=1&scopeId=MEM'],
     ['an id with an encoded space', '/equipment/MEM%20PHOTO', 'equipment-detail|/mars/equipment-detail/MEM%20PHOTO?v=1&scopeId=MEM'],
   ])('restores %s', (_label, stored, expected) => {
     sessionStorage.setItem('platform:space-last:u1', JSON.stringify({ mars: stored }));
@@ -147,7 +147,7 @@ describe('spaceResume (06 §9.1)', () => {
     ['a dot-dot segment', '/equipment/..'],
     ['a mixed dot encoding', '/equipment/.%2e'],
     ['an invalid percent escape', '/equipment/%E0%A4%A'],
-    ['a double slash', '/equipment//MEM-PHOTO-0103'],
+    ['a double slash', '/equipment//PHOTO0103'],
   ])('returns null for %s', (_label, stored) => {
     sessionStorage.setItem('platform:space-last:u1', JSON.stringify({ mars: stored }));
     mountAt('/notices?v=1&scopeId=MEM', ADMIN);

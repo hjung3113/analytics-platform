@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { emptyGlobal, isAppRelativePath, serializeGlobal } from '@ap/contracts';
 import type { LinkOptions } from '@ap/kernel';
 import { comparisonFor } from './effect-comparison';
-const origin = { menuId: 'cycle-time', context: { scopeId: 'MEM', metricId: 'cycle & time', metricVersion: 'v1', selection: ['EQ 01', 'EQ-02'] } };
+const origin = { menuId: 'cycle-time', context: { scopeId: 'MEM', metricId: 'cycle & time', metricVersion: 'v1', selection: ['EQ 01', 'EQ02'] } };
 const resolve = vi.fn((_id: string, options: LinkOptions = {}) => ({ kind: 'link' as const, allowed: true, href: `/mars/cycle-time?${new URLSearchParams(serializeGlobal({ ...emptyGlobal, ...options.global }))}`, droppedPageKeys: [] }));
 describe('effect comparison wiring', () => {
   it.each([
@@ -22,7 +22,7 @@ describe('effect comparison wiring', () => {
     const url = new URL(value.href!, 'https://local.test');
     expect(url.pathname).toBe('/mars/cycle-time');
     expect(url.searchParams.get('metricId')).toBe('cycle & time');
-    expect(url.searchParams.getAll('selectedEquipmentIds')).toEqual(['EQ 01', 'EQ-02']);
+    expect(url.searchParams.getAll('selectedEquipmentIds')).toEqual(['EQ 01', 'EQ02']);
     expect(url.searchParams.get('from')).toBe('2026-11-04T00:00:00');
     expect(url.searchParams.get('to')).toBe('2026-11-11T00:00:00');
   });
@@ -42,6 +42,6 @@ describe('effect comparison wiring', () => {
 
 it('keeps the saved drill page when opening a before/after comparison (#1408)', () => {
   const resolver = vi.fn(() => ({ kind: 'link' as const, allowed: true, href: '/analysis', droppedPageKeys: [] }));
-  comparisonFor('2026-11-04', { menuId: 'analysis', context: { selection: ['EQ-1'], page: { drillEquipment: 'EQ-2' } } }, 7, resolver);
-  expect(resolver).toHaveBeenCalledWith('analysis', expect.objectContaining({ page: { drillEquipment: 'EQ-2' }, global: expect.objectContaining({ selection: ['EQ-1'], from: '2026-11-04T00:00:00' }) }));
+  comparisonFor('2026-11-04', { menuId: 'analysis', context: { selection: ['EQ1'], page: { drillEquipment: 'EQ2' } } }, 7, resolver);
+  expect(resolver).toHaveBeenCalledWith('analysis', expect.objectContaining({ page: { drillEquipment: 'EQ2' }, global: expect.objectContaining({ selection: ['EQ1'], from: '2026-11-04T00:00:00' }) }));
 });

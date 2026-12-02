@@ -97,7 +97,7 @@ it('marks the aliases assigned to a clicked component and selects the component 
 
 it('writes the scope that the toggle selects', async () => {
   const { spy } = mount();
-  fireEvent.click(screen.getByRole('radio', { name: /^설비 \(eq-synth-01\)$/ }));
+  fireEvent.click(screen.getByRole('radio', { name: /^설비 \(eqsynth01\)$/ }));
   fireEvent.click(option('PM9'));
   fireEvent.click(button('배정 (A)'));
   choose('pm-b');

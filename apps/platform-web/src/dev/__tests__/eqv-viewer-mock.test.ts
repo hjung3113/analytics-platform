@@ -16,12 +16,12 @@ const read = (endpoint: string, params: Record<string, unknown> = {}) => adapter
 describe('viewer mock reads', () => {
   it('answers the fixture unchanged', async () => {
     expect((await read('eqv.equipment-options')).data).toEqual(eqvMockEquipmentOptions());
-    expect((await read('eqv.topview-context', { equipmentId: 'eq-synth-01' })).data).toEqual(eqvMockContext('eq-synth-01'));
-    expect((await read('eqv.topview-events', { equipmentId: 'eq-synth-01' })).data).toEqual(eqvMockEvents({ equipmentId: 'eq-synth-01', ...EQV_MOCK_WINDOW }));
+    expect((await read('eqv.topview-context', { equipmentId: 'eqsynth01' })).data).toEqual(eqvMockContext('eqsynth01'));
+    expect((await read('eqv.topview-events', { equipmentId: 'eqsynth01' })).data).toEqual(eqvMockEvents({ equipmentId: 'eqsynth01', ...EQV_MOCK_WINDOW }));
   });
 
   it('sends assessments without a Trust: collection and time domain unverified, never clear', async () => {
-    const answer = await read('eqv.topview-context', { equipmentId: 'eq-synth-01' });
+    const answer = await read('eqv.topview-context', { equipmentId: 'eqsynth01' });
     expect(answer.trust).toBeNull();
     expect(answer.assessments.filter(a => a.state === 'unknown').map(a => a.kind)).toEqual(['collection', 'time_domain']);
   });

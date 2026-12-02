@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "0.4",
+  "equipmentId": "eqsynth01",
+  "bindings": [
+    {
+      "layoutId": "eqsynth01-layout",
+      "mappingHash": "sha256:cf4fadad567fdff29d7388dfa6d241edb329342173d9096ef72a6f9399a49310",
+      "effectiveFrom": "2026-01-01T09:00:00.000",
+      "effectiveTo": "2026-01-01T10:04:30.000"
+    },
+    {
+      "layoutId": "eqsynth01-layout",
+      "mappingHash": "sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e",
+      "effectiveFrom": "2026-01-01T10:04:30.000"
+    }
+  ]
+}

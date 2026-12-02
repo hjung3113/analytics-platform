@@ -32,7 +32,7 @@ export const Default: Story = { render: () => <Table /> };
 
 /** 행 선택: `bulkActions`를 주면 선택 열이 생기고, `activeRowId` 행은 왼쪽 막대로 표시한다. */
 export const RowSelection: Story = {
-  render: () => <Table activeRowId="EQ-0207" bulkActions={ids => <Button size="toolbar" variant="secondary">{ids.length}대 비교</Button>} />,
+  render: () => <Table activeRowId="EQ0207" bulkActions={ids => <Button size="toolbar" variant="secondary">{ids.length}대 비교</Button>} />,
 };
 
 /** 정렬된 표: `urlState`로 가동률 내림차순을 제어한다. */

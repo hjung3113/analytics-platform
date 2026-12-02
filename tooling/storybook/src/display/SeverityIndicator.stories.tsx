@@ -22,6 +22,6 @@ export const Default: Story = {};
 
 /** 네 단계와 미지정(`null`)을 알람 설비 옆에 둔다. */
 export const Levels: Story = {
-  render: () => <div className="grid gap-2 text-sm">{([['EQ-0315', null], ['EQ-0604', 'low'], ['EQ-0412', 'medium'], ['EQ-0519', 'high'], ['EQ-0207', 'critical']] as const).map(([id, severity]) =>
+  render: () => <div className="grid gap-2 text-sm">{([['EQ0315', null], ['EQ0604', 'low'], ['EQ0412', 'medium'], ['EQ0519', 'high'], ['EQ0207', 'critical']] as const).map(([id, severity]) =>
     <div key={id} className="flex items-center gap-3"><SeverityIndicator severity={severity} /><span className="t-mono">{id}</span><span className="text-text-secondary">{severity ?? '미지정'}</span></div>)}</div>,
 };

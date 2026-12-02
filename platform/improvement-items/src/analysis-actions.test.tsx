@@ -7,13 +7,13 @@ import { ImprovementAnalysisActions } from './analysis-actions';
 const platform = vi.hoisted(() => ({ resolveLink: vi.fn(), navigate: vi.fn(), can: vi.fn(() => true) }));
 vi.mock('@ap/kernel', async importOriginal => ({ ...await importOriginal<typeof import('@ap/kernel')>(), usePlatform: () => platform }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); platform.can.mockReturnValue(true); });
-const props: AnalysisActionsProps = { menuId: 'equipment-master', global: { ...emptyGlobal, scopeId: 'MEM', selection: ['EQ-1'] }, page: { focus: 'EQ-1', tab: 'validity', filter: ['status:in:active', 'kind:in:photo'], returnTo: '/old-screen' } };
+const props: AnalysisActionsProps = { menuId: 'equipment-master', global: { ...emptyGlobal, scopeId: 'MEM', selection: ['EQ1'] }, page: { focus: 'EQ1', tab: 'validity', filter: ['status:in:active', 'kind:in:photo'], returnTo: '/old-screen' } };
 
 describe('improvement analysis overflow entry (#1408)', () => {
   it('resolves and navigates with separate source page and destination create control', () => {
     platform.resolveLink.mockReturnValue({ allowed: true, href: '/improvement-items?focus=new&origin=equipment-master', droppedPageKeys: [] });
     render(<I18nProvider><ImprovementAnalysisActions {...props} /></I18nProvider>);
-    expect(platform.resolveLink).toHaveBeenCalledWith('improvement-items', { global: props.global, page: { focus: 'new', origin: 'equipment-master', originPage: JSON.stringify({ focus: 'EQ-1', tab: 'validity', filter: ['status:in:active', 'kind:in:photo'] }) } });
+    expect(platform.resolveLink).toHaveBeenCalledWith('improvement-items', { global: props.global, page: { focus: 'new', origin: 'equipment-master', originPage: JSON.stringify({ focus: 'EQ1', tab: 'validity', filter: ['status:in:active', 'kind:in:photo'] }) } });
     const button = screen.getByRole('button', { name: '개선 아이템 남기기' });
     expect((button as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(button);

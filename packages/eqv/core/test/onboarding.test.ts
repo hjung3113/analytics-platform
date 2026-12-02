@@ -13,9 +13,9 @@ const expected = () => observedInventorySchema.parse(read('expected-inventory.js
 const metadata = () => aliasMetadataFileSchema.parse(read('onboarding/alias-metadata.json'));
 const dictionary = () => typeDictionaryFileSchema.parse(read('onboarding/scopes/model/synth-maker/synth-model/type-dictionary.json'));
 const layout = () => layoutDocumentSchema.parse(read('layout.json')) as EquipmentLayoutDocument;
-const mapping = (prefix = '0abf') => {
-  const file = readdirSync(new URL('../../fixtures/cluster-single/onboarding/mappings/eq-synth-01/', import.meta.url)).find((name) => name.startsWith(prefix));
-  return mappingVersionSchema.parse(read(`onboarding/mappings/eq-synth-01/${file}`));
+const mapping = (prefix = '5e0f') => {
+  const file = readdirSync(new URL('../../fixtures/cluster-single/onboarding/mappings/eqsynth01/', import.meta.url)).find((name) => name.startsWith(prefix));
+  return mappingVersionSchema.parse(read(`onboarding/mappings/eqsynth01/${file}`));
 };
 const inventory = () => buildInventory(batch(), metadata());
 // A cloned Occurrence needs its own Record Sequences (start = seq, end = seq + 1).
@@ -61,7 +61,7 @@ it.each(['deduplicate', 'slot-order', 'null-boundaries', 'equipment'] as const)(
 
 it.each([
   { name: 'an Occurrence of another equipment', edit: (b: ReturnType<typeof batch>) => { b.occurrences[3]!.equipmentId = 'other'; },
-    message: 'occurrences[3].equipmentId (record occ-efem-out) (other) must match batch.equipmentId (eq-synth-01)' },
+    message: 'occurrences[3].equipmentId (record occ-efem-out) (other) must match batch.equipmentId (eqsynth01)' },
   { name: 'a duplicate Record Sequence', edit: (b: ReturnType<typeof batch>) => { b.occurrences[2]!.start.seq = 2; },
     message: 'Record Sequence 2 is not unique (occurrences[1].start, occurrences[2].start)' },
   { name: 'a reversed Occurrence Record Sequence', edit: (b: ReturnType<typeof batch>) => { [b.occurrences[1]!.start.seq, b.occurrences[1]!.end!.seq] = [4, 2]; },
@@ -84,7 +84,7 @@ it('computes weighted coverage, ignored references and assumed share', () => {
     ignored: { aliases: ['VIRT_SCH'], references: 1 }, assumed: { references: 8, ratio: 8 / 41 },
     unmapped: [{ alias: 'PM9', references: 1 }],
   });
-  expect(computeCoverage(expected(), mapping('30d2')).assumed).toEqual({ references: 0, ratio: 0 });
+  expect(computeCoverage(expected(), mapping('cf4f')).assumed).toEqual({ references: 0, ratio: 0 });
   expect(computeCoverage({ ...expected(), aliases: expected().aliases.filter((row) => row.alias === 'PM9') }, mapping())).toEqual({
     references: { resolved: 0, total: 1, ratio: 0 }, aliases: { resolved: 0, total: 1, ratio: 0 },
     ignored: { aliases: [], references: 0 }, assumed: { references: 0, ratio: null }, unmapped: [{ alias: 'PM9', references: 1 }],

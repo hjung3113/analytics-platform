@@ -213,7 +213,7 @@ it('shows why a connection edit is blocked after clearing a required slot', asyn
 
 it.each(['Motion', '선'])('requires disconnecting a held reader before changing the output through %s', async choice => {
   const reader: PanelInstance = {
-    ...declared, id: 'reader', inputs: [{ key: 'selection', from: 'chart-1.selection', mode: 'hold', value: { shape: 'set', values: ['EQ-01'] } }],
+    ...declared, id: 'reader', inputs: [{ key: 'selection', from: 'chart-1.selection', mode: 'hold', value: { shape: 'set', values: ['EQ01'] } }],
   };
   const initial = chart({ kind: 'bar', measure: 'hours', breakdown: 'equipment' });
   const { changed, user } = setupSaveOwner(initial, {}, reader);
@@ -256,7 +256,7 @@ it('clears a draft and its connection rejection when the stored source changes',
 it.each([
   ['종류', '선', '막대'], ['받는 방식', '거르기', '강조만'], ['값 반영', '따라가기', '붙잡기'],
 ])('draws one outer border and keeps keyboard selection for %s', async (label, first, second) => {
-  const { user } = setupSaveOwner(chart(), { selectionOf: () => ({ shape: 'set', values: ['EQ-01'] }) });
+  const { user } = setupSaveOwner(chart(), { selectionOf: () => ({ shape: 'set', values: ['EQ01'] }) });
   const group = within(screen.getByRole('radiogroup', { name: label }));
   expect(screen.getByRole('radiogroup', { name: label }).classList.contains('border')).toBe(true);
   const start = group.getByRole('radio', { name: first });

@@ -15,7 +15,7 @@ const types = () => screen.queryAllByRole('treeitem').filter(node => node.getAtt
 function selectedEquipment(request: MenuQuery) {
   const fixture = answer(request);
   if (request.endpoint !== 'hwTime.hierarchy' || !request.context.selection?.length) return fixture;
-  const type = request.context.selection?.includes('MEM-CVD-0150')
+  const type = request.context.selection?.includes('CVD0150')
     ? { id: 'AL', motions: ['Equalize'], modules: ['AL1'], modulesByMotion: { Equalize: ['AL1'] } }
     : { id: 'TR', motions: ['Pick'], modules: ['TR1'], modulesByMotion: { Pick: ['TR1'] } };
   return { ...fixture, data: [type] };
@@ -29,7 +29,7 @@ it('shows no hierarchy nodes before applying a query', async () => {
 });
 
 it('shows a queried type outside the former catalog and its returned Motion and Module', async () => {
-  await renderOverview('&selectedEquipmentIds=MEM-CVD-0150&moduleType=AL&drillMotion=Equalize', selectedEquipment, { waitForData: false });
+  await renderOverview('&selectedEquipmentIds=CVD0150&moduleType=AL&drillMotion=Equalize', selectedEquipment, { waitForData: false });
   const tree = await screen.findByRole('tree', { name: '계층' });
   expect(types()).toContain('AL');
   expect(within(tree).getByRole('treeitem', { name: 'Equalize' })).toBeTruthy();
@@ -46,14 +46,14 @@ it('shows the existing guidance when the query returns no equipment', async () =
 });
 
 it('only shows the types of the selected equipment', async () => {
-  await renderOverview('&selectedEquipmentIds=MEM-PHOTO-0103', selectedEquipment, { waitForData: false });
+  await renderOverview('&selectedEquipmentIds=PHOTO0103', selectedEquipment, { waitForData: false });
   await screen.findByRole('tree', { name: '계층' });
   expect(types()).toEqual(['TR']);
 });
 
 it('shows the compact aggregation refusal and affected equipment when the raw table is pinned', async () => {
-  const affectedEquipmentIds = ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'];
-  const authorizedEquipmentIds = [...affectedEquipmentIds, 'MEM-PHOTO-0106'];
+  const affectedEquipmentIds = ['PHOTO0103', 'PHOTO0105'];
+  const authorizedEquipmentIds = [...affectedEquipmentIds, 'PHOTO0106'];
   const refusal: ApiResponse<never> = { outcome: 'error', data: null, assessments: [], trust: null,
     correlationId: 'time-domain-fixture', message: 'time_domain_unverified', recovery: { affectedEquipmentIds, authorizedEquipmentIds } };
   const adapter = testAdapter({
@@ -68,7 +68,7 @@ it('shows the compact aggregation refusal and affected equipment when the raw ta
   const banner = await screen.findByRole('group', { name: '위젯 상태 요약' });
   expect(banner.hasAttribute('data-outcome-compact')).toBe(true);
   expect(within(banner).getByText('집계 불가 ·', { exact: true })).toBeTruthy();
-  expect(within(banner).getByText(/영향 설비.*MEM-PHOTO-0103.*MEM-PHOTO-0105/)).toBeTruthy();
+  expect(within(banner).getByText(/영향 설비.*PHOTO0103.*PHOTO0105/)).toBeTruthy();
   fireEvent.click(within(banner).getByRole('button', { name: '자세히' }));
   const details = await screen.findByRole('dialog', { name: '데이터를 불러오지 못했습니다' });
   expect(within(details).getByText(/시간 기준이 확인되지 않아 함께 집계할 수 없습니다/)).toBeTruthy();

@@ -1,7 +1,7 @@
 /** Words, steps and gates of the 설비 온보딩 screen (#1658). The server keeps codes; the screen owns the words (ONBOARDING §1, §6). */
 import { DIRTY_REASON, type PublishPlan } from '@eqv/editor';
 import { UPLOAD_FILE_MAX_BYTES } from '@ap/contracts';
-import { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN, SAMPLE_WINDOW_FILE_SUFFIX, type FleetStatusCode, type WindowState } from '../endpoints';
+import { SAMPLE_WINDOW_FILE_SUFFIX, isEquipmentId, type FleetStatusCode, type WindowState } from '../endpoints';
 
 export const FLEET_STATUS_LABEL: Record<FleetStatusCode, string> = {
   'no-observations': '관측 없음', unstarted: '미착수', draft: '초안', published: '게시됨', drift: 'Drift', 'drift-unknown': '게시됨 · Drift 미확인',
@@ -207,4 +207,4 @@ export function registerFailure(answer: { outcome: string; fieldErrors: readonly
 }
 /** Client check of a new equipment id: what the address and the server both accept. */
 export const equipmentIdProblem = (id: string): string | null =>
-  id === '' ? null : id.length > EQUIPMENT_ID_MAX || !EQUIPMENT_ID_PATTERN.test(id) ? '영문·숫자로 시작하고 영문·숫자와 . _ - 만 씁니다.' : null;
+  id === '' ? null : !isEquipmentId(id) ? '영문·숫자 10자 이내' : null;

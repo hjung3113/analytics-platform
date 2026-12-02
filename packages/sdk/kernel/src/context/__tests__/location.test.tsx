@@ -140,7 +140,7 @@ describe('dot-segment check (one rule for basePath, module paths, routing and bo
   });
 
   it('checks every segment of a pathname', () => {
-    expect(hasDotSegment('/equipment/MEM-PHOTO-0103')).toBe(false);
+    expect(hasDotSegment('/equipment/PHOTO0103')).toBe(false);
     expect(hasDotSegment('/')).toBe(false);
     expect(hasDotSegment('/equipment/%2e%2e')).toBe(true);
     expect(hasDotSegment('/a/./b')).toBe(true);

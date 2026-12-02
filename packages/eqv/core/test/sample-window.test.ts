@@ -7,14 +7,14 @@ import {
 
 const root = new URL('../../fixtures/cluster-single/', import.meta.url);
 const base = (): OccurrenceBatch => JSON.parse(readFileSync(new URL('occurrence-batch.json', root), 'utf8'));
-const ctx = (existing: SampleWindowRef[] = []) => ({ equipmentId: 'eq-synth-01', existing });
+const ctx = (existing: SampleWindowRef[] = []) => ({ equipmentId: 'eqsynth01', existing });
 const ref = (from: string, to: string, timeDomain = 'site-synth', hash = `sha256:${'a'.repeat(64)}`): SampleWindowRef => ({ from, to, timeDomain, hash });
 const codes = (result: { issues?: { code: string }[] }) => result.issues?.map((issue) => issue.code);
 const deepFreeze = <T>(value: T): T => {
   if (value !== null && typeof value === 'object') for (const child of Object.values(value)) deepFreeze(child);
   return Object.freeze(value);
 };
-const run = async (edit: (b: OccurrenceBatch) => void, existing: SampleWindowRef[] = [], equipmentId = 'eq-synth-01') => {
+const run = async (edit: (b: OccurrenceBatch) => void, existing: SampleWindowRef[] = [], equipmentId = 'eqsynth01') => {
   const batch = base();
   edit(batch);
   return validateSampleWindow(batch, { equipmentId, existing });
@@ -47,7 +47,7 @@ it.each<{ code: ImportRejectCode; path: (string | number)[]; edit: (b: Occurrenc
   { code: 'empty-range', path: ['to'], edit: (b) => { b.to = '2026-01-01T10:00:00.000'; } },
   { code: 'empty-time-domain', path: ['timeDomain'], edit: (b) => { b.timeDomain = ''; } },
   { code: 'continuation', path: ['continuationToken'], edit: (b) => { b.continuationToken = 'page-2'; } },
-  { code: 'equipment-mismatch', path: ['equipmentId'], edit: () => {}, equipmentId: 'EQ-SYNTH-01' },
+  { code: 'equipment-mismatch', path: ['equipmentId'], edit: () => {}, equipmentId: 'EQSYNTH01' },
   { code: 'record-owner', path: ['occurrences', 3, 'equipmentId'], edit: (b) => { b.occurrences[3]!.equipmentId = 'other'; } },
   { code: 'duplicate-seq', path: ['occurrences', 2, 'start', 'seq'], edit: (b) => { b.occurrences[2]!.start.seq = 2; } },
   { code: 'reversed-seq', path: ['occurrences', 1, 'end', 'seq'], edit: (b) => { [b.occurrences[1]!.start.seq, b.occurrences[1]!.end!.seq] = [4, 2]; } },
@@ -85,7 +85,7 @@ it('allows one id in both arrays, since replayKey sorts them separately', async 
   const result = await validateSampleWindow(batch, ctx());
   expect(result.ok).toBe(true);
   expect(result.warnings).toEqual([]);
-  const input = { batch, layouts: [], bindings: bindingsFileSchema.parse({ schemaVersion: '0.4', equipmentId: 'eq-synth-01', bindings: [] }), mappings: [] };
+  const input = { batch, layouts: [], bindings: bindingsFileSchema.parse({ schemaVersion: '0.4', equipmentId: 'eqsynth01', bindings: [] }), mappings: [] };
   await expect(replayKey(input, batch.from)).resolves.toBeDefined();
 });
 
@@ -147,7 +147,7 @@ it('hashes and names independently of record order', async () => {
   if (!a.ok || !b.ok) throw new Error('expected acceptance');
   expect(b.summary.hash).toBe(a.summary.hash);
   expect(b.summary.name).toBe(a.summary.name);
-  const bindings = bindingsFileSchema.parse({ schemaVersion: '0.4', equipmentId: 'eq-synth-01', bindings: [] });
+  const bindings = bindingsFileSchema.parse({ schemaVersion: '0.4', equipmentId: 'eqsynth01', bindings: [] });
   expect((await replayKey({ batch, layouts: [], bindings, mappings: [] }, batch.from)).observationHash).toBe(a.summary.hash);
 });
 

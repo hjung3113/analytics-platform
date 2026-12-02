@@ -189,9 +189,9 @@ describe('auditTrail (issue #50: the console audit log)', () => {
     const plain = await auditTrail({}, undefined, { role: 'engineer', latency: 0 });
     expect(plain.outcome).toBe('forbidden');
     expect(plain.message).toContain('console:access');
-    const filtered = await auditTrail({ type: 'equipment', targetId: 'MEM-PHOTO-0103' }, undefined, { role: 'engineer', latency: 0 });
+    const filtered = await auditTrail({ type: 'equipment', targetId: 'PHOTO0103' }, undefined, { role: 'engineer', latency: 0 });
     expect(filtered.outcome).toBe('forbidden');
-    expect(body(filtered)).not.toContain('MEM-PHOTO-0103');
+    expect(body(filtered)).not.toContain('PHOTO0103');
   });
 
   it('grades an in-flight request with the role it was sent as', async () => {
@@ -216,10 +216,10 @@ describe('auditTrail (issue #50: the console audit log)', () => {
 
 describe('entityAudit (issue #50: the destination audit read)', () => {
   it('serves an engineer a granted-room equipment audit and gates scope and room otherwise', async () => {
-    const granted = events(await entityAudit({ type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'MEM' }, undefined, { role: 'engineer', latency: 0 }));
+    const granted = events(await entityAudit({ type: 'equipment', id: 'PHOTO0103', scopeId: 'MEM' }, undefined, { role: 'engineer', latency: 0 }));
     expect(granted.length).toBeGreaterThan(0);
     // Same id under another granted site is a miss, never a cross-site hit (same as getEntity).
-    const cross = await entityAudit({ type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'FDRY' }, undefined, { role: 'engineer', latency: 0 });
+    const cross = await entityAudit({ type: 'equipment', id: 'PHOTO0103', scopeId: 'FDRY' }, undefined, { role: 'engineer', latency: 0 });
     expect(cross.outcome).toBe('empty');
     // A real id in a FDRY room the engineer does not hold is a room miss; the body leaks no changes value.
     const fdry = EQUIPMENT.find(e => e.site === 'FDRY' && !USERS.engineer.grants.FDRY.includes(e.room))!;
@@ -228,13 +228,13 @@ describe('entityAudit (issue #50: the destination audit read)', () => {
     expect(room.message).toBe('No grant for equipment');
     expect(body(room)).not.toContain(fdry.chamberType);
     // A site the engineer holds nothing in gets the scope message.
-    const scope = await entityAudit({ type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'XIA' }, undefined, { role: 'engineer', latency: 0 });
+    const scope = await entityAudit({ type: 'equipment', id: 'PHOTO0103', scopeId: 'XIA' }, undefined, { role: 'engineer', latency: 0 });
     expect(scope.outcome).toBe('forbidden');
     expect(scope.message).toBe('No grant for scope XIA');
   });
 
   it('treats a null equipment scope as the checkScope unknown path, not a cross-site hit', async () => {
-    const res = await entityAudit({ type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: null }, undefined, { role: 'engineer', latency: 0 });
+    const res = await entityAudit({ type: 'equipment', id: 'PHOTO0103', scopeId: null }, undefined, { role: 'engineer', latency: 0 });
     expect(res.outcome).toBe('forbidden');
     expect(res.message).toBe('Unknown scope null');
   });
@@ -243,7 +243,7 @@ describe('entityAudit (issue #50: the destination audit read)', () => {
     const metric = await entityAudit({ type: 'metric', id: 'cycle_time', scopeId: null }, undefined, { role: 'viewer', latency: 0 });
     expect(metric.outcome).toBe('ok');
     expect(ids(events(metric))).toEqual(['metric:cycle_time:update', 'metric:cycle_time:create']);
-    const equipment = await entityAudit({ type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'MEM' }, undefined, { role: 'viewer', latency: 0 });
+    const equipment = await entityAudit({ type: 'equipment', id: 'PHOTO0103', scopeId: 'MEM' }, undefined, { role: 'viewer', latency: 0 });
     expect(equipment.outcome).toBe('forbidden');
     expect(equipment.message).toBe('No permission equipment:view');
     const scoped = await entityAudit({ type: 'metric', id: 'cycle_time', scopeId: 'MEM' }, undefined, { role: 'viewer', latency: 0 });
@@ -307,9 +307,9 @@ describe('entityAudit cursor pages (ADR-0085)', () => {
 
   it('reads the cursor only after the gates: a cursor does not open a forbidden or scoped read', async () => {
     const cursor = (await read(METRIC)).data!.nextCursor!;
-    const equipment = await entityAudit({ type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'MEM', cursor }, undefined, { role: 'viewer', latency: 0 });
+    const equipment = await entityAudit({ type: 'equipment', id: 'PHOTO0103', scopeId: 'MEM', cursor }, undefined, { role: 'viewer', latency: 0 });
     expect(equipment.outcome).toBe('forbidden');
-    const foreign = await entityAudit({ type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'XIA', cursor: 'garbage' }, undefined, { role: 'engineer', latency: 0 });
+    const foreign = await entityAudit({ type: 'equipment', id: 'PHOTO0103', scopeId: 'XIA', cursor: 'garbage' }, undefined, { role: 'engineer', latency: 0 });
     expect(foreign.outcome).toBe('forbidden');
     const scoped = await read({ ...METRIC, scopeId: 'MEM', cursor });
     expect(scoped.message).toBe('Metric audit has no scope');

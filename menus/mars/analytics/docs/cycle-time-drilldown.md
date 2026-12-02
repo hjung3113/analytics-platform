@@ -59,14 +59,14 @@ C = analysisContext {
   scopeId: site-a,
   from: 2026-09-17T00:00:00, to: 2026-09-24T00:00:00,
   roomNames: absent, ppid: absent, recipeIds: absent,
-  equipmentGroup: absent, selectedEquipmentIds: [EQ-0231], metricId: cycle_time, metricVersion: 4
+  equipmentGroup: absent, selectedEquipmentIds: [EQ0231], metricId: cycle_time, metricVersion: 4
 }
 P = sourcePageState {
   granularity: day, percentile: p95, sort: cycleMin:desc,
   bucket: absent, bin: absent, page: absent
 }
 D = destinationOccurrence {
-  equipmentId: EQ-0231, entityType: job,
+  equipmentId: EQ0231, entityType: job,
   anchor: 2456001   // RecordSequence (불투명 숫자 문자열)
 }
 ```
@@ -78,7 +78,7 @@ D = destinationOccurrence {
 | Overview → 사이클 상세 | C의 두 층/room_name/PPID/Recipe 보존; 사이클 버전은 전역 metric 쌍으로 매핑. 지표별 적용 범위 표시 |
 | 차트 → 느린 실행 | 시간 brush는 local. 명시 적용만 C.Time 변경; P95 선택은 P.percentile. 목록은 C의 적용 모집단 ∩ 선택 predicate |
 | 목록 행 → occurrence | D는 행에서 취득. C의 selectedEquipmentIds를 D.equipmentId로 교체하지 않음. P는 `returnTo`(출발 URL)로 별도 보존 |
-| 개별 chart mark → occurrence | mark가 온전한 D를 가진 경우만 가능. `선택 occurrence: EQ-0231 / job / …` **Page Filter chip 생성** 후 D로 이동(chip은 Candidate, 미구현). 기존 P95/room_name/chip 유지. 집계 P95 점에는 D가 없으므로 단일 occurrence를 추정해 열지 않음 |
+| 개별 chart mark → occurrence | mark가 온전한 D를 가진 경우만 가능. `선택 occurrence: EQ0231 / job / …` **Page Filter chip 생성** 후 D로 이동(chip은 Candidate, 미구현). 기존 P95/room_name/chip 유지. 집계 P95 점에는 D가 없으므로 단일 occurrence를 추정해 열지 않음 |
 | occurrence → VOC 생성 | destination은 VOC 생성 진입점(아직 vocId 없음). relatedOccurrence=D, transferableContext=C, returnTarget={occurrence route, D, C, source route/P}. P는 VOC 검색필터나 전역 Context로 승격하지 않음 |
 | VOC 저장 후 / 취소 → occurrence | VOC 객체는 **vocId**로 식별. 관련 분석/복귀 링크는 returnTarget의 D/C를 재검증해 복원; vocId로 occurrence를 추론하지 않음. 생성 성공을 분석 화면이 추정하지 않음 |
 | occurrence → 느린 실행 / browser back | 진입 직전 등록된 URL 소유 C/P 그대로 재검증·복원. 상세에서 본 객체나 변경한 조건으로 출발 Context를 덮어쓰지 않음. chip, 정렬, 집계 단위 유지; 로컬 줌/brush 복원 약속 없음. 결과 숫자는 재계산으로 달라질 수 있음 |
@@ -121,7 +121,7 @@ KPI는 전체 기간 통계, 일별 값은 각 bucket 통계로 서로 단순 �
 | Zoom/hover/brush만 하면 URL·KPI·Breakdown 불변. `선택 구간 분석`으로만 Time 변경, P95를 새 모집단/세대에서 재계산하고 chip 임계값도 갱신 | [06](../../../../docs/contract/platform-ui-contract.md) §6.1/§11/§16/§24; tail 재계산 UI Candidate |
 | 소수초 brush 적용은 외향 초 정렬 preview → 공통 확인 Modal. 확인 전 URL/조회 불변, 취소는 brush 유지. 시작 시각 표시는 반올림하지 않음 | [06](../../../../docs/contract/platform-ui-contract.md) §6.1/§20 |
 | P95 선택/해제는 명시 Page Filter chip으로 현재 C의 tail 목록을 조회. 단일 mark 진입은 selectedOccurrence chip 추가 후 상세; 집계 mark는 단일 D 진입 금지 | [06](../../../../docs/contract/platform-ui-contract.md) §6/§16/§24 및 사용자 명시 규칙; predicate Candidate |
-| 목록 행 열기는 D만 목적지로 설정하고 C/P를 보존. C.selectedEquipmentIds=[A,B]에서 D.equipmentId=A를 열어도 [A,B] 유지. D가 선택 밖의 EQ-C여도 분석 복귀는 진입 전 [A,B] 그대로이며 EQ-C를 추가하지 않음. 불일치는 안내하고 허용 여부는 서버 Scope 검증; Context를 권한으로 사용하지 않음 | [06](../../../../docs/contract/kernel.md) §6.1/§17 |
+| 목록 행 열기는 D만 목적지로 설정하고 C/P를 보존. C.selectedEquipmentIds=[A,B]에서 D.equipmentId=A를 열어도 [A,B] 유지. D가 선택 밖의 EQC여도 분석 복귀는 진입 전 [A,B] 그대로이며 EQC를 추가하지 않음. 불일치는 안내하고 허용 여부는 서버 Scope 검증; Context를 권한으로 사용하지 않음 | [06](../../../../docs/contract/kernel.md) §6.1/§17 |
 | anchor 누락/invalid D는 객체 조회 중단. Lot 검색 결과에서 온전한 D를 다시 선택하도록 안내. 누락을 Lot으로 복원하지 않음 | [06](../../../../docs/contract/kernel.md) §6.1 |
 | VOC 생성 진입은 D/C/검증된 returnTarget를 helper에 전달. 취소·저장 후 돌아가기는 동일 D/C, 목록 복귀는 P도 복원. VOC 열람 권한만으로 분석이 열리면 실패 | [06](../../../../docs/contract/platform-ui-contract.md) §6.1/§17/§22, [02](../../../../docs/product/domain-menus.md) VOC |
 | browser back/forward·새로고침은 URL 소유 상태만 복원. 미지원 Context 보존·미적용 표시. Site가 활성 Scope에 확립된 직접 D 링크라도 출발 분석 조건이 없으면 이를 추정하지 않고 '출발 분석 조건 없음' 표시. Site/필수 scopeId 부재는 별도 선택 요구이며 D에서 역산하지 않음 | [06](../../../../docs/contract/kernel.md) §6.4; 직접 진입 안내 Candidate |

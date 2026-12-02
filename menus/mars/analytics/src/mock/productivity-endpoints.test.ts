@@ -195,7 +195,9 @@ describe('productivity-overview endpoint smoke', () => {
     expect(toolData.stgroupFound).toBe(true);
     expect(toolData.stgroups).toEqual([]);
     expect(toolData.equipment.length).toBeGreaterThan(0);
-    expect(toolData.equipment.every(row => row.equipmentId.startsWith('MEM-PHOTO-'))).toBe(true);
+    // Site membership comes from the inventory, not the ID's shape: PHOTO0199 is in the PHOTO room but belongs to Foundry.
+    const inScope = new Set(EQUIPMENT.filter(row => row.site === context.scopeId && row.room === 'PHOTO').map(row => row.equipmentId));
+    for (const row of toolData.equipment) expect(inScope.has(row.equipmentId)).toBe(true);
     expect(toolData.equipment.reduce((sum, row) => sum + row.jobs, 0)).toBe(roomData.stgroups[0].jobs);
 
     const missingRoom = await adapter.menuQuery({ endpoint: drillEndpoint.id, context, params: { level: 'stgroup', room: 'ETCH', stgroup: '' } });

@@ -31,7 +31,7 @@ const registry = createRegistry({
   ],
 });
 
-const EQUIPMENT_URL = '/mars/equipment?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&selectedEquipmentIds=MEM-PHOTO-0103&page=2';
+const EQUIPMENT_URL = '/mars/equipment?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&selectedEquipmentIds=PHOTO0103&page=2';
 const ADMIN: Session['user']['permissions'] = ['platform:view', 'console:access'];
 const ANALYST: Session['user']['permissions'] = ['platform:view'];
 
@@ -85,7 +85,7 @@ describe('spaces on Platform (06 §9.1)', () => {
     expect(params.get('scopeId')).toBe('MEM');
     expect(params.get('from')).toBe('2026-09-25T09:00:00');
     expect(params.get('to')).toBe('2026-09-26T09:00:00');
-    expect(params.get('selectedEquipmentIds')).toBe('MEM-PHOTO-0103');
+    expect(params.get('selectedEquipmentIds')).toBe('PHOTO0103');
     expect(params.get('page')).toBeNull();
     expect(screen.getByTestId('current').textContent).toBe('operations');
     expect(screen.getByTestId('visible').textContent).toBe('admin-roles,admin-child');

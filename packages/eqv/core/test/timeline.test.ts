@@ -12,9 +12,9 @@ const time = (value: string): SiteWallClock => `2026-01-01T${value}.000`;
 const input = (): ReplayInput => {
   const layout = layoutDocumentSchema.parse(read('layout.json'));
   if (layout.kind !== 'equipment-layout') throw new Error('Expected equipment layout');
-  const directory = 'onboarding/mappings/eq-synth-01/';
+  const directory = 'onboarding/mappings/eqsynth01/';
   return { batch: occurrenceBatchSchema.parse(read('occurrence-batch.json')), layouts: [layout],
-    bindings: bindingsFileSchema.parse(read('onboarding/bindings/eq-synth-01.bindings.json')),
+    bindings: bindingsFileSchema.parse(read('onboarding/bindings/eqsynth01.bindings.json')),
     mappings: readdirSync(new URL(directory, root)).sort().map((file) => mappingVersionSchema.parse(read(directory + file))) };
 };
 const data = input();
@@ -90,7 +90,7 @@ it('rejects an empty or reversed range and foreign equipment', () => {
 
 const importRoot = new URL('../../fixtures/import/', import.meta.url);
 const importInput = (name: string): ReplayInput => {
-  const batch = occurrenceBatchSchema.parse(JSON.parse(readFileSync(new URL(`eq-synth-03.${name}.batch.json`, importRoot), 'utf8')));
+  const batch = occurrenceBatchSchema.parse(JSON.parse(readFileSync(new URL(`eqsynth03.${name}.batch.json`, importRoot), 'utf8')));
   return { batch, layouts: [], bindings: { schemaVersion: '0.4', equipmentId: batch.equipmentId, bindings: [] }, mappings: [] };
 };
 const w1 = importInput('w1');
@@ -196,13 +196,13 @@ const prng = (seed: number) => () => {
   return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
 };
 const EQUIPMENT = 'eq-rand';
-const mappingFiles = readdirSync(new URL('onboarding/mappings/eq-synth-01/', root)).sort();
+const mappingFiles = readdirSync(new URL('onboarding/mappings/eqsynth01/', root)).sort();
 const randomInput = (seed: number): ReplayInput => {
   const rnd = prng(seed);
   const int = (n: number) => Math.floor(rnd() * n);
   const pick = <T,>(items: readonly T[]): T => items[int(items.length)]!;
   const maybe = (p: number) => rnd() < p;
-  const mappings = mappingFiles.map((file) => ({ ...(mappingVersionSchema.parse(read('onboarding/mappings/eq-synth-01/' + file)) as MappingVersion), equipmentId: EQUIPMENT }));
+  const mappings = mappingFiles.map((file) => ({ ...(mappingVersionSchema.parse(read('onboarding/mappings/eqsynth01/' + file)) as MappingVersion), equipmentId: EQUIPMENT }));
   const aliases = mappings[0]!.entries.map((entry) => entry.alias);
   const from = time('10:00:00');
   const to = time('10:00:30');
@@ -245,8 +245,8 @@ const randomInput = (seed: number): ReplayInput => {
   const switchAt = at(5 + int(20));
   const gap = maybe(0.3) ? 1000 : 0;
   const bindings = bindingsFileSchema.parse({ schemaVersion: '0.4', equipmentId: EQUIPMENT, bindings: [
-    { layoutId: 'eq-synth-01-layout', mappingHash: first!.hash, effectiveFrom: '2026-01-01T09:00:00.000', effectiveTo: switchAt },
-    { layoutId: 'eq-synth-01-layout', mappingHash: second!.hash, effectiveFrom: millisToWallClock(wallClockToMillis(switchAt) + gap) },
+    { layoutId: 'eqsynth01-layout', mappingHash: first!.hash, effectiveFrom: '2026-01-01T09:00:00.000', effectiveTo: switchAt },
+    { layoutId: 'eqsynth01-layout', mappingHash: second!.hash, effectiveFrom: millisToWallClock(wallClockToMillis(switchAt) + gap) },
   ] });
   return { batch, layouts: data.layouts, bindings, mappings };
 };

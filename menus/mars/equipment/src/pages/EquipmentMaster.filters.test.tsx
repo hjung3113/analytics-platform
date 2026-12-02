@@ -19,7 +19,7 @@ const registry = createRegistry({
   menus: manifests,
 });
 const session = testSession(['equipment:view', 'platform:view'], { user: { id: 'analyst-a', name: 'analyst-a', title: { ko: '분석가', en: 'Analyst' } }, scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 }] });
-const row = { equipmentId: 'EQ-1', site: 'MEM', room: 'PHOTO', line: 'L1', stgroup: 'G', team: 'T', maker: 'TEL', model: 'X', chamberType: 'C', status: 'active', validFrom: '2026-01-01', validTo: null, updatedAt: '2026-01-02', updatedBy: 'u' };
+const row = { equipmentId: 'EQ1', site: 'MEM', room: 'PHOTO', line: 'L1', stgroup: 'G', team: 'T', maker: 'TEL', model: 'X', chamberType: 'C', status: 'active', validFrom: '2026-01-01', validTo: null, updatedAt: '2026-01-02', updatedBy: 'u' };
 const assessments = (['collection', 'processing_delay', 'coverage'] as const).map(kind => ({ kind, state: 'clear' as const }));
 const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments, trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
 const empty: ApiResponse<never> = { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' };
@@ -154,7 +154,7 @@ function mountDrawer(id: string, options: { search?: string; url?: URL; readPage
 }
 
 it('closes a filtered-out Equipment detail, keeps the applied search, and focuses and announces the list', async () => {
-  mountDrawer('EQ-1');
+  mountDrawer('EQ1');
   await within(await screen.findByRole('dialog')).findByRole('link', { name: 'X' });
   const search = screen.getByRole('searchbox', { name: '설비 ID 검색' });
   fireEvent.change(search, { target: { value: 'ETCH' } });
@@ -182,7 +182,7 @@ it('copies applied hidden Equipment filters and excludes extras, return navigati
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('isSecureContext', true);
   vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
-  mountDrawer('EQ-1', { search: '&filter=status:in:active&filter=model:contains:X&extra=hidden&expand=1&returnTo=%2Fmars%2Fequipment-master' });
+  mountDrawer('EQ1', { search: '&filter=status:in:active&filter=model:contains:X&extra=hidden&expand=1&returnTo=%2Fmars%2Fequipment-master' });
   const link = await screen.findByRole('link', { name: 'X' });
   expect(new URLSearchParams(window.location.search).has('filter')).toBe(false);
   const drawer = link.closest<HTMLElement>('[role="dialog"]')!;
@@ -190,12 +190,12 @@ it('copies applied hidden Equipment filters and excludes extras, return navigati
   expect(writeText).toHaveBeenCalledTimes(1);
   const copied = new URL(writeText.mock.calls[0]![0]);
   expect(copied.pathname).toBe('/mars/equipment-master');
-  expect(copied.searchParams.get('focus')).toBe('EQ-1');
+  expect(copied.searchParams.get('focus')).toBe('EQ1');
   expect(copied.searchParams.getAll('filter')).toEqual(['status:in:active', 'model:contains:X']);
   for (const key of ['extra', 'expand', 'returnTo']) expect(copied.searchParams.has(key)).toBe(false);
   cleanup();
   queries.length = 0;
-  mountDrawer('EQ-1', { url: copied });
+  mountDrawer('EQ1', { url: copied });
   await waitFor(() => expect(lastPageParams().filters).toEqual([
     { id: 'status', op: 'in', value: ['active'] },
     { id: 'model', op: 'contains', value: 'X' },
@@ -206,7 +206,7 @@ it('reports an oversized Equipment share without writing a shorter link', async 
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('isSecureContext', true);
   vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
-  mountDrawer('EQ-1', {
+  mountDrawer('EQ1', {
     search: `&q=${'X'.repeat(4000)}`,
     readPage: async () => ok({ rows: [row], total: 1 }),
     readMembership: async () => ok([row]),
@@ -219,7 +219,7 @@ it('reports an oversized Equipment share without writing a shorter link', async 
 });
 
 it.each(['button', 'Escape'])('restores a manually closed Equipment drawer with Back (%s)', async gesture => {
-  mountDrawer('EQ-1');
+  mountDrawer('EQ1');
   const link = await screen.findByRole('link', { name: 'X' });
   const drawer = link.closest<HTMLElement>('[role="dialog"]')!;
   const close = within(drawer).getByRole('button', { name: '상세 닫기' });
@@ -229,7 +229,7 @@ it.each(['button', 'Escape'])('restores a manually closed Equipment drawer with 
   expect(window.history.length).toBe(priorLength + 1);
   expect(new URLSearchParams(window.location.search).has('focus')).toBe(false);
   window.history.back();
-  await waitFor(() => expect(new URLSearchParams(window.location.search).get('focus')).toBe('EQ-1'));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('focus')).toBe('EQ1'));
   expect(await screen.findByRole('link', { name: 'X' })).toBeTruthy();
   window.history.forward();
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -241,7 +241,7 @@ it.each([true, false])('waits for a successful Equipment page before automatic c
   const membership = deferred<ApiResponse<never>>();
   const readPage = vi.fn(() => page.promise);
   const readMembership = vi.fn(() => membership.promise);
-  mountDrawer('EQ-1', { readPage, readMembership });
+  mountDrawer('EQ1', { readPage, readMembership });
   const link = await screen.findByRole('link', { name: 'X' });
   const search = screen.getByRole('searchbox', { name: '설비 ID 검색' });
   fireEvent.change(search, { target: { value: 'ETCH' } });
@@ -249,7 +249,7 @@ it.each([true, false])('waits for a successful Equipment page before automatic c
   await waitFor(() => { expect(readPage).toHaveBeenCalled(); expect(readMembership).toHaveBeenCalled(); });
   await act(async () => membership.resolve({ ...empty, assessments }));
   expect(screen.getByRole('link', { name: 'X' })).toBe(link);
-  expect(new URLSearchParams(window.location.search).get('focus')).toBe('EQ-1');
+  expect(new URLSearchParams(window.location.search).get('focus')).toBe('EQ1');
   expect(screen.getByRole('log').textContent).toBe('');
   await act(async () => page.resolve(success ? ok({ rows: [], total: 0 }) : { ...empty, outcome: 'error', message: 'Page unavailable', recovery: { retryable: true } }));
   if (success) {
@@ -260,6 +260,6 @@ it.each([true, false])('waits for a successful Equipment page before automatic c
     // A transient page failure keeps the drawer open and offers retry (#2535: retry only for a confirmed transient error).
     expect(await screen.findByRole('button', { name: '다시 시도' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'X' })).toBe(link);
-    expect(new URLSearchParams(window.location.search).get('focus')).toBe('EQ-1');
+    expect(new URLSearchParams(window.location.search).get('focus')).toBe('EQ1');
   }
 });

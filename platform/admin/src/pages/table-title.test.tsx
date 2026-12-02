@@ -28,7 +28,7 @@ const session = testSession(['console:access', 'platform:view'], { user: { id: '
 const ok = <T,>(data: T): ApiResponse<T> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' });
 const event: AuditEvent = {
   id: 'a1', at: '2026-09-26T02:10:00.000Z', actor: 'admin-a', action: 'update', source: 'user',
-  target: { type: 'equipment', id: 'MEM-ETCH-0101', scopeId: 'MEM' }, changes: { status: ['idle', 'maintenance'] },
+  target: { type: 'equipment', id: 'ETCH0101', scopeId: 'MEM' }, changes: { status: ['idle', 'maintenance'] },
 };
 const usage: UsageSummary = {
   preset: 'all',

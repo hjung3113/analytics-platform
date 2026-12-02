@@ -22,7 +22,7 @@ describe('improvement mock dispatch', () => {
     const a = adapter();
     const mine = await query(a, 'improvement.items', { ...params, filters: [{ id: 'assignee', op: 'in', value: ['me'] }, { id: 'status', op: 'notIn', value: ['verified', 'dropped'] }] });
     expect(mine).toMatchObject({ outcome: 'ok', data: { total: 3 } });
-    const history = await query(a, 'improvement.items', { ...params, targetKind: 'equipment', targetKey: 'EQ-01' });
+    const history = await query(a, 'improvement.items', { ...params, targetKind: 'equipment', targetKey: 'EQ01' });
     expect(history).toMatchObject({ outcome: 'ok', data: { total: 5 } });
     expect(await query(a, 'improvement.itemDetail', { itemNo: 'IM-1' })).toMatchObject({ outcome: 'ok', data: { id } });
     expect(await query(a, 'improvement.itemDetail', { itemId: '13280000-0000-4000-8000-000000000099' })).toMatchObject({ data: null });
@@ -95,18 +95,18 @@ describe('improvement mock dispatch', () => {
     expect(await write(a, 'itemLinkQuest', { itemId: id2 }, '1')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['questId'], code: 'required' }, { path: ['questTitle'], code: 'required' }] });
     expect(await query(a, 'improvement.itemDetail', { itemId: id2 })).toMatchObject({ data: { quest: { id: 'Q-1' } } });
     // a wrong-typed text is required like the server (#1411); a wrong-typed itemId too
-    expect(await write(a, 'itemCreate', { problem: 5, targets: [{ kind: 'equipment', externalKey: 'EQ-01', displayName: 'x' }] }))
+    expect(await write(a, 'itemCreate', { problem: 5, targets: [{ kind: 'equipment', externalKey: 'EQ01', displayName: 'x' }] }))
       .toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['problem'], code: 'required' }] });
-    expect(await write(a, 'itemCreate', { problem: 'p', targets: [{ kind: 'equipment', externalKey: 'EQ-01', displayName: 5 }] }))
+    expect(await write(a, 'itemCreate', { problem: 'p', targets: [{ kind: 'equipment', externalKey: 'EQ01', displayName: 5 }] }))
       .toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['targets', '0', 'displayName'], code: 'required' }] });
     // an oversized problem is too_long, not malformed
-    expect(await write(a, 'itemCreate', { problem: '가'.repeat(501), targets: [{ kind: 'equipment', externalKey: 'EQ-01', displayName: 'x' }] }))
+    expect(await write(a, 'itemCreate', { problem: '가'.repeat(501), targets: [{ kind: 'equipment', externalKey: 'EQ01', displayName: 'x' }] }))
       .toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['problem'], code: 'too_long' }] });
     // a nested effect compareLink must be an app-relative path, like the server schema
     expect(await write(a, 'itemSetStatus', { itemId: '13280000-0000-4000-8000-000000000003', status: 'verified', effect: { result: 'effective', compareLink: 'https://evil.example/x' } }, '1'))
       .toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['effect', 'compareLink'], code: 'malformed' }] });
     // a repeated (kind, externalKey) target is a duplicate at the second index
-    const dup = { kind: 'equipment', externalKey: 'EQ-01', displayName: 'x' };
+    const dup = { kind: 'equipment', externalKey: 'EQ01', displayName: 'x' };
     expect(await write(a, 'itemCreate', { problem: 'p', targets: [dup, dup] }))
       .toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['targets', '1'], code: 'duplicate' }] });
     // an unknown status value is malformed, not illegal_transition
@@ -120,15 +120,15 @@ describe('improvement mock dispatch', () => {
     const origin = { menuId: 'cycle-time', context: { scopeId: 'MEM', from: '2026-11-01T00:00', to: '2026-11-05T00:00' } };
     // leading/trailing space and tab collapse before the duplicate check: the second occurrence is the duplicate
     expect(await write(a, 'itemCreate', { problem: 'p', origin, targets: [
-      { kind: 'equipment', externalKey: ' EQ-9 ', displayName: 'x' },
-      { kind: 'equipment', externalKey: '\tEQ-9', displayName: 'y' },
+      { kind: 'equipment', externalKey: ' EQ9 ', displayName: 'x' },
+      { kind: 'equipment', externalKey: '\tEQ9', displayName: 'y' },
     ] })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['targets', '1'], code: 'duplicate' }] });
     // a single padded target is stored trimmed, so its history answers the trimmed key
-    const res = await write(a, 'itemCreate', { problem: 'p2', origin, targets: [{ kind: 'equipment', externalKey: ' EQ-10 ', displayName: ' 설비 EQ-10 ' }] });
+    const res = await write(a, 'itemCreate', { problem: 'p2', origin, targets: [{ kind: 'equipment', externalKey: ' EQ10 ', displayName: ' 설비 EQ10 ' }] });
     expect(res).toMatchObject({ outcome: 'ok' });
     const created = (res.data as { itemId: string }).itemId;
-    expect(await query(a, 'improvement.items', { ...params, targetKind: 'equipment', targetKey: 'EQ-10' })).toMatchObject({ outcome: 'ok', data: { total: 1 } });
-    expect(await query(a, 'improvement.itemDetail', { itemId: created })).toMatchObject({ outcome: 'ok', data: { targets: [{ kind: 'equipment', externalKey: 'EQ-10', displayName: '설비 EQ-10' }] } });
+    expect(await query(a, 'improvement.items', { ...params, targetKind: 'equipment', targetKey: 'EQ10' })).toMatchObject({ outcome: 'ok', data: { total: 1 } });
+    expect(await query(a, 'improvement.itemDetail', { itemId: created })).toMatchObject({ outcome: 'ok', data: { targets: [{ kind: 'equipment', externalKey: 'EQ10', displayName: '설비 EQ10' }] } });
     // itemUpdate stores the trimmed copy too
     await write(a, 'itemUpdate', { itemId: created, targets: [{ kind: 'process', externalKey: ' PR-1\t', displayName: 'x' }] }, '1');
     expect(await query(a, 'improvement.itemDetail', { itemId: created })).toMatchObject({ outcome: 'ok', data: { targets: [{ kind: 'process', externalKey: 'PR-1', displayName: 'x' }] } });

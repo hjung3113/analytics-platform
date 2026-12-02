@@ -45,4 +45,4 @@ export const Open: Story = {
 };
 
 /** 찾을 수 없는 항목(`missing`): 삭제됐거나 볼 권한이 없다. */
-export const Missing: Story = { render: () => <DetailDrawer missing id="EQ-0999" focusOnOpen={false} onClose={() => {}} /> };
+export const Missing: Story = { render: () => <DetailDrawer missing id="EQ0999" focusOnOpen={false} onClose={() => {}} /> };

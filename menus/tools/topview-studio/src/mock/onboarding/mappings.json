@@ -1,9 +1,9 @@
 {
-  "eq-synth-01": {
-    "sha256:0abf3e9ff0b22cb0e7993bfe143461f44ef1b8828df2cdce8e25af3d02987aef": {
+  "eqsynth01": {
+    "sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e": {
       "schemaVersion": "0.4",
-      "equipmentId": "eq-synth-01",
-      "layoutId": "eq-synth-01-layout",
+      "equipmentId": "eqsynth01",
+      "layoutId": "eqsynth01-layout",
       "entries": [
         {
           "alias": "EFEM_R1",
@@ -119,7 +119,7 @@
           "rule": {
             "scope": {
               "level": "equipment",
-              "equipmentId": "eq-synth-01"
+              "equipmentId": "eqsynth01"
             },
             "ruleId": "pm-two-assumed"
           }
@@ -170,12 +170,12 @@
           }
         }
       ],
-      "hash": "sha256:0abf3e9ff0b22cb0e7993bfe143461f44ef1b8828df2cdce8e25af3d02987aef"
+      "hash": "sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e"
     },
-    "sha256:30d2c1a312841e4cfb9d293107651d4125c0ea37806e473e564b03ff52bf8ca2": {
+    "sha256:cf4fadad567fdff29d7388dfa6d241edb329342173d9096ef72a6f9399a49310": {
       "schemaVersion": "0.4",
-      "equipmentId": "eq-synth-01",
-      "layoutId": "eq-synth-01-layout",
+      "equipmentId": "eqsynth01",
+      "layoutId": "eqsynth01-layout",
       "entries": [
         {
           "alias": "EFEM_R1",
@@ -343,7 +343,7 @@
           }
         }
       ],
-      "hash": "sha256:30d2c1a312841e4cfb9d293107651d4125c0ea37806e473e564b03ff52bf8ca2"
+      "hash": "sha256:cf4fadad567fdff29d7388dfa6d241edb329342173d9096ef72a6f9399a49310"
     }
   }
 }

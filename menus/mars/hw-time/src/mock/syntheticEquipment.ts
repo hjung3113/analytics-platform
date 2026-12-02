@@ -26,7 +26,7 @@ for (const site of new Set(EQUIPMENT.map(item => item.site))) {
 }
 
 /** The synthetic values' seed: the equipment's 1-based position in its Site's master list, stable however the population
- * is narrowed. MEM's first 24 are the former `EQ-001`…`EQ-024`, so the default screen keeps its examples. */
+ * is narrowed. MEM's first 24 are the former `EQ001`…`EQ024`, so the default screen keeps its examples. */
 export function equipmentNumber(equipmentId: string): number {
   const number = NUMBER_BY_ID.get(equipmentId);
   if (number === undefined) throw new Error(`Unknown equipment ${equipmentId}`);
@@ -34,7 +34,7 @@ export function equipmentNumber(equipmentId: string): number {
 }
 
 /** Synthetic long-tail membership per Module-Motion pair, stable when the resolved population shrinks.
- * Number 3 (MEM-PHOTO-0106) retains the Pump example; numbers 1 and 6 retain the normal/under examples. */
+ * Number 3 (PHOTO0106) retains the Pump example; numbers 1 and 6 retain the normal/under examples. */
 export function syntheticUpperTail(equipmentNumber: number, moduleIndex: number, motionIndex: number): boolean {
   const counts = [3, 2, 1, 1, 2, 1, 1, 1];
   const motionsPerModule = 4;

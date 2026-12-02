@@ -1,16 +1,16 @@
 /**
  * In-memory state of the 설비 온보딩 mock (#1658), seeded from `./onboarding/*.json` — copies of the synthetic files in
  * `packages/eqv/assets` (`src/onboarding-fixture.test.ts` proves the copies and the precomputed inventories and Fleet figures with
- * `@eqv/core`, which mock code may not import). Three synthetic equipment: `eq-synth-01` published (no stored Baseline Inventory, so
- * Drift is unknown) with a staged reprocessed window, `eq-synth-02` with rules but no Layout draft, `eq-synth-03` with no window.
+ * `@eqv/core`, which mock code may not import). Three synthetic equipment: `eqsynth01` published (no stored Baseline Inventory, so
+ * Drift is unknown) with a staged reprocessed window, `eqsynth02` with rules but no Layout draft, `eqsynth03` with no window.
  */
-import type { FleetStatusCode, JsonDocument, SampleWindowRow, ScopeLevel } from '../endpoints';
+import { isEquipmentId, type FleetStatusCode, type JsonDocument, type SampleWindowRow, type ScopeLevel } from '../endpoints';
 import { drafts, mockId, resetStudioMock, stamp } from './store';
 import bindingsSeed from './onboarding/bindings.json';
 import dictionariesSeed from './onboarding/dictionaries.json';
 import equipmentSeed from './onboarding/equipment.json';
 import inventoriesSeed from './onboarding/inventories.json';
-import layoutSeed from './onboarding/layout-eq-synth-01.json';
+import layoutSeed from './onboarding/layout-eqsynth01.json';
 import mappingsSeed from './onboarding/mappings.json';
 import rulesSeed from './onboarding/rules.json';
 import templatesSeed from './onboarding/templates.json';
@@ -46,7 +46,7 @@ export function scopeKey(params: { level: ScopeLevel; vendorId?: string | undefi
     case 'global': return 'global';
     case 'maker': return params.vendorId ? `maker/${params.vendorId}` : null;
     case 'model': return params.vendorId && params.modelId ? `model/${params.vendorId}/${params.modelId}` : null;
-    case 'equipment': return params.equipmentId ? `equipment/${params.equipmentId}` : null;
+    case 'equipment': return isEquipmentId(params.equipmentId) ? `equipment/${params.equipmentId}` : null;
   }
 }
 
@@ -74,17 +74,17 @@ export const hexOf = (hash: string) => hash.replace(/^sha256:/, '');
 
 let staged = 0;
 /**
- * Adds a synthetic window to `eq-synth-02` for a write sample (the app's conformance test): `staged` replaces the current active one,
+ * Adds a synthetic window to `eqsynth02` for a write sample (the app's conformance test): `staged` replaces the current active one,
  * `active` can be retired. Its Inventory is the seeded window's. Returns the 64 hex digits.
  */
 export function stageOnboardingWindow(state: 'staged' | 'active'): string {
-  const rows = onboarding().windows.get('eq-synth-02') ?? [];
+  const rows = onboarding().windows.get('eqsynth02') ?? [];
   const base = rows[0]!;
   const hex = (++staged).toString(16).padStart(64, 'c');
   onboarding().inventories.set(hex, structuredClone(onboarding().inventories.get(hexOf(base.hash))!));
   const active = rows.find((w) => w.state === 'active');
   rows.push({ ...base, hash: `sha256:${hex}`, dataGeneration: `g-cf-${staged}`, state, counterpart: state === 'staged' ? active?.hash ?? null : null, mappingCount: 0 });
-  onboarding().windows.set('eq-synth-02', rows);
+  onboarding().windows.set('eqsynth02', rows);
   return hex;
 }
 

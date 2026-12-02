@@ -322,7 +322,7 @@ describe('fix round (1328 d)', () => {
     mount({ url: '/improvement-items?v=1&scopeId=MEM&view=all&focus=new', overrides: { menuAction: action } });
     await screen.findByRole('dialog');
     fireEvent.change(screen.getByLabelText('문제 · 필수'), { target: { value: 'recorded problem' } });
-    fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: 'EQ-99' } });
+    fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: 'EQ99' } });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() => expect(screen.getAllByRole('alert').some(a => a.textContent!.includes('입력한 대상을 추가하세요'))).toBe(true));
     expect(document.activeElement).toBe(screen.getByLabelText('외부 키'));
@@ -446,7 +446,7 @@ describe('preset view on re-entry (#2012)', () => {
 });
 
 describe('owner-decided create drawer (#1408)', () => {
-  const source = { menuId: 'improvement-items', context: { selection: ['EQ-1'], roomNames: ['PHOTO'], metricId: 'catalog-id', metricVersion: '3', page: { q: 'source problem' } } };
+  const source = { menuId: 'improvement-items', context: { selection: ['EQ1'], roomNames: ['PHOTO'], metricId: 'catalog-id', metricVersion: '3', page: { q: 'source problem' } } };
   it('labels Selection and process separately and uses catalog and Registry names', async () => {
     const query = vi.fn(async (r: { endpoint: string }) => response(r.endpoint === 'improvement.questSearch' ? { supported: false, items: [], page: 0, hasMore: false } : { metric: { name: { ko: '실제 카탈로그 지표', en: 'Catalog metric' } } }));
     mount({ overrides: { menuQuery: query }, children: <CreateDrawer origin={source} onClose={() => {}} /> });
@@ -479,11 +479,11 @@ describe('owner-decided create drawer (#1408)', () => {
   it('prefills removable target suggestions and saves their removal without changing Selection', async () => {
     const action = vi.fn(async () => ({ outcome: 'error' as const, data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c' }));
     mount({ overrides: { menuAction: action }, children: <CreateDrawer origin={source} onClose={() => {}} /> });
-    fireEvent.click(await screen.findByRole('button', { name: '설비 · EQ-1 제거' }));
-    expect(screen.queryByRole('button', { name: '설비 · EQ-1 제거' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: '설비 · EQ1 제거' }));
+    expect(screen.queryByRole('button', { name: '설비 · EQ1 제거' })).toBeNull();
     fireEvent.change(screen.getByLabelText('문제 · 필수'), { target: { value: 'problem' } });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
-    await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ targets: [], origin: expect.objectContaining({ context: expect.objectContaining({ selection: ['EQ-1'] }) }) }) })));
+    await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ targets: [], origin: expect.objectContaining({ context: expect.objectContaining({ selection: ['EQ1'] }) }) }) })));
   });
   it('shows per-kind help below an empty key field without placeholder examples', async () => {
     mount({ children: <CreateDrawer origin={null} onClose={() => {}} /> });
@@ -534,13 +534,13 @@ it('opens a collapsed required target editor before focusing its invalid key (#1
 
 it('saves a declared-subject suggestion while retaining the original Selection (#1408, #1430)', async () => {
   const action = vi.fn(async () => ({ outcome: 'error' as const, data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c' }));
-  const origin = { menuId: 'drill-source', context: { selection: ['EQ-1'], page: { drillEquipment: 'EQ-2' } } };
+  const origin = { menuId: 'drill-source', context: { selection: ['EQ1'], page: { drillEquipment: 'EQ2' } } };
   mount({ overrides: { menuAction: action }, children: <CreateDrawer origin={origin} onClose={() => {}} /> });
-  expect(await screen.findByRole('button', { name: '설비 · EQ-2 제거' })).toBeTruthy();
-  expect(within(screen.getByRole('region', { name: '분석에서 가져온 Context' })).getByText('EQ-1')).toBeTruthy();
+  expect(await screen.findByRole('button', { name: '설비 · EQ2 제거' })).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '분석에서 가져온 Context' })).getByText('EQ1')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('문제 · 필수'), { target: { value: 'problem' } });
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
-  await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ targets: [{ kind: 'equipment', externalKey: 'EQ-2', displayName: 'EQ-2' }], origin }) })));
+  await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ targets: [{ kind: 'equipment', externalKey: 'EQ2', displayName: 'EQ2' }], origin }) })));
 });
 
 it('uses neutral names when the menu is retired and the metric catalog fails (#1408)', async () => {
@@ -555,10 +555,10 @@ it('uses neutral names when the menu is retired and the metric catalog fails (#1
 
 
 it('keeps automatic target suggestions within the existing 50-target input limit (#1408)', async () => {
-  const selection = Array.from({ length: 51 }, (_, i) => `EQ-${i + 1}`);
+  const selection = Array.from({ length: 51 }, (_, i) => `EQ${i + 1}`);
   mount({ children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection } }} onClose={() => {}} /> });
   const targets = await screen.findByRole('region', { name: '저장할 대상' });
-  expect(within(targets).getAllByRole('button', { name: /EQ-.* 제거/ })).toHaveLength(50);
+  expect(within(targets).getAllByRole('button', { name: /EQ[0-9]+ 제거/ })).toHaveLength(50);
   expect(within(targets).getByText('설비 선택 중 처음 50개를 대상으로 제안했습니다. 필요 없는 대상은 제거하세요.')).toBeTruthy();
 });
 
@@ -567,7 +567,7 @@ describe('review fixes (#1408 round 2)', () => {
   it('separates the source focus/tab from the create focus between different menus', async () => {
     const source = { ...manifests[0]!, id: 'equipment-master', path: '/equipment-master', label: { ko: '설비 마스터', en: 'Equipment master' }, pageKeys: ['focus', 'tab'], contextResetKeys: [], primary: false, hiddenPageKeys: [], repeatedPageKeys: [] };
     const localRegistry = createRegistry({ spaces: registry.spaces, menus: [...registry.menus, source], groups: registry.groups, permissions: [MANAGE_PERMISSION] });
-    const sourcePage = JSON.stringify({ focus: 'EQ-1', tab: 'validity' });
+    const sourcePage = JSON.stringify({ focus: 'EQ1', tab: 'validity' });
     window.history.replaceState(null, '', `/improvement-items?v=1&view=all&focus=new&origin=equipment-master&originPage=${encodeURIComponent(sourcePage)}`);
     const action = vi.fn(async () => ({ outcome: 'error' as const, data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c' }));
     const session = testSession(['platform:view', MANAGE_PERMISSION]);
@@ -575,16 +575,16 @@ describe('review fixes (#1408 round 2)', () => {
     render(<I18nProvider><PlatformProvider adapter={api} registry={localRegistry}><ImprovementItems /></PlatformProvider></I18nProvider>);
     const drawer = await screen.findByRole('dialog');
     const href = within(drawer).getByRole('link', { name: '분석 화면 열기' }).getAttribute('href')!;
-    expect(new URL(href, window.location.origin).searchParams.get('focus')).toBe('EQ-1');
+    expect(new URL(href, window.location.origin).searchParams.get('focus')).toBe('EQ1');
     expect(new URL(href, window.location.origin).searchParams.get('tab')).toBe('validity');
     fireEvent.change(within(drawer).getByLabelText('문제 · 필수'), { target: { value: 'problem' } });
     fireEvent.click(within(drawer).getByRole('button', { name: '저장' }));
-    await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ origin: expect.objectContaining({ menuId: 'equipment-master', context: expect.objectContaining({ page: { focus: 'EQ-1', tab: 'validity' } }) }) }) })));
+    await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ origin: expect.objectContaining({ menuId: 'equipment-master', context: expect.objectContaining({ page: { focus: 'EQ1', tab: 'validity' } }) }) }) })));
     expect(new URLSearchParams(window.location.search).get('focus')).toBe('new');
   });
   it('blocks an oversized origin and preserves problem, action, Quest and targets after removing it', async () => {
     const action = vi.fn(async () => ({ outcome: 'error' as const, data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c' }));
-    const origin = { menuId: 'improvement-items', context: { selection: ['EQ-1'], page: { q: '한'.repeat(3000) } } };
+    const origin = { menuId: 'improvement-items', context: { selection: ['EQ1'], page: { q: '한'.repeat(3000) } } };
     mount({ overrides: { menuAction: action }, search: async () => response({ supported: true, items: [{ id: 'Q-1', title: 'Chosen Quest', status: 'Open' }], page: 0, hasMore: false }), children: <CreateDrawer origin={origin} onClose={() => {}} /> });
     fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'draft problem' } });
     fireEvent.change(screen.getByLabelText('조치'), { target: { value: 'draft action' } });
@@ -595,9 +595,9 @@ describe('review fixes (#1408 round 2)', () => {
     fireEvent.click(screen.getByRole('button', { name: '분석 출처 제외' }));
     expect((screen.getByLabelText('문제 · 필수') as HTMLTextAreaElement).value).toBe('draft problem');
     expect((screen.getByLabelText('조치') as HTMLTextAreaElement).value).toBe('draft action');
-    expect(screen.getByRole('button', { name: '설비 · EQ-1 제거' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '설비 · EQ1 제거' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
-    await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ problem: 'draft problem', action: 'draft action', questId: 'Q-1', targets: [{ kind: 'equipment', externalKey: 'EQ-1', displayName: 'EQ-1' }], origin: null }) })));
+    await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ problem: 'draft problem', action: 'draft action', questId: 'Q-1', targets: [{ kind: 'equipment', externalKey: 'EQ1', displayName: 'EQ1' }], origin: null }) })));
   });
   it('displays server origin.context:too_long and offers recovery while retaining the draft', async () => {
     const action = vi.fn(async () => ({ outcome: 'invalid' as const, data: null, version: null, fieldErrors: [{ path: ['origin', 'context'], code: 'too_long' }], replayed: false, correlationId: 'c' }));
@@ -612,12 +612,12 @@ describe('review fixes (#1408 round 2)', () => {
     expect(screen.getAllByRole('alert').some(node => node.textContent!.includes('입력한 대상을 추가하세요'))).toBe(true);
   });
   it('keeps target removal before the result list when Quest has many long titles', async () => {
-    mount({ search: async () => response({ supported: true, items: Array.from({ length: 10 }, (_, i) => ({ id: `Q-${i}`, title: '긴 과제 제목 '.repeat(50), status: 'Open' })), page: 0, hasMore: false }), children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ-1'] } }} onClose={() => {}} /> });
+    mount({ search: async () => response({ supported: true, items: Array.from({ length: 10 }, (_, i) => ({ id: `Q-${i}`, title: '긴 과제 제목 '.repeat(50), status: 'Open' })), page: 0, hasMore: false }), children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ1'] } }} onClose={() => {}} /> });
     const result = await screen.findByRole('button', { name: /^Q-0 ·/ });
-    const remove = screen.getByRole('button', { name: '설비 · EQ-1 제거' });
+    const remove = screen.getByRole('button', { name: '설비 · EQ1 제거' });
     expect(remove.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(remove);
-    expect(screen.queryByRole('button', { name: '설비 · EQ-1 제거' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '설비 · EQ1 제거' })).toBeNull();
   });
 });
 
@@ -638,11 +638,11 @@ describe('target presentation and unified editor (#1430)', () => {
     const storage = memoryStorage();
     storage.setItem('platform:lang', lang);
     vi.stubGlobal('localStorage', storage);
-    mount({ children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['MEM-PHOTO-0103'] } }} onClose={() => {}} /> });
+    mount({ children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['PHOTO0103'] } }} onClose={() => {}} /> });
     const targets = await screen.findByRole('region', { name: lang === 'ko' ? '저장할 대상' : 'Targets to save' });
-    const label = `${lang === 'ko' ? '설비' : 'Equipment'} · MEM-PHOTO-0103`;
+    const label = `${lang === 'ko' ? '설비' : 'Equipment'} · PHOTO0103`;
     expect(within(targets).getByText(label)).toBeTruthy();
-    expect(within(targets).queryByText(/MEM-PHOTO-0103 · MEM-PHOTO-0103/)).toBeNull();
+    expect(within(targets).queryByText(/PHOTO0103 · PHOTO0103/)).toBeNull();
     fireEvent.click(within(targets).getByRole('button', { name: `${label} ${lang === 'ko' ? '제거' : 'Remove'}` }));
     expect(within(targets).queryByText(label)).toBeNull();
   });
@@ -673,13 +673,13 @@ describe('target presentation and unified editor (#1430)', () => {
     const storage = memoryStorage();
     storage.setItem('platform:lang', lang);
     vi.stubGlobal('localStorage', storage);
-    const saved: ItemRow = { ...row, targets: [{ kind: 'equipment', externalKey: 'EQ-01', displayName: 'EQ-01' }, { kind: 'process', externalKey: 'PHOTO', displayName: 'Photo process' }] };
+    const saved: ItemRow = { ...row, targets: [{ kind: 'equipment', externalKey: 'EQ01', displayName: 'EQ01' }, { kind: 'process', externalKey: 'PHOTO', displayName: 'Photo process' }] };
     mount({ detail: true, overrides: { menuQuery: async r => response(r.endpoint === 'improvement.itemDetail' ? saved : { rows: [], total: 0 }) } });
-    const equipment = `${lang === 'ko' ? '설비' : 'Equipment'} · EQ-01`;
+    const equipment = `${lang === 'ko' ? '설비' : 'Equipment'} · EQ01`;
     const process = `${lang === 'ko' ? '공정' : 'Process'} · Photo process · PHOTO`;
     await screen.findByRole('button', { name: equipment });
     expect(screen.getByText(equipment, { selector: 'p' })).toBeTruthy();
-    expect(screen.queryByText('EQ-01 · EQ-01')).toBeNull();
+    expect(screen.queryByText('EQ01 · EQ01')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: process }));
     expect(screen.getByText(process, { selector: 'p' })).toBeTruthy();
     expect(screen.getByRole('button', { name: process }).getAttribute('aria-pressed')).toBe('true');
@@ -687,10 +687,10 @@ describe('target presentation and unified editor (#1430)', () => {
   it('shows the shared target format in the list column (UX-5)', async () => {
     // JSDOM has no layout; give the real table virtualizer a viewport in this test only.
     const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'row' ? 32 : 420; });
-    const saved: ItemRow = { ...row, targets: [{ kind: 'equipment', externalKey: 'EQ-01', displayName: 'EQ-01' }, { kind: 'process', externalKey: 'PHOTO', displayName: 'Photo process' }] };
+    const saved: ItemRow = { ...row, targets: [{ kind: 'equipment', externalKey: 'EQ01', displayName: 'EQ01' }, { kind: 'process', externalKey: 'PHOTO', displayName: 'Photo process' }] };
     try {
       mount({ overrides: { menuQuery: async () => response({ rows: [saved], total: 1 }) } });
-      expect(await screen.findByRole('cell', { name: '설비 · EQ-01 · 공정 · Photo process · PHOTO' })).toBeTruthy();
+      expect(await screen.findByRole('cell', { name: '설비 · EQ01 · 공정 · Photo process · PHOTO' })).toBeTruthy();
     } finally { height.mockRestore(); }
   });
 });
@@ -722,7 +722,7 @@ it('explains unknown or inaccessible source Sites in English in all three detail
 });
 
 it('explains a restricted saved comparison without claiming the targets are hidden (#2076 UX2)', async () => {
-  const saved = { ...row, effectCompareRestricted: true, targets: [{ kind: 'equipment' as const, externalKey: 'EQ-01', displayName: 'EQ-01' }] };
+  const saved = { ...row, effectCompareRestricted: true, targets: [{ kind: 'equipment' as const, externalKey: 'EQ01', displayName: 'EQ01' }] };
   mount({ detail: true, overrides: { menuQuery: async r => response(r.endpoint === 'improvement.itemDetail' ? saved : { rows: [], total: 0 }) } });
   await screen.findByText('test problem');
   expect(screen.getByText('저장된 비교의 분석 조건이 접근 범위 밖이라 열 수 없습니다.')).toBeTruthy();

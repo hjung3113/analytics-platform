@@ -32,4 +32,4 @@ type Story = StoryObj;
 /** 규칙 모드: 공정 = 증착. 결과 표에 맞는 설비가 보이고 «조건 적용 · N대»로 제출한다. */
 export const Rule: Story = {};
 /** 고정 모드: 설비 셋을 직접 체크한 상태. */
-export const Fixed: Story = { render: () => <Picker value={{ rule: {}, fixed: ['EQ-0142', 'EQ-0207', 'EQ-0519'] }} /> };
+export const Fixed: Story = { render: () => <Picker value={{ rule: {}, fixed: ['EQ0142', 'EQ0207', 'EQ0519'] }} /> };

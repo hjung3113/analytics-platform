@@ -14,7 +14,7 @@ describe('query summary values', () => {
     expect(summary(null)).toContain('전체');
     expect(summary(null)).not.toContain('전체 후보');
     expect(summary([])).toContain('명시적 빈 선택');
-    expect(summary(['EQ-X'])).toContain('EQ-X');
+    expect(summary(['EQX'])).toContain('EQX');
   });
 });
 

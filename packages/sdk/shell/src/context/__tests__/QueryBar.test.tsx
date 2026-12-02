@@ -125,12 +125,12 @@ it('marks the matching calendar range and puts focus on the start field for dire
 it('retains child axes and IDs outside candidates with nonblocking explanations', async () => {
   mount();
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
-  act(() => draft.setDraftGlobal({ roomNames: [], condition: { vendor: ['V1'], model: ['M1'] }, selection: ['EQ-X'] }));
+  act(() => draft.setDraftGlobal({ roomNames: [], condition: { vendor: ['V1'], model: ['M1'] }, selection: ['EQX'] }));
   act(() => draft.setDraftGlobal({ condition: { vendor: ['V2'], model: ['M1'] } }));
   expect(draft.draft.global.condition?.model).toEqual(['M1']);
   expect(screen.getByRole('button', { name: /대상 고정 1대.*빈 선택/ })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /^대상 고정/ }));
-  expect(await screen.findByRole('checkbox', { name: /EQ-X/ })).toBeChecked();
+  expect(await screen.findByRole('checkbox', { name: /EQX/ })).toBeChecked();
   fireEvent.click(within(await screen.findByRole('dialog', { name: '대상' })).getByText('취소', { selector: 'button' }));
   expect(draft.canApply).toBe(true);
 });
@@ -167,7 +167,7 @@ it('shows metadata transport failures without dropping selections or blocking va
   const facts = vi.fn(async () => { throw new Error('equipment unavailable'); });
   mount('', { listEquipmentFacts: facts });
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
-  act(() => draft.setDraftGlobal({ roomNames: [], selection: ['EQ-X'] }));
+  act(() => draft.setDraftGlobal({ roomNames: [], selection: ['EQX'] }));
   fireEvent.click(screen.getByRole('button', { name: /^대상 (설비|PRC 그룹|고정|확인 중)/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('설비 기본 정보를 불러오지 못했습니다.');
   expect(screen.queryByRole('table')).toBeNull();
@@ -175,7 +175,7 @@ it('shows metadata transport failures without dropping selections or blocking va
   fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
   await waitFor(() => expect(facts).toHaveBeenCalledTimes(2));
   fireEvent.click(within(await screen.findByRole('dialog', { name: '대상' })).getByText('취소', { selector: 'button' }));
-  expect(draft.draft.global.selection).toEqual(['EQ-X']);
+  expect(draft.draft.global.selection).toEqual(['EQX']);
   expect(screen.getByRole('button', { name: '적용' })).toBeEnabled();
 });
 it('retains incomplete period input across closing and prevents an unrelated edit from enabling Apply', async () => {
@@ -862,7 +862,7 @@ it.each([['ko', '대상 지우기', '설비 선택'], ['en', 'Clear targets', 'S
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   expect(screen.queryByRole('button', { name: clearLabel })).toBeNull();
   expect(screen.getByRole('button', { name: /^(대상|Targets) / })).toHaveTextContent(placeholder);
-  act(() => draft.setDraftGlobal({ selection: ['EQ-X'] }));
+  act(() => draft.setDraftGlobal({ selection: ['EQX'] }));
   const clear = screen.getByRole('button', { name: clearLabel });
   expect(clear.querySelector('svg')).toBeTruthy();
   fireEvent.click(clear);

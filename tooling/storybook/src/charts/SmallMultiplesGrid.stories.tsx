@@ -16,7 +16,7 @@ const value = (i: number, day: number) => {
   return base;
 };
 const series: SmallMultiplesSeries[] = Array.from({ length: 200 }, (_, i) => ({
-  id: `series-${i}`, label: `EQ-${i + 1}`, selectionValue: `eq-${i + 1}`,
+  id: `series-${i}`, label: `EQ${i + 1}`, selectionValue: `eq${i + 1}`,
   points: Array.from({ length: 21 }, (_, day) => {
     const y = value(i, day);
     const upper = day < 11 ? 15 : 13;

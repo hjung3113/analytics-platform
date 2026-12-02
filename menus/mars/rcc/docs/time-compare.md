@@ -64,8 +64,8 @@
 
 - **Decided.** 상세 비교 묶음은 PPID + Process Layer + Recipe, Step 키는 StepNo + StepSeq다. Recipe가 여러 곳에서 쓰이면 PPID와 Layer를 표시한 별도 행으로 남긴다.
 - **Decided.** L1 총시간, Layer 시간, 각 Step 시간과 Wafer 실행 시간은 독립 지표다. 기준은 현재 비교 가능한 묶음의 중앙값 또는 선택 설비다. 여러 날의 값은 «일별 평균 소요시간 · 일별 값 평균(N일)»로 표시한다.
-- **Candidate.** 시안은 PPID 3개와 여러 Layer, PPID를 넘나드는 공통 Recipe, 설비·일자별 Lot과 여러 Wafer를 제공한다. PPID별 L1은 각 상세 비교 묶음의 합성 L1 일별 표본을 건수 가중해 보여 준다. 동일 PPID의 공정 한 회에 대한 합산 총시간의 정의는 운영 계약에서 확인한다. EQ-008/009는 일부 Step에 큰 지연을 둔다.
-- **Candidate.** Mock 셸의 MEM 설비 ID 12개에 RCC의 EQ-001–012 별칭을 고정해 현재 Scope에서 허용된 대상만 표시한다. 조회 대상 중 합성 자료가 없는 설비가 있으면 대상과 자료 보유 설비 수를 함께 표시한다. 합성 자료는 선택 기간에 온전히 포함된 일별 값과 일수를 사용한다. 선택 Step의 Lot ID, Wafer ID, 시작 시각, 설비, 실행 ID와 소요시간을 표에서 확인한다.
+- **Candidate.** 시안은 PPID 3개와 여러 Layer, PPID를 넘나드는 공통 Recipe, 설비·일자별 Lot과 여러 Wafer를 제공한다. PPID별 L1은 각 상세 비교 묶음의 합성 L1 일별 표본을 건수 가중해 보여 준다. 동일 PPID의 공정 한 회에 대한 합산 총시간의 정의는 운영 계약에서 확인한다. EQ008/009는 일부 Step에 큰 지연을 둔다.
+- **Candidate.** Mock 셸의 MEM 설비 ID 12개에 RCC의 EQ001–012 별칭을 고정해 현재 Scope에서 허용된 대상만 표시한다. 조회 대상 중 합성 자료가 없는 설비가 있으면 대상과 자료 보유 설비 수를 함께 표시한다. 합성 자료는 선택 기간에 온전히 포함된 일별 값과 일수를 사용한다. 선택 Step의 Lot ID, Wafer ID, 시작 시각, 설비, 실행 ID와 소요시간을 표에서 확인한다.
 
 ## 7. INTERACTION RULES
 

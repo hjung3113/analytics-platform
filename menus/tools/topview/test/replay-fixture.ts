@@ -8,12 +8,12 @@ const json = async (path: string) => JSON.parse(await readFile(resolve(root, pat
 
 export const batch: OccurrenceBatch = await json('occurrence-batch.json');
 export const layout: EquipmentLayoutDocument = await json('layout.json');
-export const bindings: BindingsFile = await json('onboarding/bindings/eq-synth-01.bindings.json');
-const mappingDir = 'onboarding/mappings/eq-synth-01';
+export const bindings: BindingsFile = await json('onboarding/bindings/eqsynth01.bindings.json');
+const mappingDir = 'onboarding/mappings/eqsynth01';
 export const mappings: MappingVersion[] = await Promise.all(bindings.bindings.map(({ mappingHash }) =>
   json(`${mappingDir}/${mappingHash.slice('sha256:'.length)}.mapping.json`)));
 
-export const EQUIPMENT = 'eq-synth-01';
+export const EQUIPMENT = 'eqsynth01';
 /** What the host's Global Context carries: naive seconds, no fraction. */
 export const HOST_TIME = { from: '2026-01-01T10:00:00', to: '2026-01-01T10:30:00' };
 

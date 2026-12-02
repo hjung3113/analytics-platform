@@ -19,7 +19,9 @@ import type { FieldError } from '../../menu-dispatch/types.js';
 
 const ISSUES_MAX = 20;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const EQUIPMENT_ID_MAX = 200;
+// Copy of @ap/contracts `src/values/equipment-id.ts` (boundary rule 11: server runtime may not import @ap/contracts); pinned by `equipment-id-drift.test.ts`.
+export const EQUIPMENT_ID_MAX = 10;
+export const EQUIPMENT_ID_PATTERN = /^[A-Za-z0-9]{1,10}$/;
 
 export type ScopeLevel = 'global' | 'maker' | 'model' | 'equipment';
 export type MappingScopeRef =
@@ -30,8 +32,7 @@ export type MappingScopeRef =
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_PATTERN.test(v);
-// eslint-disable-next-line no-control-regex -- equipment ids are printable text; control characters are refused
-export const isEquipmentId = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= EQUIPMENT_ID_MAX && !/[\u0000-\u001f\u007f]/.test(v);
+export const isEquipmentId = (v: unknown): v is string => typeof v === 'string' && EQUIPMENT_ID_PATTERN.test(v);
 
 export type ParsedScope = { ok: true; scope: MappingScopeRef } | { ok: false; errors: FieldError[] };
 

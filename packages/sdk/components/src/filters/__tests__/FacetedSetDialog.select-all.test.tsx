@@ -6,7 +6,7 @@ import { FacetedSetDialog } from '../FacetedSetDialog';
 // #3199: «select all found» acts on the whole queried result (here 120 rows, of which the virtualizer renders a dozen).
 const facets = [{ id: 'line', label: 'Line' }];
 const makeItems = (inRule: number, outside: number) => [
-  ...Array.from({ length: inRule }, (_, i) => ({ id: `eq-${String(i).padStart(5, '0')}`, facets: { line: 'L1' } })),
+  ...Array.from({ length: inRule }, (_, i) => ({ id: `eq${String(i).padStart(5, '0')}`, facets: { line: 'L1' } })),
   ...Array.from({ length: outside }, (_, i) => ({ id: `ox-${i}`, facets: { line: 'L2' } })),
 ];
 const items = makeItems(120, 5);
@@ -37,11 +37,11 @@ it('selects every found row in one action, rows outside the rendered window incl
   fireEvent.click(screen.getByRole('button', { name: '고정 120 적용' }));
   const fixed = apply.mock.calls[0]![0].fixed as string[];
   expect(new Set(fixed)).toEqual(new Set(items.slice(0, 120).map((item) => item.id)));
-  expect(fixed).toContain('eq-00119');
+  expect(fixed).toContain('eq00119');
 });
 
 it('shows some as mixed, completes a partial selection, then unselects only the found rows and keeps fixed IDs outside the rule', () => {
-  const apply = open({ value: { rule, fixed: ['eq-00003', 'ox-1'] } });
+  const apply = open({ value: { rule, fixed: ['eq00003', 'ox-1'] } });
   expect(header()).toHaveAttribute('aria-checked', 'mixed');
   fireEvent.click(header());
   expect(header()).toBeChecked();
@@ -54,7 +54,7 @@ it('shows some as mixed, completes a partial selection, then unselects only the 
 });
 
 it('«clear found» removes only the found rows; with none selected it is disabled', () => {
-  const apply = open({ value: { rule, fixed: ['eq-00010', 'eq-00100', 'ox-2'] } });
+  const apply = open({ value: { rule, fixed: ['eq00010', 'eq00100', 'ox-2'] } });
   const clear = screen.getByRole('button', { name: '조회된 항목 선택 해제' });
   fireEvent.click(clear);
   expect(clear).toBeDisabled();
@@ -64,7 +64,7 @@ it('«clear found» removes only the found rows; with none selected it is disabl
 });
 
 it('blocks bulk selection while the result is stale, so an old result is never selected', () => {
-  open({ value: { rule, fixed: ['eq-00001'] } });
+  open({ value: { rule, fixed: ['eq00001'] } });
   fireEvent.click(within(screen.getByRole('group', { name: 'Line' })).getByRole('checkbox', { name: 'L2' }));
   expect(header()).toBeDisabled();
   expect(screen.getByRole('button', { name: '조회된 항목 선택 해제' })).toBeDisabled();

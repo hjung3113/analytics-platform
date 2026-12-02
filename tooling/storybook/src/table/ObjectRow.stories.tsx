@@ -11,7 +11,7 @@ const meta = {
   title: '표 데이터/ObjectRow',
   component: ObjectRow,
   subcomponents: { RowSelectionBar },
-  args: { id: 'EQ-0207', title: '증착 설비', meta: '사이클타임 176초 · 알람 9건', severity: 'critical', selected: true, trailing: <span className="tabular text-sm">72.5%</span> },
+  args: { id: 'EQ0207', title: '증착 설비', meta: '사이클타임 176초 · 알람 9건', severity: 'critical', selected: true, trailing: <span className="tabular text-sm">72.5%</span> },
   argTypes: { trailing: { control: false } },
   decorators: [Story => <div className="w-[560px] rounded-md border border-border-subtle bg-surface-card"><Story /></div>],
   parameters: {
@@ -33,7 +33,7 @@ export const Selected: Story = {};
 /** 클릭으로 고르는 목록: 알람 수로 심각도 띠, 상태 배지는 메타 줄. */
 export const List: Story = {
   render: function ListStory() {
-    const [active, setActive] = useState('EQ-0207');
+    const [active, setActive] = useState('EQ0207');
     return <>{EQUIPMENT.slice(0, 5).map(e => <ObjectRow key={e.id} id={e.id} title={`${e.process} 설비`} selected={e.id === active} onClick={() => setActive(e.id)}
       severity={severityOf(e.alarms)} leadingCell="always" meta={`알람 ${e.alarms}건`} trailing={<span className="tabular text-sm">{e.util.toFixed(1)}%</span>}
       badges={e.util < 80 ? <StatusBadge tone="warning">점검 필요</StatusBadge> : undefined} />)}</>;

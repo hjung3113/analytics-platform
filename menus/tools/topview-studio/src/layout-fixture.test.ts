@@ -15,7 +15,7 @@ describe('mock layout fixture', () => {
   it('is synthetic: neutral ids and a synthetic source only', () => {
     const text = JSON.stringify(fixture);
     expect(text).toContain('"license":"synthetic"');
-    expect(text).not.toMatch(/eq-synth|samsung|tel|asml|applied|lam/i);
+    expect(text).not.toMatch(/eq-synth|eqsynth|samsung|tel|asml|applied|lam/i);
   });
 
   it('the mock\'s FIXTURE_REVISION constant is the real layoutRevision hash of the fixture', async () => {

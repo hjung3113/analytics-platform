@@ -96,7 +96,7 @@ export const EQUIPMENT: Equipment[] = (() => {
       const status = STATUSES[Math.floor(rnd() * STATUSES.length)];
       const day = 1 + Math.floor(rnd() * 27);
       rows.push({
-        equipmentId: `${site.id}-${room}-${String(n).padStart(4, '0')}`,
+        equipmentId: `${room}${String(n).padStart(4, '0')}`,
         site: site.id, room, prcGroup: `PRC-${room}-${i % 3}`, line: `L${1 + Math.floor(rnd() * 4)}`,
         stgroup: `STG-${room}-${String.fromCharCode(65 + Math.floor(rnd() * 3))}`,
         team: TEAMS[Math.floor(rnd() * TEAMS.length)],

@@ -70,19 +70,19 @@ const REF_ASSESSMENTS: Assessment[] = [
 ];
 const REF_TRUST: Trust = { updatedAt: '2026-09-26T09:02:00+09:00', dataThrough: '2026-09-26T08:00:00+09:00', coverage: 0.987, provisional: false, source: 'mart.productivity_hourly' };
 const REF_EVENT: AuditEvent = {
-  id: 'equipment:MEM-PHOTO-0103:create', at: '2026-01-01T00:00:00.000Z', actor: 'master-sync', action: 'create', source: 'system',
-  target: { type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'MEM' }, changes: {},
+  id: 'equipment:PHOTO0103:create', at: '2026-01-01T00:00:00.000Z', actor: 'master-sync', action: 'create', source: 'system',
+  target: { type: 'equipment', id: 'PHOTO0103', scopeId: 'MEM' }, changes: {},
 };
 
 // The granted actor holds only PHOTO in MEM; the room re-check sample (06 §22) sits in DIFF.
 const GRANTED_ROOMS = ['PHOTO'];
-const ROOM_OF: Record<string, string> = { 'MEM-PHOTO-0103': 'PHOTO', 'MEM-DIFF-0176': 'DIFF' };
+const ROOM_OF: Record<string, string> = { 'PHOTO0103': 'PHOTO', 'DIFF0176': 'DIFF' };
 // The reference evaluator's world (the kit judges any adapter, so no mock import): two PHOTO rows and one
 // DIFF row the granted actor does not hold.
 const REF_EQUIPMENT = [
-  { equipmentId: 'MEM-PHOTO-0103', room: 'PHOTO', model: 'HX-1' },
-  { equipmentId: 'MEM-PHOTO-0107', room: 'PHOTO', model: 'HX-2' },
-  { equipmentId: 'MEM-DIFF-0176', room: 'DIFF', model: 'DF-9' },
+  { equipmentId: 'PHOTO0103', room: 'PHOTO', model: 'HX-1' },
+  { equipmentId: 'PHOTO0107', room: 'PHOTO', model: 'HX-2' },
+  { equipmentId: 'DIFF0176', room: 'DIFF', model: 'DF-9' },
 ];
 
 /** Granted actor: every case/entity permission, grants at MEM + FDRY, no console:access; `console` flips under asConsole. */
@@ -708,10 +708,10 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
 const CONTEXT = { scopeId: 'MEM', from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' };
 const PORTS: PortSamples = {
   entity: {
-    ref: { type: 'equipment', id: 'MEM-PHOTO-0103', scopeId: 'MEM' },
+    ref: { type: 'equipment', id: 'PHOTO0103', scopeId: 'MEM' },
     permission: menuPermission('equipment:view'),
     // DIFF is a real MEM room the granted actor does not hold — the room re-check sample (06 §22).
-    ungrantedRoomRef: { type: 'equipment', id: 'MEM-DIFF-0176', scopeId: 'MEM' },
+    ungrantedRoomRef: { type: 'equipment', id: 'DIFF0176', scopeId: 'MEM' },
   },
   annotation: { chartId: 'fixture-chart', from: '2026-09-25T10:00:00', to: '2026-09-25T11:00:00', permission: menuPermission('analytics:view') },
   usage: { name: 'entry', menuId: 'fixture', spaceId: spaceId('mars'), path: '/fixture', at: 0, sessionId: 'tab' },
@@ -978,7 +978,7 @@ describe('named server faults (#2972)', () => {
       ...optionSamples,
       equipment: Array.from({ length: 29 }, (_, i) => ({
         ...optionSamples.equipment[i % 2],
-        equipmentId: `eq-${String(i + 1).padStart(2, '0')}`,
+        equipmentId: `eq${String(i + 1).padStart(2, '0')}`,
       })),
     };
     const { searchEquipment } = referenceSelectionPorts(options);
@@ -1868,8 +1868,8 @@ describe('required Context samples (#553)', () => {
   const required = { ...spec, requiredContext: ['selection'] as const };
   it('rejects jointly null alternatives and accepts an explicit-empty alternative on its own', async () => {
     const alternativeSpec = { ...spec, requiredAnyContext: ['roomNames', 'selection'] as const };
-    const h = harness(new Set(), [{ spec: alternativeSpec, params: { page: 0 }, context: { roomNames: ['PHOTO'], selection: ['MEM-PHOTO-0103'] } }]);
-    const base = projectContext(alternativeSpec, { ...emptyGlobal, ...CONTEXT, roomNames: ['PHOTO'], selection: ['MEM-PHOTO-0103'] });
+    const h = harness(new Set(), [{ spec: alternativeSpec, params: { page: 0 }, context: { roomNames: ['PHOTO'], selection: ['PHOTO0103'] } }]);
+    const base = projectContext(alternativeSpec, { ...emptyGlobal, ...CONTEXT, roomNames: ['PHOTO'], selection: ['PHOTO0103'] });
     const send = vi.fn(h.adapter.menuQuery);
     h.adapter.menuQuery = send;
     const checks = planServerConformance(h);
@@ -1930,7 +1930,7 @@ describe('required Context samples (#553)', () => {
     expect(results.find(c => c.id.includes('granted request'))?.status).toBe('skipped');
   });
   it('projects a supplied valid baseline and derives independent null/omission mutations', async () => {
-    const h = harness(new Set(), [{ spec: required, params: { page: 0 }, context: { selection: ['MEM-PHOTO-0103'] } }]);
+    const h = harness(new Set(), [{ spec: required, params: { page: 0 }, context: { selection: ['PHOTO0103'] } }]);
     const received: MenuQuery[] = [];
     const original = h.adapter.menuQuery;
     h.adapter.menuQuery = async request => {
@@ -1945,7 +1945,7 @@ describe('required Context samples (#553)', () => {
     expect(received[0].context).toMatchObject({ ...CONTEXT, selection: null });
     expect(Object.hasOwn(received[1].context, 'selection')).toBe(false);
     expect(await plan.find(c => c.id.includes('granted request'))!.run()).toBeNull();
-    expect(received.at(-1)?.context.selection).toEqual(['MEM-PHOTO-0103']);
+    expect(received.at(-1)?.context.selection).toEqual(['PHOTO0103']);
     const results = await runServerConformance(h);
     expect(results.filter(c => c.id.includes('required selection')).map(c => c.status)).toEqual(['passed', 'passed']);
     expect(results.find(c => c.id.includes('granted request'))?.status).toBe('passed');

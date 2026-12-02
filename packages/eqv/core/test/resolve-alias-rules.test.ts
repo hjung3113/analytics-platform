@@ -9,11 +9,11 @@ import {
 const read = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../fixtures/${path}`, import.meta.url), 'utf8'));
 const layout = () => layoutDocumentSchema.parse(read('cluster-single/layout.json'));
 const model = () => aliasRulesFileSchema.parse(read('cluster-single/onboarding/scopes/model/synth-maker/synth-model/alias-rules.json'));
-const equipment = () => aliasRulesFileSchema.parse(read('cluster-single/onboarding/scopes/equipment/eq-synth-01/alias-rules.json'));
+const equipment = () => aliasRulesFileSchema.parse(read('cluster-single/onboarding/scopes/equipment/eqsynth01/alias-rules.json'));
 const inventory = () => buildInventory(occurrenceBatchSchema.parse(read('cluster-single/occurrence-batch.json')),
   aliasMetadataFileSchema.parse(read('cluster-single/onboarding/alias-metadata.json')));
 const aliases = () => inventory().aliases.map((row) => row.alias);
-const base = { equipmentId: 'eq-synth-01', maker: 'synth-maker', model: 'synth-model' };
+const base = { equipmentId: 'eqsynth01', maker: 'synth-maker', model: 'synth-model' };
 const modelScope: MappingScope = { level: 'model', maker: 'synth-maker', model: 'synth-model' };
 const rule = (id: string, match: AliasRule['match'], target: AliasRule['target']): AliasRule => ({ id, match, target, certainty: 'assumed' });
 const file = (rules: AliasRule[], scope: MappingScope = modelScope): AliasRulesFile => ({ schemaVersion: '0.4', scope, rules });
@@ -56,7 +56,7 @@ it('leaves an alias unresolved with both rules in overlap when two same-scope pa
 });
 
 it('puts only the preflight issue at top level while the alias still reports its overlap', async () => {
-  const bad = file([rule('x', { exact: ['VIRT'] }, { componentId: 'nope' })], { level: 'equipment', equipmentId: 'eq-synth-01' });
+  const bad = file([rule('x', { exact: ['VIRT'] }, { componentId: 'nope' })], { level: 'equipment', equipmentId: 'eqsynth01' });
   const { resolved, published } = both([bad, file([
     rule('one', { pattern: 'PM{n}' }, { componentId: 'pm-a' }), rule('two', { pattern: 'PM{m}' }, { componentId: 'pm-b' }),
   ])], ['ZZ', 'PM1']);

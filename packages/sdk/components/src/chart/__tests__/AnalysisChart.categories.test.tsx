@@ -48,11 +48,11 @@ it('uses the highlighted cell in the selection summary on initial render, update
     { x: '008', y: 'Step 20 / Seq 3', value: 15 },
     { x: '009', y: 'Step 20 / Seq 3', value: 17 },
   ] };
-  const selectedCell = { x: '008', y: 'Step 20 / Seq 3', label: 'Step 20 / Seq 3 · EQ-008' };
+  const selectedCell = { x: '008', y: 'Step 20 / Seq 3', label: 'Step 20 / Seq 3 · EQ008' };
   const view = mount({ ...spec, selectedCell });
   await screen.findByRole('img');
   const summary = screen.getByRole('region', { name: '선택 요약' });
-  expect(summary).toHaveTextContent('Step 20 / Seq 3 · EQ-008 · 1칸 선택');
+  expect(summary).toHaveTextContent('Step 20 / Seq 3 · EQ008 · 1칸 선택');
   view.update({ ...spec, selectedCell: { x: '009', y: 'Step 20 / Seq 3' } });
   expect(summary).toHaveTextContent('Step 20 / Seq 3 · 009 · 1칸 선택');
   view.update({ ...spec, selectedCell: null });

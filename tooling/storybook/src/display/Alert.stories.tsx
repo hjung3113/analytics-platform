@@ -11,7 +11,7 @@ const meta = {
   render: args => <Alert {...args}>
     <Info className="size-4" aria-hidden />
     <AlertTitle>집계 지연</AlertTitle>
-    <AlertDescription>EQ-0207 로그가 06:00 이후 들어오지 않아 오늘 가동률은 잠정 값입니다.</AlertDescription>
+    <AlertDescription>EQ0207 로그가 06:00 이후 들어오지 않아 오늘 가동률은 잠정 값입니다.</AlertDescription>
   </Alert>,
   decorators: [Story => <div className="w-[560px]"><Story /></div>],
   parameters: {

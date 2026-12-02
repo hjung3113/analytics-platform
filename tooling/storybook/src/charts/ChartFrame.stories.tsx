@@ -57,9 +57,9 @@ export const Annotated: Story = { args: { chartId: 'sb-annotate' }, play: async 
 export const AsTable: Story = { args: { chartId: 'sb-table' }, play: press('표로 보기') };
 /** 범주축 세로 막대: 설비별 알람 종류. */
 export const Bars: Story = { args: { ...alarmBars, chartId: 'sb-bars' } };
-/** 가로 범주 막대에서 EQ-0207 행을 고른 상태(`horizontal.activeCategory`). EQ-0315의 이송은 기록이 없다. */
+/** 가로 범주 막대에서 EQ0207 행을 고른 상태(`horizontal.activeCategory`). EQ0315의 이송은 기록이 없다. */
 export const HorizontalSelected = {
-  args: { ...alarmBars, chartId: 'sb-horizontal', orientation: 'horizontal', horizontal: { activeCategory: 'EQ-0207', rowPitch: 28 } },
+  args: { ...alarmBars, chartId: 'sb-horizontal', orientation: 'horizontal', horizontal: { activeCategory: 'EQ0207', rowPitch: 28 } },
 } satisfies HorizontalStory;
 /** 누적 막대(`stackMode="stack"`, 더할 수 있는 측정). */
 export const Stacked: HorizontalStory = {

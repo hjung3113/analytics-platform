@@ -33,7 +33,7 @@ export const Open: Story = {};
 /** 작은 글자(`size="sm"`), 오른쪽에 띄움. */
 export const Small: Story = {
   render: args => <Tooltip {...args}>
-    <TooltipTrigger asChild><span className="t-mono text-sm">EQ-0207</span></TooltipTrigger>
+    <TooltipTrigger asChild><span className="t-mono text-sm">EQ0207</span></TooltipTrigger>
     <TooltipContent size="sm" side="right">증착 · 가동률 72.5%</TooltipContent>
   </Tooltip>,
 };

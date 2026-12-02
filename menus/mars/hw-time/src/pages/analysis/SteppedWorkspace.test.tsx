@@ -90,7 +90,7 @@ describe('HW Time saved view panels', () => {
     expect(JSON.parse(savedLayout('A')!).collapsed).toEqual({ tree: 'left' });
     expect(hierarchyEdge()).toBeTruthy();
 
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103' }));
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current PHOTO0103' }));
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('moduleType')).toBe('PM'));
     flushLayout();
     expect.soft(document.querySelector('[data-panel-workspace]')).toBe(workspace);
@@ -106,8 +106,8 @@ describe('HW Time saved view panels', () => {
     await command('계층', '왼쪽으로 접기');
     const page = () => new URLSearchParams(window.location.search);
     const hierarchyEdge = () => document.querySelector('[data-workspace-edge-panel="tree"]');
-    const firstRow = 'MEM-PHOTO-0103';
-    const secondRow = 'MEM-PHOTO-0103 · PM1';
+    const firstRow = 'PHOTO0103';
+    const secondRow = 'PHOTO0103 · PM1';
 
     fireEvent.doubleClick(await screen.findByRole('button', { name: `activate hw-current ${firstRow}` }));
     await waitFor(() => expect(page().get('moduleType')).toBe('PM'));
@@ -164,12 +164,12 @@ describe('HW Time saved view panels', () => {
   });
 
   // What views C and D save (#3080 C6); the first half checks it and the second half starts from it.
-  const c6Search = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0105';
+  const c6Search = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105';
   const c6Page: [string, string][] = [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM']];
   const c6Publisher: PanelInstance = { id: 'current', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [heldOutput] };
   const c6HeldSource: PanelInstance = { ...c6Publisher, id: HELD_SOURCE_ID };
   const c6HeldTable: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
-    inputs: [{ key: heldOutput.key, from: `${HELD_SOURCE_ID}.${heldOutput.key}`, mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] } }] };
+    inputs: [{ key: heldOutput.key, from: `${HELD_SOURCE_ID}.${heldOutput.key}`, mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }] };
   const c6FollowingTable: PanelInstance = { id: 'table-2', source: { kind: 'declared', panel: 'table' }, outputs: [],
     inputs: [{ key: heldOutput.key, from: `${c6Publisher.id}.${heldOutput.key}`, mode: 'follow' }] };
   const c6Instances = [c6HeldTable, c6FollowingTable, c6Publisher, c6HeldSource];
@@ -497,7 +497,7 @@ describe('HW Time saved view panels', () => {
 
   it('restores a held table without drawing its selection source, and saves the same instances again (#2862)', async () => {
     const table: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
-      inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] } }] };
+      inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }] };
     const source: PanelInstance = { id: 'held-source', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
       outputs: [{ key: 'motionEquipment', dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
     const store = createFakeSavedViewStore([saved({ panels: { version: 1, instances: [table, source] } })]);
@@ -511,7 +511,7 @@ describe('HW Time saved view panels', () => {
   });
 
   const heldTable = (id: string, from = 'held-source.motionEquipment'): PanelInstance => ({ id, source: { kind: 'declared', panel: 'table' }, outputs: [],
-    inputs: [{ key: 'motionEquipment', from, mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] } }] });
+    inputs: [{ key: 'motionEquipment', from, mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }] });
   const equipmentSource = (dimension = EQUIPMENT_SELECTION_DIMENSION): PanelInstance => ({ id: 'held-source', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
     outputs: [{ key: 'motionEquipment', dimension, shape: 'set' }] });
   const tableReads = () => requests.filter(request => ['hwTime.levelRows', 'hwTime.tableRows'].includes(request.endpoint));
@@ -520,14 +520,14 @@ describe('HW Time saved view panels', () => {
     const following: PanelInstance = { ...makeInstance('table'), inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'follow' }] };
     const instances = [following, heldTable('kept'), equipmentSource()];
     const page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']];
-    await mount(createFakeSavedViewStore([saved({ page, panels: { version: 1, instances } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0103');
+    await mount(createFakeSavedViewStore([saved({ page, panels: { version: 1, instances } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103');
     await open('saved');
     await waitFor(() => expect(config().ids).toEqual(expect.arrayContaining(['table', 'saved-instance-kept'])));
     expect(screen.getByRole('tab', { name: 'saved-instance-kept' }).getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
     expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description') ?? '').not.toContain('붙잡음');
     await waitFor(() => {
       const equipment = new Set(tableReads().map(read => (read.params as { motionEquipment?: string[] }).motionEquipment?.join()));
-      expect(equipment).toEqual(new Set(['MEM-PHOTO-0103', 'MEM-PHOTO-0105']));
+      expect(equipment).toEqual(new Set(['PHOTO0103', 'PHOTO0105']));
     });
     const result = await act(() => views.saveAs({ name: 'Two', kind: 'menu-view' }));
     expect(result).toMatchObject({ ok: true, value: { view: { panels: { version: 1, instances } } } });
@@ -535,7 +535,7 @@ describe('HW Time saved view panels', () => {
 
   it('does not apply a held value whose saved source is another dimension, and saves it back unchanged (#2862 R C6)', async () => {
     const instances = [heldTable('table'), equipmentSource('module')];
-    await mount(createFakeSavedViewStore([saved({ panels: { version: 1, instances } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0103');
+    await mount(createFakeSavedViewStore([saved({ panels: { version: 1, instances } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103');
     await open('saved');
     expect(await screen.findByText('붙잡은 설비 선택을 적용할 수 없습니다.')).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description')).toBe('붙잡은 설비 선택을 적용할 수 없습니다.');
@@ -552,8 +552,8 @@ describe('HW Time saved view panels', () => {
     ['keeps the one «모듈 동작» chart the hold came from', ['moduleMotions'], ['moduleMotions']],
     ['keeps neither «모듈 동작» chart when two are drawn, since the hold does not say which', ['moduleMotions', 'motion-b'], []],
   ])('%s (#2862 R2 C7)', async (_name, charts, kept) => {
-    const step4: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'MEM-PHOTO-0105']];
-    await mount(createFakeSavedViewStore([saved({ page: step4, panels: { version: 1, instances: charts.map(motionChart) } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0105');
+    const step4: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'PHOTO0105']];
+    await mount(createFakeSavedViewStore([saved({ page: step4, panels: { version: 1, instances: charts.map(motionChart) } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105');
     await open('saved');
     await waitFor(() => expect(config().ids).toContain('moduleMotions'));
     fireEvent.click(screen.getByRole('button', { name: 'hold table' }));
@@ -564,8 +564,8 @@ describe('HW Time saved view panels', () => {
 
   it('numbers the second raw table when both follow, and a hold changes the later one (#2862 ② R C5)', async () => {
     const tables = [makeInstance('table'), { ...makeInstance('table'), id: 'table-2' }];
-    const step4: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'MEM-PHOTO-0105']];
-    await mount(createFakeSavedViewStore([saved({ page: step4, panels: { version: 1, instances: tables } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0105');
+    const step4: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'PHOTO0105']];
+    await mount(createFakeSavedViewStore([saved({ page: step4, panels: { version: 1, instances: tables } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105');
     await open('saved');
     await waitFor(() => expect(config().ids).toEqual(expect.arrayContaining(['table', 'saved-instance-table-2'])));
     expect([config().titles.table, config().titles['saved-instance-table-2']]).toEqual(['원본 표', '원본 표 2']);
@@ -575,8 +575,8 @@ describe('HW Time saved view panels', () => {
     expect(config().ids.filter((id: string) => id === 'table' || id.startsWith('saved-instance-') || id.startsWith('table-'))).toHaveLength(2);
   });
 
-  const step4Page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'MEM-PHOTO-0105']];
-  const step4Search = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0105';
+  const step4Page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'PHOTO0105']];
+  const step4Search = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105';
 
   it('opens the first two of three saved raw tables, and offers the third only for removal (#2862 ② R C13)', async () => {
     const tables = ['table', 'table-2', 'table-3'].map(id => ({ ...makeInstance('table'), id }));
@@ -862,7 +862,7 @@ describe('HW Time approved stepped workspace', () => {
     const hierarchyEdge = () => document.querySelector('[data-workspace-edge-panel="tree"]');
     expect(hierarchyEdge()).toBeTruthy();
 
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103' }));
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current PHOTO0103' }));
     await settle();
     expect(new URLSearchParams(window.location.search).get('moduleType')).toBe('PM');
     expect.soft(document.querySelector('[data-panel-workspace]')).toBe(workspace);
@@ -928,7 +928,7 @@ describe('HW Time approved stepped workspace', () => {
     if (step === 4) {
       await screen.findByTestId('hw-overview-trend');
       expect(chart().series.map((series: { id: string }) => series.id)).toEqual(['Pump']);
-      expect(chart().series[0].points.map(([x]: [string]) => x)).toEqual(['MEM-PHOTO-0103', 'MEM-PHOTO-0105']);
+      expect(chart().series[0].points.map(([x]: [string]) => x)).toEqual(['PHOTO0103', 'PHOTO0105']);
       expect(config().placement['default-trend']).toBe('below');
     }
   });
@@ -969,7 +969,7 @@ describe('HW Time approved stepped workspace', () => {
       return <button onClick={() => setGlobal({ from: '2026-09-20T09:00:00' })}>Apply new period</button>;
     }
     await renderOverview('&moduleType=PM&pins=table', request => request.endpoint === 'hwTime.tableRows'
-      ? { ...answer(request), data: { rows: [{ id: 'MEM-PHOTO-0103', equipmentId: 'MEM-PHOTO-0103', values: { PM1: 6 }, total: 6 }], total: 50 } }
+      ? { ...answer(request), data: { rows: [{ id: 'PHOTO0103', equipmentId: 'PHOTO0103', values: { PM1: 6 }, total: 6 }], total: 50 } }
       : answer(request), { children: <Apply /> });
     const table = within(screen.getByRole('region', { name: 'panel table' }));
     fireEvent.click(within(await table.findByRole('columnheader', { name: /PM1/ })).getByRole('button'));
@@ -1024,7 +1024,7 @@ describe('HW Time approved stepped workspace', () => {
     expect(within(tree()).getByRole('checkbox', { name: 'Pump' }).getAttribute('aria-checked')).toBe('false');
     expect(within(tree()).getByRole('checkbox', { name: 'PM2' }).getAttribute('aria-checked')).toBe('true');
     expect(chart().series.map((series: { id: string }) => series.id)).not.toContain('Pump');
-    expect(chart().series[0].points.map(([x]: [string]) => x)).toEqual(['MEM-PHOTO-0103 · PM2', 'MEM-PHOTO-0105 · PM2']);
+    expect(chart().series[0].points.map(([x]: [string]) => x)).toEqual(['PHOTO0103 · PM2', 'PHOTO0105 · PM2']);
     fireEvent.click(within(tree()).getByRole('checkbox', { name: 'PM2' })); await settle();
     expect(within(tree()).getByRole('checkbox', { name: 'PM2' }).getAttribute('aria-checked')).toBe('false');
     expect(within(tree()).getByRole('checkbox', { name: 'Pump' }).getAttribute('aria-checked')).toBe('false');
@@ -1053,7 +1053,7 @@ describe('HW Time approved stepped workspace', () => {
     fireEvent.click(within(tree()).getByRole('button', { name: 'Pump 펼치기' }));
     expect(within(tree()).getByRole('checkbox', { name: 'PM2' }).getAttribute('aria-checked')).toBe('true');
     expect(chart().series.map((series: { id: string }) => series.id)).toContain('Pump');
-    expect(chart().series[0].points.map(([x]: [string]) => x)).toContain('MEM-PHOTO-0103 · PM2');
+    expect(chart().series[0].points.map(([x]: [string]) => x)).toContain('PHOTO0103 · PM2');
   });
   it('writes toolbar options, preserves them across steps, and shares grammar with the previous chart', async () => {
     await renderOverview('&moduleType=PM&barsSort=total-desc&barsGroup=module&barsMinMax=1&align=1');
@@ -1072,7 +1072,7 @@ describe('HW Time approved stepped workspace', () => {
     fireEvent.click(node('Pump')); await settle();
     expect(chart()).toMatchObject({ minMax: false, startAlign: false });
   });
-  it.each(['barsSort=bad', 'barsGroup=bad', 'barsMinMax=0', 'align=true', 'pins=table&pins=bad', 'row=bad', 'drillModule=PM1'])('rejects %s and reads nothing before recovery', async query => {
+  it.each(['barsSort=bad', 'barsGroup=bad', 'barsMinMax=0', 'align=true', 'pins=table&pins=bad', 'row=bad.id', 'drillModule=PM1'])('rejects %s and reads nothing before recovery', async query => {
     await renderOverview(`&${query}`, undefined, { waitForData: false });
     expect(screen.getByRole('button', { name: /초기화|복구|지우기/ })).toBeTruthy(); expect(requests).toHaveLength(0);
   });
@@ -1108,9 +1108,9 @@ describe('HW Time approved stepped workspace', () => {
     expect(config().ids).toContain('moduleMotions');
   });
   it.each([
-    ['type', '', 'MEM-PHOTO-0103', 'moduleType', 'PM'],
-    ['Motion', '&moduleType=PM', 'MEM-PHOTO-0103 · PM1', 'drillMotion', 'Chuck'],
-    ['Module', '&moduleType=PM&drillMotion=Pump', 'MEM-PHOTO-0103 · PM1', 'drillModule', 'PM1'],
+    ['type', '', 'PHOTO0103', 'moduleType', 'PM'],
+    ['Motion', '&moduleType=PM', 'PHOTO0103 · PM1', 'drillMotion', 'Chuck'],
+    ['Module', '&moduleType=PM&drillMotion=Pump', 'PHOTO0103 · PM1', 'drillModule', 'PM1'],
   ])('selects with one click and drills to %s with a double-click', async (_level, search, row, key, value) => {
     await renderOverview(search);
     const page = () => new URLSearchParams(window.location.search);
@@ -1125,17 +1125,17 @@ describe('HW Time approved stepped workspace', () => {
   });
   it('clears the picked row when a breadcrumb returns to the parent (#3372)', async () => {
     await renderOverview('&moduleType=PM');
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current MEM-PHOTO-0103 · PM1' }));
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current PHOTO0103 · PM1' }));
     await settle();
     const page = () => new URLSearchParams(window.location.search);
-    expect(page().get('row')).toBe('MEM-PHOTO-0103 · PM1');
+    expect(page().get('row')).toBe('PHOTO0103 · PM1');
     fireEvent.click(screen.getByRole('button', { name: /Module 타입: PM/ }));
     await waitFor(() => expect(page().get('drillMotion')).toBeNull());
     expect(page().get('row')).toBeNull();
   });
 
   it('clears the picked row when an unavailable basis is rejected (#3372)', async () => {
-    await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=unknown&row=MEM-PHOTO-0103', answer, { waitForData: false });
+    await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=unknown&row=PHOTO0103', answer, { waitForData: false });
     expect(await screen.findByText('나누기 기준을 사용할 수 없어 이전 단계로 이동했습니다.')).toBeTruthy();
     const page = new URLSearchParams(window.location.search);
     expect(page.get('moduleType')).toBe('PM');
@@ -1166,7 +1166,7 @@ describe('HW Time approved stepped workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'point action hw-current drill' })); await settle();
     expect(new URLSearchParams(window.location.search).get('drillMotion')).toBe('Chuck');
     expect(config().ids).not.toContain('trend');
-    expect(chart('hw-previous').activeCategory).toBe('MEM-PHOTO-0103 · PM1');
+    expect(chart('hw-previous').activeCategory).toBe('PHOTO0103 · PM1');
     await waitFor(() => expect(chart().legend).toBe(false));
   });
   it.each(['drill', 'explicit trend'] as const)('clears the trend range on %s change and restores it with one Back', async change => {
@@ -1193,7 +1193,7 @@ describe('HW Time approved stepped workspace', () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM2&pins=scatter');
     await screen.findByTestId('hw-overview-trend');
     await screen.findByTestId('hw-overview-scatter');
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-previous MEM-PHOTO-0103 · PM1' }));
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-previous PHOTO0103 · PM1' }));
     expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM2');
     expect(within(screen.getByTestId('hw-overview-trend')).getByRole('heading', { name: 'PM2 · Pump 일 평균' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'point action hw-previous trend' }));

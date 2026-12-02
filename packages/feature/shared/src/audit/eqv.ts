@@ -45,7 +45,10 @@ export const eqvTemplatePromotedDetailSchema = z
 // Onboarding (#1658, ADR-0139): scope ids, versions, hashes and the Binding's wall-clock only. Never a rule, a dictionary entry or an Inventory.
 const UUID = z.string().uuid();
 const WALL_CLOCK = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}$/);
-const EQUIPMENT_ID = z.string().min(1).max(200);
+// Copy of @ap/contracts `src/values/equipment-id.ts` (boundary rule 11: @ap/feature-shared may not import @ap/contracts); pinned by `apps/platform-api/src/modules/eqv/__tests__/equipment-id-drift.test.ts`.
+export const EQV_AUDIT_EQUIPMENT_ID_MAX = 10;
+export const EQV_AUDIT_EQUIPMENT_ID_PATTERN = /^[A-Za-z0-9]{1,10}$/;
+const EQUIPMENT_ID = z.string().min(1).max(EQV_AUDIT_EQUIPMENT_ID_MAX).regex(EQV_AUDIT_EQUIPMENT_ID_PATTERN);
 export const eqvAliasRulesDetailSchema = z
   .object({
     level: z.enum(['global', 'maker', 'model', 'equipment']),

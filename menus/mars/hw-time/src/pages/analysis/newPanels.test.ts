@@ -6,8 +6,8 @@ import { chartRows } from './stepped';
 import { heatmapValues, paretoItems, verdictCounts } from './newPanelData';
 
 const matrix: HwTimeMatrix = {
-  equipment: ['MEM-PHOTO-0103'], modules: ['PM1'], motions: [{ id: 'Pump', color: 'chart-series-1' }, { id: 'Vent', color: 'chart-series-2' }],
-  cells: [{ equipmentId: 'MEM-PHOTO-0103', moduleId: 'PM1', module: { value: 9, lower: null, upper: null, status: 'over' }, motions: {
+  equipment: ['PHOTO0103'], modules: ['PM1'], motions: [{ id: 'Pump', color: 'chart-series-1' }, { id: 'Vent', color: 'chart-series-2' }],
+  cells: [{ equipmentId: 'PHOTO0103', moduleId: 'PM1', module: { value: 9, lower: null, upper: null, status: 'over' }, motions: {
     Pump: { value: 6, lower: 1, upper: 5, status: 'over' }, Vent: { value: 3, lower: 1, upper: 5, status: 'normal' },
   } }], limits: { maxRows: 96 },
 };
@@ -46,7 +46,7 @@ describe('new HW Time panels', () => {
     expect(selected[0]!.status?.label).toContain('정상');
   });
   it('projects an omitted applicable heatmap cell as unmeasured without a judgement', () => {
-    const equipmentId = 'MEM-PHOTO-0105';
+    const equipmentId = 'PHOTO0105';
     const data = { ...matrix, equipment: [...matrix.equipment, equipmentId] };
     const cells = heatmapValues(data, checks, 'Pump', 'unjudgeable', 'ko');
     expect(cells[0]).toMatchObject({ value: 6, category: 'over' });
@@ -74,7 +74,7 @@ describe('sparse Motion–Module membership', () => {
   });
 
   it('limits a Motion bar to its Module branch', () => {
-    expect(chartRows({ ...args, depth: 3, motionId: 'Pump' }).series[0]?.points).toEqual([['MEM-PHOTO-0103 · M1', 6]]);
+    expect(chartRows({ ...args, depth: 3, motionId: 'Pump' }).series[0]?.points).toEqual([['PHOTO0103 · M1', 6]]);
   });
 
   it('counts only actual pairs in Donut and Pareto', () => {

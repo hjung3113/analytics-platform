@@ -37,7 +37,7 @@ const MOCK_ASSESSMENTS: Assessment[] = [
   UNKNOWN_TIME_DOMAIN,
 ];
 
-describe('replay reads like the mock server answers them for eq-synth-01 (no Trust, two unverified checks)', () => {
+describe('replay reads like the mock server answers them for eqsynth01 (no Trust, two unverified checks)', () => {
   const mockServer = async ({ id, params }: QueryCall) => {
     if (id === 'eqv.equipment-options') return response('ok', eqvMockEquipmentOptions(), { assessments: [] });
     const { equipmentId, continuationToken } = params as { equipmentId: string; continuationToken?: string };

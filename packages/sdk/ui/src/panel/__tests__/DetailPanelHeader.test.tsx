@@ -163,7 +163,7 @@ describe('DetailPanelHeader — title lines', () => {
       <div style={{ width: 440 }}>
         <DetailPanelHeader
           label="설비"
-          id="EQ-0207"
+          id="EQ0207"
           title="증착 2라인 챔버 B"
           titleLines={titleLines}
           metadata="최근 보전 11-04"
@@ -197,7 +197,7 @@ describe('DetailPanelHeader — title lines', () => {
     const title = 'ABC123'.repeat(20);
     render(
       <div style={{ width: 440 }}>
-        <DetailPanelHeader id="EQ-0207" title={title} titleLines={2} onClose={() => {}} />
+        <DetailPanelHeader id="EQ0207" title={title} titleLines={2} onClose={() => {}} />
       </div>,
     );
 

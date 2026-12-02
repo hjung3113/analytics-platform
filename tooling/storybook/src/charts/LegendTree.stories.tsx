@@ -6,7 +6,7 @@ import { guidedPage } from '../guidance';
 
 // Controlled visibility (and drill step) as a menu holds it.
 function Tree(props: Partial<LegendTreeProps>) {
-  const [visible, setVisible] = useState<ReadonlySet<string>>(new Set(['EQ-0142', 'EQ-0408', 'EQ-0207', 'EQ-0412', 'EQ-0617']));
+  const [visible, setVisible] = useState<ReadonlySet<string>>(new Set(['EQ0142', 'EQ0408', 'EQ0207', 'EQ0412', 'EQ0617']));
   const [current, setCurrent] = useState('식각');
   return <div className="w-72 rounded-md border border-border-subtle bg-surface-card p-2"><LegendTree nodes={LEGEND} label="공정·설비 범례" visible={visible} onVisibleChange={setVisible}
     defaultExpanded={new Set(['식각', '증착'])} {...props} {...(props.onDrill ? { currentId: current, onDrill: setCurrent } : {})} /></div>;

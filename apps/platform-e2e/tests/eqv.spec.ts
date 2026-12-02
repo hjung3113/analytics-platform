@@ -9,7 +9,7 @@ import { chooseSystem } from './contract-helpers';
  * (naive seconds, no `Z`). The placement below is the one in `menus/tools/topview/src/index.ts` — update both together.
  * The server-side refusal of a viewer (`without eqv:view → forbidden`) is the conformance test; the client gate renders first here.
  */
-const TOPVIEW = '/tools/eqv-topview?equipment=eq-synth-01&from=2026-01-01T10:00:00&to=2026-01-01T10:30:00';
+const TOPVIEW = '/tools/eqv-topview?equipment=eqsynth01&from=2026-01-01T10:00:00&to=2026-01-01T10:30:00';
 const MENU = '설비 Top View';
 const sidebar = (page: Page) => page.getByRole('navigation', { name: '주 메뉴' });
 
@@ -29,10 +29,10 @@ test.describe('EV 메뉴 계약 (06 §5·§17, #801)', () => {
     const equipment = page.getByRole('combobox', { name: '설비', exact: true });
     await expect(equipment).toBeEnabled();
     await equipment.click();
-    await page.getByRole('option', { name: 'eq-synth-01', exact: true }).click();
+    await page.getByRole('option', { name: 'eqsynth01', exact: true }).click();
     await page.getByRole('button', { name: '이 구간 보기', exact: true }).click();
     await expect(page.locator('[data-component-id]').first()).toBeVisible({ timeout: 15_000 });
-    await expect.poll(() => new URL(page.url()).searchParams.get('equipment')).toBe('eq-synth-01');
+    await expect.poll(() => new URL(page.url()).searchParams.get('equipment')).toBe('eqsynth01');
     await evidence(page, testInfo, 'eqv-sidebar-selected');
   });
 
@@ -41,7 +41,7 @@ test.describe('EV 메뉴 계약 (06 §5·§17, #801)', () => {
     const equipment = page.getByRole('combobox', { name: '설비', exact: true });
     await expect(equipment).toBeEnabled();
     await equipment.click();
-    await page.getByRole('option', { name: 'eq-synth-01', exact: true }).click();
+    await page.getByRole('option', { name: 'eqsynth01', exact: true }).click();
     await expect(page.getByText('데이터 구간 2026-01-01 10:00:00 ~ 2026-01-01 10:30:00', { exact: true })).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.get('from')).toBe('2025-12-31T10:30:00');
     await page.getByRole('button', { name: '이 구간 보기', exact: true }).click();

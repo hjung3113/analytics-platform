@@ -21,23 +21,23 @@ if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => 
 
 const seedDir = join(process.cwd(), '../../menus/tools/topview-studio/src/mock/onboarding');
 const seed = <T,>(name: string): T => JSON.parse(readFileSync(join(seedDir, name), 'utf8')) as T;
-const G1 = '23e9e214b396bfaa4539e7b30c5f8f9163fbac6c50201430231f641ff7c822ba';
+const G1 = 'b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6';
 const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
 const empty = (): ApiResponse<never> => ({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
 const rules = seed<Record<string, unknown>>('rules.json');
-const bindings = seed<Record<string, { bindings: unknown[] }>>('bindings.json')['eq-synth-01']!;
+const bindings = seed<Record<string, { bindings: unknown[] }>>('bindings.json')['eqsynth01']!;
 const READS: Record<string, (p: Record<string, string>) => ApiResponse<never>> = {
-  'eqv.equipmentScopes': () => ok({ equipmentId: 'eq-synth-01', vendorId: 'synth-maker', modelId: 'synth-model' }),
-  'eqv.sampleWindows': () => ok({ rows: seed<Record<string, unknown[]>>('windows.json')['eq-synth-01'] }),
+  'eqv.equipmentScopes': () => ok({ equipmentId: 'eqsynth01', vendorId: 'synth-maker', modelId: 'synth-model' }),
+  'eqv.sampleWindows': () => ok({ rows: seed<Record<string, unknown[]>>('windows.json')['eqsynth01'] }),
   'eqv.observedInventory': () => ok(seed<Record<string, unknown>>('inventories.json')[G1]),
   'eqv.typeDictionary': (p) => (p.level === 'model' ? ok({ document: seed<Record<string, unknown>>('dictionaries.json')['model/synth-maker/synth-model'], version: '1' }) : empty()),
   'eqv.aliasRules': (p) => { const doc = rules[p.level === 'model' ? 'model/synth-maker/synth-model' : `equipment/${p.equipmentId}`]; return p.level !== 'maker' && doc ? ok({ document: doc, version: '1' }) : empty(); },
   // The server's answer shapes (`apps/platform-api/src/modules/eqv/onboarding-endpoints.ts`).
   'eqv.bindings': () => ok({ document: bindings, version: String(bindings.bindings.length) }),
-  'eqv.mappingVersion': (p) => ok({ layoutRevision: null, publishedAt: '2026-11-10T00:00:00.000Z', document: seed<Record<string, Record<string, unknown>>>('mappings.json')['eq-synth-01']![p.hash!] }),
+  'eqv.mappingVersion': (p) => ok({ layoutRevision: null, publishedAt: '2026-11-10T00:00:00.000Z', document: seed<Record<string, Record<string, unknown>>>('mappings.json')['eqsynth01']![p.hash!] }),
   'eqv.fleet': () => ok({ rows: [] }),
   'eqv.baselineInventory': () => empty(),
-  'eqv.layoutDraft': (p) => ok({ id: 'row', layoutId: p.layoutId, version: '1', document: seed('layout-eq-synth-01.json'), updatedAt: '2026-11-10T00:00:00.000Z' }),
+  'eqv.layoutDraft': (p) => ok({ id: 'row', layoutId: p.layoutId, version: '1', document: seed('layout-eqsynth01.json'), updatedAt: '2026-11-10T00:00:00.000Z' }),
   'eqv.layoutRevisions': () => ok({ rows: [] }),
   'eqv.bundledTemplates': () => ok({ rows: seed('templates.json') }),
 };
@@ -57,7 +57,7 @@ const slow = { timeout: 8000 };
 const Screen = registry.menuById('eqv-onboarding').component as unknown as ComponentType;
 /** Opens the equipment's 데이터 step, then Mapping with the tab: a Kernel push, so Back has a stamped entry to return to. */
 async function mount() {
-  window.history.replaceState(null, '', '/tools/eqv-onboarding?v=1&equipment=eq-synth-01');
+  window.history.replaceState(null, '', '/tools/eqv-onboarding?v=1&equipment=eqsynth01');
   render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} equipmentAxes={EQUIPMENT_AXES}><Suspense fallback={null}><Screen /></Suspense><LeaveHost /></PlatformProvider></I18nProvider>);
   fireEvent.mouseDown(await screen.findByRole('tab', { name: /^Mapping/ }, slow), { button: 0 });
   await waitFor(() => expect(step()).toBe('mapping'), slow);

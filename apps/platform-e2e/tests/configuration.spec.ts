@@ -292,7 +292,7 @@ test.describe('Configuration lent HW Time trend', () => {
     const destination = new URL((await link.getAttribute('href'))!, page.url());
     expect(destination.pathname).toBe('/mars/hw-time');
     expect(destination.searchParams.get('scopeId')).toBe('MEM');
-    expect(destination.searchParams.getAll('selectedEquipmentIds')).toEqual(['MEM-PHOTO-0103', 'MEM-PHOTO-0108']);
+    expect(destination.searchParams.getAll('selectedEquipmentIds')).toEqual(['PHOTO0103', 'PHOTO0108']);
     expect(destination.searchParams.get('from')).toBe(query(page).get('from'));
     expect(destination.searchParams.get('drillMotion')).toBe('Pump');
     await evidence(page, testInfo, 'configuration-shared-trend-row');

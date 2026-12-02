@@ -7,7 +7,7 @@ import { guidedPage } from '../guidance';
 
 /** Draft state of the page: the bar only shows it, the page's 조회 button applies it. */
 function Bar(props: Partial<PageFilterBarProps>) {
-  const [search, setSearch] = useState('EQ-02');
+  const [search, setSearch] = useState('EQ02');
   const [process, setProcess] = useState('증착');
   return <PageFilterBar collapsible label="조회 조건" preferenceKey={`storybook:filter:${props.defaultCollapsed ? 'folded' : 'open'}`}
     fields={[

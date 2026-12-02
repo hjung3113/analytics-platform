@@ -22,5 +22,5 @@ type Story = StoryObj<typeof meta>;
 
 /** 적용값 없음. */
 export const Default: Story = {};
-/** 주소에 `q=EQ-02`가 있어 그 값이 칸에 들어 있다. */
-export const Applied: Story = { decorators: [searchPage('/?q=EQ-02')] };
+/** 주소에 `q=EQ02`가 있어 그 값이 칸에 들어 있다. */
+export const Applied: Story = { decorators: [searchPage('/?q=EQ02')] };

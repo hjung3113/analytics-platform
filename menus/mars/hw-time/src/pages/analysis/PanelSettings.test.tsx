@@ -126,7 +126,7 @@ it('refuses a step-4 drawer edit that would put a carried trend over the limit (
 });
 
 // The view the first half saves, written as constants so the reopen half starts from it (#2999 C2).
-const c2Equipment = 'MEM-PHOTO-0105';
+const c2Equipment = 'PHOTO0105';
 const c2Publisher: PanelInstance = { id: 'current', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
   outputs: [{ key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
 const c2Connection = { key: MOTION_EQUIPMENT_KEY, from: `${c2Publisher.id}.${MOTION_EQUIPMENT_KEY}` };
@@ -230,7 +230,7 @@ it.each([['무시', 'ignore'], ['따라가기', 'follow']] as const)('applies %s
   const hidden: PanelInstance = { id: 'held-source', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
     outputs: [{ key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
   const table: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
-    inputs: [{ key: MOTION_EQUIPMENT_KEY, from, mode: 'hold', value: { shape: 'set', values: ['MEM-PHOTO-0105'] } }] };
+    inputs: [{ key: MOTION_EQUIPMENT_KEY, from, mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }] };
   const others: PanelInstance[] = Array.from({ length: PANEL_INSTANCES_MAX - 2 }, (_, index) => ({
     id: `other-${index}`, source: { kind: 'declared', panel: 'retired' }, inputs: [], outputs: [],
   }));
@@ -288,7 +288,7 @@ it.each([
 
 it('protects an unavailable source and saves the input held through panel settings after drilling up', async () => {
   const chart: PanelInstance = { id: 'motions', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [] };
-  const equipment = 'MEM-PHOTO-0105';
+  const equipment = 'PHOTO0105';
   await mountPanelView([chart], { equipment });
   fireEvent.click(screen.getByRole('button', { name: 'Select equipment' }));
   const drawer = await openTableSettings();
@@ -376,7 +376,7 @@ it.each(['edit connections', 'add a panel'] as const)('keeps colliding wire IDs 
 });
 
 it.each([['sort', 'equipmentId:asc'], ['page', '2']])('closes on a table %s change and retains the edit', async (key, value) => {
-  const tableData: HwTimeTableData = { rows: [{ id: 'fixture', equipmentId: 'MEM-PHOTO-0105', values: {}, total: 1 }], total: 50 };
+  const tableData: HwTimeTableData = { rows: [{ id: 'fixture', equipmentId: 'PHOTO0105', values: {}, total: 1 }], total: 50 };
   const savedViews = createFakeSavedViewStore([testSavedView({
     id: 'saved', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
     context, page, chartOptions: {}, layout: null, panels: null,
@@ -399,8 +399,8 @@ it.each([['sort', 'equipmentId:asc'], ['page', '2']])('closes on a table %s chan
 });
 
 it.each(['follow', 'hold'] as const)('highlights the %s selection without filtering after editing and reopening the saved view', async mode => {
-  const selected = 'MEM-PHOTO-0103';
-  const other = 'MEM-PHOTO-0105';
+  const selected = 'PHOTO0103';
+  const other = 'PHOTO0105';
   function SelectEquipment() {
     const { setPage } = usePlatform();
     return <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: [selected] })}>Pick equipment for highlight</button>;
@@ -466,7 +466,7 @@ it.each(['follow', 'hold'] as const)('highlights the %s selection without filter
 
 it('keeps settings open when the pinned following table becomes an instance beside a held table (#3080 C5)', async () => {
   const store = createFakeSavedViewStore([]);
-  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=MEM-PHOTO-0105', answer, {
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105', answer, {
     savedViews: store, children: <Controls />, realWorkspace: true, realChart: 'hw-current', showDetail: true,
   });
   await waitFor(() => expect(views.status).toBe('ready'));
@@ -500,7 +500,7 @@ it('saves the active default publisher and can hold a selection from the chart a
   const pointTools = await screen.findByRole('dialog', { name: '더보기' });
   fireEvent.click(within(pointTools).getByRole('button', { name: '선택에 지점 추가' }));
   fireEvent.keyDown(pointTools, { key: 'Escape' });
-  expect(new URLSearchParams(window.location.search).get(MOTION_EQUIPMENT_KEY)).toBe('MEM-PHOTO-0103');
+  expect(new URLSearchParams(window.location.search).get(MOTION_EQUIPMENT_KEY)).toBe('PHOTO0103');
   const saved = await act(() => views.saveAs({ name: 'Follow', kind: 'menu-view' }));
   const settings = await openTableSettings();
   expect.soft(within(settings).queryByText(/받는 선택.*PM1 · Motion별/)).toBeTruthy();
@@ -508,11 +508,11 @@ it('saves the active default publisher and can hold a selection from the chart a
     expect.objectContaining({ id: 'table', inputs: [{ key: MOTION_EQUIPMENT_KEY, from: `moduleMotions.${MOTION_EQUIPMENT_KEY}`, mode: 'follow' }] }),
   ]) } } } });
   fireEvent.click(within(settings).getByRole('radio', { name: '붙잡기' }));
-  expect(within(settings).getByText('MEM-PHOTO-0103')).toBeTruthy();
+  expect(within(settings).getByText('PHOTO0103')).toBeTruthy();
 });
 
 it('saves and reopens an untouched step-3 table following the URL equipment selection', async () => {
-  const equipment = 'MEM-PHOTO-0105';
+  const equipment = 'PHOTO0105';
   const store = createFakeSavedViewStore([]);
   const reads: MenuQuery[] = [];
   const read = (request: MenuQuery) => {
@@ -549,7 +549,7 @@ it('saves and reopens an untouched step-3 table following the URL equipment sele
 });
 
 it('restores a saved raw table with empty inputs in Ignore mode after a chart selection', async () => {
-  const equipment = ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'];
+  const equipment = ['PHOTO0103', 'PHOTO0105'];
   const publisher: PanelInstance = { id: 'current', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
     outputs: [{ key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
   const table: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, inputs: [], outputs: [] };
@@ -596,7 +596,7 @@ it('restores a saved raw table with empty inputs in Ignore mode after a chart se
 });
 
 it('keeps two held table filters separate through level reads, paging, export, and reopening with the live selection cleared', async () => {
-  const equipment = ['MEM-PHOTO-0103', 'MEM-PHOTO-0105'];
+  const equipment = ['PHOTO0103', 'PHOTO0105'];
   const source: PanelInstance = { id: 'current', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
     outputs: [{ key: MOTION_EQUIPMENT_KEY, shape: 'set', dimension: EQUIPMENT_SELECTION_DIMENSION }] };
   const tables: PanelInstance[] = equipment.map((id, index) => ({
@@ -663,7 +663,7 @@ it('blocks the table population and export until a rejected held filter is remov
     outputs: [{ key: MOTION_EQUIPMENT_KEY, shape: 'set', dimension: 'stale-equipment' }] };
   const table: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
     inputs: [{ key: MOTION_EQUIPMENT_KEY, mode: 'hold', use: 'filter', from: `current.${MOTION_EQUIPMENT_KEY}`,
-      value: { shape: 'set', values: ['MEM-PHOTO-0103'] } }],
+      value: { shape: 'set', values: ['PHOTO0103'] } }],
   };
   const store = createFakeSavedViewStore([testSavedView({
     id: 'rejected', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', context,
@@ -702,7 +702,7 @@ it.each([
   };
   const store = createFakeSavedViewStore([testSavedView({
     id: 'disconnected', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', context,
-    page: [...page, [MOTION_EQUIPMENT_KEY, 'MEM-PHOTO-0103']], chartOptions: {}, layout: null,
+    page: [...page, [MOTION_EQUIPMENT_KEY, 'PHOTO0103']], chartOptions: {}, layout: null,
     panels: { version: 1, instances: [...sources, table] },
   })]);
   const reads: MenuQuery[] = [];

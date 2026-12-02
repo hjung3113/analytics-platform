@@ -12,7 +12,7 @@ const meta = {
   args: { defaultValue: '개요' },
   render: args => <Tabs {...args} className="w-[640px]">
     <TabsList aria-label="설비 상세">{TABS.slice(0, 3).map(t => <TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}</TabsList>
-    <TabsContent value="개요" className="pt-3"><p className="text-sm">EQ-0207 · 증착 · 가동률 72.5%</p></TabsContent>
+    <TabsContent value="개요" className="pt-3"><p className="text-sm">EQ0207 · 증착 · 가동률 72.5%</p></TabsContent>
     <TabsContent value="알람" className="pt-3"><p className="text-sm">최근 7일 알람 9건</p></TabsContent>
     <TabsContent value="보전 이력" className="pt-3"><p className="text-sm">11-04 정기 보전</p></TabsContent>
   </Tabs>,

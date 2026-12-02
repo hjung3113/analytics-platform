@@ -32,7 +32,7 @@ const step = STRUCTURES.A.find(item => item.id === '20:3')!;
 function renderDrill(current: typeof step | undefined, drillUnit = unit, atLayer = false) {
   return renderToStaticMarkup(<I18nProvider>
     <RccDrillPanels units={units} unit={drillUnit} usage={atLayer ? undefined : drillUnit.usages[0]} step={current} targets={EQUIPMENT}
-      days={DAYS.slice(-1)} structure="A" counts={{ A: 9, B: 3 }} baseline={null} equipment="EQ-001"
+      days={DAYS.slice(-1)} structure="A" counts={{ A: 9, B: 3 }} baseline={null} equipment="EQ001"
       depth={current ? 3 : 2} resetDrill={{ unit: null, layer: null, step: null, equipment: null }} targetCount={EQUIPMENT.length} />
   </I18nProvider>);
 }

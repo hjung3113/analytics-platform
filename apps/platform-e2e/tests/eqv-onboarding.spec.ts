@@ -5,7 +5,7 @@ import { chooseSystem } from './contract-helpers';
 
 /**
  * 설비 온보딩 (#1658, #1607 step 8): `도구 › Top View 작성 › 설비 온보딩` on the mock server. Black-box: the equipment, Sample Window and rules
- * are the mock's synthetic `eq-synth-*` seed; the engineer holds every Studio permission in the mock. The read-only state is covered by the
+ * are the mock's synthetic `eqsynth*` seed; the engineer holds every Studio permission in the mock. The read-only state is covered by the
  * menu's unit tests (no partial role in the mock).
  */
 const sidebar = (page: Page) => page.getByRole('navigation', { name: '주 메뉴' });
@@ -22,8 +22,8 @@ test.describe('eqv studio onboarding (06 §5·§17·§19)', () => {
     await sidebar(page).getByRole('link', { name: '설비 온보딩', exact: true }).click();
     await evidence(page, testInfo, 'eqv-onboarding-fleet');
 
-    await page.getByRole('button', { name: 'eq-synth-01 열기', exact: true }).click();
-    await expect(heading(page)).toContainText('eq-synth-01');
+    await page.getByRole('button', { name: 'eqsynth01 열기', exact: true }).click();
+    await expect(heading(page)).toContainText('eqsynth01');
     expect(keys(page)).toEqual(['equipment']);
     const steps = page.getByRole('tablist', { name: '온보딩 단계' });
 
@@ -53,6 +53,6 @@ test.describe('eqv studio onboarding (06 §5·§17·§19)', () => {
     await expect.poll(() => new URL(page.url()).searchParams.get('step')).toBeNull();
     await page.goBack();
     await expect.poll(() => new URL(page.url()).searchParams.get('equipment')).toBeNull();
-    await expect(page.getByRole('button', { name: 'eq-synth-01 열기', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'eqsynth01 열기', exact: true })).toBeVisible();
   });
 });

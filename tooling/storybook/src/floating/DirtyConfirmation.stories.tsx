@@ -23,5 +23,5 @@ export const Default: Story = {};
 
 /** 메뉴 문구로 바꾼 확인. */
 export const CustomCopy: Story = {
-  args: { title: '설비 메모를 저장하지 않았습니다', message: 'EQ-0207 메모 3줄이 사라집니다.', confirmLabel: '버리고 닫기', cancelLabel: '계속 작성' },
+  args: { title: '설비 메모를 저장하지 않았습니다', message: 'EQ0207 메모 3줄이 사라집니다.', confirmLabel: '버리고 닫기', cancelLabel: '계속 작성' },
 };

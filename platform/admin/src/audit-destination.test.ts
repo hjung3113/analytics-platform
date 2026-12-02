@@ -11,7 +11,7 @@ const recording = (answer: 'link' | 'denied' | 'none' = 'link') => {
   };
   return { linkTo, calls };
 };
-const target = (over: Partial<AuditTarget>): AuditTarget => ({ type: 'equipment', id: 'MEM-ETCH-0101', scopeId: 'MEM', ...over });
+const target = (over: Partial<AuditTarget>): AuditTarget => ({ type: 'equipment', id: 'ETCH0101', scopeId: 'MEM', ...over });
 
 describe('auditDestination (#50: the screen-owned type → menu map)', () => {
   it('links equipment to its audit tab with returnTo and asks for the destination site; the site-boundary clear is the kernel\'s', () => {
@@ -20,7 +20,7 @@ describe('auditDestination (#50: the screen-owned type → menu map)', () => {
     expect(link).toEqual({ ok: true, href: '/linked/equipment-detail' });
     const options = calls[0]!.options!;
     expect(calls[0]!.menuId).toBe('equipment-detail');
-    expect(options.params).toEqual({ equipmentId: 'MEM-ETCH-0101' });
+    expect(options.params).toEqual({ equipmentId: 'ETCH0101' });
     expect(options.page).toEqual({ tab: 'audit' });
     expect(options.returnTo).toBe(true);
     // Only the scope — no hand-built site clear, and never the equipment id as the analysis Selection (§22).

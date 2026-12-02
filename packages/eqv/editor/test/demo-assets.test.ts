@@ -12,7 +12,7 @@ import { generateDemo } from '../scripts/demo/generate.ts';
 import { layoutPath, mappingPath } from '../scripts/demo/paths.ts';
 
 const assets = resolve(process.cwd(), '../assets');
-const EQUIPMENT = 'eq-demo-01';
+const EQUIPMENT = 'eqdemo01';
 const SPAN_TARGET = 2_500;
 /** Every directory (or file) of the data root that belongs to the demo equipment. */
 const DEMO_ROOTS = [
@@ -111,7 +111,7 @@ it('passes every generated file through its @eqv/core validator', async () => {
   const layout = validateLayout(json(revisionFile));
   if (!layout.ok) throw new Error('layout');
   expect(revisionFile).toContain((await layoutRevision(layout.layout)).slice('sha256:'.length));
-  expect(json('layouts/eq-demo-01-layout/draft.layout.json')).toEqual(json(revisionFile));
+  expect(json('layouts/eqdemo01-layout/draft.layout.json')).toEqual(json(revisionFile));
 });
 
 describe.each([0, 1])('Sample Window %i in Focus', (index) => {

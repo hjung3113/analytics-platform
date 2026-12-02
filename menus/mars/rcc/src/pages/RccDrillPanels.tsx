@@ -127,7 +127,7 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
   if (usage) {
     const comparison = comparisonFor(days, structure, baseline, usage, targets);
     const stepRows = STRUCTURES[structure].map(item => ({ ...item, label: m('stepLabel', { no: item.no, seq: item.seq }) }));
-    const columns = comparison.equipment.map(item => ({ ...item, label: item.id.slice('EQ-'.length) }));
+    const columns = comparison.equipment.map(item => ({ ...item, label: item.id.slice('EQ'.length) }));
     const series: ChartSeries[] = stepRows.map((item, i) => ({
       id: item.id, name: item.label, color: COLORS[i % COLORS.length]!,
       points: comparison.equipment.map(equipmentRow => [equipmentRow.id, equipmentRow.steps[item.id] ?? null]),

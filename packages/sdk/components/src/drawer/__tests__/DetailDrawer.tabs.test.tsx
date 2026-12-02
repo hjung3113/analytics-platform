@@ -31,7 +31,7 @@ const tree = (ui: ReactNode) => <I18nProvider><PlatformProvider adapter={adapter
 
 describe('DetailDrawer tab row (06 §13, #886 UX-8)', () => {
   it('puts the record ID, linked title, copy, expand and close in one toolbar', async () => {
-    render(tree(<DetailDrawer id="EQ-1" title="Lithius-Pro" fullPageHref="/equipment/EQ-1" copyPage={{}}
+    render(tree(<DetailDrawer id="EQ1" title="Lithius-Pro" fullPageHref="/equipment/EQ1" copyPage={{}}
       onClose={() => {}} tabs={[{ id: 'a', label: '속성', content: '본문' }]} />));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveAccessibleName('Lithius-Pro');
@@ -39,8 +39,8 @@ describe('DetailDrawer tab row (06 §13, #886 UX-8)', () => {
     const header = dialog.querySelector('header')!;
     expect(header).toHaveClass('h-toolbar');
     const title = within(header).getByRole('link', { name: 'Lithius-Pro' });
-    expect(title).toHaveAttribute('href', '/equipment/EQ-1');
-    const recordId = within(header).getByText('EQ-1');
+    expect(title).toHaveAttribute('href', '/equipment/EQ1');
+    const recordId = within(header).getByText('EQ1');
     expect(recordId).toHaveClass('t-mono');
     expect(recordId.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(header).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
@@ -50,9 +50,9 @@ describe('DetailDrawer tab row (06 §13, #886 UX-8)', () => {
   });
 
   it('uses the requested ID as the drawer name when the record is missing', async () => {
-    render(tree(<DetailDrawer missing id="EQ-1" onClose={() => {}} />));
-    const dialog = await screen.findByRole('dialog', { name: 'EQ-1' });
-    expect(within(dialog).getByRole('heading', { name: 'EQ-1' })).toBeVisible();
+    render(tree(<DetailDrawer missing id="EQ1" onClose={() => {}} />));
+    const dialog = await screen.findByRole('dialog', { name: 'EQ1' });
+    expect(within(dialog).getByRole('heading', { name: 'EQ1' })).toBeVisible();
   });
 
   it('keeps arrival focus when an alternate detail identity opts out of claiming focus', async () => {

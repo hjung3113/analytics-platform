@@ -123,7 +123,7 @@ test.describe('기능 진입 링크 회귀(#451, 06 §22)', () => {
     await signInAs(page, 'admin');
     const urls = [
       PRODUCTIVITY,
-      `/mars/equipment-master?v=1&scopeId=MEM&${PERIOD}&selectedEquipmentIds=MEM-PHOTO-0103`,
+      `/mars/equipment-master?v=1&scopeId=MEM&${PERIOD}&selectedEquipmentIds=PHOTO0103`,
     ];
     for (const url of urls) {
       await page.goto(url);
@@ -133,7 +133,7 @@ test.describe('기능 진입 링크 회귀(#451, 06 §22)', () => {
         expect(query(page).get('scopeId')).toBe('MEM');
         expect(query(page).get('roomNames')).toBe('PHOTO');
       } else {
-        expect(query(page).get('selectedEquipmentIds')).toBe('MEM-PHOTO-0103');
+        expect(query(page).get('selectedEquipmentIds')).toBe('PHOTO0103');
       }
       await managedSystemOf(page, 'MARS');
       const links = await page.getByRole('navigation', { name: '기능 · MARS' }).getByRole('link').all();

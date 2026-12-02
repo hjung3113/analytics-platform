@@ -97,7 +97,7 @@ function lendingFixture({ itemId, equipment }: HistoryParams): ConfigurationLend
   return {
     linkedMotion: linkedMotionForItem(itemId),
     equipmentColumns: equipment.map(id => ({
-      id, label: id, equipmentId: { EQ01: 'MEM-PHOTO-0103', EQ03: 'MEM-PHOTO-0108' }[id] ?? `MEM-FIXTURE-${id}`,
+      id, label: id, equipmentId: { EQ01: 'PHOTO0103', EQ03: 'PHOTO0108' }[id] ?? `FXT${id}`,
     })),
   };
 }
@@ -699,17 +699,17 @@ it('binds a selected Configuration item to its scoped equipment and opens both t
   await vi.waitFor(() => expect(host.querySelector('[data-configuration-lent-hwtime]')).not.toBeNull());
   expect(host.querySelector('[data-configuration-trend]')).not.toBeNull();
   expect(JSON.parse(host.querySelector('[data-test-source-result]')!.getAttribute('data-test-equipment-labels')!)).toEqual({
-    'MEM-PHOTO-0103': 'EQ01', 'MEM-PHOTO-0108': 'EQ03',
+    'PHOTO0103': 'EQ01', 'PHOTO0108': 'EQ03',
   });
   expect(endpointRequests).toHaveBeenCalledWith(expect.objectContaining({
     endpoint: 'hwTime.runs', params: {
-      equipment: ['MEM-PHOTO-0103', 'MEM-PHOTO-0108'], moduleType: 'LK', module: 'LK1', motion: 'Pump',
+      equipment: ['PHOTO0103', 'PHOTO0108'], moduleType: 'LK', module: 'LK1', motion: 'Pump',
     },
   }), expect.any(AbortSignal));
   const href = host.querySelector<HTMLAnchorElement>('[data-configuration-lent-hwtime] a')!.href;
   const destination = new URL(href);
   expect(destination.pathname).toBe('/mars/hw-time');
-  expect(destination.searchParams.getAll('selectedEquipmentIds')).toEqual(['MEM-PHOTO-0103', 'MEM-PHOTO-0108']);
+  expect(destination.searchParams.getAll('selectedEquipmentIds')).toEqual(['PHOTO0103', 'PHOTO0108']);
   expect(destination.searchParams.get('from')).toBe('2026-11-16T00:00:00');
   expect(destination.searchParams.get('to')).toBe('2026-11-18T00:00:00');
   expect(destination.searchParams.get('drillModule')).toBe('LK1');
@@ -1060,9 +1060,9 @@ it('keeps the original date pick and Configuration highlight when the held compa
 });
 
 it.each([
-  { name: 'all mapped', equipmentId: 'MEM-PHOTO-0122', linkedMotion: { moduleType: 'LK', module: 'LK2', motion: 'Pump' } },
+  { name: 'all mapped', equipmentId: 'PHOTO0122', linkedMotion: { moduleType: 'LK', module: 'LK2', motion: 'Pump' } },
   { name: 'one unmapped', equipmentId: null, linkedMotion: { moduleType: 'LK', module: 'LK2', motion: 'Pump' } },
-  { name: 'no linked Motion', equipmentId: 'MEM-PHOTO-0122', linkedMotion: null },
+  { name: 'no linked Motion', equipmentId: 'PHOTO0122', linkedMotion: null },
 ])('uses the Configuration response to decide lending when $name', async ({ equipmentId, linkedMotion }) => {
   registerLentPanel('hw-time/trend', SourceTrend);
   const url = new URL(window.location.href);
@@ -1072,7 +1072,7 @@ it.each([
   const requests = await mount(vi.fn(async ({ endpoint, params }: { endpoint: string; params: unknown }) => {
     if (endpoint === 'configuration.tree') return ok(windowPage(params as TreeParams));
     if (endpoint === configurationLendingEndpoint.id) return ok({ linkedMotion, equipmentColumns: [
-      { id: 'EQ01', label: 'Reference tool', equipmentId: 'MEM-PHOTO-0119' },
+      { id: 'EQ01', label: 'Reference tool', equipmentId: 'PHOTO0119' },
       { id: 'EQ03', label: 'Comparison tool', equipmentId },
     ] });
     if (endpoint === sourceRuns.id) return { ...ok('linked motion'), assessments: [] };
@@ -1084,7 +1084,7 @@ it.each([
     await vi.waitFor(() => expect(host.querySelector('[data-test-source-result]')?.textContent).toBe('linked motion'));
     const calls = requests.mock.calls.filter(([request]) => request.endpoint === sourceRuns.id);
     expect(calls.map(([request]) => request.params)).toEqual([{
-      equipment: ['MEM-PHOTO-0119', equipmentId], moduleType: 'LK', module: 'LK2', motion: 'Pump',
+      equipment: ['PHOTO0119', equipmentId], moduleType: 'LK', module: 'LK2', motion: 'Pump',
     }]);
     return;
   }

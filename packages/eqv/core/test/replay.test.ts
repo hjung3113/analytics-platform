@@ -11,9 +11,9 @@ const time = (value: string): SiteWallClock => `2026-01-01T${value}.000`;
 const input = (): ReplayInput => {
   const layout = layoutDocumentSchema.parse(read('layout.json'));
   if (layout.kind !== 'equipment-layout') throw new Error('Expected equipment layout');
-  const directory = 'onboarding/mappings/eq-synth-01/';
+  const directory = 'onboarding/mappings/eqsynth01/';
   return { batch: occurrenceBatchSchema.parse(read('occurrence-batch.json')), layouts: [layout],
-    bindings: bindingsFileSchema.parse(read('onboarding/bindings/eq-synth-01.bindings.json')),
+    bindings: bindingsFileSchema.parse(read('onboarding/bindings/eqsynth01.bindings.json')),
     mappings: readdirSync(new URL(directory, root)).sort().map((file) => mappingVersionSchema.parse(read(directory + file))) };
 };
 const thrown = (run: () => unknown): unknown => {
@@ -294,15 +294,15 @@ it('resolves an unpinned Binding by layoutId and carries layoutRevision only for
   const { data, olderHash } = await revisions();
   delete data.bindings.bindings[1]!.layoutRevision;
   expect(bindingLayout(data, data.bindings.bindings[1]!)).toBe(data.layouts[0]);
-  expect(seekSceneState(data, time('10:05:30')).binding).toEqual({ layoutId: 'eq-synth-01-layout', mappingHash: data.bindings.bindings[1]!.mappingHash });
-  expect(seekSceneState(data, time('10:00:30')).binding).toEqual({ layoutId: 'eq-synth-01-layout', mappingHash: data.bindings.bindings[0]!.mappingHash, layoutRevision: olderHash });
+  expect(seekSceneState(data, time('10:05:30')).binding).toEqual({ layoutId: 'eqsynth01-layout', mappingHash: data.bindings.bindings[1]!.mappingHash });
+  expect(seekSceneState(data, time('10:00:30')).binding).toEqual({ layoutId: 'eqsynth01-layout', mappingHash: data.bindings.bindings[0]!.mappingHash, layoutRevision: olderHash });
 });
 
 it('rejects a malformed layoutRevisions key and a revision of another layout id', async () => {
   const { data, older, olderHash } = await revisions();
   expect(() => assertReplayInput({ ...data, layoutRevisions: { ...data.layoutRevisions, 'sha256:ABC': older } })).toThrow(RangeError);
   expect(() => assertReplayInput({ ...data, layoutRevisions: { ...data.layoutRevisions, [olderHash]: { ...older, id: 'other-layout' } } }))
-    .toThrow(`layoutRevisions[${olderHash}] is Layout other-layout, but the Binding names eq-synth-01-layout`);
+    .toThrow(`layoutRevisions[${olderHash}] is Layout other-layout, but the Binding names eqsynth01-layout`);
 });
 
 it('rejects a layoutRevisions entry whose content does not hash to its key', async () => {

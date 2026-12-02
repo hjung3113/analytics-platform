@@ -17,9 +17,9 @@ const bar = (id: string, measure: string): PanelInstance => ({ id, inputs: [], o
 const line = (id: string, measure: string): PanelInstance => ({ id, inputs: [], outputs: [],
   source: { kind: 'chart', config: { version: 1, kind: 'line', x: { field: 'day', type: 'time' }, measures: [{ field: measure }], split: { field: 'equipment' } } } });
 const days = (request: MenuQuery) => request.endpoint !== 'hwTime.equipmentDays' ? answer(request) : { ...answer(request), data: { rows: [
-  { equipmentId: 'MEM-PHOTO-0103', date: '2026-09-19', judgement: { value: 4, lower: null, upper: null, status: 'normal' } },
-  { equipmentId: 'MEM-PHOTO-0103', date: '2026-09-20', judgement: { value: 5, lower: null, upper: null, status: 'normal' } },
-  { equipmentId: 'MEM-PHOTO-0105', date: '2026-09-19', judgement: { value: 6, lower: null, upper: null, status: 'normal' } },
+  { equipmentId: 'PHOTO0103', date: '2026-09-19', judgement: { value: 4, lower: null, upper: null, status: 'normal' } },
+  { equipmentId: 'PHOTO0103', date: '2026-09-20', judgement: { value: 5, lower: null, upper: null, status: 'normal' } },
+  { equipmentId: 'PHOTO0105', date: '2026-09-19', judgement: { value: 6, lower: null, upper: null, status: 'normal' } },
 ] } };
 const chart = (id: string) => JSON.parse(screen.getByTestId(`hw-${id}`).textContent!) as { series: { id: string; unit?: string; points: [string, number | null][] }[] };
 const points = (id: string) => chart(id).series.map(series => [series.id, series.points]);
@@ -77,7 +77,7 @@ it('draws a bar made with «종류로 만들기», saves it in a view and reopen
   const open = await mount(null);
   await create('막대', 'Module 평균 동작시간');
   expect(await screen.findByRole('tab', { name: 'Module 평균 동작시간 · 설비' })).toBeTruthy();
-  expect(points('chart-1')).toEqual([['moduleSeconds', [['MEM-PHOTO-0103', 20], ['MEM-PHOTO-0105', 20]]]]);
+  expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]);
   expect(chart('chart-1').series[0]?.unit).toBe('초');
   const view = await saveAs('Generated bar');
   expect(view.panels?.instances).toEqual([bar('chart-1', 'moduleSeconds')]);
@@ -85,7 +85,7 @@ it('draws a bar made with «종류로 만들기», saves it in a view and reopen
   cleanup();
   await open(view.id);
   expect(await screen.findByRole('tab', { name: 'Module 평균 동작시간 · 설비' })).toBeTruthy();
-  expect(points('chart-1')).toEqual([['moduleSeconds', [['MEM-PHOTO-0103', 20], ['MEM-PHOTO-0105', 20]]]]);
+  expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]);
   expect((await saveAs('Reopened')).panels?.instances).toEqual([bar('chart-1', 'moduleSeconds')]);
 });
 
@@ -100,12 +100,12 @@ it.each([['moduleSeconds', 20], ['motionSeconds', 4]] as const)('keeps equipment
   const chart = within(await screen.findByRole('region', { name: 'hw-chart-1' }));
   fireEvent.click(await chart.findByRole('button', { name: '표로 보기' }));
   const table = within(await chart.findByRole('table'));
-  expect(table.getByRole('row', { name: /MEM-PHOTO-0103/ }).textContent).toContain(String(measured));
-  expect(table.queryByRole('row', { name: /MEM-PHOTO-0105/ })?.textContent ?? '').toContain('—');
+  expect(table.getByRole('row', { name: /PHOTO0103/ }).textContent).toContain(String(measured));
+  expect(table.queryByRole('row', { name: /PHOTO0105/ })?.textContent ?? '').toContain('—');
   fireEvent.click(chart.getByRole('button', { name: '더보기' }));
   const picker = within(await screen.findByRole('combobox', { name: '차트 지점 선택' }));
-  expect(picker.getByRole('option', { name: /MEM-PHOTO-0103/ })).toBeTruthy();
-  expect(picker.queryByRole('option', { name: /MEM-PHOTO-0105/ })).toBeNull();
+  expect(picker.getByRole('option', { name: /PHOTO0103/ })).toBeTruthy();
+  expect(picker.queryByRole('option', { name: /PHOTO0105/ })).toBeNull();
 });
 
 it('draws a line over the days of the drilled Module and Motion', async () => {
@@ -113,8 +113,8 @@ it('draws a line over the days of the drilled Module and Motion', async () => {
   await create('선', 'Motion 평균 동작시간');
   expect(await screen.findByRole('tab', { name: 'Motion 평균 동작시간 · 설비' })).toBeTruthy();
   await waitFor(() => expect(points('chart-1')).toEqual([
-    ['MEM-PHOTO-0103', [['2026-09-19T00:00:00', 4], ['2026-09-20T00:00:00', 5]]],
-    ['MEM-PHOTO-0105', [['2026-09-19T00:00:00', 6], ['2026-09-20T00:00:00', null]]],
+    ['PHOTO0103', [['2026-09-19T00:00:00', 4], ['2026-09-20T00:00:00', 5]]],
+    ['PHOTO0105', [['2026-09-19T00:00:00', 6], ['2026-09-20T00:00:00', null]]],
   ]));
   expect(requests.filter(request => request.endpoint === 'hwTime.equipmentDays').map(request => request.params))
     .toContainEqual({ moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Pump' });
@@ -126,9 +126,9 @@ it('publishes a generated bar selection that a saved table input reads', async (
   await mount([bar('chart-1', 'motionSeconds'), table], { realChart: 'hw-chart-1', realWorkspace: false });
   const frame = within(await screen.findByRole('region', { name: 'hw-chart-1' }));
   fireEvent.click(await frame.findByRole('button', { name: '이 지점만 선택' }));
-  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll('chart-1.selection')).toEqual(['MEM-PHOTO-0103']));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll('chart-1.selection')).toEqual(['PHOTO0103']));
   await waitFor(() => expect(requests.some(request => ['hwTime.levelRows', 'hwTime.tableRows'].includes(request.endpoint)
-    && (request.params as Record<string, unknown>)[MOTION_EQUIPMENT_KEY]?.toString() === 'MEM-PHOTO-0103')).toBe(true));
+    && (request.params as Record<string, unknown>)[MOTION_EQUIPMENT_KEY]?.toString() === 'PHOTO0103')).toBe(true));
 });
 
 it('shows the reason on a saved chart the menu can no longer make and draws the others', async () => {
@@ -136,7 +136,7 @@ it('shows the reason on a saved chart the menu can no longer make and draws the 
   await mount([retired, line('chart-2', 'moduleSeconds')]);
   expect(await screen.findByText('이 메뉴에 없는 지표입니다')).toBeTruthy();
   expect(screen.queryByTestId('hw-chart-1')).toBeNull();
-  await waitFor(() => expect(points('chart-2').map(([id]) => id)).toEqual(['MEM-PHOTO-0103', 'MEM-PHOTO-0105']));
+  await waitFor(() => expect(points('chart-2').map(([id]) => id)).toEqual(['PHOTO0103', 'PHOTO0105']));
   expect((await saveAs('Kept')).panels?.instances).toEqual([retired, line('chart-2', 'moduleSeconds')]);
 });
 
@@ -144,7 +144,7 @@ it('redraws on a drawer mapping change and blocks saving while the mapping is re
   await mount([bar('chart-1', 'moduleSeconds')]);
   const drawer = await openSettings('Module 평균 동작시간 · 설비');
   fireEvent.click(drawer.getByRole('button', { name: 'Motion 평균 동작시간' }));
-  await waitFor(() => expect(points('chart-1')).toEqual([['motionSeconds', [['MEM-PHOTO-0103', 4], ['MEM-PHOTO-0105', 4]]]]));
+  await waitFor(() => expect(points('chart-1')).toEqual([['motionSeconds', [['PHOTO0103', 4], ['PHOTO0105', 4]]]]));
   expect(screen.getByRole('tab', { name: 'Motion 평균 동작시간 · 설비' })).toBeTruthy();
   expect((await saveAs('Remapped')).panels?.instances).toEqual([bar('chart-1', 'motionSeconds')]);
 
@@ -153,7 +153,7 @@ it('redraws on a drawer mapping change and blocks saving while the mapping is re
   await waitFor(() => expect(views.saveBlocked).toEqual([{ ko: '지표와 기준을 고르세요', en: 'Choose a measure and a breakdown' }]));
   await expect(act(() => views.saveAs({ name: 'Blocked', kind: 'menu-view' }))).resolves.toMatchObject({ ok: false, code: 'blocked' });
   await expect(act(() => views.saveToSelected())).resolves.toMatchObject({ ok: false, code: 'blocked' });
-  expect(points('chart-1')).toEqual([['motionSeconds', [['MEM-PHOTO-0103', 4], ['MEM-PHOTO-0105', 4]]]]);
+  expect(points('chart-1')).toEqual([['motionSeconds', [['PHOTO0103', 4], ['PHOTO0105', 4]]]]);
 
   fireEvent.click(remapped.getByRole('button', { name: '설비' }));
   await waitFor(() => expect(views.saveBlocked).toEqual([]));
@@ -168,7 +168,7 @@ it('keeps a chart added with «추가하면 고정» through a drill and a perio
   expect((await saveAs('Pins are not stored')).panels?.instances).toEqual([bar('chart-1', 'moduleSeconds'), bar('chart-2', 'motionSeconds')]);
 
   fireEvent.click(screen.getByRole('button', { name: 'Drill to PM1' }));
-  await waitFor(() => expect(points('chart-1')).toEqual([['moduleSeconds', [['MEM-PHOTO-0103', 20], ['MEM-PHOTO-0105', 20]]]]));
+  await waitFor(() => expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]));
   expect(screen.queryByRole('tab', { name: 'Motion 평균 동작시간 · 설비' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Change period' }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('from')).toBe('2026-09-20T09:00:00'));

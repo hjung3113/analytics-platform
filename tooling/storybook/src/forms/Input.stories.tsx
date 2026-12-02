@@ -6,7 +6,7 @@ import { guidedPage } from '../guidance';
 const meta = {
   title: '폼/Input',
   component: Input,
-  args: { placeholder: '설비 ID (예: EQ-0142)', 'aria-label': '설비 ID' },
+  args: { placeholder: '설비 ID (예: EQ0142)', 'aria-label': '설비 ID' },
   decorators: [Story => <div className="w-80"><Story /></div>],
   parameters: {
     docs: {
@@ -28,10 +28,10 @@ export const Default: Story = {};
 export const Toolbar: Story = { args: { inputSize: 'toolbar', placeholder: '검색' } };
 
 /** 잘못된 값: `aria-invalid`이면 테두리가 danger가 된다. */
-export const Invalid: Story = { args: { 'aria-invalid': true, defaultValue: 'EQ-14' } };
+export const Invalid: Story = { args: { 'aria-invalid': true, defaultValue: 'EQ14' } };
 
 /** 비활성 입력. */
-export const Disabled: Story = { args: { disabled: true, defaultValue: 'EQ-0142' } };
+export const Disabled: Story = { args: { disabled: true, defaultValue: 'EQ0142' } };
 
 /** 읽기 전용: 값은 고를 수 있지만 고칠 수 없다. */
-export const ReadOnly: Story = { args: { readOnly: true, defaultValue: 'EQ-0142', inputFont: 'mono' } };
+export const ReadOnly: Story = { args: { readOnly: true, defaultValue: 'EQ0142', inputFont: 'mono' } };

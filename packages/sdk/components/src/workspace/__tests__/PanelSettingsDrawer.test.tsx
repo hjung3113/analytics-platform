@@ -8,7 +8,7 @@ import { DetailDrawer, PanelSettingsDrawer } from '../../index';
 
 const link = { key: 'selection', from: 'source.selection', mode: 'follow' } as const;
 const output = { key: 'selection', dimension: 'equipment', shape: 'set' } as const;
-const active = { shape: 'set', values: ['EQ-1'] } as const;
+const active = { shape: 'set', values: ['EQ1'] } as const;
 const useFilter = { key: 'selection', selection: 'filter' } as const;
 
 function Host() {
@@ -39,7 +39,7 @@ it.each([
 it('writes the chosen mode, omits ignored inputs, and keeps the exact held selection', async () => {
   const held = { ...link, mode: 'hold', value: active } as const;
   const update = setup(held);
-  expect(screen.getByText('EQ-1')).toBeTruthy();
+  expect(screen.getByText('EQ1')).toBeTruthy();
   const mode = screen.getByRole('radiogroup', { name: '받는 방식' });
   await userEvent.click(within(mode).getByRole('radio', { name: '강조만' }));
   expect(update.mock.lastCall?.[0].instances[0].inputs).toEqual([{ ...held, use: 'highlight' }]);

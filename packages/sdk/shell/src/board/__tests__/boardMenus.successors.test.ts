@@ -35,7 +35,7 @@ describe('board panes of a retired menu id (#2330)', () => {
     const moved = successorScreen(registry, { menuId: 'old-detail', params: { oldId: 'EQ 1' }, query: '?v=1' });
     expect(moved).toEqual({ menuId: 'detail', params: { id: 'EQ 1' }, query: '?v=1' });
     expect(admitPaneScreen(registry, moved!)).toBe(true);
-    expect(successorScreen(registry, { menuId: 'old-detail', params: { id: 'EQ-2' }, query: '' })?.params).toEqual({ id: 'EQ-2' });
+    expect(successorScreen(registry, { menuId: 'old-detail', params: { id: 'EQ2' }, query: '' })?.params).toEqual({ id: 'EQ2' });
     // No old address names these keys: kept as stored, and the pane is not admitted (removed-menu state).
     const unknown = successorScreen(registry, { menuId: 'old-detail', params: { other: 'x' }, query: '' })!;
     expect(unknown.params).toEqual({ other: 'x' });

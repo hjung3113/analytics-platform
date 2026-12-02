@@ -44,7 +44,7 @@ function memoryViews() {
   return { rows, store };
 }
 
-const URL_WITH_EVERYTHING = '/analytics/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&roomNames=ETCH&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&lineNames=L1&prcGroups=G1&equipmentGroup=%7B%22maker%22%3A%5B%22TEL%22%5D%2C%22model%22%3A%5B%22M1%22%5D%7D&selectedEquipmentIds=EQ-1&granularity=day&percentile=p50&sort=delta:desc&bin=2';
+const URL_WITH_EVERYTHING = '/analytics/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&roomNames=ETCH&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&lineNames=L1&prcGroups=G1&equipmentGroup=%7B%22maker%22%3A%5B%22TEL%22%5D%2C%22model%22%3A%5B%22M1%22%5D%7D&selectedEquipmentIds=EQ1&granularity=day&percentile=p50&sort=delta:desc&bin=2';
 const BARE = '/analytics/cycle-time?v=1&scopeId=MEM';
 
 let views: SavedViews;
@@ -71,7 +71,7 @@ describe('CycleTimeDrilldown saved view declaration (06 §21)', () => {
     await act(async () => { saved = await views.saveAs({ name: '왕복', kind: 'menu-view' }); });
     expect(saved?.ok).toBe(true);
     const view = [...rows.values()][0] as Extract<SavedView, { kind: 'menu-view' }>;
-    expect(view.context).toMatchObject({ roomNames: ['ETCH', 'PHOTO'], lineNames: ['L1'], prcGroups: ['G1'], selection: ['EQ-1'], from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' });
+    expect(view.context).toMatchObject({ roomNames: ['ETCH', 'PHOTO'], lineNames: ['L1'], prcGroups: ['G1'], selection: ['EQ1'], from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' });
     expect(view.context.condition).toEqual({ maker: ['TEL'], model: ['M1'] });
     expect(JSON.stringify(view.page)).toContain('granularity');
 
@@ -82,7 +82,7 @@ describe('CycleTimeDrilldown saved view declaration (06 §21)', () => {
     await act(async () => { outcome = await views.select(view.id); });
     expect(outcome).toMatchObject({ ok: true, unsupported: [] });
     await waitFor(() => expect(host.global.roomNames).toEqual(['ETCH', 'PHOTO']));
-    expect(parseQuery(host.url.slice(host.url.indexOf('?')), ['granularity', 'percentile', 'sort', 'bin']).global).toMatchObject({ lineNames: ['L1'], prcGroups: ['G1'], selection: ['EQ-1'], condition: { maker: ['TEL'], model: ['M1'] } });
+    expect(parseQuery(host.url.slice(host.url.indexOf('?')), ['granularity', 'percentile', 'sort', 'bin']).global).toMatchObject({ lineNames: ['L1'], prcGroups: ['G1'], selection: ['EQ1'], condition: { maker: ['TEL'], model: ['M1'] } });
     expect(queryOf(host.url)).toBe(before);
   });
 });

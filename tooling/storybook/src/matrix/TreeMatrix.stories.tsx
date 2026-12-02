@@ -6,7 +6,7 @@ import { EQUIPMENT, HEAT_CELLS, PROCESSES } from '../equipment';
 import { guidedPage } from '../guidance';
 
 // Process → equipment × 6 days of utilization (synthetic). The server would flatten the visible tree and own the counts;
-// here the story flattens it from the expanded set. A group's cell is its equipment average; EQ-0207 has no value on 11-04.
+// here the story flattens it from the expanded set. A group's cell is its equipment average; EQ0207 has no value on 11-04.
 type Row = MatrixNode & { values: Record<string, number | null> };
 const DAYS = [...new Set(HEAT_CELLS.map(c => c.x))].slice(0, 6);
 const COLUMNS: MatrixColumn[] = [{ id: 'name', label: '공정 / 설비' }, ...DAYS.map(d => ({ id: d, label: d, width: 'compact' as const }))];
@@ -26,7 +26,7 @@ const LEGEND: Partial<Record<MatrixCellTone, string>> = { danger: '목표 85% �
 
 function Matrix({ open = ['식각', '증착'] }: { open?: string[] }) {
   const [expanded, setExpanded] = useState(new Set(open));
-  const [cell, setCell] = useState<MatrixCell | null>({ row: 'EQ-0207', column: '11-02' });
+  const [cell, setCell] = useState<MatrixCell | null>({ row: 'EQ0207', column: '11-02' });
   const nodes = flatten(expanded);
   return <div className="flex h-[360px] w-full flex-col gap-2">
     <MatrixToneLegend labels={LEGEND} aria-label="셀 색 범례" />
@@ -54,7 +54,7 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
-/** 식각·증착을 펼치고 EQ-0207의 11-02 셀을 고른 상태. 11-04는 EQ-0207 미측정(빗금)이다. */
+/** 식각·증착을 펼치고 EQ0207의 11-02 셀을 고른 상태. 11-04는 EQ0207 미측정(빗금)이다. */
 export const Expanded: Story = {};
 /** 모두 접은 상태: 공정 행만 남고 셀은 설비 평균이다. */
 export const Collapsed: Story = { render: () => <Matrix open={[]} /> };
