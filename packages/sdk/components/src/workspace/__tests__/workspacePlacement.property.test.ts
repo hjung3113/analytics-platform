@@ -119,41 +119,6 @@ function fail(seed: number, invariant: string, steps: readonly string[], detail:
   throw new Error(formatFailure(seed, invariant, steps, detail));
 }
 
-/** Extract live branch panel IDs owned by a persisted record (works for both new and legacy record shapes). */
-function persistedBranchPanels(record: unknown): string[] {
-  const raw = record as Record<string, unknown>;
-  if ('expected' in raw && raw.expected && typeof raw.expected === 'object') {
-    return panelOrder(raw.expected as DockNode);
-  }
-  if ('snapshot' in raw && raw.snapshot && typeof raw.snapshot === 'object' && Array.isArray(raw.absent)) {
-    const absent = new Set(raw.absent as string[]);
-    return panelOrder(raw.snapshot as DockNode).filter(id => !absent.has(id));
-  }
-  if (raw.kind === 'tabs') {
-    const group = raw.group as Extract<DockNode, { type: 'group' }>;
-    const moved = raw.moved as string[];
-    return group.panels.filter(id => !moved.includes(id));
-  }
-  if (raw.kind === 'split') {
-    const blocks = raw.blocks as Array<{ anchor: number; slots: Array<{ node: DockNode }> }>;
-    return blocks.flatMap(block => panelOrder(block.slots[block.anchor]!.node));
-  }
-  return [];
-}
-
-/** Extract absent panel IDs from a persisted record (works for both new and legacy record shapes). */
-function persistedAbsentIds(record: unknown): string[] {
-  const raw = record as Record<string, unknown>;
-  if (Array.isArray(raw.absent)) return raw.absent as string[];
-  if (raw.kind === 'tabs') return raw.moved as string[];
-  if (raw.kind === 'split') {
-    const blocks = raw.blocks as Array<{ anchor: number; slots: Array<{ node: DockNode }> }>;
-    const fallback = (raw.fallback as string[] | undefined) ?? [];
-    return [...blocks.flatMap(block => block.slots.flatMap((slot, idx) => (idx === block.anchor ? [] : panelOrder(slot.node)))), ...fallback];
-  }
-  return [];
-}
-
 /** Check tree validity: isValidDockTree, positive shares summing to 100, every shown panel appears once. */
 function assertTreeValid(tree: DockNode, shown: readonly string[], seed: number, steps: readonly string[]): void {
   if (!isValidDockTree(tree, shown)) {
@@ -174,294 +139,195 @@ function assertTreeValid(tree: DockNode, shown: readonly string[], seed: number,
   }
 }
 
-/** Assert at most one record per branch (no two records own overlapping live branch panels) and record count <= 16. */
+/** The oracle separately compares selected branch slots. Enforce the global cap and singleton ownership here. */
 function assertRecordBoundsAndUniqueness(state: WorkspaceState, seed: number, steps: readonly string[]): void {
   const records = state.keptPlacements ?? [];
-  if (records.length > KEPT_LIMIT) {
-    fail(seed, 'Invariant: record count <= 16', steps, `keptPlacements.length=${records.length}`);
-  }
-  const seenBranchPanel = new Map<string, number>();
-  const seenAbsent = new Map<string, number>();
-  for (let i = 0; i < records.length; i++) {
-    for (const id of persistedBranchPanels(records[i])) {
-      const prev = seenBranchPanel.get(id);
-      if (prev !== undefined) {
-        fail(seed, 'Invariant: at most one record per branch', steps,
-          `Records #${prev} and #${i} both cover branch panel "${id}":\n  rec[${prev}]=${JSON.stringify(records[prev])}\n  rec[${i}]=${JSON.stringify(records[i])}`);
-      }
-      seenBranchPanel.set(id, i);
-    }
-    for (const id of persistedAbsentIds(records[i])) {
-      const prev = seenAbsent.get(id);
-      if (prev !== undefined) {
-        fail(seed, 'Invariant: absent panel in at most one record', steps,
-          `Panel "${id}" appears in absent sets of records #${prev} and #${i}`);
-      }
-      seenAbsent.set(id, i);
-    }
+  const ids = records.map(record => record.absent[0]);
+  if (records.length > KEPT_LIMIT || records.some(record => record.absent.length !== 1) || new Set(ids).size !== ids.length) {
+    fail(seed, 'Invariant: at most 16 singleton records with unique panel IDs', steps, JSON.stringify(records));
   }
 }
-
-// ---------------------------------------------------------------------------
-// Independent spec oracle (no matching/planning/share logic from workspacePlacement)
-// ---------------------------------------------------------------------------
 
 const ORACLE_MIN_SHARE = 0.01;
+const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+const shape = (tree: DockNode): string => tree.type === 'group'
+  ? JSON.stringify(tree.panels)
+  : tree.dir + '(' + tree.children.map(shape).join(',') + ')';
 
-type StructureSpan = { parent: Branch | undefined; start: number; end: number; node: DockNode };
+type Span = { path: number[]; slots?: [number, number]; live: DockNode };
+type Entry = { path: number[]; node: DockNode };
 
-function expectedStructure(beforeTree: DockNode, absent: ReadonlySet<string>): DockNode | undefined {
-  const walk = (node: DockNode): DockNode | undefined => {
-    if (node.type === 'group') {
-      const panels = node.panels.filter(id => !absent.has(id));
-      return panels.length ? { type: 'group', panels, active: panels.includes(node.active) ? node.active : panels[0]! } : undefined;
+function entries(node: DockNode, path: number[] = []): Entry[] {
+  return [
+    ...node.type === 'group' ? [] : node.children.flatMap((child, i) => entries(child, [...path, i])),
+    { path, node },
+  ];
+}
+
+function findSpan(tree: DockNode, expected: DockNode): Span | undefined {
+  const signature = shape(expected);
+  for (const { path, node } of entries(tree)) {
+    if (shape(node) === signature) return { path, live: node };
+    if (node.type !== 'branch' || expected.type !== 'branch' || node.dir !== expected.dir) continue;
+    const count = expected.children.length;
+    const wanted = expected.children.map(shape).join(',');
+    const start = node.children.findIndex((_, i) => node.children.slice(i, i + count).map(shape).join(',') === wanted);
+    if (start < 0) continue;
+    const end = start + count;
+    return {
+      path, slots: [start, end],
+      live: branch(node.dir, reweight(node.sizes.slice(start, end)), ...node.children.slice(start, end)),
+    };
+  }
+  return undefined;
+}
+
+function install(tree: DockNode, { path, slots }: Span, replacement: DockNode): DockNode {
+  const edit = (node: DockNode, depth: number): DockNode => {
+    if (depth === path.length && !slots) return replacement;
+    const split = node as Branch;
+    if (depth < path.length) {
+      return { ...split, children: split.children.map((child, i) => i === path[depth] ? edit(child, depth + 1) : child) };
     }
-    const kept = node.children.map(walk).filter((child): child is DockNode => child !== undefined);
-    if (!kept.length) return undefined;
-    if (kept.length === 1) return kept[0]!;
-    return canonicalDockTree(dockBranch(node.dir, kept.map(() => 100 / kept.length), kept));
+    const [start, end] = slots!;
+    return branch(split.dir,
+      [...split.sizes.slice(0, start), sum(split.sizes.slice(start, end)), ...split.sizes.slice(end)],
+      ...split.children.slice(0, start), replacement, ...split.children.slice(end));
   };
-  return walk(beforeTree);
+  return canonicalDockTree(edit(tree, 0));
 }
 
-function sameStructure(a: DockNode, b: DockNode): boolean {
-  if (a.type === 'group' || b.type === 'group') {
-    return a.type === 'group'
-      && b.type === 'group'
-      && a.panels.length === b.panels.length
-      && a.panels.every((id, index) => id === b.panels[index]);
+/** Solve sum(max(floor, weight * scale)) = budget for the proportional donors. */
+function proportionalBudget(weights: readonly number[], budget: number): number[] {
+  let lower = 0;
+  let upper = 1;
+  for (let i = 0; i < 52; i++) {
+    const scale = (lower + upper) / 2;
+    const spent = sum(weights.map(weight => Math.max(ORACLE_MIN_SHARE, weight * scale)));
+    if (spent > budget) upper = scale;
+    else lower = scale;
   }
-  return a.dir === b.dir
-    && a.children.length === b.children.length
-    && a.children.every((child, index) => sameStructure(child, b.children[index]!));
+  return weights.map(weight => Math.max(ORACLE_MIN_SHARE, weight * upper));
 }
 
-/** Locate `pattern` in `tree` by structure, order, and tab groups only (zero share comparison). */
-function locateStructure(tree: DockNode, pattern: DockNode): StructureSpan | undefined {
-  const walk = (node: DockNode, parent: Branch | undefined, index: number): StructureSpan | undefined => {
-    if (sameStructure(node, pattern)) {
-      return { parent, start: index, end: index + 1, node };
-    }
-    if (node.type === 'group') return undefined;
-    if (pattern.type === 'branch' && node.dir === pattern.dir && pattern.children.length < node.children.length) {
-      for (let start = 0; start <= node.children.length - pattern.children.length; start++) {
-        const end = start + pattern.children.length;
-        const slice = node.children.slice(start, end);
-        if (slice.every((child, at) => sameStructure(child, pattern.children[at]!))) {
-          return { parent: node, start, end, node: dockBranch(node.dir, reweight(node.sizes.slice(start, end)), slice) };
-        }
-      }
-    }
-    for (let i = 0; i < node.children.length; i++) {
-      const found = walk(node.children[i]!, node, i);
-      if (found) return found;
-    }
-    return undefined;
-  };
-  return walk(tree, undefined, 0);
-}
+type RecordedSlot =
+  | { kind: 'tab'; index: number }
+  | { kind: 'split'; dir: Branch['dir']; index: number; share: number; recipient: string; height?: number };
 
-/** Allocate a budget by weight, pinning only the shares that fall below the engine's reporting precision. */
-function oracleShareBudget(weights: readonly number[], budget: number, minimum = ORACLE_MIN_SHARE): number[] {
-  const result = weights.map(() => minimum);
-  let free = weights.map((_, index) => index);
-  while (free.length && budget > free.length * minimum) {
-    const total = free.reduce((sum, index) => sum + weights[index]!, 0);
-    const belowFloor = free.filter(index => weights[index]! * budget / total < minimum);
-    if (!belowFloor.length) {
-      free.forEach(index => { result[index] = weights[index]! * budget / total; });
-      break;
-    }
-    budget -= belowFloor.length * minimum;
-    free = free.filter(index => !belowFloor.includes(index));
+type SpecBranch = {
+  id: string;
+  snapshot: DockNode;
+  expected: DockNode;
+  slot: RecordedSlot;
+  structureChanged: boolean;
+};
+
+function restoreExpected({ id, slot, snapshot }: SpecBranch, live: DockNode): DockNode {
+  if (slot.kind === 'tab') {
+    const group = live as Extract<DockNode, { type: 'group' }>;
+    return { ...group, panels: [...group.panels.slice(0, slot.index), id, ...group.panels.slice(slot.index)] };
   }
-  return result;
-}
-
-/** Compute one debit as the budget left after paying the returning panel. */
-function oracleDebit(
-  sizes: number[], recipient: number | undefined, amount: number, donors: readonly number[],
-  minimum = ORACLE_MIN_SHARE,
-): number {
-  let remaining = amount;
-  if (recipient !== undefined) {
-    const paid = Math.min(remaining, Math.max(0, sizes[recipient]! - minimum));
-    sizes[recipient] = sizes[recipient]! - paid;
-    remaining -= paid;
-  }
-  if (remaining <= 0) return amount;
-  const eligible = donors.filter(index => index !== recipient && sizes[index]! > minimum);
-  const weights = eligible.map(index => sizes[index]!);
-  const total = weights.reduce((sum, share) => sum + share, 0);
-  const budget = Math.max(eligible.length * minimum, total - remaining);
-  const paid = total - budget;
-  const rest = oracleShareBudget(weights, budget, minimum);
-  eligible.forEach((index, offset) => { sizes[index] = rest[offset]!; });
-  return amount - remaining + paid;
-}
-
-function oracleRestoreTree(
-  snapshot: DockNode, live: DockNode, stillAbsent: ReadonlySet<string>, history: SpecBranch,
-  deliveredTo: Map<string, string>,
-): DockNode {
-  const liveIds = new Set(panelOrder(live));
-  const newestFirst = [...history.absent].reverse();
-  const hints = new Map(newestFirst.map(id => [id, history.hints.get(id) ?? true] as const));
-  const restore = (node: DockNode, current: DockNode | undefined): DockNode | undefined => {
-    if (node.type === 'group') return expectedStructure(node, stillAbsent);
-    if (!current) {
-      const visible = new Set(panelOrder(node).filter(id => !stillAbsent.has(id)));
-      return pruneWithShareTransfer(node, visible, hints, (gone, recipient) => {
-        panelOrder(gone).forEach(id => deliveredTo.set(id, panelOrder(recipient)[0]!));
-      });
-    }
-    const included = node.children.flatMap((child, index) => {
-      const ids = panelOrder(child).filter(id => !stillAbsent.has(id));
-      return ids.length ? [{ child, index, ids, liveCount: ids.filter(id => liveIds.has(id)).length }] : [];
+  const original = (snapshot as Branch).children.filter((_, index) => index !== slot.index);
+  const parts = original.length === 1 ? [{ node: live, weight: 100 }] : original.map(child => {
+    const match = findSpan(live, child)!;
+    const host = match.path.reduce((node, index) => (node as Branch).children[index]!, live);
+    const parent = match.path.slice(0, -1).reduce((node, index) => (node as Branch).children[index]!, live);
+    const weight = match.slots
+      ? sum((host as Branch).sizes.slice(...match.slots))
+      : (parent as Branch).sizes[match.path.at(-1)!]!;
+    return { node: match.live, weight };
+  });
+  const siblings = parts.map(part => part.node);
+  const sizes = parts.map(part => part.weight);
+  const recipient = siblings.findIndex(child => panelOrder(child).includes(slot.recipient));
+  const desired = Math.min(Math.max(ORACLE_MIN_SHARE, slot.share), 100 - siblings.length * ORACLE_MIN_SHARE);
+  const paid = Math.min(desired, Math.max(0, sizes[recipient]! - ORACLE_MIN_SHARE));
+  sizes[recipient] = sizes[recipient]! - paid;
+  const others = sizes.map((share, index) => ({ share, index }))
+    .filter(({ share, index }) => index !== recipient && share > ORACLE_MIN_SHARE);
+  const available = sum(others.map(({ share }) => share));
+  const extra = Math.min(desired - paid, available - others.length * ORACLE_MIN_SHARE);
+  if (extra > 0) {
+    proportionalBudget(others.map(({ share }) => share), available - extra).forEach((share, i) => {
+      sizes[others[i]!.index] = share;
     });
-    if (!included.length) return undefined;
-    if (included.length === 1) return restore(included[0]!.child, current);
-    const presentCount = included.filter(item => item.liveCount).length;
-    let offset = 0;
-    const parts = included.map(({ child, index, ids, liveCount }) => {
-      if (!liveCount) return { node: restore(child, undefined)!, index, ids, share: 0 };
-      if (presentCount === 1) return { node: restore(child, current)!, index, ids, share: 100 };
-      const parent = current as Branch;
-      const start = offset;
-      let count = 0;
-      while (count < liveCount) count += panelOrder(parent.children[offset++]!).length;
-      const shares = parent.sizes.slice(start, offset);
-      const section = offset === start + 1
-        ? parent.children[start]!
-        : dockBranch(parent.dir, reweight(shares), parent.children.slice(start, offset));
-      return { node: restore(child, section)!, index, ids, share: shares.reduce((sum, share) => sum + share, 0) };
-    });
-    const sizes = parts.map(part => part.share);
-    const donors = parts.flatMap((part, index) => part.share > 0 ? [index] : []);
-    const fallback = new Map<string, string>();
-    if (donors.length < parts.length) {
-      pruneWithShareTransfer(node, liveIds, hints, (departed, recipient) => {
-        for (const id of panelOrder(departed)) fallback.set(id, panelOrder(recipient)[0]!);
-      });
-    }
-    const projected = node.sizes.some(share => share < ORACLE_MIN_SHARE) ? oracleShareBudget(node.sizes, 100) : node.sizes;
-    for (const id of newestFirst) {
-      const index = parts.findIndex(part => part.ids.includes(id));
-      if (index < 0 || sizes[index] !== 0) continue;
-      const part = parts[index]!;
-      // A later tab departure can have carried the whole group's share, even
-      // when a different tab is the one reopening that group.
-      const members = panelOrder(node.children[part.index]!);
-      const receiver = members.map(member => deliveredTo.get(member));
-      const rankOf = (ids: readonly (string | undefined)[]) => ids.flatMap(member => {
-        const at = parts.findIndex(candidate => member !== undefined && candidate.ids.includes(member));
-        return donors.includes(at) ? [at] : [];
-      })[0];
-      const donor = rankOf(receiver) ?? rankOf([fallback.get(id)]);
-      sizes[index] = Math.max(ORACLE_MIN_SHARE, oracleDebit(sizes, donor, projected[part.index]!, donors));
-      donors.push(index);
-    }
-    return canonicalDockTree(dockBranch(node.dir, sizes, parts.map(part => part.node)));
-  };
-  return restore(snapshot, live)!;
-}
-
-function preserveLiveActive(replacement: DockNode, live: DockNode): DockNode {
-  const activeByPanel = new Map<string, string>();
-  for (const g of dockGroups(live)) {
-    for (const id of g.panels) activeByPanel.set(id, g.active);
   }
-  const walk = (node: DockNode): DockNode => {
-    if (node.type === 'branch') return { ...node, children: node.children.map(walk) };
-    for (const id of node.panels) {
-      const active = activeByPanel.get(id);
-      if (active !== undefined && node.panels.includes(active)) return { ...node, active };
-    }
-    return node;
-  };
-  return walk(replacement);
+  return branch(slot.dir,
+    [...sizes.slice(0, slot.index), Math.max(ORACLE_MIN_SHARE, paid + extra), ...sizes.slice(slot.index)],
+    ...siblings.slice(0, slot.index), leaf(id), ...siblings.slice(slot.index));
 }
 
-function spliceSpan(tree: DockNode, span: StructureSpan, replacement: DockNode): DockNode {
-  const withActive = preserveLiveActive(replacement, span.node);
-  if (!span.parent) return canonicalDockTree(withActive);
-  const walk = (node: DockNode): DockNode => {
-    if (node.type === 'group') return node;
-    if (node === span.parent) {
-      const share = node.sizes.slice(span.start, span.end).reduce((sum, value) => sum + value, 0);
-      const children = [...node.children];
-      const sizes = [...node.sizes];
-      children.splice(span.start, span.end - span.start, withActive);
-      sizes.splice(span.start, span.end - span.start, share);
-      return canonicalDockTree(dockBranch(node.dir, sizes, children));
-    }
-    return { ...node, children: node.children.map(walk) };
-  };
-  return canonicalDockTree(walk(tree));
+/** A branch ledger counts every child's original share exactly once. */
+function layoutBudget(node: Branch, shown: ReadonlySet<string>, marks: ReadonlyMap<string, string | true>) {
+  const children = node.children.map((child, index) => {
+    const ids = panelOrder(child);
+    return { index, ids, weight: node.sizes[index]!, visible: ids.some(id => shown.has(id)) };
+  });
+  const visible = children.filter(child => child.visible);
+  const credits = visible.length ? children.flatMap(child => {
+    if (child.visible) return [];
+    const id = child.ids.filter(panel => marks.has(panel)).at(-1);
+    if (id === undefined) return [];
+    const hint = marks.get(id);
+    const byDistance = (index: number) => Math.abs(index - child.index);
+    const target = visible.find(candidate => typeof hint === 'string' && candidate.ids.includes(hint))
+      ?? [...visible].sort((a, b) => byDistance(a.index) - byDistance(b.index))[0]!;
+    return [{ id, source: child.index, recipient: target.index, amount: child.weight }];
+  }) : [];
+  return { visible, credits };
 }
 
-/**
- * Pure share-removal primitive for spec expectations: keeps `keep`, transfers marked departing children's
- * shares to their target sibling (following chains, else nearest survivor), and reweights unmarked departures.
- */
-function pruneWithShareTransfer(
-  tree: DockNode,
-  keep: ReadonlySet<string>,
-  hints: ReadonlyMap<string, string | true>,
-  report?: (gone: DockNode, recipient: DockNode) => void,
-  tabs?: Map<string, string>,
-): DockNode | undefined {
-  const walk = (node: DockNode): DockNode | undefined => {
+/** Evaluate visibility and share budgets without constructing or consulting placement records. */
+function visibleTree(tree: DockNode, shown: ReadonlySet<string>, marks: ReadonlyMap<string, string | true> = new Map()): DockNode | undefined {
+  if (tree.type === 'group') {
+    const panels = tree.panels.filter(id => shown.has(id));
+    if (!panels.length) return undefined;
+    return { ...tree, panels, active: panels.includes(tree.active) ? tree.active : panels[0]! };
+  }
+  const { visible, credits } = layoutBudget(tree, shown, marks);
+  if (!visible.length) return undefined;
+  const weights = visible.map(child => child.weight + sum(credits.filter(credit => credit.recipient === child.index).map(credit => credit.amount)));
+  return canonicalDockTree(branch(tree.dir, reweight(weights), ...visible.map(({ index }) => visibleTree(tree.children[index]!, shown, marks)!)));
+}
+
+function slotIn(snapshot: DockNode, id: string, recipient?: string, height?: number): RecordedSlot {
+  if (snapshot.type === 'group') return { kind: 'tab', index: snapshot.panels.indexOf(id) };
+  const index = snapshot.children.findIndex(child => panelOrder(child).includes(id));
+  return { kind: 'split', dir: snapshot.dir, index, share: snapshot.sizes[index]!, recipient: recipient!, height };
+}
+
+function observations(tree: DockNode, shown: ReadonlySet<string>, marks: ReadonlyMap<string, string | true>, heights: ReadonlyMap<string, number>) {
+  const candidates = entries(tree).flatMap(({ node }): SpecBranch[] => {
+    const expected = visibleTree(node, shown, marks);
+    if (!expected) return [];
     if (node.type === 'group') {
-      const staying = node.panels.filter(id => keep.has(id));
-      if (tabs && staying[0]) node.panels.filter(id => !keep.has(id)).forEach(id => tabs.set(id, staying[0]!));
-      return staying.length ? { type: 'group', panels: staying, active: staying.includes(node.active) ? node.active : staying[0]! } : undefined;
+      const id = node.panels.filter(panel => !shown.has(panel) && marks.has(panel)).at(-1);
+      if (id === undefined) return [];
+      const snapshot = visibleTree(node, new Set([...shown, id]))!;
+      return [{ id, expected, snapshot, slot: slotIn(snapshot, id), structureChanged: false }];
     }
-    const keptChildren = node.children.map(walk);
-    const survivorIndices = keptChildren.flatMap((child, idx) => (child ? [idx] : []));
-    if (!survivorIndices.length) return undefined;
-
-    const ownerOf = new Map<string, number>();
-    node.children.forEach((child, idx) => panelOrder(child).forEach(id => ownerOf.set(id, idx)));
-
-    const hop = new Map<number, number>();
-    const markedGone: number[] = [];
-    for (let idx = 0; idx < node.children.length; idx++) {
-      if (keptChildren[idx]) continue;
-      const markedIds = panelOrder(node.children[idx]!).filter(id => hints.has(id));
-      if (!markedIds.length) continue;
-      markedGone.push(idx);
-      let chainFallback: number | undefined;
-      for (const id of markedIds) {
-        const hint = hints.get(id);
-        const targetIdx = typeof hint === 'string' ? ownerOf.get(hint) : undefined;
-        if (targetIdx === undefined || targetIdx === idx) continue;
-        if (keptChildren[targetIdx]) { hop.set(idx, targetIdx); chainFallback = undefined; break; }
-        if (chainFallback === undefined) chainFallback = targetIdx;
-      }
-      if (chainFallback !== undefined) hop.set(idx, chainFallback);
-    }
-
-    const nearest = (idx: number) =>
-      survivorIndices.reduce((best, next) => (Math.abs(idx - next) < Math.abs(idx - best) ? next : best));
-    const bonus = new Map<number, number>();
-    for (const idx of markedGone) {
-      const seen = new Set<number>();
-      let cur = idx;
-      while (!keptChildren[cur] && !seen.has(cur)) {
-        seen.add(cur);
-        const next = hop.get(cur);
-        if (next === undefined) break;
-        cur = next;
-      }
-      const recipient = keptChildren[cur] ? cur : nearest(cur);
-      report?.(node.children[idx]!, keptChildren[recipient]!);
-      bonus.set(recipient, (bonus.get(recipient) ?? 0) + node.sizes[idx]!);
-    }
-    const items = keptChildren.flatMap((child, idx) => (child ? [{ child, size: node.sizes[idx]! + (bonus.get(idx) ?? 0) }] : []));
-    return canonicalDockTree(dockBranch(node.dir, reweight(items.map(item => item.size)), items.map(item => item.child)));
-  };
-  return walk(tree);
+    const { visible, credits } = layoutBudget(node, shown, marks);
+    const chosen = credits.at(-1);
+    if (!chosen) return [];
+    // The selected slot keeps its debit. All other credits belong to the survivors now.
+    const survivors = visible.map(child => ({
+      index: child.index,
+      node: visibleTree(node.children[child.index]!, shown, marks)!,
+      weight: child.weight + sum(credits.filter(credit => credit !== chosen && credit.recipient === child.index).map(credit => credit.amount)),
+    }));
+    const ordered = [...survivors, { index: chosen.source, node: leaf(chosen.id), weight: chosen.amount }].sort((a, b) => a.index - b.index);
+    const snapshot = branch(node.dir, reweight(ordered.map(entry => entry.weight)), ...ordered.map(entry => entry.node));
+    const recipient = panelOrder(survivors.find(child => child.index === chosen.recipient)!.node)[0]!;
+    const slot = slotIn(snapshot, chosen.id, recipient, heights.get(chosen.id));
+    return [{ id: chosen.id, expected, snapshot, slot, structureChanged: false }];
+  });
+  // A collapsed branch can share its footprint with its enclosing branch.
+  const byFootprint = new Map<string, SpecBranch>();
+  for (const candidate of candidates) {
+    byFootprint.delete(shape(candidate.expected));
+    byFootprint.set(shape(candidate.expected), candidate);
+  }
+  return [...byFootprint.values()];
 }
 
 /** Pass a tree through the dock engine's serialization + `roundShares` rounding path (like `DockEngine` resize reports). */
@@ -520,629 +386,197 @@ function collectBranchPaths(tree: DockNode): number[][] {
   return out;
 }
 
-type SpecBranch = {
-  id: number;
-  /** Subtree snapshot as it was just before the first departure (safe unmarked departures stripped). */
-  beforeTree: DockNode;
-  /** Currently absent marked panel IDs belonging to `beforeTree`. */
-  absent: Set<string>;
-  /** Saved width-transfer target hints for absent members. */
-  hints: Map<string, string | true>;
-  /** Saved stack row px for lone top-level row panels in `beforeTree`. */
-  heights: Map<string, number>;
+const scenarioCounts = {
+  sequences: 0, steps: 0, restoredSlots: 0, structureFallbacks: 0, resizedRestores: 0,
+  sashResizes: 0, windowResizes: 0, stackUserRowResizes: 0, stackSystemProjections: 0,
+  simultaneousDepartReturn: 0, capSimultaneousDepartReturn: 0, outerEdgeDrops: 0,
+  replacements: 0, evictions: 0, deletesOnTracked: 0, deletesUnrelated: 0,
 };
 
-type ScenarioCounts = {
-  sequences: number;
-  steps: number;
-  cleanFullRestores: number;
-  cleanPartialRestores: number;
-  structureMismatchTabFallbacks: number;
-  unrelatedEditsPreserved: number;
-  sashResizes: number;
-  windowResizes: number;
-  stackUserRowResizes: number;
-  stackSystemProjections: number;
-  restoresAfterResize: number;
-  stackPartialReturns: number;
-  simultaneousDepartReturn: number;
-  capSimultaneousDepartReturn: number;
-  twoStepNestedDepartures: number;
-  outerEdgeDrops: number;
-  validExtensions: number;
-  invalidReplacements: number;
-  capMixedExtendAndNew: number;
-  capEditReplaceNoEvict: number;
-  evictions: number;
-  deletesOnTracked: number;
-  deletesUnrelated: number;
-};
-
-const scenarioCounts: ScenarioCounts = {
-  sequences: 0,
-  steps: 0,
-  cleanFullRestores: 0,
-  cleanPartialRestores: 0,
-  structureMismatchTabFallbacks: 0,
-  unrelatedEditsPreserved: 0,
-  sashResizes: 0,
-  windowResizes: 0,
-  stackUserRowResizes: 0,
-  stackSystemProjections: 0,
-  restoresAfterResize: 0,
-  stackPartialReturns: 0,
-  simultaneousDepartReturn: 0,
-  capSimultaneousDepartReturn: 0,
-  twoStepNestedDepartures: 0,
-  outerEdgeDrops: 0,
-  validExtensions: 0,
-  invalidReplacements: 0,
-  capMixedExtendAndNew: 0,
-  capEditReplaceNoEvict: 0,
-  evictions: 0,
-  deletesOnTracked: 0,
-  deletesUnrelated: 0,
-};
-
-function liveMembersOf(b: SpecBranch): string[] {
-  return panelOrder(b.beforeTree).filter(id => !b.absent.has(id));
-}
-
-function resolveHintsInNode(
-  node: DockNode,
-  keepInSnap: ReadonlySet<string>,
-  departingIds: ReadonlySet<string>,
-  marks: ReadonlyMap<string, string | true>,
-): Map<string, string | true> {
-  const out = new Map<string, string | true>();
-  const walk = (cur: DockNode) => {
-    if (cur.type === 'group') return;
-    const childPanels = cur.children.map(panelOrder);
-    const snapPanels = childPanels.map(ids => ids.filter(id => keepInSnap.has(id)));
-    const childOf = new Map<string, number>();
-    childPanels.forEach((ids, idx) => ids.forEach(id => childOf.set(id, idx)));
-    cur.children.forEach((child, idx) => {
-      for (const id of childPanels[idx]!) {
-        if (!departingIds.has(id) || !marks.has(id)) continue;
-        const hint = marks.get(id)!;
-        const targetIdx = typeof hint === 'string' ? childOf.get(hint) : undefined;
-        const candidates = targetIdx !== undefined && targetIdx !== idx ? snapPanels[targetIdx]! : [];
-        if (candidates.length) out.set(id, candidates.includes(hint as string) ? (hint as string) : candidates[0]!);
-        else if (!out.has(id)) out.set(id, true);
-      }
-      walk(child);
-    });
-  };
-  walk(node);
-  return out;
-}
-
-/**
- * Independent spec oracle: tracks per-branch `{ beforeTree, absent, hints, heights }` directly from commanded edits.
- * Validity is structure-only (no share comparison); restored sizes come from `oracleRestoreTree` using `beforeTree`
- * and current live shares. Never imports or mirrors `workspacePlacement.ts` matching or share-merge code.
- */
 function createOracle(
   initialTree: DockNode,
   initialMarks: Record<string, string | true> = {},
   initialStackRows?: readonly number[],
 ) {
   let tree = initialTree;
-  let rows: number[] | undefined = initialStackRows ? [...initialStackRows] : undefined;
-  const marks = new Map<string, string | true>(Object.entries(initialMarks));
+  let rows = initialStackRows ? [...initialStackRows] : undefined;
   let tracked: SpecBranch[] = [];
-  const deliveredTo = new Map<string, string>();
-  let nextBranchId = 1;
-  const survivedUnrelatedEdit = new Set<number>();
-  const survivedResize = new Set<number>();
+  const marks = new Map(Object.entries(initialMarks));
+  const resized = new Set<SpecBranch>();
 
-  const noteUnrelatedEdit = (involvedIds: ReadonlySet<number>) => {
-    for (const b of tracked) {
-      if (!involvedIds.has(b.id)) survivedUnrelatedEdit.add(b.id);
-    }
-  };
-
-  const pruneAbsentMarks = () => {
-    const liveIds = new Set(panelOrder(tree));
-    const retainedAbsent = new Set(tracked.flatMap(b => [...b.absent]));
-    for (const id of [...marks.keys()]) {
-      if (!liveIds.has(id) && !retainedAbsent.has(id)) marks.delete(id);
-    }
-  };
+  function discard(predicate: (record: SpecBranch) => boolean) {
+    const involvedBranchIndices = new Set<number>();
+    tracked = tracked.filter((record, index) => {
+      if (!predicate(record)) return true;
+      involvedBranchIndices.add(index);
+      return false;
+    });
+    return involvedBranchIndices;
+  }
 
   return {
     get tree() { return tree; },
     get rows() { return rows; },
     get tracked() { return tracked; },
-    get marks() { return marks; },
 
-    onActivate(panelId: string) {
-      tree = activatePanel(tree, panelId);
-    },
+    onActivate(id: string) { tree = activatePanel(tree, id); },
 
-    onMove(id: string, target: string, position: DockDropPosition): { involvedBranchIndices: Set<number> } {
+    onMove(id: string, target: string, position: DockDropPosition) {
       tree = movePanel(tree, id, { panelId: target, position });
       marks.set(id, target);
-      const involvedBranchIndices = new Set<number>();
-      const involvedIds = new Set<number>();
-      const kept: SpecBranch[] = [];
-      tracked.forEach((b, idx) => {
-        const live = liveMembersOf(b);
-        const touchesBranch = b.absent.has(id)
-          || live.includes(id)
-          || (live.includes(target) && (b.beforeTree.type === 'branch' || position === 'center'));
-        if (touchesBranch) {
-          involvedBranchIndices.add(idx);
-          involvedIds.add(b.id);
-        } else {
-          kept.push(b);
-        }
+      const involvedBranchIndices = discard(record => {
+        const members = panelOrder(record.expected);
+        return record.id === id || members.includes(id)
+          || (members.includes(target) && (record.slot.kind === 'split' || position === 'center'));
       });
-      tracked = kept;
-      noteUnrelatedEdit(involvedIds);
       return { involvedBranchIndices };
     },
 
-    onOuterEdgeDrop(id: string, edge: DockEdge): { involvedBranchIndices: Set<number>; droppedTree: DockNode } {
-      tree = outerEdgeDropTree(tree, id, edge);
+    onOuterEdgeDrop(id: string, edge: DockEdge) {
+      const droppedTree = outerEdgeDropTree(tree, id, edge);
+      tree = droppedTree;
       marks.set(id, true);
-      const involvedBranchIndices = new Set<number>();
-      const involvedIds = new Set<number>();
-      const kept: SpecBranch[] = [];
-      tracked.forEach((b, idx) => {
-        const live = liveMembersOf(b);
-        const exp = expectedStructure(b.beforeTree, b.absent);
-        const root = tree;
-        const expChildren = exp && root.type === 'branch' && exp.type === 'branch' && exp.dir === root.dir
-          ? exp.children
-          : (exp ? [exp] : []);
-        const expSets = expChildren.map(child => new Set(panelOrder(child)));
-        const touchesRootBranch = root.type === 'branch'
-          && exp !== undefined
-          && ((b.beforeTree.type === 'branch' && b.beforeTree.dir === root.dir)
-            || (exp.type === 'branch' && exp.dir === root.dir))
-          && root.children.some((_, start) => start + expSets.length <= root.children.length
-            && expSets.every((set, at) => {
-              const ids = panelOrder(root.children[start + at]!);
-              return ids.length === set.size && ids.every(panelId => set.has(panelId));
-            }));
-        if (b.absent.has(id) || live.includes(id) || touchesRootBranch) {
-          involvedBranchIndices.add(idx);
-          involvedIds.add(b.id);
-        } else {
-          kept.push(b);
-        }
+      scenarioCounts.outerEdgeDrops++;
+      const involvedBranchIndices = discard(record => {
+        if (droppedTree.type === 'group') return false;
+        const direction = droppedTree.dir;
+        const flatten = record.expected.type === 'branch' && record.expected.dir === direction;
+        if (!flatten && (record.slot.kind === 'tab' || record.slot.dir !== direction)) return false;
+        const wanted = flatten ? (record.expected as Branch).children : [record.expected];
+        const memberKey = (node: DockNode) => JSON.stringify(panelOrder(node).sort());
+        const key = wanted.map(memberKey).join('/');
+        const children = droppedTree.children.map(memberKey);
+        return children.some((_, i) => children.slice(i, i + wanted.length).join('/') === key);
       });
-      tracked = kept;
-      scenarioCounts.outerEdgeDrops += 1;
-      noteUnrelatedEdit(involvedIds);
-      return { involvedBranchIndices, droppedTree: tree };
+      return { involvedBranchIndices, droppedTree };
     },
 
-    /** The measured dock report is the commanded input to both readers and the spec. */
-    onSashResize(reported: DockNode): void {
-      tree = reported;
-      scenarioCounts.sashResizes += 1;
-      for (const b of tracked) survivedResize.add(b.id);
+    onSashResize(report: DockNode) {
+      tree = report;
+      scenarioCounts.sashResizes++;
+      tracked.forEach(record => resized.add(record));
     },
 
-    /** Container resizes change engine geometry without publishing shares. */
-    onWindowResize(): void {
-      scenarioCounts.windowResizes += 1;
-    },
+    onWindowResize() { scenarioCounts.windowResizes++; },
 
-    /** Stack-mode user row resize or system row projection; updates `rows` and root-column shares, never voids records. */
-    onStackRows(nextRows: readonly number[], kind: 'user' | 'system'): void {
+    onStackRows(nextRows: readonly number[], kind: 'user' | 'system') {
       rows = [...nextRows];
       tree = withRowShares(tree, rows);
-      if (kind === 'user') scenarioCounts.stackUserRowResizes += 1;
-      else scenarioCounts.stackSystemProjections += 1;
-      for (const b of tracked) survivedResize.add(b.id);
+      scenarioCounts[kind === 'user' ? 'stackUserRowResizes' : 'stackSystemProjections']++;
+      tracked.forEach(record => resized.add(record));
     },
 
-    onCatalogJoin(addedId: string): { involvedBranchIndices: Set<number> } {
-      tree = joinPrimary(tree, [addedId]);
-      const involvedBranchIndices = new Set<number>();
-      const involvedIds = new Set<number>();
-      tracked.forEach((b, idx) => {
-        if (liveMembersOf(b).includes(PRIMARY)) {
-          involvedBranchIndices.add(idx);
-          involvedIds.add(b.id);
-        }
-      });
-      pruneAbsentMarks();
-      noteUnrelatedEdit(involvedIds);
+    onCatalogJoin(id: string) {
+      const { involvedBeforeIndices } = this.onTransition([...panelOrder(tree), id]);
+      return { involvedBranchIndices: involvedBeforeIndices };
+    },
+
+    onDelete(id: string, wasLive: boolean) {
+      if (wasLive) tree = removePanel(tree, id);
+      marks.delete(id);
+      for (const [panel, target] of marks) if (target === id) marks.set(panel, true);
+      const involvedBranchIndices = discard(record => panelOrder(record.snapshot).includes(id));
+      if (involvedBranchIndices.size) scenarioCounts.deletesOnTracked++;
+      else if (tracked.length) scenarioCounts.deletesUnrelated++;
       return { involvedBranchIndices };
     },
 
-    onDelete(target: string, wasLive: boolean): { involvedBranchIndices: Set<number> } {
-      if (wasLive) tree = removePanel(tree, target);
-      marks.delete(target);
-      for (const [k, v] of marks) if (v === target) marks.set(k, true);
-      const involvedBranchIndices = new Set<number>();
-      const involvedIds = new Set<number>();
-      const next: SpecBranch[] = [];
-      tracked.forEach((b, idx) => {
-        if (panelOrder(b.beforeTree).includes(target)) {
-          involvedBranchIndices.add(idx);
-          involvedIds.add(b.id);
-          scenarioCounts.deletesOnTracked += 1;
-        } else {
-          next.push(b);
-        }
-      });
-      if (involvedBranchIndices.size === 0 && tracked.length > 0) scenarioCounts.deletesUnrelated += 1;
-      tracked = next;
-      noteUnrelatedEdit(involvedIds);
-      return { involvedBranchIndices };
-    },
-
-    /**
-     * Unified stage transition supporting depart-only, return-only, and simultaneous depart + return (plus stack mode).
-     */
-    onTransition(nextShownList: readonly string[]): {
-      involvedBeforeIndices: Set<number>;
-      evictedBeforeIndices: Set<number>;
-      extendedCount: number;
-      replacedCount: number;
-      freshCreatedCount: number;
-    } {
-      const beforeTree = tree;
-      const beforeRows = rows ? [...rows] : undefined;
-      const beforeIds = new Set(panelOrder(beforeTree));
-      const nextShown = new Set(nextShownList);
-      const departing = [...beforeIds].filter(id => !nextShown.has(id));
-      const returning = nextShownList.filter(id => !beforeIds.has(id));
-      const shownInBefore = new Set([...beforeIds].filter(id => nextShown.has(id)));
-      const beforeTracked = tracked;
-      const beforeIndexById = new Map<number, number>(beforeTracked.map((b, idx) => [b.id, idx]));
+    onTransition(nextShown: readonly string[]) {
+      const before = tree;
+      const beforeIds = new Set(panelOrder(before));
+      const shown = new Set(nextShown);
+      const departing = [...beforeIds].filter(id => !shown.has(id));
+      const incoming = nextShown.filter(id => !beforeIds.has(id));
+      const previous = tracked;
       const involvedBeforeIndices = new Set<number>();
       const evictedBeforeIndices = new Set<number>();
-      let extendedCount = 0;
-      let replacedCount = 0;
-      let freshCreatedCount = 0;
+      const oldHeights = new Map<string, number>();
+      if (rows) topLevelRows(before).forEach((row, i) => panelOrder(row).forEach(id => oldHeights.set(id, rows![i]!)));
 
-      if (departing.length > 0 && returning.length > 0) {
-        scenarioCounts.simultaneousDepartReturn += 1;
-        if (beforeTracked.length === KEPT_LIMIT) scenarioCounts.capSimultaneousDepartReturn += 1;
+      if (departing.length && incoming.length) {
+        scenarioCounts.simultaneousDepartReturn++;
+        if (previous.length === KEPT_LIMIT) scenarioCounts.capSimultaneousDepartReturn++;
       }
-
-      // Lone top-level row px before departures (for stack mode).
-      const liveRowHeights = new Map<string, number>();
-      if (beforeRows) {
-        topLevelRows(beforeTree).forEach((rowNode, idx) => {
-          if (rowNode.type === 'group' && rowNode.panels.length === 1 && beforeRows[idx] !== undefined) {
-            liveRowHeights.set(rowNode.active, beforeRows[idx]!);
-          }
-        });
-      }
-
-      // --- Part A: departures ---
-      let working: Array<SpecBranch | undefined> = [...beforeTracked];
-      const originallyTracked = new Set(beforeTracked.flatMap(branch => [...branch.absent]));
-      for (const id of deliveredTo.keys()) if (!originallyTracked.has(id)) deliveredTo.delete(id);
-      if (departing.length > 0) {
-        // Remember each existing branch's live member set and expected structure before this transition.
-        const preLiveById = new Map<number, string[]>(beforeTracked.map(b => [b.id, liveMembersOf(b)]));
-        const preExpectedById = new Map<number, DockNode | undefined>(beforeTracked.map(b => [b.id, expectedStructure(b.beforeTree, b.absent)]));
-        const captured = new Set<string>();
-        const createdThisStep = new Set<number>();
-        const phase1HandledIds = new Set<number>();
-
-        // 1. Update structurally intact branches whose live members have departing panels (and at least one survivor).
-        for (let i = 0; i < working.length; i++) {
-          const b = working[i];
-          if (!b) continue;
-          const live = preLiveById.get(b.id)!;
-          const depInB = live.filter(id => !shownInBefore.has(id));
-          if (!depInB.length) continue;
-          const preExp = preExpectedById.get(b.id);
-          const span = preExp ? locateStructure(beforeTree, preExp) : undefined;
-          if (!span) {
-            involvedBeforeIndices.add(i);
-            working[i] = undefined;
-            continue;
-          }
-          if (!live.some(id => shownInBefore.has(id))) continue; // Ancestor may absorb.
-          const unmarked = depInB.filter(id => !marks.has(id));
-          const marked = depInB.filter(id => marks.has(id));
-          if (unmarked.length > 0) {
-            involvedBeforeIndices.add(i);
-            const unmarkedSet = new Set(unmarked);
-            const unsafe = marked.length > 0
-              || [...b.hints.values()].some(t => typeof t === 'string' && unmarkedSet.has(t))
-              || dockGroups(b.beforeTree).some(g => g.panels.some(id => unmarkedSet.has(id)) && g.panels.some(id => b.absent.has(id)));
-            if (unsafe) {
-              working[i] = undefined;
-            } else {
-              let stripped = b.beforeTree;
-              for (const u of unmarked) stripped = removePanel(stripped, u);
-              working[i] = { ...b, beforeTree: stripped };
-              phase1HandledIds.add(b.id);
-            }
-            continue;
-          }
-          // All departing panels in this structurally intact branch are marked: extend in place!
-          const extraHints = resolveHintsInNode(span.node, new Set(live), new Set(marked), marks);
-          const nextHints = new Map(b.hints);
-          for (const [k, v] of extraHints) if (!nextHints.has(k)) nextHints.set(k, v);
-          const nextHeights = new Map(b.heights);
-          for (const id of marked) {
-            const px = liveRowHeights.get(id);
-            if (px !== undefined) nextHeights.set(id, px);
-          }
-          working[i] = { ...b, absent: new Set([...b.absent, ...marked]), hints: nextHints, heights: nextHeights };
-          phase1HandledIds.add(b.id);
-          marked.forEach(id => captured.add(id));
+      tree = visibleTree(before, shown, marks)!;
+      const fresh = departing.length ? observations(before, shown, marks, oldHeights) : [];
+      const affectedPanels = new Set(fresh.flatMap(record => panelOrder(record.expected)));
+      const candidates = previous.flatMap((record, i): SpecBranch[] => {
+        const anchors = panelOrder(record.expected);
+        if (departing.length === 0 || (!record.structureChanged && findSpan(tree, record.expected))) return [record];
+        if (anchors.some(id => affectedPanels.has(id))) {
           involvedBeforeIndices.add(i);
-          extendedCount += 1;
-          scenarioCounts.validExtensions += 1;
+          scenarioCounts.replacements++;
+          return [];
         }
-
-        // 2. Bottom-up capture for remaining uncaptured marked departures.
-        const walk = (node: DockNode): boolean => {
-          if (node.type === 'group') {
-            const staying = node.panels.filter(id => shownInBefore.has(id));
-            if (!staying.length) return false;
-            const fresh = node.panels.filter(id => !shownInBefore.has(id) && marks.has(id) && !captured.has(id));
-            if (!fresh.length) return true;
-            const nodeSet = new Set(node.panels);
-            let replacedAny = false;
-            for (let i = 0; i < working.length; i++) {
-              const b = working[i];
-              if (!b) continue;
-              const live = preLiveById.get(b.id) ?? liveMembersOf(b);
-              if (live.some(id => nodeSet.has(id))) {
-                const origIdx = beforeIndexById.get(b.id);
-                if (origIdx !== undefined) involvedBeforeIndices.add(origIdx);
-                working[i] = undefined;
-                replacedAny = true;
-              }
-            }
-            const snapPanels = node.panels.filter(id => staying.includes(id) || fresh.includes(id));
-            const snap: DockNode = { type: 'group', panels: snapPanels, active: snapPanels.includes(node.active) ? node.active : snapPanels[0]! };
-            const newId = nextBranchId++;
-            createdThisStep.add(newId);
-            working.push({ id: newId, beforeTree: snap, absent: new Set(fresh), hints: new Map(), heights: new Map() });
-            fresh.forEach(id => captured.add(id));
-            if (replacedAny) { replacedCount += 1; scenarioCounts.invalidReplacements += 1; }
-            else freshCreatedCount += 1;
-            return true;
-          }
-
-          const survived = node.children.map(walk);
-          if (!survived.some(Boolean)) return false;
-
-          const freshMarked = node.children.flatMap((child, idx) =>
-            (survived[idx] ? [] : panelOrder(child).filter(id => marks.has(id) && !captured.has(id))));
-          if (!freshMarked.length) return true;
-
-          const nodeIds = new Set(panelOrder(node));
-          const keepInSnap = new Set([...panelOrder(node).filter(id => shownInBefore.has(id)), ...freshMarked]);
-          let snap = pruneWithShareTransfer(node, keepInSnap, marks)!;
-          const freshHints = resolveHintsInNode(node, keepInSnap, new Set(freshMarked), marks);
-          const absorbedIndices: number[] = [];
-          const absorbedBranches: SpecBranch[] = [];
-          let droppedOverlap = false;
-
-          for (let i = 0; i < working.length; i++) {
-            const b = working[i];
-            if (!b) continue;
-            const checkIds = preLiveById.get(b.id) ?? liveMembersOf(b);
-            if (!checkIds.some(id => nodeIds.has(id))) continue;
-            const origIdx = beforeIndexById.get(b.id);
-            if (origIdx !== undefined) involvedBeforeIndices.add(origIdx);
-
-            const fromWalk = createdThisStep.has(b.id);
-            const allInNode = checkIds.every(id => nodeIds.has(id));
-            const preExp = preExpectedById.get(b.id) ?? expectedStructure(b.beforeTree, b.absent);
-            const intactInNode = fromWalk ? allInNode : (allInNode && preExp !== undefined && locateStructure(node, preExp) !== undefined);
-            const hasUnhandledUnmarked = !fromWalk && !phase1HandledIds.has(b.id) && checkIds.some(id => !shownInBefore.has(id) && !marks.has(id));
-            const curExp = expectedStructure(b.beforeTree, b.absent);
-            const spanInSnap = intactInNode && !hasUnhandledUnmarked && curExp ? locateStructure(snap, curExp) : undefined;
-
-            if (spanInSnap) {
-              if (phase1HandledIds.has(b.id) && b.absent.size > 0) scenarioCounts.twoStepNestedDepartures += 1;
-              snap = spliceSpan(snap, spanInSnap, b.beforeTree);
-              absorbedIndices.push(i);
-              absorbedBranches.push(b);
-            } else {
-              working[i] = undefined;
-              droppedOverlap = true;
-            }
-          }
-
-          const combinedAbsent = new Set([...absorbedBranches.flatMap(b => [...b.absent]), ...freshMarked]);
-          const combinedHints = new Map<string, string | true>();
-          for (const b of absorbedBranches) for (const [k, v] of b.hints) combinedHints.set(k, v);
-          for (const [k, v] of freshHints) if (!combinedHints.has(k)) combinedHints.set(k, v);
-          const combinedHeights = new Map<string, number>();
-          for (const b of absorbedBranches) for (const [k, v] of b.heights) combinedHeights.set(k, v);
-          for (const id of freshMarked) {
-            const px = liveRowHeights.get(id);
-            if (px !== undefined) combinedHeights.set(id, px);
-          }
-
-          const nextBranch: SpecBranch = {
-            id: absorbedBranches[0]?.id ?? nextBranchId++,
-            beforeTree: snap,
-            absent: combinedAbsent,
-            hints: combinedHints,
-            heights: combinedHeights,
-          };
-          createdThisStep.add(nextBranch.id);
-          if (absorbedIndices.length) {
-            working[absorbedIndices[0]!] = nextBranch;
-            for (let k = 1; k < absorbedIndices.length; k++) working[absorbedIndices[k]!] = undefined;
-          } else {
-            working.push(nextBranch);
-            if (droppedOverlap) { replacedCount += 1; scenarioCounts.invalidReplacements += 1; }
-            else freshCreatedCount += 1;
-          }
-          freshMarked.forEach(id => captured.add(id));
-          return true;
-        };
-
-        walk(beforeTree);
-        const newTransfers = new Map<string, string>();
-        const remainingTabs = new Map<string, string>();
-        tree = pruneWithShareTransfer(beforeTree, shownInBefore, marks, (gone, recipient) => {
-          for (const id of panelOrder(gone)) newTransfers.set(id, panelOrder(recipient)[0]!);
-        }, remainingTabs)!;
-        for (const [id, recipient] of deliveredTo) {
-          const successor = newTransfers.get(recipient) ?? remainingTabs.get(recipient);
-          if (successor !== undefined) deliveredTo.set(id, successor);
-        }
-        for (const [id, recipient] of newTransfers) deliveredTo.set(id, recipient);
-        working = working.filter(b => {
-          if (!b) return false;
-          const live = liveMembersOf(b);
-          if (live.some(id => beforeIds.has(id)) && !live.some(id => shownInBefore.has(id))) {
-            const origIdx = beforeIndexById.get(b.id);
-            if (origIdx !== undefined) involvedBeforeIndices.add(origIdx);
-            return false;
-          }
-          return true;
+        const missing = anchors.filter(id => !shown.has(id));
+        if (record.structureChanged || !missing.length || !findSpan(before, record.expected)) return [record];
+        const slot = record.slot;
+        if (slot.kind !== 'split' || missing.some(id => id === slot.recipient || marks.has(id))) return [record];
+        involvedBeforeIndices.add(i);
+        const expected = visibleTree(record.expected, shown);
+        if (!expected) return [];
+        const saved = record.snapshot as Branch;
+        const survivors = new Set([...shown, record.id]);
+        const parts = saved.children.flatMap((child, i) => {
+          const node = visibleTree(child, survivors);
+          return node ? [{ node, weight: saved.sizes[i]! }] : [];
         });
+        const snapshot = branch(saved.dir, reweight(parts.map(part => part.weight)), ...parts.map(part => part.node));
+        return [{ ...record, expected, snapshot, slot: slotIn(snapshot, record.id, slot.recipient, slot.height) }];
+      }).concat(fresh);
+
+      const recovered = new Map<string, number>();
+      const tabJoins = new Set(incoming);
+      // Compare each recorded footprint to the live shape. Within nested scopes a
+      // containing slot is inserted first, so the inner budget uses its local span.
+      const eligible = [...candidates].reverse().filter(record => tabJoins.has(record.id));
+      for (const record of eligible) {
+        const oldIndex = previous.findIndex(candidate => candidate.id === record.id);
+        if (oldIndex >= 0) involvedBeforeIndices.add(oldIndex);
+        const span = record.structureChanged ? undefined : findSpan(tree, record.expected);
+        if (record.structureChanged || !span) { scenarioCounts.structureFallbacks++; continue; }
+        tree = install(tree, span, restoreExpected(record, span.live));
+        tabJoins.delete(record.id);
+        scenarioCounts.restoredSlots++;
+        if (resized.has(record)) scenarioCounts.resizedRestores++;
+        if (record.slot.kind === 'split' && record.slot.height !== undefined) recovered.set(record.id, record.slot.height);
       }
+      tree = joinPrimary(tree, [...tabJoins]);
 
-      // --- Part B: returns ---
-      const activeBranches = working.filter((b): b is SpecBranch => b !== undefined);
-      for (const b of activeBranches) {
-        const scope = new Set(panelOrder(b.beforeTree));
-        for (const id of b.absent) {
-          if (!scope.has(deliveredTo.get(id) ?? '')) deliveredTo.delete(id);
-        }
+      const absent = candidates.filter(record => !shown.has(record.id));
+      const overflow = Math.max(0, absent.length - KEPT_LIMIT);
+      for (const record of absent.slice(0, overflow)) {
+        const index = previous.indexOf(record);
+        if (index >= 0) evictedBeforeIndices.add(index);
       }
-      const returningSet = new Set(returning);
-      const restoredPanels = new Set<string>();
-      const restoredHeights = new Map<string, number>();
-      const returnedBranchIds = new Set<number>();
-      let nextTracked: SpecBranch[];
+      scenarioCounts.evictions += overflow;
+      tracked = absent.slice(overflow).map(record => {
+        if (record.structureChanged || findSpan(tree, record.expected)) return record;
+        const i = previous.indexOf(record);
+        if (i >= 0) involvedBeforeIndices.add(i);
+        return { ...record, structureChanged: true };
+      });
+      const retained = new Set(tracked.map(record => record.id));
+      for (const id of marks.keys()) if (!shown.has(id) && !retained.has(id)) marks.delete(id);
 
-      if (returning.length > 0) {
-        const pending = activeBranches.map((b, idx) => ({ b, idx, done: false })).reverse();
-        const keptAfterReturn: Array<{ idx: number; b: SpecBranch }> = [];
-        let progressed = true;
-        while (progressed) {
-          progressed = false;
-          for (const item of pending) {
-            if (item.done) continue;
-            const { b } = item;
-            const retInB = [...b.absent].filter(id => returningSet.has(id));
-            if (!retInB.length) continue;
-            const exp = expectedStructure(b.beforeTree, b.absent);
-            const span = exp ? locateStructure(tree, exp) : undefined;
-            if (!span) continue;
-
-            const origIdx = beforeIndexById.get(b.id);
-            if (origIdx !== undefined) involvedBeforeIndices.add(origIdx);
-            const stillAbsent = new Set(b.absent);
-            let restoredSubtree = span.node;
-            retInB.reverse().forEach(id => {
-              const history = { ...b, absent: new Set(stillAbsent) };
-              stillAbsent.delete(id);
-              restoredSubtree = oracleRestoreTree(b.beforeTree, restoredSubtree, stillAbsent, history, deliveredTo);
-              restoredPanels.add(id);
-              const px = b.heights.get(id);
-              if (px !== undefined) restoredHeights.set(id, px);
-            });
-            tree = spliceSpan(tree, span, restoredSubtree);
-            if (survivedResize.has(b.id)) {
-              scenarioCounts.restoresAfterResize += 1;
-              if (stillAbsent.size === 0) survivedResize.delete(b.id);
-            }
-            if (stillAbsent.size === 0) {
-              scenarioCounts.cleanFullRestores += 1;
-              if (survivedUnrelatedEdit.has(b.id)) {
-                scenarioCounts.unrelatedEditsPreserved += 1;
-                survivedUnrelatedEdit.delete(b.id);
-              }
-            } else {
-              scenarioCounts.cleanPartialRestores += 1;
-              if (beforeRows) scenarioCounts.stackPartialReturns += 1;
-              if (survivedUnrelatedEdit.has(b.id)) {
-                scenarioCounts.unrelatedEditsPreserved += 1;
-                survivedUnrelatedEdit.delete(b.id);
-              }
-              keptAfterReturn.push({ idx: item.idx, b: { ...b, absent: stillAbsent } });
-              returnedBranchIds.add(b.id);
-            }
-            item.done = true;
-            progressed = true;
-          }
-        }
-        for (const item of pending) {
-          if (item.done) continue;
-          const retInB = [...item.b.absent].filter(id => returningSet.has(id));
-          if (retInB.length) {
-            const origIdx = beforeIndexById.get(item.b.id);
-            if (origIdx !== undefined) involvedBeforeIndices.add(origIdx);
-            scenarioCounts.structureMismatchTabFallbacks += 1;
-            continue;
-          }
-          keptAfterReturn.push({ idx: item.idx, b: item.b });
-        }
-        keptAfterReturn.sort((a, b) => a.idx - b.idx);
-        nextTracked = keptAfterReturn.map(entry => entry.b);
-        const tabJoiners = returning.filter(id => !restoredPanels.has(id));
-        tree = joinPrimary(tree, tabJoiners);
-      } else {
-        nextTracked = activeBranches;
-      }
-
-      // --- Part C: Cap eviction at 16 (never evict a record returning in this transition) ---
-      if (nextTracked.length > KEPT_LIMIT) {
-        let drop = nextTracked.length - KEPT_LIMIT;
-        const surviving: SpecBranch[] = [];
-        for (const b of nextTracked) {
-          if (drop > 0 && !returnedBranchIds.has(b.id)) {
-            const origIdx = beforeIndexById.get(b.id);
-            if (origIdx !== undefined) evictedBeforeIndices.add(origIdx);
-            scenarioCounts.evictions += 1;
-            drop -= 1;
-          } else {
-            surviving.push(b);
-          }
-        }
-        nextTracked = drop > 0 ? surviving.slice(drop) : surviving;
-      }
-      tracked = nextTracked;
-
-      // --- Part D: Stack mode rows reconciliation ---
-      if (beforeRows) {
-        // This generator starts with one panel per row. Any fallback tabs join the
-        // primary row, so a live panel identifies the row's existing height.
-        const currentHeights = new Map(topLevelRows(beforeTree).flatMap((row, index) =>
-          panelOrder(row).map(id => [id, beforeRows[index]!] as const)));
+      if (rows) {
         rows = topLevelRows(tree).map(row => {
           const ids = panelOrder(row);
-          const current = ids.map(id => currentHeights.get(id)).find(px => px !== undefined);
-          if (current !== undefined) return current;
-          const saved = ids.map(id => restoredHeights.get(id)).find(px => px !== undefined);
-          return Math.max(ROW_MIN_HEIGHT, saved ?? NEW_ROW_HEIGHT);
+          const existing = ids.map(id => oldHeights.get(id)).find(px => px !== undefined);
+          const returned = ids.map(id => recovered.get(id)).find(px => px !== undefined);
+          return Math.max(ROW_MIN_HEIGHT, existing ?? returned ?? NEW_ROW_HEIGHT);
         });
         tree = withRowShares(tree, rows);
       }
-      for (const id of returningSet) deliveredTo.delete(id);
-
-      pruneAbsentMarks();
-      if (beforeTracked.length === KEPT_LIMIT && extendedCount > 0 && freshCreatedCount > 0) {
-        scenarioCounts.capMixedExtendAndNew += 1;
-      }
-      if (beforeTracked.length === KEPT_LIMIT && replacedCount > 0 && evictedBeforeIndices.size === 0) {
-        scenarioCounts.capEditReplaceNoEvict += 1;
-      }
-      return { involvedBeforeIndices, evictedBeforeIndices, extendedCount, replacedCount, freshCreatedCount };
+      return { involvedBeforeIndices, evictedBeforeIndices };
     },
 
-    onDepart(shownAfter: ReadonlySet<string>) {
-      const ordered = panelOrder(tree).filter(id => shownAfter.has(id));
-      return this.onTransition(ordered);
+    onDepart(shown: ReadonlySet<string>) {
+      return this.onTransition(panelOrder(tree).filter(id => shown.has(id)));
     },
 
-    onReturn(returning: readonly string[]) {
-      return this.onTransition([...panelOrder(tree), ...returning]);
+    onReturn(incoming: readonly string[]) {
+      return this.onTransition([...panelOrder(tree), ...incoming]);
     },
   };
 }
@@ -1607,8 +1041,8 @@ function runSeededSequence(seed: number): void {
   }
 }
 
-/** Deliberate at-cap generator: one capture both extends an existing valid record AND creates a new record for another branch. */
-function runCapMixedExtendAndNewSequence(seed: number): void {
+/** Deliberate at-cap generator: one capture both replaces an existing record AND creates a new record for another branch. */
+function runCapReplacementAndNewSequence(seed: number): void {
   scenarioCounts.sequences += 1;
   const rng = createRng(seed);
   const steps: string[] = [];
@@ -1653,14 +1087,14 @@ function runCapMixedExtendAndNewSequence(seed: number): void {
   assertUninvolvedDeepEqual(before, stateLive, dep.involvedBeforeIndices, dep.evictedBeforeIndices, seed, steps);
   expect(stateLive.keptPlacements).toHaveLength(KEPT_LIMIT);
 
-  // Step 2 (the deliberate case!): in ONE capture, depart a2 (extends valid record for branch A) AND b1 (creates new 17th record for branch B).
-  // Exactly item-0 (oldest) must be evicted; item-1..item-14, branch A (with a1,a2), and branch B (with b1) survive at cap 16!
+  // Step 2 (the deliberate case!): in ONE capture, depart a2 (replaces the record for branch A) AND b1 (creates new 17th record for branch B).
+  // Exactly item-0 (oldest) must be evicted; item-1..item-14, branch A (with a2), and branch B (with b1) survive at cap 16!
   const live2 = [PRIMARY, 'b0', ...anchors];
   before = stateLive;
   stateLive = readLive(before, stage(...live2));
   stateUrl = readUrl(stateUrl, stage(...live2));
   dep = oracle.onDepart(new Set(live2));
-  steps.push('depart [a2, b1] -> extend branch A + new record branch B at cap -> evict only item-0');
+  steps.push('depart [a2, b1] -> replace branch A + new record for branch B at cap -> evict only item-0');
 
   assertTreeValid(stateLive.layout, live2, seed, steps);
   assertRecordBoundsAndUniqueness(stateLive, seed, steps);
@@ -1672,7 +1106,7 @@ function runCapMixedExtendAndNewSequence(seed: number): void {
     fail(seed, 'Invariant: live and URL agree', steps, 'Diverged after cap mixed depart');
   }
 
-  // Step 3: return item-0 (must join primary as tab), item-1 (must restore split beside u1), and [a1, a2, b1] (exact original branch A and B!).
+  // Step 3: return item-0 (must join primary as tab), item-1 (must restore split beside u1), and [a1, a2, b1] (a1 joins primary, a2 and b1 restore).
   const returning = rng.shuffle(['item-0', 'item-1', 'a1', 'a2', 'b1']);
   const live3 = [...live2, ...returning];
   before = stateLive;
@@ -1692,80 +1126,33 @@ function runCapMixedExtendAndNewSequence(seed: number): void {
   }
 }
 
-describe('#3451 placement fixtures F3-1..F3-4 and F4-1..F4-3', () => {
-  it.each(readers)('%s F3-1: restores a retained slot after partial return flattened its live slice', (_reader, read) => {
-    const start = row([80, 20], leaf('trend', 'b', 'c', 'd'), leaf('other'));
-    let state = saved(start);
-    state = rememberPlacement({ ...state, layout: movePanel(state.layout, 'b', { panelId: 'trend', position: 'right' }) }, 'b', 'trend');
-    state = rememberPlacement({ ...state, layout: movePanel(state.layout, 'c', { panelId: 'b', position: 'bottom' }) }, 'c', 'b');
-    state = rememberPlacement({ ...state, layout: movePanel(state.layout, 'd', { panelId: 'c', position: 'right' }) }, 'd', 'c');
-    const original = state.layout;
-    expect(original).toEqual(row([40, 40, 20], leaf('trend'), column([50, 50], leaf('b'), row([50, 50], leaf('c'), leaf('d'))), leaf('other')));
-
-    const away = read(state, stage('trend', 'other'));
+describe('#3451 placement fixtures F3-1, F3-3, F3-4 and F4-1..F4-3', () => {
+  it.each(readers)('%s F3-1: restores only the last marked panel from a departed subtree', (_reader, read) => {
+    const layout = row([40, 40, 20], leaf('trend'), column([50, 50], leaf('b'), row([50, 50], leaf('c'), leaf('d'))), leaf('other'));
+    const away = read(saved(layout, { b: 'trend', c: 'b', d: 'trend' }), stage('trend', 'other'));
     expect(away.layout).toEqual(row([80, 20], leaf('trend'), leaf('other')));
-
-    // The returning subtree recovers 40% from trend, leaving other at 20%.
-    expect(read(away, stage('trend', 'b', 'c', 'd', 'other')).layout).toEqual(original);
-
-    // Partial return flattens [c, d] into the outer row, then b returns and wraps [c, d] back underneath.
-    const partial = read(away, stage('trend', 'c', 'd', 'other'));
-    expect(partial.layout).toEqual(row([40, 20, 20, 20], leaf('trend'), leaf('c'), leaf('d'), leaf('other')));
-
-    const restored = read(partial, stage('trend', 'b', 'c', 'd', 'other'));
-    expect(restored.layout).toEqual(original);
+    const back = read(away, stage('trend', 'b', 'c', 'd', 'other'));
+    expect(back.layout).toEqual(row([40, 40, 20], leaf('trend', 'b', 'c'), leaf('d'), leaf('other')));
   });
 
-  it.each(readers)('%s F3-2: resolves an anchor through related returns (simultaneous and both staged orders)', (_reader, read) => {
-    const start = row([40, 60], leaf('trend', 'c', 'b', 'd'), leaf('other'));
-    let state = saved(start);
-    state = rememberPlacement({ ...state, layout: movePanel(state.layout, 'c', { panelId: 'other', position: 'bottom' }) }, 'c', 'other');
-    state = rememberPlacement({ ...state, layout: movePanel(state.layout, 'b', { panelId: 'other', position: 'right' }) }, 'b', 'other');
-    state = rememberPlacement({ ...state, layout: movePanel(state.layout, 'd', { panelId: 'other', position: 'center' }) }, 'd', 'other');
-    const original = state.layout;
-    expect(groupsOf(original)).toEqual([['trend'], ['other', 'd'], ['b'], ['c']]);
 
-    const away = read(state, stage('trend', 'other', 'b'));
-    expect(away.layout).toEqual(row([40, 30, 30], leaf('trend'), leaf('other'), leaf('b')));
-
-    // Simultaneous return
-    const simultaneous = read(away, stage('trend', 'other', 'b', 'c', 'd'));
-    expect(sameTreeWithinTol(simultaneous.layout, original)).toBe(true);
-
-    // Staged order 1: d first, then c
-    const dFirst = read(away, stage('trend', 'other', 'b', 'd'));
-    expect(dFirst.layout).toEqual(row([40, 30, 30], leaf('trend'), leaf('other', 'd'), leaf('b')));
-    const thenC = read(dFirst, stage('trend', 'other', 'b', 'c', 'd'));
-    expect(sameTreeWithinTol(thenC.layout, original)).toBe(true);
-
-    // Staged order 2: c first, then d
-    const cFirst = read(away, stage('trend', 'other', 'b', 'c'));
-    expect(cFirst.layout).toEqual(row([40, 60], leaf('trend'), column([50, 50], row([50, 50], leaf('other'), leaf('b')), leaf('c'))));
-    const thenD = read(cFirst, stage('trend', 'other', 'b', 'c', 'd'));
-    expect(sameTreeWithinTol(thenD.layout, original)).toBe(true);
-  });
-
-  it.each(readers)('%s F3-3: updates the retained branch once across existing and new blocks at the 16-record cap', (_reader, read) => {
+  it.each(readers)('%s F3-3: replacing a branch record at capacity uses the same slot', (_reader, read) => {
     const mainRow = row([20, 10, 15, 25, 30], leaf('trend'), leaf('b'), leaf('c'), leaf('x'), leaf('y'));
     const { state: start, anchors, items } = buildCapPrefix(mainRow, { b: 'trend', c: 'trend', x: 'y' }, KEPT_LIMIT - 1, read);
     expect(start.keptPlacements).toHaveLength(KEPT_LIMIT - 1);
 
     const withoutB = read(start, stage('trend', 'c', 'x', 'y', ...anchors));
     expect(withoutB.keptPlacements).toHaveLength(KEPT_LIMIT);
-
-    // No intervening edit: c and x extend the same branch record at its original age.
     const withoutBCX = read(withoutB, stage('trend', 'y', ...anchors));
     expect(withoutBCX.keptPlacements).toHaveLength(KEPT_LIMIT);
     expect(withoutBCX.layout.type === 'branch' && sameTreeWithinTol(withoutBCX.layout.children[0]!, row([45, 55], leaf('trend'), leaf('y')))).toBe(true);
 
-    // Oldest unrelated record item-0 survived and returns as its own split beside u0, not a primary tab.
     const withOldest = read(withoutBCX, stage('trend', 'y', ...anchors, items[0]!));
     expect(groupOf(withOldest.layout, items[0]!)?.panels).toEqual([items[0]!]);
     expect(groupOf(withOldest.layout, 'trend')?.panels).toEqual(['trend']);
 
-    // b and c debit trend, and x debits y.
     const restoredAll = read(withoutBCX, stage('trend', 'b', 'c', 'x', 'y', ...anchors));
-    expect(restoredAll.layout.type === 'branch' && sameTreeWithinTol(restoredAll.layout.children[0]!, row([20, 10, 15, 25, 30], leaf('trend'), leaf('b'), leaf('c'), leaf('x'), leaf('y')))).toBe(true);
+    expect(restoredAll.layout.type === 'branch' && sameTreeWithinTol(restoredAll.layout.children[0]!, row([45, 25, 30], leaf('trend', 'b', 'c'), leaf('x'), leaf('y')))).toBe(true);
   });
 
   it.each(readers)('%s F3-4: falls back to primary tab after a catalog tab edits the anchor branch (owner decision 2026-12-02, #3495)', (_reader, read) => {
@@ -1786,43 +1173,11 @@ describe('#3451 placement fixtures F3-1..F3-4 and F4-1..F4-3', () => {
     expect(sameTreeWithinTol(returned.layout, row([60, 20, 20], leaf('trend', 'added', 'd'), leaf('other'), leaf('third')))).toBe(true);
   });
 
-  it.each(readers)('%s F4-1: restores split and tab order on simultaneous and staged return', (_reader, read) => {
-    // Split control: [trend, a, b] at [50, 25, 25], a -> trend, b -> a.
-    const splitOriginal = row([50, 25, 25], leaf('trend'), leaf('a'), leaf('b'));
-    const splitStart = saved(splitOriginal, { a: 'trend', b: 'a' });
-    const splitStep1 = read(splitStart, stage('trend', 'a'));
-    expect(sameTreeWithinTol(splitStep1.layout, row([50, 50], leaf('trend'), leaf('a')))).toBe(true);
-    const splitStep2 = read(splitStep1, stage('trend'));
-    expect(splitStep2.layout).toEqual(leaf('trend'));
-
-    // Simultaneous return
-    const splitSimultaneous = read(splitStep2, stage('trend', 'a', 'b'));
-    expect(sameTreeWithinTol(splitSimultaneous.layout, splitOriginal)).toBe(true);
-    expect(splitSimultaneous.keptPlacements).toBeUndefined();
-
-    // Staged return: a then b
-    const splitStagedA = read(splitStep2, stage('trend', 'a'));
-    expect(sameTreeWithinTol(splitStagedA.layout, row([75, 25], leaf('trend'), leaf('a')))).toBe(true);
-    const splitStagedAB = read(splitStagedA, stage('trend', 'a', 'b'));
-    expect(sameTreeWithinTol(splitStagedAB.layout, splitOriginal)).toBe(true);
-
-    // Tab control: [trend] | [a, b] at [50, 50], a -> trend, b -> a.
-    const tabOriginal = row([50, 50], leaf('trend'), leaf('a', 'b'));
-    const tabStart = saved(tabOriginal, { a: 'trend', b: 'a' });
-    const tabStep1 = read(tabStart, stage('trend', 'a'));
-    expect(sameTreeWithinTol(tabStep1.layout, row([50, 50], leaf('trend'), leaf('a')))).toBe(true);
-    const tabStep2 = read(tabStep1, stage('trend'));
-    expect(tabStep2.layout).toEqual(leaf('trend'));
-
-    // Simultaneous return
-    const tabSimultaneous = read(tabStep2, stage('trend', 'a', 'b'));
-    expect(sameTreeWithinTol(tabSimultaneous.layout, tabOriginal)).toBe(true);
-
-    // Staged return: a then b
-    const tabStagedA = read(tabStep2, stage('trend', 'a'));
-    expect(sameTreeWithinTol(tabStagedA.layout, row([50, 50], leaf('trend'), leaf('a')))).toBe(true);
-    const tabStagedAB = read(tabStagedA, stage('trend', 'a', 'b'));
-    expect(sameTreeWithinTol(tabStagedAB.layout, tabOriginal)).toBe(true);
+  it.each(readers)('%s F4-1: simultaneous tab departures keep the last tab in tree order', (_reader, read) => {
+    const layout = row([50, 50], leaf('trend'), leaf('a', 'b', 'other'));
+    const away = read(saved(layout, { a: 'other', b: 'other' }), stage('trend', 'other'));
+    const back = read(away, stage('trend', 'other', 'b', 'a'));
+    expect(back.layout).toEqual(row([50, 50], leaf('trend', 'a'), { type: 'group', panels: ['b', 'other'], active: 'other' }));
   });
 
   it.each(readers)('%s F4-2: drops stale branch record on intervening catalog tab edit so cap never evicts item-0', (_reader, read) => {
@@ -1837,7 +1192,7 @@ describe('#3451 placement fixtures F3-1..F3-4 and F4-1..F4-3', () => {
     expect(withAdded.layout.type === 'branch'
       && sameTreeWithinTol(withAdded.layout.children[0]!, row([30, 15, 25, 30], leaf('trend', 'added'), leaf('c'), leaf('x'), leaf('y')))).toBe(true);
 
-    // c and x depart: old [b] record is dropped and replaced by one fresh [c, x] record.
+    // c and x depart: old [b] record is dropped and replaced by one fresh record for x.
     // Never two records for one branch -> item-0 is NOT evicted at the 16-record cap.
     const withoutBCX = read(withAdded, stage('trend', 'added', 'y', ...anchors));
     expect(withoutBCX.keptPlacements).toHaveLength(KEPT_LIMIT);
@@ -1848,17 +1203,17 @@ describe('#3451 placement fixtures F3-1..F3-4 and F4-1..F4-3', () => {
     expect(groupOf(withOldest.layout, items[0]!)?.panels).toEqual([items[0]!]);
     expect(groupOf(withOldest.layout, 'trend')?.panels).toEqual(['trend', 'added']);
 
-    // c and x take their recorded shares from trend and y, respectively.
+    // x takes its share from y. c joins the primary tabs.
     const restoredCX = read(withoutBCX, stage('trend', 'added', 'c', 'x', 'y', ...anchors));
     expect(restoredCX.layout.type === 'branch'
-      && sameTreeWithinTol(restoredCX.layout.children[0]!, row([30, 15, 25, 30], leaf('trend', 'added'), leaf('c'), leaf('x'), leaf('y')))).toBe(true);
+      && sameTreeWithinTol(restoredCX.layout.children[0]!, row([45, 25, 30], leaf('trend', 'added', 'c'), leaf('x'), leaf('y')))).toBe(true);
 
     // b lost its kept placement and joins primary as a tab.
     const withB = read(restoredCX, stage('trend', 'added', 'c', 'x', 'y', 'b', ...anchors));
-    expect(groupOf(withB.layout, 'b')?.panels).toEqual(['trend', 'added', 'b']);
+    expect(groupOf(withB.layout, 'b')?.panels).toEqual(['trend', 'added', 'c', 'b']);
   });
 
-  it.each(readers)('%s F4-3: drops older cohort after explicit move and restores the fresh live order and shares', (_reader, read) => {
+  it.each(readers)('%s F4-3: drops older record after explicit move and restores the fresh live order and shares', (_reader, read) => {
     const startLayout = row([20, 20, 30, 30], leaf('p'), leaf('trend'), leaf('q'), leaf('y'));
     const withoutQ = read(saved(startLayout, { q: 'y' }), stage('p', 'trend', 'y'));
     expect(sameTreeWithinTol(withoutQ.layout, row([20, 20, 60], leaf('p'), leaf('trend'), leaf('y')))).toBe(true);
@@ -1899,16 +1254,6 @@ describe('#3451 placement fixtures F3-1..F3-4 and F4-1..F4-3', () => {
     }
   });
 
-  it.each(readers)('%s scales several returning shares proportionately to reserve the minimum live share', (_reader, read) => {
-    const layout = row([0.003, 60, 39.997], leaf('trend'), leaf('a'), leaf('b'));
-    const away = read(saved(layout, { a: true, b: true }), stage('trend'));
-    const back = read(away, stage('trend', 'a', 'b'));
-    expect(groupsOf(back.layout)).toEqual([['trend'], ['a'], ['b']]);
-    const [live, a, b] = (back.layout as Branch).sizes;
-    expect(live).toBeCloseTo(0.01, 10);
-    expect(a! + b!).toBeCloseTo(99.99, 10);
-    expect(a! / b!).toBeCloseTo(60 / 39.997, 10);
-  });
 
   it.each(readers)('%s joins a returning panel as a tab after an explicit split edits its branch', (_reader, read) => {
     const layout = row([20, 30, 50], leaf('trend'), leaf('a'), leaf('b'));
@@ -1939,7 +1284,6 @@ describe('#3451 recipient-based replay', () => {
     const cases = [
       [row([40, 30, 30], leaf('trend'), leaf('d'), leaf('e')), { d: 'e' }, ['trend', 'e']],
       [column([40, 30, 30], leaf('trend'), leaf('d'), row([25, 75], leaf('e'), leaf('f'))), { d: true }, ['trend', 'e', 'f']],
-      [row([20, 50, 30], leaf('trend'), column([40, 60], leaf('d'), leaf('f')), leaf('e')), { d: 'e', f: 'd' }, ['trend', 'e']],
       [row([50, 50], leaf('trend'), column([40, 30, 30], leaf('e'), leaf('d'), leaf('f'))), { d: 'f' }, ['trend', 'e', 'f']],
     ] as const;
     for (const [original, marks, visible] of cases) {
@@ -1968,19 +1312,60 @@ describe('#3451 recipient-based replay', () => {
     expect((back.layout as Branch).sizes).toEqual([52.4925, 30, 0.01, 17.4975].map(value => expect.closeTo(value, 9)));
   });
 
-  it.each(readers)('%s restores multiple panels in reverse departure order', (_reader, read) => {
+  it.each(readers)('%s takes back a flattened recipient’s share across its live children', (_reader, read) => {
+    const nested = column([50, 50], leaf('gone'), row([60, 40], leaf('x'), leaf('y')));
+    const initial = row([30, 40, 30], leaf('d'), nested, leaf('trend'));
+    const away = read(saved(initial, { d: 'x' }), stage('x', 'y', 'trend'));
+    expect(sameTreeWithinTol(away.layout, row([42, 28, 30], leaf('x'), leaf('y'), leaf('trend')))).toBe(true);
+    const resized = row([50, 20, 30], leaf('x'), leaf('y'), leaf('trend'));
+    const back = read({ ...away, layout: resized }, stage('x', 'y', 'trend', 'd'));
+    expect(sameTreeWithinTol(back.layout, row([30, 200 / 7, 80 / 7, 30], leaf('d'), leaf('x'), leaf('y'), leaf('trend')))).toBe(true);
+  });
+
+  it.each(readers)('%s joins as a tab after a catalog edit even if the old shape later reappears', (_reader, read) => {
+    const initial = row([40, 30, 30], leaf('trend'), leaf('d'), leaf('e'));
+    const away = read(saved(initial, { d: 'e' }), stage('trend', 'e'));
+    const edited = read(away, stage('trend', 'e', 'catalog'));
+    const reverted = read(edited, stage('trend', 'e'));
+    expect(reverted.layout).toEqual(away.layout);
+    expect(read(reverted, stage('trend', 'd', 'e')).layout).toEqual(row([40, 60], leaf('trend', 'd'), leaf('e')));
+  });
+
+  it.each(readers)('%s only the last one restores across staggered departures', (_reader, read) => {
     const original = row([25, 20, 15, 25, 15], leaf('trend'), leaf('b'), leaf('d'), leaf('e'), leaf('f'));
     const first = read(saved(original, { b: 'trend', d: 'e' }), stage('trend', 'd', 'e', 'f'));
     const away = read(first, stage('trend', 'e', 'f'));
-    const edited = { ...away, layout: resizeBoundary(away.layout, [], 0, 30, [10, 10]) };
-    const one = read(edited, stage('trend', 'd', 'e', 'f'));
-    const sequential = read(one, stage('trend', 'b', 'd', 'e', 'f'));
-    const both = read(edited, stage('trend', 'b', 'd', 'e', 'f'));
-    expect(sameTreeWithinTol(both.layout, sequential.layout)).toBe(true);
-    expect((both.layout as Branch).sizes).toEqual([50.825, 20, 15, 0.01, 14.165].map(value => expect.closeTo(value, 9)));
+    expect(away.layout).toEqual(row([45, 40, 15], leaf('trend'), leaf('e'), leaf('f')));
+    const last = read(away, stage('trend', 'd', 'e', 'f'));
+    expect(last.layout).toEqual(row([45, 15, 25, 15], leaf('trend'), leaf('d'), leaf('e'), leaf('f')));
+    const both = read(away, stage('trend', 'b', 'd', 'e', 'f'));
+    expect(both.layout).toEqual(row([45, 15, 25, 15], leaf('trend', 'b'), leaf('d'), leaf('e'), leaf('f')));
+    expect(both).toEqual(read(last, stage('trend', 'b', 'd', 'e', 'f')));
   });
 
-  it.each(readers)('%s restores stack row heights across staggered departures', (_reader, read) => {
+  it.each(readers)('%s F7-1: the last departure records its resized share and the earlier one joins as a tab', (_reader, read) => {
+    const initial = row([20, 20, 20, 40], leaf('trend'), leaf('b'), leaf('c'), leaf('d'));
+    const first = read(saved(initial, { b: 'trend', c: 'd' }), stage('trend', 'b', 'd'));
+    const resized = engineRoundTrip(resizeBoundary(first.layout, [], 0, -10, [10, 10]));
+    const away = read({ ...first, layout: resized }, stage('trend', 'd'));
+    const last = read(away, stage('trend', 'b', 'd'));
+    expect(last.layout).toEqual(row([10, 30, 60], leaf('trend'), leaf('b'), leaf('d')));
+    expect(read(last, stage('trend', 'b', 'c', 'd')).layout)
+      .toEqual(row([10, 30, 60], leaf('trend', 'c'), leaf('b'), leaf('d')));
+  });
+
+  it.each(readers)('%s F7-2: returning a discarded tab cannot reopen its old split', (_reader, read) => {
+    const initial = row([30, 40, 30], leaf('a', 'b'), leaf('trend'), leaf('r'));
+    const away = read(saved(initial, { a: 'r', b: 'r', r: 'trend' }), stage('trend'));
+    const beforeSwap = read(away, stage('trend', 'a', 'r'));
+    expect(beforeSwap.layout).toEqual(row([70, 30], leaf('trend', 'a'), leaf('r')));
+    const expected = row([70, 30], leaf('trend', 'b'), leaf('r'));
+    expect(read(beforeSwap, stage('trend', 'b', 'r')).layout).toEqual(expected);
+    const afterDeparture = read(beforeSwap, stage('trend', 'r'));
+    expect(read(afterDeparture, stage('trend', 'b', 'r')).layout).toEqual(expected);
+  });
+
+  it.each(readers)('%s restores only the latest stack row at its recorded px', (_reader, read) => {
     const original = column([40, 30, 30], leaf('trend'), leaf('a'), leaf('b'));
     const stacked = withRows(saved(original, { a: 'trend', b: 'a' }), 'stack', [400, 300, 300]);
     const first = read(stacked, stackStage('trend', 'a'));
@@ -1990,7 +1375,8 @@ describe('#3451 recipient-based replay', () => {
     const intermediate = read(away, stackStage('trend', 'a'));
     const both = read(away, stackStage('trend', 'a', 'b'));
     expect(intermediate.rows).toEqual([400, 300]);
-    expect(both.rows).toEqual([400, 300, 300]);
+    expect(both.rows).toEqual([400, 300]);
+    expect(groupsOf(both.layout)).toEqual([['trend', 'b'], ['a']]);
     expect(both).toEqual(read(intermediate, stackStage('trend', 'a', 'b')));
   });
 
@@ -2097,15 +1483,15 @@ describe('#3451 round-5 findings fixtures F5-1..F5-4, F5-6, F5-7', () => {
     expect(back.rows).toEqual([height, 300, 300]);
   });
 
-  it.each(readers)('%s restores a returning split stack row at its recorded px', (_reader, read) => {
+  it.each(readers)('%s restores one panel in a departed split stack row at its recorded px', (_reader, read) => {
     const split = row([65, 35], leaf('a'), leaf('b'));
     const original = column([40, 35, 25], leaf('trend'), split, leaf('c'));
     const stacked = withRows(saved(original, { a: 'trend', b: 'a' }), 'stack', [400, 350, 250]);
     const away = read(stacked, stackStage('trend', 'c'));
     const resized = withRows(away, 'stack', [460, 250]);
     const back = read(resized, stackStage('trend', 'a', 'b', 'c'));
-    expect(groupsOf(back.layout)).toEqual([['trend'], ['a'], ['b'], ['c']]);
-    expect((back.layout as Branch).children[1]).toEqual(split);
+    expect(groupsOf(back.layout)).toEqual([['trend', 'a'], ['b'], ['c']]);
+    expect((back.layout as Branch).children[1]).toEqual(leaf('b'));
     expect(back.rows).toEqual([460, 350, 250]);
   });
 
@@ -2121,22 +1507,11 @@ describe('#3451 round-5 findings fixtures F5-1..F5-4, F5-6, F5-7', () => {
     expect(back.rows).toEqual([400, 350, 250]);
   });
 
-  it.each(readers)('%s F5-2: stack-mode partial return, measureWorkspaceRows, changeMode, and settleRows preserve the root-column structure across row projections', (_reader, read) => {
-    // 1. Exact RECHECK5 partial return on root column.
+  it.each(readers)('%s F5-2: measureWorkspaceRows, changeMode, and settleRows preserve the root-column structure across row projections', (_reader, read) => {
     const orig = column([40, 30, 30], leaf('trend'), leaf('a'), leaf('b'));
     const startStack: WorkspaceState = withRows(saved(orig, { a: 'trend', b: 'trend' }), 'stack', [400, 300, 300]);
-    const awayBoth = read(startStack, stackStage('trend'));
-    expect(awayBoth.rows).toEqual([400]);
 
-    const partialA = read(awayBoth, stackStage('trend', 'a'));
-    expect(partialA.rows).toEqual([400, 300]);
-    expect(groupsOf(partialA.layout)).toEqual([['trend'], ['a']]);
-
-    const restoredB = read(partialA, stackStage('trend', 'a', 'b'));
-    expect(restoredB.rows).toEqual([400, 300, 300]);
-    expect(groupsOf(restoredB.layout)).toEqual([['trend'], ['a'], ['b']]);
-
-    // 2. measureWorkspaceRows commits measured heights on a rowless stack state carrying a root-column record.
+    // measureWorkspaceRows commits measured heights on a rowless stack state carrying a root-column record.
     const awayA = read(startStack, stackStage('trend', 'b'));
     const rowless = withRows(awayA, 'stack');
     const measured = measureWorkspaceRows(rowless, { ...STACK_ENV, baseline: 1000 });
@@ -2164,23 +1539,15 @@ describe('#3451 round-5 findings fixtures F5-1..F5-4, F5-6, F5-7', () => {
     expect(groupsOf(afterSettle.layout)).toEqual([['top'], ['trend'], ['a'], ['b']]);
   });
 
-  it.each(readers)('%s F5-3: 2-step nested departure absorbs Phase-1 extended branch and group descendants', (_reader, read) => {
-    // 1. Branch descendant
-    const branchOrig = row([50, 50], column([40, 30, 30], leaf('trend'), leaf('a'), leaf('b')), leaf('c'));
-    const branchStep1 = read(saved(branchOrig, { a: 'trend', b: 'trend', c: 'trend' }), stage('trend', 'b', 'c'));
-    const branchStep2 = read(branchStep1, stage('trend'));
-    const branchBack = read(branchStep2, stage('trend', 'a', 'b', 'c'));
-    expect(sameTreeWithinTol(branchBack.layout, branchOrig)).toBe(true);
-
-    // 2. Group descendant
-    const groupOrig = row([40, 30, 30], leaf('trend'), leaf('other', 'a', 'b'), leaf('c'));
-    const groupStep1 = read(saved(groupOrig, { a: 'other', b: 'other', c: 'other' }), stage('trend', 'other', 'b', 'c'));
-    const groupStep2 = read(groupStep1, stage('trend', 'other'));
-    const groupBack = read(groupStep2, stage('trend', 'other', 'a', 'b', 'c'));
-    expect(sameTreeWithinTol(groupBack.layout, groupOrig)).toBe(true);
+  it.each(readers)('%s F5-3: a new outer placement does not absorb descendant panels', (_reader, read) => {
+    const initial = row([50, 50], column([40, 30, 30], leaf('trend'), leaf('a'), leaf('b')), leaf('c'));
+    const first = read(saved(initial, { a: 'trend', b: 'trend', c: 'trend' }), stage('trend', 'b', 'c'));
+    const away = read(first, stage('trend'));
+    const back = read(away, stage('trend', 'a', 'b', 'c'));
+    expect(back.layout).toEqual(row([50, 50], leaf('trend', 'a', 'b'), leaf('c')));
   });
 
-  it.each(readers)('%s F5-4: cap eviction never removes a record returning in the same transition (full and partial return)', (_reader, read) => {
+  it.each(readers)('%s F5-4/F7-3: cap eviction removes only the oldest record that is still away', (_reader, read) => {
     // 1. Full return of oldest R0 + 2 new departures at cap 16.
     const liveTwo = row([50, 50], column([50, 50], leaf('u16'), leaf('item-16')), column([50, 50], leaf('u17'), leaf('item-17')));
     const main = row([40, 60], leaf('trend'), liveTwo);
@@ -2195,30 +1562,17 @@ describe('#3451 round-5 findings fixtures F5-1..F5-4, F5-6, F5-7', () => {
     const item1Back = read(simultaneousFull, stage('trend', 'u16', 'u17', ...anchors, items[0]!, items[1]!));
     expect(groupOf(item1Back.layout, items[1]!)?.panels).toEqual(['trend', items[1]!]);
 
-    // 2. Partial return of oldest R0 (absent: ['a', 'b']) + 1 new departure at cap 16.
-    const restAnchors = Array.from({ length: KEPT_LIMIT - 1 }, (_, i) => `r${i + 1}`);
-    const restItems = Array.from({ length: KEPT_LIMIT - 1 }, (_, i) => `ritem-${i + 1}`);
-    const strip = row(
-      reweight(Array.from({ length: KEPT_LIMIT }, () => 1)),
-      column([40, 30, 30], leaf('u0'), leaf('a'), leaf('b')),
-      ...restAnchors.map((u, i) => column([50, 50], leaf(u), leaf(restItems[i]!))),
-    );
-    const partialTree = canonicalDockTree(column([80, 20], row([50, 50], leaf('trend'), column([50, 50], leaf('u16'), leaf('item-16'))), strip));
-    const partialMarks: Record<string, string | true> = {
-      a: 'u0', b: 'u0', 'item-16': 'u16',
-      ...Object.fromEntries(restItems.map((id, i) => [id, restAnchors[i]!] as const)),
-    };
-    const partialAtCap = read(saved(partialTree, partialMarks), stage('trend', 'u16', 'item-16', 'u0', ...restAnchors));
-    expect(partialAtCap.keptPlacements).toHaveLength(KEPT_LIMIT);
 
-    const partialTrans = read(partialAtCap, stage('trend', 'u16', 'u0', 'a', ...restAnchors));
-    expect(partialTrans.keptPlacements).toHaveLength(KEPT_LIMIT);
-    expect(groupOf(partialTrans.layout, 'a')?.panels).toEqual(['a']);
-    expect(groupOf(partialTrans.layout, 'trend')?.panels).toEqual(['trend']);
-    // b's partial record survived eviction (r1/ritem-1 was evicted instead), so b also restores beside u0 and a!
-    const thenB = read(partialTrans, stage('trend', 'u16', 'u0', 'a', 'b', ...restAnchors));
-    expect(groupOf(thenB.layout, 'b')?.panels).toEqual(['b']);
-    expect(groupOf(thenB.layout, 'trend')?.panels).toEqual(['trend']);
+  });
+
+  it.each(readers)('%s F7-3: at capacity a return plus one departure evicts no record', (_reader, read) => {
+    const main = row([40, 60], leaf('trend'), column([50, 50], leaf('u16'), leaf('item-16')));
+    const { state: atCap, anchors, items } = buildCapPrefix(main, { 'item-16': 'u16' }, KEPT_LIMIT, read);
+    const swap = read(atCap, stage('trend', 'u16', ...anchors, items[0]!));
+    expect(swap.keptPlacements).toHaveLength(KEPT_LIMIT);
+    expect(groupOf(swap.layout, items[0]!)?.panels).toEqual([items[0]!]);
+    const oldestBack = read(swap, stage('trend', 'u16', ...anchors, items[0]!, items[1]!));
+    expect(groupOf(oldestBack.layout, items[1]!)?.panels).toEqual([items[1]!]);
   });
 
   it.each(readers)('%s F5-6: preserves untouched descendant record after unmarked orthogonal collapse', (_reader, read) => {
@@ -2254,7 +1608,7 @@ describe('#3451 round-5 findings fixtures F5-1..F5-4, F5-6, F5-7', () => {
   });
 });
 
-/** Deliberate stack-mode seeded generator covering root-column partial returns and row share projections (F5-2). */
+/** Deliberate stack-mode seeded generator covering root-column staggered returns and row share projections (F5-2). */
 function runStackModeSequence(seed: number): void {
   scenarioCounts.sequences += 1;
   const rng = createRng(seed);
@@ -2300,7 +1654,7 @@ function runStackModeSequence(seed: number): void {
       nextShown = [...shown.filter(id => !dep.includes(id)), ...ret];
       steps.push(`stack depart [${dep.join(', ')}] + return [${ret.join(', ')}]`);
     } else {
-      // Bias toward partial return when >= 2 absent so F5-2 is heavily exercised.
+      // Bias toward one return when >= 2 absent so F5-2 is heavily exercised.
       const count = absent.length >= 2 && rng.next() < 0.7 ? 1 : 1 + rng.int(absent.length);
       const ret = rng.shuffle(absent).slice(0, count);
       nextShown = [...shown, ...ret];
@@ -2355,7 +1709,7 @@ function runTwoStepNestedSequence(seed: number): void {
   oracle.onTransition(s1);
   steps.push('depart [a]');
 
-  // Step 2: depart [b, c] together (Phase-1 extends inner record + Phase-2 absorbs into outer row).
+  // Step 2: depart [b, c] together across two nested scopes.
   const s2 = s1.filter(id => id !== 'b' && id !== 'c');
   stateLive = readLive(stateLive, stage(...s2));
   stateUrl = readUrl(stateUrl, stage(...s2));
@@ -2399,13 +1753,13 @@ describe('#3451 strict placement property tests (seeded random sequences)', () =
     }
   });
 
-  it('deliberate at-cap generator: single capture extends existing valid record and creates a new branch record (80 seeds)', () => {
+  it('deliberate at-cap generator: one transition replaces an existing record and creates a new branch record (80 seeds)', () => {
     for (let seed = 9001; seed < 9081; seed++) {
-      runCapMixedExtendAndNewSequence(seed);
+      runCapReplacementAndNewSequence(seed);
     }
   });
 
-  it('deliberate stack-mode generator: root-column partial returns and row projections (200 seeds)', () => {
+  it('deliberate stack-mode generator: root-column staggered returns and row projections (200 seeds)', () => {
     for (let seed = 11001; seed < 11201; seed++) {
       runStackModeSequence(seed);
     }
@@ -2420,6 +1774,12 @@ describe('#3451 strict placement property tests (seeded random sequences)', () =
   it('F6-3: seeded transition 25599 retains the intact descendant', () => {
     runSeededSequence(25599);
   });
+
+  if (process.env.WORKSPACE_PLACEMENT_SWEEP === '1') {
+    it('additional seeds 20001..28000', () => {
+      for (let seed = 20001; seed <= 28000; seed++) runSeededSequence(seed);
+    }, 60_000);
+  }
 
   afterAll(() => {
     // Print deterministic scenario class counts for verification reports.
