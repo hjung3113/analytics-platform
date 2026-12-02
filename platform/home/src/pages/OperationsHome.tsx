@@ -1,4 +1,4 @@
-import { useMessages, type MenuEntry, type PageProps, PlatformLink, useI18n, useMenuQuery, usePlatform, useRecentVisits } from '@ap/kernel';
+import { useMessages, type MenuEntry, type PageProps, PlatformLink, useI18n, useMenuQuery, usePlatform, useRecentLinks } from '@ap/kernel';
 import { HOME_MESSAGES } from '../messages';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Clock3, Megaphone, Star, X } from 'lucide-react';
@@ -16,7 +16,7 @@ const NO_SPACE_NAMES: HomeLauncherSpaceNames = {};
 export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, spaceNames = NO_SPACE_NAMES }: Partial<PageProps> & { launcherGroups?: readonly HomeLauncherGroup[]; spaceNames?: HomeLauncherSpaceNames } = {}) {
   const m = useMessages(HOME_MESSAGES);
   const { favorites, toggleFavorite, linkTo, global, registry, accessibleSpaces, canOpen, resolveLink, spaceEntry, homeTodo } = usePlatform();
-  const recent = useRecentVisits();
+  const recent = useRecentLinks();
   const { t, tx } = useI18n();
 
   const dismissed = useDismissedNotices();
@@ -32,10 +32,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
     .map(group => tx(group.label));
 
   const favoriteMenus = favorites.map(id => registry.menus.find(menu => menu.id === id)).filter((menu): menu is MenuEntry => !!menu && canOpen(menu.id));
-  const recentRows = recent.filter(row => row.menuId !== homeId).map(row => {
-    const menu = registry.menus.find(item => item.id === row.menuId);
-    return menu && canOpen(menu.id) ? { ...row, menu } : null;
-  }).filter((row): row is { menuId: string; url: string; at: number; menu: MenuEntry } => row !== null).slice(0, 5);
+  const recentRows = recent.filter(row => row.menu.id !== homeId).slice(0, 5);
   const ago = (at: number) => {
     const mins = Math.max(0, Math.round((Date.now() - at) / 60000));
     return mins < 1 ? m('operationsHomeJustNow') : mins < 60 ? m('operationsHomeMAgo', { mins }) : m('operationsHomeHAgo', { mins60: Math.round(mins / 60) });
@@ -119,11 +116,11 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
     <div className="@container space-y-4">
       <div className={twoFirstRowColumns ? 'grid items-start gap-3 @xl:grid-cols-2' : 'grid items-start gap-3'}>
         {homeTodo && <div ref={todoRef} className={showTodo ? 'min-w-0 space-y-3 empty:hidden' : 'hidden empty:hidden'}><homeTodo.Todo /></div>}
-        {showRecent && <Panel title={<span className="inline-flex items-center gap-2"><Clock3 className="size-4 text-text-muted" aria-hidden />{t('recent')}</span>} subtitle={m('operationsHomeReturnsWithTheFiltersYouUsedAccess')}>
+        {showRecent && <Panel title={<span className="inline-flex items-center gap-2"><Clock3 className="size-4 text-text-muted" aria-hidden />{t('recent')}</span>} subtitle={m('operationsHomeRecentCurrentFilters')}>
           {recentRows.length === 0 ? <p className="rounded-md bg-surface-sunken p-3 text-xs text-text-secondary">{t('noRecent')}</p> :
-            <ul className="divide-y divide-border-subtle">{recentRows.map(row => <li key={row.menuId} className="flex items-center gap-3 py-2">
+            <ul className="divide-y divide-border-subtle">{recentRows.map(row => <li key={row.menu.id} className="flex items-center gap-3 py-2">
               <row.menu.icon className="size-4 text-text-muted" aria-hidden />
-              <PlatformLink href={row.url} className="min-w-0 flex-1 text-sm font-medium hover:text-accent-primary hover:underline">{tx(row.menu.label)}</PlatformLink>
+              <PlatformLink href={row.href} className="min-w-0 flex-1 text-sm font-medium hover:text-accent-primary hover:underline">{tx(row.menu.label)}</PlatformLink>
               <span className="text-tiny text-text-muted">{affiliation(row.menu)}</span>
               <StatusBadge tone="neutral">{ago(row.at)}</StatusBadge>
             </li>)}</ul>}

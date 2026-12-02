@@ -105,6 +105,46 @@ describe('operations console card (#1099c)', () => {
   });
 });
 
+describe('platform home recent links (#3507)', () => {
+  it('opens a saved page with the latest line, equipment and period', async () => {
+    const oldFilters = 'lineNames=L1&selectedEquipmentIds=EQ1&from=2026-09-01T00:00:00&to=2026-09-02T00:00:00';
+    const currentFilters = 'lineNames=L2&selectedEquipmentIds=EQ2&from=2026-10-10T00:00:00&to=2026-10-11T00:00:00';
+    persisted.setItem('platform:recent:u1', JSON.stringify([
+      { menuId: 'catalog', url: `/bravo/catalog?v=1&scopeId=MEM&${oldFilters}&page=2`, at: 6 },
+    ]));
+    mount(BOTH, `/?v=1&scopeId=MEM&${oldFilters}`);
+    await settled();
+    act(() => {
+      window.history.replaceState(null, '', `/?v=1&scopeId=MEM&${currentFilters}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const recent = within(screen.getByRole('heading', { name: '최근 방문' }).closest('section')!);
+    const href = recent.getByRole('link', { name: '지표 카탈로그' }).getAttribute('href')!;
+    const url = new URL(href, window.location.origin);
+    expect(url.pathname).toBe('/bravo/catalog');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      v: '1', scopeId: 'MEM', lineNames: 'L2', selectedEquipmentIds: 'EQ2',
+      from: '2026-10-10T00:00:00', to: '2026-10-11T00:00:00', page: '2',
+    });
+  });
+
+  it.each([
+    ['denied menu', 'equipment', '/mars/equipment?v=1', '설비'],
+    ['mismatched path', 'catalog', '/notices?v=1', '지표 카탈로그'],
+    ['malformed query', 'catalog', '/bravo/catalog?v=1&from=only', '지표 카탈로그'],
+  ])('omits a recent visit with a %s', async (_reason, menuId, url, label) => {
+    persisted.setItem('platform:recent:u1', JSON.stringify([
+      { menuId, url, at: 7 },
+      { menuId: 'notices', url: '/notices?v=1', at: 6 },
+    ]));
+    mount(['platform:view', 'metrics:view', 'notice:view']);
+    await settled();
+    const recent = within(screen.getByRole('heading', { name: '최근 방문' }).closest('section')!);
+    expect(recent.getByRole('link', { name: '공지' })).toBeTruthy();
+    expect(recent.queryByRole('link', { name: label })).toBeNull();
+  });
+});
+
 describe('platform home launcher', () => {
   it('puts assignments and recent visits together before favorites and systems (#1998)', async () => {
     persisted.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'catalog', url: '/metrics?page=1', at: 6 }]));
@@ -338,7 +378,7 @@ describe('platform home launcher', () => {
     expect(links[0].closest('li')?.textContent).toContain('BRAVO');
     expect(links[0].closest('li')?.textContent).not.toContain('지표관리');
     expect(links[1].closest('li')?.textContent).toContain('플랫폼');
-    expect(links[0].getAttribute('href')).toBe('/metrics?page=1');
+    expect(links[0].getAttribute('href')).toBe('/bravo/catalog?v=1&scopeId=MEM&page=1');
     cleanup();
     persisted.setItem('platform:recent:u1', JSON.stringify(['x1', 'x2', 'x3', 'x4', 'x5', 'catalog'].map((menuId, index) => ({ menuId, url: `/${menuId}`, at: 100 - index }))));
     mount(['platform:view', 'metrics:view', 'notice:view']);
@@ -371,8 +411,8 @@ describe('platform home launcher', () => {
   });
 
   it.each([
-    ['ko', '즐겨찾기', '최근 방문', '지금 조회 조건을 유지하고 그 화면의 기본 보기로 이동합니다.', '방문했던 조회 조건으로 돌아갑니다. 권한은 다시 확인합니다.', '플랫폼 홈'],
-    ['en', 'Favorites', 'Recent', "Opens the screen's default view with your current filters.", 'Returns with the filters you used. Access is checked again.', 'Platform home'],
+    ['ko', '즐겨찾기', '최근 방문', '지금 조회 조건을 유지하고 그 화면의 기본 보기로 이동합니다.', '지금 조회 조건으로 그때 보던 화면을 엽니다. 권한은 다시 확인합니다.', '플랫폼 홈'],
+    ['en', 'Favorites', 'Recent', "Opens the screen's default view with your current filters.", 'Opens previously visited screens with your current filters. Access is checked again.', 'Platform home'],
   ])('describes favorites and recent as actions (%s)', async (lang, favoritesHeading, recentHeading, favoritesCopy, recentCopy, pageHeading) => {
     if (lang === 'en') persisted.setItem('platform:lang', 'en');
     mount(['platform:view']);

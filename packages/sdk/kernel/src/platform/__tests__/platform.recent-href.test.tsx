@@ -3,7 +3,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { carrySetId, groupId, menuPermission, spaceId, type Session, type SpaceDef } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
-import { PlatformProvider, useHostPlatform, type HostPlatform, type MenuPlatform } from '../platform';
+import { PaneScreenProvider, PlatformProvider, useHostPlatform, usePlatform, useRecentLinks, type HostPlatform, type MenuPlatform } from '../platform';
 import { createRegistry } from '../../registry/registry';
 import { memoryStorage, noContext, testAdapter, testMenu, testScreen, testSession, testSpace } from '../../testing';
 
@@ -35,7 +35,7 @@ const registry = createRegistry({
       requiresScope: false,
       context: { ...noContext, time: 'apply' },
       pageType: 'analysis',
-      features: noFeatures,
+      features: { ...noFeatures, board: true },
       pageKeys: ['tab', 'step1', 'tag', 'managedSystem', 'returnTo'],
       repeatedPageKeys: ['tag'],
       contextResetKeys: ['step1'],
@@ -235,4 +235,44 @@ describe('HostPlatform.recentHref (shared resume rule, #3504)', () => {
     expectTypeOf<HostPlatform>().toHaveProperty('recentHref');
     expectTypeOf<MenuPlatform>().not.toHaveProperty('recentHref');
   });
+});
+
+it('resolves recent links with the main Context and gives a pane a stable empty list', () => {
+  window.history.replaceState(null, '', '/mars/other?v=1&scopeId=MEM&lineNames=L2');
+  localStorage.setItem('platform:recent:u1', JSON.stringify([
+    { menuId: 'analysis', url: '/mars/analysis?v=1&scopeId=MEM&lineNames=L1&tab=summary', at: 1 },
+  ]));
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => session });
+  const observe = vi.fn<(mount: 'main' | 'pane', line: string | undefined, links: ReturnType<typeof useRecentLinks>) => void>();
+
+  function RecentProbe({ mount }: { mount: 'main' | 'pane' }) {
+    const { global } = usePlatform();
+    observe(mount, global.lineNames?.[0], useRecentLinks());
+    return null;
+  }
+
+  const tree = (line: string) => (
+    <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry}>
+        <RecentProbe mount="main" />
+        <PaneScreenProvider paneId="recent-pane" screen={{ menuId: 'analysis', params: {}, query: `v=1&scopeId=MEM&lineNames=${line}` }} onChange={() => {}} onLeave={() => {}}>
+          <RecentProbe mount="pane" />
+        </PaneScreenProvider>
+      </PlatformProvider>
+    </I18nProvider>
+  );
+  const { rerender } = render(tree('L1'));
+  expect(observe).toHaveBeenCalledWith('main', 'L2', [
+    { menu: registry.menuById('analysis'), href: '/mars/analysis?v=1&scopeId=MEM&lineNames=L2&tab=summary', at: 1 },
+  ]);
+  const firstPane = observe.mock.calls.find(([mount]) => mount === 'pane');
+  expect(firstPane?.[1]).toBe('L1');
+  expect(firstPane?.[2]).toHaveLength(0);
+
+  observe.mockClear();
+  rerender(tree('L3'));
+  const updatedPane = observe.mock.calls.filter(([mount]) => mount === 'pane').at(-1);
+  expect(updatedPane).toEqual(['pane', 'L3', []]);
+  expect(updatedPane?.[2]).toBe(firstPane?.[2]);
 });
