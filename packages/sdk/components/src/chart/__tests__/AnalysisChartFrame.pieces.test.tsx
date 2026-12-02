@@ -297,7 +297,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     fireEvent.click(screen.getByRole('button', { name: '이 지점만 선택' }));
     expect(screen.getByText('Group: Row B · B1 · Two: [3] s', { selector: '[aria-live="polite"]' })).toBeVisible();
   });
-  it('reads live item tooltip headers from a declared panel without changing its drawing', async () => {
+  it('reads live item tooltip headers from a declared panel, and hands the plot a renamed header for the group labels', async () => {
     const grouped = new Map([['Row B | B1', { group: 'Row B', label: 'B1' }]]);
     const pointActions = [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }];
     const declared = (header: string) => <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
@@ -312,7 +312,10 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     expect(formatter(hovered)).toBe('Group: Row B · B1 · One: 2 s');
 
     view.rerender(declared('Equipment'));
-    expect(plot.option).toBe(installed);
+    // The tooltip reads the header live; the group label data carries it, so a rename is a new drawing (#3470).
+    expect(plot.option).not.toBe(installed);
+    const labels = (plot.option as { series: { id?: string; data: { header: string }[] }[] }).series.find(s => s.id === '__rowGroups')!.data;
+    expect([...new Set(labels.map(label => label.header))]).toEqual(['Equipment']);
     const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: '차트 지점 선택' });
     expect(picker.selectedOptions[0]).toHaveTextContent('Equipment: Row B · B1 · One: 2 s');
     expect(formatter(hovered)).toBe(picker.selectedOptions[0].textContent);
@@ -534,7 +537,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     const option = plot.option as { yAxis: { data: string[]; axisLabel: { formatter: (value: string) => string } }; series: { id: string; data: unknown[] }[] };
     expect(option.yAxis.data).toEqual(['first', 'zero']);
     expect(option.yAxis.axisLabel.formatter('first')).toBe('first');
-    expect(option.series.find(s => s.id === '__rowGroups')?.data).toEqual([[0, 1]]);
+    expect((option.series.find(s => s.id === '__rowGroups')?.data as { value: number[] }[]).map(datum => datum.value)).toEqual([[0, 1]]);
     expect(plot.height).toBe(rowPitchChartHeight(2, 30));
     const options = within(screen.getByRole('combobox', { name: '차트 지점 선택' })).getAllByRole('option');
     expect(options.map(option => (option as HTMLOptionElement).value)).toEqual(['["one","first"]', '["one","zero"]']);

@@ -36,7 +36,9 @@ it.each([26, undefined])('keeps row groups and category coordinates in startAlig
   };
   expect(option.yAxis.data).toEqual(['R1', 'R2', 'R3', 'R4']);
   expect(option.yAxis.axisLabel.formatter('R2')).toBe('{active|PM2}');
-  expect(option.series.find(s => s.type === 'custom' && s.clip === false)!.data).toEqual([[0, 1], [2, 2], [3, 3]]);
+  // Each datum keeps its category coordinates first and carries what it says: its name under the header (#3470).
+  const labels = option.series.find(s => s.type === 'custom' && s.clip === false)!.data as { value: number[]; name: string; header: string }[];
+  expect(labels.map(label => [label.value, label.name, label.header])).toEqual([[[0, 1], 'EQ-001', '설비'], [[2, 2], 'EQ-002', '설비'], [[3, 3], 'EQ-001', '설비']]);
   expect(option.series.filter(s => s.id?.startsWith('__spacer-'))).toHaveLength(1);
 });
 
