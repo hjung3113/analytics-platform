@@ -76,9 +76,9 @@ const declared = (spec: ChartSpec) => (
   </I18nProvider>
 );
 
-/** The tooltip ECharts appends to the chart's root (after its SVG); a hidden one keeps its last text, so it reads as none. */
-const tooltipOf = (root: HTMLElement) => {
-  const tip = root.lastElementChild as HTMLElement | null;
+/** ECharts appends the tooltip to the render target supplied by each test. A hidden tooltip keeps its last text. */
+const tooltipOf = (target: Element | null) => {
+  const tip = target?.lastElementChild as HTMLElement | undefined;
   return !tip || tip.tagName.toLowerCase() === 'svg' || tip.style.visibility === 'hidden' || tip.style.display === 'none' ? null : tip;
 };
 /** The tooltip box's left edge in chart px: ECharts moves the box with a transform (or `left` where a browser lacks transforms). */
@@ -93,9 +93,24 @@ const boxLeft = (tip: HTMLElement) => {
  */
 function layoutTooltips(width: number) {
   const natural = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!.get!;
+  // zrender maps the viewport to the host using four hidden corner markers. Model equal bounds for both elements.
+  const isMarker = ({ style }: HTMLElement) => style.position === 'absolute' && style.visibility === 'hidden' && style.width === '0px' && style.height === '0px';
+  const left = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetLeft')!.get!;
+  const top = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')!.get!;
+  const rect = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+    return isMarker(this) && this.style.right === '0px' ? CHART_WIDTH : left.call(this);
+  });
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+    return isMarker(this) && this.style.bottom === '0px' ? CHART_HEIGHT : top.call(this);
+  });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return isMarker(this) ? new DOMRect(this.offsetLeft, this.offsetTop) : rect.call(this);
+  });
   return vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
-    // The tooltip is the absolutely positioned child ECharts appends to the chart's root; the canvas viewport beside it is `relative`.
-    if (this.style.position !== 'absolute' || !state.roots.includes(this.parentElement)) return natural.call(this);
+    // The raw ECharts test appends to the root. SDK charts supply the plot's sibling host.
+    if (this.style.position !== 'absolute' || isMarker(this)
+      || !state.roots.some(plot => plot && (plot === this.parentElement || plot.nextElementSibling === this.parentElement))) return natural.call(this);
     const wraps = this.style.whiteSpace === 'normal' && this.style.maxWidth === '100%';
     return wraps ? Math.min(width, CHART_WIDTH) : width;
   });
@@ -147,7 +162,7 @@ describe('a long chart tooltip stays inside its chart and wraps to its width (#3
     layoutTooltips(LONG_TOOLTIP_WIDTH);
     const { plot, chart, point } = await mountScatter();
     hover(chart, point);
-    const tip = tooltipOf(plot);
+    const tip = tooltipOf(plot.nextElementSibling);
     expect(tip?.textContent).toBe(SCATTER_TIP);
     const left = boxLeft(tip!);
     expect(left).toBeGreaterThanOrEqual(0);
@@ -158,12 +173,13 @@ describe('a long chart tooltip stays inside its chart and wraps to its width (#3
     layoutTooltips(LONG_TOOLTIP_WIDTH);
     const { plot, chart, point } = await mountScatter();
     hover(chart, point);
-    const tip = tooltipOf(plot)!;
+    const tip = tooltipOf(plot.nextElementSibling)!;
     expect(tip.style.whiteSpace).toBe('normal');
     expect(tip.style.maxWidth).toBe('100%');
     expect(tip.style.boxSizing).toBe('border-box');
-    // A percentage width resolves against the nearest positioned ancestor: the chart's own box.
-    expect(plot.classList.contains('relative')).toBe(true);
+    // The tooltip's containing block fills the same positioned chart box as the plot.
+    expect(tip.parentElement).toHaveClass('absolute', 'inset-0');
+    expect(plot.parentElement).toHaveClass('relative');
   });
 
   it('Chart Frame: an axis tooltip wider than the chart opens inside it and carries the wrap rule', () => {
@@ -211,7 +227,7 @@ describe('a short chart tooltip is as on main', () => {
     layoutTooltips(SHORT_TOOLTIP_WIDTH);
     const { plot, chart, point } = await mountScatter();
     hover(chart, point);
-    const tip = tooltipOf(plot);
+    const tip = tooltipOf(plot.nextElementSibling);
     expect(tip?.textContent).toBe(SCATTER_TIP);
     expect(boxLeft(tip!)).toBeCloseTo(point[0] + POINTER_GAP, 0);
     expect(tip!.offsetWidth).toBe(SHORT_TOOLTIP_WIDTH);

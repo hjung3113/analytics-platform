@@ -80,9 +80,9 @@ const declared = (spec: ScatterSpec) => (
 const drawnTexts = (root: HTMLElement) =>
   [...root.querySelectorAll('svg text')].map(node => (node.textContent ?? '').trim());
 
-const tooltipText = (root: HTMLElement) => {
-  const tip = root.lastElementChild as HTMLElement | null;
-  if (!tip || tip.tagName.toLowerCase() === 'svg' || tip.style.visibility === 'hidden' || tip.style.display === 'none') return '';
+const tooltipText = (plot: HTMLElement) => {
+  const tip = plot.nextElementSibling?.lastElementChild as HTMLElement | undefined;
+  if (!tip || tip.style.visibility === 'hidden' || tip.style.display === 'none') return '';
   return (tip.textContent ?? '').trim();
 };
 

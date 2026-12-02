@@ -1,0 +1,232 @@
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import * as echarts from 'echarts/core';
+import { BarChart } from 'echarts/charts';
+import { GridComponent, TooltipComponent } from 'echarts/components';
+import { SVGRenderer } from 'echarts/renderers';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import EChartImpl from '../EChartImpl';
+import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
+
+echarts.use([BarChart, GridComponent, TooltipComponent, SVGRenderer]);
+
+// ECharts registers no pointer listeners in a Node process (zrender `env.node`); as in `chartTooltipConfine.test.tsx`, the flag is off
+// while a chart is mounted so the hover reaches the tooltip. `zrender` is ECharts' dependency and not this package's, so a static import
+// cannot resolve it: the module ECharts itself loads is imported at runtime through ECharts.
+const require = createRequire(import.meta.url);
+const env = (await import(pathToFileURL(require.resolve('zrender/lib/core/env.js', { paths: [require.resolve('echarts')] })).href)).default as { node: boolean };
+
+const CHART_WIDTH = 320;
+const CHART_HEIGHT = 240;
+const BAR_TEXT = 'a · 3';
+/** The bar's middle: half its height up from the axis, at the first category. */
+const BAR_POINT = [0, 1.5];
+
+type ChartLike = {
+  convertToPixel: (finder: string, value: number[]) => number[];
+  getZr: () => { handler: { dispatch: (name: string, event: object) => void }; findHover: (x: number, y: number) => { target?: unknown } };
+};
+/** The ECharts tooltip component as a caller writes it: one object, or an array of them. */
+type TooltipOption = Record<string, unknown> | Record<string, unknown>[];
+
+const state = vi.hoisted(() => ({ charts: [] as ChartLike[] }));
+
+// The real engine draws with SVG at a fixed size (jsdom has no canvas 2d context).
+vi.mock('echarts/core', async importOriginal => {
+  const actual = await importOriginal<typeof import('echarts/core')>();
+  return {
+    ...actual,
+    init: vi.fn((el: HTMLElement | null, theme?: string | object | null) => {
+      const instance = actual.init(el, theme, { renderer: 'svg', width: CHART_WIDTH, height: CHART_HEIGHT });
+      state.charts.push(instance as unknown as ChartLike);
+      return instance;
+    }),
+  };
+});
+
+/** One bar at the first category; `animation: false` lets the bar be hovered as soon as it is drawn. Every tooltip entry shows one
+ * childless text node, so the shown tooltip is found by its text wherever in the document it lands. */
+const barOption = (tooltip: TooltipOption) => {
+  const withText = (entry: Record<string, unknown>) => ({ formatter: () => BAR_TEXT, ...entry });
+  return {
+    animation: false, xAxis: { type: 'category', data: ['a'] }, yAxis: {}, series: [{ type: 'bar', data: [3] }],
+    tooltip: Array.isArray(tooltip) ? tooltip.map(withText) : withText(tooltip),
+  };
+};
+/** An explicit ECharts `appendTo` destination: a selector, an element or a callback returning one. */
+const DESTINATIONS = [
+  { where: 'selector', appendTo: () => '#tooltip-dest' },
+  { where: 'element', appendTo: (dest: HTMLElement) => dest },
+  { where: 'callback', appendTo: (dest: HTMLElement) => () => dest },
+];
+
+let dest: HTMLElement;
+let prevNode = env.node;
+
+beforeEach(() => {
+  prevNode = env.node;
+  env.node = false;
+  state.charts = [];
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  dest = document.createElement('div');
+  dest.id = 'tooltip-dest';
+  document.body.appendChild(dest);
+});
+
+afterEach(() => {
+  cleanup();
+  dest.remove();
+  env.node = prevNode;
+  vi.restoreAllMocks();
+});
+
+/** Mounts the chart, hovers its bar and returns the shown tooltip once its text is drawn somewhere in the document. */
+const mountAndHover = async (tooltip: TooltipOption) => {
+  render(<EChartImpl ariaLabel="Chart" option={barOption(tooltip)} />);
+  const chart = state.charts[0]!;
+  const plot = await screen.findByRole('img', { name: 'Chart' });
+  await waitFor(() => {
+    const [x, y] = chart.convertToPixel('grid', BAR_POINT);
+    expect(chart.getZr().findHover(x!, y!).target).toBeDefined();
+  });
+  const [x, y] = chart.convertToPixel('grid', BAR_POINT);
+  act(() => { chart.getZr().handler.dispatch('mousemove', { zrX: x, zrY: y, offsetX: x, offsetY: y }); });
+  let shown: HTMLElement | null = null;
+  await waitFor(() => {
+    shown = [...document.body.querySelectorAll<HTMLElement>('div')].find(node => node.childElementCount === 0 && node.textContent === BAR_TEXT) ?? null;
+    expect(shown).not.toBeNull();
+  });
+  return { plot, tip: shown!, host: plot.nextElementSibling as HTMLElement };
+};
+
+describe('an explicit tooltip destination is kept (#3498 review 2, C4)', () => {
+  it.each(DESTINATIONS)('tooltip object with appendTo as a $where: the tooltip lands there, not in the chart', async ({ appendTo }) => {
+    const { host, tip } = await mountAndHover({ appendTo: appendTo(dest) });
+    expect(tip.parentElement).toBe(dest);
+    expect(host.childElementCount).toBe(0);
+  });
+
+  it('tooltip array with appendTo on its first entry: the tooltip lands there', async () => {
+    const { host, tip } = await mountAndHover([{ appendTo: dest }]);
+    expect(tip.parentElement).toBe(dest);
+    expect(host.childElementCount).toBe(0);
+  });
+
+  it('tooltip object with appendToBody: true: the tooltip lands in document.body, not in the chart', async () => {
+    const { host, tip } = await mountAndHover({ appendToBody: true });
+    expect(tip.parentElement).toBe(document.body);
+    expect(host.childElementCount).toBe(0);
+  });
+
+  it.each([
+    { shape: 'tooltip object', tooltip: () => ({}) },
+    { shape: 'tooltip array', tooltip: () => [{}] },
+  ])('$shape without appendTo: the tooltip lands in the sibling host, outside the image', async ({ tooltip }) => {
+    const { host, tip } = await mountAndHover(tooltip());
+    expect(tip.parentElement).toBe(host);
+    expect(host).toHaveClass('absolute', 'inset-0');
+    expect(tip.closest('[role="img"]')).toBeNull();
+    expect(dest.childElementCount).toBe(0);
+  });
+});
+
+describe('the tooltip host is contained by the chart box whatever positioning class the caller passes (#3498 review 2, C5)', () => {
+  it('className="static" inside a larger positioned panel: the host fills an inner positioned stage the size of the chart', async () => {
+    render(<div className="relative" style={{ width: 640 }}><EChartImpl ariaLabel="Chart" option={barOption({})} className="static" /></div>);
+    const plot = await screen.findByRole('img', { name: 'Chart' });
+    const host = plot.nextElementSibling!;
+    const stage = host.parentElement!;
+    const outer = stage.parentElement!;
+    // The host's containing block is the chart's own box: a positioned stage that also holds the plot, whatever positions the outer element.
+    expect(stage).toBe(plot.parentElement);
+    expect(stage).toHaveClass('relative', 'h-full', 'w-full');
+    expect(host).toHaveClass('absolute', 'inset-0', 'pointer-events-none');
+    // The caller's layout classes stay on the outer element alone, and they win its positioning: the panel is what positions it.
+    expect([...outer.children]).toEqual([stage]);
+    expect(outer).toHaveClass('static', 'w-full');
+    expect(outer).not.toHaveClass('relative');
+    expect(outer.parentElement).toHaveClass('relative');
+    expect(host.closest('[role="img"]')).toBeNull();
+  });
+});
+
+describe('a changed tooltip destination redraws inside a declared panel (#3498 review 3, C6)', () => {
+  const inPanel = (tooltip: TooltipOption) => (
+    <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}><EChartImpl ariaLabel="Chart" option={barOption(tooltip)} /></DeclaredQueryPanelContext.Provider>
+  );
+  const hover = async () => {
+    const chart = state.charts[0]!;
+    await waitFor(() => {
+      const [x, y] = chart.convertToPixel('grid', BAR_POINT);
+      expect(chart.getZr().findHover(x!, y!).target).toBeDefined();
+    });
+    const [x, y] = chart.convertToPixel('grid', BAR_POINT);
+    act(() => { chart.getZr().handler.dispatch('mousemove', { zrX: x, zrY: y, offsetX: x, offsetY: y }); });
+    let shown: HTMLElement | null = null;
+    await waitFor(() => {
+      shown = [...document.body.querySelectorAll<HTMLElement>('div')].find(node => node.childElementCount === 0 && node.textContent === BAR_TEXT) ?? null;
+      expect(shown).not.toBeNull();
+    });
+    return shown!;
+  };
+
+  it.each([
+    { from: 'no destination', first: () => [{}], second: () => [{ appendTo: () => dest }], lands: () => dest },
+    { from: 'an explicit destination', first: () => [{ appendTo: () => dest }], second: () => [{}], lands: () => screen.getByRole('img', { name: 'Chart' }).nextElementSibling },
+  ])('from $from to the other on the same chart: the tooltip follows', async ({ first, second, lands }) => {
+    const { rerender } = render(inPanel(first()));
+    await screen.findByRole('img', { name: 'Chart' });
+    rerender(inPanel(second()));
+    const tip = await hover();
+    expect(tip.parentElement).toBe(lands());
+  });
+
+  const inZoomPanel = (tooltip: TooltipOption) => (
+    <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+      <EChartImpl ariaLabel="Chart" option={{ ...barOption(tooltip), dataZoom: [{ type: 'inside', start: 10, end: 90 }] }} />
+    </DeclaredQueryPanelContext.Provider>
+  );
+
+  describe.each([
+    { shape: 'object', wrap: (entry: Record<string, unknown>) => entry },
+    { shape: 'one-entry array', wrap: (entry: Record<string, unknown>) => [entry] },
+  ])('fixed tooltip id with inside dataZoom ($shape)', ({ wrap }) => {
+    const hostTooltip = () => wrap({ id: 'tip' });
+    const callerTooltip = () => wrap({ id: 'tip', appendTo: () => dest });
+
+    it.each([
+      { direction: 'host to caller', first: hostTooltip, second: callerTooltip, target: (host: Element) => dest, original: (host: Element) => host },
+      { direction: 'caller to host', first: callerTooltip, second: hostTooltip, target: (host: Element) => host, original: () => dest },
+    ])('moves the tooltip $direction (C6)', async ({ first, second, target, original }) => {
+      const { rerender } = render(inZoomPanel(first()));
+      const plot = await screen.findByRole('img', { name: 'Chart' });
+      const host = plot.nextElementSibling!;
+      expect((await hover()).parentElement).toBe(original(host));
+
+      rerender(inZoomPanel(second()));
+
+      expect((await hover()).parentElement).toBe(target(host));
+    });
+  });
+
+  it('preserves live zoom with fresh callbacks to the same and different elements (C7)', async () => {
+    const withDestination = (element: HTMLElement) => inZoomPanel({ id: 'tip', appendTo: () => element });
+    const { rerender } = render(withDestination(dest));
+    const plot = await screen.findByRole('img', { name: 'Chart' });
+    const chart = echarts.getInstanceByDom(plot)!;
+    const liveZoom = () => (chart.getOption().dataZoom as unknown[])[0];
+    expect(liveZoom()).toMatchObject({ start: 10, end: 90 });
+
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
+    expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
+
+    rerender(withDestination(dest));
+    expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
+    expect((await hover()).parentElement).toBe(dest);
+
+    rerender(withDestination(document.body));
+    expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
+    expect((await hover()).parentElement).toBe(document.body);
+  });
+});

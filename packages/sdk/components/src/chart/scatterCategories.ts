@@ -10,7 +10,8 @@ import { BOUND_DASH, boundItemsText, boundLabelsOf, normalizeBound, type Bound }
 import { referenceValues, scatterReferenceMarks } from './referenceMarks';
 import { chartDiagnostic } from './analysisChartData';
 import { groupedRowText, rowGroup, rowGroupLayout, rowLabel, type ChartRowGroups } from './chartRowGroups';
-import { datumTooltipText, htmlDatumTooltip, labelDatum, type TooltipTextDatum } from './chartLabelData';
+import { datumTooltipText, labelDatum, type TooltipTextDatum } from './chartLabelData';
+import { kindItemTooltip } from './kindItemTooltip';
 import { distinctStatuses, statusBacking, statusBorderColor, statusFill, statusGlyph, statusKey, statusMarker, statusText } from './chartStatus';
 import { CHART_BAND_OPACITY, chartSegmentedBoundsTheme, chartTheme, token } from './EChart';
 import { QUIET_SCATTER } from './scatterDensity';
@@ -253,15 +254,11 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
         ...(groups ? { grid: { top: 32, bottom: 90, left: 48, right: 40, containLabel: true } } : {}),
         yAxis: boundValues.length ? { ...yAxis, min: (extent: { min: number; max: number }) => yRange(extent).min, max: (extent: { min: number; max: number }) => yRange(extent).max } : yAxis,
         // HTML mode escapes every consumer string; rich-text braces remain literal text, never style instructions.
-        tooltip: {
-          ...theme.tooltip,
-          ...htmlDatumTooltip<{ seriesIndex?: number; dataIndex?: number; data?: Partial<TooltipTextDatum> }>(
-            p => {
-              const item = p.seriesIndex === undefined || p.dataIndex === undefined ? undefined : series[p.seriesIndex]?.data[p.dataIndex];
-              return item && 'tooltipText' in item && typeof item.tooltipText === 'string' ? { tooltipText: item.tooltipText } : undefined;
-            },
-          ),
-        },
+        tooltip: kindItemTooltip<{ seriesIndex?: number; dataIndex?: number; data?: Partial<TooltipTextDatum> }>(p => {
+          const item = p.seriesIndex === undefined || p.dataIndex === undefined ? undefined : series[p.seriesIndex]?.data[p.dataIndex];
+          const text = (p.data ?? (item && 'tooltipText' in item ? item : undefined))?.tooltipText;
+          return typeof text === 'string' ? [text] : undefined;
+        }),
         series: [
           ...series,
           ...statusOutlines.map(outline => ({ ...outline, id: helperSeriesId(outline.id, takenSeriesIds) })),
