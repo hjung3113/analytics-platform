@@ -8,6 +8,7 @@ import { configurationHistoryEndpoint, historyPeriod, HW_DAYS_KEY, MIN_EQUIPMENT
 import { MESSAGES } from '../messages';
 import { configurationPanels } from '../panels';
 import type { Message } from './comparison';
+import { PopulationState, populationBlocked, type Population } from './population';
 import { historyColors, historyPoints, MISSING, NEUTRAL, pointsOnDays, REFERENCE, timelineModel, trendSwatches } from './trend-model';
 
 const TREND_TICK_SPACING = 72;
@@ -82,22 +83,22 @@ function validHistory(data: ConfigHistory, equipment: readonly string[], period:
   });
 }
 
-export function TrendPanel({ itemId, params, equipment, close }: { itemId: string; params: CompareParams; equipment: readonly string[] | null; close: () => void }) {
+export function TrendPanel({ itemId, params, equipment, population, close }: { itemId: string; params: CompareParams; equipment: readonly string[] | null; population: Population; close: () => void }) {
   const m = useMessages(MESSAGES);
   const period = historyPeriod(useQueryContext());
-  const ready = equipment !== null && equipment.length >= MIN_EQUIPMENT;
-  const query = useMenuQuery(configurationHistoryEndpoint, { itemId, equipment: equipment ? [...equipment] : [] }, { enabled: period !== null && ready });
+  // The history query runs only inside the population the matrix accepted; outside it the panel shows the matrix's state.
+  const ready = population.kind === 'ok' && equipment !== null && equipment.length >= MIN_EQUIPMENT;
+  const query = useMenuQuery(configurationHistoryEndpoint, { itemId, equipment: ready && equipment ? [...equipment] : [] }, { enabled: period !== null && ready });
   const trust = query.response?.trust;
   const reference = params.mode === 'reference' ? (params.ref ?? equipment?.[0]) : undefined;
   // Days picked in the lent HW Time trend (#2763) outline the changes made on those days; the query is unchanged.
   const received = useAnalysisSelectionInputs(configurationPanels.trend.id).applied.find(input => input.key === HW_DAYS_KEY)?.selection;
   const hwDays = received?.shape === 'range' ? { from: received.from, to: received.to } : null;
-  let body;
-  if (equipment === null) body = <LoadingBlock />;
-  else if (equipment.length < MIN_EQUIPMENT) body = <EmptyState title={m('chooseEquipment')} />;
-  else body = <QueryView query={query} fill>{history => period && validHistory(history, equipment, period)
-    ? <HistoryChart {...{ history, itemId, period, reference, trust, m, hwDays }} />
-    : <EmptyState title={m('invalidHistory')} />}</QueryView>;
+  const body = populationBlocked(population) ? <div className="p-3"><PopulationState population={population} m={m} /></div>
+    : ready ? <QueryView query={query} fill>{history => period && validHistory(history, equipment, period)
+      ? <HistoryChart {...{ history, itemId, period, reference, trust, m, hwDays }} />
+      : <EmptyState title={m('invalidHistory')} />}</QueryView>
+    : <LoadingBlock />;
   return <div className="flex h-full min-h-0 min-w-0 flex-col overflow-auto break-keep" data-configuration-trend>
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4 py-2">
       <div className="min-w-0">

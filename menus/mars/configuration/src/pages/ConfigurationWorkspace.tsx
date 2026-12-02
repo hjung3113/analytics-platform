@@ -11,6 +11,7 @@ import { MESSAGES } from '../messages';
 import { configurationPanels } from '../panels';
 import { COMPARISON_OPTIONS, HW_TIME_COMPARISON_ID, HW_TIME_PANEL_ID, useHwTimePanels } from './heldTrend';
 import { TrendPanel } from './TrendPanel';
+import { PopulationState, populationBlocked, type Population } from './population';
 
 const { matrix, trend } = configurationPanels;
 const PRESETS: PanelWorkspacePreset[] = [{ id: 'comparison', label: MESSAGES.title, layout: { type: 'group', panels: [matrix.id], active: matrix.id } }];
@@ -18,12 +19,13 @@ const TREND_HEIGHT = 420;
 const TREND_ROW = { row: 'trends' };
 const COMPARISON_ROW = { row: 'hw-time-comparison' };
 
-function HwTimeComparison({ values, time, badge, waiting, reason, follow, close }: {
+function HwTimeComparison({ values, time, badge, waiting, reason, population, follow, close }: {
   values: LinkedMotion | undefined;
   time?: HeldAnalysisSelection;
   badge?: Text;
   waiting: boolean;
   reason: string | null;
+  population: Population;
   follow?: () => void;
   close: () => void;
 }) {
@@ -38,7 +40,8 @@ function HwTimeComparison({ values, time, badge, waiting, reason, follow, close 
     <div className="min-h-0 flex-1">
       {waiting && <LoadingBlock />}
       {!waiting && reason && <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={reason} />}
-      {!waiting && !reason && <HeldAnalysisSelections held={time ? { [COMPARISON_OPTIONS.holdTime.key]: time } : {}}>
+      {!waiting && populationBlocked(population) && <PopulationState population={population} m={m} />}
+      {!waiting && !reason && !populationBlocked(population) && <HeldAnalysisSelections held={time ? { [COMPARISON_OPTIONS.holdTime.key]: time } : {}}>
         <ComparisonLentPanel values={values} />
       </HeldAnalysisSelections>}
     </div>
@@ -84,8 +87,8 @@ function RecipeBack({ id, close, fallback }: { id: string; close: () => void; fa
   return <PanelRecipeBack recipe={recipe} onClose={close} />;
 }
 
-export function ConfigurationWorkspace({ itemId, params, equipment, children }: {
-  itemId: string | null; params: CompareParams; equipment: readonly string[] | null; children: (actions: TrendActions) => ReactNode;
+export function ConfigurationWorkspace({ itemId, params, equipment, population, children }: {
+  itemId: string | null; params: CompareParams; equipment: readonly string[] | null; population: Population; children: (actions: TrendActions) => ReactNode;
 }) {
   const { registry, pageParam, resolveLink, setPage, session, revision, global } = usePlatform();
   const context = useQueryContext();
@@ -102,7 +105,8 @@ export function ConfigurationWorkspace({ itemId, params, equipment, children }: 
   const mappingItem = comparison ? target : hwItem;
   const canMap = mappingItem !== null && registry.has('hw-time');
   const lending = useMenuQuery(configurationLendingEndpoint, { itemId: mappingItem ?? '' }, {
-    enabled: canMap, keepPrevious: true,
+    // The population gate: the lent trend queries only inside the population the matrix accepted.
+    enabled: canMap && population.kind === 'ok', keepPrevious: true,
   });
   const mapping = lending.showingPrevious ? null : lending.response;
   const values = hwTimeTrendBinding(mapping?.outcome === 'ok' ? mapping.data : null);
@@ -116,7 +120,9 @@ export function ConfigurationWorkspace({ itemId, params, equipment, children }: 
   } else if (!mappingReason && values && verdict.reason && verdict.reason.kind !== 'not-registered') {
     reason = tx(verdict.reason.text);
   }
-  const showHwTime = hwItem !== null && verdict.allowed && Boolean(values);
+  const showHwTime = hwItem !== null && population.kind === 'ok' && verdict.allowed && Boolean(values);
+  // Outside the gate the slot stays where the link put it and shows the matrix's precondition or refusal instead of a query.
+  const hwBlocked = hwItem !== null && populationBlocked(population);
   const [explained, setExplained] = useState<string | null>(null);
   const [reveal, setReveal] = useState<{ panelId: string; seq: number; itemId: string; restoreHidden?: boolean; restoreLinked?: boolean } | null>(null);
 
@@ -170,6 +176,12 @@ export function ConfigurationWorkspace({ itemId, params, equipment, children }: 
     hwPanels.closeComparison();
   }
   function lentPanel() {
+    if (hwBlocked) return <div data-configuration-lent-hwtime className="flex h-full min-h-0 min-w-0 flex-col break-keep">
+      <div className="flex shrink-0 justify-end border-b border-border-subtle px-4 py-2">
+        <Button size="icon-sm" variant="ghost" aria-label={m('closeHwTime')} onClick={closeHwTrend}><X className="size-4" /></Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto p-3"><PopulationState population={population} m={m} /></div>
+    </div>;
     if (!verdict.allowed || !values) return null;
     const link = resolveLink('hw-time', {
       global: { from: context.from, to: context.to },
@@ -192,10 +204,10 @@ export function ConfigurationWorkspace({ itemId, params, equipment, children }: 
   ];
   if (itemId) panels.push({
     id: trend.id, title: trend.title, placement: TREND_ROW, preferredHeight: TREND_HEIGHT,
-    render: () => recipeFace(trend.id, <TrendPanel key={itemId} itemId={itemId} params={params} equipment={equipment} close={closeTrend} />),
+    render: () => recipeFace(trend.id, <TrendPanel key={itemId} itemId={itemId} params={params} equipment={equipment} population={population} close={closeTrend} />),
   });
 
-  if (showHwTime) panels.push({
+  if (showHwTime || hwBlocked) panels.push({
     id: HW_TIME_PANEL_ID, title: MESSAGES.hwTimeTrend, placement: TREND_ROW, preferredHeight: TREND_HEIGHT, render: lentPanel,
     // The lent trend writes `hwDays` as `hw-time/trend`, so a chip hover or focus outlines this panel and its tab (#2763 R C7).
     analysisSelectionSourceId: HW_TIME_TREND,
@@ -217,7 +229,7 @@ export function ConfigurationWorkspace({ itemId, params, equipment, children }: 
       id: HW_TIME_COMPARISON_ID, title: MESSAGES.hwTimeComparison, placement: COMPARISON_ROW, preferredHeight: TREND_HEIGHT,
       badge: badge && { description: badge },
       onRemove: closeComparison,
-      render: () => <HwTimeComparison values={values} time={time} badge={badge} waiting={waiting} reason={comparisonReason}
+      render: () => <HwTimeComparison values={values} time={time} badge={badge} waiting={waiting} reason={comparisonReason} population={population}
         follow={comparison.mode === 'follow' ? undefined : hwPanels.follow} close={closeComparison} />,
     });
   }

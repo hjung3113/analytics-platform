@@ -167,7 +167,7 @@ test.describe('Configuration', () => {
       const bounds = await matrixPanel.boundingBox();
       return bounds ? Math.abs(viewport.height - (bounds.y + bounds.height)) : Infinity;
     }).toBeLessThanOrEqual(24);
-    await grid(page).locator('[data-matrix-row="cfg-000000"] [data-matrix-column="identity"]').dblclick();
+    await grid(page).locator('[data-matrix-row="cfg-000000"] [data-matrix-column=":identity"]').dblclick();
     await expect(trend.locator('[data-configuration-numeric]')).toBeVisible();
     await expect(trend.getByRole('img', { name: /^설비별 값/ })).toBeVisible();
     await expect.poll(() => query(page).get('trendItem')).toBe('cfg-000000');
@@ -185,7 +185,7 @@ test.describe('Configuration', () => {
     const more = page.getByRole('dialog', { name: '더보기', exact: true });
     await more.getByRole('group', { name: '배치', exact: true }).getByRole('button', { name: '숨기기', exact: true }).click();
     await expect(trend).toHaveCount(0);
-    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column="identity"]').dblclick();
+    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column=":identity"]').dblclick();
     await expect(trend.locator('[data-lane-scroll]')).toBeVisible();
     const reopenedBounds = await trend.boundingBox();
     const currentPanelBounds = await matrixPanel.boundingBox();
@@ -207,7 +207,7 @@ test.describe('Configuration', () => {
     const trendPanel = workspace.locator('[data-dock-panel="trend"]');
     const row = grid(page).locator('[data-matrix-row^="cfg-"]').nth(10);
     const id = await row.getAttribute('data-matrix-row');
-    await row.locator('[data-matrix-column="identity"]').dblclick();
+    await row.locator('[data-matrix-column=":identity"]').dblclick();
     await expect.poll(() => query(page).get('trendItem')).toBe(id);
     await expect(trendPanel).toBeInViewport({ ratio: 1 });
     // The split gives both panes the same outer height. Their headers have different heights.
@@ -232,7 +232,7 @@ test.describe('Configuration', () => {
   test('the wheel over string lanes that fit scrolls the trend panel (#2518)', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await open(page, '&status=all');
-    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column="identity"]').dblclick();
+    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column=":identity"]').dblclick();
     const trend = page.locator('[data-configuration-trend]');
     const lanes = trend.locator('[data-lane-scroll]');
     await expect(lanes).toBeVisible();
@@ -246,7 +246,7 @@ test.describe('Configuration', () => {
   test('captures and restores the trend item in a saved menu view', async ({ page }, testInfo) => {
     await open(page, '&status=all');
     const trend = page.locator('[data-configuration-trend]');
-    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column="identity"]').dblclick();
+    await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column=":identity"]').dblclick();
     await expect(trend.locator('[data-lane-scroll]')).toBeVisible();
     await saveConfigurationView(page, 'Configuration 추세');
 

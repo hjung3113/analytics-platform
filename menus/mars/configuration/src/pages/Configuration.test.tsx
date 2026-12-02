@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PageFilterField, PanelWorkspaceProps, QueryBarExtension, TreeMatrixProps } from '@ap/components';
 import { encodeFilterParams, parseQuery, buildQuery, emptyGlobal, type MatrixColumn } from '@ap/contracts';
 import { I18nProvider } from '@ap/kernel';
-import { DEFAULT_LEVELS, PAGE_KEYS, SAVED_VIEW_SUPPORT, HW_DAYS_KEY, HW_TREND_ITEM_KEY, TREND_ITEM_KEY, type TreeRow } from '../endpoints';
+import { DEFAULT_LEVELS, LEGACY_EQUIPMENT_KEY, PAGE_KEYS, SAVED_VIEW_SUPPORT, HW_DAYS_KEY, HW_TREND_ITEM_KEY, STRUCTURAL_COLUMN, TREND_ITEM_KEY, type TreeRow } from '../endpoints';
 import { manifests } from '../index';
 import Configuration from './Configuration';
 
@@ -43,7 +43,7 @@ describe('Configuration page', () => {
   it('labels toolbar keys and formats arbitrary history candidates without capturing current values', () => {
     state.page = { mode: 'reference', ref: EQ_A, core: '1', levels: 'category,module', hideSameCols: '1', q: 'Pressure', status: 'all', filter: ['module:eq:PM1'] };
     draw();
-    expect(extension.appliedPageSummary?.map(item => item.key)).toEqual(expect.arrayContaining(PAGE_KEYS.filter(key => key !== TREND_ITEM_KEY && key !== HW_TREND_ITEM_KEY && key !== HW_DAYS_KEY)));
+    expect(extension.appliedPageSummary?.map(item => item.key)).toEqual(expect.arrayContaining(PAGE_KEYS.filter(key => key !== TREND_ITEM_KEY && key !== HW_TREND_ITEM_KEY && key !== HW_DAYS_KEY && key !== LEGACY_EQUIPMENT_KEY)));
     expect(extension.appliedPageSummary?.find(item => item.key === 'levels')?.value).toBe('Category › Module');
     expect(extension.appliedPageSummary?.find(item => item.key === 'mode')?.value).toBe('referenceMode');
     expect(extension.appliedPageSummary?.find(item => item.key === 'hideSameCols')).toEqual({ key: 'hideSameCols', label: '차이 없는 설비 숨기기', value: 'enabled' });
@@ -139,7 +139,7 @@ describe('Configuration page', () => {
   it('wires selected-cell same-value emphasis and keeps selection transient', () => {
     draw(); expect(state.matrix.fill).toBe(true); expect(state.matrix.emphasis).toEqual([]);
     expect(state.matrix.valueOf(leaf, { id: EQ_B } as MatrixColumn)).toBe(125);
-    expect(state.matrix.valueOf(leaf, { id: 'status' } as MatrixColumn)).toBeNull();
+    expect(state.matrix.valueOf(leaf, { id: STRUCTURAL_COLUMN.status } as MatrixColumn)).toBeNull();
     act(() => state.matrix.onSelectCell({ row: leaf.id, column: EQ_B }));
     const button = [...host.querySelectorAll('button')].find(button => button.textContent === '같은 값 강조')!;
     act(() => button.click()); expect(state.matrix.emphasis).toEqual([{ row: leaf.id, match: { kind: 'values', values: [125] } }]);

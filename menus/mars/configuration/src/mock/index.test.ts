@@ -76,6 +76,17 @@ describe('Configuration synthetic matrix', () => {
     expect(expanded.sameColumns).toEqual(all.sameColumns);
     expect(compareTree({ ...params, q: 'no-synthetic-item' }, PHOTO_IDS).sameColumns).toEqual([]);
   });
+  // The stable-text cohort (one ID in three by hash) is what makes hide-same observable; a small population has an unchanged
+  // peer only when it holds such a peer next to the reference.
+  it.each([
+    { units: ['PHOTO0103', 'PHOTO0106'], unchanged: ['PHOTO0106'] },
+    { units: ['PHOTO0103', 'PHOTO0105', 'PHOTO0107'], unchanged: [] },
+  ] as const)('pins the Valve Mode cohort for the small population $units', ({ units, unchanged }) => {
+    const narrow = { ...params, mode: 'reference' as const, ref: units[0], filters: [{ id: 'item', op: 'equals' as const, value: 'Valve Mode' }] };
+    const result = compareTree(narrow, [...units]);
+    expect(result.sameColumns).toEqual([...unchanged]);
+    expect(result.counts.diff > 0).toBe(unchanged.length === 0);
+  });
   it('returns a next/previous difference offset that reveals the leaf in the requested hierarchy', () => {
     const request = { ...params, status: 'review' as const, levels: ['filename', 'module'] };
     const target = navigateTree({ ...request, focus: null, direction: 'next' }, PHOTO_IDS);

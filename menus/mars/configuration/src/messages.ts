@@ -46,6 +46,8 @@ export const MESSAGES = {
   axis: { ko: '보기 축', en: 'View axis' },
   itemAxis: { ko: '항목 기준', en: 'By item' },
   equipmentAxis: { ko: '설비 기준', en: 'By equipment' },
+  legacyEquipment: { ko: '옛 설비 선택', en: 'Former equipment selection' },
+  legacyEquipmentHint: { ko: '옛 설비 선택은 복원할 수 없습니다. 조회바에서 비교 대상을 다시 고르세요.', en: 'The former equipment selection cannot be restored. Choose the comparison targets in the query bar.' },
   axisLimit: { ko: '항목 {count}개 · 최대 {limit}개까지 표시할 수 있습니다. 상태, 검색, 필터 또는 묶음으로 항목을 줄이세요.', en: '{count} items · Up to {limit} can be displayed. Narrow the items by status, search, filter or group.' },
   distribution: { ko: '값 분포', en: 'Value distribution' }, search: { ko: '항목·모듈·파일명 검색', en: 'Search item / module / filename' },
   previous: { ko: '이전 차이', en: 'Previous difference' }, next: { ko: '다음 차이', en: 'Next difference' },

@@ -4,12 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Settings } from 'lucide-react';
 import { contextCapabilities, groupId, menuPermission, spaceId } from '@ap/contracts';
+import { LEGACY_EQUIPMENT_KEY, PAGE_KEYS, SAVED_VIEW_SUPPORT } from '../endpoints';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { createFakeSavedViewStore, settleQueries, testAdapter, testSavedView, testSession, testSpace, useSavedViews, type SavedViews } from '@ap/kernel/testing';
-import { PAGE_KEYS, SAVED_VIEW_SUPPORT } from '../endpoints';
-import { manifests } from '../index';
 import { configurationPanels } from '../panels';
-
+import { manifests } from '../index';
 const EXPECTED_CONTEXT = {
   time: 'apply', roomNames: 'apply', line: 'apply', prcGroup: 'apply', condition: 'apply', selection: 'apply',
 } as const;
@@ -23,8 +22,9 @@ describe('Configuration manifest and saved-view schema (#3485)', () => {
     expect(menu.query).toMatchObject({ mode: 'apply', required: { anyContext: EXPECTED_TARGET_KEYS } });
     expect(SAVED_VIEW_SUPPORT.menuSchemaVersion).toBe(2);
     expect(SAVED_VIEW_SUPPORT.contextKeys).toEqual(EXPECTED_CONTEXT_KEYS);
-    expect(PAGE_KEYS).not.toContain('equipment');
-    expect(menu.pageKeys).not.toContain('equipment');
+    // Declared only so the screen's always-invalid rule reads it and recovery drops it from old links; no condition, panel or view carries it.
+    expect(PAGE_KEYS.filter(key => key === 'equipment')).toEqual([LEGACY_EQUIPMENT_KEY]);
+    expect(menu.pageKeys).toContain(LEGACY_EQUIPMENT_KEY);
     for (const panel of Object.values(configurationPanels)) {
       expect(panel.queryInputs.context).toEqual(EXPECTED_CONTEXT_KEYS);
       expect(panel.queryInputs.page?.map(input => input.key) ?? []).not.toContain('equipment');

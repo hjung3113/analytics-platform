@@ -6,10 +6,10 @@ import {
   configurationExportEndpoint, configurationHistoryEndpoint, configurationLendingEndpoint,
   configurationPivotEndpoint, COLUMN_LIMIT, FILTER_OUTSIDE_CONTEXT, historyPeriod,
   MAX_EQUIPMENT, MIN_EQUIPMENT, REF_OUTSIDE_CONTEXT, ROW_COUNT, TREE_WINDOW, EXPORT_LIMIT,
-  STATUS, isRowId, validEquipment, validLevels, filterSpecs,
+  STATUS, isRowId, parseValueFilterId, validEquipment, validLevels, filterSpecs,
   type CompareParams, type ConfigHistory, type ConfigRow, type ConfigValue, type HistoryParams,
   type PivotParams, type PivotResult, type StatusCounts, type TreeNavigation, type TreeNavigationParams,
-  type TreePage, type TreeParams, type TreeRow,
+  type ConfigurationLending, type TreePage, type TreeParams, type TreeRow,
 } from '../endpoints';
 import { configurationLending, linkedMotionForItem } from './lending';
 
@@ -38,15 +38,28 @@ function hashPair(index: number, id: string): number {
   const mixed = Math.imul(seeded(index) ^ hashEquipmentId(id), 2654435761);
   return (mixed ^ (mixed >>> 15)) >>> 0;
 }
-// A deterministic unchanged text cohort makes the full-result hide-column control observable across any resolved set.
+// Text cohort. A unit with `hash(id) % 3 === 2` never deviates on a text parameter, so the hide-same control has something to
+// hide once the population holds such a unit next to the reference. Guarantee and limits: a population of 2–3 units has an
+// unchanged peer column over a text-item filter (e.g. Valve Mode, reference mode) exactly when a peer is in the cohort — about
+// one ID in three (mock `PHOTO0103`, `PHOTO0106`, `PHOTO0111`, `PHOTO0116` are). Without a cohort peer every peer deviates on
+// some rows and nothing is hidden. The reference is excluded from `sameColumns` by design.
 const isStableTextEquipment = (id: string) => hashEquipmentId(id) % 3 === 2;
 
 export function resolvedEquipmentIds(equipment: readonly Equipment[]): string[] {
-  const ids = [...new Set(equipment.map(row => row.equipmentId))].sort();
-  if (ids.length > MAX_EQUIPMENT) {
-    throw new MockRequestError(`Configuration population has ${ids.length} equipment, over the limit of ${MAX_EQUIPMENT}`, 'too_large');
-  }
-  return ids;
+  return [...new Set(equipment.map(row => row.equipmentId))].sort();
+}
+
+/**
+ * The one population gate of every Configuration endpoint (comparison, detail, export, navigation, history and lending).
+ * Refusal order: page keys → population → comparison.
+ * 1. Page keys (`checkResolvedParams`): an out-of-set or malformed `ref` or value filter is an `error` whatever the population,
+ *    so the client reports the key through invalid-key recovery instead of silently comparing against another unit.
+ * 2. Population: fewer than `MIN_EQUIPMENT` resolved units gets the endpoint's empty reply; more than `MAX_EQUIPMENT` is a
+ *    `too_large` refusal whose message names the limit (`fixed_equipment_limit: count/limit`, read by the shared outcome state).
+ * 3. Only then is a comparison computed: no endpoint answers a population outside 2–20 with value data.
+ */
+function populationGate(ids: readonly string[]): void {
+  if (ids.length > MAX_EQUIPMENT) throw new MockRequestError(`fixed_equipment_limit: ${ids.length}/${MAX_EQUIPMENT}`, 'too_large');
 }
 
 const ANOMALY_WINDOW = 32;
@@ -306,11 +319,18 @@ function checkResolvedParams(params: PivotParams, equipment: readonly string[]) 
   if (params.filters?.length && !validateFilters(params.filters, filterSpecs(equipment)).ok) {
     throw new MockRequestError(FILTER_OUTSIDE_CONTEXT);
   }
+
+}
+/** Entry of every comparison read: keys first, then the population; the caller keeps its own fewer-than-two reply. */
+function comparisonIds(params: PivotParams, equipment: readonly Equipment[]): string[] {
+  const ids = resolvedEquipmentIds(equipment);
+  checkResolvedParams(params, ids);
+  populationGate(ids);
+  return ids;
 }
 
 function pivot(params: PivotParams, equipment: readonly string[]): PivotResult {
   if (equipment.length < MIN_EQUIPMENT) return { over: false, count: 0, equipment: [...equipment], rows: [], columns: [] };
-  checkResolvedParams(params, equipment);
   const scanned = scan(params, equipment, { includeColumnSummary: false });
   const count = scanned.indices.length;
   if (count > COLUMN_LIMIT) return { over: true, count };
@@ -334,7 +354,6 @@ export function compareTree(params: TreeParams, equipment: readonly string[]): T
       sameColumns: [], expanded: ['collapsed'], firstItem: null,
     };
   }
-  checkResolvedParams(params, equipment);
   const plan = treePlan(params, equipment);
   const offset = Math.min(params.offset, Math.max(0, plan.visible.length - 1));
   return {
@@ -351,7 +370,6 @@ export function compareTree(params: TreeParams, equipment: readonly string[]): T
 
 export function navigateTree(params: TreeNavigationParams, equipment: readonly string[]): TreeNavigation {
   if (equipment.length < MIN_EQUIPMENT) return null;
-  checkResolvedParams(params, equipment);
   const plan = treePlan(params, equipment);
   const differences = plan.ordered.filter(index => plan.differences.has(index));
   const anchor = params.focus === null ? -1 : plan.ordered.indexOf(Number(params.focus.slice(4)));
@@ -378,9 +396,9 @@ function filterShapeEquipment(filters: readonly unknown[]): string[] | null {
     if (!filter || typeof filter !== 'object' || typeof (filter as { id?: unknown }).id !== 'string') return null;
     const id = (filter as { id: string }).id;
     if (!id.startsWith('value.')) continue;
-    const match = /^value\.([^.]+)\.(?:number|text)$/.exec(id);
-    if (!match || !isEquipmentId(match[1])) return null;
-    ids.add(match[1]);
+    const field = parseValueFilterId(id);
+    if (!field || !isEquipmentId(field.equipment)) return null;
+    ids.add(field.equipment);
   }
   return [...ids];
 }
@@ -409,7 +427,13 @@ const validHistoryParams = (params: HistoryParams) => typeof params?.itemId === 
 export const configurationMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(configurationLendingEndpoint, { ...syntheticSource,
     validate: ({ params }) => typeof params?.itemId === 'string' && isRowId(params.itemId) ? null : 'Invalid lending request',
-    handle: ({ params }) => configurationLending(params),
+    handle: ({ params, equipment }) => {
+      const ids = resolvedEquipmentIds(equipment);
+      populationGate(ids);
+      if (ids.length < MIN_EQUIPMENT) return null as unknown as ConfigurationLending;
+      return configurationLending(params);
+    },
+    isEmpty: data => data === null,
   }),
   defineMockEndpoint(configurationHistoryEndpoint, { ...syntheticSource,
     validate: ({ params, context }) => validHistoryParams(params) && historyPeriod(context) ? null : 'Invalid history request',
@@ -430,17 +454,16 @@ export const configurationMock: readonly AnyMockEndpoint[] = [
     isEmpty: data => data.series.length === 0,
     provisional: ({ data }) => data.series.some(series => series.points.some(point => point.value === null)),
   }),
-  defineMockEndpoint(configurationPivotEndpoint, { ...syntheticSource, validate: validateComparison, handle: ({ params, equipment }) => pivot(params, resolvedEquipmentIds(equipment)),
+  defineMockEndpoint(configurationPivotEndpoint, { ...syntheticSource, validate: validateComparison, handle: ({ params, equipment }) => pivot(params, comparisonIds(params, equipment)),
     isEmpty: data => data.count === 0, provisional: ({ data }) => !data.over && data.columns.some(item => item.missing || item.notComparable) }),
-  defineMockEndpoint(configurationTreeEndpoint, { ...syntheticSource, validate: validateTree, handle: ({ params, equipment }) => compareTree(params, resolvedEquipmentIds(equipment)),
+  defineMockEndpoint(configurationTreeEndpoint, { ...syntheticSource, validate: validateTree, handle: ({ params, equipment }) => compareTree(params, comparisonIds(params, equipment)),
     isEmpty: data => data.totalItems === 0, provisional: ({ data }) => data.counts.missing > 0 }),
   defineMockEndpoint(configurationTreeNavigationEndpoint, { ...syntheticSource, validate: input => validateTree(input) ?? (['next', 'previous'].includes(input.params.direction) && (input.params.focus === null || typeof input.params.focus === 'string' && isRowId(input.params.focus)) ? null : 'Invalid navigation'),
-    handle: ({ params, equipment }) => navigateTree(params, resolvedEquipmentIds(equipment)) }),
+    handle: ({ params, equipment }) => navigateTree(params, comparisonIds(params, equipment)), isEmpty: data => data === null }),
   defineMockEndpoint(configurationDetailEndpoint, { ...syntheticSource, validate: input => validateTree(input) ?? (typeof input.params.focus === 'string' && isRowId(input.params.focus) ? null : 'Invalid focus'),
     handle: ({ params, equipment }) => {
-      const ids = resolvedEquipmentIds(equipment);
+      const ids = comparisonIds(params, equipment);
       if (ids.length < MIN_EQUIPMENT) return null as unknown as ConfigRow;
-      checkResolvedParams(params, ids);
       const index = Number(params.focus.slice(4));
       if (!scan(params, ids).indices.includes(index)) throw new MockRequestError('Item is outside the filtered result');
       return makeRow(index, params, ids);
@@ -448,9 +471,8 @@ export const configurationMock: readonly AnyMockEndpoint[] = [
     isEmpty: data => !data,
     provisional: ({ data }) => data.missing }),
   defineMockEndpoint(configurationExportEndpoint, { ...syntheticSource, validate: validateTree, handle: ({ params, equipment }) => {
-    const ids = resolvedEquipmentIds(equipment);
+    const ids = comparisonIds(params, equipment);
     if (ids.length < MIN_EQUIPMENT) return [];
-    checkResolvedParams(params, ids);
     const { ordered } = treePlan(params, ids);
     // One extra row lets the mock server apply the declared maxRows without building every row.
     return ordered.slice(0, EXPORT_LIMIT + 1).map(index => makeRow(index, params, ids));

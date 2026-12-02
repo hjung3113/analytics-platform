@@ -9,7 +9,7 @@ import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { createFakeSavedViewStore, registerLentPanel, settleQueries, testAdapter, testMenu, testSavedView, testSession, testSpace, testViewCapabilities, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
 import type { PageFilterField } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { CONFIGURATION_CONTEXT, CONFIGURATION_CONTEXT_KEYS, CONFIGURATION_TARGET_KEYS, configurationDetailEndpoint, configurationExportEndpoint, configurationTreeEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, REF_OUTSIDE_CONTEXT, SAVED_VIEW_SUPPORT, TREE_WINDOW, filterDeclarations, configurationLendingEndpoint, type ConfigHistory, type ConfigurationLending, type HistoryParams, type LendingParams, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
+import { CONFIGURATION_CONTEXT, CONFIGURATION_CONTEXT_KEYS, CONFIGURATION_TARGET_KEYS, configurationDetailEndpoint, configurationExportEndpoint, configurationPivotEndpoint, configurationTreeEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, REF_OUTSIDE_CONTEXT, SAVED_VIEW_SUPPORT, TREE_WINDOW, filterDeclarations, configurationLendingEndpoint, type ConfigHistory, type ConfigurationLending, type HistoryParams, type LendingParams, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
 import { manifests } from '../index';
 import Configuration from './Configuration';
 import { OpenHwTimeLink } from './ConfigurationWorkspace';
@@ -356,43 +356,127 @@ describe('Configuration lifecycle regressions', () => {
     await settleQueries();
     await vi.waitFor(() => expect(host.textContent).toContain('EQ03'));
     expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
-    expect(draft.draft.page.some(([key]) => key === 'equipment')).toBe(false);
+    // Declared only so the always-invalid rule can read it; recovery is what takes it out of the address.
+    expect(new URLSearchParams(window.location.search).get('equipment')).toBe('EQ01,EQ02');
+    expect(host.textContent).toContain('옛 설비 선택');
+    expect(host.textContent).toContain('옛 설비 선택은 복원할 수 없습니다');
     const recover = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('되돌리기') || button.textContent?.includes('초기화'))!;
     expect(recover).toBeDefined();
     await act(async () => recover.click());
     await settleQueries();
+    // The legacy key is refused first; with it gone, the first comparison read refuses the stale reference on its own.
+    expect(new URLSearchParams(window.location.search).has('equipment')).toBe(false);
+    await vi.waitFor(() => expect(host.textContent).toContain('EQ03'));
+    expect(host.textContent).not.toContain('옛 설비 선택');
+    expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent?.includes('되돌리기') || button.textContent?.includes('초기화'))!.click());
+    await settleQueries();
     await vi.waitFor(() => expect(host.querySelector('[data-matrix-viewport]')).not.toBeNull());
     expect(new URLSearchParams(window.location.search).has('ref')).toBe(false);
-    expect(draft.draft.page.some(([key]) => key === 'equipment')).toBe(false);
+    expect(new URLSearchParams(window.location.search).has('equipment')).toBe(false);
+    expect(menuQuery.mock.calls.flatMap(([request]) => Object.keys(request.params ?? {}))).not.toContain('equipment');
     expect(menuQuery.mock.calls.at(-1)?.[0].params).not.toHaveProperty('eq');
     const headers = [...host.querySelectorAll('[role="columnheader"]')].map(node => node.textContent);
     expect(headers[2]).toContain('PHOTO0103');
     expect(headers[2]).toContain('기준');
   });
-  it('shows empty guidance for fewer than 2 resolved units and too_large for over 20 units (#3485)', async () => {
-    window.history.replaceState(null, '', '/mars/configuration?v=1&scopeId=MEM&selectedEquipmentIds=PHOTO0103&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all');
+  const LEGACY = 'equipment=EQ01,EQ02';
+  const BASE = '/mars/configuration?v=1&scopeId=MEM';
+  const PERIOD_QUERY = '&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all';
+  it.each([
+    { shape: 'with a target and no ref', query: `${PERIOD_QUERY}&roomNames=PHOTO&${LEGACY}`, after: 'matrix' },
+    { shape: 'with a target and a stale ref', query: `${PERIOD_QUERY}&roomNames=PHOTO&${LEGACY}&mode=reference&ref=EQ03`, after: '옛 설비 선택은' },
+    { shape: 'without a target', query: `&${LEGACY}`, after: '아직 조회하지 않았습니다' },
+  ])('rejects the legacy equipment key of an old link $shape: invalid-key notice, then gone from the address', async ({ query, after }) => {
+    window.history.replaceState(null, '', `${BASE}${query}`);
+    const requests = await mountAnswering(vi.fn(async ({ params: query, context }: { endpoint: string; params: unknown; context?: Partial<GlobalContext> }) => ok(windowPage(query as TreeParams, 3, resolvedFor(context)))));
+    await vi.waitFor(() => expect(host.textContent).toContain('옛 설비 선택은 복원할 수 없습니다'));
+    expect(host.textContent).toContain('옛 설비 선택 “EQ01,EQ02”');
+    expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
+    expect(requests).not.toHaveBeenCalled();
+    const recover = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('되돌리기') || button.textContent?.includes('초기화'))!;
+    expect(recover).toBeDefined();
+    await act(async () => recover.click());
+    await settleQueries();
+    expect(new URLSearchParams(window.location.search).has('equipment')).toBe(false);
+    if (after === '옛 설비 선택은') {
+      // The stale reference is refused next, on its own; nothing compares against another unit meanwhile.
+      await vi.waitFor(() => expect(host.textContent).toContain('EQ03'));
+      expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
+      expect(host.textContent).not.toContain('옛 설비 선택');
+      return;
+    }
+    if (after === 'matrix') await vi.waitFor(() => expect(host.querySelector('[data-matrix-viewport]')).not.toBeNull());
+    else await vi.waitFor(() => expect(host.textContent).toContain(after));
+    expect(host.textContent).not.toContain('옛 설비 선택');
+    expect(requests.mock.calls.flatMap(([request]) => Object.keys(request.params ?? {}))).not.toContain('equipment');
+  });
+  const ONE_UNIT_PAGE = { equipment: ['PHOTO0103'], nodes: [], offset: 0, totalVisible: 0, totalItems: 0, expanded: ['collapsed'], sameColumns: [], firstItem: null, counts: { all: 0, review: 0, diff: 0, violation: 0, missing: 0 } };
+  const TOO_LARGE = { outcome: 'too_large' as const, data: null, assessments: [], trust: null, correlationId: 'too-large', message: 'fixed_equipment_limit: 22/20' };
+  const buttonNamed = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label);
+  /** Mounts with every endpoint answering through `answer`; nothing waits for the matrix. Returns the request spy. */
+  async function mountAnswering(answer: (request: { endpoint: string; params: unknown; context?: Partial<GlobalContext> }) => Promise<ApiResponse<unknown>>) {
+    const menuQuery = vi.fn(answer);
     const session = testSession(['analytics:view']);
-    const oneAdapter = testAdapter({
-      session: () => session,
-      menuQuery: vi.fn(async () => ({
-        ...ok({ equipment: ['PHOTO0103'], nodes: [], offset: 0, totalVisible: 0, totalItems: 0, expanded: ['collapsed'], sameColumns: [], firstItem: null, counts: { all: 0, review: 0, diff: 0, missing: 0, violation: 0 } }),
-        outcome: 'empty' as const,
-      })),
-    });
-    await act(async () => root.render(<I18nProvider><PlatformProvider adapter={oneAdapter} registry={registry}><Configuration /></PlatformProvider></I18nProvider>));
+    const adapter = testAdapter({ session: () => session, menuQuery });
+    await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Configuration /></PlatformProvider></I18nProvider>));
+    await settleQueries();
+    return menuQuery;
+  }
+  it.each(['', '&axis=equipment'])('shows fewer than two units as a precondition on the %s axis: no comparison counts, no zero-result wording', async axis => {
+    window.history.replaceState(null, '', `${BASE}&selectedEquipmentIds=PHOTO0103${PERIOD_QUERY}${axis}`);
+    const requests = vi.fn(async (_request: { endpoint: string }) => ({ ...ok(ONE_UNIT_PAGE), outcome: 'empty' as const }));
+    const session = testSession(['analytics:view']);
+    const adapter = testAdapter({ session: () => session, menuQuery: requests });
+    await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Configuration /></PlatformProvider></I18nProvider>));
     await settleQueries();
     await vi.waitFor(() => expect(host.textContent).toContain('설비를 2대 이상 선택하세요'));
-
-    act(() => root.unmount());
-    root = createRoot(host);
-    window.history.replaceState(null, '', '/mars/configuration?v=1&scopeId=MEM&roomNames=PHOTO&roomNames=ETCH&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all');
-    const largeAdapter = testAdapter({
-      session: () => session,
-      menuQuery: vi.fn(async () => ({ outcome: 'too_large' as const, data: null, assessments: [], trust: null, correlationId: 'too-large', message: 'over 20' })),
-    });
-    await act(async () => root.render(<I18nProvider><PlatformProvider adapter={largeAdapter} registry={registry}><Configuration /></PlatformProvider></I18nProvider>));
-    await settleQueries();
+    expect(host.textContent).not.toContain('확인 필요 0');
+    expect(host.textContent).not.toContain('결과가 0건');
+    expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
+    expect(buttonNamed('조건 열기')).toBeDefined();
+    expect(requests.mock.calls.map(([request]) => request.endpoint)).toEqual(axis ? [configurationTreeEndpoint.id, configurationPivotEndpoint.id] : [configurationTreeEndpoint.id]);
+  });
+  it('names the limit of an over-20 refusal and keeps the way back to the conditions', async () => {
+    window.history.replaceState(null, '', `${BASE}&roomNames=PHOTO&roomNames=ETCH${PERIOD_QUERY}`);
+    await mountAnswering(async () => TOO_LARGE);
     await vi.waitFor(() => expect(host.textContent).toContain('조회 범위가 너무 큽니다'));
+    expect(host.textContent).toContain('최대 20대');
+    expect(host.textContent).toContain('22대');
+  });
+  it('keeps a real zero-result search distinguishable from the precondition', async () => {
+    window.history.replaceState(null, '', `${BASE}&selectedEquipmentIds=PHOTO0103&selectedEquipmentIds=PHOTO0105${PERIOD_QUERY}&q=not-a-synthetic-item`);
+    const requests = vi.fn(async () => ({ ...ok({ ...ONE_UNIT_PAGE, equipment: ['PHOTO0103', 'PHOTO0105'] }), outcome: 'empty' as const }));
+    const session = testSession(['analytics:view']);
+    const adapter = testAdapter({ session: () => session, menuQuery: requests });
+    await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Configuration /></PlatformProvider></I18nProvider>));
+    await vi.waitFor(() => expect(host.textContent).toContain('조건에 맞는 결과가 없습니다'));
+    expect(host.textContent).not.toContain('설비를 2대 이상 선택하세요');
+  });
+  it.each([
+    { name: 'fewer than two units', answer: async () => ({ ...ok(ONE_UNIT_PAGE), outcome: 'empty' as const }), shown: '설비를 2대 이상 선택하세요' },
+    { name: 'over twenty units', answer: async () => TOO_LARGE, shown: '최대 20대' },
+  ])('runs no lent trend, comparison or history query outside the population gate ($name) and shows the same state in each panel', async ({ answer, shown }) => {
+    window.history.replaceState(null, '', `${BASE}&selectedEquipmentIds=PHOTO0103${PERIOD_QUERY}&trendItem=cfg-000000&hwTrendItem=cfg-000000`);
+    const requests = await mountAnswering(answer);
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-trend]')?.textContent).toContain(shown));
+    expect(host.querySelector('[data-configuration-lent-hwtime]')?.textContent).toContain(shown);
+    expect(host.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+    expect(requests.mock.calls.map(([request]) => request.endpoint)).toEqual([configurationTreeEndpoint.id]);
+  });
+  it('renders equipment IDs that spell the structural column names beside the structural columns', async () => {
+    const units = ['identity', 'status', 'PHOTO0103'];
+    window.history.replaceState(null, '', `${BASE}&selectedEquipmentIds=identity&selectedEquipmentIds=status&selectedEquipmentIds=PHOTO0103${PERIOD_QUERY}`);
+    await mount(vi.fn(async ({ params: query }: { endpoint: string; params: unknown }) => ok(windowPage(query as TreeParams, 3, units))));
+    const headers = [...host.querySelectorAll('[role="columnheader"]')].map(node => node.textContent);
+    expect(headers.slice(2)).toEqual(['identity', 'status', 'PHOTO0103']);
+    expect(headers[0]).toContain('Module / Category / Item / Filename');
+    const statusCell = host.querySelector<HTMLElement>('[data-matrix-row="cfg-000000"] [data-matrix-column="status"]')!;
+    expect(statusCell.textContent).toBe('120');
+    await act(async () => statusCell.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await settleQueries();
+    expect(statusCell.getAttribute('aria-selected')).toBe('true');
+    expect(host.querySelector('[data-matrix-row="cfg-000000"] [data-matrix-column=":status"]')?.textContent).toContain('차이');
   });
 });
 
@@ -442,7 +526,7 @@ describe('Configuration item drawer follows the selection (#2525)', () => {
   it('closes the drawer when a group row is selected, so «이력» never opens a group', async () => {
     await mountDrawer();
     await openDrawer();
-    act(() => cell('group:PM1', 'identity').focus());
+    act(() => cell('group:PM1', ':identity').focus());
     await settleQueries();
     expect(slot().textContent).not.toContain('비교 상세');
     expect(button('추세 열기')).toBeUndefined();
@@ -462,7 +546,7 @@ describe('Configuration trend workspace', () => {
   afterEach(() => vi.restoreAllMocks());
   const trend = () => host.querySelector('[data-configuration-trend]');
   const currentTrend = () => new URLSearchParams(window.location.search).get('trendItem');
-  const leaf = () => host.querySelector<HTMLElement>('[data-matrix-row="cfg-000000"] [data-matrix-column="identity"]')!;
+  const leaf = () => host.querySelector<HTMLElement>('[data-matrix-row="cfg-000000"] [data-matrix-column=":identity"]')!;
   function mountTrend() {
     return mount(vi.fn(async ({ endpoint, params: query, context }: { endpoint: string; params: unknown; context?: Partial<GlobalContext> }) => {
       if (endpoint !== 'configuration.history') return ok(windowPage(query as TreeParams, 3, resolvedFor(context)));

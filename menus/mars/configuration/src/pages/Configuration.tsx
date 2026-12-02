@@ -5,11 +5,13 @@ import { encodeFilterParams, formatNumber, isEquipmentId, type ColumnFilter, typ
 import { formatSummaryTime, useI18n, useMenuFetch, useMenuQuery, useMessages, usePlatform, useQueryDraft, type QueryDraft, type QueryState } from '@ap/kernel';
 import { DataTrustIndicator, DetailDrawer, FilterLine, MatrixEmphasisBar, MatrixLevelOrder, MatrixToneLegend, PageFilterBar, PageKeyWarning, PlatformPage, QueryView, TreeMatrix, WorkbookRefusal, sameValueRule, usePageKeyRules, useWorkbookExport, useTableFilterDeclaration, type PageFilterField } from '@ap/components';
 import { Button, Checkbox, FieldList, FieldRow, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadgeFrame, ToggleGroup, ToggleGroupItem, cn } from '@ap/ui';
-import { AXIS_KEY, COLUMN_LIMIT, CONFIGURATION_TARGET_KEYS, EQUIPMENT_AXIS, FILTER_OUTSIDE_CONTEXT, MIN_EQUIPMENT, REF_OUTSIDE_CONTEXT, configurationPivotEndpoint, configurationDetailEndpoint, configurationExportEndpoint, configurationTreeEndpoint, configurationTreeNavigationEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, LEVELS, STATUS, HW_TREND_CLOSED, HW_TREND_ITEM_KEY, TREND_ITEM_KEY, TREE_WINDOW, filterDeclarations, filterEquipmentIds, isRowId, readFilters, validLevels, type CompareParams, type CompareStatus, type ConfigRow, type PivotParams, type PivotResult, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
+import { AXIS_KEY, COLUMN_LIMIT, EQUIPMENT_AXIS, FILTER_OUTSIDE_CONTEXT, LEGACY_EQUIPMENT_KEY, MIN_EQUIPMENT, REF_OUTSIDE_CONTEXT, STRUCTURAL_COLUMN, configurationPivotEndpoint, configurationDetailEndpoint, configurationExportEndpoint, configurationTreeEndpoint, configurationTreeNavigationEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, LEVELS, STATUS, HW_TREND_CLOSED, HW_TREND_ITEM_KEY, TREND_ITEM_KEY, TREE_WINDOW, filterDeclarations, filterEquipmentIds, isRowId, readFilters, validLevels, type CompareParams, type CompareStatus, type ConfigRow, type PivotParams, type PivotResult, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
 import { MESSAGES } from '../messages';
 import { ConfigurationWorkspace, type TrendActions } from './ConfigurationWorkspace';
 import { EquipmentAxisTable, itemFromEquipment, validEquipmentResult } from './EquipmentAxisTable';
 import { distribution, distributionText, PrimaryChip, RowStatus, valueMeaning, valueTone, type Message } from './comparison';
+import { referenceOutsideSet } from './draft-guard';
+import { PopulationState, populationBlocked, populationOf, type Population } from './population';
 
 const SEGMENTS = ['bg-chart-series-1', 'bg-chart-series-2', 'bg-chart-series-3', 'bg-chart-series-4'];
 function conditionParams(page: readonly Pair[]): CompareParams {
@@ -196,12 +198,13 @@ function useItemAxisTools(owner: string, conditions: string, swapped: boolean) {
 }
 
 const valueOf = (node: TreeRow, column: MatrixColumn) => node.item?.values[column.id]?.value ?? null;
-function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, contextKey, rawFiltersKey, onResolved, onRejectedRef, onRejectedFilters, m, openTrend, followSelection, reason, matrixRoot }: {
+function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, contextKey, rawFiltersKey, onResolved, onRejectedRef, onRejectedFilters, onPopulation, m, openTrend, followSelection, reason, matrixRoot }: {
   params: PivotParams; swapped: boolean; hideSame: boolean; itemTools: ReturnType<typeof useItemAxisTools>;
   resolvedEquipment: readonly string[] | null; contextKey: string; rawFiltersKey: string;
   onResolved: (contextKey: string, equipment: string[]) => void;
   onRejectedRef: (contextKey: string, ref: string) => void;
   onRejectedFilters: (contextKey: string, rawFiltersKey: string) => void;
+  onPopulation: (contextKey: string, population: Population) => void;
   m: Message;
 } & TrendActions) {
   const { lang } = useI18n();
@@ -271,6 +274,13 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, c
       onRejectedFilters(contextKey, rawFiltersKey);
     }
   }, [contextKey, onRejectedFilters, onRejectedRef, onResolved, params.ref, pivotQuery.response, query.showingPrevious, rawFiltersKey, response, swapped]);
+  // The matrix answer is the one client path of the population gate: the workspace's other panels follow it.
+  const population = populationOf(query.showingPrevious ? undefined : response, Boolean(params.q || params.filters?.length));
+  const tooLarge = population.kind === 'too_large' ? population.response : null;
+  useEffect(() => {
+    onPopulation(contextKey, population);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `population` is rebuilt each render; its kind and refusal identify it.
+  }, [contextKey, onPopulation, population.kind, tooLarge]);
   const resolved = useMemo(
     () => result?.equipment ?? equipmentResult?.equipment ?? resolvedEquipment ?? [],
     [result?.equipment, equipmentResult?.equipment, resolvedEquipment],
@@ -289,10 +299,10 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, c
   const shown = drawer && (loadedDetail ?? selectedItem ?? drawer);
   const equipment = params.mode === 'reference' && effectiveRef ? [effectiveRef, ...resolved.filter(id => id !== effectiveRef)] : resolved;
   const columns: MatrixColumn[] = [
-    { id: 'identity', label: m('identity'), width: 'identity', pin: 'left' },
-    { id: 'status', label: m('status'), width: 'compact', pin: 'left' },
+    { id: STRUCTURAL_COLUMN.identity, label: m('identity'), width: 'identity', pin: 'left' },
+    { id: STRUCTURAL_COLUMN.status, label: m('status'), width: 'compact', pin: 'left' },
     ...equipment.map(id => ({ id, label: id, headerNote: params.mode === 'reference' && id === effectiveRef ? m('reference') : undefined, width: 'value' as const, pin: params.mode === 'reference' && id === effectiveRef ? 'left' as const : undefined })),
-    ...(grouped ? [{ id: 'distribution', label: m('distribution'), width: 'wide' as const }] : []),
+    ...(grouped ? [{ id: STRUCTURAL_COLUMN.distribution, label: m('distribution'), width: 'wide' as const }] : []),
   ];
   // Every field is toolbar-only (`column: false`): the matrix has no table columns to host a filter editor.
   const toolbarFields = useMemo(() => filterDeclarations(resolved).map(field => ({ ...field, column: false, label: 'valueKind' in field ? m(field.valueKind === 'number' ? 'numberFilter' : 'textFilter', { eq: field.label }) : field.label })), [resolved, m]);
@@ -311,22 +321,19 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, c
     } catch { if (!controller.signal.aborted) setNav(current => ({ ...current, kind: 'error' })); } // Failure is visible; no empty destination is substituted.
   };
   const renderCell = (row: TreeRow, column: MatrixColumn) => {
-    if (column.id === 'identity') return <><span className="min-w-0 truncate" title={row.label}>{row.label}</span>{row.item?.coreKnown && <PrimaryChip>CORE</PrimaryChip>}{row.item && <span className="ml-auto truncate text-xs text-text-muted" title={row.item.filename}>{row.item.filename}</span>}{!row.item && <span className="ml-auto text-xs text-text-muted">{m('groupDifferences', { count: row.differences })}</span>}</>;
-    if (column.id === 'status') return row.item ? <RowStatus row={row.item} m={m} /> : <PrimaryChip>{m('diff')} {row.differences}</PrimaryChip>;
+    if (column.id === STRUCTURAL_COLUMN.identity) return <><span className="min-w-0 truncate" title={row.label}>{row.label}</span>{row.item?.coreKnown && <PrimaryChip>CORE</PrimaryChip>}{row.item && <span className="ml-auto truncate text-xs text-text-muted" title={row.item.filename}>{row.item.filename}</span>}{!row.item && <span className="ml-auto text-xs text-text-muted">{m('groupDifferences', { count: row.differences })}</span>}</>;
+    if (column.id === STRUCTURAL_COLUMN.status) return row.item ? <RowStatus row={row.item} m={m} /> : <PrimaryChip>{m('diff')} {row.differences}</PrimaryChip>;
     if (!row.item) return null;
-    if (column.id === 'distribution') return <span className="truncate t-mono" title={distributionText(row.item, m)}>{distributionText(row.item, m)}</span>;
+    if (column.id === STRUCTURAL_COLUMN.distribution) return <span className="truncate t-mono" title={distributionText(row.item, m)}>{distributionText(row.item, m)}</span>;
     return <span className="t-mono" aria-label={`${valueOf(row, column) ?? '—'} · ${m(valueMeaning(row.item, column.id, params, resolved))}`}>{valueOf(row, column) ?? '—'}</span>;
   };
   const selectStatus = (status: CompareStatus) => setPage({ status: status === 'review' ? null : status });
   const filters = (next: ColumnFilter[]) => setPage({ filter: encodeFilterParams(next) });
   const same = hideSame ? result?.sameColumns ?? [] : [];
   const hiddenColumns = [...new Set([...hidden, ...same, ...(grouped ? resolved : [])])].filter(id => !(params.mode === 'reference' && id === effectiveRef));
-  const treeTooFew = response?.outcome === 'empty' && (response.data ? response.data.equipment.length < MIN_EQUIPMENT : !params.filters?.length && !params.q);
-  const pivotData = equipmentView.response?.data;
-  const pivotTooFew = equipmentView.response?.outcome === 'empty' && (pivotData && !pivotData.over ? pivotData.equipment.length < MIN_EQUIPMENT : !params.filters?.length && !params.q);
   return <div ref={matrixRoot} className="flex h-full min-h-0 min-w-0 flex-col break-keep">
     <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-2 py-1" data-configuration-toolbar>
-      {(result || swapped) && <Summary data={result} status={params.status} select={selectStatus} m={m} />}
+      {(result || swapped) && <Summary data={population.kind === 'too_few' ? null : result} status={params.status} select={selectStatus} m={m} />}
       {response && <DataTrustIndicator trust={response.trust} assessments={response.assessments} compact />}
       <ToggleGroup type="single" appearance="filter" size="sm" aria-label={m('axis')} value={swapped ? EQUIPMENT_AXIS : 'item'}
         onValueChange={value => { if (value) setPage({ [AXIS_KEY]: value === EQUIPMENT_AXIS ? EQUIPMENT_AXIS : null }); }}>
@@ -347,27 +354,25 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, c
           if (exported.outcome !== 'ok' && exported.outcome !== 'empty') throw new WorkbookRefusal({ ...exported, outcome: exported.outcome });
           if (!exported.data) throw new Error('Missing export rows');
           const shown = columns.filter(column => !hiddenColumns.includes(column.id));
-          return [{ name: m('title'), header: shown.map(column => column.label), rows: exported.data.map(row => shown.map(column => { if (column.id === 'identity') return row.key; if (column.id === 'status') return [row.diff && m('diff'), row.violation && m('violation'), row.missing && m('missing'), row.notComparable && m('not-comparable')].filter(Boolean).join(' · ') || m('equal'); if (column.id === 'distribution') return distributionText(row, m); return row.values[column.id]?.value ?? null; })) }];
+          return [{ name: m('title'), header: shown.map(column => column.label), rows: exported.data.map(row => shown.map(column => { if (column.id === STRUCTURAL_COLUMN.identity) return row.key; if (column.id === STRUCTURAL_COLUMN.status) return [row.diff && m('diff'), row.violation && m('violation'), row.missing && m('missing'), row.notComparable && m('not-comparable')].filter(Boolean).join(' · ') || m('equal'); if (column.id === STRUCTURAL_COLUMN.distribution) return distributionText(row, m); return row.values[column.id]?.value ?? null; })) }];
         }, { fileName: 'configuration', trust: response?.trust ?? null });
         if (outcome === 'failed' || outcome === 'too-large' || outcome === 'refused') setExportError(true);
       }}><Download className="size-4" /></Button></>}
 
     </div>
-    {swapped && <QueryView query={equipmentView} fill emptyAction={pivotTooFew
-      ? <p className="text-xs text-text-secondary">{m('chooseEquipment')}</p>
-      : <Button variant="secondary" onClick={() => filters([])}>{m('clear')}</Button>}>{data => data.over
+    {populationBlocked(population) ? <PopulationState population={population} m={m} retry={query.refetch} />
+      : swapped && <QueryView query={equipmentView} fill emptyAction={<Button variant="secondary" onClick={() => filters([])}>{m('clear')}</Button>}>{data => data.over
       ? <p role="status" className="break-keep px-4 py-12 text-center text-sm">{m('axisLimit', { count: formatNumber(data.count, lang), limit: COLUMN_LIMIT })}</p>
       : <EquipmentAxisTable data={data} params={params} selection={selection} selectedItem={pivotItem} m={m} openTrend={openTrend}
           onSelect={selectEquipmentCell} trendReason={reason} openDetail={() => setDrawer(pivotItem)} />}
     </QueryView>}
-    {!swapped && <QueryView query={query} fill emptyAction={treeTooFew
-      ? <p className="text-xs text-text-secondary">{m('chooseEquipment')}</p>
-      : <div className="space-y-2"><Button variant="secondary" onClick={() => filters([])}>{m('clear')}</Button></div>}>{result => {
+    {!swapped && (populationBlocked(population) ? <PopulationState population={population} m={m} retry={query.refetch} />
+      : <QueryView query={query} fill emptyAction={<div className="space-y-2"><Button variant="secondary" onClick={() => filters([])}>{m('clear')}</Button></div>}>{result => {
       const selected = result.nodes.find(row => row.id === selectedId);
       const generation = JSON.stringify([params, result.expanded]);
       return <>
         <div className="px-2"><MatrixEmphasisBar emphasis={emphasis} onEmphasisChange={setEmphasis} onlyMatchingColumns={onlyMatching} onOnlyMatchingColumnsChange={setOnlyMatching} rowLabel={id => result.nodes.find(row => row.id === id)?.label ?? id} label={count => m('emphasisCount', { count })} onlyMatchingLabel={m('onlyMatching')} /></div>
-        <TreeMatrix fill keepSelectionInView nodes={result.nodes} columns={columns} identityColumn="identity" label={m('title')} offset={result.offset} totalVisible={result.totalVisible} windowSize={TREE_WINDOW}
+        <TreeMatrix fill keepSelectionInView nodes={result.nodes} columns={columns} identityColumn={STRUCTURAL_COLUMN.identity} label={m('title')} offset={result.offset} totalVisible={result.totalVisible} windowSize={TREE_WINDOW}
           renderCell={renderCell} valueOf={valueOf} selectedCell={selection} onSelectCell={cell => { if (staleSearch) return; request.current?.abort(); setNav({ kind: 'idle', ordinal: null }); setSelection(cell); const item = result.nodes.find(row => row.id === cell.row)?.item ?? null; followSelection(cell.row, item?.linkedMotion); setDrawer(current => current && item); }} onActivate={staleSearch ? undefined : node => { if (node.item) openTrend(node.id, node.item.linkedMotion); }} activateOn="doubleClick"
           onToggle={id => { if (staleSearch) return; request.current?.abort(); setSelection(null); setSelectedPath(null); setDrawer(null); setEmphasis([]); setOnlyMatching(false); setNav({ kind: 'idle', ordinal: null }); const next = new Set(result.expanded.filter(value => value !== 'collapsed')); if (next.has(id)) next.delete(id); else next.add(id); setWindow({ expanded: next.size ? [...next] : ['collapsed'], offset: 0, reveal: null }); }}
           onWindowChange={offset => { if (!staleSearch) setWindow(current => ({ ...current, offset, reveal: null })); }} reveal={window.reveal} hiddenColumns={hiddenColumns} busy={query.status === 'loading' || query.status === 'refreshing'} generation={generation}
@@ -383,7 +388,7 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, c
           <Button variant="ghost" size="toolbar" disabled={staleSearch || !selected?.item} onClick={() => { if (selected?.item) setDrawer(selected.item); }}>{m('openSelected')}<ChevronRight className="size-3" /></Button>
         </div>
       </>;
-    }}</QueryView>}
+    }}</QueryView>)}
     {nav.kind === 'error' && <span role="status">{m('navigationError')}</span>}{exportError && <span role="status">{m('exportFailed')} {m('exportLimit', { count: formatNumber(EXPORT_LIMIT, lang) })}</span>}
     {shown && <ItemDrawer row={shown} detail={detail} eq={eq} params={params} equipment={resolved} m={m} close={() => setDrawer(null)} openTrend={() => { setDrawer(null); openTrend(shown.id, shown.linkedMotion); }} />}
   </div>;
@@ -394,44 +399,48 @@ type ContextResolution = {
   equipment: string[] | null;
   rejectedRef: string | null;
   rejectedFilters: string | null;
+  population: Population;
 };
+const unsettled = (contextKey: string): ContextResolution => ({ contextKey, equipment: null, rejectedRef: null, rejectedFilters: null, population: { kind: 'unknown' } });
 
 export default function Configuration() {
   const m = useMessages(MESSAGES);
   const { page, pageParam, pageParams, session, revision, global } = usePlatform();
   const query = useQueryDraft();
   const contextKey = JSON.stringify([session.user.id, revision, global]);
-  const [resolution, setResolution] = useState<ContextResolution>({
-    contextKey, equipment: null, rejectedRef: null, rejectedFilters: null,
-  });
-  const activeResolution = resolution.contextKey === contextKey
-    ? resolution
-    : { contextKey, equipment: null, rejectedRef: null, rejectedFilters: null };
+  const [resolution, setResolution] = useState<ContextResolution>(() => unsettled(contextKey));
+  // A resolution belongs to one applied Context; another one starts unsettled.
+  const activeResolution = resolution.contextKey === contextKey ? resolution : unsettled(contextKey);
   const resolvedEquipment = activeResolution.equipment;
   const onResolved = useCallback((key: string, equipment: string[]) => {
     setResolution(current => {
-      const base = current.contextKey === key ? current : { contextKey: key, equipment: null, rejectedRef: null, rejectedFilters: null };
+      const base = current.contextKey === key ? current : unsettled(key);
       if (base.equipment && base.equipment.length === equipment.length && base.equipment.every((id, index) => id === equipment[index])) return current;
       return { ...base, equipment };
     });
   }, []);
   const onRejectedRef = useCallback((key: string, ref: string) => {
     setResolution(current => {
-      const base = current.contextKey === key ? current : { contextKey: key, equipment: null, rejectedRef: null, rejectedFilters: null };
+      const base = current.contextKey === key ? current : unsettled(key);
       return base.rejectedRef === ref ? current : { ...base, rejectedRef: ref };
     });
   }, []);
   const onRejectedFilters = useCallback((key: string, filtersKey: string) => {
     setResolution(current => {
-      const base = current.contextKey === key ? current : { contextKey: key, equipment: null, rejectedRef: null, rejectedFilters: null };
+      const base = current.contextKey === key ? current : unsettled(key);
       return base.rejectedFilters === filtersKey ? current : { ...base, rejectedFilters: filtersKey };
     });
   }, []);
-  const draft = conditionParams(query.draft.page);
-  const targetDirty = query.dirty.some(key => (CONFIGURATION_TARGET_KEYS as readonly string[]).includes(key));
+  const onPopulation = useCallback((key: string, population: Population) => {
+    setResolution(current => {
+      const base = current.contextKey === key ? current : unsettled(key);
+      const settled = base.population;
+      if (settled.kind === population.kind && (population.kind !== 'too_large' || (settled.kind === 'too_large' && settled.response === population.response))) return current;
+      return { ...base, population };
+    });
+  }, []);
   const issues = [];
-  if (!targetDirty && draft.mode === 'reference' && draft.ref !== undefined
-    && resolvedEquipment !== null && resolvedEquipment.length >= MIN_EQUIPMENT && !resolvedEquipment.includes(draft.ref)) {
+  if (referenceOutsideSet({ page: query.draft.page, dirty: query.dirty, resolved: resolvedEquipment })) {
     issues.push({ key: 'ref', label: m('referenceEquipment'), reason: m('referenceRequired') });
   }
   const historyPageSummary = useCallback((_global: GlobalContext, candidate: readonly Pair[]) => summaryFor(candidate, m), [m]);
@@ -453,6 +462,8 @@ export default function Configuration() {
     return { ...conditions, levels, filters: parsedFilters.ok ? parsedFilters.filters : [] };
   }, [page, levels, parsedFilters]);
   const validation = usePageKeyRules([
+    // Always invalid: the retired equipment selection of old links is dropped through recovery, never migrated (#3485).
+    { key: LEGACY_EQUIPMENT_KEY, label: MESSAGES.legacyEquipment, valid: () => false },
     { key: AXIS_KEY, label: MESSAGES.axis, valid: raw => raw === EQUIPMENT_AXIS },
     { key: 'mode', label: MESSAGES.compareMode, valid: raw => raw === 'all' || raw === 'reference' },
     {
@@ -472,11 +483,13 @@ export default function Configuration() {
   const identity = JSON.stringify([{ ...params, q: undefined }, session.user.id, revision, global]);
   const tools = useItemAxisTools(JSON.stringify([session.user.id, revision, global.scopeId]), JSON.stringify([identity, params.q]), swapped);
   let content;
-  if (validation.invalid) content = <PageKeyWarning sentences={validation.sentences} onRecover={validation.recover} />;
-  else content = <ConfigurationWorkspace itemId={trendItem} params={params} equipment={resolvedEquipment}>
+  if (validation.invalid) {
+    const sentences = validation.badKeys.includes(LEGACY_EQUIPMENT_KEY) ? [...validation.sentences, m('legacyEquipmentHint')] : validation.sentences;
+    content = <PageKeyWarning sentences={sentences} onRecover={validation.recover} />;
+  } else content = <ConfigurationWorkspace itemId={trendItem} params={params} equipment={resolvedEquipment} population={activeResolution.population}>
     {actions => <Comparison key={`matrix:${identity}`} params={params} swapped={swapped} hideSame={pageParam('hideSameCols') === '1'} itemTools={tools}
       resolvedEquipment={resolvedEquipment} contextKey={contextKey} rawFiltersKey={rawFiltersKey}
-      onResolved={onResolved} onRejectedRef={onRejectedRef} onRejectedFilters={onRejectedFilters} m={m} {...actions} />}
+      onResolved={onResolved} onRejectedRef={onRejectedRef} onRejectedFilters={onRejectedFilters} onPopulation={onPopulation} m={m} {...actions} />}
   </ConfigurationWorkspace>;
   return <PlatformPage layout="fill" contextExtension={<Conditions m={m} equipment={resolvedEquipment} />}
     queryBarExtension={{ pageSummary: summaryFor(query.draft.page, m, resolvedEquipment), appliedPageSummary: summaryFor(page, m, resolvedEquipment), historyPageSummary, issues }}>
