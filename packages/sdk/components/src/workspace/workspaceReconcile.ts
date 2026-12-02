@@ -1,8 +1,9 @@
 import { isRecord } from '@ap/contracts';
 import { moveToNewRow, panelOrder, removeSplitToAnchor } from '../dock/commands';
 import { canonicalDockTree, dockBranch, dockGroups, normalizeDockTree, type DockNode } from '../dock/schema';
-import { captureDepartures, hasTrackedDeparture, isPlacementReturn, keepAbsentPlacements, matchReturningPlacements, namedIds, restoreSlot, type PlacementMemory } from './workspacePlacement';
+import { captureDepartures, hasTrackedDeparture, isPlacementReturn, keepAbsentPlacements, MAX_STORED_ROW_PX, matchReturningPlacements, namedIds, restoreSlot, type PlacementMemory } from './workspacePlacement';
 import { topLevelRows } from './workspaceRows';
+import { rowSizingRequests, type RowSizingRequest } from './workspaceRowSizing';
 import { placeSharedRows, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
 import type { PanelWorkspaceLayout, WorkspacePanelSplit } from './workspaceState';
 
@@ -46,14 +47,15 @@ type ReconcileContext = {
   keptHeights: ReadonlyMap<string, number>;
   sharedRowSizes: readonly SharedRowSize[];
   automatic: boolean;
+  unseen: ReadonlySet<string>;
+  maximum: number;
+  liveRows?: readonly number[];
 };
 
 type ReconciledLayout = {
   tree: DockNode;
   memory: PlacementMemory;
-  keptHeights: ReadonlyMap<string, number>;
-  placementChanged: boolean;
-  reconcileRows: boolean;
+  sizing: readonly RowSizingRequest[];
 };
 
 /** Ratios -> shares of 100; anything unusable is left for `normalizeDockTree` (equal shares). */
@@ -78,7 +80,7 @@ export function presetTree(layout: PanelWorkspaceLayout, ids: readonly string[],
 const singleton = (id: string): Group => ({ type: 'group', panels: [id], active: id });
 const validShare = (share: number) => Number.isFinite(share) && share > 0 && share < 100;
 
-/** Stage positions and history. The stack adapter still owns all px decisions. */
+/** Finalize stage positions and history, then emit row facts for allocation. */
 export function reconcile({ command, previous, departing, returning, context }: {
   command: Extract<ReconcileCommand, { kind: 'stage' }>;
   previous: { tree: DockNode; rows?: readonly number[]; mode: 'fit' | 'stack' };
@@ -148,6 +150,7 @@ export function reconcile({ command, previous, departing, returning, context }: 
       }) : sharedRows;
       const sharedMembers = new Set(managed.flatMap(row => row.panels));
       const arrivals = planArrivals(restored, incoming, memory, sharedMembers, panelSplits, below);
+      // The declared weights feed the shared budget when it changes. The emitted tree supplies the final fit shares.
       let tree = emitDeclarations(restored, arrivals.splits, arrivals.bottom);
       if (!bootstrap && sharedChanged) {
         const placed = new Set(panelOrder(tree));
@@ -157,14 +160,17 @@ export function reconcile({ command, previous, departing, returning, context }: 
       const tabs = new Set([...incoming].filter(id => !placed.has(id)));
       tree = appendPrimaryTabs(tree, primaryId, tabs);
       const placementChanged = movedDeparture || matched.claims.size > 0;
-      return {
-        tree,
-        memory: keepAbsentPlacements(matched.memory, known, tree, tabs),
-        keptHeights,
-        placementChanged,
-        reconcileRows: arrivals.bottom.length > 0 || placementChanged ||
-          (!bootstrap && (sharedChanged || (sharedRowSizes.length > 0 && named.size !== shown.length))),
-      };
+      const match = arrivals.bottom.length > 0 || placementChanged ||
+        (!bootstrap && (sharedChanged || (sharedRowSizes.length > 0 && named.size !== shown.length)));
+      const sizing = rowSizingRequests(tree, previous.mode === 'fit' ? { kind: 'fit' } : {
+        kind: 'stage', before: {
+          tree: previous.tree, rows: previous.rows, automatic: context.automatic,
+          declarations: command.previousDeclarations ?? declarations,
+        },
+        match, tracked: placementChanged, live: command.previousDeclarations !== undefined, liveRows: context.liveRows,
+        maximum: context.maximum, storedMaximum: MAX_STORED_ROW_PX,
+      }, declarations, sharedRowSizes, keptHeights, context.unseen);
+      return { tree, memory: keepAbsentPlacements(matched.memory, known, tree, tabs), sizing };
     }
   }
 }
