@@ -744,11 +744,12 @@ describe('#3451 kept placement', () => {
     expect(read(away, stage('trend', 'c', 'd', 'e')).layout).toEqual(row([30, 50, 20], leaf('d'), column([40, 60], leaf('trend'), leaf('c')), leaf('e')));
   });
 
-  it.each(readers)('%s C1: reconstructs only the consecutive anchor subtree after flattening', (_reader, read) => {
+  it.each(readers)('%s C1: joins as a tab when flattening leaves only a consecutive slice', (_reader, read) => {
     const layout = column([20, 60, 20], leaf('trend'), row([30, 70], leaf('d'), column([40, 60], leaf('b'), leaf('c'))), leaf('e'));
     const away = read(saved(layout, { d: true }), stage('trend', 'b', 'c', 'e'));
     expect(groupsOf(away.layout)).toEqual([['trend'], ['b'], ['c'], ['e']]);
-    expect(read(away, stage('trend', 'b', 'c', 'd', 'e')).layout).toEqual(layout);
+    expect(read(away, stage('trend', 'b', 'c', 'd', 'e')).layout)
+      .toEqual(column([20, 24, 36, 20], leaf('trend', 'd'), leaf('b'), leaf('c'), leaf('e')));
   });
 
   it('C1: falls back to primary tab when its previous block is no longer consecutive (owner decision 2026-12-02, #3495)', () => {
@@ -881,7 +882,7 @@ describe('#3451 kept placement', () => {
 
   it('R2-4: keeps an anchor block with more than 64 tabs', () => {
     const tabs = Array.from({ length: 65 }, (_, index) => `b-${index}`);
-    const layout = column([20, 80], leaf('trend'), row([30, 70], leaf('d'), column([40, 60], leaf(...tabs), leaf('c'))));
+    const layout = column([20, 80], leaf('trend'), row([30, 70], leaf('d'), leaf(...tabs, 'c')));
     const away = load(saved(layout, { d: true }), stage('trend', ...tabs, 'c'));
     expect(load(away, stage('trend', ...tabs, 'c', 'd')).layout).toEqual(layout);
   });
@@ -1014,7 +1015,7 @@ describe('#3451 kept placement', () => {
       + Array.from({ length: depth }, (_, index) => `,${JSON.stringify(leaf(`n-${index}`))}]}`).join('');
     const base = saved(row([65, 35], leaf('trend'), leaf('b')), { d: 'trend' });
     const raw = JSON.stringify(base).slice(0, -1)
-      + `,"keptPlacements":[{"snapshot":{"type":"branch","dir":"row","sizes":[50,50],"children":[${JSON.stringify(leaf('trend'))},${deep}]},"expected":${JSON.stringify(leaf('trend'))},"absent":["d"]}]}`;
+      + `,"keptPlacements":[{"snapshot":{"type":"branch","dir":"row","sizes":[50,50],"children":[${JSON.stringify(leaf('trend'))},${deep}]},"absent":["d"]}]}`;
     const current = stage('trend', 'b', 'd');
     const loaded = reader === 'URL'
       ? readWorkspaceState('workspace', current, { getItem: () => raw, setItem: () => {} })!
@@ -1028,7 +1029,6 @@ describe('#3451 kept placement', () => {
       ...saved(column([40, 60], leaf('trend'), leaf('a', 'other')), { d: 'trend' }),
       keptPlacements: [{
         snapshot: row([1e-20, 100 - 1e-20], leaf('trend'), leaf('d')),
-        expected: leaf('trend'),
         absent: ['d'],
       }],
     } as unknown as WorkspaceState;
@@ -1042,11 +1042,9 @@ describe('#3451 kept placement', () => {
       ...saved(row([35, 65], leaf('b'), leaf('trend')), { d: 'trend', e: 'b' }),
       keptPlacements: [{
         snapshot: row([40, 40, 20], leaf('trend'), leaf('b'), leaf('d')),
-        expected: row([60, 40], leaf('trend'), leaf('b')),
         absent: ['d'],
       }, {
         snapshot: row([50, 50], leaf('b'), leaf('e')),
-        expected: leaf('b'),
         absent: ['e'],
       }],
     } as unknown as WorkspaceState;
@@ -1080,7 +1078,8 @@ describe('#3451 kept placement', () => {
     };
     const withoutD = load(start, stackedSpec('trend', 'preset-row'));
     expect(withoutD.rows).toEqual([800, 400]);
-    const awayAuto = measureWorkspaceRows(load(withoutD, stackedSpec('trend')), env);
+    const withoutPresetRow = withRows({ ...start, layout: column([50, 50], leaf('trend'), leaf('d')) }, 'stack', [800, 500]);
+    const awayAuto = measureWorkspaceRows(load(withoutPresetRow, stackedSpec('trend')), env);
     expect(awayAuto.rows).toEqual([800]);
     const serialized = workspacePreference(awayAuto);
     expect(serialized.rows).toBeUndefined();
@@ -1120,9 +1119,9 @@ describe('#3451 kept placement', () => {
   });
   const fixtureSplit = (anchor: string, panel: string, dir: 'row' | 'column' = 'row') => ({
     snapshot: branch(dir, [50, 50], leaf(anchor), leaf(panel)),
-    expected: leaf(anchor),
-    absent: [panel] as [string],
-  });
+    absent: [panel],
+    recipient: anchor,
+  } satisfies NonNullable<WorkspaceState['keptPlacements']>[number]);
 
   const returnOrders = readers.flatMap(([reader, read]) =>
     (['b', 'c'] as const).map(first => ({ reader, read, first })));
@@ -1162,7 +1161,6 @@ describe('#3451 kept placement', () => {
       ...saved(row([65, 20, 15], leaf('trend'), leaf('x'), leaf('b')), { d: 'trend', e: 'x' }),
       keptPlacements: [{
         snapshot: row([40, 20, 40], leaf('trend'), leaf('b'), leaf('d')),
-        expected: row([80, 20], leaf('trend'), leaf('b')),
         absent: ['d'],
       }, fixtureSplit('x', 'e', 'column')],
     } as WorkspaceState;
@@ -1184,7 +1182,6 @@ describe('#3451 kept placement', () => {
       ...saved(row([35, 65], leaf('b'), leaf('trend')), { d: 'trend' }),
       keptPlacements: [{
         snapshot: row([40, 20, 40], leaf('trend'), leaf('b'), leaf('d')),
-        expected: row([80, 20], leaf('trend'), leaf('b')),
         absent: ['d'],
       }, fixtureSplit('trend', 'd')],
     } as WorkspaceState;
@@ -1202,8 +1199,8 @@ describe('#3451 kept placement', () => {
       ...saved(column([47.0588, 29.4118, 23.5294], leaf('trend'), leaf('d'), leaf('preset-row')), { d: 'trend' }),
       mode: 'stack', rows: [800, 500, 400],
     };
-    const withoutD = load(start, stackedSpec('trend', 'preset-row'));
-    const awayAuto = measureWorkspaceRows(load(withoutD, stackedSpec('trend')), env);
+    const withoutPresetRow = withRows({ ...start, layout: column([50, 50], leaf('trend'), leaf('d')) }, 'stack', [800, 500]);
+    const awayAuto = measureWorkspaceRows(load(withoutPresetRow, stackedSpec('trend')), env);
     const current = stackedSpec('trend', 'd');
     const returned = load(workspacePreference(awayAuto), current);
     let unmeasured: WorkspaceState;
