@@ -6,7 +6,7 @@ import { isRecord } from '@ap/contracts';
 import { activatePanel, addPanel, addSplitBefore, addSplitBeside, groupOf, moveToNewRow, panelOrder, removePanel, removeSplitToAnchor, splitBesideOf } from '../dock/commands';
 import { dockTheme } from '../dock/dockPresentation';
 import { dockGroupsInReadingOrder, isValidDockTree, normalizeDockTree, parseFloatingPanels, type DockNode, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
-import { captureDepartures, forgetPlacement, keepAbsentPlacements, keptPanelIds, MAX_STORED_ROW_PX, namedIds, readPendingHeights, readPlacementMemory, restorePlacements, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
+import { captureDepartures, forgetPlacement, hasTrackedDeparture, keepAbsentPlacements, keptPanelIds, MAX_STORED_ROW_PX, namedIds, readPendingHeights, readPlacementMemory, restorePlacements, syncStackExpected, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
 import { legacyFitShares, placeSharedRows, readSharedRowSizes, rememberSharedRowSizes, restoreSharedRowHeights, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
 import { clampRow, enterRows, isFillRow, NEW_ROW_HEIGHT, reconcileRows, ROW_MIN_HEIGHT, topLevelRows, validPreferred, withRowShares, type PreferredHeight, type RowMinimum } from './workspaceRows';
 
@@ -439,7 +439,7 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     const splitBefore = spec.panelSplits && Object.entries(spec.panelSplits).filter(([id, split]) =>
       'before' in split && named.has(id) && !known.has(id) && !Object.hasOwn(memory.movedPanels ?? {}, id));
     let rawLayout = raw.layout;
-    const movedDeparture = Object.keys(memory.movedPanels ?? {}).some(id => named.has(id) && !shownSet.has(id));
+    const movedDeparture = hasTrackedDeparture(memory, named, shownSet);
     if (splitBefore?.length || movedDeparture) {
       const original = normalizeDockTree(raw.layout, [...named]);
       let previous = original;
@@ -469,7 +469,7 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     const base = hasPlacedPanel
       ? normalizeDockTree(rawLayout, baseIds)
       : presetTree(presetOf(spec, preset).layout, baseIds, spec.below, shared);
-    const restored = restorePlacements(base, memory, new Set(incoming), spec.primaryId);
+    const restored = restorePlacements(base, memory, new Set(incoming));
     for (const [id, px] of restored.heights) keptHeights.set(id, px);
     let layout = restored.layout;
     let appended = false;
@@ -479,14 +479,14 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     for (const id of incoming) {
       if (restored.handled.has(id) || managedShared.some(row => row.panels.includes(id))) continue;
       const split = spec.panelSplits?.[id];
-      if (split && 'before' in split && validSplitShare(split.share) && groupOf(layout, split.before)) {
+      if (!restored.failed.has(id) && split && 'before' in split && validSplitShare(split.share) && groupOf(layout, split.before)) {
         layout = addSplitBefore(layout, id, split.before, split.share);
         continue;
       }
       const before = groupActive(layout, spec.primaryId);
       layout = addPanel(layout, id, { panelId: spec.primaryId, position: 'center' });
       if (before) layout = activatePanel(layout, before);
-      if (spec.below?.includes(id) && panelOrder(layout).length > 1) {
+      if (!restored.failed.has(id) && spec.below?.includes(id) && panelOrder(layout).length > 1) {
         const share = split && 'below' in split && validSplitShare(split.below) ? split.below : undefined;
         layout = moveToNewRow(layout, id, share);
         appended = true;
@@ -495,7 +495,9 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     if (hasPlacedPanel && sharedChanged) layout = placeSharedRows(layout, shown, managedShared, sizes, spec.below ?? []);
     const state = { v: 1 as const, preset, layout, hidden, ...extra, ...keepAbsentPlacements(restored.memory, known) };
     const reconcile = appended || movedDeparture || restored.handled.size > 0 || (hasPlacedPanel && (sharedChanged || (sizes.length > 0 && named.size !== shown.length)));
-    return withPreferredSeen(restoreRows(raw, state, spec, { maxRow, reconcile, keptHeights }), spec, raw.preferredSeen);
+    const withStackRows = restoreRows(raw, state, spec, { maxRow, reconcile, keptHeights });
+    const synced = movedDeparture && withStackRows.mode === 'stack' ? syncStackExpected(withStackRows, state.layout) : withStackRows;
+    return withPreferredSeen(synced, spec, raw.preferredSeen);
   } catch {
     return initialWorkspaceState(spec);
   }

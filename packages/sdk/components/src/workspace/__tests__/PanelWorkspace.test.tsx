@@ -2302,9 +2302,9 @@ describe('#3451 workspace commands', () => {
     view.unmount();
     const persisted = JSON.parse(storage.getItem(KEY())!);
     expect(persisted.movedPanels ?? {}).not.toHaveProperty('distribution');
-    expect(persisted.movedPanels).toHaveProperty('peer');
-    expect(JSON.stringify(persisted.keptPlacements)).toContain('peer');
-    expect(JSON.stringify(persisted.keptPlacements)).not.toContain('distribution');
+    // Deleting distribution from the same column branch edits that branch, dropping peer's kept record (owner decision 2026-12-02, #3495).
+    expect(persisted.movedPanels ?? {}).not.toHaveProperty('peer');
+    expect(persisted.keptPlacements).toBeUndefined();
     render(shell(<Scenario />));
     await ready();
     expect(groups()).toEqual([['chart', 'distribution', 'trend']]);
