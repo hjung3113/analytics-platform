@@ -9,7 +9,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-
+import { validateWeights } from './lib/shard-weights.mjs';
 /** Tests of a Playwright `--list --reporter=json` report, one entry per `file:line` (a loop that generates tests shares one line, so one filter covers them all). */
 export function testsOf(report) {
   const byKey = new Map();
@@ -29,6 +29,8 @@ export function testsOf(report) {
 
 /** Partition `tests` into `total` shards (index 0..total-1). Pure and deterministic: the same list always gives the same split. */
 export function partition(tests, total, weights) {
+  // The weights are checked before anything is assigned, so an invalid entry fails every shard job alike (ci.yml then uses native sharding).
+  validateWeights(weights);
   // Even one unsafe filename makes the whole inventory go through native sharding.
   for (const { file } of tests) {
     if (!/^(?:[\w.-]+\/)*[\w.-]+$/.test(file)) throw new Error(`cannot weight an unsafe Playwright path: ${file}`);
@@ -79,6 +81,26 @@ function selfTest() {
   assert(rejected, 'unsafe inventory rejects weighted scheduling on every shard');
   const literalFilter = locationFilter('dir/fast.spec.ts:20');
   const pattern = new RegExp(literalFilter.slice(1, literalFilter.lastIndexOf('/')));
+  // #3471: the weights are checked before anything is partitioned, so a bad entry fails every shard of a run the same way (native sharding),
+  // never only the shards that would have noticed. The message names the entry.
+  for (const [label, bad, entry] of [
+    ['default = Infinity', { default: Number.POSITIVE_INFINITY, files: {} }, '"default" must be a number of seconds in (0, 600], got Infinity'],
+    ['default = "x"', { default: 'x', files: {} }, '"default" must be a number of seconds in (0, 600], got "x"'],
+    ['default = 0', { default: 0, files: {} }, '"default" must be a number of seconds in (0, 600], got 0'],
+    ['default = -1', { default: -1, files: {} }, '"default" must be a number of seconds in (0, 600], got -1'],
+    // Finite but past the cap: the loads would overflow to Infinity and the first shard would take almost the whole suite.
+    ['default = 9e307', { default: 9e307, files: {} }, '"default" must be a number of seconds in (0, 600], got 9e+307'],
+    ['default = {"toString":0}', { default: { toString: 0 }, files: {} }, '"default" must be a number of seconds in (0, 600], got {"toString":0}'],
+    ['a files value of -250', { ...weights, files: { ...weights.files, 'fast.spec.ts': -250 } }, 'files["fast.spec.ts"] must be a number of seconds in (0, 600], got -250'],
+    ['a files value of NaN', { ...weights, files: { ...weights.files, 'fast.spec.ts': Number.NaN } }, 'files["fast.spec.ts"] must be a number of seconds in (0, 600], got NaN'],
+    ['files is an array', { default: 3, files: [] }, '"files" must be a plain object'],
+    ['files is missing', { default: 3 }, '"files" must be a plain object'],
+  ]) {
+    let message = null;
+    try { partition(tests, 4, bad); } catch (error) { message = error.message; }
+    assert(message !== null, `weights rejected (${label}): partitioned anyway`);
+    assert(message.includes(entry), `weights rejected (${label}): "${message}" does not name "${entry}"`);
+  }
   assert(literalFilter.endsWith('/:20') && pattern.test('/repo/tests/dir/fast.spec.ts'), 'weighted filter includes the file and line');
   assert(!pattern.test('/repo/tests/dir/fast-spec.ts') && !pattern.test('/repo/tests/dir/FAST.spec.ts'),
     'weighted filter matches dots and case literally');

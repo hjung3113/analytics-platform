@@ -139,6 +139,7 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
     "yAxis": {
       "axisLabel": {
         "color": "rgb(55,65,81)",
+        "hideOverlap": true,
         "showMaxLabel": false,
         "showMinLabel": false,
       },

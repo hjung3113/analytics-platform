@@ -34,3 +34,10 @@ it('uses the standard empty state', () => {
   expect(screen.getByText('데이터 없음')).toBeTruthy();
   expect(screen.queryByRole('img')).toBeNull();
 });
+
+it('hides the count-axis labels that overlap (#3462)', async () => {
+  mount({ kind: 'histogram', xLabel: 'Duration', xUnit: 's', bins: [{ start: 0, end: 1, count: 3 }, { start: 1, end: 2, count: 77 }] });
+  await screen.findByRole('img');
+  const { yAxis } = plot.option as { yAxis: { axisLabel?: { hideOverlap?: boolean } } };
+  expect(yAxis.axisLabel?.hideOverlap).toBe(true);
+});
