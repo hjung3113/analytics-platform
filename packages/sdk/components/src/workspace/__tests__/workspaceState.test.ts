@@ -1078,4 +1078,92 @@ describe('#3451 kept placement', () => {
     const reused = { ...afterDelete, layout: row([50, 50], leaf('trend'), leaf('x')) };
     expect(read(reused, { ...stage('trend', 'x', 'd'), below: ['d'] }).layout).toEqual(row([50, 50], leaf('trend', 'd'), leaf('x')));
   });
+  const fixtureSplit = (anchor: string, panel: string, order = [[anchor], [panel]]) => ({
+    kind: 'split' as const, dir: 'row' as const, order,
+    blocks: [{ anchor: 0, slots: [{ node: leaf(anchor), share: 50 }, { node: leaf(panel), share: 50 }] }],
+  });
+
+  const returnOrders = readers.flatMap(([reader, read]) =>
+    ([['b', 40], ['c', 32]] as const).map(([first, share]) => ({ reader, read, first, share })));
+  it.each(returnOrders)('$reader F2-R: inserts the cohort across an unrelated sibling ($first first)', ({ read, first, share }) => {
+    const layout = row([30, 20, 30, 20], leaf('trend'), leaf('other'), leaf('b'), leaf('c'));
+    const away = read(saved(layout, { b: 'trend', c: 'trend' }), stage('trend', 'other'));
+    const partial = read(away, stage('trend', 'other', first));
+    expect(partial.layout).toEqual(row([80 - share, 20, share], leaf('trend'), leaf('other'), leaf(first)));
+    expect(read(partial, stage('trend', 'other', 'b', 'c')).layout).toEqual(layout);
+  });
+
+  it.each(readers)('%s F3-R: keeps the oldest of 16 records after Delete orphans one block', (_reader, read) => {
+    const oldIds = Array.from({ length: 15 }, (_, index) => `item-${index}`);
+    const old = saved(leaf('trend'), Object.fromEntries(oldIds.map(id => [id, 'trend'])));
+    const start = {
+      ...old, movedPanels: { ...old.movedPanels, d: 'x', b: 'e' },
+      keptPlacements: oldIds.map(id => fixtureSplit('trend', id)),
+      layout: row([20, 20, 20, 20, 20], leaf('trend'), leaf('x'), leaf('d'), leaf('b'), leaf('e')),
+    } as WorkspaceState;
+    const away = read(start, stage('trend', 'x', 'e'));
+    expect(away.keptPlacements).toHaveLength(16);
+    const deleted = purgePanelPlacement(hidePanel(away, 'x', 'trend'), 'x');
+    const settled = read(deleted, stage('trend', 'e'));
+    const returned = read(settled, { ...stage('trend', 'e', 'd', 'b', oldIds[0]!), below: ['d'] });
+    expect(groupsOf(returned.layout)).toEqual([['trend', 'd'], [oldIds[0]!], ['b'], ['e']]);
+    expect(deleted.keptPlacements).toHaveLength(16);
+  });
+
+  it.each(readers)('%s F5-R1: inserts returning slots without moving an unranked live sibling', (_reader, read) => {
+    const raw = {
+      ...saved(row([65, 20, 15], leaf('trend'), leaf('x'), leaf('b')), { d: 'trend', e: 'x' }),
+      keptPlacements: [fixtureSplit('trend', 'd', [['trend'], ['b'], ['d']]), { ...fixtureSplit('x', 'e'), dir: 'column' }],
+    } as WorkspaceState;
+    expect(read(raw, stage('trend', 'x', 'b', 'd', 'e')).layout)
+      .toEqual(row([32.5, 20, 15, 32.5], leaf('trend'), column([50, 50], leaf('x'), leaf('e')), leaf('b'), leaf('d')));
+  });
+
+  it.each(readers)('%s F5-R2: a malformed newest record does not take one of 16 slots', (_reader, read) => {
+    const ids = Array.from({ length: 16 }, (_, index) => `item-${index}`);
+    const raw = {
+      ...saved(leaf('trend'), Object.fromEntries([...ids, 'malformed'].map(id => [id, 'trend']))),
+      keptPlacements: [...ids.map(id => fixtureSplit('trend', id)), { ...fixtureSplit('trend', 'malformed'), blocks: [] }],
+    } as WorkspaceState;
+    expect(read(raw, stage('trend', ids[0]!)).layout).toEqual(row([50, 50], leaf('trend'), leaf(ids[0]!)));
+  });
+
+  it.each(readers)('%s F5-R2: a failed candidate does not reserve the returning ID', (_reader, read) => {
+    const raw = {
+      ...saved(row([35, 65], leaf('b'), leaf('trend')), { d: 'trend' }),
+      keptPlacements: [fixtureSplit('trend', 'd', [['trend'], ['b'], ['d']]), fixtureSplit('trend', 'd')],
+    } as WorkspaceState;
+    expect(read(raw, stage('trend', 'b', 'd')).layout).toEqual(row([35, 32.5, 32.5], leaf('b'), leaf('trend'), leaf('d')));
+  });
+
+  it.each(['normalize again', 'save and reload', 'depart before measurement'] as const)('F6-R: keeps restored px when rows %s', async transition => {
+    const { measureWorkspaceRows, workspacePreference } = await import('../workspaceState');
+    const stackedSpec = (...panelIds: string[]): WorkspaceSpec => ({
+      ...stage(...panelIds), initialMode: 'stack',
+      presets: [{ id: 'base', layout: column([60, 40], leaf('trend'), leaf('preset-row')) }],
+    });
+    const env = { minimum: () => 200, maximum: 900, baseline: 800, oneRow: 800 };
+    const start: WorkspaceState = {
+      ...saved(column([47.0588, 29.4118, 23.5294], leaf('trend'), leaf('d'), leaf('preset-row')), { d: 'trend' }),
+      mode: 'stack', rows: [800, 500, 400],
+    };
+    const withoutD = load(start, stackedSpec('trend', 'preset-row'));
+    const awayAuto = measureWorkspaceRows(load(withoutD, stackedSpec('trend')), env);
+    const current = stackedSpec('trend', 'd');
+    const returned = load(workspacePreference(awayAuto), current);
+    let unmeasured: WorkspaceState;
+    if (transition === 'normalize again') {
+      unmeasured = updateWorkspacePanels(returned, current, []);
+    } else if (transition === 'save and reload') {
+      let wire = '';
+      writeWorkspaceState('workspace', workspacePreference(returned), { getItem: () => wire, setItem: (_key, value) => { wire = value; } });
+      unmeasured = readWorkspaceState('workspace', current, { getItem: () => wire, setItem: () => {} })!;
+    } else {
+      const awayAgain = updateWorkspacePanels(returned, stackedSpec('trend'), []);
+      unmeasured = updateWorkspacePanels(awayAgain, current, []);
+    }
+    const measured = measureWorkspaceRows(unmeasured, env);
+    expect(measured.rows).toEqual([800, 500]);
+    expect(measured.pendingRowHeights).toBeUndefined();
+  });
 });

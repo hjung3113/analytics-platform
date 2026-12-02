@@ -695,15 +695,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
 
   // Stack rows: stored px raised to each row's current minimum (a panel's minimum can change); the maximum only limits what the user asks for.
   const stackRows = stackActive ? storedRows : undefined;
-  // The engine reports the resulting layout in this event turn. A drop that makes no change expires.
-  const dropped = useRef<{ panelId: string; anchor?: string; scope: typeof persistenceScope; generation: object; identity: string } | null>(null);
-  const onPanelDrop = useCallback((panelId: string | null, anchor?: string) => {
-    const drop = panelId === null ? null : { panelId, anchor, scope: persistenceScope, generation: dragScope, identity: panelIdentity };
-    dropped.current = drop;
-    if (drop) setTimeout(() => { if (dropped.current === drop) dropped.current = null; }, 0);
-  }, [persistenceScope, dragScope, panelIdentity]);
   const onPlacement = useCallback((edit: DockPlacementEdit) => {
-    dropped.current = null;
     update(current => {
       let next = edit.floating ? withFloatingLayout(current, edit.floating, edit.layout) : { ...current, layout: edit.layout };
       for (const id of edit.panelIds) next = rememberPlacement(next, id, edit.anchor);
@@ -721,7 +713,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
         return rememberSharedRows(previous, resized, live.current.sharedRows);
       });
     },
-    onDropBelow: moveBelow, onPanelDrop, dropBelowLabel: m('workspaceDropBelow'),
+    onDropBelow: moveBelow, dropBelowLabel: m('workspaceDropBelow'),
     maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, maxRow - maximizeChrome) : undefined,
   } : undefined;
 
@@ -902,16 +894,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
         <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
           floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek, onChange: (next, tree) => { update(current => withFloatingLayout(current, next, tree)); } }}
           onPlacement={onPlacement}
-          onPanelDrop={onPanelDrop}
-          onLayoutChange={next => {
-            const drop = dropped.current;
-            dropped.current = null;
-            const moved = drop?.scope === persistenceScope && drop?.generation === dragScope && drop.identity === panelIdentity ? drop : null;
-            update(current => {
-              const edited = { ...current, layout: next };
-              return moved ? rememberPlacement(edited, moved.panelId, moved.anchor) : edited;
-            }, 'keep', moved?.panelId, { dockEdit: true });
-          }}
+          onLayoutChange={next => { update(current => ({ ...current, layout: next }), 'keep', undefined, { dockEdit: true }); }}
           onActivate={id => { update(current => (panelOrder(current.layout).includes(id) ? { ...current, layout: activatePanel(current.layout, id) } : current), 'raw'); }}
           maximizedPanelId={maximizedId} onMaximizedChange={requestMaximized}
           renderGroupActions={groupActions} mergeChartHead

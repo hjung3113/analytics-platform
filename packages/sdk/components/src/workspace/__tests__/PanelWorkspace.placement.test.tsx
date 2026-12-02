@@ -214,3 +214,40 @@ describe('#3451 F4: native engine placement edits', () => {
     expect(persisted === null ? {} : JSON.parse(persisted).movedPanels ?? {}).toEqual({});
   });
 });
+
+it('F4-R: records a whole-group grid drop in the same snapshot as a floating resize', async () => {
+  storage.setItem(KEY, JSON.stringify({
+    v: 1, preset: 'base',
+    layout: { type: 'branch', dir: 'row', sizes: [50, 50], children: [
+      { ...group(['trend', 'chart']), active: 'trend' }, { ...group(['detail']), active: 'detail' },
+    ] },
+    hidden: ['distribution'],
+    floating: [{ panelId: 'distribution', x: 8, y: 8, width: 400, height: 300 }],
+  }));
+  const view = render(<StageHarness initialMode="fit" wholeGroup />);
+  await ready();
+  await waitFor(() => expect(engine.api?.getPanel('distribution')?.api.location.type).toBe('floating'));
+  const api = engine.api!;
+  const sourceGroup = api.getPanel('detail')!.group;
+  const targetGroup = api.getPanel('trend')!.group;
+  const serialize = api.toJSON.bind(api);
+  const snapshot = vi.spyOn(api, 'toJSON').mockImplementation(() => {
+    const state = serialize();
+    for (const floating of state.floatingGroups ?? []) floating.position.width = 360;
+    return state;
+  });
+  try {
+    act(() => {
+      expect(fireWillDrop({ sourceGroupId: sourceGroup.id, panelId: null, targetGroupId: targetGroup.id, position: 'bottom' }).defaultPrevented).toBe(false);
+      sourceGroup.api.moveTo({ group: targetGroup, position: 'bottom' });
+    });
+    await flush();
+  } finally {
+    snapshot.mockRestore();
+  }
+  view.unmount();
+  const preference = JSON.parse(storage.getItem(KEY)!);
+  expect(preference.layout.dir).toBe('column');
+  expect(preference.floating).toEqual([expect.objectContaining({ panelId: 'distribution', width: 360 })]);
+  expect(preference.movedPanels).toEqual({ detail: 'trend' });
+});
