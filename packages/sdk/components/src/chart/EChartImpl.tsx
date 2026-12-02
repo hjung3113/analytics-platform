@@ -38,7 +38,7 @@ function isOptionObject(value: unknown): value is Record<string, unknown> {
 
 type AxisKey = 'xAxis' | 'yAxis';
 const AXIS_KEYS: readonly AxisKey[] = ['xAxis', 'yAxis'];
-const axisList = (axis: unknown): unknown[] => (axis === undefined ? [] : Array.isArray(axis) ? axis : [axis]);
+const optionEntries = (option: unknown): unknown[] => (option === undefined ? [] : Array.isArray(option) ? option : [option]);
 
 /** Mirrors variant A's option walk, leaving point payloads and explicit axis typography in the consumer's hands. */
 function applyChartTypography(option: EChartsCoreOption, element: Element): EChartsCoreOption {
@@ -74,7 +74,7 @@ function applyChartTypography(option: EChartsCoreOption, element: Element): ECha
       const branch: Record<string, unknown> = { ...entry.option };
       for (const key of AXIS_KEYS) {
         if (branch[key] === undefined) continue;
-        const known = axisList(base[key]);
+        const known = optionEntries(base[key]);
         const ids = new Set(known.map(axis => (isOptionObject(axis) ? axis.id : undefined)).filter(id => id !== undefined));
         const styleAdded = (axis: unknown, index: number) => {
           if (!isOptionObject(axis)) return axis;
@@ -104,7 +104,7 @@ function themeTypographyPatch(resolved: EChartsCoreOption): EChartsCoreOption {
   const patch: Record<string, unknown> = {};
   for (const key of AXIS_KEYS) {
     if (base[key] === undefined) continue;
-    patch[key] = axisList(base[key]).map(axis => (isOptionObject(axis) ? { ...(axis.id !== undefined && { id: axis.id }), axisLabel: axis.axisLabel, nameTextStyle: axis.nameTextStyle } : {}));
+    patch[key] = optionEntries(base[key]).map(axis => (isOptionObject(axis) ? { ...(axis.id !== undefined && { id: axis.id }), axisLabel: axis.axisLabel, nameTextStyle: axis.nameTextStyle } : {}));
   }
   return patch;
 }
@@ -145,9 +145,43 @@ export function setOptionMode(previous: EChartsCoreOption | null, next: EChartsC
   return { replaceMerge: keys.filter(key => COMPONENT_TYPES.has(key)) };
 }
 
+const TOOLTIP_DESTINATION_KEYS = ['appendTo', 'appendToBody'] as const;
+
+/** The caller's tooltip destinations (`appendTo`, `appendToBody`) per tooltip entry, before the host default is filled in. */
+function tooltipDestinations(option: EChartsCoreOption): unknown[] {
+  return optionEntries(option.tooltip).flatMap(entry => {
+    const tooltip = isOptionObject(entry) ? entry : undefined;
+    return TOOLTIP_DESTINATION_KEYS.map(key => tooltip?.[key]);
+  });
+}
+
+function sameTooltipDestinations(a: EChartsCoreOption, b: EChartsCoreOption): boolean {
+  const left = tooltipDestinations(a);
+  const right = tooltipDestinations(b);
+  return left.length === right.length && left.every((value, i) => Object.is(value, right[i]));
+}
+
+function withoutTooltipDestinations(option: EChartsCoreOption): EChartsCoreOption {
+  if (option.tooltip === undefined) return option;
+  const stripDestination = (entry: unknown) => {
+    if (!isOptionObject(entry)) return entry;
+    const drawing = { ...entry };
+    for (const key of TOOLTIP_DESTINATION_KEYS) delete drawing[key];
+    return drawing;
+  };
+  const tooltip = option.tooltip;
+  return { ...option, tooltip: Array.isArray(tooltip) ? tooltip.map(stripDestination) : stripDestination(tooltip) };
+}
+
+/** A matching id reuses the tooltip view under replaceMerge. The HTML tooltip selects its parent only on init. */
+function clearTooltip(instance: ECharts): void {
+  instance.setOption({ tooltip: [] }, { replaceMerge: ['tooltip'], silent: true, lazyUpdate: true });
+}
+
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
 export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, ariaLabel, className }: EChartProps) {
   const el = useRef<HTMLDivElement>(null);
+  const tooltipHost = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
   const applied = useRef<{ source: EChartsCoreOption; resolved: EChartsCoreOption; lang: string } | null>(null);
   const themeRevision = useThemeRevision();
@@ -202,6 +236,12 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const instance = chart.current;
     if (!instance || !el.current) return;
     const merged = applyChartTypography({ textStyle: baseTextStyle, animationDuration: 120, useUTC: true, ...option }, el.current);
+    // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
+    // callback) stands, in the one tooltip object or in each entry of a tooltip array; only an entry without one moves to the host.
+    if (merged.tooltip !== undefined) {
+      const toHost = (entry: unknown) => (isOptionObject(entry) && entry.appendTo === undefined ? { ...entry, appendTo: () => tooltipHost.current } : entry);
+      merged.tooltip = Array.isArray(merged.tooltip) ? merged.tooltip.map(toHost) : toHost(merged.tooltip);
+    }
     // Canvas never sees the CSS reduced-motion rules (06 §26), so the OS preference is enforced here, re-read on
     // every setOption and applied after the consumer merge: a series-level `animation` beats the global flag
     // (echarts 6.1 Series.js), so both are forced off in every shape echarts accepts — the top level, baseOption
@@ -221,15 +261,29 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       applied.current = { source: option, resolved: next, lang };
       return;
     }
-    // Equal drawing inside a declared panel: do not replay the option over the zoom the user settled on.
-    if (inDeclaredPanel && previous !== null && previous.lang === lang && sameDrawing(previous.resolved, next)) {
-      applied.current = { source: option, resolved: next, lang };
-      return;
+    // Compare caller destinations by identity: sameDrawing treats functions as equal, including the injected host callback.
+    const destinationChanged = previous !== null && !sameTooltipDestinations(previous.source, option);
+    if (inDeclaredPanel && previous !== null && previous.lang === lang) {
+      const sameChart = destinationChanged
+        ? sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))
+        : sameDrawing(previous.resolved, next);
+      if (sameChart) {
+        // Replay only the tooltip so a new destination cannot reset the live zoom or replace the series.
+        if (destinationChanged) {
+          clearTooltip(instance);
+          instance.setOption({ tooltip: next.tooltip }, { replaceMerge: ['tooltip'] });
+        }
+        applied.current = { source: option, resolved: next, lang };
+        return;
+      }
     }
     const mode = setOptionMode(previous?.resolved ?? null, next);
     // replaceMerge still merges a component whose id matches (every series has one), so a key the next option leaves out would
     // survive (a value label turned off kept drawing). Empty the series first; axes, brush and toolbox carry no id and are rebuilt.
-    if ('replaceMerge' in mode) instance.setOption({ series: [] }, { replaceMerge: ['series'], silent: true, lazyUpdate: true });
+    if ('replaceMerge' in mode) {
+      if (destinationChanged) clearTooltip(instance);
+      instance.setOption({ series: [] }, { replaceMerge: ['series'], silent: true, lazyUpdate: true });
+    }
     if (applied.current === null) {
       // The first draw is where zrender acquires the canvas 2d context (init alone does not touch it): a null context throws here.
       // Only this first draw is caught; a later render error propagates as before.
@@ -258,8 +312,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   }, [eventNames]);
 
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
-  // `relative` makes the chart's own box the tooltip's containing block, so `max-width: 100%` (CHART_TOOLTIP_FIT, #3496) is the chart's
-  // width; a consumer's position class replaces it (tailwind-merge).
+  // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and
+  // CHART_TOOLTIP_FIT's `max-width: 100%` both use the plot size (#3496, #3498). It is positioned on its own: a caller class such as
+  // `static` overrides the outer `relative` and would otherwise let the host span a larger positioned ancestor.
   // eslint-disable-next-line shadcn/no-inline-styles -- chart height comes from the height prop at runtime
-  return <div ref={el} role="img" aria-label={ariaLabel} className={cn('relative', className, 'w-full')} style={{ height }} />;
+  return <div className={cn('relative', className, 'w-full')} style={{ height }}>
+    <div className="relative h-full w-full">
+      <div ref={el} role="img" aria-label={ariaLabel} className="h-full w-full" />
+      <div ref={tooltipHost} className="pointer-events-none absolute inset-0" />
+    </div>
+  </div>;
 }

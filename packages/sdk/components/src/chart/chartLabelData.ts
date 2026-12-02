@@ -22,24 +22,19 @@ export function labelTooltip(hoverable: boolean) {
 export type TooltipTextDatum = { tooltipText: string };
 
 /**
- * Plain `header: value` tooltip text (` · `-joined) carried on a datum so `sameDrawing` sees renames and the formatter escapes it.
- * An item whose value is empty (a missing bound side, a point without a status) is omitted, as the Chart Frame does (#2426, #3500).
+ * The one line form of every chart kind's item tooltip: the segments joined with ` · `, and a segment with no value (undefined, empty or
+ * whitespace) omitted, as the Chart Frame does (#2426, #3500).
  */
-export const datumTooltipText = (headers: readonly string[], values: readonly string[]) =>
-  values.flatMap((value, column) => value.trim() ? [`${headers[column]}: ${value}`] : []).join(' · ');
+export const tooltipLine = (segments: readonly (string | undefined)[]) =>
+  segments.flatMap(segment => segment?.trim() ? [segment] : []).join(' · ');
+
+/** Add a header only when the value contains text. */
+export const tooltipValueSegments = (headers: readonly string[], values: readonly string[]) =>
+  values.map((value, column) => value.trim() ? `${headers[column]}: ${value}` : undefined);
 
 /**
- * HTML-mode tooltip that reads `data.tooltipText` from the hovered datum.
- * `fallback` only supports unit callers that pass `{ seriesIndex, dataIndex }` without `data`; it reads option data, never closures.
+ * Plain `header: value` tooltip text (` · `-joined) carried on a datum so `sameDrawing` sees renames and the kind's tooltip reads the
+ * hovered datum. An item whose value is empty (a missing bound side, a point without a status) is omitted, as the Chart Frame does (#2426, #3500).
  */
-export function htmlDatumTooltip<P extends { data?: Partial<TooltipTextDatum> }>(
-  fallback?: (params: P) => Partial<TooltipTextDatum> | undefined,
-) {
-  return {
-    renderMode: 'html' as const,
-    formatter: (p: P) => {
-      const text = (p.data !== undefined ? p.data : fallback?.(p))?.tooltipText;
-      return text === undefined ? '' : escapeHtml(text);
-    },
-  };
-}
+export const datumTooltipText = (headers: readonly string[], values: readonly string[]) =>
+  tooltipLine(tooltipValueSegments(headers, values));

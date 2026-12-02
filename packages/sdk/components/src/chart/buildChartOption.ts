@@ -5,6 +5,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { isNotApplicable } from './chartApplicability';
 import { REMAINDER_COLOR } from './categoryTopN';
 import { CHART_TOOLTIP_FIT, chartTheme, strokeToken, token } from './EChart';
+import { kindItemTooltip } from './kindItemTooltip';
 import { boundSeries, boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
 import { lineStatusSeries } from './linePointStatus';
 import { noteLabelWidths } from './annotationLayout';
@@ -73,11 +74,12 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
   }
   return {
     grid: { top: 32, bottom: 56, left: 40, right: 40, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
-    tooltip: { ...theme.tooltip, renderMode: 'richText', formatter: (p: { dataIndex: number; seriesIndex?: number }) => {
-      if (p.seriesIndex !== undefined && p.seriesIndex !== 0) return '';
+    tooltip: kindItemTooltip<{ dataIndex: number; seriesIndex?: number }>(p => {
+      if (p.seriesIndex !== undefined && p.seriesIndex !== 0) return undefined;
       const row = rows[p.dataIndex];
-      return row ? `${row.label} ${spec.xUnit} · ${countLabel}: ${row.value} · ${percent(row.share ?? 0)}${row.status ? ` · ${statusText(row.status)}` : ''}` : '';
-    } },
+      if (!row) return undefined;
+      return [`${row.label} ${spec.xUnit}`, `${countLabel}: ${row.value}`, percent(row.share ?? 0), row.status ? statusText(row.status) : undefined];
+    }),
     xAxis: { type: 'value', min, max, name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
       splitNumber: DEFAULT_TICKS, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, hideOverlap: true }, splitLine: { show: false } },
     yAxis: { type: 'value', min: Math.min(0, ...yReferences),

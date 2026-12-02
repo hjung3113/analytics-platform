@@ -29,6 +29,7 @@ import { distinctStatuses, heatmapStatusOutlines, statusMarker, statusText, type
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
 import type { ChartRowGroups } from './chartRowGroups';
+import { kindItemTooltip } from './kindItemTooltip';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
 import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMarks';
 import { releaseFocusLater } from '../state/releaseFocusLater';
@@ -369,7 +370,10 @@ export function AnalysisChart(p: AnalysisChartProps) {
       };
     };
     const option: EChartsCoreOption = extended ? extended.option(active) : spec.kind === 'heatmap' ? {
-      tooltip: { ...theme.tooltip, renderMode: 'richText', formatter: (params: { dataIndex: number }) => { const c = cells[params.dataIndex]; return c ? `${c.x} · ${c.y}: ${valueText(c.value)}${categories ? ` · ${rows[params.dataIndex].categoryLabel}` : ''}${c.status ? ` · ${statusText(c.status)}` : ''}` : ''; } },
+      tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
+        const c = cells[params.dataIndex];
+        return c && [`${c.x} · ${c.y}: ${valueText(c.value)}`, categories ? rows[params.dataIndex].categoryLabel : undefined, c.status ? statusText(c.status) : undefined];
+      }),
       grid: { top: 16, bottom: 16, left: 16, right: 16, containLabel: true },
       xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true }, splitLine: theme.splitLine },
       yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
@@ -380,7 +384,10 @@ export function AnalysisChart(p: AnalysisChartProps) {
         ...(categories || (c.status && !borderOnly) ? { label: { ...cellLabel(c), position: 'inside' } } : {}),
       })) }, ...heatmapStatusOutlines(cells.flatMap(c => c.status ? [{ value: [xIndex.get(c.x) ?? -1, yIndex.get(c.y) ?? -1, c.value], status: c.status, fill: fillColor(c), ...(categories ? { opacity: 1 } : {}) }] : []), heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length), new Set())],
     } : {
-      tooltip: { ...theme.tooltip, renderMode: 'richText', formatter: (params: { dataIndex: number }) => { const row = rows[params.dataIndex]; return row ? `${row.groupLabel ?? row.label}: ${valueText(row.value)} · ${percent(row.share ?? 0)}` : ''; } },
+      tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
+        const row = rows[params.dataIndex];
+        return row && [`${row.groupLabel ?? row.label}: ${valueText(row.value)}`, percent(row.share ?? 0)];
+      }),
       series: [{ type: 'pie', radius: ['55%', '80%'], selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: rows.map(row => ({ name: row.label, value: row.value, itemStyle: { color: token(row.color!), borderColor: token(colors.selection), borderWidth: selectionRing(activeSet.has(row.key)) } })) }],
     };
     return { option, scale, domain, ramp, validThreshold };

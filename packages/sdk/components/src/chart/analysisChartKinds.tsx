@@ -14,6 +14,8 @@ import { scatterExtras } from './scatterCategories';
 import { QUIET_SCATTER } from './scatterDensity';
 import type { ChartStatus } from './chartStatus';
 import { ChartStatusLegend } from './ChartStatusLegend';
+import { tooltipValueSegments } from './chartLabelData';
+import { kindItemTooltip } from './kindItemTooltip';
 import { ChartLegendLabel } from './analysisChartFrameParts';
 import { isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, scatterReferenceMarks, type ChartReferenceMark } from './referenceMarks';
 import { valueAxisLabel } from './valueAxis';
@@ -92,7 +94,10 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
       const chosen = new Set(active);
       const bands = referenceBandData(theme, marks);
       return {
-        tooltip: { ...theme.tooltip, renderMode: 'richText', formatter: (p: { seriesIndex: number; dataIndex: number }) => { const point = plotted[p.seriesIndex]?.[p.dataIndex]; return point ? `${point.label ?? point.id} · ${groups[p.seriesIndex].label}: ${spec.xLabel} ${text(point.x, spec.xUnit)} · ${spec.yLabel} ${text(point.y, unit)}` : ''; } },
+        tooltip: kindItemTooltip<{ seriesIndex: number; dataIndex: number }>(p => {
+          const point = plotted[p.seriesIndex]?.[p.dataIndex];
+          return point && [point.label ?? point.id, `${groups[p.seriesIndex].label}: ${spec.xLabel} ${text(point.x, spec.xUnit)}`, `${spec.yLabel} ${text(point.y, unit)}`];
+        }),
         grid: { top: 32, bottom: 56, left: 48, right: 40, containLabel: true },
         xAxis: { type: 'value', ...axisRange('x'), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }, splitLine: theme.splitLine },
         yAxis: { type: 'value', ...axisRange('y'), name: `${spec.yLabel} (${unit})`, axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
@@ -160,7 +165,13 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
       const bands = referenceBandData(theme, marks);
       return {
         grid: { top: 24, bottom: 24, left: 24, right: 24, containLabel: true },
-        tooltip: { ...theme.tooltip, renderMode: 'richText', formatter: (p: { seriesIndex: number; dataIndex: number }) => { const index = p.seriesIndex === 1 ? outliers[p.dataIndex]?.group : p.seriesIndex === 2 ? medianGroups[p.dataIndex] : p.dataIndex; return index === undefined ? '' : tableValues[index].map((value, i) => `${headers[i]}: ${value}`).join(' · '); } },
+        tooltip: kindItemTooltip<{ seriesIndex: number; dataIndex: number }>(p => {
+          let index = p.dataIndex;
+          if (p.seriesIndex === 1) index = outliers[p.dataIndex]?.group;
+          else if (p.seriesIndex === 2) index = medianGroups[p.dataIndex];
+          const values = tableValues[index];
+          return values && tooltipValueSegments(headers, values);
+        }),
         xAxis: { type: 'category', data: groups.map(g => g.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
         yAxis: [{ type: 'value', name: unit, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine,
           ...(yReferences.length ? {
@@ -231,7 +242,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
       const chosen = new Set(active);
       return {
         grid: { top: 24, bottom: 24, left: 24, right: 48, containLabel: true },
-        tooltip: { ...theme.tooltip, renderMode: 'richText', formatter: (p: { dataIndex: number }) => tableValues[p.dataIndex]?.join(' · ') ?? '' },
+        tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
         yAxis: [{ type: 'value', min: 0, name: unit, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, name: '%', position: 'right', axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
         series: [
