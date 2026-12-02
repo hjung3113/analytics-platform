@@ -1,6 +1,6 @@
 import { isRecord } from '@ap/contracts';
 import { activatePanel, addPanel, groupOf, panelOrder } from '../dock/commands';
-import { canonicalDockTree, dockBranch, isValidDockTree, normalizeDockTree, type DockNode } from '../dock/schema';
+import { canonicalDockTree, dockBranch, dockGroups, isValidDockTree, normalizeDockTree, type DockNode } from '../dock/schema';
 
 /** A taller stored value is corrupt. */
 export const MAX_STORED_ROW_PX = 20000;
@@ -43,10 +43,11 @@ export function namedIds(raw: unknown, found = new Set<string>(), depth = 0): Se
 }
 
 const splitMembers = ({ slots, anchor }: SplitBlock): string[] =>
-  slots.flatMap((slot, index) => index === anchor ? [] : panelOrder(slot.node));
+  slots.flatMap((slot, index) => (index === anchor ? [] : panelOrder(slot.node)));
 
-const members = (placement: KeptPlacement): string[] => placement.kind === 'tabs'
-  ? placement.moved : [...placement.blocks.flatMap(splitMembers), ...(placement.fallback ?? [])];
+const members = (placement: KeptPlacement): string[] => (placement.kind === 'tabs'
+  ? placement.moved
+  : [...placement.blocks.flatMap(splitMembers), ...(placement.fallback ?? [])]);
 
 export const keptPanelIds = (memory: PlacementMemory): Set<string> => new Set(memory.keptPlacements?.flatMap(members));
 
@@ -71,6 +72,12 @@ function usableShares(shares: readonly number[]): number[] | undefined {
 
 function samePanelSet(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every(id => b.includes(id));
+}
+
+function sameDockShape(a: DockNode, b: DockNode): boolean {
+  if (a.type === 'group') return b.type === 'group' && samePanelSet(a.panels, b.panels);
+  return b.type === 'branch' && a.dir === b.dir && a.children.length === b.children.length
+    && a.children.every((child, index) => sameDockShape(child, b.children[index]!));
 }
 
 /** Bound optional slot trees before handing them to the recursive dock validator. */
@@ -272,73 +279,331 @@ export function keepAbsentPlacements(memory: PlacementMemory, known: ReadonlySet
   return memoryOf(marks, kept);
 }
 
+/** A live slot resolved against a tree: either one child `[start, start+1)` or a flattened slice `[start, end)`. */
+type LiveRange = { parent: Branch | undefined; start: number; end: number; node: DockNode };
+
+const rangesOverlap = (a: { start: number; end: number }, b: { start: number; end: number }): boolean =>
+  a.start < b.end && b.start < a.end;
+
+function rangeShare(range: LiveRange): number {
+  if (!range.parent) return 100;
+  let total = 0;
+  for (let index = range.start; index < range.end; index++) total += range.parent.sizes[index]!;
+  return total;
+}
+
+/**
+ * Shared branch and slot resolver for both capture updates and replay planning.
+ * Checks exact ancestor matches before proper flattened slices so a whole branch is never mistaken for a slice of itself.
+ */
+function indexLiveTree(tree: DockNode) {
+  const groups = new Map<string, LiveRange[]>();
+  const walk = (node: DockNode, parent: Branch | undefined, start: number, path: LiveRange[]) => {
+    const ancestry = [{ parent, start, end: start + 1, node }, ...path];
+    if (node.type === 'group') {
+      node.panels.forEach(id => groups.set(id, ancestry));
+    } else {
+      node.children.forEach((child, index) => walk(child, node, index, ancestry));
+    }
+  };
+  walk(tree, undefined, 0, []);
+
+  const resolve = (slot: Slot): LiveRange | undefined => {
+    const ids = panelOrder(slot.node).filter(id => groups.has(id));
+    const expected = select(slot.node, id => groups.has(id));
+    if (!expected) return undefined;
+    const ancestry = groups.get(ids[0]!)!;
+    for (const live of ancestry) {
+      if (sameDockShape(live.node, expected)) return live;
+    }
+    if (expected.type !== 'branch') return undefined;
+    for (const live of ancestry) {
+      const { parent, start } = live;
+      if (!parent || parent.dir !== expected.dir || expected.children.length >= parent.children.length) continue;
+      const end = start + expected.children.length;
+      const children = parent.children.slice(start, end);
+      if (children.length !== expected.children.length
+        || !children.every((child, index) => sameDockShape(child, expected.children[index]!))) continue;
+      return { parent, start, end, node: dockBranch(parent.dir, reweight(parent.sizes.slice(start, end)), children) };
+    }
+    return undefined;
+  };
+  return { groups, resolve };
+}
+
 type DepartingSlot = { index: number; slot: Slot };
 
-function extendBranchOrder(record: RetainedBranch, entries: readonly DepartingSlot[], liveIds: readonly string[][]): string[][] {
-  const order = [...record.order];
-  for (const entry of entries) {
-    const ids = panelOrder(entry.slot.node);
+/** Splice retained absent tabs whose live anchor sits in a group of `node` so staggered departures keep the anchor identity. */
+function attachAbsentTabs(
+  node: DockNode,
+  records: readonly KeptPlacement[],
+  shown: ReadonlySet<string>,
+  branchUsed: Set<string>,
+): DockNode {
+  const attach = (current: DockNode): DockNode => {
+    if (current.type === 'branch') return { ...current, children: current.children.map(attach) };
+    let panels = current.panels;
+    for (const record of records) {
+      if (record.kind !== 'tabs') continue;
+      const liveAnchor = tabAnchors(record).find(id => shown.has(id));
+      if (liveAnchor === undefined || !panels.includes(liveAnchor)) continue;
+      const absent = record.moved.filter(id => !shown.has(id) && !panels.includes(id) && !branchUsed.has(id));
+      if (!absent.length) continue;
+      const nextPanels = [...panels];
+      for (const [index, id] of record.group.panels.entries()) {
+        if (!absent.includes(id)) continue;
+        const after = record.group.panels.slice(index + 1).find(member => nextPanels.includes(member));
+        nextPanels.splice(after === undefined ? nextPanels.length : nextPanels.indexOf(after), 0, id);
+        branchUsed.add(id);
+      }
+      panels = nextPanels;
+    }
+    return panels === current.panels ? current : { ...current, panels };
+  };
+  return attach(node);
+}
+
+function extendBranchOrder(
+  record: RetainedBranch,
+  additions: readonly { index: number; ids: string[] }[],
+  liveIds: readonly string[][],
+): string[][] {
+  const order = record.order.map(slot => [...slot]);
+  const lockedRanks = new Set<number>();
+  const initialRanks = orderRanks(order);
+  for (const block of record.blocks) {
+    for (const slot of block.slots) {
+      const rank = initialRanks.get(panelOrder(slot.node)[0]!);
+      if (rank !== undefined) lockedRanks.add(rank);
+    }
+  }
+  const sorted = [...additions].sort((a, b) => a.index - b.index);
+  for (const { index, ids } of sorted) {
     if (order.some(slot => samePanelSet(slot, ids))) continue;
     const ranks = orderRanks(order);
+    const matchingRanks = new Set(ids.map(id => ranks.get(id)).filter((rank): rank is number => rank !== undefined));
+    if (matchingRanks.size === 1) {
+      const onlyRank = matchingRanks.values().next().value!;
+      if (!lockedRanks.has(onlyRank)) {
+        order[onlyRank] = ids;
+        continue;
+      }
+    }
     const liveRanks = liveIds.map(panels => panels.map(id => ranks.get(id)).find(rank => rank !== undefined));
-    const right = liveRanks.slice(entry.index + 1).some(rank => rank !== undefined);
-    const left = liveRanks.slice(0, entry.index).reverse().find(rank => rank !== undefined);
-    order.splice(right ? (left ?? -1) + 1 : order.length, 0, ids);
+    const hasRight = liveRanks.slice(index + 1).some(rank => rank !== undefined);
+    const left = liveRanks.slice(0, index).reverse().find(rank => rank !== undefined);
+    order.splice(hasRight ? (left ?? -1) + 1 : order.length, 0, ids);
   }
   return order;
 }
 
-/** Update an existing allocation only when it and the new departure still refer to the same live siblings. */
-function absorbIntoExistingSplit(
-  records: KeptPlacement[], node: Branch, children: readonly (DockNode | undefined)[],
-  liveIds: readonly string[][], target: number, entries: readonly DepartingSlot[],
-): string[] | undefined {
-  const liveRank = orderRanks(liveIds);
-  const departing = new Set(entries.map(entry => entry.index));
-  for (let index = records.length - 1; index >= 0; index--) {
-    const record = records[index]!;
-    if (record.kind !== 'split' || record.dir !== node.dir) continue;
-    for (const [blockIndex, block] of record.blocks.entries()) {
-      const sources: Array<number | undefined> = [];
-      const occupied = new Set<number>();
-      for (const slot of block.slots) {
-        const ranks = new Set(panelOrder(slot.node).map(id => liveRank.get(id)).filter(rank => rank !== undefined));
-        const child = ranks.values().next().value;
-        if (ranks.size > 1 || (child !== undefined && (occupied.has(child) || departing.has(child)))) break;
-        sources.push(child);
-        if (child !== undefined) occupied.add(child);
-      }
-      const anchor = sources[block.anchor];
-      if (sources.length !== block.slots.length || anchor === undefined || !children[anchor] || !occupied.has(target)) continue;
-      // Without a live cohort member, historical order distinguishes a related departure from a fresh split at the same anchor.
-      if (occupied.size === 1 && entries.some(({ slot }) => !record.order.some(ids => samePanelSet(ids, panelOrder(slot.node))))) continue;
+type ResolvedBlock = {
+  blockIndex: number;
+  block: SplitBlock;
+  ranges: Array<LiveRange | undefined>;
+  liveRanges: LiveRange[];
+};
 
-      const liveShare = [...occupied].reduce((sum, child) => sum + node.sizes[child]!, 0);
-      const recordedShare = block.slots.reduce((sum, slot) => sum + slot.share, 0);
-      const recordedLiveShare = block.slots.reduce((sum, slot, at) => sum + (sources[at] === undefined ? 0 : slot.share), 0);
-      const order = extendBranchOrder(record, entries, liveIds);
-      const ranks = orderRanks(order);
-      const combined = block.slots.map((slot, at) => {
-        const child = sources[at];
-        // The live cohort holds the share lent by absent members. Remove it before recording live widths.
-        const share = child === undefined ? slot.share : node.sizes[child]! * recordedLiveShare / liveShare;
-        return { slot: { ...slot, share }, anchor: at === block.anchor };
-      });
-      combined.push(...entries.map(({ slot }) => ({ slot: { ...slot, share: slot.share * recordedShare / liveShare }, anchor: false })));
-      combined.sort((a, b) => ranks.get(panelOrder(a.slot.node)[0]!)! - ranks.get(panelOrder(b.slot.node)[0]!)!);
-      const shares = reweight(combined.map(({ slot }) => slot.share));
-      const extended = {
-        anchor: combined.findIndex(item => item.anchor),
-        slots: combined.map(({ slot }, at) => ({ ...slot, share: shares[at]! })),
-      };
-      const allocations = record.blocks.map((item, at) => at === blockIndex ? extended : item);
-      const merged = retainedBranch(record.dir, order, allocations, record.fallback);
-      if (!merged) continue;
-      records[index] = merged;
-      return splitAnchors(extended);
+function resolveExistingBranch(
+  record: RetainedBranch,
+  node: Branch,
+  liveIndex: ReturnType<typeof indexLiveTree>,
+  freshDeparting: ReadonlySet<number>,
+  survivors: ReadonlySet<number>,
+): ResolvedBlock[] | undefined {
+  const occupied: LiveRange[] = [];
+  const resolved: ResolvedBlock[] = [];
+  for (const [blockIndex, block] of record.blocks.entries()) {
+    const ranges: Array<LiveRange | undefined> = [];
+    const liveRanges: LiveRange[] = [];
+    for (const slot of block.slots) {
+      const hasLiveInNode = panelOrder(slot.node).some(id => liveIndex.groups.has(id));
+      if (!hasLiveInNode) {
+        ranges.push(undefined);
+        continue;
+      }
+      const live = liveIndex.resolve(slot);
+      if (!live || live.parent !== node) return undefined;
+      for (let at = live.start; at < live.end; at++) {
+        if (freshDeparting.has(at)) return undefined;
+      }
+      if (occupied.some(other => rangesOverlap(other, live))) return undefined;
+      occupied.push(live);
+      ranges.push(live);
+      liveRanges.push(live);
     }
+    const anchorRange = ranges[block.anchor];
+    if (anchorRange) {
+      let anchorSurvives = false;
+      for (let at = anchorRange.start; at < anchorRange.end; at++) {
+        if (survivors.has(at)) anchorSurvives = true;
+      }
+      if (!anchorSurvives) return undefined;
+    }
+    resolved.push({ blockIndex, block, ranges, liveRanges });
   }
-  return undefined;
+  return resolved;
+}
+
+/**
+ * Match an existing retained branch once for the live branch `node`.
+ * Extends matching existing blocks and appends compatible new blocks in a single constructor call at the record's original age.
+ */
+function updateExistingBranch(
+  records: KeptPlacement[],
+  node: Branch,
+  preservedChildren: readonly (DockNode | undefined)[],
+  liveIds: readonly string[][],
+  survivors: ReadonlySet<number>,
+  departed: ReadonlyMap<number, DepartingSlot[]>,
+): { unabsorbed: Map<number, DepartingSlot[]>; absorbedAnchors: Map<string, readonly string[]> } {
+  const liveIndex = indexLiveTree(node);
+  const freshDeparting = new Set([...departed.values()].flat().map(entry => entry.index));
+  const absorbedAnchors = new Map<string, readonly string[]>();
+
+  for (let recordIndex = records.length - 1; recordIndex >= 0; recordIndex--) {
+    const record = records[recordIndex]!;
+    if (record.kind !== 'split' || record.dir !== node.dir) continue;
+
+    const resolvedBlocks = resolveExistingBranch(record, node, liveIndex, freshDeparting, survivors);
+    if (!resolvedBlocks) continue;
+
+    const hasLiveAnchor = resolvedBlocks.some(item => item.ranges[item.block.anchor] !== undefined);
+    if (!hasLiveAnchor) continue;
+
+    const extendedByBlock = new Map<number, DepartingSlot[]>();
+    const newTargets = new Map<number, DepartingSlot[]>();
+    let matchedOrderNew = false;
+
+    for (const [targetIndex, entries] of departed) {
+      const owner = resolvedBlocks.find(item =>
+        item.liveRanges.some(range => targetIndex >= range.start && targetIndex < range.end));
+      if (owner) {
+        // Without a live cohort member, historical order distinguishes a related departure from a fresh split at the same anchor.
+        const canExtend = owner.liveRanges.length > 1
+          || entries.some(({ slot }) => record.order.some(ids => samePanelSet(ids, panelOrder(slot.node))));
+        if (!canExtend) continue;
+        const list = extendedByBlock.get(owner.blockIndex) ?? [];
+        list.push(...entries);
+        extendedByBlock.set(owner.blockIndex, list);
+      } else {
+        newTargets.set(targetIndex, entries);
+        const anchorIds = panelOrder(preservedChildren[targetIndex]!);
+        const anchorInOrder = record.order.some(ids => samePanelSet(ids, anchorIds));
+        const allEntriesInOrder = entries.every(({ slot }) => record.order.some(ids => samePanelSet(ids, panelOrder(slot.node))));
+        if (anchorInOrder && allEntriesInOrder) matchedOrderNew = true;
+      }
+    }
+
+    if (!extendedByBlock.size && !matchedOrderNew) continue;
+
+    const buildCandidate = ({ includeNew }: { includeNew: boolean }): { merged: RetainedBranch; absorbedTargets: ReadonlySet<number> } | undefined => {
+      const additions: { index: number; ids: string[] }[] = [];
+      for (const entries of extendedByBlock.values()) {
+        for (const entry of entries) additions.push({ index: entry.index, ids: panelOrder(entry.slot.node) });
+      }
+      if (includeNew) {
+        for (const [targetIndex, entries] of newTargets) {
+          additions.push({ index: targetIndex, ids: panelOrder(preservedChildren[targetIndex]!) });
+          for (const entry of entries) additions.push({ index: entry.index, ids: panelOrder(entry.slot.node) });
+        }
+      }
+      const order = extendBranchOrder(record, additions, liveIds);
+      const ranks = orderRanks(order);
+      // Every live slot and departing slot participating in the update must preserve its live left-to-right order in `record.order`.
+      const participating: { pos: number; rank: number }[] = [];
+      for (const item of resolvedBlocks) {
+        for (const [at, range] of item.ranges.entries()) {
+          if (!range) continue;
+          const rank = ranks.get(panelOrder(item.block.slots[at]!.node)[0]!);
+          if (rank === undefined) return undefined;
+          participating.push({ pos: range.start, rank });
+        }
+      }
+      for (const { index, ids } of additions) {
+        const rank = ranks.get(ids[0]!);
+        if (rank === undefined) return undefined;
+        participating.push({ pos: index, rank });
+      }
+      participating.sort((a, b) => a.pos - b.pos);
+      for (let i = 1; i < participating.length; i++) {
+        if (participating[i - 1]!.rank >= participating[i]!.rank) return undefined;
+      }
+      const nextBlocks: SplitBlock[] = [];
+
+      for (const { blockIndex, block, ranges, liveRanges } of resolvedBlocks) {
+        const extra = extendedByBlock.get(blockIndex);
+        if (!extra?.length) {
+          nextBlocks.push(block);
+          continue;
+        }
+        const liveShare = liveRanges.reduce((sum, range) => sum + rangeShare(range), 0);
+        const recordedShare = block.slots.reduce((sum, slot) => sum + slot.share, 0);
+        const recordedLiveShare = block.slots.reduce((sum, slot, at) => sum + (ranges[at] === undefined ? 0 : slot.share), 0);
+        const combined = block.slots.map((slot, at) => {
+          const range = ranges[at];
+          // The live cohort holds the share lent by absent members. Remove it before recording live widths.
+          const share = range === undefined ? slot.share : (rangeShare(range) * recordedLiveShare) / liveShare;
+          return { slot: { ...slot, share }, isAnchor: at === block.anchor };
+        });
+        combined.push(...extra.map(({ slot }) => ({ slot: { ...slot, share: (slot.share * recordedShare) / liveShare }, isAnchor: false })));
+        combined.sort((a, b) => ranks.get(panelOrder(a.slot.node)[0]!)! - ranks.get(panelOrder(b.slot.node)[0]!)!);
+        const shares = usableShares(combined.map(item => item.slot.share));
+        if (!shares) return undefined;
+        nextBlocks.push({
+          anchor: combined.findIndex(item => item.isAnchor),
+          slots: combined.map((item, at) => ({ ...item.slot, share: shares[at]! })),
+        });
+      }
+
+      if (includeNew) {
+        for (const [targetIndex, entries] of newTargets) {
+          const ordered = [
+            ...entries.map(entry => ({ rank: ranks.get(panelOrder(entry.slot.node)[0]!)!, slot: entry.slot, isAnchor: false })),
+            {
+              rank: ranks.get(panelOrder(preservedChildren[targetIndex]!)[0]!)!,
+              slot: { node: preservedChildren[targetIndex]!, share: node.sizes[targetIndex]! },
+              isAnchor: true,
+            },
+          ].sort((a, b) => a.rank - b.rank);
+          const shares = usableShares(ordered.map(item => item.slot.share));
+          if (!shares) return undefined;
+          nextBlocks.push({
+            anchor: ordered.findIndex(item => item.isAnchor),
+            slots: ordered.map((item, at) => ({ ...item.slot, share: shares[at]! })),
+          });
+        }
+      }
+
+      const merged = retainedBranch(record.dir, order, nextBlocks, record.fallback);
+      if (!merged) return undefined;
+      const absorbedTargets = new Set<number>();
+      for (const [targetIndex] of departed) {
+        const owner = resolvedBlocks.find(item =>
+          item.liveRanges.some(range => targetIndex >= range.start && targetIndex < range.end));
+        if (owner && extendedByBlock.has(owner.blockIndex)) absorbedTargets.add(targetIndex);
+        else if (includeNew && newTargets.has(targetIndex)) absorbedTargets.add(targetIndex);
+      }
+      return { merged, absorbedTargets };
+    };
+
+    const result = (newTargets.size ? buildCandidate({ includeNew: true }) : undefined)
+      ?? (extendedByBlock.size ? buildCandidate({ includeNew: false }) : undefined);
+    if (!result) continue;
+
+    records[recordIndex] = result.merged;
+    for (const block of result.merged.blocks) {
+      const anchors = splitAnchors(block);
+      for (const memberId of splitMembers(block)) absorbedAnchors.set(memberId, anchors);
+    }
+    const unabsorbed = new Map<number, DepartingSlot[]>();
+    for (const [targetIndex, entries] of departed) {
+      if (!result.absorbedTargets.has(targetIndex)) unabsorbed.set(targetIndex, entries);
+    }
+    return { unabsorbed, absorbedAnchors };
+  }
+
+  return { unabsorbed: new Map(departed), absorbedAnchors };
 }
 
 /**
@@ -364,12 +629,14 @@ export function captureDepartures(tree: DockNode, shown: ReadonlySet<string>, me
     if (!changed) return record;
     return retainedBranch(record.dir, record.order, blocks, record.fallback) ?? record;
   });
-  const previous = new Map<string, readonly string[]>(records.flatMap(record => record.kind === 'tabs'
+  const previous = new Map<string, readonly string[]>(records.flatMap(record => (record.kind === 'tabs'
     ? record.moved.map(id => [id, tabAnchors(record)] as const)
     : [
       ...record.blocks.flatMap(block => splitMembers(block).map(id => [id, splitAnchors(block)] as const)),
       ...(record.fallback ?? []).map(id => [id, []] as const),
-    ]));
+    ])));
+  const keptIds = new Set<string>(records.flatMap(members));
+
   const walk = (node: DockNode): DockNode | undefined => {
     if (node.type === 'group') {
       const staying = node.panels.filter(id => shown.has(id));
@@ -377,14 +644,22 @@ export function captureDepartures(tree: DockNode, shown: ReadonlySet<string>, me
       if (!staying.length) return undefined;
       const fresh = leaving.filter(id => !previous.has(id));
       const placement = fresh.length ? keptTabs(node, fresh) : undefined;
-      if (placement) records.push(placement);
+      if (placement) {
+        records.push(placement);
+        const anchors = tabAnchors(placement);
+        placement.moved.forEach(id => {
+          previous.set(id, anchors);
+          keptIds.add(id);
+        });
+      }
       return { ...node, panels: staying, active: staying.includes(node.active) ? node.active : staying[0]! };
     }
 
     const children = node.children.map(walk);
     const originalIds = node.children.map(panelOrder);
     const originalRanks = orderRanks(originalIds);
-    const survivors = children.flatMap((child, index) => child ? [index] : []);
+    const survivors = children.flatMap((child, index) => (child ? [index] : []));
+    const survivorSet = new Set(survivors);
 
     // Resolve each departing moved child's direct target index against the original siblings before projection.
     const departing = new Map<number, DockNode>();
@@ -415,7 +690,7 @@ export function captureDepartures(tree: DockNode, shown: ReadonlySet<string>, me
     }
 
     const nearestSurvivor = (index: number): number =>
-      survivors.reduce((closest, next) => Math.abs(index - next) < Math.abs(index - closest) ? next : closest);
+      survivors.reduce((closest, next) => (Math.abs(index - next) < Math.abs(index - closest) ? next : closest));
     const resolveRecipient = (index: number): number => {
       const visited = new Set<number>();
       let current = index;
@@ -443,32 +718,51 @@ export function captureDepartures(tree: DockNode, shown: ReadonlySet<string>, me
       else departed.set(targetIndex, [entry]);
     }
 
-    const unabsorbed = new Map<number, DepartingSlot[]>();
-    for (const [targetIndex, entries] of departed) {
-      const anchors = absorbIntoExistingSplit(records, node, children, originalIds, targetIndex, entries);
-      if (anchors) {
-        entries.forEach(({ slot }) => { panelOrder(slot.node).forEach(id => previous.set(id, anchors)); });
-      } else {
-        unabsorbed.set(targetIndex, entries);
+    if (departed.size) {
+      // Preserve surviving children's kept departing tabs/splits in anchor identities so related returns still match.
+      const branchUsed = new Set<string>(originalIds.flat());
+      const preservedChildren = node.children.map((child, index) => {
+        if (!children[index]) return undefined;
+        const retained = canonicalDockTree(select(child, id => shown.has(id) || keptIds.has(id))!);
+        return attachAbsentTabs(retained, records, shown, branchUsed);
+      });
+
+      const { unabsorbed, absorbedAnchors } = updateExistingBranch(
+        records, node, preservedChildren, originalIds, survivorSet, departed,
+      );
+      for (const [memberId, anchors] of absorbedAnchors) {
+        previous.set(memberId, anchors);
+        keptIds.add(memberId);
+      }
+
+      const blocks = Array.from(unabsorbed, ([anchor, entries]) => {
+        const ordered = [
+          ...entries,
+          { index: anchor, slot: { node: preservedChildren[anchor]!, share: node.sizes[anchor]! } },
+        ].sort((a, b) => a.index - b.index);
+        return { anchor: ordered.findIndex(item => item.index === anchor), slots: ordered.map(item => item.slot) };
+      });
+      if (blocks.length) {
+        const fresh = new Map([...unabsorbed.values()].flat().map(({ index, slot }) => [index, slot.node]));
+        const order = preservedChildren.flatMap((child, index) => {
+          const kept = child ?? fresh.get(index);
+          return kept ? [panelOrder(kept)] : [];
+        });
+        const placement = retainedBranch(node.dir, order, blocks);
+        if (placement) {
+          records.push(placement);
+          for (const block of placement.blocks) {
+            const anchors = splitAnchors(block);
+            for (const memberId of splitMembers(block)) {
+              previous.set(memberId, anchors);
+              keptIds.add(memberId);
+            }
+          }
+        }
       }
     }
 
-    const blocks = Array.from(unabsorbed, ([anchor, entries]) => {
-      const ordered = [...entries, { index: anchor, slot: { node: canonicalDockTree(children[anchor]!), share: node.sizes[anchor]! } }]
-        .sort((a, b) => a.index - b.index);
-      return { anchor: ordered.findIndex(item => item.index === anchor), slots: ordered.map(item => item.slot) };
-    });
-    if (blocks.length) {
-      const fresh = new Map([...unabsorbed.values()].flat().map(({ index, slot }) => [index, slot.node]));
-      const order = children.flatMap((child, index) => {
-        const kept = child ?? fresh.get(index);
-        return kept ? [panelOrder(kept)] : [];
-      });
-      const placement = retainedBranch(node.dir, order, blocks);
-      if (placement) records.push(placement);
-    }
-
-    const remaining = children.flatMap((child, index) => child ? [{ child, size: node.sizes[index]! + (added.get(index) ?? 0) }] : []);
+    const remaining = children.flatMap((child, index) => (child ? [{ child, size: node.sizes[index]! + (added.get(index) ?? 0) }] : []));
     if (!remaining.length) return undefined;
     return dockBranch(node.dir, reweight(remaining.map(item => item.size)), remaining.map(item => item.child));
   };
@@ -499,144 +793,204 @@ function joinPrimary(layout: DockNode, primary: string, returning: ReadonlySet<s
   return active ? activatePanel(next, active) : next;
 }
 
-
-type LiveSlot = { parent: Branch | undefined; start: number; end: number; node: DockNode };
-
-/** Index each live group once. An exact slot can also be a consecutive slice flattened by dock canonicalization. */
-function indexLiveBranch(tree: DockNode) {
-  const groups = new Map<string, LiveSlot[]>();
-  const walk = (node: DockNode, parent: Branch | undefined, start: number, path: LiveSlot[]) => {
-    const ancestry = [{ parent, start, end: start + 1, node }, ...path];
-    if (node.type === 'group') {
-      node.panels.forEach(id => groups.set(id, ancestry));
-    } else {
-      node.children.forEach((child, index) => walk(child, node, index, ancestry));
+function preserveLiveActive(replacement: DockNode, live: DockNode): DockNode {
+  const liveActive = new Map<string, string>();
+  for (const group of dockGroups(live)) {
+    for (const id of group.panels) liveActive.set(id, group.active);
+  }
+  const walk = (node: DockNode): DockNode => {
+    if (node.type === 'branch') return { ...node, children: node.children.map(walk) };
+    for (const id of node.panels) {
+      const active = liveActive.get(id);
+      if (active !== undefined && node.panels.includes(active)) return { ...node, active };
     }
+    return node;
   };
-  walk(tree, undefined, 0, []);
-
-  const matches = (a: DockNode, b: DockNode): boolean => {
-    if (a.type === 'group') return b.type === 'group' && samePanelSet(a.panels, b.panels);
-    return b.type === 'branch' && a.dir === b.dir && a.children.length === b.children.length
-      && a.children.every((child, index) => matches(child, b.children[index]!));
-  };
-  const resolve = (slot: Slot): LiveSlot | undefined => {
-    const ids = panelOrder(slot.node).filter(id => groups.has(id));
-    const expected = select(slot.node, id => groups.has(id));
-    if (!expected) return undefined;
-    for (const live of groups.get(ids[0]!)!) {
-      if (matches(live.node, expected)) return live;
-      const { parent, start } = live;
-      if (expected.type !== 'branch' || parent?.dir !== expected.dir) continue;
-      const end = start + expected.children.length;
-      const children = parent.children.slice(start, end);
-      if (children.length !== expected.children.length || !children.every((child, index) => matches(child, expected.children[index]!))) continue;
-      return { parent, start, end, node: dockBranch(parent.dir, reweight(parent.sizes.slice(start, end)), children) };
-    }
-    return undefined;
-  };
-  return { groups, resolve };
+  return walk(replacement);
 }
 
 type Insertion = { rank: number; node: DockNode; share: number };
-type LiveAllocation = { rank: number; share: number; replacement?: DockNode };
-type SiblingPlan = { allocations: Map<number, LiveAllocation>; arrivals: Insertion[] };
-type Wrap = { anchor: LiveSlot; arrivals: Insertion[]; rank: number; share: number };
+type PinnedInsertion = { gap: number; rank: number; node: DockNode; share: number };
+type RangeAllocation = { start: number; end: number; rank: number; share: number; replacement?: DockNode; exact: boolean };
+type SiblingPlan = { allocations: RangeAllocation[]; rankedArrivals: Insertion[]; pinnedArrivals: PinnedInsertion[] };
+type Wrap = { anchor: LiveRange; arrivals: Insertion[]; rank: number; share: number };
 
 function planSiblingInsertions(branch: Branch, children: DockNode[], plan: SiblingPlan, ranks: ReadonlyMap<string, number>): DockNode | undefined {
-  const relevant = [...plan.allocations.values(), ...plan.arrivals].map(slot => slot.rank);
-  const first = Math.min(...relevant);
-  const last = Math.max(...relevant);
+  const allocByStart = new Map<number, RangeAllocation>();
+  for (const allocation of plan.allocations) allocByStart.set(allocation.start, allocation);
   const gaps: Insertion[][] = Array.from({ length: children.length + 1 }, () => []);
-  const ranked: { index: number; rank: number }[] = [];
-  for (const [index, child] of branch.children.entries()) {
-    const allocation = plan.allocations.get(index);
-    const historical = panelOrder(child).flatMap(id => {
-      const rank = ranks.get(id);
-      return rank !== undefined && rank >= first && rank <= last ? [rank] : [];
-    });
-    const rank = allocation?.rank ?? historical[0];
-    if (rank === undefined) continue;
-    if (historical.some(value => value !== rank) || (ranked.at(-1)?.rank ?? -1) >= rank) return undefined;
-    ranked.push({ index, rank });
+
+  for (const pinned of plan.pinnedArrivals) {
+    gaps[pinned.gap]!.push({ rank: pinned.rank, node: pinned.node, share: pinned.share });
   }
-  for (const arrival of plan.arrivals) {
-    const next = ranked.findIndex(slot => slot.rank > arrival.rank);
-    const before = next < 0 ? ranked.at(-1) : ranked[next - 1];
-    const gap = before ? before.index + 1 : (ranked[next]?.index ?? 0);
-    gaps[gap]!.push(arrival);
+
+  const exactRanks = [
+    ...plan.allocations.filter(allocation => allocation.exact).map(allocation => allocation.rank),
+    ...plan.rankedArrivals.map(arrival => arrival.rank),
+  ];
+  if (exactRanks.length > 0) {
+    const first = Math.min(...exactRanks);
+    const last = Math.max(...exactRanks);
+    const ranked: { start: number; end: number; rank: number }[] = [];
+    let index = 0;
+    while (index < branch.children.length) {
+      const allocation = allocByStart.get(index);
+      if (allocation) {
+        if (allocation.exact) {
+          const historical = branch.children.slice(allocation.start, allocation.end).flatMap(child =>
+            panelOrder(child).flatMap(id => {
+              const rank = ranks.get(id);
+              return rank !== undefined && rank >= first && rank <= last ? [rank] : [];
+            }));
+          if (historical.some(value => value !== allocation.rank) || (ranked.at(-1)?.rank ?? -1) >= allocation.rank) return undefined;
+          ranked.push({ start: allocation.start, end: allocation.end, rank: allocation.rank });
+        }
+        index = allocation.end;
+        continue;
+      }
+      const historical = panelOrder(branch.children[index]!).flatMap(id => {
+        const rank = ranks.get(id);
+        return rank !== undefined && rank >= first && rank <= last ? [rank] : [];
+      });
+      if (historical.length) {
+        const rank = historical[0]!;
+        if (historical.some(value => value !== rank) || (ranked.at(-1)?.rank ?? -1) >= rank) return undefined;
+        ranked.push({ start: index, end: index + 1, rank });
+      }
+      index += 1;
+    }
+    for (const arrival of plan.rankedArrivals) {
+      const next = ranked.findIndex(unit => unit.rank > arrival.rank);
+      const before = next < 0 ? ranked.at(-1) : ranked[next - 1];
+      const gap = before ? before.end : (ranked[next]?.start ?? 0);
+      gaps[gap]!.push(arrival);
+    }
   }
+
   const sizes: number[] = [];
   const ordered: DockNode[] = [];
-  for (const [index, gap] of gaps.entries()) {
-    for (const item of gap.sort((a, b) => a.rank - b.rank)) {
+  let index = 0;
+  while (index <= children.length) {
+    for (const item of gaps[index]!.sort((a, b) => a.rank - b.rank)) {
       ordered.push(item.node);
       sizes.push(item.share);
     }
-    const child = children[index];
-    if (!child) continue;
-    const allocation = plan.allocations.get(index);
-    ordered.push(allocation?.replacement ?? child);
-    sizes.push(allocation?.share ?? branch.sizes[index]!);
+    if (index === children.length) break;
+    const allocation = allocByStart.get(index);
+    if (allocation) {
+      for (let inner = allocation.start + 1; inner < allocation.end; inner++) {
+        if (gaps[inner]!.length) return undefined;
+      }
+      if (allocation.replacement) {
+        ordered.push(allocation.replacement);
+      } else if (allocation.end - allocation.start === 1) {
+        ordered.push(children[allocation.start]!);
+      } else {
+        const sliceChildren = children.slice(allocation.start, allocation.end);
+        const sliceSizes = reweight(branch.sizes.slice(allocation.start, allocation.end));
+        ordered.push(dockBranch(branch.dir, sliceSizes, sliceChildren));
+      }
+      sizes.push(allocation.share);
+      index = allocation.end;
+    } else {
+      ordered.push(children[index]!);
+      sizes.push(branch.sizes[index]!);
+      index += 1;
+    }
   }
   return dockBranch(branch.dir, sizes, ordered);
 }
 
 /** Resolve every allocation against the original live tree, then apply a single insertion plan per affected branch. */
 function planRetainedBranch(tree: DockNode, record: RetainedBranch, returning: ReadonlySet<string>, primary: string) {
-  const { groups, resolve } = indexLiveBranch(tree);
+  const { groups, resolve } = indexLiveTree(tree);
   const ranks = orderRanks(record.order);
   const siblings = new Map<Branch, SiblingPlan>();
   const wraps = new Map<Branch | undefined, Wrap[]>();
   const fallback = new Set((record.fallback ?? []).filter(id => returning.has(id)));
   const heights = new Map<string, number>();
+
   for (const block of record.blocks) {
-    const members = splitMembers(block).filter(id => returning.has(id));
-    if (!members.length) continue;
+    const returningMembers = splitMembers(block).filter(id => returning.has(id));
+    if (!returningMembers.length) continue;
     const anchorSlot = block.slots[block.anchor]!;
     const anchorId = splitAnchors(block).find(id => groups.has(id));
     if (anchorId === undefined) {
-      members.forEach(id => fallback.add(id));
+      returningMembers.forEach(id => fallback.add(id));
       continue;
     }
-    const anchor = resolve(anchorSlot) ?? groups.get(anchorId)![0]!;
-    const common = anchor.parent?.dir === record.dir && anchor.end === anchor.start + 1 ? anchor.parent : undefined;
+    const exactAnchor = resolve(anchorSlot);
+    const isExact = exactAnchor !== undefined;
+    const anchor = exactAnchor ?? groups.get(anchorId)![0]!;
+    const common = anchor.parent?.dir === record.dir ? anchor.parent : undefined;
+
     const entries = block.slots.flatMap((slot, index) => {
       const rank = ranks.get(panelOrder(slot.node)[0]!)!;
       if (index === block.anchor) return [{ slot, rank, node: anchor.node, live: anchor }];
       const node = select(slot.node, id => groups.has(id) || returning.has(id));
       return node ? [{ slot, rank, node, live: resolve(slot) }] : [];
     });
-    // A previously returned member must still belong to this branch. The current layout wins if it has moved again.
+
+    // A previously returned member must still belong to this branch (as one child or a flattened slice).
     if (entries.some(({ slot, live }) => slot !== anchorSlot && panelOrder(slot.node).some(id => groups.has(id))
-      && (!live || !common || live.parent !== common || live.end !== live.start + 1))) return undefined;
+      && (!live || !common || live.parent !== common))) return undefined;
+
+    const liveEntries = entries
+      .filter((entry): entry is typeof entry & { live: LiveRange } => entry.live !== undefined)
+      .sort((a, b) => a.live.start - b.live.start);
+    if (common) {
+      for (let i = 1; i < liveEntries.length; i++) {
+        if (rangesOverlap(liveEntries[i - 1]!.live, liveEntries[i]!.live)) return undefined;
+      }
+      // On group fallback, already-returned cohort members must sit contiguously beside the changed anchor group.
+      if (!isExact) {
+        for (let i = 1; i < liveEntries.length; i++) {
+          if (liveEntries[i - 1]!.live.end !== liveEntries[i]!.live.start
+            || liveEntries[i - 1]!.rank >= liveEntries[i]!.rank) return undefined;
+        }
+      }
+    }
+
     const weights = usableShares(entries.map(entry => entry.slot.share));
     if (!weights) return undefined;
-    const liveTotal = common ? entries.reduce((total, { live }) => total + (live ? common.sizes[live.start]! : 0), 0) : 100;
+    const liveTotal = common ? entries.reduce((total, { live }) => total + (live ? rangeShare(live) : 0), 0) : 100;
     const arrivals: Insertion[] = [];
-    const plan: SiblingPlan = common ? (siblings.get(common) ?? { allocations: new Map(), arrivals: [] }) : { allocations: new Map(), arrivals: [] };
+    const plan: SiblingPlan = common
+      ? (siblings.get(common) ?? { allocations: [], rankedArrivals: [], pinnedArrivals: [] })
+      : { allocations: [], rankedArrivals: [], pinnedArrivals: [] };
+
     for (const [index, { slot, rank, node, live }] of entries.entries()) {
-      const share = liveTotal * weights[index]! / 100;
+      const share = (liveTotal * weights[index]!) / 100;
       if (!Number.isFinite(share) || share < MIN_USABLE_SHARE) return undefined;
-      if (slot.height !== undefined && node.type === 'group' && node.panels.length === 1 && returning.has(node.active)) heights.set(node.active, slot.height);
+      if (slot.height !== undefined && node.type === 'group' && node.panels.length === 1 && returning.has(node.active)) {
+        heights.set(node.active, slot.height);
+      }
       if (!live) {
         arrivals.push({ rank, node, share });
       } else if (common) {
-        if (plan.allocations.has(live.start)) return undefined;
-        let replacement: DockNode | undefined;
-        if (slot !== anchorSlot && panelOrder(node).some(id => returning.has(id))) {
-          replacement = node.type === 'group' && live.node.type === 'group' ? { ...node, active: live.node.active } : node;
-        }
-        plan.allocations.set(live.start, { rank, share, replacement });
+        if (plan.allocations.some(existing => rangesOverlap(existing, live))) return undefined;
+        const replacement = slot !== anchorSlot && panelOrder(node).some(id => returning.has(id))
+          ? preserveLiveActive(node, live.node)
+          : undefined;
+        plan.allocations.push({ start: live.start, end: live.end, rank, share, replacement, exact: isExact });
       }
     }
+
     if (common) {
-      plan.arrivals.push(...arrivals);
+      if (isExact) {
+        plan.rankedArrivals.push(...arrivals);
+      } else {
+        for (const arrival of arrivals) {
+          const next = liveEntries.find(entry => entry.rank > arrival.rank);
+          const gap = next ? next.live.start : liveEntries.at(-1)!.live.end;
+          plan.pinnedArrivals.push({ gap, ...arrival });
+        }
+      }
       siblings.set(common, plan);
     } else {
       const anchorIndex = entries.findIndex(entry => entry.slot === anchorSlot);
       const existing = wraps.get(anchor.parent) ?? [];
-      if (existing.some(({ anchor: other }) => anchor.start < other.end && other.start < anchor.end)) return undefined;
+      if (existing.some(({ anchor: other }) => rangesOverlap(anchor, other))) return undefined;
       existing.push({ anchor, arrivals, rank: entries[anchorIndex]!.rank, share: weights[anchorIndex]! });
       wraps.set(anchor.parent, existing);
     }
