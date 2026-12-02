@@ -322,7 +322,12 @@ test.describe('Configuration Context round trip with HW Time (#3485)', () => {
     await expect(page).toHaveURL(/\/mars\/hw-time\?/);
     expect(readTargets()).toEqual(targets);
     await expandQueryBar(page, bar);
-    await fixedSummary.click();
+    // The returning HW Time workspace can still be mounting its query bar under load; a click before that is lost.
+    await expect(fixedSummary).toBeVisible();
+    await expect(async () => {
+      if (!(await dialog.isVisible())) await fixedSummary.click();
+      await expect(dialog).toBeVisible({ timeout: 1000 });
+    }).toPass();
     await expect(dialog.getByRole('group', { name: 'Line', exact: true }).getByRole('checkbox', { name: line, exact: true })).toBeChecked();
     for (const id of units) await expect(dialog.getByRole('checkbox', { name: `${id} 선택`, exact: true })).toBeChecked();
     await evidence(page, testInfo, 'configuration-context-returned-to-hw-time');
