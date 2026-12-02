@@ -25,22 +25,24 @@ export const rowMinimumOf = (panels: PanelMinimums): RowMinimum => row => Math.m
 /** Within `[minimum, maximum]`; a minimum above the maximum wins (a row never gets less than it needs, even when that is more than one screen). */
 export const clampRow = (px: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(px, maximum));
 
-/** The whole-pixel precision of committed workspace row heights. */
-export const roundRowPx = (px: number) => Math.round(px);
-
 export type AllocatedRowHeight = { px: number; minimum: number; maximum: number };
 
-/** Round once within the effective whole-pixel interval. The minimum wins if it is empty. */
-export function commitRowPx({ px, minimum, maximum }: AllocatedRowHeight): number {
-  return clampRow(roundRowPx(px), Math.ceil(minimum), Math.floor(maximum));
+/** A taller stored value is corrupt. The storage limit takes precedence over the declared minimum and effective viewport cap. */
+export const MAX_STORED_ROW_PX = 20000;
+
+/** Round within the effective whole-pixel interval. The minimum wins over the viewport cap if the interval is empty. */
+export function commitRowPx({ px, minimum = 0, maximum = Infinity }: { px: number; minimum?: number; maximum?: number }): number {
+  return Math.min(MAX_STORED_ROW_PX, clampRow(Math.round(px), Math.ceil(minimum), Math.floor(maximum)));
 }
 
-export const MAX_STORED_ROW_PX = 20000;
+export function isStoredRowPx(value: unknown): value is number {
+  return validPreferred(value) && value <= MAX_STORED_ROW_PX;
+}
 
 /** The v1 pending, kept and shared height fields all require positive whole px. */
 export function readRowPx(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value > MAX_STORED_ROW_PX) return undefined;
-  const px = roundRowPx(value);
+  if (!isStoredRowPx(value)) return undefined;
+  const px = commitRowPx({ px: value });
   return px > 0 ? px : undefined;
 }
 

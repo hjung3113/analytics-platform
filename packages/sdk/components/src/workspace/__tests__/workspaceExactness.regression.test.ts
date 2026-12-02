@@ -109,6 +109,22 @@ describe.each(readers)('$name', ({ read }) => {
       }
     });
 
+    it('F13-2 preserves the exact split when the sole declared bottom row departs', () => {
+      for (const [seed, vector] of generatedVectors().entries()) {
+        const innerSizes = [vector[0]!, vector[1]! + vector[2]!];
+        const intact = split('row', vector, split('column', innerSizes, group(primary), group('p')), group('q'), group('r'));
+        const layout = split('column', [70, 30], intact, group('x'));
+        const declarations = { below: ['x'] };
+        const previous = spec(panelOrder(layout), declarations);
+        const next = spec(panelOrder(intact), declarations);
+        const result = read(state(layout, mode === 'stack' ? [460, 210] : undefined), next, previous);
+        expect(result.layout, `sample ${seed}`).toEqual(intact);
+        if (mode === 'stack' && read === readers[0]!.read) {
+          expect(result.rows, `sample ${seed}`).toEqual([460]);
+        }
+      }
+    });
+
     it('F12-3 drops a v1 shared height that rounds to zero on the first read', () => {
       const next = spec([primary]);
       const input = { ...state(group(primary), mode === 'stack' ? [460] : undefined), sharedRowSizes: [{ id: 'unseen', height: 0.25 }] };

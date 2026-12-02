@@ -10,7 +10,7 @@ import { projectWorkspaceTree } from './workspaceDockProjection';
 import { namedIds, readPendingHeights, readPlacementMemory, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
 import { presetTree, reconcile } from './workspaceReconcile';
 import { legacyFitShares, readSharedRowSizes, rememberSharedRowSizes, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
-import { commitRowPx, MAX_STORED_ROW_PX, roundRowPx, ROW_MIN_HEIGHT, topLevelRows, validPreferred, withRowShares, type PreferredHeight, type RowMinimum } from './workspaceRows';
+import { commitRowPx, isStoredRowPx, MAX_STORED_ROW_PX, ROW_MIN_HEIGHT, topLevelRows, validPreferred, withRowShares, type PreferredHeight, type RowMinimum } from './workspaceRows';
 import { allocateRows, rowConstraintsOf, rowSizingRequests, sameArrangement, type RowAllocation } from './workspaceRowSizing';
 
 /** The arrangement a preset describes. Structurally the dock tree; `sizes` are ratios (any positive numbers, only their proportions count). */
@@ -84,7 +84,7 @@ export function withRows(state: WorkspaceState, mode: 'fit' | 'stack', rows?: re
   const { mode: _mode, rows: _rows, [AUTOMATIC_HEIGHT]: _automatic, pendingRowHeights, ...base } = state;
   if (mode === 'fit') return base;
   if (!rows) return { ...base, mode: 'stack', ...pendingHeightsFor(base.layout, pendingRowHeights) };
-  const committed = rows.map(roundRowPx);
+  const committed = rows.map(px => commitRowPx({ px }));
   return { ...base, layout: withRowShares(base.layout, committed), mode: 'stack', rows: committed };
 }
 
@@ -129,7 +129,7 @@ function withAllocation(state: WorkspaceState, { rows, automatic, pendingRowHeig
   const next = withRows(state, 'stack', rows?.map(commitRowPx));
   if (automatic) next[AUTOMATIC_HEIGHT] = true;
   if (pendingRowHeights) next.pendingRowHeights = Object.fromEntries(
-    Object.entries(pendingRowHeights).map(([id, px]) => [id, roundRowPx(px)]),
+    Object.entries(pendingRowHeights).map(([id, px]) => [id, commitRowPx({ px })]),
   );
   if (sharedHeightRows?.size) next.sharedRowSizes = state.sharedRowSizes?.map(size => {
     const index = sharedHeightRows.get(size.id);
@@ -197,9 +197,8 @@ export function resizeWorkspaceRows(state: WorkspaceState, kind: 'clamp' | 'sash
 }
 
 function readStoredRows(raw: unknown): number[] | undefined {
-  return Array.isArray(raw) && raw.every(px => typeof px === 'number' && Number.isFinite(px) && px > 0 && px <= MAX_STORED_ROW_PX)
-    ? raw
-    : undefined;
+  // The allocator needs the original fractional values to apply bounds before committing whole px.
+  return Array.isArray(raw) && raw.every(isStoredRowPx) ? raw : undefined;
 }
 
 const presetOf = (spec: WorkspaceSpec, id: string) => spec.presets.find(preset => preset.id === id) ?? spec.presets[0]!;

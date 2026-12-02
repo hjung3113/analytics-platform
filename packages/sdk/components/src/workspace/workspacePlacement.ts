@@ -1,10 +1,9 @@
 import { isRecord } from '@ap/contracts';
 import { panelOrder } from '../dock/commands';
-import { canonicalDockTree, dockBranch, dockGroups, equalDockTrees, isValidDockTree, normalizeDockTree, type DockNode } from '../dock/schema';
+import { dockBranch, dockGroups, equalDockTrees, isValidDockTree, normalizeDockTree, type DockNode } from '../dock/schema';
 import { projectDockDepartures } from './workspaceDockProjection';
 import { readRowPx } from './workspaceRows';
 
-/** A taller stored value is corrupt. */
 /** Room for a prefix and five-character escapes for each UTF-16 unit of a saved instance ID. */
 export const WORKSPACE_PANEL_ID = /^[a-z][a-z0-9._-]{0,1023}$/;
 const KEPT_PLACEMENT_LIMIT = 16;
