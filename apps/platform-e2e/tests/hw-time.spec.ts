@@ -619,16 +619,16 @@ test.describe('HW Time kept placement (#3451)', () => {
     await page.goto(MOTION_STEP);
     await expect(workspace(page).getByRole('tab', { name: HISTOGRAM, exact: true })).toHaveCount(0);
 
-    // While it is away, resize two panes its branch does not own: the tree's side sash and the row above the trend.
+    // While it is away, resize the Motion step's own panes (the sashes right of the tree and of the previous step).
     // Each drag reports the whole tree back through the engine (rounded shares, integer px); none of it is an edit of the kept branch.
-    for (const [from, delta] of [['tree', { x: 47, y: 0 }], ['default-trend', { x: 0, y: -37 }]] as const) {
+    for (const [from, dx] of [['tree', 47], ['previous', -61]] as const) {
       const b = await box(page, from);
-      const sash = delta.x ? { x: b.x + b.width + 3, y: b.y + b.height / 2 } : { x: b.x + b.width / 2, y: b.y - 6 };
+      const sash = { x: b.x + b.width + 3, y: b.y + b.height / 2 };
       await page.mouse.move(sash.x, sash.y);
       await page.mouse.down();
-      await page.mouse.move(sash.x + delta.x, sash.y + delta.y, { steps: 8 });
+      await page.mouse.move(sash.x + dx, sash.y, { steps: 8 });
       await page.mouse.up();
-      await expect.poll(async () => Math.round((await box(page, from))[delta.x ? 'width' : 'y'])).not.toBe(Math.round(b[delta.x ? 'width' : 'y']));
+      await expect.poll(async () => Math.round((await box(page, from)).width)).not.toBe(Math.round(b.width));
     }
 
     await page.getByRole('button', { name: 'PM1 단계로 이동', exact: true }).click();
