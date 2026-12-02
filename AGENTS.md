@@ -8,6 +8,13 @@ You build this codebase, and you will maintain and extend it for its whole life.
 - Write in the current idioms of the language, framework and library versions this repo pins (check the docs for that version). In code you touch, replace legacy patterns and anti-patterns with the current form; report ones outside the task separately.
 - Reviewers judge a diff as the engineer who inherits it: outdated idioms, anti-patterns and designs that block extension are findings.
 
+## Working principles
+
+- **Think before coding.** Before writing code, state the assumptions the change rests on and check them against the code, the contract documents and `GLOSSARY.md`. When something is unclear or two readings are possible, say so and settle it (from the code, or by asking) instead of picking one silently. When there are real alternatives, name the tradeoff and why you chose. Reason: a wrong assumption costs a whole review round to find.
+- **Simplicity first.** Write the least code that solves the problem at its root. No abstraction, option or layer that no caller needs yet, except a general SDK piece under the promotion criterion below. When a design keeps needing patches, rebuild it simpler rather than add one more. Reason: every extra layer is code a later change must understand.
+- **Surgical changes.** Every changed line traces to the task. Modernize what you touch for the task, but do not reformat, rename or refactor code the task does not need; report it separately. Reason: unrelated edits hide the real change from review and from `git blame`.
+- **Goal-driven execution.** Turn the request into success criteria that can be checked, write the failing test or check first, and finish when those criteria pass, not when the code looks done. Prove a new test fails on the fault it guards. Reason: a goal without a check cannot tell done from almost done.
+
 ## Purpose of this repository
 
 The goal is not to build menus such as equipment management, master data, productivity analysis, metrics, notices or VOC. The goal is **the platform those menus sit on**. The platform provides the five areas below, and the menu screens in this repo are only samples (Consumers) that verify those areas. The real menus are built in-house.
