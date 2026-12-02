@@ -1,5 +1,5 @@
 /** A′ Configuration consumer: targets come from the common Context; the server owns comparison, filtering and hierarchy. */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Info, X } from 'lucide-react';
 import { encodeFilterParams, formatNumber, isEquipmentId, missingRequiredContext, projectContext, type ColumnFilter, type GlobalContext, type Pair, type MatrixCell, type MatrixColumn, type MatrixEmphasisRule } from '@ap/contracts';
 import { formatSummaryTime, useI18n, useMenuFetch, useMenuQuery, useMessages, usePlatform, useQueryDraft, useScopeValidationId, type QueryDraft, type QueryState } from '@ap/kernel';
@@ -11,7 +11,9 @@ import { ConfigurationWorkspace, type TrendActions } from './ConfigurationWorksp
 import { EquipmentAxisTable, itemFromEquipment, validEquipmentResult } from './EquipmentAxisTable';
 import { distribution, distributionText, PrimaryChip, RowStatus, valueMeaning, valueTone, type Message } from './comparison';
 import { referenceOutsideSet } from './draft-guard';
-import { PopulationState, combinePopulation, populationBlocked, populationOf, type Population } from './population';
+import { TargetStateView } from './TargetStateView';
+import { selectTargetAnswer, targetEquipment, type TargetInput, type TargetState } from './target-state';
+import { useTargetState } from './useTargetState';
 
 const SEGMENTS = ['bg-chart-series-1', 'bg-chart-series-2', 'bg-chart-series-3', 'bg-chart-series-4'];
 function conditionParams(page: readonly Pair[]): CompareParams {
@@ -198,13 +200,14 @@ function useItemAxisTools(owner: string, conditions: string, swapped: boolean) {
 }
 
 const valueOf = (node: TreeRow, column: MatrixColumn) => node.item?.values[column.id]?.value ?? null;
-function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, resolvedPopulation, contextKey, rawFiltersKey, onResolved, onRejectedRef, onRejectedFilters, onPopulation, m, openTrend, followSelection, reason, matrixRoot }: {
+function Comparison({ params, swapped, hideSame, itemTools, state, contextKey, rawFiltersKey, dispatchTarget, retryMatrix, retryTarget, onRejectedRef, onRejectedFilters, m, openTrend, followSelection, reason, matrixRoot }: {
   params: PivotParams; swapped: boolean; hideSame: boolean; itemTools: ReturnType<typeof useItemAxisTools>;
-  resolvedEquipment: readonly string[] | null; resolvedPopulation: Population; contextKey: string; rawFiltersKey: string;
-  onResolved: (contextKey: string, equipment: string[]) => void;
+  state: TargetState; contextKey: string; rawFiltersKey: string;
+  dispatchTarget: Dispatch<TargetInput>;
+  retryMatrix: RefObject<(() => void) | null>;
+  retryTarget: () => void;
   onRejectedRef: (contextKey: string, ref: string) => void;
   onRejectedFilters: (contextKey: string, rawFiltersKey: string) => void;
-  onPopulation: (contextKey: string, population: Population) => void;
   m: Message;
 } & TrendActions) {
   const { lang } = useI18n();
@@ -259,38 +262,29 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, r
     const node = response?.data?.nodes.find(row => row.id === selectedId);
     if (node) setSelectedPath(node.item?.key ?? node.label);
   }, [response, selectedId]);
-  // Whichever matrix answer carries the population feeds the workspace gate; the confirmed state for this Context stays put only while pending.
-  const treeAnswer = query.showingPrevious ? undefined : response;
-  const pivotAnswer = swapped ? checkedResponse : undefined;
-  const answerPopulation = useMemo(
-    () => combinePopulation(populationOf(treeAnswer), populationOf(pivotAnswer), swapped),
-    [treeAnswer, pivotAnswer, swapped],
-  );
-  const population = answerPopulation.kind !== 'unknown' ? answerPopulation : resolvedPopulation;
+  const axis = swapped ? 'equipment' : 'item';
+  const answer = selectTargetAnswer(axis, query.showingPrevious ? null : response, checkedResponse);
   useLayoutEffect(() => {
-    onPopulation(contextKey, answerPopulation);
-    if (answerPopulation.kind !== 'refused') {
-      if (!query.showingPrevious && (response?.outcome === 'ok' || response?.outcome === 'empty') && Array.isArray(response.data?.equipment)) {
-        onResolved(contextKey, response.data.equipment);
-      } else if (swapped && (checkedResponse?.outcome === 'ok' || checkedResponse?.outcome === 'empty')
-        && checkedResponse.data && !checkedResponse.data.over && Array.isArray(checkedResponse.data.equipment)) {
-        onResolved(contextKey, checkedResponse.data.equipment);
-      }
-    }
-    const treeRefused = !query.showingPrevious && response?.outcome === 'error' ? response : null;
-    const pivotRefused = swapped && pivotQuery.response?.outcome === 'error' ? pivotQuery.response : null;
-    const refused = treeRefused?.message === REF_OUTSIDE_CONTEXT || treeRefused?.message === FILTER_OUTSIDE_CONTEXT
-      ? treeRefused : pivotRefused ?? treeRefused;
-    if (refused?.message === REF_OUTSIDE_CONTEXT && params.ref !== undefined) {
+    dispatchTarget({ contextKey, answer });
+  }, [contextKey, axis, answer, dispatchTarget]);
+
+  const refetchMatrix = swapped ? pivotQuery.refetch : query.refetch;
+  useLayoutEffect(() => {
+    retryMatrix.current = refetchMatrix;
+    return () => { retryMatrix.current = null; };
+  }, [retryMatrix, refetchMatrix]);
+
+  useLayoutEffect(() => {
+    if (answer?.outcome !== 'error') return;
+    if (answer.message === REF_OUTSIDE_CONTEXT && params.ref !== undefined) {
       onRejectedRef(contextKey, params.ref);
-    } else if (refused?.message === FILTER_OUTSIDE_CONTEXT) {
+    } else if (answer.message === FILTER_OUTSIDE_CONTEXT) {
       onRejectedFilters(contextKey, rawFiltersKey);
     }
-  }, [answerPopulation, checkedResponse, contextKey, onPopulation, onRejectedFilters, onRejectedRef, onResolved, params.ref, pivotQuery.response, query.showingPrevious, rawFiltersKey, response, swapped]);
-  const resolved = useMemo(
-    () => result?.equipment ?? equipmentResult?.equipment ?? resolvedEquipment ?? [],
-    [result?.equipment, equipmentResult?.equipment, resolvedEquipment],
-  );
+  }, [answer, contextKey, onRejectedRef, onRejectedFilters, params.ref, rawFiltersKey]);
+
+  const resolved = targetEquipment(state);
+  const matrixBlocked = state.kind === 'too_few' || state.kind === 'too_large';
   const effectiveRef = params.ref ?? resolved[0];
   const detail = useMenuQuery(configurationDetailEndpoint, { ...treeParams, focus: selectedId ?? '' }, drawer !== null && selectedId !== null);
   const eq = selection && resolved.includes(selection.column) ? selection.column : (resolved[0] ?? '');
@@ -339,7 +333,7 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, r
   const hiddenColumns = [...new Set([...hidden, ...same, ...(grouped ? resolved : [])])].filter(id => !(params.mode === 'reference' && id === effectiveRef));
   return <div ref={matrixRoot} className="flex h-full min-h-0 min-w-0 flex-col break-keep">
     <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-2 py-1" data-configuration-toolbar>
-      {(result || swapped) && <Summary data={population.kind === 'too_few' ? null : result} status={params.status} select={selectStatus} m={m} />}
+      {(result || swapped) && <Summary data={state.kind === 'too_few' ? null : result} status={params.status} select={selectStatus} m={m} />}
       {response && <DataTrustIndicator trust={response.trust} assessments={response.assessments} compact />}
       <ToggleGroup type="single" appearance="filter" size="sm" aria-label={m('axis')} value={swapped ? EQUIPMENT_AXIS : 'item'}
         onValueChange={value => { if (value) setPage({ [AXIS_KEY]: value === EQUIPMENT_AXIS ? EQUIPMENT_AXIS : null }); }}>
@@ -366,13 +360,13 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, r
       }}><Download className="size-4" /></Button></>}
 
     </div>
-    {swapped && (populationBlocked(population) ? <PopulationState population={population} m={m} retry={() => { query.refetch(); pivotQuery.refetch(); }} />
+    {swapped && (matrixBlocked ? <TargetStateView state={state} m={m} retry={retryTarget} />
       : <QueryView query={equipmentView} fill emptyAction={<Button variant="secondary" onClick={() => filters([])}>{m('clear')}</Button>}>{data => data.over
       ? <p role="status" className="break-keep px-4 py-12 text-center text-sm">{m('axisLimit', { count: formatNumber(data.count, lang), limit: COLUMN_LIMIT })}</p>
-      : <EquipmentAxisTable data={data} params={params} selection={selection} selectedItem={pivotItem} m={m} openTrend={openTrend}
+      : <EquipmentAxisTable data={data} params={params} equipment={resolved} reference={params.mode === 'reference' ? effectiveRef ?? null : null} selection={selection} selectedItem={pivotItem} m={m} openTrend={openTrend}
           onSelect={selectEquipmentCell} trendReason={reason} openDetail={() => setDrawer(pivotItem)} />}
     </QueryView>)}
-    {!swapped && (populationBlocked(population) ? <PopulationState population={population} m={m} retry={query.refetch} />
+    {!swapped && (matrixBlocked ? <TargetStateView state={state} m={m} retry={retryTarget} />
       : <QueryView query={query} fill emptyAction={<div className="space-y-2"><Button variant="secondary" onClick={() => filters([])}>{m('clear')}</Button></div>}>{result => {
       const selected = result.nodes.find(row => row.id === selectedId);
       const generation = JSON.stringify([params, result.expanded]);
@@ -400,14 +394,12 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, r
   </div>;
 }
 
-type ContextResolution = {
+type RejectedKeys = {
   contextKey: string;
-  equipment: string[] | null;
   rejectedRef: string | null;
   rejectedFilters: string | null;
-  population: Population;
 };
-const unsettled = (contextKey: string): ContextResolution => ({ contextKey, equipment: null, rejectedRef: null, rejectedFilters: null, population: { kind: 'unknown' } });
+const emptyRejections = (contextKey: string): RejectedKeys => ({ contextKey, rejectedRef: null, rejectedFilters: null });
 
 export default function Configuration() {
   const m = useMessages(MESSAGES);
@@ -416,42 +408,22 @@ export default function Configuration() {
   const query = useQueryDraft();
   const projectedContextKey = JSON.stringify([session.user.id, revision, projectContext(configurationTreeEndpoint, global)]);
   const contextKey = JSON.stringify([projectedContextKey, scopeValidationId]);
-  const [resolution, setResolution] = useState<ContextResolution>(() => unsettled(contextKey));
-  // A resolution belongs to one applied Context and one Scope validation; another one starts unsettled.
-  const activeResolution = resolution.contextKey === contextKey ? resolution : unsettled(contextKey);
-  const resolvedEquipment = activeResolution.equipment;
-  const onResolved = useCallback((key: string, equipment: string[]) => {
-    setResolution(current => {
-      const base = current.contextKey === key ? current : unsettled(key);
-      if (base.equipment && base.equipment.length === equipment.length && base.equipment.every((id, index) => id === equipment[index])) return current;
-      return { ...base, equipment };
-    });
-  }, []);
+  const { state, dispatch: dispatchTarget } = useTargetState(contextKey);
+  const resolvedEquipment = targetEquipment(state);
+  const retryMatrix = useRef<(() => void) | null>(null);
+  const retryTarget = useCallback(() => retryMatrix.current?.(), []);
+  const [rejections, setRejections] = useState<RejectedKeys>(() => emptyRejections(contextKey));
+  const activeRejections = rejections.contextKey === contextKey ? rejections : emptyRejections(contextKey);
   const onRejectedRef = useCallback((key: string, ref: string) => {
-    setResolution(current => {
-      const base = current.contextKey === key ? current : unsettled(key);
+    setRejections(current => {
+      const base = current.contextKey === key ? current : emptyRejections(key);
       return base.rejectedRef === ref ? current : { ...base, rejectedRef: ref };
     });
   }, []);
   const onRejectedFilters = useCallback((key: string, filtersKey: string) => {
-    setResolution(current => {
-      const base = current.contextKey === key ? current : unsettled(key);
+    setRejections(current => {
+      const base = current.contextKey === key ? current : emptyRejections(key);
       return base.rejectedFilters === filtersKey ? current : { ...base, rejectedFilters: filtersKey };
-    });
-  }, []);
-  const onPopulation = useCallback((key: string, population: Population) => {
-    // Keep the confirmed population for the same Context and Scope validation while a matrix-only query is pending.
-    if (population.kind === 'unknown') return;
-    setResolution(current => {
-      const base = current.contextKey === key ? current : unsettled(key);
-      const settled = base.population;
-      if (population.kind === 'refused' || population.kind === 'too_large') {
-        if (base.equipment === null && settled.kind === population.kind && settled.response === population.response) return current;
-        return { ...base, equipment: null, population };
-      }
-      const equipment = population.kind === 'too_few' && base.equipment !== null && base.equipment.length >= MIN_EQUIPMENT ? null : base.equipment;
-      if (settled.kind === population.kind && equipment === base.equipment) return current;
-      return { ...base, equipment, population };
     });
   }, []);
   const issues = [];
@@ -499,7 +471,7 @@ export default function Configuration() {
   const rawFiltersKey = JSON.stringify(rawFilters);
   const trendItem = pageParam(TREND_ITEM_KEY);
   const filterScope = useMemo(
-    () => resolvedEquipment !== null && resolvedEquipment.length >= MIN_EQUIPMENT ? resolvedEquipment : filterEquipmentIds(rawFilters),
+    () => resolvedEquipment.length >= MIN_EQUIPMENT ? resolvedEquipment : filterEquipmentIds(rawFilters),
     [resolvedEquipment, rawFilters],
   );
   const parsedFilters = useMemo(() => readFilters(rawFilters, filterScope), [rawFilters, filterScope]);
@@ -512,8 +484,8 @@ export default function Configuration() {
     { key: 'mode', label: MESSAGES.compareMode, valid: raw => raw === 'all' || raw === 'reference' },
     {
       key: 'ref', label: MESSAGES.reference,
-      valid: raw => isEquipmentId(raw) && activeResolution.rejectedRef !== raw
-        && (resolvedEquipment === null || resolvedEquipment.length < MIN_EQUIPMENT || resolvedEquipment.includes(raw)),
+      valid: raw => isEquipmentId(raw) && activeRejections.rejectedRef !== raw
+        && (resolvedEquipment.length < MIN_EQUIPMENT || resolvedEquipment.includes(raw)),
     },
     { key: 'asOf', label: MESSAGES.asOf, valid: raw => raw === 'latest' },
     { key: 'core', label: MESSAGES.coreOnly, valid: raw => raw === '1' },
@@ -522,7 +494,7 @@ export default function Configuration() {
     { key: TREND_ITEM_KEY, label: MESSAGES.trendItem, valid: isRowId },
     { key: HW_TREND_ITEM_KEY, label: MESSAGES.hwTimeTrend, valid: raw => raw === HW_TREND_CLOSED || isRowId(raw) },
     { key: 'hideSameCols', label: MESSAGES.hideSame, valid: raw => raw === '1' },
-    { key: 'filter', label: MESSAGES.filter, repeated: true, valid: () => parsedFilters.ok && activeResolution.rejectedFilters !== rawFiltersKey },
+    { key: 'filter', label: MESSAGES.filter, repeated: true, valid: () => parsedFilters.ok && activeRejections.rejectedFilters !== rawFiltersKey },
   ]);
   const identity = JSON.stringify([{ ...params, q: undefined }, session.user.id, revision, global]);
   const tools = useItemAxisTools(JSON.stringify([session.user.id, revision, global.scopeId]), JSON.stringify([identity, params.q]), swapped);
@@ -535,10 +507,10 @@ export default function Configuration() {
   let content;
   if (validation.invalid) {
     content = <PageKeyWarning sentences={validation.sentences} onRecover={validation.recover} />;
-  } else content = <ConfigurationWorkspace itemId={trendItem} params={params} equipment={resolvedEquipment} population={activeResolution.population}>
+  } else content = <ConfigurationWorkspace itemId={trendItem} params={params} state={state} retryTarget={retryTarget}>
     {actions => <Comparison key={`matrix:${identity}`} params={params} swapped={swapped} hideSame={pageParam('hideSameCols') === '1'} itemTools={tools}
-      resolvedEquipment={resolvedEquipment} resolvedPopulation={activeResolution.population} contextKey={contextKey} rawFiltersKey={rawFiltersKey}
-      onResolved={onResolved} onRejectedRef={onRejectedRef} onRejectedFilters={onRejectedFilters} onPopulation={onPopulation} m={m} {...actions} />}
+      state={state} contextKey={contextKey} rawFiltersKey={rawFiltersKey} dispatchTarget={dispatchTarget} retryMatrix={retryMatrix} retryTarget={retryTarget}
+      onRejectedRef={onRejectedRef} onRejectedFilters={onRejectedFilters} m={m} {...actions} />}
   </ConfigurationWorkspace>;
   return <PlatformPage layout="fill" notice={legacyNotice} contextExtension={<Conditions m={m} equipment={resolvedEquipment} />}
     queryBarExtension={{ pageSummary: summaryFor(query.draft.page, m, resolvedEquipment), appliedPageSummary: summaryFor(page, m, resolvedEquipment), historyPageSummary, issues }}>

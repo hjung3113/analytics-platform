@@ -40,9 +40,8 @@ export function itemFromEquipment(item: PivotColumn, rows: readonly PivotRow[]):
   return { ...item, values: Object.fromEntries(rows.map(row => [row.id, row.values[item.id]])) };
 }
 
-function columnModel(data: EquipmentResult, params: PivotParams, m: Message) {
+function columnModel(data: EquipmentResult, params: PivotParams, equipment: readonly string[], reference: string | null, m: Message) {
   const groups: Record<string, string> = {};
-  const reference = params.mode === 'reference' ? (params.ref ?? data.equipment[0] ?? null) : null;
   const columns: PlatformColumn<PivotRow>[] = [{
     id: 'equipment', header: m('equipment'), initialPin: 'left', hideable: false, selectableCell: false, sortable: false,
     cell: row => <span className="inline-flex min-w-0 items-center gap-2"><span className="t-mono">{row.id}</span>{row.id === reference && <PrimaryChip>{m('reference')}</PrimaryChip>}</span>,
@@ -57,7 +56,7 @@ function columnModel(data: EquipmentResult, params: PivotParams, m: Message) {
       return id;
     });
     const pathLabel = levels.join(' › ');
-    const meanings = new Map(data.rows.map(({ id }) => [id, valueMeaning(configItem, id, params, data.equipment)]));
+    const meanings = new Map(data.rows.map(({ id }) => [id, valueMeaning(configItem, id, params, equipment)]));
     columns.push({
       id: item.key, header: item.item, headerLabel: item.key, columnGroup: ids, sortable: false,
       cell: row => <span className="min-w-0 truncate t-mono">{row.values[item.id].value ?? '—'}</span>,
@@ -68,11 +67,11 @@ function columnModel(data: EquipmentResult, params: PivotParams, m: Message) {
   return { columns, groups };
 }
 
-export function EquipmentAxisTable({ data, params, selection, selectedItem, onSelect, openDetail, openTrend, trendReason, m }: {
-  data: EquipmentResult; params: PivotParams; selection: MatrixCell | null; selectedItem: ConfigRow | null;
+export function EquipmentAxisTable({ data, params, equipment, reference, selection, selectedItem, onSelect, openDetail, openTrend, trendReason, m }: {
+  data: EquipmentResult; params: PivotParams; equipment: readonly string[]; reference: string | null; selection: MatrixCell | null; selectedItem: ConfigRow | null;
   onSelect: (cell: MatrixCell, item: ConfigRow) => void; openDetail: () => void; openTrend: (id: string, linkedMotion?: ConfigRow['linkedMotion']) => void; trendReason: string | null; m: Message;
 }) {
-  const { columns, groups } = useMemo(() => columnModel(data, params, m), [data, params, m]);
+  const { columns, groups } = useMemo(() => columnModel(data, params, equipment, reference, m), [data, params, equipment, reference, m]);
   const itemsByKey = useMemo(() => new Map(data.columns.map(item => [item.key, item])), [data.columns]);
   const selectionLabel = selectedItem && selection ? `${selectedItem.key} · ${selection.column}` : m('noSelection');
   const select = useCallback(({ row, column }: TableCell) => {
@@ -83,11 +82,10 @@ export function EquipmentAxisTable({ data, params, selection, selectedItem, onSe
     const item = itemsByKey.get(column);
     if (item) openTrend(item.id, item.linkedMotion);
   }, [itemsByKey, openTrend]);
-  const pinnedRowId = params.mode === 'reference' ? (params.ref ?? data.equipment[0] ?? null) : null;
   return <>
     <PlatformDataTable title={m('title')} ariaLabel={m('title')} preferenceKey="configuration:equipment-axis" fill pageOwnedToolbar={PAGE_OWNED_TOOLBAR}
       externalPagination={VISIBLE_WINDOW} columnDividers rows={data.rows} columns={columns} columnGroups={groups} getRowId={rowId}
-      pinnedRowId={pinnedRowId}
+      pinnedRowId={reference}
       selectedCell={selectedItem && selection ? { row: selection.column, column: selectedItem.key } : null}
       onSelectCell={select} onActivateCell={activate} />
     <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle px-2 py-1 text-xs tabular" data-configuration-bottom>

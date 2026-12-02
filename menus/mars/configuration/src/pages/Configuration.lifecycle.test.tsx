@@ -1981,3 +1981,266 @@ it('does not restore an older confirmed population or send old history IDs after
     restoreCanvas();
   }
 });
+
+describe('Configuration target state rewrite', () => {
+  let restoreCanvas: () => void;
+  beforeEach(() => { restoreCanvas = stubCanvasContext(); });
+  afterEach(() => restoreCanvas());
+
+  const itemId = 'cfg-000000';
+  const treeUnits = ['PHOTO0108', 'PHOTO0103'];
+  const pivotUnits = ['PHOTO0107', 'PHOTO0106'];
+  const timeout: ApiResponse<null> = { ...ok(null), outcome: 'timeout', recovery: { retryable: true } };
+  type Request = { endpoint: string; params: unknown; context?: Partial<GlobalContext> };
+
+  function openTrend(equipmentAxis = false) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('trendItem', itemId);
+    url.searchParams.set('mode', 'reference');
+    if (equipmentAxis) url.searchParams.set('axis', 'equipment');
+    window.history.replaceState(null, '', url);
+  }
+
+  function history(params: unknown, context?: Partial<GlobalContext>) {
+    return ok({ item: 'Pressure', valueType: 'string', series: (params as HistoryParams).equipment.map(equipment => ({
+      equipment, points: [{ at: `${context?.from ?? heldPeriod.from}Z`, value: 'AUTO' }],
+    })) });
+  }
+
+  function pivot(params: unknown, equipment: string[]) {
+    const items = windowPage({ ...(params as TreeParams), offset: 0 }, 1, equipment).nodes.map(node => node.item!);
+    return ok({
+      over: false, count: items.length, equipment,
+      columns: items.map(({ values: _values, ...column }) => ({ ...column, key: `${column.key} / ${column.filename}` })),
+      rows: equipment.map(id => ({ id, values: Object.fromEntries(items.map(item => [item.id, item.values[id]])) })),
+    });
+  }
+
+  function delayedAnswer() {
+    let resolve!: (answer: ApiResponse<unknown>) => void;
+    const promise = new Promise<ApiResponse<unknown>>(finish => { resolve = finish; });
+    return { promise, resolve };
+  }
+
+  async function render(menuQuery: (request: Request, signal?: AbortSignal) => Promise<ApiResponse<unknown>>) {
+    const session = testSession(['analytics:view']);
+    const adapter = testAdapter({ session: () => session, menuQuery });
+    await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <Configuration /><DraftProbe />
+    </PlatformProvider></I18nProvider>));
+    await settleQueries();
+  }
+
+  const trendPanel = () => host.querySelector<HTMLElement>('[data-configuration-trend]');
+  const awaitHistory = () => vi.waitFor(() => expect(trendPanel()?.querySelector('[data-lane-scroll]')).toBeTruthy());
+  const sourceResult = (slot: string) => hwTimeSlot(slot)?.querySelector('[data-test-source-result]')?.textContent;
+  const providedSource = () => ({ ...ok('linked motion'), assessments: [] });
+
+  async function searchFor(value: string) {
+    const input = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLInputElement>('input[type="search"]');
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    await act(async () => typeSearch(input, value));
+  }
+
+  it('P1 masks old targets during the first commit for a new Context', async () => {
+    openTrend();
+    registerLentPanel('hw-time/trend', SourceTrend);
+    const otherPeriodTree = delayedAnswer();
+    const returnedTree = delayedAnswer();
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request) => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        const treeParams = params as TreeParams;
+        if (context?.from === livePeriod.from) return otherPeriodTree.promise;
+        return treeParams.q ? returnedTree.promise : ok(windowPage(treeParams, 3, treeUnits));
+      }
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      if (endpoint === configurationLendingEndpoint.id) return ok(lendingFixture(params as LendingParams));
+      return providedSource();
+    });
+    await render(menuQuery);
+    await awaitHistory();
+    await vi.waitFor(() => expect(sourceResult(liveSlot)).toBe('linked motion'));
+    menuQuery.mockClear();
+
+    await moveToLivePeriod();
+    await vi.waitFor(() => expect(menuQuery).toHaveBeenCalledWith(expect.objectContaining({
+      endpoint: configurationTreeEndpoint.id, context: expect.objectContaining({ from: livePeriod.from }),
+    }), expect.anything()));
+    await settleQueries();
+    expect(menuQuery.mock.calls.map(([request]) => request.endpoint)).toEqual([configurationTreeEndpoint.id]);
+    expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeTruthy();
+    expect(hwTimeSlot(liveSlot)).toBeNull();
+    // Return before the intermediate tree answers. A changed search gives the returned matrix a fresh read.
+    menuQuery.mockClear();
+    const url = new URL(window.location.href);
+    for (const [key, value] of Object.entries(heldPeriod)) url.searchParams.set(key, value);
+    url.searchParams.set('q', 'new search');
+    await act(async () => platform.navigate(url.pathname + url.search));
+    await vi.waitFor(() => expect(menuQuery).toHaveBeenCalledWith(expect.objectContaining({
+      endpoint: configurationTreeEndpoint.id, params: expect.objectContaining({ q: 'new search' }),
+    }), expect.anything()));
+    await settleQueries();
+    expect(menuQuery.mock.calls.map(([request]) => request.endpoint)).toEqual([configurationTreeEndpoint.id]);
+    expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeTruthy();
+    expect(hwTimeSlot(liveSlot)).toBeNull();
+
+    await act(async () => returnedTree.resolve(ok(windowPage({ offset: 0 } as TreeParams, 3, pivotUnits))));
+    await awaitHistory();
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationHistoryEndpoint.id).map(([request]) => request.params))
+      .toEqual([{ itemId, equipment: pivotUnits }]);
+  });
+
+  it('P2 shows the pivot item limit and renders deep-linked history from the tree', async () => {
+    openTrend(true);
+    const tree = delayedAnswer();
+    let refused = false;
+    const menuQuery = vi.fn(async ({ endpoint, params }: Request) => {
+      if (endpoint === configurationTreeEndpoint.id) return refused ? timeout : tree.promise;
+      if (endpoint === configurationPivotEndpoint.id) return ok({ over: true, count: 201 });
+      return endpoint === configurationHistoryEndpoint.id ? history(params) : ok(null);
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(host.textContent).toContain('항목 201개 · 최대 200개'));
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationHistoryEndpoint.id)).toHaveLength(0);
+    expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeTruthy();
+
+    await act(async () => tree.resolve(ok(windowPage({ offset: 0 } as TreeParams, 3, treeUnits))));
+    await awaitHistory();
+    expect(host.textContent).toContain('항목 201개 · 최대 200개');
+    expect(trendPanel()?.textContent).toContain(`${treeUnits[0]} 기준`);
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationHistoryEndpoint.id).map(([request]) => request.params))
+      .toEqual([{ itemId, equipment: treeUnits }]);
+
+    refused = true;
+    await searchFor('tree unavailable');
+    await vi.waitFor(() => expect(trendPanel()?.querySelector('[data-outcome-retry]')).toBeTruthy());
+    expect(trendPanel()?.querySelector('[data-lane-scroll]')).toBeNull();
+    expect(host.textContent).toContain('항목 201개 · 최대 200개');
+  });
+
+  it('P3 discards cached lending on a unit-set change and reads the mapping once', async () => {
+    openTrend(true);
+    registerLentPanel('hw-time/trend', SourceTrend);
+    const newMapping = delayedAnswer();
+    let equipment = treeUnits;
+    const menuQuery = vi.fn(async ({ endpoint, params }: Request) => {
+      if (endpoint === configurationTreeEndpoint.id) return ok(windowPage(params as TreeParams, 3, treeUnits));
+      if (endpoint === configurationPivotEndpoint.id) return pivot(params, equipment);
+      if (endpoint === configurationHistoryEndpoint.id) return history(params);
+      if (endpoint === configurationLendingEndpoint.id) {
+        return equipment === treeUnits ? ok(lendingFixture(params as LendingParams)) : newMapping.promise;
+      }
+      return { ...ok((params as { module: string }).module), assessments: [] };
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(sourceResult(liveSlot)).toBe('LK1'));
+    await addHeldTrend();
+    await vi.waitFor(() => expect(sourceResult(copySlot)).toBe('LK1'));
+    menuQuery.mockClear();
+
+    equipment = pivotUnits;
+    await searchFor('new population');
+    const count = (id: string) => menuQuery.mock.calls.filter(([request]) => request.endpoint === id).length;
+    await vi.waitFor(() => expect(count(configurationPivotEndpoint.id)).toBe(1));
+    await settleQueries();
+    expect(sourceResult(liveSlot)).toBeUndefined();
+    expect(sourceResult(copySlot)).toBeUndefined();
+    expect(count(configurationLendingEndpoint.id)).toBe(1);
+    expect(count(sourceRuns.id)).toBe(0);
+
+    await act(async () => newMapping.resolve(ok(lendingFixture({ itemId: 'cfg-000001' }))));
+    await vi.waitFor(() => expect(sourceResult(liveSlot)).toBe('LK2'));
+    await vi.waitFor(() => expect(sourceResult(copySlot)).toBe('LK2'));
+    expect(count(configurationLendingEndpoint.id)).toBe(1);
+    expect(count(sourceRuns.id)).toBe(2);
+  });
+
+  it('R4.1 settles a malformed pivot and timed-out tree without an update loop', async () => {
+    openTrend(true);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const menuQuery = vi.fn(async ({ endpoint }: Request) =>
+      endpoint === configurationTreeEndpoint.id ? timeout : ok({ over: false, count: 1 }));
+    try {
+      await render(menuQuery);
+      await vi.waitFor(() => expect(menuQuery.mock.calls.map(([request]) => request.endpoint).sort())
+        .toEqual([configurationPivotEndpoint.id, configurationTreeEndpoint.id].sort()));
+      await vi.waitFor(() => expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeNull());
+      const calls = menuQuery.mock.calls.length;
+      await settleQueries();
+      expect(host.querySelector('input[type="search"]')).not.toBeNull();
+      expect(menuQuery.mock.calls).toHaveLength(calls);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('R4.2 uses the two pivot units for history, lending and matrix filters when the tree has one', async () => {
+    openTrend(true);
+    registerLentPanel('hw-time/trend', SourceTrend);
+    const menuQuery = vi.fn(async ({ endpoint, params }: Request) => {
+      if (endpoint === configurationTreeEndpoint.id) return ok(windowPage(params as TreeParams, 3, treeUnits.slice(0, 1)));
+      if (endpoint === configurationPivotEndpoint.id) return pivot(params, pivotUnits);
+      if (endpoint === configurationHistoryEndpoint.id) return history(params);
+      if (endpoint === configurationLendingEndpoint.id) return ok(lendingFixture(params as LendingParams));
+      return providedSource();
+    });
+    await render(menuQuery);
+    await awaitHistory();
+    await vi.waitFor(() => expect(sourceResult(liveSlot)).toBe('linked motion'));
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationHistoryEndpoint.id).map(([request]) => request.params))
+      .toEqual([{ itemId, equipment: pivotUnits }]);
+    expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === configurationLendingEndpoint.id)).toHaveLength(1);
+    expect(trendPanel()?.textContent).toContain(`${pivotUnits[0]} 기준`);
+
+    const add = workspaceButton('필터 추가')!;
+    await act(async () => { add.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })); add.click(); });
+    const fields = [...document.querySelectorAll('[data-filter-pick]')].map(node => node.getAttribute('data-filter-pick'));
+    expect(fields.sort()).toEqual(filterDeclarations(pivotUnits).map(field => field.id).sort());
+  });
+
+  it.each([{ axis: 'item', slot: 'history' }, { axis: 'equipment', slot: 'held' }])(
+    'R4.3 retries the $axis matrix exactly once from the $slot refusal',
+    async ({ axis, slot }) => {
+      openTrend(axis === 'equipment');
+      registerLentPanel('hw-time/trend', SourceTrend);
+      const matrixEndpoint = axis === 'equipment' ? configurationPivotEndpoint.id : configurationTreeEndpoint.id;
+      let refused = false;
+      const menuQuery = vi.fn(async ({ endpoint, params }: Request) => {
+        if (endpoint === matrixEndpoint && refused) return timeout;
+        if (endpoint === configurationTreeEndpoint.id) return ok(windowPage(params as TreeParams, 3, treeUnits));
+        if (endpoint === configurationPivotEndpoint.id) return pivot(params, treeUnits);
+        if (endpoint === configurationHistoryEndpoint.id) return history(params);
+        if (endpoint === configurationLendingEndpoint.id) return ok(lendingFixture(params as LendingParams));
+        return providedSource();
+      });
+      await render(menuQuery);
+      await awaitHistory();
+      if (slot === 'held') {
+        await vi.waitFor(() => expect(sourceResult(liveSlot)).toBe('linked motion'));
+        await addHeldTrend();
+        await vi.waitFor(() => expect(sourceResult(copySlot)).toBe('linked motion'));
+      }
+
+      refused = true;
+      await act(async () => platform.setPage({ status: 'diff' }));
+      const retry = await vi.waitFor(() => {
+        const button = (slot === 'held' ? hwTimeSlot(copySlot) : trendPanel())?.querySelector<HTMLButtonElement>('[data-outcome-retry]');
+        expect(button).toBeTruthy();
+        return button!;
+      });
+      refused = false;
+      menuQuery.mockClear();
+      await act(async () => retry.click());
+      await vi.waitFor(() => expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === matrixEndpoint)).toHaveLength(1));
+      await awaitHistory();
+      if (slot === 'held') await vi.waitFor(() => expect(sourceResult(copySlot)).toBe('linked motion'));
+      expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === matrixEndpoint)).toHaveLength(1);
+      const other = axis === 'equipment' ? configurationTreeEndpoint.id : configurationPivotEndpoint.id;
+      expect(menuQuery.mock.calls.filter(([request]) => request.endpoint === other)).toHaveLength(0);
+    },
+  );
+});

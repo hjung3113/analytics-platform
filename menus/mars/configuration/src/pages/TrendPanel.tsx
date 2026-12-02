@@ -4,11 +4,12 @@ import { formatWallClock } from '@ap/contracts';
 import { useAnalysisSelectionInputs, useMenuQuery, useMessages, useQueryContext } from '@ap/kernel';
 import { AnalysisChartFrame, LaneTimeline, LoadingBlock, QueryView, type ChartSeries } from '@ap/components';
 import { Button, EmptyState } from '@ap/ui';
-import { configurationHistoryEndpoint, historyPeriod, HW_DAYS_KEY, MIN_EQUIPMENT, type CompareParams, type ConfigHistory } from '../endpoints';
+import { configurationHistoryEndpoint, historyPeriod, HW_DAYS_KEY, type CompareParams, type ConfigHistory } from '../endpoints';
 import { MESSAGES } from '../messages';
 import { configurationPanels } from '../panels';
 import type { Message } from './comparison';
-import { PopulationState, populationStopped, type Population } from './population';
+import { TargetStateView } from './TargetStateView';
+import { targetEquipment, type TargetState } from './target-state';
 import { historyColors, historyPoints, MISSING, NEUTRAL, pointsOnDays, REFERENCE, timelineModel, trendSwatches } from './trend-model';
 
 const TREND_TICK_SPACING = 72;
@@ -83,26 +84,27 @@ function validHistory(data: ConfigHistory, equipment: readonly string[], period:
   });
 }
 
-export function TrendPanel({ itemId, params, equipment, population, close }: { itemId: string; params: CompareParams; equipment: readonly string[] | null; population: Population; close: () => void }) {
+export function TrendPanel({ itemId, params, state, retryTarget, close }: {
+  itemId: string; params: CompareParams; state: TargetState; retryTarget: () => void; close: () => void;
+}) {
   const m = useMessages(MESSAGES);
   const period = historyPeriod(useQueryContext());
-  // The history query runs only inside the population the matrix accepted; outside it the panel shows the matrix's state.
-  const ready = population.kind === 'ok' && equipment !== null && equipment.length >= MIN_EQUIPMENT;
-  const query = useMenuQuery(configurationHistoryEndpoint, { itemId, equipment: ready && equipment ? [...equipment] : [] }, { enabled: period !== null && ready });
+  const equipment = targetEquipment(state);
+  const query = useMenuQuery(configurationHistoryEndpoint, { itemId, equipment: [...equipment] }, { enabled: period !== null && state.kind === 'ok' });
   const trust = query.response?.trust;
-  const reference = params.mode === 'reference' ? (params.ref ?? equipment?.[0]) : undefined;
+  const reference = params.mode === 'reference' ? (params.ref ?? equipment[0]) : undefined;
   // Days picked in the lent HW Time trend (#2763) outline the changes made on those days; the query is unchanged.
   const received = useAnalysisSelectionInputs(configurationPanels.trend.id).applied.find(input => input.key === HW_DAYS_KEY)?.selection;
   const hwDays = received?.shape === 'range' ? { from: received.from, to: received.to } : null;
-  const body = populationStopped(population) ? <div className="p-3"><PopulationState population={population} m={m} /></div>
-    : ready ? <QueryView query={query} fill>{history => period && validHistory(history, equipment, period)
+  const body = state.kind === 'pending' ? <LoadingBlock />
+    : state.kind === 'ok' ? <QueryView query={query} fill>{history => period && validHistory(history, equipment, period)
       ? <HistoryChart {...{ history, itemId, period, reference, trust, m, hwDays }} />
       : <EmptyState title={m('invalidHistory')} />}</QueryView>
-    : <LoadingBlock />;
+    : <div className="p-3"><TargetStateView state={state} m={m} retry={retryTarget} /></div>;
   return <div className="flex h-full min-h-0 min-w-0 flex-col overflow-auto break-keep" data-configuration-trend>
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4 py-2">
       <div className="min-w-0">
-        {ready && query.response?.data && typeof query.response.data.item === 'string' && <h2 className="t-card-title">{query.response.data.item}</h2>}
+        {state.kind === 'ok' && query.response?.data && typeof query.response.data.item === 'string' && <h2 className="t-card-title">{query.response.data.item}</h2>}
         {period && <p className="t-caption tabular text-text-secondary">{formatWallClock(period.from, 'minute')} → {formatWallClock(period.to, 'minute')}</p>}
       </div>
       <Button variant="ghost" size="icon-sm" aria-label={m('closeTrend')} onClick={close}><X aria-hidden /></Button>
