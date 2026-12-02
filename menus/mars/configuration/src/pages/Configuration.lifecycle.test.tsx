@@ -431,6 +431,7 @@ describe('Configuration lifecycle regressions', () => {
     await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Configuration /></PlatformProvider></I18nProvider>));
     await settleQueries();
     await vi.waitFor(() => expect(host.textContent).toContain('설비를 2대 이상 선택하세요'));
+    expect(host.textContent!.split('설비를 2대 이상 선택하세요').length - 1).toBe(1);
     expect(host.textContent).not.toContain('확인 필요 0');
     expect(host.textContent).not.toContain('결과가 0건');
     expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
@@ -443,6 +444,7 @@ describe('Configuration lifecycle regressions', () => {
     await vi.waitFor(() => expect(host.textContent).toContain('조회 범위가 너무 큽니다'));
     expect(host.textContent).toContain('최대 20대');
     expect(host.textContent).toContain('22대');
+    expect(host.textContent!.split('조회 범위가 너무 큽니다').length - 1).toBe(1);
   });
   it('keeps a real zero-result search distinguishable from the precondition', async () => {
     window.history.replaceState(null, '', `${BASE}&selectedEquipmentIds=PHOTO0103&selectedEquipmentIds=PHOTO0105${PERIOD_QUERY}&q=not-a-synthetic-item`);

@@ -360,12 +360,12 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, c
       }}><Download className="size-4" /></Button></>}
 
     </div>
-    {populationBlocked(population) ? <PopulationState population={population} m={m} retry={query.refetch} />
-      : swapped && <QueryView query={equipmentView} fill emptyAction={<Button variant="secondary" onClick={() => filters([])}>{m('clear')}</Button>}>{data => data.over
+    {swapped && (populationBlocked(population) ? <PopulationState population={population} m={m} retry={query.refetch} />
+      : <QueryView query={equipmentView} fill emptyAction={<Button variant="secondary" onClick={() => filters([])}>{m('clear')}</Button>}>{data => data.over
       ? <p role="status" className="break-keep px-4 py-12 text-center text-sm">{m('axisLimit', { count: formatNumber(data.count, lang), limit: COLUMN_LIMIT })}</p>
       : <EquipmentAxisTable data={data} params={params} selection={selection} selectedItem={pivotItem} m={m} openTrend={openTrend}
           onSelect={selectEquipmentCell} trendReason={reason} openDetail={() => setDrawer(pivotItem)} />}
-    </QueryView>}
+    </QueryView>)}
     {!swapped && (populationBlocked(population) ? <PopulationState population={population} m={m} retry={query.refetch} />
       : <QueryView query={query} fill emptyAction={<div className="space-y-2"><Button variant="secondary" onClick={() => filters([])}>{m('clear')}</Button></div>}>{result => {
       const selected = result.nodes.find(row => row.id === selectedId);

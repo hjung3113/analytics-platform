@@ -441,6 +441,7 @@ export const configurationMock: readonly AnyMockEndpoint[] = [
       const period = historyPeriod(context);
       if (!period) throw new MockRequestError('Invalid history period');
       const resolved = resolvedEquipmentIds(equipment);
+      populationGate(resolved);
       if (resolved.length === 0 && getScenario() === 'empty') {
         const index = Number(params.itemId.slice('cfg-'.length));
         return { item: identity(index).item, valueType: numericSetup(index) ? 'number' : 'string', series: [] };

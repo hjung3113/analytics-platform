@@ -218,4 +218,17 @@ describe('Context-driven Configuration mock handlers (#3485)', () => {
       setRole(previousRole);
     }
   });
+
+  it('applies the same population gate to configuration.history, even for in-set IDs', async () => {
+    const adapter = createAdapter();
+    const previousRole = getRole();
+    try {
+      setRole('engineer');
+      const many = await adapter.menuQuery({ endpoint: configurationHistoryEndpoint.id, context: MANY_UNITS, params: { itemId: 'cfg-000000', equipment: ['PHOTO0103', 'PHOTO0105'] } });
+      expect(many.outcome, many.message).toBe('too_large');
+      expect(many.data ?? null).toBeNull();
+    } finally {
+      setRole(previousRole);
+    }
+  });
 });
