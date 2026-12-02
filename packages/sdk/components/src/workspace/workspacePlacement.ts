@@ -1,5 +1,6 @@
 import { isRecord } from '@ap/contracts';
 import { groupOf, panelOrder } from '../dock/commands';
+import { ENGINE_RESIZE_FLOOR, ENGINE_SHARE_STEP } from '../dock/engineModel';
 import { canonicalDockTree, dockBranch, dockGroups, isValidDockTree, type DockNode } from '../dock/schema';
 
 /** A taller stored value is corrupt. */
@@ -13,7 +14,12 @@ const MAX_RECORD_ENTRIES = 4096;
 /** Below this percentage a share rounds to zero in dock/row arithmetic or collapses against sibling sums. */
 const MIN_USABLE_SHARE = 1e-4;
 const SHARE_SUM_TOLERANCE = 0.01;
-const SHARE_TOLERANCE = 1e-6;
+/**
+ * Share comparison tolerance derived from `engineModel`'s `roundShares` step (`ENGINE_SHARE_STEP = 0.01`) and
+ * `DockEngine`'s `ENGINE_RESIZE_FLOOR` (`0.05`): absorbs engine rounding and integer-px drift while rejecting
+ * every real user sash resize (`>= 0.05`).
+ */
+export const SHARE_TOLERANCE = ENGINE_RESIZE_FLOOR - ENGINE_SHARE_STEP;
 
 type Branch = Extract<DockNode, { type: 'branch' }>;
 type LiveMatch = { parent: Branch | undefined; start: number; end: number; node: DockNode };
@@ -164,12 +170,12 @@ export function readPlacementMemory(raw: Record<string, unknown>): PlacementMemo
       isPanelId(entry[0]) && (entry[1] === true || isPanelId(entry[1]))))
     : {};
   const keptPlacements = Array.isArray(raw.keptPlacements)
-    ? raw.keptPlacements.flatMap(value => { const record = readRecord(value, movedPanels); return record ? [record] : []; })
+    ? raw.keptPlacements.flatMap(value => { const record = readRecord(value, movedPanels); return record ? [record] : []; }).slice(-KEPT_PLACEMENT_LIMIT)
     : [];
   return memoryOf(movedPanels, keptPlacements);
 }
 
-/** The single validity comparison shared by capture and replay: structure, order, tab groups, and shares within 1e-6. */
+/** The single validity comparison shared by capture and replay: structure, order, tab groups, and shares within `SHARE_TOLERANCE`. */
 function sameDockNode(a: DockNode, b: DockNode): boolean {
   if (a.type === 'group' || b.type === 'group') {
     return a.type === 'group' && b.type === 'group'
@@ -352,6 +358,18 @@ export function rememberPlacement<T extends PlacementMemory>(state: T, id: strin
     if (anchor !== undefined && expIds.includes(anchor)) {
       return record.snapshot.type === 'group' && layout !== undefined && !groupOf(layout, anchor)?.panels.includes(id);
     }
+    if (anchor === undefined && layout?.type === 'branch'
+      && ((record.snapshot.type === 'branch' && record.snapshot.dir === layout.dir)
+        || (record.expected.type === 'branch' && record.expected.dir === layout.dir))) {
+      const expChildren = record.expected.type === 'branch' && record.expected.dir === layout.dir ? record.expected.children : [record.expected];
+      const expSets = expChildren.map(child => new Set(panelOrder(child)));
+      const touchesRootBranch = layout.children.some((_, start) => start + expSets.length <= layout.children.length
+        && expSets.every((set, at) => {
+          const ids = panelOrder(layout.children[start + at]!);
+          return ids.length === set.size && ids.every(panelId => set.has(panelId));
+        }));
+      if (touchesRootBranch) return false;
+    }
     return true;
   });
   return { ...rest, ...memoryOf({ ...rest.movedPanels, [id]: anchor ?? true }, kept) } as T;
@@ -365,17 +383,36 @@ export function keepAbsentPlacements(memory: PlacementMemory, known: ReadonlySet
 }
 
 /**
- * In stack mode, `restoreRows` projects reconciled top-level row px onto `layout.sizes` right after departure capture.
- * Keep a root-column record's `expected` aligned with that projection so the next stage read sees the real stack shares.
+ * In stack mode, `withRowShares` projects row px onto root-column `layout.sizes`. Keep any root-column (or contiguous
+ * root-column slice) record's `expected` aligned with that projection so the next stage read sees the real stack shares.
  */
 export function syncStackExpected<T extends PlacementMemory & { layout: DockNode }>(state: T, preRowLayout: DockNode): T {
   const records = state.keptPlacements;
-  if (!records?.length || state.layout.type !== 'branch' || state.layout.dir !== 'column') return state;
+  if (!records?.length || preRowLayout === state.layout
+    || preRowLayout.type !== 'branch' || preRowLayout.dir !== 'column'
+    || state.layout.type !== 'branch' || state.layout.dir !== 'column'
+    || preRowLayout.children.length !== state.layout.children.length) return state;
+  const root = state.layout;
   let changed = false;
   const next = records.map(record => {
-    if (!sameDockNode(record.expected, preRowLayout) || sameDockNode(record.expected, state.layout)) return record;
-    changed = true;
-    return { ...record, expected: state.layout };
+    const { expected } = record;
+    if (expected.type !== 'branch' || expected.dir !== 'column') return record;
+    const len = expected.children.length;
+    if (len > preRowLayout.children.length) return record;
+    for (let start = 0; start <= preRowLayout.children.length - len; start++) {
+      const end = start + len;
+      const preSliceSizes = len === preRowLayout.children.length ? preRowLayout.sizes : reweight(preRowLayout.sizes.slice(start, end));
+      const matched = preSliceSizes.every((size, at) => Math.abs(size - expected.sizes[at]!) <= SHARE_TOLERANCE)
+        && preRowLayout.children.slice(start, end).every((child, at) => sameDockNode(child, expected.children[at]!));
+      if (!matched) continue;
+      const updatedExpected: DockNode = len === root.children.length
+        ? root
+        : dockBranch('column', reweight(root.sizes.slice(start, end)), root.children.slice(start, end));
+      if (sameDockNode(expected, updatedExpected)) return record;
+      changed = true;
+      return { ...record, expected: updatedExpected };
+    }
+    return record;
   });
   return changed ? { ...state, keptPlacements: next } : state;
 }
@@ -420,7 +457,9 @@ export function captureDepartures(
         && !dockGroups(record.snapshot).some(group => group.panels.some(id => unmarkedSet.has(id)) && group.panels.some(id => absentSet.has(id)));
       const strippedSnap = safeToStrip ? projectNode(record.snapshot, new Set(panelOrder(record.snapshot).filter(id => !unmarkedSet.has(id))), {}) : undefined;
       const strippedExp = safeToStrip ? projectNode(match.node, shown, {}) : undefined;
-      working[index] = strippedSnap && strippedExp ? makeRecord(strippedSnap, strippedExp, record.absent, record.targets, record.heights) : undefined;
+      const stripped = strippedSnap && strippedExp ? makeRecord(strippedSnap, strippedExp, record.absent, record.targets, record.heights) : undefined;
+      working[index] = stripped;
+      if (stripped) extendedOriginals.set(stripped, record.expected);
       continue;
     }
 
@@ -481,10 +520,20 @@ export function captureDepartures(
       const allInNode = expIds.every(id => nodeIds.has(id));
       const fromThisWalk = createdThisWalk.has(existing);
       const matchInNode = !fromThisWalk && allInNode ? findExpected(node, lookupExpected) : undefined;
-      const isSameDirDirectChild = matchInNode?.parent === node && existing.snapshot.type === 'branch' && existing.snapshot.dir === node.dir;
-      const hasUnmarkedDep = !fromThisWalk && expIds.some(id => !shown.has(id) && !Object.hasOwn(moved, id));
+      const hasOtherSurvivor = matchInNode !== undefined
+        && survived.some((ok, childIdx) => ok && (childIdx < matchInNode.start || childIdx >= matchInNode.end));
+      const freshTargetsMatch = freshMarked.some(id => {
+        const hint = moved[id];
+        return hint === true || expIds.includes(hint as string);
+      });
+      const isSameDirDirectChild = matchInNode?.parent === node
+        && existing.snapshot.type === 'branch'
+        && existing.snapshot.dir === node.dir
+        && !hasOtherSurvivor
+        && freshTargetsMatch;
+      const hasUnmarkedDep = !fromThisWalk && !extendedOriginals.has(existing) && expIds.some(id => !shown.has(id) && !Object.hasOwn(moved, id));
       const matchInSnap = (fromThisWalk ? allInNode : (matchInNode !== undefined && !isSameDirDirectChild && !hasUnmarkedDep))
-        ? findExpected(snap, lookupExpected) : undefined;
+        ? findExpected(snap, existing.expected) : undefined;
 
       if (matchInSnap) {
         snap = replaceMatch(snap, matchInSnap, existing.snapshot);
@@ -527,7 +576,7 @@ function replayPass(tree: DockNode, records: readonly KeptPlacement[], incoming:
   const failed = new Set<string>();
   const heights = new Map<string, number>();
   const pending = records.map((record, index) => ({ record, index, done: false }));
-  const surviving: { index: number; record: KeptPlacement }[] = [];
+  const surviving: { index: number; record: KeptPlacement; returned: boolean }[] = [];
 
   // Fixed-point pass applies all valid returning records in one transition regardless of arrival or record order.
   let progressed = true;
@@ -551,7 +600,7 @@ function replayPass(tree: DockNode, records: readonly KeptPlacement[], incoming:
       returning.forEach(id => { handled.add(id); const px = record.heights?.[id]; if (px !== undefined) heights.set(id, px); });
       if (stillAbsent.length) {
         const updated = makeRecord(record.snapshot, restored, stillAbsent, record.targets, record.heights);
-        if (updated) surviving.push({ index: item.index, record: updated });
+        if (updated) surviving.push({ index: item.index, record: updated, returned: true });
       }
       item.done = true;
       progressed = true;
@@ -562,7 +611,7 @@ function replayPass(tree: DockNode, records: readonly KeptPlacement[], incoming:
     if (item.done) continue;
     const returning = item.record.absent.filter(id => incoming.has(id));
     if (returning.length) returning.forEach(id => { if (!handled.has(id)) failed.add(id); });
-    else surviving.push({ index: item.index, record: item.record });
+    else surviving.push({ index: item.index, record: item.record, returned: false });
   }
 
   surviving.sort((a, b) => a.index - b.index);
@@ -570,18 +619,21 @@ function replayPass(tree: DockNode, records: readonly KeptPlacement[], incoming:
 }
 
 export function restorePlacements(tree: DockNode, memory: PlacementMemory, incoming: ReadonlySet<string>) {
-  let records = memory.keptPlacements ?? [];
-  let replay = replayPass(tree, records, incoming);
-  while (replay.surviving.length > KEPT_PLACEMENT_LIMIT) {
-    const evicted = replay.surviving[replay.surviving.length - KEPT_PLACEMENT_LIMIT - 1]!;
-    records = records.slice(evicted.index + 1);
-    replay = replayPass(tree, records, incoming);
+  const replay = replayPass(tree, memory.keptPlacements ?? [], incoming);
+  let kept = replay.surviving;
+  if (kept.length > KEPT_PLACEMENT_LIMIT) {
+    let drop = kept.length - KEPT_PLACEMENT_LIMIT;
+    const withoutOldest = kept.filter(entry => {
+      if (drop > 0 && !entry.returned) { drop -= 1; return false; }
+      return true;
+    });
+    kept = drop > 0 ? withoutOldest.slice(drop) : withoutOldest;
   }
   return {
     layout: replay.layout,
     handled: replay.handled,
     failed: replay.failed,
     heights: replay.heights,
-    memory: memoryOf(memory.movedPanels ?? {}, replay.surviving.map(({ record }) => record)),
+    memory: memoryOf(memory.movedPanels ?? {}, kept.map(({ record }) => record)),
   };
 }

@@ -100,7 +100,9 @@ function pendingHeightsFor(layout: DockNode, pending: Record<string, number> | u
 export function withRows(state: WorkspaceState, mode: 'fit' | 'stack', rows?: readonly number[]): WorkspaceState {
   const { mode: _mode, rows: _rows, [AUTO_FILL]: _autoFill, pendingRowHeights, ...base } = state;
   if (mode === 'fit') return base;
-  return rows ? { ...base, layout: withRowShares(base.layout, rows), mode: 'stack', rows: [...rows] } : { ...base, mode: 'stack', ...pendingHeightsFor(base.layout, pendingRowHeights) };
+  if (!rows) return { ...base, mode: 'stack', ...pendingHeightsFor(base.layout, pendingRowHeights) };
+  const next: WorkspaceState = { ...base, layout: withRowShares(base.layout, rows), mode: 'stack', rows: [...rows] };
+  return syncStackExpected(next, base.layout);
 }
 
 /** Adjust measured rows while keeping already-remembered shared heights in sync with their changed rows. */
@@ -496,8 +498,7 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     const state = { v: 1 as const, preset, layout, hidden, ...extra, ...keepAbsentPlacements(restored.memory, known) };
     const reconcile = appended || movedDeparture || restored.handled.size > 0 || (hasPlacedPanel && (sharedChanged || (sizes.length > 0 && named.size !== shown.length)));
     const withStackRows = restoreRows(raw, state, spec, { maxRow, reconcile, keptHeights });
-    const synced = movedDeparture && withStackRows.mode === 'stack' ? syncStackExpected(withStackRows, state.layout) : withStackRows;
-    return withPreferredSeen(synced, spec, raw.preferredSeen);
+    return withPreferredSeen(withStackRows, spec, raw.preferredSeen);
   } catch {
     return initialWorkspaceState(spec);
   }
