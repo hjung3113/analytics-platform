@@ -19,7 +19,7 @@ const TREND_ROW = { row: 'trends' };
 const COMPARISON_ROW = { row: 'hw-time-comparison' };
 
 function HwTimeComparison({ values, time, badge, waiting, reason, follow, close }: {
-  values: ReturnType<typeof hwTimeTrendBinding>['values'];
+  values: LinkedMotion | undefined;
   time?: HeldAnalysisSelection;
   badge?: Text;
   waiting: boolean;
@@ -45,7 +45,7 @@ function HwTimeComparison({ values, time, badge, waiting, reason, follow, close 
   </div>;
 }
 
-function ComparisonLentPanel({ values }: { values: ReturnType<typeof hwTimeTrendBinding>['values'] }) {
+function ComparisonLentPanel({ values }: { values: LinkedMotion | undefined }) {
   const { tx } = useI18n();
   const verdict = useLentPanel(HW_TIME_TREND, values, COMPARISON_OPTIONS);
   if (!verdict.allowed) return <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={tx(verdict.reason.text)} />;
@@ -84,8 +84,8 @@ function RecipeBack({ id, close, fallback }: { id: string; close: () => void; fa
   return <PanelRecipeBack recipe={recipe} onClose={close} />;
 }
 
-export function ConfigurationWorkspace({ itemId, params, children }: {
-  itemId: string | null; params: CompareParams; children: (actions: TrendActions) => ReactNode;
+export function ConfigurationWorkspace({ itemId, params, equipment, children }: {
+  itemId: string | null; params: CompareParams; equipment: readonly string[] | null; children: (actions: TrendActions) => ReactNode;
 }) {
   const { registry, pageParam, resolveLink, setPage, session, revision, global } = usePlatform();
   const context = useQueryContext();
@@ -101,25 +101,22 @@ export function ConfigurationWorkspace({ itemId, params, children }: {
   const hwItem = originalOpen ? target : null;
   const mappingItem = comparison ? target : hwItem;
   const canMap = mappingItem !== null && registry.has('hw-time');
-  const lending = useMenuQuery(configurationLendingEndpoint, { itemId: mappingItem ?? '', equipment: params.eq }, {
+  const lending = useMenuQuery(configurationLendingEndpoint, { itemId: mappingItem ?? '' }, {
     enabled: canMap, keepPrevious: true,
   });
   const mapping = lending.showingPrevious ? null : lending.response;
-  const { values, unmappedLabels, incomplete } = hwTimeTrendBinding(mapping?.outcome === 'ok' ? mapping.data : null, params.eq, context.selection);
+  const values = hwTimeTrendBinding(mapping?.outcome === 'ok' ? mapping.data : null);
   const verdict = useLentPanel(HW_TIME_TREND, values);
   const mappingFailed = mapping !== null && !isAnswered(mapping.outcome);
   let mappingReason: string | null = null;
   if (mappingFailed) mappingReason = mapping.outcome === 'forbidden' ? m('hwTimeMappingDenied') : m('hwTimeMappingFailed');
-  else if (incomplete && verdict.reason?.kind !== 'not-registered') {
-    mappingReason = unmappedLabels.length ? m('hwTimeUnmappedColumns', { columns: unmappedLabels.join(', ') }) : m('hwTimeUnmapped');
-  }
   let reason = mappingReason;
   if ((values || mappingFailed) && verdict.reason?.kind === 'permission') {
     reason = tx(verdict.reason.text);
   } else if (!mappingReason && values && verdict.reason && verdict.reason.kind !== 'not-registered') {
     reason = tx(verdict.reason.text);
   }
-  const showHwTime = hwItem !== null && verdict.allowed && Boolean(values?.equipmentIds?.length);
+  const showHwTime = hwItem !== null && verdict.allowed && Boolean(values);
   const [explained, setExplained] = useState<string | null>(null);
   const [reveal, setReveal] = useState<{ panelId: string; seq: number; itemId: string; restoreHidden?: boolean; restoreLinked?: boolean } | null>(null);
 
@@ -173,9 +170,9 @@ export function ConfigurationWorkspace({ itemId, params, children }: {
     hwPanels.closeComparison();
   }
   function lentPanel() {
-    if (!verdict.allowed || !values?.equipmentIds?.length) return null;
+    if (!verdict.allowed || !values) return null;
     const link = resolveLink('hw-time', {
-      global: { from: context.from, to: context.to, selection: values.equipmentIds },
+      global: { from: context.from, to: context.to },
       page: { moduleType: values.moduleType, drillModule: values.module, drillMotion: values.motion },
     });
     return <div data-configuration-lent-hwtime className="h-full min-h-0 min-w-0 break-keep">
@@ -195,7 +192,7 @@ export function ConfigurationWorkspace({ itemId, params, children }: {
   ];
   if (itemId) panels.push({
     id: trend.id, title: trend.title, placement: TREND_ROW, preferredHeight: TREND_HEIGHT,
-    render: () => recipeFace(trend.id, <TrendPanel key={itemId} itemId={itemId} params={params} close={closeTrend} />),
+    render: () => recipeFace(trend.id, <TrendPanel key={itemId} itemId={itemId} params={params} equipment={equipment} close={closeTrend} />),
   });
 
   if (showHwTime) panels.push({

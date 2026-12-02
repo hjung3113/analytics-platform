@@ -371,7 +371,6 @@
     "id": "configuration.detail",
     "menuId": "configuration",
     "paramKeys": [
-      "eq",
       "mode",
       "ref",
       "status",
@@ -388,8 +387,20 @@
     "permission": "analytics:view",
     "requiresScope": true,
     "context": {
-      "time": "apply"
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "coverage"
@@ -400,7 +411,6 @@
     "id": "configuration.export",
     "menuId": "configuration",
     "paramKeys": [
-      "eq",
       "mode",
       "ref",
       "status",
@@ -416,8 +426,20 @@
     "permission": "analytics:view",
     "requiresScope": true,
     "context": {
-      "time": "apply"
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "coverage"
@@ -437,8 +459,20 @@
     "permission": "analytics:view",
     "requiresScope": true,
     "context": {
-      "time": "apply"
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "coverage"
@@ -449,14 +483,25 @@
     "id": "configuration.lending",
     "menuId": "configuration",
     "paramKeys": [
-      "itemId",
-      "equipment"
+      "itemId"
     ],
     "permission": "analytics:view",
     "requiresScope": true,
     "context": {
-      "time": "apply"
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "coverage"
@@ -467,7 +512,6 @@
     "id": "configuration.pivot",
     "menuId": "configuration",
     "paramKeys": [
-      "eq",
       "mode",
       "ref",
       "status",
@@ -480,8 +524,20 @@
     "permission": "analytics:view",
     "requiresScope": true,
     "context": {
-      "time": "apply"
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "coverage"
@@ -492,7 +548,6 @@
     "id": "configuration.tree",
     "menuId": "configuration",
     "paramKeys": [
-      "eq",
       "mode",
       "ref",
       "status",
@@ -508,8 +563,20 @@
     "permission": "analytics:view",
     "requiresScope": true,
     "context": {
-      "time": "apply"
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "coverage"
@@ -520,7 +587,6 @@
     "id": "configuration.tree-navigation",
     "menuId": "configuration",
     "paramKeys": [
-      "eq",
       "mode",
       "ref",
       "status",
@@ -538,8 +604,20 @@
     "permission": "analytics:view",
     "requiresScope": true,
     "context": {
-      "time": "apply"
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
     },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
     "kinds": [
       "collection",
       "coverage"

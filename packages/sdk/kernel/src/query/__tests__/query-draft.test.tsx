@@ -2,7 +2,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { defineEndpoint, type ApiResponse, type ScopeCheck, groupId, spaceId } from '@ap/contracts';
+import { defineEndpoint, parseQuery, type ApiResponse, type ScopeCheck, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { PaneQueryDraftProvider, PaneScreenProvider, PlatformProvider, useHostPlatform, type PaneScreen } from '../../platform/platform';
 import { useConditionPreset } from '../condition-preset';
@@ -809,4 +809,37 @@ it('loads declared category options before Apply while result endpoints stay idl
   expect(loader!.ready).toBe(true);
   await act(async () => { await loader!.fetch({}); });
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ endpoint: options.id }), undefined);
+});
+
+it.each(['setPage', 'draft page Apply', 'setGlobal'] as const)('preserves existing Context through %s, including keys the menu does not declare (#3485)', async writer => {
+  const chosen = createRegistry({
+    spaces: registry.spaces,
+    groups: registry.groups,
+    menus: [{ ...menu, context: { ...menu.context, line: 'apply', selection: 'apply' } }],
+  });
+  mount('/' + period + '&scopeId=MEM&lineNames=L2&selectedEquipmentIds=PHOTO0103&selectedEquipmentIds=PHOTO0105&ppid=PPID-KEEP&recipeIds=RCP-01&recipeIds=RCP-02', chosen);
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  const before = platform.global;
+  expect(before).toMatchObject({
+    lineNames: ['L2'], selection: ['PHOTO0103', 'PHOTO0105'], ppid: 'PPID-KEEP', recipeIds: ['RCP-01', 'RCP-02'],
+  });
+
+  switch (writer) {
+    case 'setPage':
+      act(() => platform.setPage({ filter: 'immediate' }));
+      expect(platform.pageParam('filter')).toBe('immediate');
+      break;
+    case 'draft page Apply':
+      act(() => draft.setDraftPage({ filter: 'draft' }));
+      act(() => draft.apply());
+      expect(platform.pageParam('filter')).toBe('draft');
+      break;
+    case 'setGlobal':
+      act(() => platform.setGlobal({ from: week.from }));
+      expect(platform.global.from).toBe(week.from);
+      break;
+  }
+  const expected = writer === 'setGlobal' ? { ...before, from: week.from } : before;
+  expect(platform.global).toEqual(expected);
+  expect(parseQuery(window.location.search).global).toEqual(expected);
 });

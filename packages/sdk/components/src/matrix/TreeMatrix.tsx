@@ -58,12 +58,12 @@ const EMPTY_IDS: readonly string[] = [];
 const CELL = 'relative z-0 flex h-(--ap-table-row-h) w-(--matrix-width) shrink-0 items-center border-r border-b border-border-subtle px-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring';
 type PendingFocus = { index: number; column: string; generation: string | number } | null;
 
-function MatrixCellBox({ compact, fullText, ...props }: ComponentProps<'div'> & { compact: boolean; fullText?: string }) {
+function MatrixCellBox({ showOverflowTitle, fullText, ...props }: ComponentProps<'div'> & { showOverflowTitle: boolean; fullText?: string }) {
   const [hovered, setHovered] = useState<HTMLDivElement | null>(null);
   // Recheck after each commit because the text can change without resizing its box.
   useLayoutEffect(() => {
     if (!hovered) return;
-    if (!compact) {
+    if (!showOverflowTitle) {
       hovered.removeAttribute('title');
       return;
     }
@@ -98,8 +98,20 @@ function MatrixCellBox({ compact, fullText, ...props }: ComponentProps<'div'> & 
     return () => { resize?.disconnect(); mutations.disconnect(); };
   });
   return <div {...props}
-    onMouseEnter={compact ? event => setHovered(event.currentTarget) : undefined}
+    onMouseEnter={showOverflowTitle ? event => setHovered(event.currentTarget) : undefined}
     onMouseLeave={hovered ? event => { event.currentTarget.removeAttribute('title'); setHovered(null); } : undefined} />;
+}
+
+function MatrixColumnHeader({ index, label, note, className, style }: Pick<ComponentProps<'div'>, 'className' | 'style'> & {
+  index: number;
+  label: string;
+  note?: string;
+}) {
+  const fullText = note ? `${label} ${note}` : label;
+  return <MatrixCellBox role="columnheader" aria-colindex={index + 1} aria-label={fullText} style={style}
+    className={cn(CELL, 't-table-header bg-surface-sunken text-text-secondary', className)} showOverflowTitle fullText={fullText}>
+    <div className="min-w-0 truncate">{label}{note && <span className="ml-1 font-normal">{note}</span>}</div>
+  </MatrixCellBox>;
 }
 
 /** Controlled server-windowed treegrid. Owns presentation and local focus only; fetching, counts and meaning remain consumer-owned. */
@@ -268,17 +280,11 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
       <div className="w-full min-w-(--matrix-fit-min-width)">
         <div role="row" aria-rowindex={1} className="sticky top-0 z-20 flex h-(--ap-table-row-h) min-w-full bg-surface-sunken">
           {edgeFade('left', 'sunken')}
-          {visible.map((column, index) => {
-            const content = <>{column.label}{column.headerNote && <span className="ml-1 font-normal">{column.headerNote}</span>}</>;
-            const fullText = column.headerNote ? `${column.label} ${column.headerNote}` : column.label;
-            return <MatrixCellBox key={column.id} role="columnheader" aria-colindex={index + 1}
-              style={{ '--matrix-width': `${widths.get(column.id)}px`, '--matrix-left': `${left.get(column.id) ?? 0}px`, '--matrix-right': `${right.get(column.id) ?? 0}px` } as CSSProperties}
-              className={cn(CELL, 't-table-header bg-surface-sunken text-text-secondary', columnLayoutClass(column))}
-              compact={isFlexibleCompact(column)} fullText={fullText}>
-              {isFlexibleCompact(column) ? <div>{content}</div> : content}
-            </MatrixCellBox>;
-          })}
-          {emphasis.length > 0 && <div role="columnheader" aria-colindex={visible.length + 1} style={{ '--matrix-width': `${WIDTH.compact * step.widthScale}px` } as CSSProperties} className={cn(CELL, 'sticky right-0 z-10 t-table-header bg-surface-sunken text-text-secondary')}>{emphasisColumnLabel ?? m('emphasis')}</div>}
+          {visible.map((column, index) => <MatrixColumnHeader key={column.id} index={index} label={column.label} note={column.headerNote}
+            style={{ '--matrix-width': `${widths.get(column.id)}px`, '--matrix-left': `${left.get(column.id) ?? 0}px`, '--matrix-right': `${right.get(column.id) ?? 0}px` } as CSSProperties}
+            className={columnLayoutClass(column)} />)}
+          {emphasis.length > 0 && <MatrixColumnHeader index={visible.length} label={emphasisColumnLabel ?? m('emphasis')}
+            style={{ '--matrix-width': `${emphasisWidth}px` } as CSSProperties} className="sticky right-0 z-10" />}
           {edgeFade('right', 'sunken')}
         </div>
         <div aria-hidden data-matrix-spacer="before" className="h-(--matrix-spacer)" style={{ '--matrix-spacer': `${offset * rowHeight}px` } as CSSProperties} />
@@ -298,7 +304,7 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
               style={{ '--matrix-width': `${widths.get(column.id)}px`, '--matrix-left': `${left.get(column.id) ?? 0}px`, '--matrix-right': `${right.get(column.id) ?? 0}px` } as CSSProperties}
               className={cn(CELL, node.kind === 'group' ? 'bg-surface-sunken' : 'bg-surface-card', columnLayoutClass(column), tone && MATRIX_TONE_CLASS[tone],
                 selected && 'bg-surface-row-selected ring-2 ring-inset ring-border-selected', emphasized && 'outline outline-1 -outline-offset-4 outline-dashed outline-accent-primary')}
-              compact={isFlexibleCompact(column)}
+              showOverflowTitle={isFlexibleCompact(column)}
               onFocus={event => { if (event.target === event.currentTarget) onSelectCell({ row: node.id, column: column.id }); }}
               onKeyDown={event => keyDown(event, node, rowIndex, column, columnIndex)}
               onClick={event => {

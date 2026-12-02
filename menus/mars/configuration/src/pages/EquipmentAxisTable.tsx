@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { MatrixCell } from '@ap/contracts';
+import { isEquipmentId, type MatrixCell } from '@ap/contracts';
 import { MatrixToneLegend, PlatformDataTable, type PlatformColumn, type TableCell } from '@ap/components';
 import { Button } from '@ap/ui';
-import { COLUMN_LIMIT, isRowId, type ConfigRow, type ConfigValue, type PivotColumn, type PivotParams, type PivotResult, type PivotRow } from '../endpoints';
+import { COLUMN_LIMIT, MAX_EQUIPMENT, MIN_EQUIPMENT, isRowId, type ConfigRow, type ConfigValue, type PivotColumn, type PivotParams, type PivotResult, type PivotRow } from '../endpoints';
 import { PrimaryChip, valueMeaning, valueTone, type Message } from './comparison';
 
 export type EquipmentResult = Extract<PivotResult, { over: false }>;
@@ -17,9 +17,13 @@ const itemMetadata = ['key', 'module', 'category', 'item', 'filename', 'group', 
 export function validEquipmentResult(result: PivotResult, params: PivotParams) {
   if (!result || !Number.isSafeInteger(result.count) || result.count < 0) return false;
   if (result.over === true) return result.count > COLUMN_LIMIT;
-  if (result.over !== false || result.count > COLUMN_LIMIT || !Array.isArray(result.columns) || !Array.isArray(result.rows) || result.columns.length !== result.count) return false;
+  if (result.over !== false || result.count > COLUMN_LIMIT || !Array.isArray(result.equipment) || !Array.isArray(result.columns) || !Array.isArray(result.rows) || result.columns.length !== result.count) return false;
+  if (result.equipment.length > MAX_EQUIPMENT || new Set(result.equipment).size !== result.equipment.length || !result.equipment.every(isEquipmentId)) return false;
   if (result.count === 0) return result.rows.length === 0;
-  const ordered = params.mode === 'reference' ? [params.ref, ...params.eq.filter(id => id !== params.ref)] : params.eq;
+  if (result.equipment.length < MIN_EQUIPMENT) return false;
+  const ref = params.ref ?? result.equipment[0];
+  if (params.mode === 'reference' && !result.equipment.includes(ref)) return false;
+  const ordered = params.mode === 'reference' ? [ref, ...result.equipment.filter(id => id !== ref)] : result.equipment;
   if (!result.columns.every(column => column && typeof column.id === 'string' && isRowId(column.id)
     && itemMetadata.every(field => typeof column[field] === 'string' && column[field].length > 0)
     && column.key.includes(column.filename))) return false;
@@ -38,7 +42,7 @@ export function itemFromEquipment(item: PivotColumn, rows: readonly PivotRow[]):
 
 function columnModel(data: EquipmentResult, params: PivotParams, m: Message) {
   const groups: Record<string, string> = {};
-  const reference = params.mode === 'reference' ? params.ref : null;
+  const reference = params.mode === 'reference' ? (params.ref ?? data.equipment[0] ?? null) : null;
   const columns: PlatformColumn<PivotRow>[] = [{
     id: 'equipment', header: m('equipment'), initialPin: 'left', hideable: false, selectableCell: false, sortable: false,
     cell: row => <span className="inline-flex min-w-0 items-center gap-2"><span className="t-mono">{row.id}</span>{row.id === reference && <PrimaryChip>{m('reference')}</PrimaryChip>}</span>,
@@ -53,7 +57,7 @@ function columnModel(data: EquipmentResult, params: PivotParams, m: Message) {
       return id;
     });
     const pathLabel = levels.join(' › ');
-    const meanings = new Map(data.rows.map(({ id }) => [id, valueMeaning(configItem, id, params)]));
+    const meanings = new Map(data.rows.map(({ id }) => [id, valueMeaning(configItem, id, params, data.equipment)]));
     columns.push({
       id: item.key, header: item.item, headerLabel: item.key, columnGroup: ids, sortable: false,
       cell: row => <span className="min-w-0 truncate t-mono">{row.values[item.id].value ?? '—'}</span>,
@@ -79,10 +83,11 @@ export function EquipmentAxisTable({ data, params, selection, selectedItem, onSe
     const item = itemsByKey.get(column);
     if (item) openTrend(item.id, item.linkedMotion);
   }, [itemsByKey, openTrend]);
+  const pinnedRowId = params.mode === 'reference' ? (params.ref ?? data.equipment[0] ?? null) : null;
   return <>
     <PlatformDataTable title={m('title')} ariaLabel={m('title')} preferenceKey="configuration:equipment-axis" fill pageOwnedToolbar={PAGE_OWNED_TOOLBAR}
       externalPagination={VISIBLE_WINDOW} columnDividers rows={data.rows} columns={columns} columnGroups={groups} getRowId={rowId}
-      pinnedRowId={params.mode === 'reference' ? params.ref : null}
+      pinnedRowId={pinnedRowId}
       selectedCell={selectedItem && selection ? { row: selection.column, column: selectedItem.key } : null}
       onSelectCell={select} onActivateCell={activate} />
     <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle px-2 py-1 text-xs tabular" data-configuration-bottom>

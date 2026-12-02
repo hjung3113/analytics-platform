@@ -2,9 +2,9 @@ import { useMemo } from 'react';
 import { X } from 'lucide-react';
 import { formatWallClock } from '@ap/contracts';
 import { useAnalysisSelectionInputs, useMenuQuery, useMessages, useQueryContext } from '@ap/kernel';
-import { AnalysisChartFrame, LaneTimeline, QueryView, type ChartSeries } from '@ap/components';
+import { AnalysisChartFrame, LaneTimeline, LoadingBlock, QueryView, type ChartSeries } from '@ap/components';
 import { Button, EmptyState } from '@ap/ui';
-import { configurationHistoryEndpoint, historyPeriod, HW_DAYS_KEY, type CompareParams, type ConfigHistory } from '../endpoints';
+import { configurationHistoryEndpoint, historyPeriod, HW_DAYS_KEY, MIN_EQUIPMENT, type CompareParams, type ConfigHistory } from '../endpoints';
 import { MESSAGES } from '../messages';
 import { configurationPanels } from '../panels';
 import type { Message } from './comparison';
@@ -82,15 +82,22 @@ function validHistory(data: ConfigHistory, equipment: readonly string[], period:
   });
 }
 
-export function TrendPanel({ itemId, params, close }: { itemId: string; params: CompareParams; close: () => void }) {
+export function TrendPanel({ itemId, params, equipment, close }: { itemId: string; params: CompareParams; equipment: readonly string[] | null; close: () => void }) {
   const m = useMessages(MESSAGES);
   const period = historyPeriod(useQueryContext());
-  const query = useMenuQuery(configurationHistoryEndpoint, { itemId, equipment: params.eq }, { enabled: period !== null });
+  const ready = equipment !== null && equipment.length >= MIN_EQUIPMENT;
+  const query = useMenuQuery(configurationHistoryEndpoint, { itemId, equipment: equipment ? [...equipment] : [] }, { enabled: period !== null && ready });
   const trust = query.response?.trust;
-  const reference = params.mode === 'reference' ? params.ref : undefined;
+  const reference = params.mode === 'reference' ? (params.ref ?? equipment?.[0]) : undefined;
   // Days picked in the lent HW Time trend (#2763) outline the changes made on those days; the query is unchanged.
   const received = useAnalysisSelectionInputs(configurationPanels.trend.id).applied.find(input => input.key === HW_DAYS_KEY)?.selection;
   const hwDays = received?.shape === 'range' ? { from: received.from, to: received.to } : null;
+  let body;
+  if (equipment === null) body = <LoadingBlock />;
+  else if (equipment.length < MIN_EQUIPMENT) body = <EmptyState title={m('chooseEquipment')} />;
+  else body = <QueryView query={query} fill>{history => period && validHistory(history, equipment, period)
+    ? <HistoryChart {...{ history, itemId, period, reference, trust, m, hwDays }} />
+    : <EmptyState title={m('invalidHistory')} />}</QueryView>;
   return <div className="flex h-full min-h-0 min-w-0 flex-col overflow-auto break-keep" data-configuration-trend>
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4 py-2">
       <div className="min-w-0">
@@ -99,8 +106,6 @@ export function TrendPanel({ itemId, params, close }: { itemId: string; params: 
       </div>
       <Button variant="ghost" size="icon-sm" aria-label={m('closeTrend')} onClick={close}><X aria-hidden /></Button>
     </div>
-    <QueryView query={query} fill>{history => period && validHistory(history, params.eq, period)
-      ? <HistoryChart {...{ history, itemId, period, reference, trust, m, hwDays }} />
-      : <EmptyState title={m('invalidHistory')} />}</QueryView>
+    {body}
   </div>;
 }

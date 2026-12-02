@@ -1,10 +1,21 @@
-/** Deterministic synthetic CFG fixture, promoted from the approved A′ prototype. */
-import { defineMockEndpoint, MockRequestError, type AnyMockEndpoint } from '@ap/mock-server';
-import { filterRows, validateFilters, type ColumnFilter } from '@ap/contracts';
-import { configurationTreeEndpoint, configurationTreeNavigationEndpoint, configurationDetailEndpoint, configurationExportEndpoint, configurationHistoryEndpoint, configurationLendingEndpoint, configurationPivotEndpoint, COLUMN_LIMIT, historyPeriod, type ConfigHistory, type HistoryParams, DEFAULT_EQUIPMENT, EQUIPMENT, ROW_COUNT, TREE_WINDOW, EXPORT_LIMIT, STATUS, isRowId, validEquipment, validLevels, filterSpecs, type CompareParams, type ConfigRow, type ConfigValue, type StatusCounts, type TreeParams, type PivotParams, type PivotResult, type TreePage, type TreeRow, type TreeNavigationParams, type TreeNavigation } from '../endpoints';
+/** Deterministic synthetic CFG fixture seeded from Context-resolved equipment IDs. */
+import { defineMockEndpoint, getScenario, MockRequestError, type AnyMockEndpoint, type Equipment } from '@ap/mock-server';
+import { filterRows, isEquipmentId, validateFilters } from '@ap/contracts';
+import {
+  configurationTreeEndpoint, configurationTreeNavigationEndpoint, configurationDetailEndpoint,
+  configurationExportEndpoint, configurationHistoryEndpoint, configurationLendingEndpoint,
+  configurationPivotEndpoint, COLUMN_LIMIT, FILTER_OUTSIDE_CONTEXT, historyPeriod,
+  MAX_EQUIPMENT, MIN_EQUIPMENT, REF_OUTSIDE_CONTEXT, ROW_COUNT, TREE_WINDOW, EXPORT_LIMIT,
+  STATUS, isRowId, validEquipment, validLevels, filterSpecs,
+  type CompareParams, type ConfigHistory, type ConfigRow, type ConfigValue, type HistoryParams,
+  type PivotParams, type PivotResult, type StatusCounts, type TreeNavigation, type TreeNavigationParams,
+  type TreePage, type TreeParams, type TreeRow,
+} from '../endpoints';
 import { configurationLending, linkedMotionForItem } from './lending';
 
 const SEED = 2434;
+const FNV_OFFSET = 2166136261;
+const FNV_PRIME = 16777619;
 const ITEMS_PER_CATEGORY = 1000;
 const CATEGORIES_PER_MODULE = 15;
 const ANOMALY_PERIOD = 1000;
@@ -15,6 +26,29 @@ const seeded = (index: number) => {
   const mixed = Math.imul(index + SEED, 1664525) + 1013904223;
   return (mixed ^ (mixed >>> 16)) >>> 0;
 };
+function hashEquipmentId(id: string): number {
+  let h = FNV_OFFSET;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, FNV_PRIME);
+  }
+  return h >>> 0;
+}
+function hashPair(index: number, id: string): number {
+  const mixed = Math.imul(seeded(index) ^ hashEquipmentId(id), 2654435761);
+  return (mixed ^ (mixed >>> 15)) >>> 0;
+}
+// A deterministic unchanged text cohort makes the full-result hide-column control observable across any resolved set.
+const isStableTextEquipment = (id: string) => hashEquipmentId(id) % 3 === 2;
+
+export function resolvedEquipmentIds(equipment: readonly Equipment[]): string[] {
+  const ids = [...new Set(equipment.map(row => row.equipmentId))].sort();
+  if (ids.length > MAX_EQUIPMENT) {
+    throw new MockRequestError(`Configuration population has ${ids.length} equipment, over the limit of ${MAX_EQUIPMENT}`, 'too_large');
+  }
+  return ids;
+}
+
 const ANOMALY_WINDOW = 32;
 const EQUAL_SLOTS = new Set([1, 4]);
 const MISSING_SLOTS = new Set([5, 10, 20, 24, 25, 29]);
@@ -46,12 +80,16 @@ function numericSetup(index: number) {
   return { base, delta: parameter.delta!, spec: { min: index % ANOMALY_PERIOD === 24 ? 0 : rounded(parameter.min! + shift), max: rounded(parameter.max! + shift) } };
 }
 
-function changedEquipment(index: number, count: number) {
-  const first = index === 0 ? 2 : seeded(index) % DEFAULT_EQUIPMENT.length;
-  const stride = 7; // Coprime with 20: selected equipment never repeat within an item.
-  const candidates = Array.from({ length: count }, (_, offset) => EQUIPMENT[(first + offset * stride) % EQUIPMENT.length]);
-  // A deterministic unchanged cohort makes the full-result hide-column control observable.
-  return new Set(candidates.filter(eq => typeof parameterFor(index).base === 'number' || (eq !== 'EQ01' && eq !== 'EQ12')));
+function deviatesFor(index: number, eq: string, slot: number, isNumeric: boolean, rareDeviation: boolean): boolean {
+  if (slot === 0) return hashEquipmentId(eq) % 3 === 0;
+  if (!isNumeric) return !isStableTextEquipment(eq) && hashPair(index, eq) % 4 === 0;
+  return hashPair(index, eq) % (rareDeviation ? 6 : 5) === 0;
+}
+
+function missingFor(index: number, eq: string, slot: number): boolean {
+  if (slot === 25) return hashEquipmentId(eq) % 3 === 2;
+  if (slot === 24) return hashEquipmentId(eq) % 3 === 0;
+  return hashPair(index, eq) % 5 === 0;
 }
 
 function identity(index: number) {
@@ -69,7 +107,11 @@ function identity(index: number) {
   return { id, module, category, item, filename, group: `${module} › ${category}`, key: `${module} / ${category} / ${item} / ${filename}${instance}` };
 }
 
-function valuesFor(index: number, params: CompareParams): Record<string, ConfigValue> {
+function referenceFor(params: CompareParams, equipment: readonly string[]): string {
+  return params.ref ?? equipment[0];
+}
+
+function valuesFor(index: number, params: CompareParams, equipment: readonly string[]): Record<string, ConfigValue> {
   const slot = index % ANOMALY_PERIOD;
   const parameter = parameterFor(index);
   const numeric = numericSetup(index);
@@ -77,15 +119,12 @@ function valuesFor(index: number, params: CompareParams): Record<string, ConfigV
   const violation = anomaly && VIOLATION_SLOTS.has(slot) && numeric !== null;
   const globalViolation = slot === 15 && Math.floor(index / ITEMS_PER_CATEGORY) % RARE_GLOBAL_VIOLATION_PERIOD === 0;
   const crossesSpec = numeric !== null && (numeric.base + numeric.delta < numeric.spec.min || numeric.base + numeric.delta > numeric.spec.max);
-  const changedCount = violation || crossesSpec ? 1 + seeded(index) % 2 : 1 + seeded(index) % 3;
-  const changed = changedEquipment(index, changedCount);
-  const missingEquipment = slot >= 25 ? 'EQ01' : [...changedEquipment(index, 1)][0];
-  const values = Object.fromEntries(params.eq.map(eq => {
-    const deviates = anomaly && changed.has(eq);
-    const missing = anomaly && MISSING_SLOTS.has(slot) && eq === missingEquipment;
+  const values = Object.fromEntries(equipment.map(eq => {
+    const deviates = anomaly && !MISSING_SLOTS.has(slot) && deviatesFor(index, eq, slot, numeric !== null, violation || crossesSpec);
+    const missing = anomaly && MISSING_SLOTS.has(slot) && missingFor(index, eq, slot);
     let value: number | string | null = numeric?.base ?? parameter.base;
     if (globalViolation && numeric) value = rounded(numeric.spec.max + Math.abs(numeric.delta));
-    else if (deviates && !MISSING_SLOTS.has(slot)) {
+    else if (deviates) {
       if (!numeric) value = parameter.alternate!;
       else if (violation) value = rounded(numeric.spec.max + Math.abs(numeric.delta));
       else value = rounded(numeric.base + numeric.delta);
@@ -93,7 +132,7 @@ function valuesFor(index: number, params: CompareParams): Record<string, ConfigV
     if (missing) value = null;
     return [eq, { value, state: 'equal' as ConfigValue['state'] }];
   }));
-  const reference = values[params.ref]?.value;
+  const reference = values[referenceFor(params, equipment)]?.value;
   // All-vs-all marks every participating nonmissing value in a split, with no value called correct.
   const distinct = new Set(Object.values(values).flatMap(cell => cell.value === null ? [] : [cell.value]));
   for (const cell of Object.values(values)) {
@@ -105,13 +144,13 @@ function valuesFor(index: number, params: CompareParams): Record<string, ConfigV
   return values;
 }
 
-function flags(index: number, params: CompareParams) {
+function flags(index: number, params: CompareParams, equipment: readonly string[]) {
   // 97% take this path: no per-equipment object is allocated while scanning the result set.
   if (!isAnomaly(index)) return { diff: false, violation: false, missing: false, notComparable: false };
-  const cells = valuesFor(index, params);
+  const cells = valuesFor(index, params, equipment);
   const values = Object.values(cells);
   const present = values.flatMap(cell => cell.value === null ? [] : [cell.value]);
-  const reference = cells[params.ref]?.value;
+  const reference = cells[referenceFor(params, equipment)]?.value;
   const differs = params.mode === 'reference' ? reference != null && present.some(value => value !== reference) : new Set(present).size > 1;
   return {
     diff: differs,
@@ -121,9 +160,9 @@ function flags(index: number, params: CompareParams) {
   };
 }
 
-export function makeRow(index: number, params: CompareParams): ConfigRow {
+export function makeRow(index: number, params: CompareParams, equipment: readonly string[]): ConfigRow {
   const spec = numericSetup(index)?.spec;
-  return { ...identity(index), linkedMotion: linkedMotionForItem(idOf(index)), ...flags(index, params), coreKnown: index % 10 >= 4, values: valuesFor(index, params), source: 'CFG', collectedAt: '2026-11-17T00:00:00Z', spec };
+  return { ...identity(index), linkedMotion: linkedMotionForItem(idOf(index)), ...flags(index, params, equipment), coreKnown: index % 10 >= 4, values: valuesFor(index, params, equipment), source: 'CFG', collectedAt: '2026-11-17T00:00:00Z', spec };
 }
 
 /** Shared interior transitions give the synthetic majority identical trajectories. The final value is the matrix snapshot. */
@@ -131,7 +170,7 @@ function history({ itemId, equipment }: HistoryParams, period: NonNullable<Retur
   const index = Number(itemId.slice('cfg-'.length));
   const numeric = numericSetup(index);
   const parameter = parameterFor(index);
-  const values = valuesFor(index, { eq: equipment, mode: 'all', ref: equipment[0], asOf: 'latest', status: 'all', q: '' });
+  const values = valuesFor(index, { mode: 'all', ref: equipment[0], asOf: 'latest', status: 'all', q: '' }, equipment);
   const duration = period.end - period.start;
   const seconds = 1000;
   const changes = [0, 1 / 4, 3 / 4].map(fraction => period.start + Math.floor(duration * fraction / seconds) * seconds);
@@ -160,31 +199,32 @@ function matchesStatus(row: ReturnType<typeof flags>, status: CompareParams['sta
   }
 }
 
-function filterValue(index: number, id: string, params: CompareParams) {
+function filterValue(index: number, id: string, params: CompareParams, equipment: readonly string[]) {
   if (!id.startsWith('value.')) return identity(index)[id as keyof ReturnType<typeof identity>];
   const [, eq, kind] = id.split('.');
-  const value = valuesFor(index, params)[eq]?.value;
+  const value = valuesFor(index, params, equipment)[eq]?.value;
   if (typeof value === kind) return value;
   // Field id uses `text`, while JavaScript calls this primitive `string`.
   return kind === 'text' && typeof value === 'string' ? value : null;
 }
 
 /** Count and filter before windowing; never infer equipment visibility from the loaded 80 rows. */
-function scan(params: PivotParams, { includeColumnSummary = true } = {}) {
+function scan(params: PivotParams, equipment: readonly string[], { includeColumnSummary = true } = {}) {
   const indices: number[] = [];
   const differences = new Set<number>();
   const affected = new Set<string>();
   const counts: StatusCounts = { all: 0, review: 0, diff: 0, violation: 0, missing: 0 };
   const search = params.q.trim().toLowerCase();
-  const specs = filterSpecs(params.eq);
+  const specs = filterSpecs(equipment);
+  const ref = referenceFor(params, equipment);
   // Mock-only search token for repeatable boundary measurements. Other filters still apply.
   const fixture = /^synthetic-item-count:(\d{1,3})$/.exec(search);
   const end = fixture ? Math.min(Number(fixture[1]), ROW_COUNT) : ROW_COUNT;
   for (let index = 0; index < end; index++) {
     if (params.coreOnly && index % 10 < 4) continue;
     if (!fixture && search && !Object.values(identity(index)).join(' ').toLowerCase().includes(search)) continue;
-    if (params.filters?.length && filterRows([index], params.filters, (row, id) => filterValue(row, id, params), { specs }).length === 0) continue;
-    const f = flags(index, params);
+    if (params.filters?.length && filterRows([index], params.filters, (row, id) => filterValue(row, id, params, equipment), { specs }).length === 0) continue;
+    const f = flags(index, params, equipment);
     counts.all++;
     if (needsReview(f)) counts.review++;
     if (f.diff) counts.diff++;
@@ -194,24 +234,24 @@ function scan(params: PivotParams, { includeColumnSummary = true } = {}) {
     indices.push(index);
     if (f.diff) differences.add(index);
     if (!includeColumnSummary || !needsReview(f)) continue;
-    const values = valuesFor(index, params);
+    const values = valuesFor(index, params, equipment);
     const distribution = new Map<number | string, number>();
     for (const { value } of Object.values(values)) if (value !== null) distribution.set(value, (distribution.get(value) ?? 0) + 1);
     const ranked = [...distribution].sort((a, b) => b[1] - a[1]);
     const tied = ranked.length > 1 && ranked[0][1] === ranked[1][1];
-    const baseline = params.mode === 'reference' ? values[params.ref]?.value : ranked[0]?.[0];
-    for (const eq of params.eq) {
+    const baseline = params.mode === 'reference' ? values[ref]?.value : ranked[0]?.[0];
+    for (const eq of equipment) {
       const cell = values[eq];
       if (cell.state === 'violation' || cell.state === 'missing' || cell.state === 'not-comparable' || (f.diff && (tied || cell.value !== baseline))) affected.add(eq);
     }
   }
-  const sameColumns = indices.length === 0 ? [] : params.eq.filter(eq => !affected.has(eq) && !(params.mode === 'reference' && eq === params.ref));
+  const sameColumns = indices.length === 0 ? [] : equipment.filter(eq => !affected.has(eq) && !(params.mode === 'reference' && eq === ref));
   return { indices, counts, differences, sameColumns };
 }
 
 type Branch = { id: string; label: string; axis: string; parentId?: string; level: number; count: number; differences: number; children: Map<string, Branch>; leaves: number[] };
 const groupId = (path: [string, string][]) => `group:${encodeURIComponent(JSON.stringify(path))}`;
-function treePlan(params: TreeParams, scanned = scan(params)) {
+function treePlan(params: TreeParams, equipment: readonly string[], scanned = scan(params, equipment)) {
   const roots = new Map<string, Branch>();
   for (const index of scanned.indices) {
     const row = identity(index);
@@ -259,44 +299,67 @@ function treePlan(params: TreeParams, scanned = scan(params)) {
   return { ...scanned, visible, ordered, ancestors, expanded: [...expanded] };
 }
 
-function pivot(params: PivotParams): PivotResult {
-  const scanned = scan(params, { includeColumnSummary: false });
+function checkResolvedParams(params: PivotParams, equipment: readonly string[]) {
+  if (params.ref !== undefined && !equipment.includes(params.ref)) {
+    throw new MockRequestError(REF_OUTSIDE_CONTEXT);
+  }
+  if (params.filters?.length && !validateFilters(params.filters, filterSpecs(equipment)).ok) {
+    throw new MockRequestError(FILTER_OUTSIDE_CONTEXT);
+  }
+}
+
+function pivot(params: PivotParams, equipment: readonly string[]): PivotResult {
+  if (equipment.length < MIN_EQUIPMENT) return { over: false, count: 0, equipment: [...equipment], rows: [], columns: [] };
+  checkResolvedParams(params, equipment);
+  const scanned = scan(params, equipment, { includeColumnSummary: false });
   const count = scanned.indices.length;
   if (count > COLUMN_LIMIT) return { over: true, count };
-  if (count === 0) return { over: false, count, rows: [], columns: [] };
-  const { ordered } = treePlan({ ...params, expanded: ['collapsed'], offset: 0, limit: TREE_WINDOW }, scanned);
-  const items = ordered.map(index => makeRow(index, params));
-  const equipment = params.mode === 'reference' ? [params.ref, ...params.eq.filter(id => id !== params.ref)] : params.eq;
+  if (count === 0) return { over: false, count, equipment: [...equipment], rows: [], columns: [] };
+  const { ordered } = treePlan({ ...params, expanded: ['collapsed'], offset: 0, limit: TREE_WINDOW }, equipment, scanned);
+  const items = ordered.map(index => makeRow(index, params, equipment));
+  const ref = referenceFor(params, equipment);
+  const orderedEquipment = params.mode === 'reference' ? [ref, ...equipment.filter(id => id !== ref)] : [...equipment];
   return {
-    over: false, count,
+    over: false, count, equipment: [...equipment],
     columns: items.map(({ values: _values, ...column }) => column),
-    rows: equipment.map(id => ({ id, values: Object.fromEntries(items.map(item => [item.id, item.values[id]])) })),
+    rows: orderedEquipment.map(id => ({ id, values: Object.fromEntries(items.map(item => [item.id, item.values[id]])) })),
   };
 }
 
-export function compareTree(params: TreeParams): TreePage {
-  const plan = treePlan(params);
+export function compareTree(params: TreeParams, equipment: readonly string[]): TreePage {
+  if (equipment.length < MIN_EQUIPMENT) {
+    return {
+      nodes: [], offset: 0, totalVisible: 0, totalItems: 0, equipment: [...equipment],
+      counts: { all: 0, review: 0, diff: 0, violation: 0, missing: 0 },
+      sameColumns: [], expanded: ['collapsed'], firstItem: null,
+    };
+  }
+  checkResolvedParams(params, equipment);
+  const plan = treePlan(params, equipment);
   const offset = Math.min(params.offset, Math.max(0, plan.visible.length - 1));
   return {
     nodes: plan.visible.slice(offset, offset + params.limit).map(entry => {
       if (typeof entry !== 'number') return entry;
-      const item = makeRow(entry, params);
+      const item = makeRow(entry, params, equipment);
       return { id: item.id, label: item.item, parentId: plan.ancestors.get(entry)?.at(-1), kind: 'leaf', level: params.levels.length, count: 1, differences: Number(item.diff), hasChildren: false, expanded: false, item };
     }),
+    equipment: [...equipment],
     offset, totalVisible: plan.visible.length, totalItems: plan.indices.length, counts: plan.counts, sameColumns: plan.sameColumns,
     expanded: plan.expanded.length ? plan.expanded : ['collapsed'], firstItem: plan.ordered.length ? idOf(plan.ordered[0]) : null,
   };
 }
 
-export function navigateTree(params: TreeNavigationParams): TreeNavigation {
-  const plan = treePlan(params);
+export function navigateTree(params: TreeNavigationParams, equipment: readonly string[]): TreeNavigation {
+  if (equipment.length < MIN_EQUIPMENT) return null;
+  checkResolvedParams(params, equipment);
+  const plan = treePlan(params, equipment);
   const differences = plan.ordered.filter(index => plan.differences.has(index));
   const anchor = params.focus === null ? -1 : plan.ordered.indexOf(Number(params.focus.slice(4)));
   const candidates = params.direction === 'next' ? differences : [...differences].reverse();
   const target = candidates.find(index => params.focus === null || (params.direction === 'next' ? plan.ordered.indexOf(index) > anchor : plan.ordered.indexOf(index) < anchor));
   if (target === undefined) return null;
   const expanded = [...new Set([...plan.expanded, ...plan.ancestors.get(target)!])];
-  const destination = treePlan({ ...params, expanded });
+  const destination = treePlan({ ...params, expanded }, equipment);
   const position = destination.visible.indexOf(target);
   return { focus: idOf(target), linkedMotion: linkedMotionForItem(idOf(target)), expanded, offset: Math.floor(position / params.limit) * params.limit, ordinal: differences.indexOf(target) + 1, total: differences.length };
 }
@@ -309,13 +372,27 @@ function validExpansion(id: unknown, levels: string[]) {
     return Array.isArray(path) && path.length > 0 && path.length <= levels.length && path.every((part, index) => Array.isArray(part) && part.length === 2 && part[0] === levels[index] && typeof part[1] === 'string' && part[1].length <= 200);
   } catch { return false; } // Malformed ids are rejected, never substituted with a default expansion.
 }
+function filterShapeEquipment(filters: readonly unknown[]): string[] | null {
+  const ids = new Set<string>();
+  for (const filter of filters) {
+    if (!filter || typeof filter !== 'object' || typeof (filter as { id?: unknown }).id !== 'string') return null;
+    const id = (filter as { id: string }).id;
+    if (!id.startsWith('value.')) continue;
+    const match = /^value\.([^.]+)\.(?:number|text)$/.exec(id);
+    if (!match || !isEquipmentId(match[1])) return null;
+    ids.add(match[1]);
+  }
+  return [...ids];
+}
 function validateComparison({ params }: { params: PivotParams }) {
-  if (!Array.isArray(params.eq) || !validEquipment(params.eq)) return 'Choose 2–20 unique synthetic equipment';
-  if (!['all', 'reference'].includes(params.mode) || !EQUIPMENT.includes(params.ref) || !STATUS.includes(params.status) || typeof params.q !== 'string' || params.asOf !== 'latest') return 'Invalid comparison parameters';
-  if (params.mode === 'reference' && !params.eq.includes(params.ref)) return 'Reference must be selected';
+  if (!['all', 'reference'].includes(params.mode) || (params.ref !== undefined && !isEquipmentId(params.ref)) || !STATUS.includes(params.status) || typeof params.q !== 'string' || params.asOf !== 'latest') return 'Invalid comparison parameters';
   if (params.coreOnly !== undefined && typeof params.coreOnly !== 'boolean') return 'Invalid CORE condition';
   if (!Array.isArray(params.levels) || !validLevels(params.levels)) return 'Invalid levels';
-  if (params.filters !== undefined && (!Array.isArray(params.filters) || params.filters.some(filter => !filter || typeof filter !== 'object') || !validateFilters(params.filters, filterSpecs(params.eq)).ok)) return 'Invalid filters';
+  if (params.filters !== undefined) {
+    if (!Array.isArray(params.filters)) return 'Invalid filters';
+    const ids = filterShapeEquipment(params.filters);
+    if (ids === null || !validateFilters(params.filters, filterSpecs(ids)).ok) return 'Invalid filters';
+  }
   return null;
 }
 export function validateTree(input: { params: TreeParams }) {
@@ -327,35 +404,56 @@ export function validateTree(input: { params: TreeParams }) {
   return null;
 }
 const syntheticSource = { source: 'synthetic.configuration' };
-const validItemEquipment = (params: HistoryParams) => typeof params?.itemId === 'string' && isRowId(params.itemId)
+const validHistoryParams = (params: HistoryParams) => typeof params?.itemId === 'string' && isRowId(params.itemId)
   && Array.isArray(params.equipment) && validEquipment(params.equipment);
 export const configurationMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(configurationLendingEndpoint, { ...syntheticSource,
-    validate: ({ params }) => validItemEquipment(params) ? null : 'Invalid lending request',
-    handle: ({ params, context, equipment }) => configurationLending(params, context.scopeId, equipment),
+    validate: ({ params }) => typeof params?.itemId === 'string' && isRowId(params.itemId) ? null : 'Invalid lending request',
+    handle: ({ params }) => configurationLending(params),
   }),
   defineMockEndpoint(configurationHistoryEndpoint, { ...syntheticSource,
-    validate: ({ params, context }) => validItemEquipment(params) && historyPeriod(context) ? null : 'Invalid history request',
-    handle: ({ params, context }) => {
+    validate: ({ params, context }) => validHistoryParams(params) && historyPeriod(context) ? null : 'Invalid history request',
+    handle: ({ params, context, equipment }) => {
       const period = historyPeriod(context);
       if (!period) throw new MockRequestError('Invalid history period');
+      const resolved = resolvedEquipmentIds(equipment);
+      if (resolved.length === 0 && getScenario() === 'empty') {
+        const index = Number(params.itemId.slice('cfg-'.length));
+        return { item: identity(index).item, valueType: numericSetup(index) ? 'number' : 'string', series: [] };
+      }
+      const allowed = new Set(resolved);
+      if (params.equipment.some(id => !allowed.has(id))) {
+        throw new MockRequestError('Equipment must be within the applied context');
+      }
       return history(params, period);
     },
+    isEmpty: data => data.series.length === 0,
     provisional: ({ data }) => data.series.some(series => series.points.some(point => point.value === null)),
   }),
-  defineMockEndpoint(configurationPivotEndpoint, { ...syntheticSource, validate: validateComparison, handle: ({ params }) => pivot(params),
+  defineMockEndpoint(configurationPivotEndpoint, { ...syntheticSource, validate: validateComparison, handle: ({ params, equipment }) => pivot(params, resolvedEquipmentIds(equipment)),
     isEmpty: data => data.count === 0, provisional: ({ data }) => !data.over && data.columns.some(item => item.missing || item.notComparable) }),
-  defineMockEndpoint(configurationTreeEndpoint, { ...syntheticSource, validate: validateTree, handle: ({ params }) => compareTree(params), isEmpty: data => data.totalItems === 0, provisional: ({ data }) => data.counts.missing > 0 }),
-  defineMockEndpoint(configurationTreeNavigationEndpoint, { ...syntheticSource, validate: input => validateTree(input) ?? (['next', 'previous'].includes(input.params.direction) && (input.params.focus === null || typeof input.params.focus === 'string' && isRowId(input.params.focus)) ? null : 'Invalid navigation'), handle: ({ params }) => navigateTree(params) }),
-  defineMockEndpoint(configurationDetailEndpoint, { ...syntheticSource, validate: input => validateTree(input) ?? (typeof input.params.focus === 'string' && isRowId(input.params.focus) ? null : 'Invalid focus'), handle: ({ params }) => {
-    const index = Number(params.focus.slice(4));
-    if (!scan(params).indices.includes(index)) throw new MockRequestError('Item is outside the filtered result');
-    return makeRow(index, params);
-  }, provisional: ({ data }) => data.missing }),
-  defineMockEndpoint(configurationExportEndpoint, { ...syntheticSource, validate: validateTree, handle: ({ params }) => {
-    const { ordered } = treePlan(params);
+  defineMockEndpoint(configurationTreeEndpoint, { ...syntheticSource, validate: validateTree, handle: ({ params, equipment }) => compareTree(params, resolvedEquipmentIds(equipment)),
+    isEmpty: data => data.totalItems === 0, provisional: ({ data }) => data.counts.missing > 0 }),
+  defineMockEndpoint(configurationTreeNavigationEndpoint, { ...syntheticSource, validate: input => validateTree(input) ?? (['next', 'previous'].includes(input.params.direction) && (input.params.focus === null || typeof input.params.focus === 'string' && isRowId(input.params.focus)) ? null : 'Invalid navigation'),
+    handle: ({ params, equipment }) => navigateTree(params, resolvedEquipmentIds(equipment)) }),
+  defineMockEndpoint(configurationDetailEndpoint, { ...syntheticSource, validate: input => validateTree(input) ?? (typeof input.params.focus === 'string' && isRowId(input.params.focus) ? null : 'Invalid focus'),
+    handle: ({ params, equipment }) => {
+      const ids = resolvedEquipmentIds(equipment);
+      if (ids.length < MIN_EQUIPMENT) return null as unknown as ConfigRow;
+      checkResolvedParams(params, ids);
+      const index = Number(params.focus.slice(4));
+      if (!scan(params, ids).indices.includes(index)) throw new MockRequestError('Item is outside the filtered result');
+      return makeRow(index, params, ids);
+    },
+    isEmpty: data => !data,
+    provisional: ({ data }) => data.missing }),
+  defineMockEndpoint(configurationExportEndpoint, { ...syntheticSource, validate: validateTree, handle: ({ params, equipment }) => {
+    const ids = resolvedEquipmentIds(equipment);
+    if (ids.length < MIN_EQUIPMENT) return [];
+    checkResolvedParams(params, ids);
+    const { ordered } = treePlan(params, ids);
     // One extra row lets the mock server apply the declared maxRows without building every row.
-    return ordered.slice(0, EXPORT_LIMIT + 1).map(index => makeRow(index, params));
-  } }),
+    return ordered.slice(0, EXPORT_LIMIT + 1).map(index => makeRow(index, params, ids));
+  }, isEmpty: data => data.length === 0 }),
 ];
 

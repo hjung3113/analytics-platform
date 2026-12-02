@@ -46,6 +46,34 @@ it('fits unpinned compact columns down to the shared minimum', () => {
   for (const id of ['name', 'z']) expect(cell('a', id)).toHaveClass('shrink-0');
 });
 
+it.each([
+  { name: 'LongUnbrokenColumnLabel', column: { id: 'x', label: 'LongUnbrokenColumnLabel', width: 'value' } },
+  { name: 'PHOTO0103 기준', column: { id: 'x', label: 'PHOTO0103', headerNote: '기준', width: 'value', pin: 'left' } },
+  { name: 'LongUnbrokenEmphasisLabel', emphasisColumnLabel: 'LongUnbrokenEmphasisLabel' },
+] satisfies Array<{ name: string; column?: MatrixColumn; emphasisColumnLabel?: string }>)(
+  'truncates a fixed header and exposes its full text ($name)',
+  ({ name, column, emphasisColumnLabel }) => {
+    mount({
+      columns: column ? [columns[0], column, columns[2]] : columns,
+      emphasis: emphasisColumnLabel ? [{ row: 'a', match: { kind: 'values', values: [1] } }] : [],
+      emphasisColumnLabel,
+    });
+
+    const header = screen.getByRole('columnheader', { name });
+    const text = header.firstElementChild!;
+    expect(text).toHaveClass('min-w-0', 'truncate');
+    Object.defineProperties(text, { clientWidth: { configurable: true, value: 64 }, scrollWidth: { value: 120 } });
+    fireEvent.mouseEnter(text);
+    expect(header).toHaveAttribute('title', name);
+    expect(header).toHaveAccessibleName(name);
+
+    fireEvent.mouseLeave(text);
+    Object.defineProperty(text, 'clientWidth', { value: 120 });
+    fireEvent.mouseEnter(text);
+    expect(header).not.toHaveAttribute('title');
+  },
+);
+
 it('shows a surface fade only where more columns can be scrolled into view', () => {
   mount();
   const grid = screen.getByRole('treegrid');

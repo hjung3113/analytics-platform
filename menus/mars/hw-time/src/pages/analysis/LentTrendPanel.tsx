@@ -9,14 +9,14 @@ import { readLentTrendInputs } from './lentTrendInputs';
 import { RunTrendChart } from './RunTrendChart';
 import { DEFAULT_RUN_TREND_SETTINGS, shapeRunTrend } from './runTrendData';
 
-function DailyTrend({ daily, requested, equipmentLabels, bound }: { daily: HwTimeRuns['daily']; requested: number; equipmentLabels: ReadonlyMap<string, string>; bound: boolean }) {
+function DailyTrend({ daily, requested, equipmentLabels, bound }: { daily: HwTimeRuns['daily']; requested?: number; equipmentLabels: ReadonlyMap<string, string>; bound: boolean }) {
   const { lang } = useI18n();
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const panel = useMessages(HW_TIME_NEW_PANEL_MESSAGES);
   const trend = useMemo(() => shapeRunTrend(daily, DEFAULT_RUN_TREND_SETTINGS, [], lang, { sharedBounds: true, equipmentLabels, fullDates: bound }), [daily, equipmentLabels, lang, bound]);
   const returned = trend.series.length;
   return <>
-    {returned < requested && <p className="t-caption shrink-0 px-4 text-text-secondary">{panel('lentEquipmentCoverage', { requested, returned })}</p>}
+    {requested !== undefined && returned < requested && <p className="t-caption shrink-0 px-4 text-text-secondary">{panel('lentEquipmentCoverage', { requested, returned })}</p>}
     {trend.categories.length < 2 ? <p className="t-caption px-4 text-text-secondary">{m('trendNeedsDays')}</p>
       // Only a receiver that binds `trendRange` gets the picked days (#2763); otherwise the chart keeps its own local range.
       : <RunTrendChart chartId="hw-time-lent-trend" trend={trend} description={m('synthetic')} analysisSelectionOutput={bound ? TREND_RANGE_OUTPUT : undefined} nextAnalysis={false} />}
@@ -48,7 +48,7 @@ function BoundTrend({ params, equipmentLabels, actions, bound }: { params: HwTim
       {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
     </div>
     <div className="flex min-h-0 flex-1 flex-col">
-      <QueryView fill query={query}>{data => <DailyTrend daily={data.daily} equipmentLabels={equipmentLabels} requested={params.equipmentIds?.length ?? 1} bound={bound} />}</QueryView>
+      <QueryView fill query={query}>{data => <DailyTrend daily={data.daily} equipmentLabels={equipmentLabels} requested={params.equipmentIds?.length ?? (params.equipmentId !== undefined ? 1 : undefined)} bound={bound} />}</QueryView>
     </div>
   </section>;
 }
