@@ -600,3 +600,44 @@ test.describe('HW Time query history — drill steps from the SDK (#2770)', () =
     await evidence(page, testInfo, 'hw-time-history-drill-steps');
   });
 });
+
+test.describe('HW Time kept placement (#3451)', () => {
+  const PM1_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`;
+  const MOTION_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck`;
+  const HISTOGRAM = '분포 · 히스토그램';
+  const box = async (page: Page, id: string) => (await panel(page, id).boundingBox())!;
+
+  test('a histogram split below comes back below after unrelated pane resizes and a stage URL round trip', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(PM1_STEP);
+    await add(page, HISTOGRAM);
+    await page.getByRole('button', { name: `${HISTOGRAM} 동작`, exact: true }).click();
+    await page.getByText('아래로 나누기', { exact: true }).click();
+    await expect.poll(async () => (await box(page, 'distribution')).y).toBeGreaterThan((await box(page, 'current')).y + 100);
+
+    // Resize two panes the histogram's branch does not own: the tree | previous sash and the row above the trend.
+    // Each resize reports the whole tree back rounded by the engine; the kept placement must survive that.
+    for (const [from, delta] of [['tree', { x: 47, y: 0 }], ['default-trend', { x: 0, y: -37 }]] as const) {
+      const b = await box(page, from);
+      const sash = delta.x ? { x: b.x + b.width + 3, y: b.y + b.height / 2 } : { x: b.x + b.width / 2, y: b.y - 6 };
+      await page.mouse.move(sash.x, sash.y);
+      await page.mouse.down();
+      await page.mouse.move(sash.x + delta.x, sash.y + delta.y, { steps: 8 });
+      await page.mouse.up();
+    }
+
+    // Opening the Motion step by URL reads its stored state without the histogram; returning brings it back.
+    await page.goto(MOTION_STEP);
+    await page.getByRole('button', { name: 'PM1 단계로 이동', exact: true }).click();
+    await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
+    await add(page, HISTOGRAM);
+
+    const histogramTab = workspace(page).getByRole('tab', { name: HISTOGRAM, exact: true });
+    await expect(histogramTab).toBeVisible();
+    // Its own group, not a tab beside the main chart, and below the current chart.
+    await expect(histogramTab.locator('xpath=ancestor::*[@role="tablist"][1]').getByRole('tab')).toHaveCount(1);
+    const [current, distribution] = [await box(page, 'current'), await box(page, 'distribution')];
+    expect(distribution.y).toBeGreaterThanOrEqual(current.y + current.height - 2);
+    expect(Math.abs(distribution.x - current.x)).toBeLessThan(4);
+  });
+});
