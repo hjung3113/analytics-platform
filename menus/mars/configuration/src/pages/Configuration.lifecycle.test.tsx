@@ -1823,3 +1823,161 @@ it('renders history on the equipment axis when configuration.tree errors but con
     restoreGeometry();
   }
 });
+
+it.each(['forbidden', 'error'] as const)('clears history and lent HW Time slots without requesting old IDs when a search answers %s (#3485)', async outcome => {
+  const restoreCanvas = stubCanvasContext();
+  try {
+    registerLentPanel('hw-time/trend', SourceTrend);
+    const units = ['PHOTO0103', 'PHOTO0105'];
+    let treeOutcome: 'ok' | 'forbidden' | 'error' = 'ok';
+    window.history.replaceState(null, '', '/mars/configuration?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all&trendItem=cfg-000000');
+    const menuQuery = withLending(async ({ endpoint, params }) => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        if (treeOutcome !== 'ok') return { ...ok(null), outcome: treeOutcome, message: `matrix ${treeOutcome}` };
+        return ok(windowPage(params as TreeParams, 3, units));
+      }
+      if (endpoint === sourceRuns.id) return { ...ok('linked motion'), assessments: [] };
+      if (endpoint === configurationHistoryEndpoint.id) {
+        const { equipment } = params as HistoryParams;
+        return ok({ item: 'Pressure', valueType: 'string', series: equipment.map(eq => ({
+          equipment: eq, points: [{ at: '2026-11-16T00:00:00Z', value: 'AUTO' }],
+        })) });
+      }
+      return { ...ok(null), outcome: 'empty' as const };
+    });
+    await mount(menuQuery);
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-lent-hwtime] [data-test-source-result]')?.textContent).toBe('linked motion'));
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).not.toBeNull());
+    await addHeldTrend();
+    await vi.waitFor(() => expect(hwTimeSlot(copySlot)?.querySelector('[data-test-source-result]')?.textContent).toBe('linked motion'));
+
+    menuQuery.mockClear();
+    treeOutcome = outcome;
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => typeSearch(search, 'Pressure'));
+    await settleQueries();
+
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).toBeNull());
+    expect(host.querySelector('[data-configuration-lent-hwtime]')).toBeNull();
+    expect(host.querySelectorAll('[data-test-source-result]')).toHaveLength(0);
+    expect(host.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+    expect(menuQuery.mock.calls.filter(([req]) => req.endpoint === configurationHistoryEndpoint.id)).toHaveLength(0);
+    expect(menuQuery.mock.calls.filter(([req]) => req.endpoint === configurationLendingEndpoint.id)).toHaveLength(0);
+    expect(menuQuery.mock.calls.filter(([req]) => req.endpoint === sourceRuns.id)).toHaveLength(0);
+  } finally {
+    restoreCanvas();
+  }
+});
+
+it('re-identifies history and lent HW Time slots when a matrix answer for the same Context returns a different equipment set (#3485)', async () => {
+  const restoreCanvas = stubCanvasContext();
+  try {
+    registerLentPanel('hw-time/trend', SourceTrend);
+    let roomUnits = ['PHOTO0103', 'PHOTO0105'];
+    window.history.replaceState(null, '', '/mars/configuration?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all&trendItem=cfg-000000');
+    const menuQuery = withLending(async ({ endpoint, params }) => {
+      if (endpoint === configurationTreeEndpoint.id) return ok(windowPage(params as TreeParams, 3, roomUnits));
+      if (endpoint === sourceRuns.id) return { ...ok(roomUnits.join(',')), assessments: [] };
+      if (endpoint === configurationHistoryEndpoint.id) {
+        const { equipment } = params as HistoryParams;
+        return ok({ item: 'Pressure', valueType: 'string', series: equipment.map(eq => ({
+          equipment: eq, points: [{ at: '2026-11-16T00:00:00Z', value: 'AUTO' }],
+        })) });
+      }
+      return { ...ok(null), outcome: 'empty' as const };
+    });
+    await mount(menuQuery);
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-lent-hwtime] [data-test-source-result]')?.textContent).toBe('PHOTO0103,PHOTO0105'));
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).not.toBeNull());
+    await addHeldTrend();
+    await vi.waitFor(() => expect(hwTimeSlot(copySlot)?.querySelector('[data-test-source-result]')?.textContent).toBe('PHOTO0103,PHOTO0105'));
+
+    menuQuery.mockClear();
+    roomUnits = ['PHOTO0106', 'PHOTO0107'];
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => typeSearch(search, 'Pressure'));
+    await settleQueries();
+
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-lent-hwtime] [data-test-source-result]')?.textContent).toBe('PHOTO0106,PHOTO0107'));
+    await vi.waitFor(() => expect(hwTimeSlot(copySlot)?.querySelector('[data-test-source-result]')?.textContent).toBe('PHOTO0106,PHOTO0107'));
+    const results = [...host.querySelectorAll('[data-test-source-result]')].map(node => node.textContent);
+    expect(results).toEqual(['PHOTO0106,PHOTO0107', 'PHOTO0106,PHOTO0107']);
+    expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).not.toBeNull();
+    expect(host.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+    expect(menuQuery).toHaveBeenCalledWith(expect.objectContaining({
+      endpoint: configurationHistoryEndpoint.id,
+      params: { itemId: 'cfg-000000', equipment: ['PHOTO0106', 'PHOTO0107'] },
+    }), expect.anything());
+    expect(menuQuery.mock.calls.filter(([req]) => req.endpoint === configurationLendingEndpoint.id).length).toBeGreaterThanOrEqual(1);
+    expect(menuQuery.mock.calls.filter(([req]) => req.endpoint === sourceRuns.id).length).toBeGreaterThanOrEqual(2);
+  } finally {
+    restoreCanvas();
+  }
+});
+
+it('does not restore an older confirmed population or send old history IDs after a Scope round trip with a new validation ID (#3485)', async () => {
+  const restoreCanvas = stubCanvasContext();
+  try {
+    const urlFor = (scopeId: string) => `/mars/configuration?v=1&scopeId=${scopeId}&roomNames=PHOTO&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all&trendItem=cfg-000000`;
+    window.history.replaceState(null, '', urlFor('MEM'));
+    let grantedRooms = ['PHOTO'];
+    let currentUnits = ['PHOTO0103', 'PHOTO0105'];
+    let delayTree = false;
+    let finishTree: (() => void) | null = null;
+    const validateScope = vi.fn(async (scopeId: string) => ({
+      status: 'valid' as const,
+      grantedRooms: scopeId === 'MEM' ? [...grantedRooms] : ['ETCH'],
+    }));
+    const menuQuery = withLending(async ({ endpoint, params }) => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        const page = ok(windowPage(params as TreeParams, 3, currentUnits));
+        if (delayTree) return new Promise<ApiResponse<unknown>>(resolve => { finishTree = () => resolve(page); });
+        return page;
+      }
+      if (endpoint === configurationHistoryEndpoint.id) {
+        const { equipment } = params as HistoryParams;
+        return ok({ item: 'Pressure', valueType: 'string', series: equipment.map(eq => ({
+          equipment: eq, points: [{ at: '2026-11-16T00:00:00Z', value: 'AUTO' }],
+        })) });
+      }
+      return { ...ok(null), outcome: 'empty' as const };
+    });
+    const session = testSession(['analytics:view']);
+    const adapter = testAdapter({ session: () => session, validateScope, menuQuery });
+    await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Configuration /><DraftProbe /></PlatformProvider></I18nProvider>));
+    await settleQueries();
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).not.toBeNull());
+    expect(menuQuery).toHaveBeenCalledWith(expect.objectContaining({
+      endpoint: configurationHistoryEndpoint.id,
+      params: { itemId: 'cfg-000000', equipment: ['PHOTO0103', 'PHOTO0105'] },
+    }), expect.anything());
+
+    menuQuery.mockClear();
+    delayTree = true;
+    finishTree = null;
+    await act(async () => { platform.navigate(urlFor('FND')); });
+    await vi.waitFor(() => expect(validateScope).toHaveBeenCalledWith('FND', expect.anything()));
+    await vi.waitFor(() => expect(finishTree).not.toBeNull());
+
+    // Return to Scope A with a new validation ID and different room grants while its matrix answer is delayed.
+    grantedRooms = ['ETCH'];
+    currentUnits = ['PHOTO0106', 'PHOTO0107'];
+    finishTree = null;
+    await act(async () => { platform.navigate(urlFor('MEM')); });
+    await vi.waitFor(() => expect(validateScope.mock.calls.filter(([id]) => id === 'MEM')).toHaveLength(2));
+    await vi.waitFor(() => expect(finishTree).not.toBeNull());
+    await settleQueries();
+
+    expect(menuQuery.mock.calls.filter(([req]) => req.endpoint === configurationHistoryEndpoint.id)).toHaveLength(0);
+    expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).toBeNull();
+
+    await act(async () => finishTree!());
+    await settleQueries();
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).not.toBeNull());
+    expect(menuQuery.mock.calls.filter(([req]) => req.endpoint === configurationHistoryEndpoint.id).map(([req]) => req.params)).toEqual([
+      { itemId: 'cfg-000000', equipment: ['PHOTO0106', 'PHOTO0107'] },
+    ]);
+  } finally {
+    restoreCanvas();
+  }
+});

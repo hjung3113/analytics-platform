@@ -126,7 +126,11 @@ export type PlatformPageProps = {
    * The context line puts them in the notices popover. Other pages show them above `contextExtension`.
    */
   contextNotes?: readonly ReactNode[];
-  /** Page-level arrival or state notice shown above the query bar (`slots.contextBar`), so an automatically opened conditions editor never covers it. */
+  /**
+   * Page-level arrival or state notice (`null`/`false` omits it). On Apply pages it renders directly above the Apply
+   * query bar (`slots.contextBar`), so an automatically opened conditions editor never covers it; on live pages it
+   * renders at the top of the page body below the sticky header and live context/query bar.
+   */
   notice?: ReactNode;
   dataTrustSummary?: ReactNode;
   queryBarExtension?: QueryBarExtension;

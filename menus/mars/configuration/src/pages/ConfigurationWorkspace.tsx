@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { formatWallClock, isAnswered, type Text } from '@ap/contracts';
 import { formatText, HeldAnalysisSelections, LentPanel, PlatformLink, useI18n, useLentPanel, useMenuQuery, useMessages, usePlatform, useQueryContext, type HeldAnalysisSelection, type LinkResolution } from '@ap/kernel';
 import { LoadingBlock, PANEL_RECIPE_ITEM, PanelRecipeBack, PanelRecipeFrame, PanelWorkspace, StateMessage, focusPageFallback, panelRecipe, type AnalysisPanelDraft, type PanelWorkspacePanel, type PanelWorkspacePreset } from '@ap/components';
@@ -11,7 +11,7 @@ import { MESSAGES } from '../messages';
 import { configurationPanels } from '../panels';
 import { COMPARISON_OPTIONS, HW_TIME_COMPARISON_ID, HW_TIME_PANEL_ID, useHwTimePanels } from './heldTrend';
 import { TrendPanel } from './TrendPanel';
-import { PopulationState, populationBlocked, type Population } from './population';
+import { PopulationState, equipmentIdentity, populationBlocked, populationStopped, type Population } from './population';
 
 const { matrix, trend } = configurationPanels;
 const PRESETS: PanelWorkspacePreset[] = [{ id: 'comparison', label: MESSAGES.title, layout: { type: 'group', panels: [matrix.id], active: matrix.id } }];
@@ -19,8 +19,9 @@ const TREND_HEIGHT = 420;
 const TREND_ROW = { row: 'trends' };
 const COMPARISON_ROW = { row: 'hw-time-comparison' };
 
-function HwTimeComparison({ values, time, badge, waiting, reason, population, follow, close }: {
+function HwTimeComparison({ values, equipmentKey, time, badge, waiting, reason, population, follow, close }: {
   values: LinkedMotion | undefined;
+  equipmentKey: string | null;
   time?: HeldAnalysisSelection;
   badge?: Text;
   waiting: boolean;
@@ -40,9 +41,9 @@ function HwTimeComparison({ values, time, badge, waiting, reason, population, fo
     <div className="min-h-0 flex-1">
       {waiting ? <LoadingBlock />
         : reason ? <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={reason} />
-        : populationBlocked(population) ? <div className="p-3"><PopulationState population={population} m={m} /></div>
+        : populationStopped(population) ? <div className="p-3"><PopulationState population={population} m={m} /></div>
         : <HeldAnalysisSelections held={time ? { [COMPARISON_OPTIONS.holdTime.key]: time } : {}}>
-            <ComparisonLentPanel values={values} />
+            <ComparisonLentPanel key={equipmentKey ?? 'none'} values={values} />
           </HeldAnalysisSelections>}
     </div>
   </div>;
@@ -104,11 +105,21 @@ export function ConfigurationWorkspace({ itemId, params, equipment, population, 
   const hwItem = originalOpen ? target : null;
   const mappingItem = comparison ? target : hwItem;
   const canMap = mappingItem !== null && registry.has('hw-time');
+  const equipmentKey = equipmentIdentity(equipment);
+  const [lendingSet, setLendingSet] = useState<{ key: string | null; pending: boolean }>({ key: equipmentKey, pending: false });
+  if (equipmentKey !== lendingSet.key) {
+    // Moving from one confirmed equipment set to another invalidates the prior lending and lent-panel results.
+    const switched = lendingSet.key !== null && equipmentKey !== null;
+    setLendingSet({ key: equipmentKey, pending: switched });
+  }
+  useLayoutEffect(() => {
+    if (lendingSet.pending) setLendingSet(current => current.pending ? { ...current, pending: false } : current);
+  }, [lendingSet.pending]);
   const lending = useMenuQuery(configurationLendingEndpoint, { itemId: mappingItem ?? '' }, {
     // The population gate: the lent trend queries only inside the population the matrix accepted.
-    enabled: canMap && population.kind === 'ok', keepPrevious: true,
+    enabled: canMap && population.kind === 'ok' && !lendingSet.pending, keepPrevious: true,
   });
-  const mapping = lending.showingPrevious ? null : lending.response;
+  const mapping = population.kind !== 'ok' || lendingSet.pending || lending.showingPrevious ? null : lending.response;
   const values = hwTimeTrendBinding(mapping?.outcome === 'ok' ? mapping.data : null);
   const verdict = useLentPanel(HW_TIME_TREND, values);
   const mappingFailed = mapping !== null && !isAnswered(mapping.outcome);
@@ -120,7 +131,7 @@ export function ConfigurationWorkspace({ itemId, params, equipment, population, 
   } else if (!mappingReason && values && verdict.reason && verdict.reason.kind !== 'not-registered') {
     reason = tx(verdict.reason.text);
   }
-  const showHwTime = hwItem !== null && population.kind === 'ok' && verdict.allowed && Boolean(values);
+  const showHwTime = hwItem !== null && population.kind === 'ok' && !lendingSet.pending && verdict.allowed && Boolean(values);
   // Outside the gate the slot stays where the link put it and shows the matrix's precondition or refusal instead of a query.
   const hwBlocked = hwItem !== null && populationBlocked(population);
   const [explained, setExplained] = useState<string | null>(null);
@@ -188,9 +199,9 @@ export function ConfigurationWorkspace({ itemId, params, equipment, population, 
       page: { moduleType: values.moduleType, drillModule: values.module, drillMotion: values.motion },
     });
     return <div data-configuration-lent-hwtime className="h-full min-h-0 min-w-0 break-keep">
-      <LentPanel source={HW_TIME_TREND} values={values} actions={<>
+      <LentPanel key={equipmentKey ?? 'none'} source={HW_TIME_TREND} values={values} actions={<>
         <OpenHwTimeLink link={link} />
-        <Button size="icon-sm" variant="ghost" aria-label={m('closeHwTime')} onClick={closeHwTrend}><X className="size-4" /></Button>
+        <Button size="icon-sm" variant="ghost" aria-label={m('closeHwTime')} onClick={closeHwTrend}><X className="size-4" aria-hidden /></Button>
       </>} />
     </div>;
   }
@@ -221,17 +232,17 @@ export function ConfigurationWorkspace({ itemId, params, equipment, population, 
       const period = { from: formatWallClock(range.from), to: formatWallClock(range.to) };
       badge = { ko: formatText(MESSAGES.hwTimeHeldPeriod, 'ko', period), en: formatText(MESSAGES.hwTimeHeldPeriod, 'en', period) };
     }
-    const blocked = populationBlocked(population);
-    // A disabled lending query reports `loading` without an answer; a known population refusal wins over it.
-    const waiting = comparison.mode !== 'unreadable' && !blocked && canMap && (lending.status === 'loading' || lending.showingPrevious === true);
-    let comparisonReason = blocked ? null : mappingReason;
+    const stopped = populationStopped(population);
+    // A disabled lending query reports `loading` without an answer; a known population precondition or refusal wins over it.
+    const waiting = comparison.mode !== 'unreadable' && !stopped && canMap && (lendingSet.pending || lending.status === 'loading' || lending.showingPrevious === true);
+    let comparisonReason = stopped ? null : mappingReason;
     if (comparison.mode === 'unreadable') comparisonReason = m('hwTimeHeldUnreadable');
-    else if (!blocked && (mappingItem === null || (mapping && !values))) comparisonReason ??= m('hwTimeComparisonNeedsMotion');
+    else if (!stopped && (mappingItem === null || (mapping && !values))) comparisonReason ??= m('hwTimeComparisonNeedsMotion');
     panels.push({
       id: HW_TIME_COMPARISON_ID, title: MESSAGES.hwTimeComparison, placement: COMPARISON_ROW, preferredHeight: TREND_HEIGHT,
       badge: badge && { description: badge },
       onRemove: closeComparison,
-      render: () => <HwTimeComparison values={values} time={time} badge={badge} waiting={waiting} reason={comparisonReason} population={population}
+      render: () => <HwTimeComparison values={values} equipmentKey={equipmentKey} time={time} badge={badge} waiting={waiting} reason={comparisonReason} population={population}
         follow={comparison.mode === 'follow' ? undefined : hwPanels.follow} close={closeComparison} />,
     });
   }

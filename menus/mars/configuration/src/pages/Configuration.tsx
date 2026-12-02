@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Info, X } from 'lucide-react';
 import { encodeFilterParams, formatNumber, isEquipmentId, missingRequiredContext, projectContext, type ColumnFilter, type GlobalContext, type Pair, type MatrixCell, type MatrixColumn, type MatrixEmphasisRule } from '@ap/contracts';
-import { formatSummaryTime, useI18n, useMenuFetch, useMenuQuery, useMessages, usePlatform, useQueryDraft, type QueryDraft, type QueryState } from '@ap/kernel';
+import { formatSummaryTime, useI18n, useMenuFetch, useMenuQuery, useMessages, usePlatform, useQueryDraft, useScopeValidationId, type QueryDraft, type QueryState } from '@ap/kernel';
 import { DataTrustIndicator, DetailDrawer, FilterLine, MatrixEmphasisBar, MatrixLevelOrder, MatrixToneLegend, PageFilterBar, PageKeyWarning, PlatformPage, QueryView, TreeMatrix, WorkbookRefusal, sameValueRule, usePageKeyRules, useWorkbookExport, useTableFilterDeclaration, type PageFilterField } from '@ap/components';
 import { Button, Callout, Checkbox, FieldList, FieldRow, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadgeFrame, ToggleGroup, ToggleGroupItem, cn } from '@ap/ui';
 import { AXIS_KEY, COLUMN_LIMIT, CONFIGURATION_TARGET_KEYS, EQUIPMENT_AXIS, FILTER_OUTSIDE_CONTEXT, LEGACY_EQUIPMENT_KEY, MIN_EQUIPMENT, REF_OUTSIDE_CONTEXT, STRUCTURAL_COLUMN, configurationPivotEndpoint, configurationDetailEndpoint, configurationExportEndpoint, configurationTreeEndpoint, configurationTreeNavigationEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, LEVELS, STATUS, HW_TREND_CLOSED, HW_TREND_ITEM_KEY, TREND_ITEM_KEY, TREE_WINDOW, filterDeclarations, filterEquipmentIds, isRowId, readFilters, validLevels, type CompareParams, type CompareStatus, type ConfigRow, type PivotParams, type PivotResult, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
@@ -11,7 +11,7 @@ import { ConfigurationWorkspace, type TrendActions } from './ConfigurationWorksp
 import { EquipmentAxisTable, itemFromEquipment, validEquipmentResult } from './EquipmentAxisTable';
 import { distribution, distributionText, PrimaryChip, RowStatus, valueMeaning, valueTone, type Message } from './comparison';
 import { referenceOutsideSet } from './draft-guard';
-import { PopulationState, populationBlocked, populationOf, type Population } from './population';
+import { PopulationState, combinePopulation, populationBlocked, populationOf, type Population } from './population';
 
 const SEGMENTS = ['bg-chart-series-1', 'bg-chart-series-2', 'bg-chart-series-3', 'bg-chart-series-4'];
 function conditionParams(page: readonly Pair[]): CompareParams {
@@ -259,12 +259,23 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, r
     const node = response?.data?.nodes.find(row => row.id === selectedId);
     if (node) setSelectedPath(node.item?.key ?? node.label);
   }, [response, selectedId]);
-  useEffect(() => {
-    if (!query.showingPrevious && (response?.outcome === 'ok' || response?.outcome === 'empty') && Array.isArray(response.data?.equipment)) {
-      onResolved(contextKey, response.data.equipment);
-    } else if (swapped && (checkedResponse?.outcome === 'ok' || checkedResponse?.outcome === 'empty')
-      && checkedResponse.data && !checkedResponse.data.over && Array.isArray(checkedResponse.data.equipment)) {
-      onResolved(contextKey, checkedResponse.data.equipment);
+  // Whichever matrix answer carries the population feeds the workspace gate; the confirmed state for this Context stays put only while pending.
+  const treeAnswer = query.showingPrevious ? undefined : response;
+  const pivotAnswer = swapped ? checkedResponse : undefined;
+  const answerPopulation = useMemo(
+    () => combinePopulation(populationOf(treeAnswer), populationOf(pivotAnswer), swapped),
+    [treeAnswer, pivotAnswer, swapped],
+  );
+  const population = answerPopulation.kind !== 'unknown' ? answerPopulation : resolvedPopulation;
+  useLayoutEffect(() => {
+    onPopulation(contextKey, answerPopulation);
+    if (answerPopulation.kind !== 'refused') {
+      if (!query.showingPrevious && (response?.outcome === 'ok' || response?.outcome === 'empty') && Array.isArray(response.data?.equipment)) {
+        onResolved(contextKey, response.data.equipment);
+      } else if (swapped && (checkedResponse?.outcome === 'ok' || checkedResponse?.outcome === 'empty')
+        && checkedResponse.data && !checkedResponse.data.over && Array.isArray(checkedResponse.data.equipment)) {
+        onResolved(contextKey, checkedResponse.data.equipment);
+      }
     }
     const treeRefused = !query.showingPrevious && response?.outcome === 'error' ? response : null;
     const pivotRefused = swapped && pivotQuery.response?.outcome === 'error' ? pivotQuery.response : null;
@@ -275,17 +286,7 @@ function Comparison({ params, swapped, hideSame, itemTools, resolvedEquipment, r
     } else if (refused?.message === FILTER_OUTSIDE_CONTEXT) {
       onRejectedFilters(contextKey, rawFiltersKey);
     }
-  }, [checkedResponse, contextKey, onRejectedFilters, onRejectedRef, onResolved, params.ref, pivotQuery.response, query.showingPrevious, rawFiltersKey, response, swapped]);
-  // Whichever matrix answer carries the population feeds the workspace gate; the confirmed state for this Context stays put across matrix-only queries.
-  const treePopulation = populationOf(query.showingPrevious ? undefined : response);
-  const pivotPopulation = populationOf(swapped ? checkedResponse : undefined);
-  const answerPopulation = treePopulation.kind !== 'unknown' ? treePopulation : pivotPopulation;
-  const population = answerPopulation.kind !== 'unknown' ? answerPopulation : resolvedPopulation;
-  const tooLarge = answerPopulation.kind === 'too_large' ? answerPopulation.response : null;
-  useEffect(() => {
-    onPopulation(contextKey, answerPopulation);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `answerPopulation` is rebuilt each render; its kind and refusal identify it.
-  }, [contextKey, onPopulation, answerPopulation.kind, tooLarge]);
+  }, [answerPopulation, checkedResponse, contextKey, onPopulation, onRejectedFilters, onRejectedRef, onResolved, params.ref, pivotQuery.response, query.showingPrevious, rawFiltersKey, response, swapped]);
   const resolved = useMemo(
     () => result?.equipment ?? equipmentResult?.equipment ?? resolvedEquipment ?? [],
     [result?.equipment, equipmentResult?.equipment, resolvedEquipment],
@@ -411,10 +412,12 @@ const unsettled = (contextKey: string): ContextResolution => ({ contextKey, equi
 export default function Configuration() {
   const m = useMessages(MESSAGES);
   const { page, pageParam, pageParams, setPage, session, revision, global } = usePlatform();
+  const scopeValidationId = useScopeValidationId();
   const query = useQueryDraft();
-  const contextKey = JSON.stringify([session.user.id, revision, projectContext(configurationTreeEndpoint, global)]);
+  const projectedContextKey = JSON.stringify([session.user.id, revision, projectContext(configurationTreeEndpoint, global)]);
+  const contextKey = JSON.stringify([projectedContextKey, scopeValidationId]);
   const [resolution, setResolution] = useState<ContextResolution>(() => unsettled(contextKey));
-  // A resolution belongs to one applied Context; another one starts unsettled.
+  // A resolution belongs to one applied Context and one Scope validation; another one starts unsettled.
   const activeResolution = resolution.contextKey === contextKey ? resolution : unsettled(contextKey);
   const resolvedEquipment = activeResolution.equipment;
   const onResolved = useCallback((key: string, equipment: string[]) => {
@@ -437,13 +440,18 @@ export default function Configuration() {
     });
   }, []);
   const onPopulation = useCallback((key: string, population: Population) => {
-    // Keep the confirmed population for the same Context identity across search, filter, status, mode, ref, levels and axis changes.
+    // Keep the confirmed population for the same Context and Scope validation while a matrix-only query is pending.
     if (population.kind === 'unknown') return;
     setResolution(current => {
       const base = current.contextKey === key ? current : unsettled(key);
       const settled = base.population;
-      if (settled.kind === population.kind && (population.kind !== 'too_large' || (settled.kind === 'too_large' && settled.response === population.response))) return current;
-      return { ...base, population };
+      if (population.kind === 'refused' || population.kind === 'too_large') {
+        if (base.equipment === null && settled.kind === population.kind && settled.response === population.response) return current;
+        return { ...base, equipment: null, population };
+      }
+      const equipment = population.kind === 'too_few' && base.equipment !== null && base.equipment.length >= MIN_EQUIPMENT ? null : base.equipment;
+      if (settled.kind === population.kind && equipment === base.equipment) return current;
+      return { ...base, equipment, population };
     });
   }, []);
   const issues = [];
@@ -458,7 +466,7 @@ export default function Configuration() {
   const hasLegacyEquipment = pageParam(LEGACY_EQUIPMENT_KEY) !== null;
   const hasTarget = missingRequiredContext(CONFIGURATION_TARGET_KEYS, global).length < CONFIGURATION_TARGET_KEYS.length;
   // Keep the note through the URL cleanup, trend panel navigation, and (when opened without a target) the first applied target.
-  const conditionStateKey = JSON.stringify([contextKey, page.filter(([key]) =>
+  const conditionStateKey = JSON.stringify([projectedContextKey, page.filter(([key]) =>
     key !== LEGACY_EQUIPMENT_KEY && key !== TREND_ITEM_KEY && key !== HW_TREND_ITEM_KEY,
   )]);
   const noticeOwner = JSON.stringify([session.user.id, revision]);

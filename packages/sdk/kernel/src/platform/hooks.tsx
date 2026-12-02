@@ -21,6 +21,10 @@ function useMerged(): HostPlatform | null {
   }, [app, main, screen, lent]);
 }
 
+/**
+ * Identifies the active validated Scope check (`number` once valid, `null` while validating, absent or failed).
+ * Matches `useMenuQuery`'s Scope validation identity so menus retaining state across query changes never restore a prior Scope check.
+ */
 export function useScopeValidationId(): number | null {
   const paneScreen = useContext(PaneScreenContext);
   return (paneScreen ?? use(ScreenContext))?.scopeValidationId ?? null;

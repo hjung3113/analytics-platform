@@ -8,7 +8,7 @@ import { configurationHistoryEndpoint, historyPeriod, HW_DAYS_KEY, MIN_EQUIPMENT
 import { MESSAGES } from '../messages';
 import { configurationPanels } from '../panels';
 import type { Message } from './comparison';
-import { PopulationState, populationBlocked, type Population } from './population';
+import { PopulationState, populationStopped, type Population } from './population';
 import { historyColors, historyPoints, MISSING, NEUTRAL, pointsOnDays, REFERENCE, timelineModel, trendSwatches } from './trend-model';
 
 const TREND_TICK_SPACING = 72;
@@ -94,7 +94,7 @@ export function TrendPanel({ itemId, params, equipment, population, close }: { i
   // Days picked in the lent HW Time trend (#2763) outline the changes made on those days; the query is unchanged.
   const received = useAnalysisSelectionInputs(configurationPanels.trend.id).applied.find(input => input.key === HW_DAYS_KEY)?.selection;
   const hwDays = received?.shape === 'range' ? { from: received.from, to: received.to } : null;
-  const body = populationBlocked(population) ? <div className="p-3"><PopulationState population={population} m={m} /></div>
+  const body = populationStopped(population) ? <div className="p-3"><PopulationState population={population} m={m} /></div>
     : ready ? <QueryView query={query} fill>{history => period && validHistory(history, equipment, period)
       ? <HistoryChart {...{ history, itemId, period, reference, trust, m, hwDays }} />
       : <EmptyState title={m('invalidHistory')} />}</QueryView>
@@ -102,7 +102,7 @@ export function TrendPanel({ itemId, params, equipment, population, close }: { i
   return <div className="flex h-full min-h-0 min-w-0 flex-col overflow-auto break-keep" data-configuration-trend>
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4 py-2">
       <div className="min-w-0">
-        {query.response?.data && typeof query.response.data.item === 'string' && <h2 className="t-card-title">{query.response.data.item}</h2>}
+        {ready && query.response?.data && typeof query.response.data.item === 'string' && <h2 className="t-card-title">{query.response.data.item}</h2>}
         {period && <p className="t-caption tabular text-text-secondary">{formatWallClock(period.from, 'minute')} → {formatWallClock(period.to, 'minute')}</p>}
       </div>
       <Button variant="ghost" size="icon-sm" aria-label={m('closeTrend')} onClick={close}><X aria-hidden /></Button>
