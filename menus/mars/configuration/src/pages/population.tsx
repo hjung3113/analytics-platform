@@ -12,24 +12,22 @@ export type Population =
   | { kind: 'ok' }
   | { kind: 'too_few' }
   | { kind: 'too_large'; response: ApiResponse<unknown> };
-type MatrixAnswer = ApiResponse<{ equipment?: readonly string[] } | null> | null | undefined;
+type MatrixAnswer = ApiResponse<{ equipment?: readonly string[] } | { over: true } | null> | null | undefined;
 export type BlockedPopulation = Extract<Population, { kind: 'too_few' | 'too_large' }>;
 
 /**
- * Reads the population from the matrix answer. `narrowed`: the request has a search or a value filter, so an answer that
- * carries no equipment list can be a real zero-result search.
+ * Reads the population from what the matrix answer proves: `ok` (with at least `MIN_EQUIPMENT` units when an `equipment` list
+ * is present) or `empty` carrying at least `MIN_EQUIPMENT` resolved IDs accepts the population; `empty` without such a list
+ * (0–1 resolved units, or a payload-free explicit-empty shortcut) is `too_few`, regardless of search or value filters.
  */
-export function populationOf(answer: MatrixAnswer, narrowed: boolean): Population {
+export function populationOf(answer: MatrixAnswer): Population {
+  const ids = answer?.data && 'equipment' in answer.data ? answer.data.equipment : undefined;
   switch (answer?.outcome) {
-    case 'ok': return { kind: 'ok' };
+    case 'ok':
+      return Array.isArray(ids) && ids.length < MIN_EQUIPMENT ? { kind: 'too_few' } : { kind: 'ok' };
     case 'too_large': return { kind: 'too_large', response: answer };
-    case 'empty': {
-      const ids = answer.data?.equipment;
-      if (Array.isArray(ids)) return ids.length < MIN_EQUIPMENT ? { kind: 'too_few' } : { kind: 'ok' };
-      // The shared mock server answers an explicit empty set key without a payload (06 §19). With nothing narrowing the
-      // result, that is a population below two; the server cannot check page keys on that path.
-      return narrowed ? { kind: 'ok' } : { kind: 'too_few' };
-    }
+    case 'empty':
+      return Array.isArray(ids) && ids.length >= MIN_EQUIPMENT ? { kind: 'ok' } : { kind: 'too_few' };
     default: return { kind: 'unknown' };
   }
 }

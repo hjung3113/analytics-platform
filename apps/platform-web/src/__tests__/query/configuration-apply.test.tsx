@@ -82,3 +82,33 @@ it('Configuration uses one real kernel Apply, Context targets, and labelled appl
   expect(expandQueryBar().getAttribute('aria-expanded')).toBe('false');
   expect(applies()).toHaveLength(0);
 });
+
+it('keeps the legacy-equipment notice above the auto-opened QueryBar editor on a no-target old link and retains it through the first target apply (#3485)', async () => {
+  const LEGACY_NOTE = '옛 설비 선택은 옮길 수 없어 뺐습니다. 조회 조건에서 비교 대상을 고르세요';
+  window.history.replaceState(null, '', '/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all&equipment=EQ01,EQ02');
+  const session = testSession(['analytics:view']);
+  const Screen = manifests[0].component!;
+  await act(async () => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} slots={{ contextBar: <GlobalContextBar /> }}><Suspense fallback={null}><Screen params={{}} /></Suspense><Probe /></PlatformProvider></I18nProvider>));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await settleQueries();
+  // The conditions editor opens automatically because the link has no target.
+  const editor = await vi.waitFor(() => screen.getByRole('dialog', { name: '조회 조건' }));
+  expect(editor).toBeVisible();
+  const queryBar = host.querySelector('[data-query-bar]')!;
+  const pageContent = host.querySelector('[data-platform-page-content]')!;
+  const notice = screen.getByText(LEGACY_NOTE);
+  expect(notice).toBeVisible();
+  expect(pageContent.contains(notice)).toBe(false);
+  expect(notice.compareDocumentPosition(queryBar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  act(() => draft.setDraftGlobal({ roomNames: ['PHOTO'] }));
+  const apply = within(editor).getByRole('button', { name: '적용' });
+  expect(apply).toBeEnabled();
+  fireEvent.click(apply);
+  await settleQueries();
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
+  expect(screen.getByText(LEGACY_NOTE)).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: '안내 닫기' }));
+  expect(screen.queryByText(LEGACY_NOTE)).toBeNull();
+});

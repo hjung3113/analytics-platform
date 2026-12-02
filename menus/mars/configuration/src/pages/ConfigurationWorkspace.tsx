@@ -38,12 +38,12 @@ function HwTimeComparison({ values, time, badge, waiting, reason, population, fo
       <Button variant="ghost" size="icon-sm" aria-label={m('closeHwTimeComparison')} onClick={close}><X className="size-4" aria-hidden /></Button>
     </div>
     <div className="min-h-0 flex-1">
-      {waiting && <LoadingBlock />}
-      {!waiting && reason && <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={reason} />}
-      {!waiting && populationBlocked(population) && <PopulationState population={population} m={m} />}
-      {!waiting && !reason && !populationBlocked(population) && <HeldAnalysisSelections held={time ? { [COMPARISON_OPTIONS.holdTime.key]: time } : {}}>
-        <ComparisonLentPanel values={values} />
-      </HeldAnalysisSelections>}
+      {waiting ? <LoadingBlock />
+        : reason ? <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={reason} />
+        : populationBlocked(population) ? <div className="p-3"><PopulationState population={population} m={m} /></div>
+        : <HeldAnalysisSelections held={time ? { [COMPARISON_OPTIONS.holdTime.key]: time } : {}}>
+            <ComparisonLentPanel values={values} />
+          </HeldAnalysisSelections>}
     </div>
   </div>;
 }
@@ -221,10 +221,12 @@ export function ConfigurationWorkspace({ itemId, params, equipment, population, 
       const period = { from: formatWallClock(range.from), to: formatWallClock(range.to) };
       badge = { ko: formatText(MESSAGES.hwTimeHeldPeriod, 'ko', period), en: formatText(MESSAGES.hwTimeHeldPeriod, 'en', period) };
     }
-    const waiting = comparison.mode !== 'unreadable' && canMap && (lending.status === 'loading' || lending.showingPrevious === true);
-    let comparisonReason = mappingReason;
+    const blocked = populationBlocked(population);
+    // A disabled lending query reports `loading` without an answer; a known population refusal wins over it.
+    const waiting = comparison.mode !== 'unreadable' && !blocked && canMap && (lending.status === 'loading' || lending.showingPrevious === true);
+    let comparisonReason = blocked ? null : mappingReason;
     if (comparison.mode === 'unreadable') comparisonReason = m('hwTimeHeldUnreadable');
-    else if (mappingItem === null || (mapping && !values)) comparisonReason ??= m('hwTimeComparisonNeedsMotion');
+    else if (!blocked && (mappingItem === null || (mapping && !values))) comparisonReason ??= m('hwTimeComparisonNeedsMotion');
     panels.push({
       id: HW_TIME_COMPARISON_ID, title: MESSAGES.hwTimeComparison, placement: COMPARISON_ROW, preferredHeight: TREND_HEIGHT,
       badge: badge && { description: badge },

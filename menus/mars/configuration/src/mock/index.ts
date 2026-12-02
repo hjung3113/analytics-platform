@@ -50,12 +50,14 @@ export function resolvedEquipmentIds(equipment: readonly Equipment[]): string[] 
 }
 
 /**
- * The one population gate of every Configuration endpoint (comparison, detail, export, navigation, history and lending).
- * Refusal order: page keys → population → comparison.
- * 1. Page keys (`checkResolvedParams`): an out-of-set or malformed `ref` or value filter is an `error` whatever the population,
+ * The one population cap of every Configuration endpoint (comparison, detail, export, navigation, history and lending).
+ * Refusal order on comparison endpoints:
+ * 0. Shape validation (`validate`): malformed `ref`, filters, levels, window, focus or history params fail before resolution.
+ * 1. Resolved membership (`checkResolvedParams`): an out-of-set `ref` or value filter is an `error` whatever the population,
  *    so the client reports the key through invalid-key recovery instead of silently comparing against another unit.
- * 2. Population: fewer than `MIN_EQUIPMENT` resolved units gets the endpoint's empty reply; more than `MAX_EQUIPMENT` is a
- *    `too_large` refusal whose message names the limit (`fixed_equipment_limit: count/limit`, read by the shared outcome state).
+ * 2. Population: more than `MAX_EQUIPMENT` is `too_large` (`fixed_equipment_limit: count/limit`); fewer than `MIN_EQUIPMENT`
+ *    gets each comparison/lending endpoint's `empty` reply (on `history`, a valid 2–20 ID request cannot be a subset of <2 units,
+ *    so the membership check returns `error`).
  * 3. Only then is a comparison computed: no endpoint answers a population outside 2–20 with value data.
  */
 function populationGate(ids: readonly string[]): void {

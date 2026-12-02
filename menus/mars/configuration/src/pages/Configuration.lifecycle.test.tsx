@@ -9,7 +9,7 @@ import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { createFakeSavedViewStore, registerLentPanel, settleQueries, testAdapter, testMenu, testSavedView, testSession, testSpace, testViewCapabilities, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
 import type { PageFilterField } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { CONFIGURATION_CONTEXT, CONFIGURATION_CONTEXT_KEYS, CONFIGURATION_TARGET_KEYS, configurationDetailEndpoint, configurationExportEndpoint, configurationPivotEndpoint, configurationTreeEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, REF_OUTSIDE_CONTEXT, SAVED_VIEW_SUPPORT, TREE_WINDOW, filterDeclarations, configurationLendingEndpoint, type ConfigHistory, type ConfigurationLending, type HistoryParams, type LendingParams, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
+import { CONFIGURATION_CONTEXT, CONFIGURATION_CONTEXT_KEYS, CONFIGURATION_TARGET_KEYS, configurationDetailEndpoint, configurationExportEndpoint, configurationHistoryEndpoint, configurationPivotEndpoint, configurationTreeEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, REF_OUTSIDE_CONTEXT, SAVED_VIEW_SUPPORT, TREE_WINDOW, filterDeclarations, configurationLendingEndpoint, type ConfigHistory, type ConfigurationLending, type HistoryParams, type LendingParams, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
 import { manifests } from '../index';
 import Configuration from './Configuration';
 import { OpenHwTimeLink } from './ConfigurationWorkspace';
@@ -462,6 +462,45 @@ describe('Configuration lifecycle regressions', () => {
     expect(host.textContent).not.toContain('필터 값이 올바르지 않습니다');
     expect(hasResetButton()).toBe(false);
   });
+  it('keeps the legacy note outside the query-bar editor region on a no-target old link, retains it after the first target apply, and clears it on dismissal or later changes (#3485)', async () => {
+    const mountNoTarget = async () => {
+      window.history.replaceState(null, '', `${BASE}${PERIOD_QUERY}&${LEGACY}`);
+      const menuQuery = vi.fn(async ({ params: query, context }: { endpoint: string; params: unknown; context?: Partial<GlobalContext> }) => ok(windowPage(query as TreeParams, 3, resolvedFor(context))));
+      const session = testSession(['analytics:view']);
+      const adapter = testAdapter({ session: () => session, menuQuery });
+      await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} slots={{ contextBar: <section data-query-bar /> }}><Configuration /><DraftProbe /></PlatformProvider></I18nProvider>));
+      await settleQueries();
+      return menuQuery;
+    };
+    await mountNoTarget();
+    const queryBar = host.querySelector('[data-query-bar]')!;
+    const pageContent = host.querySelector('[data-platform-page-content]')!;
+    const notice = [...host.querySelectorAll('[role="status"]')].find(node => node.textContent?.includes(LEGACY_NOTE));
+    expect(notice).toBeDefined();
+    expect(pageContent.contains(notice!)).toBe(false);
+    expect(notice!.compareDocumentPosition(queryBar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    act(() => draft.setDraftGlobal({ roomNames: ['PHOTO'] }));
+    await act(async () => draft.apply());
+    await settleQueries();
+    await vi.waitFor(() => expect(host.querySelector('[data-matrix-viewport]')).not.toBeNull());
+    expect(host.textContent).toContain(LEGACY_NOTE);
+    const dismiss = host.querySelector<HTMLButtonElement>('button[aria-label="안내 닫기"]');
+    expect(dismiss).not.toBeNull();
+    act(() => dismiss!.click());
+    expect(host.textContent).not.toContain(LEGACY_NOTE);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mountNoTarget();
+    act(() => draft.setDraftGlobal({ roomNames: ['PHOTO'] }));
+    await act(async () => draft.apply());
+    await settleQueries();
+    await vi.waitFor(() => expect(host.querySelector('[data-matrix-viewport]')).not.toBeNull());
+    expect(host.textContent).toContain(LEGACY_NOTE);
+    await act(async () => platform.setPage({ status: 'diff' }));
+    await settleQueries();
+    expect(host.textContent).not.toContain(LEGACY_NOTE);
+  });
   const ONE_UNIT_PAGE = { equipment: ['PHOTO0103'], nodes: [], offset: 0, totalVisible: 0, totalItems: 0, expanded: ['collapsed'], sameColumns: [], firstItem: null, counts: { all: 0, review: 0, diff: 0, violation: 0, missing: 0 } };
   const TOO_LARGE = { outcome: 'too_large' as const, data: null, assessments: [], trust: null, correlationId: 'too-large', message: 'fixed_equipment_limit: 22/20' };
   const buttonNamed = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label);
@@ -516,6 +555,25 @@ describe('Configuration lifecycle regressions', () => {
     expect(host.querySelector('[data-configuration-lent-hwtime]')?.textContent).toContain(shown);
     expect(host.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
     expect(requests.mock.calls.map(([request]) => request.endpoint)).toEqual([configurationTreeEndpoint.id]);
+  });
+  it.each([
+    { name: 'search query', extra: '&q=Pressure' },
+    { name: 'value filter', extra: '&filter=value.PHOTO0103.number%3Agt%3A0' },
+  ] as const)('treats explicit empty selection with a $name as the fewer-than-two precondition with no lending and no busy history (#3485)', async ({ extra }) => {
+    registerLentPanel('hw-time/trend', SourceTrend);
+    window.history.replaceState(null, '', `${BASE}&equipmentSelection=none${PERIOD_QUERY}${extra}&trendItem=cfg-000000&hwTrendItem=cfg-000000`);
+    const requests = await mountAnswering(async ({ endpoint }) => {
+      if (endpoint === configurationLendingEndpoint.id) return ok(lendingFixture({ itemId: 'cfg-000000' }));
+      // Shared mock server explicit-empty shortcut (06 §19): payload-free empty reply.
+      return { ...ok(null), outcome: 'empty' as const };
+    });
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-trend]')?.textContent).toContain('설비를 2대 이상 선택하세요'));
+    expect(host.textContent).not.toContain('조건에 맞는 결과가 없습니다');
+    expect(host.querySelector('[data-configuration-lent-hwtime]')?.textContent).toContain('설비를 2대 이상 선택하세요');
+    expect(host.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+    expect(requests.mock.calls.filter(([req]) => req.endpoint === configurationLendingEndpoint.id)).toHaveLength(0);
+    expect(requests.mock.calls.filter(([req]) => req.endpoint === configurationHistoryEndpoint.id)).toHaveLength(0);
+    expect(requests.mock.calls.filter(([req]) => req.endpoint === sourceRuns.id)).toHaveLength(0);
   });
   it('renders equipment IDs that spell the structural column names beside the structural columns', async () => {
     const units = ['identity', 'status', 'PHOTO0103'];
@@ -1586,4 +1644,182 @@ it.each([
   expect(host.querySelector('[data-configuration-trend]')).not.toBeNull();
   expect(host.querySelector('[data-configuration-lent-hwtime]')).toBeNull();
   expect(requests.mock.calls.filter(([request]) => request.endpoint === sourceRuns.id)).toHaveLength(0);
+});
+
+it.each<{ slotMode: 'held' | 'following'; populationName: string; nextGlobal: Partial<GlobalContext>; outcome: 'empty' | 'too_large'; shown: string }>([
+  { slotMode: 'held', populationName: '1 unit', nextGlobal: { selection: ['PHOTO0103'], roomNames: null }, outcome: 'empty', shown: '설비를 2대 이상 선택하세요' },
+  { slotMode: 'held', populationName: '22 units', nextGlobal: { selection: null, roomNames: ['PHOTO', 'ETCH'] }, outcome: 'too_large', shown: '최대 20대' },
+  { slotMode: 'following', populationName: '1 unit', nextGlobal: { selection: ['PHOTO0103'], roomNames: null }, outcome: 'empty', shown: '설비를 2대 이상 선택하세요' },
+  { slotMode: 'following', populationName: '22 units', nextGlobal: { selection: null, roomNames: ['PHOTO', 'ETCH'] }, outcome: 'too_large', shown: '최대 20대' },
+])('shows the population state without loading or lending in the $slotMode HW Time slot for $populationName (#3485)', async ({ slotMode, nextGlobal, outcome, shown }) => {
+  registerLentPanel('hw-time/trend', SourceTrend);
+  let blockMode: 'ok' | 'empty' | 'too_large' = 'ok';
+  const oneUnitPage = { equipment: ['PHOTO0103'], nodes: [], offset: 0, totalVisible: 0, totalItems: 0, expanded: ['collapsed'], sameColumns: [], firstItem: null, counts: { all: 0, review: 0, diff: 0, violation: 0, missing: 0 } };
+  const tooLarge = { outcome: 'too_large' as const, data: null, assessments: [], trust: null, correlationId: 'too-large', message: 'fixed_equipment_limit: 22/20' };
+  const url = new URL(window.location.href);
+  url.searchParams.delete('roomNames');
+  url.searchParams.set('trendItem', 'cfg-000000');
+  url.searchParams.append('selectedEquipmentIds', 'PHOTO0103');
+  url.searchParams.append('selectedEquipmentIds', 'PHOTO0108');
+  window.history.replaceState(null, '', url);
+  const session = testSession(['analytics:view']);
+  const menuQuery = withLending(async ({ endpoint, params, context }) => {
+    if (endpoint === configurationTreeEndpoint.id) {
+      if (blockMode === 'empty') return { ...ok(oneUnitPage), outcome: 'empty' as const };
+      if (blockMode === 'too_large') return tooLarge;
+      return ok(windowPage(params as TreeParams, 3, resolvedFor(context)));
+    }
+    if (endpoint === sourceRuns.id) {
+      const period = { from: context!.from!, to: context!.to! };
+      const { module, motion } = params as { module: string; motion: string };
+      return { ...ok(JSON.stringify({ ...period, module, motion })), assessments: [] };
+    }
+    return { ...ok(null), outcome: 'empty' as const };
+  });
+  const adapter = testAdapter({ session: () => session, menuQuery });
+  await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Configuration /><DraftProbe /></PlatformProvider></I18nProvider>));
+  await vi.waitFor(() => expectSlotRequest(liveSlot, heldPeriod));
+  await addHeldTrend();
+  await vi.waitFor(() => expectSlotRequest(copySlot, heldPeriod));
+  if (slotMode === 'following') {
+    await clickWorkspaceButton('따라가기로 바꾸기');
+    expect(workspaceButton('따라가기로 바꾸기')).toBeUndefined();
+  }
+  menuQuery.mockClear();
+  blockMode = outcome;
+  act(() => draft.setDraftGlobal(nextGlobal));
+  await act(async () => draft.apply());
+  await settleQueries();
+  await vi.waitFor(() => expect(hwTimeSlot(liveSlot)?.textContent).toContain(shown));
+  await vi.waitFor(() => expect(hwTimeSlot(copySlot)?.textContent).toContain(shown));
+  expect(hwTimeSlot(copySlot)?.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+  expect(host.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+  expect(menuQuery.mock.calls.filter(([req]) => req.endpoint === configurationLendingEndpoint.id)).toHaveLength(0);
+  expect(menuQuery.mock.calls.filter(([req]) => req.endpoint === sourceRuns.id)).toHaveLength(0);
+});
+
+function stubCanvasContext() {
+  const context = {
+    setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), strokeRect: vi.fn(), fillText: vi.fn(),
+    beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), save: vi.fn(), restore: vi.fn(),
+    rect: vi.fn(), clip: vi.fn(), setLineDash: vi.fn(), measureText: vi.fn(() => ({ width: 40 })),
+  };
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  return () => spy.mockRestore();
+}
+
+it('keeps both trends mounted without refetching lending or history on delayed search, value filter and status changes (#3485)', async () => {
+  const restoreCanvas = stubCanvasContext();
+  try {
+    registerLentPanel('hw-time/trend', SourceTrend);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('roomNames');
+    url.searchParams.set('trendItem', 'cfg-000000');
+    url.searchParams.append('selectedEquipmentIds', 'PHOTO0103');
+    url.searchParams.append('selectedEquipmentIds', 'PHOTO0108');
+    window.history.replaceState(null, '', url);
+    let delayTree = false;
+    let finishTree: (() => void) | null = null;
+    const menuQuery = withLending(async ({ endpoint, params, context }) => {
+      if (endpoint === configurationTreeEndpoint.id) {
+        const page = ok(windowPage(params as TreeParams, 3, resolvedFor(context)));
+        if (delayTree) return new Promise<ApiResponse<unknown>>(resolve => { finishTree = () => resolve(page); });
+        return page;
+      }
+      if (endpoint === sourceRuns.id) return { ...ok('linked motion'), assessments: [] };
+      if (endpoint === configurationHistoryEndpoint.id) {
+        const { equipment } = params as HistoryParams;
+        return ok({ item: 'Pressure', valueType: 'string', series: equipment.map(eq => ({
+          equipment: eq, points: [{ at: '2026-11-16T00:00:00Z', value: 'AUTO' }],
+        })) });
+      }
+      return { ...ok(null), outcome: 'empty' as const };
+    });
+    await mount(menuQuery);
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-lent-hwtime] [data-test-source-result]')?.textContent).toBe('linked motion'));
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).not.toBeNull());
+    const count = (endpoint: string) => menuQuery.mock.calls.filter(([req]) => req.endpoint === endpoint).length;
+    const initialLending = count(configurationLendingEndpoint.id);
+    const initialHistory = count(configurationHistoryEndpoint.id);
+    const initialRuns = count(sourceRuns.id);
+    const lentPanelNode = host.querySelector('[data-configuration-lent-hwtime]')!;
+    const assertTrendsStable = () => {
+      expect(host.querySelector('[data-configuration-lent-hwtime]')).toBe(lentPanelNode);
+      expect(host.querySelector('[data-configuration-lent-hwtime] [data-test-source-result]')?.textContent).toBe('linked motion');
+      expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).not.toBeNull();
+      expect(host.querySelector('[data-configuration-trend]')?.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+      expect(count(configurationLendingEndpoint.id)).toBe(initialLending);
+      expect(count(configurationHistoryEndpoint.id)).toBe(initialHistory);
+      expect(count(sourceRuns.id)).toBe(initialRuns);
+    };
+
+    delayTree = true;
+    finishTree = null;
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => typeSearch(search, 'Pressure'));
+    await vi.waitFor(() => expect(finishTree).not.toBeNull());
+    assertTrendsStable();
+    await act(async () => finishTree!());
+    await settleQueries();
+    assertTrendsStable();
+
+    finishTree = null;
+    await act(async () => platform.setPage({ filter: ['value.PHOTO0103.number:gt:0'] }));
+    await vi.waitFor(() => expect(finishTree).not.toBeNull());
+    assertTrendsStable();
+    await act(async () => finishTree!());
+    await settleQueries();
+    assertTrendsStable();
+
+    finishTree = null;
+    await act(async () => platform.setPage({ status: 'diff' }));
+    await vi.waitFor(() => expect(finishTree).not.toBeNull());
+    assertTrendsStable();
+    await act(async () => finishTree!());
+    await settleQueries();
+    assertTrendsStable();
+  } finally {
+    restoreCanvas();
+  }
+});
+
+it('renders history on the equipment axis when configuration.tree errors but configuration.pivot answers with two units (#3485)', async () => {
+  const units = ['PHOTO0103', 'PHOTO0105'];
+  window.history.replaceState(null, '', '/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all&axis=equipment&trendItem=cfg-000000&selectedEquipmentIds=PHOTO0103&selectedEquipmentIds=PHOTO0105');
+  const restoreGeometry = stubCompactTableGeometry();
+  const restoreCanvas = stubCanvasContext();
+  try {
+    const session = testSession(['analytics:view']);
+    const menuQuery = vi.fn(async ({ endpoint, params }: { endpoint: string; params: unknown }): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) return { ...ok(null), outcome: 'error', message: 'tree unavailable' };
+      if (endpoint === configurationPivotEndpoint.id) {
+        const items = windowPage({ ...(params as TreeParams), expanded: [], offset: 0, limit: TREE_WINDOW }, 2, units).nodes.map(node => node.item!);
+        return ok({
+          over: false, count: items.length, equipment: units,
+          columns: items.map(({ values: _values, ...column }, index) => ({ ...column, item: index === 0 ? 'Pressure' : 'Vacuum', key: `PM1 / Gas / ${index === 0 ? 'Pressure' : 'Vacuum'} / ${column.filename}` })),
+          rows: units.map(id => ({ id, values: Object.fromEntries(items.map(item => [item.id, item.values[id]])) })),
+        });
+      }
+      if (endpoint === configurationHistoryEndpoint.id) {
+        const { equipment } = params as HistoryParams;
+        return ok({ item: 'Pressure', valueType: 'string', series: equipment.map(eq => ({
+          equipment: eq, points: [{ at: '2026-11-16T00:00:00Z', value: 'AUTO' }],
+        })) });
+      }
+      return { ...ok(null), outcome: 'empty' };
+    });
+    const adapter = testAdapter({ session: () => session, menuQuery });
+    await act(async () => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Configuration /></PlatformProvider></I18nProvider>));
+    await settleQueries();
+    await vi.waitFor(() => expect(host.querySelector('[data-configuration-trend] [data-lane-scroll]')).not.toBeNull());
+    expect(host.querySelector('[data-configuration-trend]')?.textContent).toContain('Pressure');
+    expect(host.querySelector('[data-configuration-trend]')?.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+    expect(menuQuery).toHaveBeenCalledWith(expect.objectContaining({
+      endpoint: configurationHistoryEndpoint.id,
+      params: { itemId: 'cfg-000000', equipment: units },
+    }), expect.anything());
+  } finally {
+    restoreCanvas();
+    restoreGeometry();
+  }
 });

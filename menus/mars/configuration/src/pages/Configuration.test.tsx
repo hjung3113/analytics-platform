@@ -26,7 +26,7 @@ vi.mock('@ap/kernel', async original => ({ ...await original<object>(),
   useMenuFetch: () => ({ fetch: vi.fn() }),
 }));
 vi.mock('@ap/components', async original => ({ ...await original<object>(),
-  PlatformPage: ({ children, contextExtension, queryBarExtension }: { children: ReactNode; contextExtension: ReactNode; queryBarExtension: QueryBarExtension }) => { extension = queryBarExtension; return <main>{contextExtension}{children}</main>; },
+  PlatformPage: ({ children, contextExtension, notice, queryBarExtension }: { children: ReactNode; contextExtension: ReactNode; notice?: ReactNode; queryBarExtension: QueryBarExtension }) => { extension = queryBarExtension; return <main>{notice}{contextExtension}{children}</main>; },
   PanelWorkspace: ({ panels }: Pick<PanelWorkspaceProps, 'panels'>) => panels[0]?.render(),
   PageFilterBar: ({ fields, actions }: { fields: PageFilterField[]; actions: ReactNode }) => { state.fields = fields; return <div>{actions}</div>; },
   QueryView: ({ query, children }: { query: { response: { data: unknown } }; children: (data: unknown, response: unknown) => ReactNode }) => children(query.response.data, query.response),
