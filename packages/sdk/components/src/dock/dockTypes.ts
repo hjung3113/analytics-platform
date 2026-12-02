@@ -111,7 +111,7 @@ export type DockPlacementEdit = {
   layout: DockNode;
   /** True when a single tab was dragged; false for a whole-group drag (row swaps keep their heights). */
   singleTab: boolean;
-  /** Present when a persistent float was re-docked into the grid: the remaining persistent floats. */
+  /** The resulting persistent floats when their geometry or membership changed with this drop. */
   floating?: DockFloatingPanel[];
 };
 

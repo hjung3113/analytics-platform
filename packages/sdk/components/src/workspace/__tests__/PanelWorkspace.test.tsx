@@ -1061,10 +1061,10 @@ describe('PanelWorkspace: height mode (#686)', () => {
 
   describe('the engine\'s own drag carries the moved panel (the layout alone cannot say which panel moved)', () => {
     const engineDrop = (panelId: string, position: 'top' | 'center', onto: string) => {
-      const props = dockProps.current!;
+      // Delivered as the engine's one placement report (#3451); the moved panel and resulting tree are unchanged.
+      const props = dockProps.current! as NonNullable<typeof dockProps.current> & { onPlacement: (edit: import('../../dock/dockTypes').DockPlacementEdit) => void };
       act(() => {
-        props.rows!.onPanelDrop!(panelId);
-        props.onLayoutChange(movePanel(props.layout as Parameters<typeof movePanel>[0], panelId, { panelId: onto, position }));
+        props.onPlacement({ panelIds: [panelId], anchor: onto, singleTab: true, layout: movePanel(props.layout as Parameters<typeof movePanel>[0], panelId, { panelId: onto, position }) });
       });
     };
 
@@ -2267,13 +2267,17 @@ describe('#3451 workspace commands', () => {
   it('marks a Dockview drop in fit mode and restores the dropped panel on return', async () => {
     render(shell(<Scenario />));
     await ready();
-    const dock = dockProps.current as NonNullable<typeof dockProps.current> & { onPanelDrop?: (id: string, anchor: string) => void };
+    const dock = dockProps.current as NonNullable<typeof dockProps.current> & {
+      onPlacement: (edit: import('../../dock/dockTypes').DockPlacementEdit) => void;
+    };
     act(() => {
-      dock.onPanelDrop?.('distribution', 'trend');
-      dock.onLayoutChange({ type: 'branch', dir: 'row', sizes: [50, 50], children: [
-        { type: 'group', panels: ['trend', 'chart'], active: 'trend' },
-        { type: 'group', panels: ['distribution'], active: 'distribution' },
-      ] });
+      dock.onPlacement({
+        panelIds: ['distribution'], anchor: 'trend', singleTab: true,
+        layout: { type: 'branch', dir: 'row', sizes: [50, 50], children: [
+          { type: 'group', panels: ['trend', 'chart'], active: 'trend' },
+          { type: 'group', panels: ['distribution'], active: 'distribution' },
+        ] },
+      });
     });
     await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
     await userEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));

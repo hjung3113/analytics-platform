@@ -6,7 +6,7 @@ import { isRecord } from '@ap/contracts';
 import { activatePanel, addPanel, addSplitBefore, addSplitBeside, groupOf, moveToNewRow, panelOrder, removePanel, removeSplitToAnchor, splitBesideOf } from '../dock/commands';
 import { dockTheme } from '../dock/dockPresentation';
 import { dockGroupsInReadingOrder, isValidDockTree, normalizeDockTree, parseFloatingPanels, type DockNode, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
-import { captureDepartures, forgetPlacement, keepAbsentPlacements, keptPanelIds, MAX_STORED_ROW_PX, namedIds, readPlacementMemory, restorePlacements, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
+import { captureDepartures, forgetPlacement, keepAbsentPlacements, keptPanelIds, MAX_STORED_ROW_PX, namedIds, readPendingHeights, readPlacementMemory, restorePlacements, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
 import { legacyFitShares, placeSharedRows, readSharedRowSizes, rememberSharedRowSizes, restoreSharedRowHeights, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
 import { clampRow, enterRows, isFillRow, NEW_ROW_HEIGHT, reconcileRows, ROW_MIN_HEIGHT, topLevelRows, validPreferred, withRowShares, type PreferredHeight, type RowMinimum } from './workspaceRows';
 
@@ -22,8 +22,6 @@ export type PanelWorkspaceLayout =
 const AUTO_FILL = Symbol('workspace auto fill');
 // Keep unmapped legacy shares for this mount without adding a field to stored preferences.
 const LEGACY_FIT_SHARES = Symbol('workspace legacy fit shares');
-// Pending kept stack row px waiting for initial row measurement after an automatic rowless away stage.
-const KEPT_ROW_HEIGHTS = Symbol('workspace kept row heights');
 type AutoFill = { kind: 'single' } | { kind: 'below'; panelId: string } | { kind: 'shared'; rowId: string };
 const SINGLE_FILL: AutoFill = { kind: 'single' };
 
@@ -31,7 +29,7 @@ const SINGLE_FILL: AutoFill = { kind: 'single' };
  * `preferredSeen`: the last checked `preferredHeight` px for each panel, including panels temporarily absent from the workspace. A stored stack row
  * under its preferred height is raised once on a new or larger declaration (#2786); after that the user's own smaller height stays.
  */
-export type WorkspaceState = PlacementMemory & { v: 1; preset: string; layout: DockNode; hidden: string[]; mode?: 'stack'; rows?: number[]; preferredSeen?: Record<string, number>; collapsed?: Record<string, PanelEdge>; floating?: DockFloatingPanel[]; sharedRowSizes?: SharedRowSize[]; [AUTO_FILL]?: AutoFill; [LEGACY_FIT_SHARES]?: LegacyFitShare[]; [KEPT_ROW_HEIGHTS]?: ReadonlyMap<string, number> };
+export type WorkspaceState = PlacementMemory & { v: 1; preset: string; layout: DockNode; hidden: string[]; mode?: 'stack'; rows?: number[]; preferredSeen?: Record<string, number>; collapsed?: Record<string, PanelEdge>; floating?: DockFloatingPanel[]; sharedRowSizes?: SharedRowSize[]; [AUTO_FILL]?: AutoFill; [LEGACY_FIT_SHARES]?: LegacyFitShare[] };
 export type WorkspacePreset = { id: string; layout: PanelWorkspaceLayout };
 export type WorkspacePanelSplit = { before: string; share: number } | { below: number };
 
@@ -91,11 +89,18 @@ function withPreferredSeen(state: WorkspaceState, spec: WorkspaceSpec, previous?
   return seen.size ? { ...state, preferredSeen: Object.fromEntries(seen) } : state;
 }
 
+function pendingHeightsFor(layout: DockNode, pending: Record<string, number> | undefined): Pick<PlacementMemory, 'pendingRowHeights'> {
+  if (!pending) return {};
+  const entries = topLevelRows(layout).flatMap(row => row.type === 'group' && row.panels.length === 1 && Object.hasOwn(pending, row.active)
+    ? [[row.active, pending[row.active]!] as const] : []);
+  return entries.length ? { pendingRowHeights: Object.fromEntries(entries) } : {};
+}
+
 /** The height mode of `state`: fit (no `mode`, no `rows`), or stack with `rows` (absent while they are still to be measured). */
 export function withRows(state: WorkspaceState, mode: 'fit' | 'stack', rows?: readonly number[]): WorkspaceState {
-  const { mode: _mode, rows: _rows, [AUTO_FILL]: _autoFill, [KEPT_ROW_HEIGHTS]: _keptRows, ...base } = state;
+  const { mode: _mode, rows: _rows, [AUTO_FILL]: _autoFill, pendingRowHeights, ...base } = state;
   if (mode === 'fit') return base;
-  return rows ? { ...base, layout: withRowShares(base.layout, rows), mode: 'stack', rows: [...rows] } : { ...base, mode: 'stack' };
+  return rows ? { ...base, layout: withRowShares(base.layout, rows), mode: 'stack', rows: [...rows] } : { ...base, mode: 'stack', ...pendingHeightsFor(base.layout, pendingRowHeights) };
 }
 
 /** Adjust measured rows while keeping already-remembered shared heights in sync with their changed rows. */
@@ -149,14 +154,15 @@ function automaticFill(state: WorkspaceState, rows: readonly DockNode[], env: Ro
 
 export function measureWorkspaceRows(state: WorkspaceState, env: RowEnv, below: readonly string[] = [], sharedRows: readonly SharedRow[] = []): WorkspaceState {
   const rows = topLevelRows(state.layout);
-  const keptRows = state[KEPT_ROW_HEIGHTS];
+  const keptRows = state.pendingRowHeights;
   if (keptRows) {
-    const keptAt = rows.map(row => row.type === 'group' && row.panels.length === 1 ? keptRows.get(row.active) : undefined);
+    const keptAt = rows.map(row => row.type === 'group' && row.panels.length === 1 && Object.hasOwn(keptRows, row.active)
+      ? keptRows[row.active] : undefined);
     if (keptAt.some(px => px !== undefined)) {
       // Measure the away-stage rows at their own baseline before adding back kept heights.
       const baseIds = rows.flatMap((row, index) => keptAt[index] === undefined ? panelOrder(row) : []);
       const baseHeights = baseIds.length
-        ? measureWorkspaceRows({ ...withRows(state, 'stack'), layout: normalizeDockTree(state.layout, baseIds) }, env, below, sharedRows).rows ?? []
+        ? measureWorkspaceRows(withRows({ ...state, layout: normalizeDockTree(state.layout, baseIds) }, 'stack'), env, below, sharedRows).rows ?? []
         : [];
       let nextBase = 0;
       const heights = rows.map((row, index) => {
@@ -302,17 +308,17 @@ function restoreRows(raw: Record<string, unknown>, state: WorkspaceState, spec: 
     }
   }
   if (stored?.length !== rows.length) {
-    const pendingKept = new Map<string, number>();
+    const pendingKept: Record<string, number> = {};
     for (const row of rows) {
       if (row.type !== 'group' || row.panels.length !== 1) continue;
       const saved = keptHeights.get(row.active);
       if (saved === undefined) continue;
       const preferred = spec.rowPreferred?.(row);
       const raised = validPreferred(preferred) && saved < preferred && declaredPreferredAnew(row, seen, spec.preferredHeights);
-      pendingKept.set(row.active, raised ? preferred : saved);
+      pendingKept[row.active] = raised ? Math.round(Math.min(preferred, MAX_STORED_ROW_PX)) : saved;
     }
     const rowless = withRows(state, 'stack');
-    return pendingKept.size ? { ...rowless, [KEPT_ROW_HEIGHTS]: pendingKept } : rowless;
+    return Object.keys(pendingKept).length ? { ...rowless, pendingRowHeights: pendingKept } : rowless;
   }
   return raiseToPreferred(withRows(state, 'stack', stored.map((px, index) => Math.max(minimum(rows[index]!), px))), seen, spec, maxRow);
 }
@@ -428,6 +434,8 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     const placed = shown.filter(id => named.has(id) || id === spec.primaryId);
     const shownSet = new Set(shown);
     let memory = readPlacementMemory(raw);
+    const keptHeights = readPendingHeights(raw.mode === 'stack' ? raw.pendingRowHeights : undefined);
+    for (const id of keptHeights.keys()) { if (!Object.hasOwn(memory.movedPanels ?? {}, id)) keptHeights.delete(id); }
     const splitBefore = spec.panelSplits && Object.entries(spec.panelSplits).filter(([id, split]) =>
       'before' in split && named.has(id) && !known.has(id) && !Object.hasOwn(memory.movedPanels ?? {}, id));
     let rawLayout = raw.layout;
@@ -440,10 +448,10 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
       }
       if (movedDeparture) {
         const heights = new Map<string, unknown>();
-        if (raw.mode === 'stack' && Array.isArray(raw.rows) && !hasAutomaticRows(raw as WorkspaceState)) {
-          const rows: unknown[] = raw.rows;
+        const rows = raw.mode === 'stack' && Array.isArray(raw.rows) && !hasAutomaticRows(raw as WorkspaceState) ? raw.rows : undefined;
+        if (rows || keptHeights.size) {
           topLevelRows(original).forEach((row, index) => {
-            if (row.type === 'group' && row.panels.length === 1) heights.set(row.active, rows[index]);
+            if (row.type === 'group' && row.panels.length === 1) heights.set(row.active, keptHeights.get(row.active) ?? rows?.[index]);
           });
         }
         const departures = captureDepartures(previous, shownSet, memory, heights);
@@ -462,6 +470,7 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
       ? normalizeDockTree(rawLayout, baseIds)
       : presetTree(presetOf(spec, preset).layout, baseIds, spec.below, shared);
     const restored = restorePlacements(base, memory, new Set(incoming), spec.primaryId);
+    for (const [id, px] of restored.heights) keptHeights.set(id, px);
     let layout = restored.layout;
     let appended = false;
     const managedShared = sharedChanged && memory.movedPanels
@@ -484,9 +493,9 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
       }
     }
     if (hasPlacedPanel && sharedChanged) layout = placeSharedRows(layout, shown, managedShared, sizes, spec.below ?? []);
-    const state = { v: 1 as const, preset, layout, hidden, ...extra, ...keepAbsentPlacements(memory, known) };
+    const state = { v: 1 as const, preset, layout, hidden, ...extra, ...keepAbsentPlacements(restored.memory, known) };
     const reconcile = appended || movedDeparture || restored.handled.size > 0 || (hasPlacedPanel && (sharedChanged || (sizes.length > 0 && named.size !== shown.length)));
-    return withPreferredSeen(restoreRows(raw, state, spec, { maxRow, reconcile, keptHeights: restored.heights }), spec, raw.preferredSeen);
+    return withPreferredSeen(restoreRows(raw, state, spec, { maxRow, reconcile, keptHeights }), spec, raw.preferredSeen);
   } catch {
     return initialWorkspaceState(spec);
   }
@@ -501,13 +510,13 @@ function groupActive(tree: DockNode, panelId: string): string | undefined {
 
 /** Switches to `preset`: its arrangement of the panels that are shown; hidden panels stay hidden. The panels stay the same, so nothing remounts. */
 export function applyPreset(state: WorkspaceState, preset: WorkspacePreset, below?: readonly string[], sharedRows?: readonly SharedRow[]): WorkspaceState {
-  const { movedPanels: _moved, keptPlacements: _kept, ...rest } = state;
+  const { movedPanels: _moved, keptPlacements: _kept, pendingRowHeights: _pending, ...rest } = state;
   return { ...rest, preset: preset.id, layout: presetTree(preset.layout, panelOrder(state.layout), below, sharedRows) };
 }
 
 /** `기본 배치`: the current preset's arrangement of every panel; nothing hidden. The height mode is the user's and stays as it is (never reset to `initialMode`). */
 export function resetLayout(state: WorkspaceState, preset: WorkspacePreset, below?: readonly string[], sharedRows?: readonly SharedRow[]): WorkspaceState {
-  const { sharedRowSizes: _sizes, movedPanels: _moved, keptPlacements: _kept, [LEGACY_FIT_SHARES]: _legacy, ...rest } = state;
+  const { sharedRowSizes: _sizes, movedPanels: _moved, keptPlacements: _kept, pendingRowHeights: _pending, [LEGACY_FIT_SHARES]: _legacy, ...rest } = state;
   return { ...rest, preset: preset.id, layout: presetTree(preset.layout, [...panelOrder(state.layout), ...state.hidden], below, sharedRows), hidden: [], floating: [] };
 }
 

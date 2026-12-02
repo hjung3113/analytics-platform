@@ -252,7 +252,7 @@ const sameRects = (a: Record<string, DockRect>, b: Record<string, DockRect>) => 
  * main.esm.mjs:2473-2506); the group's tab order and active tab are read from the group API instead (`api.groups` :3901, `group.panels` and
  * `group.activePanel` :11956-11959) onto the stored layout. Panels cannot cross groups meanwhile (the other groups are hidden).
  */
-function readEngine(api: DockviewApi, stored: DockNode): { tree: DockNode; measured: boolean } {
+function readEngine(api: DockviewApi, stored: DockNode): ReturnType<typeof fromEngineLayout> {
   if (!api.hasMaximizedGroup()) return fromEngineLayout(api.toJSON() as unknown as EngineLayout);
   const groups = api.groups;
   const read = (node: DockNode): DockNode => {
@@ -263,7 +263,7 @@ function readEngine(api: DockviewApi, stored: DockNode): { tree: DockNode; measu
     const active = engine.activePanel?.id;
     return { type: 'group', panels: ids, active: active && ids.includes(active) ? active : node.active };
   };
-  return { tree: canonicalDockTree(read(stored)), measured: false };
+  return { tree: canonicalDockTree(read(stored)), measured: false, floating: [] };
 }
 
 export default function DockEngine({
@@ -406,41 +406,43 @@ export default function DockEngine({
     if (!sashDrag) scheduleMeasure();
     if (readOnly) return;
     const current = live.current;
+    if (!current.interactive && !current.floating) return;
     const shown = canonicalDockTree(current.layout);
+    const read = readEngine(target, shown);
+    const placement = drop && !sameDockTree(read.tree, shown, { sizes: false, ignoreActive: true }) ? drop : undefined;
     if (current.floating && !target.hasMaximizedGroup()) {
-      const floated = fromEngineLayout(target.toJSON() as unknown as EngineLayout).floating;
-      const persistent = floated.filter(panel => panel.panelId !== current.floating?.peekId);
+      const persistent = read.floating.filter(panel => panel.panelId !== current.floating?.peekId);
       const expected = current.floating.panels.filter(panel => panel.panelId !== current.floating?.peekId);
       if (JSON.stringify(persistent) !== JSON.stringify(expected)) {
-        // A float's own move or resize is saved even while the dock tree is not editable (compact display): only its geometry changes, and the
-        // stored layout stays as it is, since the engine then shows a display projection, not the user's tree.
-        if (current.interactive) {
-          const nextTree = keepStoredSizes(readEngine(target, shown).tree, shown);
-          const floatKey = JSON.stringify([persistent, nextTree]);
-          if (floatKey === emittedFloating.current) return;
-          emittedFloating.current = floatKey;
-          const placed = new Set(panelOrder(nextTree));
-          const returned = expected.filter(item => placed.has(item.panelId) && !persistent.some(panel => panel.panelId === item.panelId));
-          if (returned.length && current.onPlacement) {
-            const panelIds = drop?.panelIds.filter(id => placed.has(id) && returned.some(item => item.panelId === id));
-            current.onPlacement({
-              panelIds: panelIds?.length ? panelIds : returned.map(item => item.panelId),
-              anchor: drop?.anchor,
-              layout: nextTree,
-              singleTab: drop?.singleTab ?? returned.length === 1,
-              floating: persistent,
-            });
-            return;
+        if (!current.interactive) {
+          // Compact display shows a projection of the dock tree. Only report geometry from it.
+          if (JSON.stringify(persistent.map(panel => panel.panelId)) === JSON.stringify(expected.map(panel => panel.panelId))) {
+            current.floating.onChange(persistent, current.layout);
           }
+          return;
+        }
+        const nextTree = keepStoredSizes(read.tree, shown);
+        const floatKey = JSON.stringify([persistent, nextTree]);
+        if (floatKey === emittedFloating.current) return;
+        emittedFloating.current = floatKey;
+        const placed = new Set(panelOrder(nextTree));
+        const returned = expected.filter(item => placed.has(item.panelId) && !persistent.some(panel => panel.panelId === item.panelId));
+        const moved = placement?.panelIds.filter(id => placed.has(id));
+        if (current.onPlacement && (moved?.length || returned.length)) {
+          current.onPlacement({
+            panelIds: moved?.length ? moved : returned.map(item => item.panelId),
+            anchor: placement?.anchor,
+            layout: nextTree,
+            singleTab: placement?.singleTab ?? returned.length === 1,
+            floating: persistent,
+          });
+        } else {
           current.floating.onChange(persistent, nextTree);
-        } else if (JSON.stringify(persistent.map(panel => panel.panelId)) === JSON.stringify(expected.map(panel => panel.panelId))) {
-          current.floating.onChange(persistent, current.layout);
         }
         return;
       }
     }
     if (!current.interactive) return;
-    const read = readEngine(target, shown);
     const structural = !sameDockTree(read.tree, shown, { sizes: false });
     const resized = !structural && dragging.current && read.measured && !sameDockTree(read.tree, shown, { sizes: true, tolerance: 0.05 });
     // The first measured notification after the pointer is up is the drag's own final one: it consumes the permission before the parent is told,
@@ -452,8 +454,7 @@ export default function DockEngine({
     // Only a sash drag brings the engine's sizes along; any other change keeps the stored shares (the engine's px are rounded and clamped).
     if (structural) {
       const nextTree = keepStoredSizes(read.tree, shown);
-      const placed = drop && !sameDockTree(nextTree, shown, { sizes: false, ignoreActive: true });
-      report(nextTree, placed ? drop : undefined);
+      report(nextTree, placement);
       return;
     }
     report(read.tree);
