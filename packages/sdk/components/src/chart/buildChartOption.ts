@@ -362,7 +362,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const takenSeriesIds = new Set([...i.displayed.map(series => series.id), ...(i.reservedSeriesIds ?? [])]);
   const theme = palette.theme;
   const groups = horizontal && xType === 'category' ? i.rowGroups : undefined;
-  const groupLayout = groups ? rowGroupLayout(groups, categories) : undefined;
   const other = i.categoryOther;
   const axisLabel = (x: string) => x === other?.key ? other.label : rowLabel(groups, x);
   const remainderFill = other ? token(REMAINDER_COLOR) : undefined;
@@ -392,7 +391,11 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   // Room for the widest total and its partial marker.
   const textOf = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
   const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => labelWidth(`≥ ${textOf(x, t)}`))) + TOTAL_GAP + PARTIAL_MARKER : 0;
-  const gridRight = 20 + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
+  const rawGridRight = 20 + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
+  // Shrink the right totals gutter first when the chart cannot hold it, so `grid.left + grid.right <= chartWidth` holds at any width (#3470).
+  const gridRight = groups ? Math.min(rawGridRight, Math.max(0, i.chartWidth)) : rawGridRight;
+  // The label columns fit what is left of the chart (#3470); a chart wide enough for both keeps them whole.
+  const groupLayout = groups ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight }) : undefined;
   const xValue = (x: string) => (xType === 'time' ? toMs(x) : x);
   const rowGutter = rowLabelGutter(i.rowLabelWidth, categories);
   // Pixels per axis unit from the plot width and the zoom window, so a label can be cut to its own area (#399 AC-2).
@@ -540,7 +543,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         ...shareAxis, name: i.unit, splitLine: theme.splitLine, ...valueAxisTicks } : xType === 'time'
       ? { type: 'time', axisLine: theme.axisLine, splitLine: { show: false }, ...timeAxisTicks(i.displayed, i.zoom, plotWidth) }
       : { type: 'category', data: categories, axisLine: theme.axisLine, axisTick: { alignWithLabel: true }, ...(other ? { axisLabel: { formatter: axisLabel } } : {}) },
-    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowGutter - 12, overflow: 'truncate', ellipsis: '…' } : {}), ...(groups ? { formatter: (v: string) => (v === active ? `{active|${axisLabel(v)}}` : axisLabel(v)), width: groupLayout!.rowWidth - 12, overflow: 'truncate', rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : active ? { formatter: (v: string) => (v === active ? `{active|${axisLabel(v)}}` : axisLabel(v)), rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : other ? { formatter: axisLabel } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(i.rightAxis)] : valueAxis,
+    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowGutter - 12, overflow: 'truncate', ellipsis: '…' } : {}), ...(groups ? { formatter: (v: string) => (v === active ? `{active|${axisLabel(v)}}` : axisLabel(v)), width: Math.max(0, groupLayout!.rowWidth - 12), overflow: 'truncate', rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : active ? { formatter: (v: string) => (v === active ? `{active|${axisLabel(v)}}` : axisLabel(v)), rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : other ? { formatter: axisLabel } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(i.rightAxis)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
     dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: !i.brushMode }],
     // Selection and annotation fills keep echarts-native opacity.
@@ -640,7 +643,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       ...(totalTexts ? [totalSeries(totalTexts)] : []),
       ...(categoryMarkSeries ? [categoryMarkSeries] : []),
       ...(emptyLabels?.size ? [emptyCategorySeries(categories, emptyLabels, theme.axisLabel.color)] : []),
-      ...(groupLayout ? [rowGroupSeries(groupLayout, theme.axisLabel.color, theme.separator, takenSeriesIds)] : []),
+      ...(groupLayout ? [rowGroupSeries(groups!.header, groupLayout, theme.axisLabel.color, theme.separator, takenSeriesIds)] : []),
       {
         id: helperSeriesId('__overlay', takenSeriesIds), type: 'line', data: [], silent: true, symbol: 'none',
         markArea: { silent: true, data: [...areas, ...(references.markArea?.data ?? [])] },
