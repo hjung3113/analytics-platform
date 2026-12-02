@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { Suspense } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
+import { emptyGlobal, projectContext } from '@ap/contracts';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -86,6 +87,23 @@ it('opens the log-models mock Round and VF-002 detail drawer from the log-my-que
 
   const drawer = await screen.findByRole('dialog', { name: 'VF 항목 상세' });
   expect(drawer.textContent).toContain('VF-002');
+}, 30_000);
+
+it('every log-my-queue mock row targets a seeded log-models mock Round and VF item', async () => {
+  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
+  const read = (endpoint: string, params: Record<string, unknown>) => {
+    const { spec } = MOCK_ENDPOINTS.find(entry => entry.spec.id === endpoint)!;
+    return adapter.menuQuery({ endpoint, context: projectContext(spec, emptyGlobal), params });
+  };
+  const queue = await read('logLifecycle.vfMyQueue', { limit: 100 });
+  const rows = (queue.data as { rows: { roundId: string; requestId: string; attemptId: string; itemId: string }[] }).rows;
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    const round = await read('logLifecycle.roundDetail', { roundId: row.roundId });
+    expect(round.data, `Round ${row.roundId} for ${row.itemId}`).not.toBeNull();
+    const item = await read('logLifecycle.vfReviewItems', { roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId });
+    expect(JSON.stringify(item.data), `VF item ${row.itemId}`).toContain(row.itemId);
+  }
 }, 30_000);
 
 it('renders the denied panel instead of empty state on log-my-queue for viewer without lifecycle:item-decide', async () => {

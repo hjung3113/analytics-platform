@@ -23,11 +23,11 @@ describe('logMyWorkMock vfMyQueue', () => {
     setRole(previousRole);
   });
 
-  it('seeds decidable rows for the linked log-models Round and a second Round, excluding hold/missing', () => {
+  it('seeds decidable rows for the linked log-models Round, excluding hold/missing', () => {
     const result = readVfMyQueue({}, 'engineer');
-    expect(result.total).toBe(4);
+    expect(result.total).toBe(3);
     expect(result.nextCursor).toBeNull();
-    expect(result.rows.map(row => row.itemId)).toEqual(['VF-002', 'VF-005', 'VF-008', 'VF-004']);
+    expect(result.rows.map(row => row.itemId)).toEqual(['VF-002', 'VF-005', 'VF-004']);
 
     const linkedRows = result.rows.filter(row => row.roundId === ROUND_ID);
     expect(linkedRows).toHaveLength(3);
@@ -50,14 +50,7 @@ describe('logMyWorkMock vfMyQueue', () => {
     expect(linkedRows.find(row => row.itemId === 'VF-004')?.waitingReason).toBe('binding_changed');
     expect(result.rows.some(row => row.itemId === 'VF-003' || row.itemId === 'VF-006')).toBe(false);
 
-    const otherRound = result.rows.find(row => row.itemId === 'VF-008');
-    expect(otherRound).toMatchObject({
-      modelCode: 'MODEL-B',
-      roundSeq: 1,
-      reviewKind: 'review_candidate',
-      waitingReason: 'undecided',
-      roundPendingCount: 1,
-    });
+    expect(result.rows).toHaveLength(3);
   });
 
   it('sorts oldest first by default and supports newest order with stable tie-breaks', () => {
@@ -65,10 +58,10 @@ describe('logMyWorkMock vfMyQueue', () => {
     const explicitOldest = readVfMyQueue({ order: 'oldest' }, 'engineer');
     const newest = readVfMyQueue({ order: 'newest' }, 'engineer');
 
-    expect(oldest.rows.map(row => row.itemId)).toEqual(['VF-002', 'VF-005', 'VF-008', 'VF-004']);
+    expect(oldest.rows.map(row => row.itemId)).toEqual(['VF-002', 'VF-005', 'VF-004']);
     expect(explicitOldest.rows.map(row => row.itemId)).toEqual(oldest.rows.map(row => row.itemId));
     // Tie at 00:05Z breaks by requestId, itemId ascending even in newest order (matching server compareKey).
-    expect(newest.rows.map(row => row.itemId)).toEqual(['VF-004', 'VF-008', 'VF-002', 'VF-005']);
+    expect(newest.rows.map(row => row.itemId)).toEqual(['VF-004', 'VF-002', 'VF-005']);
   });
 
   it('returns the empty shape when no waiting rows exist', () => {
@@ -77,14 +70,14 @@ describe('logMyWorkMock vfMyQueue', () => {
 
   it('pages with cursors, keeps full roundPendingCount across pages, and rejects invalid/expired cursors', () => {
     const page1 = readVfMyQueue({ limit: 2 }, 'engineer');
-    expect(page1.total).toBe(4);
+    expect(page1.total).toBe(3);
     expect(page1.rows.map(row => row.itemId)).toEqual(['VF-002', 'VF-005']);
     expect(page1.rows.every(row => row.roundPendingCount === 3)).toBe(true);
     expect(page1.nextCursor).toBeTruthy();
 
     const page2 = readVfMyQueue({ limit: 2, cursor: page1.nextCursor! }, 'engineer');
-    expect(page2.total).toBe(4);
-    expect(page2.rows.map(row => row.itemId)).toEqual(['VF-008', 'VF-004']);
+    expect(page2.total).toBe(3);
+    expect(page2.rows.map(row => row.itemId)).toEqual(['VF-004']);
     expect(page2.rows.find(row => row.itemId === 'VF-004')?.roundPendingCount).toBe(3);
     expect(page2.nextCursor).toBeNull();
 
@@ -93,7 +86,7 @@ describe('logMyWorkMock vfMyQueue', () => {
     expect(() => readVfMyQueue({ limit: 2, cursor: page1.nextCursor! }, 'admin')).toThrow(MockRequestError);
 
     vi.advanceTimersByTime(30 * 60 * 1000 - 1);
-    expect(readVfMyQueue({ limit: 2, cursor: page1.nextCursor! }, 'engineer').rows).toHaveLength(2);
+    expect(readVfMyQueue({ limit: 2, cursor: page1.nextCursor! }, 'engineer').rows).toHaveLength(1);
 
     vi.advanceTimersByTime(1);
     expect(() => readVfMyQueue({ limit: 2, cursor: page1.nextCursor! }, 'engineer')).toThrow(MockRequestError);
@@ -134,7 +127,7 @@ describe('logMyWorkMock vfMyQueue', () => {
     const req = { endpoint: vfMyQueue.id, context: {}, params: {} };
 
     setRole('engineer');
-    expect(await adapter.menuQuery(req)).toMatchObject({ outcome: 'ok', data: { total: 4 } });
+    expect(await adapter.menuQuery(req)).toMatchObject({ outcome: 'ok', data: { total: 3 } });
 
     setRole('viewer');
     expect(await adapter.menuQuery(req)).toMatchObject({ outcome: 'forbidden', data: null });

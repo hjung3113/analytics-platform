@@ -24,19 +24,13 @@ const LINKED_ROUND_ID = '14470000-0000-4000-8000-000000000201';
 const LINKED_REQUEST_ID = '14470000-0000-4000-8000-000000000301';
 const LINKED_ATTEMPT_ID = '14470000-0000-4000-8000-000000000401';
 
-const SECOND_MODEL_ID = '14470000-0000-4000-8000-000000003428';
-const SECOND_SOFTWARE_ID = '14470000-0000-4000-8000-000000003402';
-const SECOND_PROJECT_ID = '14470000-0000-4000-8000-000000003412';
-const SECOND_ROUND_ID = '14470000-0000-4000-8000-000000003428';
-const SECOND_REQUEST_ID = '14470000-0000-4000-8000-000000003438';
-const SECOND_ATTEMPT_ID = '14470000-0000-4000-8000-000000003448';
 
 type SeedWaitingRow = Omit<VfMyQueueRow, 'roundPendingCount'>;
 
 /**
  * Decidable waiting items only: VF-002 and VF-005 are undecided, VF-004 is binding_changed on the linked mock Round
- * (`roundPendingCount` = 3); VF-003 (hold) and VF-006 (missing) never appear. VF-008 belongs to a second synthetic Round
- * so the Round count column shows distinct counts.
+ * (`roundPendingCount` = 3); VF-003 (hold) and VF-006 (missing) never appear. Every row targets the seeded
+ * `log-models` mock Round so its item and Round links open real mock targets (app test `vf-my-queue-link`).
  */
 const WAITING_ROWS: readonly SeedWaitingRow[] = [
   {
@@ -71,23 +65,6 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     reviewKind: 'defect_candidate',
     reviewState: 'decidable',
     waitingSince: '2026-12-01T00:05:00Z',
-    waitingReason: 'undecided',
-  },
-  {
-    requestId: SECOND_REQUEST_ID,
-    projectId: SECOND_PROJECT_ID,
-    roundId: SECOND_ROUND_ID,
-    attemptId: SECOND_ATTEMPT_ID,
-    modelId: SECOND_MODEL_ID,
-    modelCode: 'MODEL-B',
-    softwareId: SECOND_SOFTWARE_ID,
-    softwareLabel: '3.1.0',
-    roundSeq: 1,
-    itemId: 'VF-008',
-    itemKind: 'single',
-    reviewKind: 'review_candidate',
-    reviewState: 'decidable',
-    waitingSince: '2026-12-01T00:16:00Z',
     waitingReason: 'undecided',
   },
   {
