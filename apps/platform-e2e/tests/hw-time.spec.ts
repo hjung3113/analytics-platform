@@ -607,7 +607,7 @@ test.describe('HW Time kept placement (#3451)', () => {
   const HISTOGRAM = '분포 · 히스토그램';
   const box = async (page: Page, id: string) => (await panel(page, id).boundingBox())!;
 
-  test('a histogram split below comes back below after unrelated pane resizes and a stage URL round trip', async ({ page }) => {
+  test('a histogram split below comes back below after a stage URL round trip with unrelated pane resizes while it is away', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(PM1_STEP);
     await add(page, HISTOGRAM);
@@ -615,8 +615,12 @@ test.describe('HW Time kept placement (#3451)', () => {
     await page.getByText('아래로 나누기', { exact: true }).click();
     await expect.poll(async () => (await box(page, 'distribution')).y).toBeGreaterThan((await box(page, 'current')).y + 100);
 
-    // Resize two panes the histogram's branch does not own: the tree | previous sash and the row above the trend.
-    // Each resize reports the whole tree back rounded by the engine; the kept placement must survive that.
+    // Opening the Motion step by URL reads its stored state without the histogram, so its placement is now kept.
+    await page.goto(MOTION_STEP);
+    await expect(workspace(page).getByRole('tab', { name: HISTOGRAM, exact: true })).toHaveCount(0);
+
+    // While it is away, resize two panes its branch does not own: the tree's side sash and the row above the trend.
+    // Each drag reports the whole tree back through the engine (rounded shares, integer px); none of it is an edit of the kept branch.
     for (const [from, delta] of [['tree', { x: 47, y: 0 }], ['default-trend', { x: 0, y: -37 }]] as const) {
       const b = await box(page, from);
       const sash = delta.x ? { x: b.x + b.width + 3, y: b.y + b.height / 2 } : { x: b.x + b.width / 2, y: b.y - 6 };
@@ -624,10 +628,9 @@ test.describe('HW Time kept placement (#3451)', () => {
       await page.mouse.down();
       await page.mouse.move(sash.x + delta.x, sash.y + delta.y, { steps: 8 });
       await page.mouse.up();
+      await expect.poll(async () => Math.round((await box(page, from))[delta.x ? 'width' : 'y'])).not.toBe(Math.round(b[delta.x ? 'width' : 'y']));
     }
 
-    // Opening the Motion step by URL reads its stored state without the histogram; returning brings it back.
-    await page.goto(MOTION_STEP);
     await page.getByRole('button', { name: 'PM1 단계로 이동', exact: true }).click();
     await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
     await add(page, HISTOGRAM);
