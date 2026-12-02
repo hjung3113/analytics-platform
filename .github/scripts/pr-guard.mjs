@@ -7,7 +7,7 @@
 //           excluded → fails unless the PR body has a `Size: <who> — <reason>` line (the lead's judgment that the change is simple
 //           or low regression risk) or the PR carries the owner's `owner-ok:size` label.
 //   rounds  the PR's branch has had more than MAX_PUSHES pull_request runs of ci.yml (open + two fix rounds; superseded and cancelled runs
-//           count, a force-push does not erase them) → fails unless the PR body has a `Round cap: <who> — <revert | split | 질문 #n>` line.
+//           count, a force-push does not erase them) → fails unless the PR body has a `Round cap: <who> — <rewrite | revert | split | 질문 #n>` line.
 //           A commit whose title fixes review round 2 or later (`리뷰 2회차`, `review round 2`) is an unreviewed third round at any push
 //           count → fails unless that line is the lead's or the owner's (`Round cap: lead — …` / `Round cap: owner — …`).
 //   scope   every issue the PR closes (`Closes|Fixes|Resolves #n` in the body, or `type(#n)` in the title) must be listed in `## 범위` of
