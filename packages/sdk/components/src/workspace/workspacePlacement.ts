@@ -15,8 +15,8 @@ const MIN_USABLE_SHARE = 1e-4;
 const SHARE_SUM_TOLERANCE = 0.01;
 /** Smallest positive share the engine can report, in percentage points. */
 const MIN_REPLAY_SHARE = 0.01;
-/** Floating-point error for a balance expressed as a percentage of 100. */
-const SHARE_ROUNDOFF = 100 * Number.EPSILON;
+/** Absolute allowance in share points for accumulated roundoff across normalizations. */
+const SHARE_ROUNDOFF = 1e-9;
 
 type Branch = Extract<DockNode, { type: 'branch' }>;
 
@@ -221,7 +221,7 @@ function takeBackShare(sizes: number[], recipient: number, share: number): numbe
 }
 
 /** Reinsert the singleton slot, keeping the live sizes and child layouts of surviving slots. */
-function restoreSlot(record: KeptPlacement, live: DockNode): DockNode {
+export function restoreSlot(record: KeptPlacement, live: DockNode): DockNode {
   const { snapshot, absent: [id], recipient } = record;
   if (snapshot.type === 'group') return { ...snapshot, active: (live as typeof snapshot).active };
 
@@ -413,21 +413,11 @@ export function captureDepartures(
   return { layout, memory: memoryOf(moved, kept, memory.tabOnReturn) };
 }
 
-export function restorePlacements(tree: DockNode, memory: PlacementMemory, incoming: ReadonlySet<string>) {
-  const handled = new Set<string>();
-  const heights = new Map<string, number>();
+/** Match whole projected nodes before any declaration or ordinary tab can change their identity. */
+export function matchReturningPlacements(tree: DockNode, memory: PlacementMemory, incoming: ReadonlySet<string>) {
   const records = memory.keptPlacements ?? [];
-  const plan = layoutNodesByRecord(tree, records.filter(record => incoming.has(record.absent[0])));
-  const apply = (node: DockNode): DockNode => {
-    const edited = node.type === 'branch' ? { ...node, children: node.children.map(apply) } : node;
-    const record = plan.get(node);
-    if (!record) return edited;
-    const [id] = record.absent;
-    handled.add(id);
-    if (record.height !== undefined) heights.set(id, record.height);
-    return restoreSlot(record, edited);
+  return {
+    claims: layoutNodesByRecord(tree, records.filter(record => incoming.has(record.absent[0]))),
+    memory: { ...memory, keptPlacements: records.filter(record => !incoming.has(record.absent[0])) },
   };
-  const layout = plan.size ? canonicalDockTree(apply(tree)) : tree;
-  const kept = records.filter(record => !incoming.has(record.absent[0]));
-  return { layout, handled, heights, memory: { ...memory, keptPlacements: kept } };
 }
