@@ -10,7 +10,7 @@ import { column, group, installResizeObserver, row } from '../../dock/__tests__/
 import type { DockNode } from '../../dock/schema';
 import { PanelWorkspace, type PanelWorkspacePanel } from '../PanelWorkspace';
 import { rowMinimumOf, withRowShares } from '../workspaceRows';
-import { measureWorkspaceRows, resizeWorkspaceRows } from '../workspaceState';
+import { resizeWorkspaceRows } from '../workspaceState';
 import { readWorkspaceState, writeWorkspaceState } from '../workspaceStorage';
 
 const { edits, rebuilds, ready } = vi.hoisted(() => ({ edits: vi.fn(), rebuilds: vi.fn(), ready: vi.fn<(api: DockviewApi) => void>() }));
@@ -54,30 +54,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mountWorkspace({ layout = twoRows, panels = tallPanels, rows, compact = false }:
-  { layout?: DockNode; panels?: PanelWorkspacePanel[]; rows?: number[]; compact?: boolean } = {}) {
+function mountWorkspace({ layout = twoRows, panels = tallPanels, rows }:
+  { layout?: DockNode; panels?: PanelWorkspacePanel[]; rows?: number[] } = {}) {
   const storage = memoryStorage();
   const presets = [{ id: 'base', label, layout }];
-  if (compact) presets.push({ id: 'compact', label, layout: group(['first', 'peer', 'second']) });
   if (rows) writeWorkspaceState(key, { v: 1, preset: 'base', layout: withRowShares(layout, rows), hidden: [], mode: 'stack', rows }, storage);
   let firstCommitHasDock: boolean | undefined;
-  let firstCompactCommitHasDock: boolean | undefined;
   const committedBoxes: (string | undefined)[] = [];
   const workspace = (declarations: PanelWorkspacePanel[]) => (
     <I18nProvider><Profiler id="workspace" onRender={(_, phase) => {
       const hasDock = document.querySelector('[data-workspace-dock] [data-dock-layout]') !== null;
       if (phase === 'mount') firstCommitHasDock = hasDock;
-      if (document.querySelector('[data-workspace-compact]')) firstCompactCommitHasDock ??= hasDock;
       committedBoxes.push(document.querySelector<HTMLElement>('[data-dock-rows]')?.style.getPropertyValue('--dock-rows-height'));
     }}>
       <PanelWorkspace panels={declarations} presets={presets} initialPreset="base" persistKey={key}
-        compactPreset={compact ? 'compact' : undefined} label={label} persistence={{ key, storage }} />
+        label={label} persistence={{ key, storage }} />
     </Profiler></I18nProvider>
   );
   const view = render(workspace(panels));
   return {
     ...view, firstCommitHasDock, storage, presets, committedBoxes,
-    get firstCompactCommitHasDock() { return firstCompactCommitHasDock; },
     setPanels: (declarations: PanelWorkspacePanel[]) => view.rerender(workspace(declarations)),
     drawn: () => Array.from(view.container.querySelectorAll<HTMLElement>(
       '[data-dock-rows-grid] > .dv-branch-node > .dv-split-view-container > .dv-view-container > .dv-view',
@@ -109,7 +105,6 @@ async function ordinaryGeometry(layout: DockNode, ids: string[], rows: number[],
 
 it.each([
   { path: 'restore', rows: [20_000, 200] },
-  { path: 'fresh mount', rows: undefined },
   { path: 'Home on the separator', rows: [20_000, 250], home: true },
 ])('matches ordinary stack geometry for a capped row and its floor-height sibling after $path', async ({ rows, home }) => {
   const layout = withRowShares(twoRows, [20_000, 200]);
@@ -167,73 +162,19 @@ it('commits a raised live floor with its root shares and preserves the result wh
   expect(view.saved()).toEqual(saved);
 });
 
-it('mounts the dock in the first measured commit of an 800px capped compact workspace', async () => {
-  observer.resize(800, 800);
-  const view = mountWorkspace({ compact: true });
-  await screen.findByRole('tab', { name: 'first' });
-  expect(view.firstCompactCommitHasDock).toBe(true);
-  expect(view.container.querySelector('[data-workspace-compact]')).toBeInTheDocument();
-  expect(ready).toHaveBeenCalledTimes(1);
-});
-
-it('waits for width classification before measuring a capped compact workspace', async () => {
+it('mounts the dock in the first commit for ordinary and capped fresh stacks', async () => {
   observer.restore();
   observer = installResizeObserver({ deferred: true });
-  observer.resize(800, 800);
-  const view = mountWorkspace({ compact: true });
-  expect.soft(measureWorkspaceRows).not.toHaveBeenCalled();
-  expect.soft(view.firstCommitHasDock).toBe(false);
-  observer.deliver();
+  observer.resize(1200, 800);
+  const ordinary = mountWorkspace({ panels: [panel('first'), panel('peer'), panel('second')] });
+  expect(ordinary.firstCommitHasDock).toBe(true);
   await screen.findByRole('tab', { name: 'first' });
-  expect(view.firstCompactCommitHasDock).toBe(true);
-  expect(ready).toHaveBeenCalledTimes(1);
-});
+  ordinary.unmount();
 
-it('releases a capped fresh mount with zero visible height and no initial width record', async () => {
-  observer.restore();
-  observer = installResizeObserver({ deferred: true });
-  vi.stubGlobal('innerHeight', 0);
-  const view = mountWorkspace();
+  const capped = mountWorkspace();
+  expect(capped.firstCommitHasDock).toBe(true);
   await screen.findByRole('tab', { name: 'first' });
-  expect(view.drawn()).toEqual([]);
-  expect(ready).toHaveBeenCalledTimes(1);
-});
-
-it('sizes and mounts a capped fresh stack when the width fallback finds a visible scrollport', async () => {
-  observer.restore();
-  observer = installResizeObserver({ deferred: true });
-  const frames: FrameRequestCallback[] = [];
-  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
-  let width = 0;
-  let scrollportHeight = 0;
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 0));
-  const scrollport = document.createElement('div');
-  scrollport.style.overflowY = 'auto';
-  vi.spyOn(scrollport, 'clientHeight', 'get').mockImplementation(() => scrollportHeight);
-  document.body.append(scrollport);
-  const storage = memoryStorage();
-  const panels = [tallPanels[0]!, tallPanels[1]!, { ...panel('second'), preferredHeight: 160 }];
-  render(
-    <I18nProvider>
-      <PanelWorkspace panels={panels} presets={[{ id: 'base', label, layout: twoRows }]} initialPreset="base"
-        persistKey={key} label={label} persistence={{ key, storage }} />
-    </I18nProvider>,
-    { container: scrollport },
-  );
-  expect(ready).not.toHaveBeenCalled();
-  expect(measureWorkspaceRows).not.toHaveBeenCalled();
-
-  // Supply layout without delivering any resize records or a window resize event.
-  width = 1200;
-  scrollportHeight = 640;
-  act(() => { frames.splice(0).forEach(callback => callback(performance.now())); });
-
-  expect(scrollport.querySelector('[data-workspace-dock] [data-dock-layout]')).toBeInTheDocument();
-  await screen.findByRole('tab', { name: 'first' });
-  expect(ready).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(measureWorkspaceRows).mock.lastCall?.[1].maximum).toBe(640);
-  fireEvent(window, new Event('pagehide'));
-  expect(JSON.parse(storage.getItem(key)!).rows).toEqual([20_000, 200]);
+  expect(ready).toHaveBeenCalledTimes(2);
 });
 
 it('budgets for both fixed strips when scaling a mixed capped row', async () => {

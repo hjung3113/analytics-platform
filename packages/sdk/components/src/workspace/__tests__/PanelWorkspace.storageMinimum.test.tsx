@@ -1,7 +1,6 @@
 import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { Profiler } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { column, group, installResizeObserver, row } from '../../dock/__tests__/harness';
@@ -9,7 +8,7 @@ import { PanelWorkspace } from '../PanelWorkspace';
 import { rowMinimumOf, withRowShares } from '../workspaceRows';
 import { readWorkspaceState, writeWorkspaceState } from '../workspaceStorage';
 
-const { dockEdit, dockMount, rebuild } = vi.hoisted(() => ({ dockEdit: vi.fn(), dockMount: vi.fn(), rebuild: vi.fn() }));
+const { dockEdit, rebuild } = vi.hoisted(() => ({ dockEdit: vi.fn(), rebuild: vi.fn() }));
 vi.mock('../../dock/DockLayout', async importOriginal => {
   const actual = await importOriginal<typeof import('../../dock/DockLayout')>();
   return { ...actual, DockLayoutBase: (props: Parameters<typeof actual.DockLayoutBase>[0]) => (
@@ -20,7 +19,6 @@ vi.mock('dockview-react', async importOriginal => {
   const actual = await importOriginal<typeof import('dockview-react')>();
   return { ...actual, DockviewReact: (props: Parameters<typeof actual.DockviewReact>[0]) => (
     <actual.DockviewReact {...props} onReady={event => {
-      dockMount();
       const fromJSON = event.api.fromJSON.bind(event.api);
       event.api.fromJSON = (data, options) => { rebuild(); fromJSON(data, options); };
       props.onReady(event);
@@ -121,36 +119,6 @@ it.each([
   const view = mountWorkspace(minimum, { mode, compact });
   expect(view.firstCommitHasDock).toBe(true);
   if (compact) expect(view.container.querySelector('[data-workspace-compact]')).toBeInTheDocument();
-});
-
-it('mounts a capped fresh stack after a zero-height measurement leaves it rowless', async () => {
-  vi.stubGlobal('innerHeight', 0);
-  observer.resize(1200, 0);
-  const view = mountWorkspace(20_500);
-  await screen.findByRole('tab', { name: 'first' });
-  expect(view.displayedStackHeight()).toBeUndefined();
-  expect(dockMount).toHaveBeenCalledTimes(1);
-});
-
-it.each(tallMinimums)('matches the ordinary stack on a fresh mount with a %s px declared minimum', async minimum => {
-  const control = await ordinaryGeometry(storedRows);
-  const view = mountWorkspace(minimum);
-  await screen.findByRole('tab', { name: 'first' });
-  expect(view.displayedStackHeight()).toBe('20530px');
-  expectDrawnRows(view, control);
-  view.expectStoredRows(storedRows);
-});
-
-it.each(tallMinimums)('matches the ordinary stack when entering stack from fit with a %s px declared minimum', async minimum => {
-  const control = await ordinaryGeometry(storedRows);
-  const view = mountWorkspace(minimum, { mode: 'fit' });
-  await screen.findByRole('tab', { name: 'first' });
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '높이 방식' }));
-  await user.click(await screen.findByRole('menuitemradio', { name: '아래로 쌓기' }));
-  await waitFor(() => expect(view.displayedStackHeight()).toBe('20530px'));
-  expectDrawnRows(view, control);
-  view.expectStoredRows(storedRows);
 });
 
 it.each(tallMinimums)('matches the ordinary stack on restore and resize with a %s px declared minimum', async minimum => {

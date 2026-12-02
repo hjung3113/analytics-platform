@@ -28,9 +28,9 @@ import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdges } from './WorkspaceEdges';
 import { readWorkspaceState, sameWorkspaceState, scopedWorkspaceStorage, workspaceStorageKey, writeWorkspaceState, WORKSPACE_WRITE_DELAY_MS, type PanelWorkspaceStorage } from './workspaceStorage';
 import { applyPreset, changeMode, collapsePanel, floatPanel, hasAutomaticRows, hidePanel, initialWorkspaceState, measureWorkspaceRows, normalizeWorkspaceState, purgePanelPlacement, rememberPlacement, rememberSharedRows, resetLayout, resizeWorkspaceRows, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, workspacePreference, WORKSPACE_ID, WORKSPACE_PANEL_ID, type PanelWorkspaceLayout, type RowEnv, type WorkspacePanelSplit, type WorkspaceSpec, type WorkspaceState } from './workspaceState';
-import { canMoveBelow, MAX_STORED_ROW_PX, moveToNewRow, NEW_ROW_HEIGHT, rowMinimumOf, rowPreferredOf, stackPanelMinimums, topLevelRows, validPreferred } from './workspaceRows';
+import { canMoveBelow, moveToNewRow, NEW_ROW_HEIGHT, rowMinimumOf, rowPreferredOf, stackPanelMinimums, topLevelRows, validPreferred } from './workspaceRows';
 import { useRegisterPageFlow } from '../pageFlow';
-import { alignUnderChrome, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight, visibleAreaHeight } from '../visibleArea';
+import { alignUnderChrome, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight } from '../visibleArea';
 
 export type { PanelWorkspaceLayout, WorkspacePanelSplit } from './workspaceState';
 export type { PanelWorkspaceStorage } from './workspaceStorage';
@@ -340,8 +340,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
 
   // Width of the workspace: under `compactBelow` with a compact preset the arrangement is the preset's, in memory.
   // Only the side of `compactBelow` is state: a resize that stays on one side re-renders nothing (#823).
-  const [widthNarrow, setWidthNarrow] = useState<boolean | null>(null);
-  const narrow = widthNarrow ?? false;
+  const [narrow, setNarrow] = useState(false);
   const [edgesNarrow, setEdgesNarrow] = useState(false);
   // The side of `compactBelow` as the effects below must see it in the very commit that learns it (the state is still last render's there).
   const narrowNow = useRef(false);
@@ -349,25 +348,16 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     const element = root.current;
     if (!element) return;
     // Seeded before the first paint: a narrow first view must not measure or store rows.
-    let classified = false;
     const classify = (width: number) => {
-      classified = true;
       narrowNow.current = width < compactBelow;
-      setWidthNarrow(narrowNow.current);
+      setNarrow(narrowNow.current);
       setEdgesNarrow(width < EDGE_BREAKPOINT);
     };
     const width = element.getBoundingClientRect().width;
     if (width > 0) classify(width);
     const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) classify(entry.contentRect.width); });
     observer.observe(element);
-    // A hidden workspace can start at zero width without an initial observer record.
-    const fallback = classified ? undefined : requestAnimationFrame(() => {
-      if (classified) return;
-      const measured = element.getBoundingClientRect().width;
-      if (measured > 0) classify(measured);
-      else setWidthNarrow(false);
-    });
-    return () => { observer.disconnect(); if (fallback !== undefined) cancelAnimationFrame(fallback); };
+    return () => observer.disconnect();
   }, [compactBelow]);
   const compactSpec = compactPreset === undefined ? undefined : presets.find(preset => preset.id === compactPreset);
   const compact = compactSpec !== undefined && narrow;
@@ -392,10 +382,6 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const count = topRows.length;
   const storedRows = stored.rows !== undefined && stored.rows.length === count ? stored.rows : undefined;
   const needsRows = storedRows === undefined;
-  // Use the wide layout only to identify a mount that might need to wait. After classification, a compact layout has no stack rows.
-  const [dockStarted, setDockStarted] = useState(false);
-  const waitingForCappedRows = !dockStarted && stackActive && needsRows && topRows.some(row => rowMinimum(row) >= MAX_STORED_ROW_PX);
-  if (!dockStarted && !waitingForCappedRows) setDockStarted(true);
   const automaticRows = hasAutomaticRows(stored);
   const rowDeclarations = JSON.stringify(panels.map(panel => [panel.id, panel.minHeight, panel.preferredHeight]));
   const fitSlot = useRef<HTMLDivElement>(null);
@@ -430,7 +416,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     const padding = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
     return Math.floor(area - offset - above - padding);
   }, []);
-  const rowEnv = useCallback((maximum = live.current.maxRow): RowEnv => ({ minimum: live.current.rowMinimum, maximum, baseline: lastFit.current ?? Math.max(NEW_ROW_HEIGHT, maximum - TOOLBAR_CHROME), oneRow: oneRowHeight(), preferred: live.current.rowPreferred }), [oneRowHeight]);
+  const rowEnv = useCallback((): RowEnv => ({ minimum: live.current.rowMinimum, maximum: live.current.maxRow, baseline: lastFit.current ?? Math.max(NEW_ROW_HEIGHT, live.current.maxRow - TOOLBAR_CHROME), oneRow: oneRowHeight(), preferred: live.current.rowPreferred }), [oneRowHeight]);
   /** `keep`: an edit; rows follow the panels (`created`: the panel the edit moved into a row of its own, which is then a new row). `enter`: preset or reset; rows come from the new shares and the fit baseline, so repeating it cannot add height. `raw`: the edit decided the rows itself. */
   const update = useCallback((change: (current: WorkspaceState) => WorkspaceState, settle: 'keep' | 'enter' | 'raw' = 'keep', created?: string, { dockEdit = false } = {}) => {
     if (live.current.compact) setCompactState(previous => change(previous ?? live.current.derived));
@@ -490,21 +476,14 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   }, [update, rowEnv]);
   // Measure missing rows before paint. An automatic fill row stays tied to the scrollport while its provenance is intact.
   useLayoutEffect(() => {
-    if (!stackActive || narrowNow.current || !needsRows || (waitingForCappedRows && widthNarrow === null)) return;
-    const element = root.current;
-    const maximum = visible ?? (waitingForCappedRows && element ? visibleAreaHeight(element) : null);
-    if (maximum === null) return;
-    if (maximum === 0) {
-      setDockStarted(true);
-      return;
-    }
-    const env = rowEnv(maximum);
+    if (!stackActive || narrowNow.current || !needsRows || visible === null) return;
+    const env = rowEnv();
     const declaredBelow = live.current.below;
     setStored(previous => {
       if (previous.mode !== 'stack' || previous.rows?.length === topLevelRows(previous.layout).length) return previous;
       return measureWorkspaceRows(previous, env, declaredBelow, live.current.sharedRows);
     });
-  }, [stackActive, needsRows, visible, rowEnv, waitingForCappedRows, widthNarrow]);
+  }, [stackActive, needsRows, visible, rowEnv]);
 
   useLayoutEffect(() => {
     const element = root.current;
@@ -928,7 +907,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       <div className={cn('flex min-w-0', !rows && 'min-h-0 flex-1')}>
       <WorkspaceEdges edge="left" items={edgeItems('left')} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
       <div ref={fitSlot} data-workspace-dock className={cn('min-h-0 min-w-0 flex-1', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
-        {dockStarted && <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
+        <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
           floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek, onChange: (next, tree) => { update(current => withFloatingLayout(current, next, tree)); } }}
           onPlacement={onPlacement}
           onLayoutChange={next => { update(current => ({ ...current, layout: next }), 'keep', undefined, { dockEdit: true }); }}
@@ -936,7 +915,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
           maximizedPanelId={maximizedId} onMaximizedChange={requestMaximized}
           renderGroupActions={groupActions} mergeChartHead
           separatorLabel={info => info.after.length === 0 ? m('workspaceSeparatorRowBottom', { before: titleOf(info.before[0]!) }) : m(info.dir === 'row' ? 'workspaceSeparatorColumns' : 'workspaceSeparatorRows', { before: titleOf(info.before[0]!), after: titleOf(info.after[0]!) })}
-          narrow={compactSpec ? false : narrow} /></WorkspaceQueryHeads>}
+          narrow={compactSpec ? false : narrow} /></WorkspaceQueryHeads>
         {canHoldSelection && <WorkspaceSelectionDrag root={fitSlot} panels={panels} />}
         {panelAddDrag && <>{addDrag.overlays}<p role="status" data-panel-add-status className={addDrag.status ? 'pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-md border border-border-subtle bg-surface-canvas px-2 py-1 text-sm text-text-primary' : 'sr-only'}>{addDrag.status}</p></>}
       </div>
