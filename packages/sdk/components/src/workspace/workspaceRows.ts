@@ -79,13 +79,21 @@ export function enterRows(layout: DockNode, baseline: number, minimum: RowMinimu
  * cannot explain (rows swapped by a drop at the top or bottom) has no `created`: a row that keeps its panels keeps its px wherever it went.
  */
 export function reconcileRows(prevLayout: DockNode, prevRows: readonly number[], nextLayout: DockNode, minimum: RowMinimum, maximum: number, created?: string, preferred?: PreferredHeight): number[] {
-  const before = topLevelRows(prevLayout).map(panelOrder);
   const next = topLevelRows(nextLayout);
+  return matchRowHeights(prevLayout, prevRows, next, created).map((px, index) => {
+    const row = next[index]!;
+    return px === undefined ? clampRow(preferred?.(row) ?? NEW_ROW_HEIGHT, minimum(row), maximum) : Math.max(minimum(row), px);
+  });
+}
+
+/** Lineage only. A row with no matching predecessor has no retained px. */
+export function matchRowHeights(prevLayout: DockNode, prevRows: readonly number[], next: readonly DockNode[], created?: string): (number | undefined)[] {
+  const before = topLevelRows(prevLayout).map(panelOrder);
   const after = next.map(panelOrder);
   const heights: (number | undefined)[] = next.map(() => undefined);
   const taken = new Set<number>();
   const isCreated = (ids: readonly string[]) => created !== undefined && ids.length === 1 && ids[0] === created;
-  const give = (at: number, index: number) => { heights[at] = Math.max(minimum(next[at]!), prevRows[index]!); taken.add(index); };
+  const give = (at: number, index: number) => { heights[at] = prevRows[index]!; taken.add(index); };
   const shared = (old: readonly string[], ids: readonly string[]) => old.filter(id => ids.includes(id)).length;
   // Same panels first: an unchanged row never loses its px to a row that only overlaps it.
   after.forEach((ids, at) => {
@@ -98,7 +106,7 @@ export function reconcileRows(prevLayout: DockNode, prevRows: readonly number[],
     .filter(candidate => candidate.overlap > 0 && !taken.has(candidate.index) && prevRows[candidate.index] !== undefined)
     .sort((x, y) => y.overlap - x.overlap || x.at - y.at || x.index - y.index);
   for (const { at, index } of candidates) if (heights[at] === undefined && !taken.has(index)) give(at, index);
-  return heights.map((height, at) => height ?? clampRow(preferred?.(next[at]!) ?? NEW_ROW_HEIGHT, minimum(next[at]!), maximum));
+  return heights;
 }
 
 /** The same layout with its top-level shares set to the rows' px proportions (a layout that is not a column of `rows.length` rows is returned as it is). */

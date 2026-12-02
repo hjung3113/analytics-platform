@@ -105,10 +105,3 @@ export function placeSharedRows(layout: DockNode, shown: readonly string[], decl
   entries.splice(firstBelow < 0 ? entries.length : firstBelow, 0, ...shared);
   return dockBranch('column', entries.map(entry => entry.size), entries.map(entry => entry.node));
 }
-
-export function restoreSharedRowHeights(layout: DockNode, heights: readonly number[], declarations: readonly SharedRow[], sizes: readonly SharedRowSize[]): number[] {
-  return topLevelRows(layout).map((row, index) => {
-    const declaration = sharedRowOf(row, declarations);
-    return sizes.find(size => size.id === declaration?.id)?.height ?? heights[index]!;
-  });
-}

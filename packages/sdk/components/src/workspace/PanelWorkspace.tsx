@@ -27,8 +27,8 @@ import { WorkspaceSelectionDrag } from './WorkspaceSelectionDrag';
 import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdges } from './WorkspaceEdges';
 import { readWorkspaceState, sameWorkspaceState, scopedWorkspaceStorage, workspaceStorageKey, writeWorkspaceState, WORKSPACE_WRITE_DELAY_MS, type PanelWorkspaceStorage } from './workspaceStorage';
-import { applyPreset, changeMode, collapsePanel, floatPanel, hasAutomaticRows, hidePanel, initialWorkspaceState, measureWorkspaceRows, normalizeWorkspaceState, purgePanelPlacement, rememberPlacement, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withAdjustedRowHeights, withRows, workspacePreference, WORKSPACE_ID, WORKSPACE_PANEL_ID, type PanelWorkspaceLayout, type RowEnv, type WorkspacePanelSplit, type WorkspaceSpec, type WorkspaceState } from './workspaceState';
-import { canMoveBelow, clampRow, moveToNewRow, NEW_ROW_HEIGHT, rowMinimumOf, rowPreferredOf, topLevelRows, validPreferred } from './workspaceRows';
+import { applyPreset, changeMode, collapsePanel, floatPanel, hasAutomaticRows, hidePanel, initialWorkspaceState, measureWorkspaceRows, normalizeWorkspaceState, purgePanelPlacement, rememberPlacement, rememberSharedRows, resetLayout, resizeWorkspaceRows, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, workspacePreference, WORKSPACE_ID, WORKSPACE_PANEL_ID, type PanelWorkspaceLayout, type RowEnv, type WorkspacePanelSplit, type WorkspaceSpec, type WorkspaceState } from './workspaceState';
+import { canMoveBelow, moveToNewRow, NEW_ROW_HEIGHT, rowMinimumOf, rowPreferredOf, topLevelRows, validPreferred } from './workspaceRows';
 import { useRegisterPageFlow } from '../pageFlow';
 import { alignUnderChrome, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight } from '../visibleArea';
 
@@ -315,27 +315,27 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const visible = useVisibleAreaHeight(root, true);
   const maxRow = visible ?? DEFAULT_VISIBLE;
   const panelIdentity = JSON.stringify([primaryId, [...spec.panelIds].sort(), sharedRows]);
-  const [seenPanels, setSeenPanels] = useState({ identity: panelIdentity, below, ids: spec.panelIds });
+  const [seenPanels, setSeenPanels] = useState({ identity: panelIdentity, below, sharedRows, ids: spec.panelIds });
   const scopeChanged = initial.scope !== persistenceScope;
   if (scopeChanged) {
     // The new scope's layout is read against the panels as they are now, so it is not a panel change too.
     const next = readScope();
     setInitial(next);
     setStored(next.state);
-    setSeenPanels({ identity: panelIdentity, below, ids: spec.panelIds });
+    setSeenPanels({ identity: panelIdentity, below, sharedRows, ids: spec.panelIds });
   }
   const panelsChanged = !scopeChanged && seenPanels.identity !== panelIdentity;
   // A changed panel set renders its repaired state at once and commits it before paint. Not a render-phase setState: an observer
   // update queued right after one is computed eagerly against the state before it and would put the old panel set back (#2518).
-  const stored = useMemo(() => (panelsChanged ? updateWorkspacePanels(storedState, spec, seenPanels.below, maxRow) : storedState),
+  const stored = useMemo(() => (panelsChanged ? updateWorkspacePanels(storedState, spec, seenPanels.below, maxRow, seenPanels.sharedRows) : storedState),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `spec` is a new object each render; `panelIdentity` is its identity here.
     [panelsChanged, storedState, seenPanels, panelIdentity, maxRow]);
   useLayoutEffect(() => {
     if (!panelsChanged) return;
-    setSeenPanels({ identity: panelIdentity, below, ids: spec.panelIds });
-    setStored(previous => (previous === storedState ? stored : updateWorkspacePanels(previous, spec, seenPanels.below, maxRow)));
+    setSeenPanels({ identity: panelIdentity, below, sharedRows, ids: spec.panelIds });
+    setStored(previous => (previous === storedState ? stored : updateWorkspacePanels(previous, spec, seenPanels.below, maxRow, seenPanels.sharedRows)));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `spec` is rebuilt each render; the effect acts only while `panelsChanged`, whose inputs are listed.
-  }, [panelsChanged, panelIdentity, below, seenPanels, storedState, stored, maxRow]);
+  }, [panelsChanged, panelIdentity, below, sharedRows, seenPanels, storedState, stored, maxRow]);
 
   // Width of the workspace: under `compactBelow` with a compact preset the arrangement is the preset's, in memory.
   // Only the side of `compactBelow` is state: a resize that stays on one side re-renders nothing (#823).
@@ -519,10 +519,9 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     restoreClamped.current = initial;
     if (automaticRows) return;
     setStored(previous => {
-      if (previous.mode !== 'stack' || previous.rows === undefined || previous.rows.length !== topLevelRows(previous.layout).length) return previous;
-      const minimums = topLevelRows(previous.layout).map(live.current.rowMinimum);
-      const clamped = previous.rows.map((px, index) => clampRow(px, minimums[index]!, live.current.maxRow));
-      return withAdjustedRowHeights(previous, clamped, live.current.sharedRows);
+      if (previous.rows === undefined) return previous;
+      const { rowMinimum: minimum, maxRow: maximum, sharedRows: declarations } = live.current;
+      return resizeWorkspaceRows(previous, 'clamp', previous.rows, minimum, maximum, declarations);
     });
   }, [automaticRows, stackActive, storedRows, visible, initial]);
 
@@ -706,10 +705,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     heights: stackRows.map((px, index) => Math.max(px, rowMinimums[index]!)), minimums: rowMinimums, maximum: maxRow,
     onHeightsChange: next => {
       setStored(previous => {
-        const minimums = topLevelRows(previous.layout).map(live.current.rowMinimum);
-        if (previous.mode !== 'stack' || next.length !== minimums.length) return previous;
-        const resized = withRows(previous, 'stack', next.map((px, index) => clampRow(px, minimums[index]!, Math.max(live.current.maxRow, px))));
-        return rememberSharedRows(previous, resized, live.current.sharedRows);
+        const { rowMinimum: minimum, maxRow: maximum, sharedRows: declarations } = live.current;
+        return resizeWorkspaceRows(previous, 'sash', next, minimum, maximum, declarations);
       });
     },
     onDropBelow: moveBelow, dropBelowLabel: m('workspaceDropBelow'),
