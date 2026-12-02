@@ -1,6 +1,5 @@
 import { isRecord } from '@ap/contracts';
 import { groupOf, panelOrder } from '../dock/commands';
-import { ENGINE_RESIZE_FLOOR, ENGINE_SHARE_STEP } from '../dock/engineModel';
 import { canonicalDockTree, dockBranch, dockGroups, isValidDockTree, type DockNode } from '../dock/schema';
 
 /** A taller stored value is corrupt. */
@@ -14,12 +13,8 @@ const MAX_RECORD_ENTRIES = 4096;
 /** Below this percentage a share rounds to zero in dock/row arithmetic or collapses against sibling sums. */
 const MIN_USABLE_SHARE = 1e-4;
 const SHARE_SUM_TOLERANCE = 0.01;
-/**
- * Share comparison tolerance derived from `engineModel`'s `roundShares` step (`ENGINE_SHARE_STEP = 0.01`) and
- * `DockEngine`'s `ENGINE_RESIZE_FLOOR` (`0.05`): absorbs engine rounding and integer-px drift while rejecting
- * every real user sash resize (`>= 0.05`).
- */
-export const SHARE_TOLERANCE = ENGINE_RESIZE_FLOOR - ENGINE_SHARE_STEP;
+/** Smallest positive share the engine can report, in percentage points. */
+const MIN_REPLAY_SHARE = 0.01;
 
 type Branch = Extract<DockNode, { type: 'branch' }>;
 type LiveMatch = { parent: Branch | undefined; start: number; end: number; node: DockNode };
@@ -27,14 +22,14 @@ type LiveMatch = { parent: Branch | undefined; start: number; end: number; node:
 export type KeptPlacement = {
   /** Canonical subtree snapshot from just before the first departure (unmarked departures stripped). */
   snapshot: DockNode;
-  /** Observed canonical live subtree after the latest capture or partial replay on this record. */
-  expected: DockNode;
   /** Currently absent marked panel IDs belonging to `snapshot`. Non-empty, distinct. */
   absent: string[];
   /** Explicit width-transfer targets inside `snapshot` for absent members. */
   targets?: Record<string, string>;
-  /** Saved stack row px for lone top-level row panels in `snapshot`. */
+  /** Saved px for panels in departed top-level stack rows. */
   heights?: Record<string, number>;
+  /** Actual live recipient of each departing child, keyed by its marked panel IDs. */
+  recipients?: Record<string, string>;
 };
 
 export type PlacementMemory = {
@@ -42,7 +37,7 @@ export type PlacementMemory = {
   movedPanels?: Record<string, string | true>;
   /** Oldest first, at most 16 records, at most one per branch. */
   keptPlacements?: KeptPlacement[];
-  /** A returned lone stack row keeps its saved px until row measurement commits them. */
+  /** A returned stack row keeps its saved px until row measurement commits them. */
   pendingRowHeights?: Record<string, number>;
 };
 
@@ -66,7 +61,7 @@ export const keptPanelIds = (memory: PlacementMemory): Set<string> =>
 
 export const hasTrackedDeparture = (memory: PlacementMemory, named: ReadonlySet<string>, shown: ReadonlySet<string>): boolean =>
   Object.keys(memory.movedPanels ?? {}).some(id => named.has(id) && !shown.has(id))
-  || (memory.keptPlacements ?? []).some(record => panelOrder(record.expected).some(id => named.has(id) && !shown.has(id)));
+  || (memory.keptPlacements ?? []).some(record => livePanelIds(record).some(id => named.has(id) && !shown.has(id)));
 
 /** Reweights shares to 100 and rejects degenerate inputs whose resulting shares collapse under floating-point arithmetic. */
 function usableShares(shares: readonly number[]): number[] | undefined {
@@ -113,15 +108,15 @@ function readNode(raw: unknown, budget = { remaining: MAX_RECORD_ENTRIES }): Doc
   return walk(raw, 0) && ids.length && isValidDockTree(raw, ids) ? canonicalDockTree(raw as DockNode) : undefined;
 }
 
-function makeRecord(snapshot: DockNode, expected: DockNode, absent: readonly string[], targets?: Record<string, string>, heights?: Record<string, number>): KeptPlacement | undefined {
+const livePanelIds = ({ snapshot, absent }: KeptPlacement): string[] => {
+  const missing = new Set(absent);
+  return panelOrder(snapshot).filter(id => !missing.has(id));
+};
+
+function makeRecord(snapshot: DockNode, absent: readonly string[], { targets, heights, recipients }: Omit<KeptPlacement, 'snapshot' | 'absent'> = {}): KeptPlacement | undefined {
   const uniqueAbsent = [...new Set(absent.filter(isPanelId))];
-  if (!uniqueAbsent.length || uniqueAbsent.length > MAX_RECORD_ENTRIES) return undefined;
-  const snapIds = panelOrder(snapshot);
-  const expIds = panelOrder(expected);
-  if (expIds.length + uniqueAbsent.length !== snapIds.length) return undefined;
-  const snapSet = new Set(snapIds);
-  const expSet = new Set(expIds);
-  if (expSet.size !== expIds.length || uniqueAbsent.some(id => !snapSet.has(id) || expSet.has(id))) return undefined;
+  const snapSet = new Set(panelOrder(snapshot));
+  if (!uniqueAbsent.length || uniqueAbsent.length >= snapSet.size || uniqueAbsent.some(id => !snapSet.has(id))) return undefined;
 
   const cleanTargets = targets
     ? Object.fromEntries(Object.entries(targets).filter(([id, target]) => snapSet.has(id) && snapSet.has(target) && id !== target))
@@ -132,8 +127,13 @@ function makeRecord(snapshot: DockNode, expected: DockNode, absent: readonly str
       return snapSet.has(id) && px !== undefined ? [[id, px] as const] : [];
     }))
     : {};
+  const cleanRecipients = Object.fromEntries(uniqueAbsent.flatMap(id => {
+    const target = recipients?.[id];
+    return target && snapSet.has(target) && id !== target ? [[id, target]] : [];
+  }));
   return {
-    snapshot, expected, absent: uniqueAbsent,
+    snapshot, absent: uniqueAbsent,
+    ...(Object.keys(cleanRecipients).length ? { recipients: cleanRecipients } : {}),
     ...(Object.keys(cleanTargets).length ? { targets: cleanTargets } : {}),
     ...(Object.keys(cleanHeights).length ? { heights: cleanHeights } : {}),
   };
@@ -143,8 +143,7 @@ function readRecord(raw: unknown, movedPanels: Readonly<Record<string, string | 
   if (!isRecord(raw) || !Array.isArray(raw.absent) || raw.absent.length === 0 || raw.absent.length > MAX_RECORD_ENTRIES) return undefined;
   const budget = { remaining: MAX_RECORD_ENTRIES };
   const snapshot = readNode(raw.snapshot, budget);
-  const expected = readNode(raw.expected, budget);
-  if (!snapshot || !expected) return undefined;
+  if (!snapshot) return undefined;
   const absent = raw.absent.filter(isPanelId);
   if (absent.length !== raw.absent.length || !absent.every(id => Object.hasOwn(movedPanels, id))) return undefined;
   const targets = isRecord(raw.targets)
@@ -156,7 +155,11 @@ function readRecord(raw: unknown, movedPanels: Readonly<Record<string, string | 
       return isPanelId(id) && px !== undefined ? [[id, px] as const] : [];
     }))
     : undefined;
-  return makeRecord(snapshot, expected, absent, targets, heights);
+  const recipients = isRecord(raw.recipients) ? raw.recipients : {};
+  return makeRecord(snapshot, absent, {
+    targets, heights,
+    recipients: Object.fromEntries(absent.flatMap(id => isPanelId(recipients[id]) ? [[id, recipients[id]]] : [])),
+  });
 }
 
 const memoryOf = (movedPanels: Record<string, string | true>, keptPlacements: KeptPlacement[]): PlacementMemory => ({
@@ -175,15 +178,14 @@ export function readPlacementMemory(raw: Record<string, unknown>): PlacementMemo
   return memoryOf(movedPanels, keptPlacements);
 }
 
-/** The single validity comparison shared by capture and replay: structure, order, tab groups, and shares within `SHARE_TOLERANCE`. */
-function sameDockNode(a: DockNode, b: DockNode): boolean {
+/** Capture and replay compare split direction, child order and tab membership. */
+function sameStructure(a: DockNode, b: DockNode): boolean {
   if (a.type === 'group' || b.type === 'group') {
     return a.type === 'group' && b.type === 'group'
       && a.panels.length === b.panels.length && a.panels.every((id, index) => id === b.panels[index]);
   }
   return a.dir === b.dir && a.children.length === b.children.length
-    && a.sizes.every((size, index) => Math.abs(size - b.sizes[index]!) <= SHARE_TOLERANCE)
-    && a.children.every((child, index) => sameDockNode(child, b.children[index]!));
+    && a.children.every((child, index) => sameStructure(child, b.children[index]!));
 }
 
 /** Locate `expected` in `tree` as an exact node or a contiguous flattened slice of a same-direction branch. */
@@ -191,16 +193,14 @@ function findExpected(tree: DockNode, expected: DockNode): LiveMatch | undefined
   let found: LiveMatch | undefined;
   const walk = (node: DockNode, parent: Branch | undefined, index: number) => {
     if (found) return;
-    if (sameDockNode(node, expected)) { found = { parent, start: index, end: index + 1, node }; return; }
+    if (sameStructure(node, expected)) { found = { parent, start: index, end: index + 1, node }; return; }
     if (node.type === 'group') return;
     if (expected.type === 'branch' && node.dir === expected.dir && expected.children.length < node.children.length) {
       for (let start = 0; start <= node.children.length - expected.children.length; start++) {
         const end = start + expected.children.length;
         const slice = node.children.slice(start, end);
-        const sliceSizes = reweight(node.sizes.slice(start, end));
-        if (sliceSizes.every((size, at) => Math.abs(size - expected.sizes[at]!) <= SHARE_TOLERANCE)
-          && slice.every((child, at) => sameDockNode(child, expected.children[at]!))) {
-          found = { parent: node, start, end, node: dockBranch(node.dir, sliceSizes, slice) };
+        if (slice.every((child, at) => sameStructure(child, expected.children[at]!))) {
+          found = { parent: node, start, end, node: dockBranch(node.dir, reweight(node.sizes.slice(start, end)), slice) };
           return;
         }
       }
@@ -237,63 +237,194 @@ function replaceMatch(tree: DockNode, match: LiveMatch, replacement: DockNode): 
   return canonicalDockTree(walk(tree));
 }
 
+/** The preceding survivor wins ties. Explicit targets can lead through other departing children. */
+function departureRecipients(node: Branch, present: ReadonlySet<number>, moved: Readonly<Record<string, string | true>>): Map<number, number> {
+  const childRanks = new Map(node.children.flatMap((child, index) => panelOrder(child).map(id => [id, index] as const)));
+  const directTarget = new Map<number, number>();
+  const markedDeparting: number[] = [];
+
+  for (let index = 0; index < node.children.length; index++) {
+    if (present.has(index)) continue;
+    const markedIds = panelOrder(node.children[index]!).filter(id => Object.hasOwn(moved, id));
+    if (!markedIds.length) continue;
+    markedDeparting.push(index);
+    let fallbackTarget: number | undefined;
+    for (const id of markedIds) {
+      const hint = moved[id];
+      const matchIndex = typeof hint === 'string' ? childRanks.get(hint) : undefined;
+      if (matchIndex === undefined || matchIndex === index) continue;
+      if (present.has(matchIndex)) { directTarget.set(index, matchIndex); fallbackTarget = undefined; break; }
+      if (fallbackTarget === undefined) fallbackTarget = matchIndex;
+    }
+    if (fallbackTarget !== undefined) directTarget.set(index, fallbackTarget);
+  }
+
+  const survivors = [...present];
+  const nearestSurvivor = (index: number) =>
+    survivors.reduce((closest, next) => (Math.abs(index - next) < Math.abs(index - closest) ? next : closest));
+  const resolveRecipient = (index: number): number => {
+    const visited = new Set<number>();
+    let current = index;
+    while (!present.has(current) && !visited.has(current)) {
+      visited.add(current);
+      const next = directTarget.get(current);
+      if (next === undefined) break;
+      current = next;
+    }
+    return present.has(current) ? current : nearestSurvivor(current);
+  };
+
+  return new Map(markedDeparting.map(index => [index, resolveRecipient(index)]));
+}
+
 /**
- * The one removal function shared by capture and replay: keeps `keep`, transfers the share of each marked departing
+ * Project a departure: keeps `keep`, transfers the share of each marked departing
  * child in one pass to its resolved recipient (following target chains, else nearest survivor), and reweights unmarked departures.
  */
-function projectNode(tree: DockNode, keep: ReadonlySet<string>, moved: Readonly<Record<string, string | true>>): DockNode | undefined {
+function projectNode(
+  tree: DockNode, keep: ReadonlySet<string>, moved: Readonly<Record<string, string | true>>,
+  onTransfer?: (departing: DockNode, recipient: DockNode) => void,
+  onTabDeparture?: (departed: string, staying: string) => void,
+): DockNode | undefined {
   const walk = (node: DockNode): DockNode | undefined => {
     if (node.type === 'group') {
       const staying = node.panels.filter(id => keep.has(id));
+      if (onTabDeparture && staying.length < node.panels.length && staying.length) {
+        node.panels.filter(id => !keep.has(id)).forEach(id => onTabDeparture(id, staying[0]!));
+      }
       return staying.length ? { type: 'group', panels: staying, active: staying.includes(node.active) ? node.active : staying[0]! } : undefined;
     }
     const projected = node.children.map(walk);
     const survivors = projected.flatMap((child, index) => (child ? [index] : []));
     if (!survivors.length) return undefined;
 
-    const childRanks = new Map(node.children.flatMap((child, index) => panelOrder(child).map(id => [id, index] as const)));
-    const directTarget = new Map<number, number>();
-    const markedDeparting: number[] = [];
-
-    for (let index = 0; index < node.children.length; index++) {
-      if (projected[index]) continue;
-      const markedIds = panelOrder(node.children[index]!).filter(id => Object.hasOwn(moved, id));
-      if (!markedIds.length) continue;
-      markedDeparting.push(index);
-      let fallbackTarget: number | undefined;
-      for (const id of markedIds) {
-        const hint = moved[id];
-        const matchIndex = typeof hint === 'string' ? childRanks.get(hint) : undefined;
-        if (matchIndex === undefined || matchIndex === index) continue;
-        if (projected[matchIndex]) { directTarget.set(index, matchIndex); fallbackTarget = undefined; break; }
-        if (fallbackTarget === undefined) fallbackTarget = matchIndex;
-      }
-      if (fallbackTarget !== undefined) directTarget.set(index, fallbackTarget);
-    }
-
-    const nearestSurvivor = (index: number) =>
-      survivors.reduce((closest, next) => (Math.abs(index - next) < Math.abs(index - closest) ? next : closest));
-    const resolveRecipient = (index: number): number => {
-      const visited = new Set<number>();
-      let current = index;
-      while (!projected[current] && !visited.has(current)) {
-        visited.add(current);
-        const next = directTarget.get(current);
-        if (next === undefined) break;
-        current = next;
-      }
-      return projected[current] ? current : nearestSurvivor(current);
-    };
-
+    const transfers = departureRecipients(node, new Set(survivors), moved);
     const added = new Map<number, number>();
-    for (const index of markedDeparting) {
-      const recipient = resolveRecipient(index);
+    for (const [index, recipient] of transfers) {
+      onTransfer?.(node.children[index]!, projected[recipient]!);
       added.set(recipient, (added.get(recipient) ?? 0) + node.sizes[index]!);
     }
     const remaining = projected.flatMap((child, index) => (child ? [{ child, size: node.sizes[index]! + (added.get(index) ?? 0) }] : []));
     return canonicalDockTree(dockBranch(node.dir, reweight(remaining.map(item => item.size)), remaining.map(item => item.child)));
   };
   return walk(tree);
+}
+
+/** The live shape is the snapshot with absent members removed. No observed shares need to be stored. */
+function expectedStructure(record: KeptPlacement): DockNode {
+  return projectNode(record.snapshot, new Set(livePanelIds(record)), {})!;
+}
+
+/** Distribute a budget proportionally, fixing undersized children at the engine floor before rescaling. */
+function allocateShares(weights: readonly number[], budget: number): number[] {
+  const shares = reweight(weights, budget);
+  const fixed = new Set<number>();
+  let remaining = budget;
+  let total = sumOf(weights);
+  while (true) {
+    const undersized = shares.flatMap((share, index) => share < MIN_REPLAY_SHARE && !fixed.has(index) ? [index] : []);
+    if (!undersized.length) return shares;
+    for (const index of undersized) {
+      fixed.add(index);
+      shares[index] = MIN_REPLAY_SHARE;
+      remaining -= MIN_REPLAY_SHARE;
+      total -= weights[index]!;
+    }
+    for (let index = 0; index < shares.length; index++) {
+      if (!fixed.has(index)) shares[index] = weights[index]! * remaining / total;
+    }
+  }
+}
+
+/**
+ * Debit the recipient down to its minimum, then distribute any shortfall by current size.
+ * When the other donors reach their minima, the remaining shortfall is returned.
+ */
+function takeBackShare(sizes: number[], floors: readonly number[], recipient: number, share: number, donors: readonly number[]): number {
+  if (recipient >= 0) {
+    const taken = Math.min(share, Math.max(0, sizes[recipient]! - floors[recipient]!));
+    sizes[recipient] = sizes[recipient]! - taken;
+    share -= taken;
+  }
+  let available = donors.filter(index => index !== recipient && sizes[index]! > floors[index]!);
+  while (share > Number.EPSILON && available.length) {
+    const total = sumOf(available.map(index => sizes[index]!));
+    const constrained = available.filter(index => sizes[index]! * share / total >= sizes[index]! - floors[index]!);
+    if (!constrained.length) {
+      for (const index of available) sizes[index] = sizes[index]! - sizes[index]! * share / total;
+      return 0;
+    }
+    for (const index of constrained) {
+      share -= sizes[index]! - floors[index]!;
+      sizes[index] = floors[index]!;
+    }
+    available = available.filter(index => !constrained.includes(index));
+  }
+  return Math.max(0, share);
+}
+
+/** Restore one panel, passing current shares through unchanged splits and reopening its missing ancestors. */
+function restoreShares(
+  record: KeptPlacement, live: DockNode, stillAbsent: ReadonlySet<string>, recipients: Record<string, string>,
+): DockNode {
+  const liveIds = new Set(panelOrder(live));
+  const marks = Object.fromEntries<string | true>(record.absent.map(id => [id, record.targets?.[id] ?? true]));
+  const restore = (node: DockNode, current?: DockNode): DockNode | undefined => {
+    if (node.type === 'group') {
+      const panels = node.panels.filter(id => !stillAbsent.has(id));
+      return panels.length ? { ...node, panels, active: panels.includes(node.active) ? node.active : panels[0]! } : undefined;
+    }
+    const members = node.children.map(panelOrder);
+    const included = members.flatMap((ids, index) => ids.some(id => !stillAbsent.has(id)) ? [index] : []);
+    if (!included.length) return undefined;
+    if (!current) {
+      const visible = new Set(included.flatMap(index => members[index]!.filter(id => !stillAbsent.has(id))));
+      // Reopening part of a subtree projects its own recorded shares. Remember where
+      // its still-absent children's shares landed, just as on a real departure.
+      return projectNode(node, visible, marks, (gone, recipient) => {
+        const anchor = panelOrder(recipient)[0]!;
+        for (const id of panelOrder(gone)) recipients[id] = anchor;
+      });
+    }
+    if (included.length === 1) return restore(node.children[included[0]!]!, current);
+
+    const present = new Set(included.filter(index => members[index]!.some(id => liveIds.has(id))));
+    const sizes = node.sizes.map(() => 0);
+    let cursor = 0;
+    const restored = included.map(index => {
+      const child = node.children[index]!;
+      if (!present.has(index)) return restore(child)!;
+      if (present.size === 1 || current.type === 'group') {
+        sizes[index] = 100;
+        return restore(child, current)!;
+      }
+
+      const liveCount = members[index]!.filter(id => liveIds.has(id)).length;
+      const start = cursor;
+      let count = 0;
+      while (count < liveCount) count += panelOrder(current.children[cursor++]!).length;
+      const weights = current.sizes.slice(start, cursor);
+      sizes[index] = sumOf(weights);
+      const section = cursor === start + 1
+        ? current.children[start]!
+        : dockBranch(current.dir, reweight(weights), current.children.slice(start, cursor));
+      return restore(child, section)!;
+    });
+
+    const returning = included.find(index => !present.has(index));
+    if (returning !== undefined) {
+      const known = present.size === 1 ? [...present][0] : [...present].find(index =>
+        members[returning]!.some(id => members[index]!.includes(recipients[id] ?? '')));
+      const recipient = known ?? departureRecipients(node, present, marks).get(returning) ?? -1;
+      const floors = sizes.map(() => MIN_REPLAY_SHARE);
+      const recorded = node.sizes.some(value => value < MIN_REPLAY_SHARE) ? allocateShares(node.sizes, 100) : node.sizes;
+      const desired = recorded[returning]!;
+      const missing = takeBackShare(sizes, floors, recipient, desired, [...present]);
+      sizes[returning] = Math.max(MIN_REPLAY_SHARE, desired - missing);
+    }
+    return dockBranch(node.dir, included.map(index => sizes[index]!), restored);
+  };
+  return canonicalDockTree(restore(record.snapshot, live)!);
 }
 
 /** Resolve width-transfer target hints against `node` before unmarked departures are stripped, mapping onto surviving snapshot panels. */
@@ -353,15 +484,16 @@ export function rememberPlacement<T extends PlacementMemory>(state: T, id: strin
   const { keptPlacements, ...rest } = forgetPlacement(state, id);
   const layout = (state as { layout?: DockNode }).layout;
   const kept = (keptPlacements ?? []).filter(record => {
-    const expIds = panelOrder(record.expected);
+    const expIds = livePanelIds(record);
     if (expIds.includes(id)) return false;
     if (anchor !== undefined && expIds.includes(anchor)) {
       return record.snapshot.type === 'group' && layout !== undefined && !groupOf(layout, anchor)?.panels.includes(id);
     }
-    if (anchor === undefined && layout?.type === 'branch'
-      && ((record.snapshot.type === 'branch' && record.snapshot.dir === layout.dir)
-        || (record.expected.type === 'branch' && record.expected.dir === layout.dir))) {
-      const expChildren = record.expected.type === 'branch' && record.expected.dir === layout.dir ? record.expected.children : [record.expected];
+    if (anchor === undefined && layout?.type === 'branch') {
+      const expected = expectedStructure(record);
+      const flat = expected.type === 'branch' && expected.dir === layout.dir;
+      if (!flat && (record.snapshot.type !== 'branch' || record.snapshot.dir !== layout.dir)) return true;
+      const expChildren = flat ? expected.children : [expected];
       const expSets = expChildren.map(child => new Set(panelOrder(child)));
       const touchesRootBranch = layout.children.some((_, start) => start + expSets.length <= layout.children.length
         && expSets.every((set, at) => {
@@ -383,41 +515,6 @@ export function keepAbsentPlacements(memory: PlacementMemory, known: ReadonlySet
 }
 
 /**
- * In stack mode, `withRowShares` projects row px onto root-column `layout.sizes`. Keep any root-column (or contiguous
- * root-column slice) record's `expected` aligned with that projection so the next stage read sees the real stack shares.
- */
-export function syncStackExpected<T extends PlacementMemory & { layout: DockNode }>(state: T, preRowLayout: DockNode): T {
-  const records = state.keptPlacements;
-  if (!records?.length || preRowLayout === state.layout
-    || preRowLayout.type !== 'branch' || preRowLayout.dir !== 'column'
-    || state.layout.type !== 'branch' || state.layout.dir !== 'column'
-    || preRowLayout.children.length !== state.layout.children.length) return state;
-  const root = state.layout;
-  let changed = false;
-  const next = records.map(record => {
-    const { expected } = record;
-    if (expected.type !== 'branch' || expected.dir !== 'column') return record;
-    const len = expected.children.length;
-    if (len > preRowLayout.children.length) return record;
-    for (let start = 0; start <= preRowLayout.children.length - len; start++) {
-      const end = start + len;
-      const preSliceSizes = len === preRowLayout.children.length ? preRowLayout.sizes : reweight(preRowLayout.sizes.slice(start, end));
-      const matched = preSliceSizes.every((size, at) => Math.abs(size - expected.sizes[at]!) <= SHARE_TOLERANCE)
-        && preRowLayout.children.slice(start, end).every((child, at) => sameDockNode(child, expected.children[at]!));
-      if (!matched) continue;
-      const updatedExpected: DockNode = len === root.children.length
-        ? root
-        : dockBranch('column', reweight(root.sizes.slice(start, end)), root.children.slice(start, end));
-      if (sameDockNode(expected, updatedExpected)) return record;
-      changed = true;
-      return { ...record, expected: updatedExpected };
-    }
-    return record;
-  });
-  return changed ? { ...state, keptPlacements: next } : state;
-}
-
-/**
  * Project the old tree onto this stage in one pass and update kept branch records:
  * - valid branch records with marked departures extend in place (keeping snapshot and age);
  * - invalid/edited branch records are dropped and replaced from the current live branch;
@@ -428,9 +525,21 @@ export function captureDepartures(
   shown: ReadonlySet<string>,
   memory: PlacementMemory,
   heights: ReadonlyMap<string, unknown>,
-): { layout: DockNode | undefined; memory: PlacementMemory } {
+) {
+  const transfers = new Map<string, string>();
+  const tabSuccessors = new Map<string, string>();
   const moved = memory.movedPanels ?? {};
-  const working: Array<KeptPlacement | undefined> = [...(memory.keptPlacements ?? [])];
+  const layout = projectNode(tree, shown, moved, (source, destination) => {
+    const panels = panelOrder(source);
+    const recipient = panelOrder(destination)[0]!;
+    for (const id of panels) transfers.set(id, recipient);
+  }, (id, successor) => tabSuccessors.set(id, successor));
+  const working: Array<KeptPlacement | undefined> = (memory.keptPlacements ?? []).map(record => {
+    if (!record.recipients) return record;
+    const recipients = Object.fromEntries(Object.entries(record.recipients).map(([id, previous]) =>
+      [id, transfers.get(previous) ?? tabSuccessors.get(previous) ?? previous]));
+    return { ...record, recipients };
+  });
   const extendedOriginals = new Map<KeptPlacement, DockNode>();
   const createdThisWalk = new Set<KeptPlacement>();
   const captured = new Set<string>();
@@ -439,11 +548,12 @@ export function captureDepartures(
   for (let index = 0; index < working.length; index++) {
     const record = working[index];
     if (!record) continue;
-    const expIds = panelOrder(record.expected);
+    const expIds = livePanelIds(record);
     const departingInR = expIds.filter(id => !shown.has(id));
     if (!departingInR.length) continue;
 
-    const match = findExpected(tree, record.expected);
+    const expected = expectedStructure(record);
+    const match = findExpected(tree, expected);
     if (!match) { working[index] = undefined; continue; }
     if (!expIds.some(id => shown.has(id))) continue; // Ancestor branch absorbs this record in Phase 2.
 
@@ -456,21 +566,20 @@ export function captureDepartures(
         && !Object.values(record.targets ?? {}).some(target => unmarkedSet.has(target))
         && !dockGroups(record.snapshot).some(group => group.panels.some(id => unmarkedSet.has(id)) && group.panels.some(id => absentSet.has(id)));
       const strippedSnap = safeToStrip ? projectNode(record.snapshot, new Set(panelOrder(record.snapshot).filter(id => !unmarkedSet.has(id))), {}) : undefined;
-      const strippedExp = safeToStrip ? projectNode(match.node, shown, {}) : undefined;
-      const stripped = strippedSnap && strippedExp ? makeRecord(strippedSnap, strippedExp, record.absent, record.targets, record.heights) : undefined;
+      const stripped = strippedSnap ? makeRecord(strippedSnap, record.absent, record) : undefined;
       working[index] = stripped;
-      if (stripped) extendedOriginals.set(stripped, record.expected);
+      if (stripped) extendedOriginals.set(stripped, expected);
       continue;
     }
 
-    const projected = projectNode(match.node, shown, moved);
-    const extraTargets = projected ? resolveTargets(match.node, new Set(panelOrder(match.node)), new Set(markedDeparting), moved) : undefined;
-    const extended = projected
-      ? makeRecord(record.snapshot, projected, [...record.absent, ...markedDeparting], { ...extraTargets, ...record.targets }, collectHeights(record.heights, markedDeparting, heights))
-      : undefined;
+    const extraTargets = resolveTargets(match.node, new Set(expIds), new Set(markedDeparting), moved);
+    const extended = makeRecord(record.snapshot, [...record.absent, ...markedDeparting], {
+      ...record, targets: { ...extraTargets, ...record.targets },
+      heights: collectHeights(record.heights, markedDeparting, heights),
+    });
     working[index] = extended;
     if (extended) {
-      extendedOriginals.set(extended, record.expected);
+      extendedOriginals.set(extended, expected);
       markedDeparting.forEach(id => captured.add(id));
     }
   }
@@ -483,11 +592,10 @@ export function captureDepartures(
       const fresh = node.panels.filter(id => !shown.has(id) && Object.hasOwn(moved, id) && !captured.has(id));
       if (!fresh.length) return true;
       const nodeIds = new Set(node.panels);
-      working.forEach((existing, index) => { if (existing && panelOrder(existing.expected).some(id => nodeIds.has(id))) working[index] = undefined; });
+      working.forEach((existing, index) => { if (existing && livePanelIds(existing).some(id => nodeIds.has(id))) working[index] = undefined; });
       const snapPanels = node.panels.filter(id => staying.includes(id) || fresh.includes(id));
       const snap: DockNode = { type: 'group', panels: snapPanels, active: snapPanels.includes(node.active) ? node.active : snapPanels[0]! };
-      const projected: DockNode = { type: 'group', panels: staying, active: staying.includes(node.active) ? node.active : staying[0]! };
-      const created = makeRecord(snap, projected, fresh);
+      const created = makeRecord(snap, fresh);
       if (created) { working.push(created); createdThisWalk.add(created); }
       fresh.forEach(id => captured.add(id));
       return true;
@@ -503,8 +611,7 @@ export function captureDepartures(
     const nodeIds = new Set(panelOrder(node));
     const keepInSnap = new Set([...panelOrder(node).filter(id => shown.has(id)), ...freshMarked]);
     let snap = projectNode(node, keepInSnap, moved);
-    const projected = projectNode(node, shown, moved);
-    if (!snap || !projected) return true;
+    if (!snap) return true;
 
     const freshTargets = resolveTargets(node, keepInSnap, new Set(freshMarked), moved);
     const absorbedIndices: number[] = [];
@@ -513,27 +620,17 @@ export function captureDepartures(
     for (let index = 0; index < working.length; index++) {
       const existing = working[index];
       if (!existing) continue;
-      const lookupExpected = extendedOriginals.get(existing) ?? existing.expected;
+      const expected = expectedStructure(existing);
+      const lookupExpected = extendedOriginals.get(existing) ?? expected;
       const expIds = panelOrder(lookupExpected);
       if (!expIds.some(id => nodeIds.has(id))) continue;
 
       const allInNode = expIds.every(id => nodeIds.has(id));
       const fromThisWalk = createdThisWalk.has(existing);
       const matchInNode = !fromThisWalk && allInNode ? findExpected(node, lookupExpected) : undefined;
-      const hasOtherSurvivor = matchInNode !== undefined
-        && survived.some((ok, childIdx) => ok && (childIdx < matchInNode.start || childIdx >= matchInNode.end));
-      const freshTargetsMatch = freshMarked.some(id => {
-        const hint = moved[id];
-        return hint === true || expIds.includes(hint as string);
-      });
-      const isSameDirDirectChild = matchInNode?.parent === node
-        && existing.snapshot.type === 'branch'
-        && existing.snapshot.dir === node.dir
-        && !hasOtherSurvivor
-        && freshTargetsMatch;
       const hasUnmarkedDep = !fromThisWalk && !extendedOriginals.has(existing) && expIds.some(id => !shown.has(id) && !Object.hasOwn(moved, id));
-      const matchInSnap = (fromThisWalk ? allInNode : (matchInNode !== undefined && !isSameDirDirectChild && !hasUnmarkedDep))
-        ? findExpected(snap, existing.expected) : undefined;
+      const matchInSnap = (fromThisWalk ? allInNode : (matchInNode !== undefined && !hasUnmarkedDep))
+        ? findExpected(snap, expected) : undefined;
 
       if (matchInSnap) {
         snap = replaceMatch(snap, matchInSnap, existing.snapshot);
@@ -546,7 +643,10 @@ export function captureDepartures(
 
     const mergedTargets = Object.assign({}, freshTargets, ...absorbedRecords.map(record => record.targets));
     const absorbedHeights = absorbedRecords.reduce<Record<string, number> | undefined>((acc, record) => (record.heights ? { ...acc, ...record.heights } : acc), undefined);
-    const created = makeRecord(snap, projected, [...absorbedRecords.flatMap(record => record.absent), ...freshMarked], mergedTargets, collectHeights(absorbedHeights, freshMarked, heights));
+    const created = makeRecord(snap, [...absorbedRecords.flatMap(record => record.absent), ...freshMarked], {
+      targets: mergedTargets, heights: collectHeights(absorbedHeights, freshMarked, heights),
+      recipients: Object.assign({}, ...absorbedRecords.map(record => record.recipients)),
+    });
     if (created) {
       createdThisWalk.add(created);
       if (absorbedIndices.length) {
@@ -564,10 +664,18 @@ export function captureDepartures(
   const treeIds = new Set(panelOrder(tree));
   const records = working.filter((record): record is KeptPlacement => {
     if (!record) return false;
-    const expIds = panelOrder(record.expected);
+    const expIds = livePanelIds(record);
     return !(expIds.some(id => treeIds.has(id)) && !expIds.some(id => shown.has(id)));
   });
-  return { layout: projectNode(tree, shown, moved), memory: memoryOf(moved, records) };
+  const updated = records.map(record => {
+    const recipients = Object.fromEntries(record.absent.flatMap(id => {
+      const previous = record.recipients?.[id];
+      const recipient = transfers.get(id) ?? previous;
+      return recipient ? [[id, recipient]] : [];
+    }));
+    return makeRecord(record.snapshot, record.absent, { ...record, recipients })!;
+  });
+  return { layout, memory: memoryOf(moved, updated) };
 }
 
 function replayPass(tree: DockNode, records: readonly KeptPlacement[], incoming: ReadonlySet<string>) {
@@ -575,7 +683,7 @@ function replayPass(tree: DockNode, records: readonly KeptPlacement[], incoming:
   const handled = new Set<string>();
   const failed = new Set<string>();
   const heights = new Map<string, number>();
-  const pending = records.map((record, index) => ({ record, index, done: false }));
+  const pending = records.map((record, index) => ({ record, index, done: false })).reverse();
   const surviving: { index: number; record: KeptPlacement; returned: boolean }[] = [];
 
   // Fixed-point pass applies all valid returning records in one transition regardless of arrival or record order.
@@ -587,19 +695,25 @@ function replayPass(tree: DockNode, records: readonly KeptPlacement[], incoming:
       const { record } = item;
       const returning = record.absent.filter(id => incoming.has(id));
       if (!returning.length || returning.some(id => handled.has(id))) continue;
-      const match = findExpected(layout, record.expected);
+      const match = findExpected(layout, expectedStructure(record));
       if (!match) continue;
 
-      const stillAbsent = record.absent.filter(id => !incoming.has(id));
-      const keep = new Set(panelOrder(record.snapshot).filter(id => !stillAbsent.includes(id)));
-      const replayTargets = Object.fromEntries(stillAbsent.map(id => [id, record.targets?.[id] ?? true] as const));
-      const restored = projectNode(record.snapshot, keep, replayTargets);
-      if (!restored) continue;
-
+      // Replay the newest departure first. Same-transition departures were captured
+      // in tree order, so reversing that order also breaks ties consistently.
+      const stillAbsent = new Set(record.absent);
+      const recipients = { ...record.recipients };
+      let restored = match.node;
+      for (const id of returning.reverse()) {
+        const step = { ...record, absent: [...stillAbsent] };
+        stillAbsent.delete(id);
+        restored = restoreShares(step, restored, stillAbsent, recipients);
+        handled.add(id);
+        const px = record.heights?.[id];
+        if (typeof px === 'number') heights.set(id, px);
+      }
       layout = replaceMatch(layout, match, restored);
-      returning.forEach(id => { handled.add(id); const px = record.heights?.[id]; if (px !== undefined) heights.set(id, px); });
-      if (stillAbsent.length) {
-        const updated = makeRecord(record.snapshot, restored, stillAbsent, record.targets, record.heights);
+      if (stillAbsent.size) {
+        const updated = makeRecord(record.snapshot, [...stillAbsent], { ...record, recipients });
         if (updated) surviving.push({ index: item.index, record: updated, returned: true });
       }
       item.done = true;

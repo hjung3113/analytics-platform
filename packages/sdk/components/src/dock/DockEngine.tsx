@@ -14,7 +14,7 @@ import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import { groupOf, panelOrder } from './commands';
 import { DockSeparators, type DockRect } from './DockSeparators';
 import type { DockLayoutProps, DockPanel, DockPlacementEdit, DockRows, DockFloating } from './dockTypes';
-import { ENGINE_RESIZE_FLOOR, fromEngineLayout, keepStoredSizes, keepUnchangedSizes, sameDockTree, toEngineLayout, type EngineLayout } from './engineModel';
+import { fromEngineLayout, keepStoredSizes, sameDockTree, toEngineLayout, type EngineLayout } from './engineModel';
 import { DockChartHeadProvider, DockChartLayoutActionsSlot, DockChartMaximizeTarget, DockChartPaneEngaged, DockChartPaneId, useDockChartSlot } from './DockChartHead';
 import { PanelBoundary } from './PanelBoundary';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
@@ -444,7 +444,7 @@ export default function DockEngine({
     }
     if (!current.interactive) return;
     const structural = !sameDockTree(read.tree, shown, { sizes: false });
-    const resized = !structural && dragging.current && read.measured && !sameDockTree(read.tree, shown, { sizes: true, tolerance: ENGINE_RESIZE_FLOOR });
+    const resized = !structural && dragging.current && read.measured && !sameDockTree(read.tree, shown, { sizes: true, tolerance: 0.05 });
     // The first measured notification after the pointer is up is the drag's own final one: it consumes the permission before the parent is told,
     // so nothing later (a reconcile, a window resize) can be reported as this drag's sizes.
     if (released.current && read.measured) endDrag();
@@ -457,7 +457,7 @@ export default function DockEngine({
       report(nextTree, placement);
       return;
     }
-    report(keepUnchangedSizes(read.tree, shown, ENGINE_RESIZE_FLOOR));
+    report(read.tree);
   }, [scheduleMeasure, endDrag, report, readOnly]);
   useEffect(() => {
     if (!api) return;
@@ -476,8 +476,8 @@ export default function DockEngine({
       if (!owed) return;
       const shown = canonicalDockTree(live.current.layout);
       const read = readEngine(api, shown);
-      if (live.current.interactive && read.measured && sameDockTree(read.tree, shown, { sizes: false }) && !sameDockTree(read.tree, shown, { sizes: true, tolerance: ENGINE_RESIZE_FLOOR })) {
-        report(keepUnchangedSizes(read.tree, shown, ENGINE_RESIZE_FLOOR));
+      if (live.current.interactive && read.measured && sameDockTree(read.tree, shown, { sizes: false }) && !sameDockTree(read.tree, shown, { sizes: true, tolerance: 0.05 })) {
+        report(read.tree);
       }
     };
     const up = () => {
