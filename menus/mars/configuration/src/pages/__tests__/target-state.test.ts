@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ApiResponse } from '@ap/contracts';
 import {
+  membershipEquipment,
   nextTargetState,
+  nextTargetTracks,
+  pendingTargetTracks,
+  refusalOf,
   selectTargetSource,
+  targetStateOn,
   type Keyed,
   type MatrixAnswer,
   type TargetAxis,
@@ -372,5 +377,124 @@ describe('A refusal is the answer to one request', () => {
     const secondReply = { ...tooLargeAnswer };
     const second = nextTargetState(first, { contextKey: 'A', axis: 'item', tree: secondReply, pivot: null, request: 'two' });
     expect(second.state).toMatchObject({ kind: 'too_large', response: secondReply, evidence: { request: 'two' } });
+  });
+});
+
+describe('One state per axis: the item axis reads the tree alone, at render too', () => {
+  const overPivot = { ...answer('ok'), data: { over: true as const } };
+  const okTree = answer('ok', accepted);
+  const okPivot = answer('ok', pivotAccepted);
+  const start = () => pendingTargetTracks('A');
+  const pivotStates: readonly (readonly [string, MatrixAnswer])[] = [
+    ['denial', answer('forbidden')],
+    ['retryable timeout', retryableAnswer],
+    ['unit cap', tooLargeAnswer],
+    ['unit list', okPivot],
+    ['single unit', answer('ok', [first])],
+  ];
+
+  it.each(pivotStates)('never shows the pivot %s on the item axis before any item-axis dispatch, with the tree pending', (_label, pivot) => {
+    const onEquipment = nextTargetTracks(start(), { contextKey: 'A', axis: 'equipment', tree: null, pivot });
+    expect(targetStateOn(onEquipment, 'A', 'equipment')).toMatchObject({ source: 'pivot' });
+    // The render of the navigation that turns the pivot off: nothing has been dispatched for the item axis yet.
+    expect(targetStateOn(onEquipment, 'A', 'item')).toEqual({ kind: 'pending' });
+  });
+
+  it('shows the settled tree on the item axis before the dispatch and keeps that one object after it', () => {
+    const onEquipment = nextTargetTracks(start(), { contextKey: 'A', axis: 'equipment', tree: okTree, pivot: okPivot });
+    expect(targetStateOn(onEquipment, 'A', 'equipment')).toMatchObject({ kind: 'ok', source: 'pivot', equipment: pivotAccepted });
+    const atRender = targetStateOn(onEquipment, 'A', 'item');
+    expect(atRender).toEqual({ kind: 'ok', source: 'tree', equipment: accepted, identity });
+
+    const dispatched = nextTargetTracks(onEquipment, { contextKey: 'A', axis: 'item', tree: okTree, pivot: okPivot });
+    expect(targetStateOn(dispatched, 'A', 'item')).toBe(atRender);
+    // A matrix edit on the item axis keeps the tree state while the tree is pending, as on the item axis alone.
+    const editing = nextTargetTracks(dispatched, { contextKey: 'A', axis: 'item', tree: null, pivot: okPivot });
+    expect(targetStateOn(editing, 'A', 'item')).toBe(atRender);
+  });
+
+  it('starts the equipment axis from the tree state, never from the pivot state kept before the pivot was off', () => {
+    const denied = nextTargetTracks(start(), { contextKey: 'A', axis: 'equipment', tree: okTree, pivot: answer('forbidden') });
+    expect(targetStateOn(denied, 'A', 'equipment')).toMatchObject({ kind: 'refused', source: 'pivot' });
+    // An input without answers (the matrix is not mounted) on the item axis still ends the pivot state.
+    const onItem = nextTargetTracks(denied, { contextKey: 'A', axis: 'item', tree: null, pivot: null });
+    const back = targetStateOn(onItem, 'A', 'equipment');
+    expect(back).toEqual({ kind: 'ok', source: 'tree', equipment: accepted, identity });
+    expect(back).toBe(targetStateOn(onItem, 'A', 'item'));
+    // The reopened pivot is pending: the tree state stays, the same object, until the pivot answers.
+    const reopened = nextTargetTracks(onItem, { contextKey: 'A', axis: 'equipment', tree: okTree, pivot: null });
+    expect(targetStateOn(reopened, 'A', 'equipment')).toBe(back);
+    const answered = nextTargetTracks(reopened, { contextKey: 'A', axis: 'equipment', tree: okTree, pivot: okPivot });
+    expect(targetStateOn(answered, 'A', 'equipment')).toMatchObject({ kind: 'ok', source: 'pivot', equipment: pivotAccepted });
+  });
+
+  it('keeps the selection rule on the equipment axis and follows the tree on the item axis', () => {
+    const deniedTree = nextTargetTracks(start(), { contextKey: 'A', axis: 'equipment', tree: answer('forbidden'), pivot: okPivot });
+    expect(targetStateOn(deniedTree, 'A', 'equipment')).toMatchObject({ kind: 'refused', source: 'tree', refusal: { outcome: 'forbidden' } });
+    expect(targetStateOn(deniedTree, 'A', 'item')).toMatchObject({ kind: 'refused', source: 'tree', refusal: { outcome: 'forbidden' } });
+
+    const fallback = nextTargetTracks(start(), { contextKey: 'A', axis: 'equipment', tree: okTree, pivot: overPivot });
+    expect(targetStateOn(fallback, 'A', 'equipment')).toEqual({ kind: 'ok', source: 'tree', equipment: accepted, identity });
+
+    const timedOutTree = nextTargetTracks(start(), { contextKey: 'A', axis: 'equipment', tree: retryableAnswer, pivot: okPivot });
+    expect(targetStateOn(timedOutTree, 'A', 'equipment')).toMatchObject({ kind: 'ok', source: 'pivot' });
+    expect(targetStateOn(timedOutTree, 'A', 'item')).toMatchObject({ kind: 'refused', source: 'tree', response: retryableAnswer });
+  });
+
+  it('reads as pending under another Context on either axis and returns the same tracks for an unchanged input', () => {
+    const input = { contextKey: 'A', axis: 'equipment' as const, tree: okTree, pivot: okPivot };
+    const settled = nextTargetTracks(start(), input);
+    expect(targetStateOn(settled, 'B', 'equipment')).toEqual({ kind: 'pending' });
+    expect(targetStateOn(settled, 'B', 'item')).toEqual({ kind: 'pending' });
+    expect(nextTargetTracks(settled, { ...input, tree: answer('ok', [...accepted]), pivot: answer('ok', [...pivotAccepted]) })).toBe(settled);
+
+    const moved = nextTargetTracks(settled, { contextKey: 'B', axis: 'item', tree: null, pivot: null });
+    expect(targetStateOn(moved, 'B', 'item')).toEqual({ kind: 'pending' });
+    expect(targetStateOn(moved, 'B', 'equipment')).toEqual({ kind: 'pending' });
+  });
+});
+
+describe('Page keys are checked against the list of the axis own query only', () => {
+  const treeList: TargetState = { kind: 'ok', source: 'tree', equipment: accepted, identity };
+  const pivotList: TargetState = { kind: 'ok', source: 'pivot', equipment: pivotAccepted, identity: JSON.stringify([...pivotAccepted].sort()) };
+
+  it('gives the tree list on the item axis and the pivot list on the equipment axis', () => {
+    expect(membershipEquipment(treeList, 'item')).toBe(accepted);
+    expect(membershipEquipment(pivotList, 'equipment')).toBe(pivotAccepted);
+    expect(membershipEquipment({ kind: 'too_few', source: 'pivot', equipment: [first] }, 'equipment')).toEqual([first]);
+  });
+
+  it('gives no list from the other query: a tree list kept on the equipment axis, a pivot list on the item axis, or no answer', () => {
+    expect(membershipEquipment(treeList, 'equipment')).toEqual([]);
+    expect(membershipEquipment(pivotList, 'item')).toEqual([]);
+    expect(membershipEquipment({ kind: 'pending' }, 'item')).toEqual([]);
+    expect(membershipEquipment(refused.state, 'item')).toEqual([]);
+  });
+});
+
+describe('A refusal rejects page keys only as the answer of the axis own query to this request', () => {
+  const rejection = (): MatrixAnswer => ({ ...answer('error'), message: 'Reference equipment is outside the applied context' });
+  const rejected = { outcome: 'error', message: 'Reference equipment is outside the applied context' };
+
+  it('returns the pivot refusal on the equipment axis for its own request only', () => {
+    const { state } = nextTargetState(pending, { contextKey: 'A', axis: 'equipment', tree: null, pivot: rejection(), request: 'ref=ETCH0125' });
+    expect(refusalOf(state, 'equipment', 'ref=ETCH0125')).toMatchObject(rejected);
+    expect(refusalOf(state, 'equipment', 'ref=ETCH0227')).toBeNull();
+    expect(refusalOf(state, 'item', 'ref=ETCH0125')).toBeNull();
+  });
+
+  it('returns the tree refusal on the item axis, and not on the equipment axis where the pivot answers the link', () => {
+    const { state } = nextTargetState(pending, { contextKey: 'A', axis: 'item', tree: rejection(), pivot: null, request: 'ref=ETCH0125' });
+    expect(refusalOf(state, 'item', 'ref=ETCH0125')).toMatchObject(rejected);
+    expect(refusalOf(state, 'item', 'ref=ETCH0227')).toBeNull();
+    expect(refusalOf(state, 'equipment', 'ref=ETCH0125')).toBeNull();
+  });
+
+  it('returns the unit cap refusal of its request, and nothing for a refusal without a request, a unit list or no answer', () => {
+    const { state } = nextTargetState(pending, { contextKey: 'A', axis: 'item', tree: tooLargeAnswer, pivot: null, request: 'one' });
+    expect(refusalOf(state, 'item', 'one')).toMatchObject({ outcome: 'too_large' });
+    expect(refusalOf(refused.state, 'item', 'one')).toBeNull();
+    expect(refusalOf(ready.state, 'item', 'one')).toBeNull();
+    expect(refusalOf(pending.state, 'item', 'one')).toBeNull();
   });
 });

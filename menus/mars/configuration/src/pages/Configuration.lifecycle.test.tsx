@@ -2712,4 +2712,197 @@ describe('Configuration target state rewrite', () => {
     expect(host.textContent).not.toContain(KEY_WARNING);
     expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(0);
   });
+
+  it('FB1 reads nothing from the pivot state on the first commit of an item-axis link, and a settled tree carries the trends across the switch', async () => {
+    openTrend(true);
+    registerLentPanel('hw-time/trend', SourceTrend);
+    const heldTree = delayedAnswer();
+    let treeHeld = true;
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) return treeHeld ? heldTree.promise : ok(windowPage(params as TreeParams, 3, treeUnits));
+      if (endpoint === configurationPivotEndpoint.id) return pivot(params, treeUnits);
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      if (endpoint === configurationLendingEndpoint.id) return ok(lendingFixture(params as LendingParams));
+      return providedSource();
+    });
+    await render(menuQuery);
+    await awaitHistory();
+    await vi.waitFor(() => expect(sourceResult(liveSlot)).toBe('linked motion'));
+    menuQuery.mockClear();
+
+    // One navigation turns the pivot off and names another history and HW Time item; the tree has not answered.
+    const nextItem = 'cfg-000001';
+    const itemLink = new URL(window.location.href);
+    itemLink.searchParams.delete('axis');
+    itemLink.searchParams.set('trendItem', nextItem);
+    await act(async () => platform.navigate(itemLink.pathname + itemLink.search));
+    await settleQueries();
+    expect(menuQuery.mock.calls.map(([request]) => request.endpoint)).toEqual([]);
+    expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeTruthy();
+    expect(hwTimeSlot(liveSlot)).toBeNull();
+
+    treeHeld = false;
+    await act(async () => heldTree.resolve(ok(windowPage({ offset: 0 } as TreeParams, 3, treeUnits))));
+    await awaitHistory();
+    await vi.waitFor(() => expect(sourceResult(liveSlot)).toBe('linked motion'));
+    expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId: nextItem, equipment: treeUnits }]);
+    expect(calls(menuQuery, configurationLendingEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId: nextItem }]);
+
+    // With both queries settled on one unit set, the switch back to the item axis reads the tree's state in the same
+    // render: no trend gate closes, so nothing is read again.
+    await act(async () => platform.setPage({ axis: 'equipment' }));
+    await vi.waitFor(() => expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(1));
+    await settleQueries();
+    menuQuery.mockClear();
+    await act(async () => platform.setPage({ axis: null }));
+    await settleQueries();
+    expect(menuQuery.mock.calls.map(([request]) => request.endpoint)).toEqual([]);
+    expect(trendPanel()?.querySelector('[data-lane-scroll]')).toBeTruthy();
+    expect(sourceResult(liveSlot)).toBe('linked motion');
+  });
+
+  it('FB1 asks the history of a new item once with the tree units, never with the units of the pivot the link turns off', async () => {
+    openTrend(true);
+    // The two endpoints disagree on the set (the R4.2 fixture), so a read from the pivot's state shows in the request.
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) return ok(windowPage(params as TreeParams, 3, treeUnits));
+      if (endpoint === configurationPivotEndpoint.id) return pivot(params, pivotUnits);
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await awaitHistory();
+    expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId, equipment: pivotUnits }]);
+    menuQuery.mockClear();
+
+    const nextItem = 'cfg-000001';
+    const itemLink = new URL(window.location.href);
+    itemLink.searchParams.delete('axis');
+    itemLink.searchParams.set('trendItem', nextItem);
+    await act(async () => platform.navigate(itemLink.pathname + itemLink.search));
+    await awaitHistory();
+    await settleQueries();
+    expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId: nextItem, equipment: treeUnits }]);
+    expect(calls(menuQuery, configurationLendingEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId: nextItem }]);
+    expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(0);
+  });
+
+  it.each([
+    { key: 'ref', keys: 'mode=reference&ref=PHOTO0107', asked: { ref: 'PHOTO0107' } },
+    // Reference mode pins the first pivot unit, so its row shows whatever the table window renders in jsdom.
+    { key: 'filter', keys: 'mode=reference&filter=value.PHOTO0107.number%3Agt%3A0', asked: { filters: [expect.anything()] } },
+  ])('FB2 lets the pivot answer an equipment-axis link whose $key names a unit outside the tree list kept from the item axis', async ({ keys, asked }) => {
+    // The two endpoints disagree on the set (the R4.2 fixture): PHOTO0107 is in the pivot's list only.
+    const menuQuery = vi.fn(async ({ endpoint, params }: Request): Promise<ApiResponse<unknown>> =>
+      endpoint === configurationPivotEndpoint.id ? pivot(params, pivotUnits) : ok(windowPage(params as TreeParams, 3, treeUnits)));
+    await render(menuQuery);
+    await vi.waitFor(() => expect(host.querySelector(`[data-matrix-column="${treeUnits[0]}"]`)).not.toBeNull());
+    menuQuery.mockClear();
+
+    const link = new URL(window.location.href);
+    link.searchParams.set('axis', 'equipment');
+    for (const [name, value] of new URLSearchParams(keys)) link.searchParams.set(name, value);
+    await act(async () => platform.navigate(link.pathname + link.search));
+    await vi.waitFor(() => expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(1));
+    await vi.waitFor(() => expect(host.querySelector('[role="grid"]')?.textContent).toContain(pivotUnits[0]));
+    await settleQueries();
+    expect(host.textContent).not.toContain(KEY_WARNING);
+    expect(calls(menuQuery, configurationPivotEndpoint.id).map(([request]) => request.params)).toEqual([expect.objectContaining(asked)]);
+  });
+
+  it.each([
+    { key: 'ref', keys: 'mode=reference&ref=PHOTO0108', outside: REF_OUTSIDE_CONTEXT },
+    { key: 'filter', keys: 'filter=value.PHOTO0108.number%3Agt%3A0', outside: null },
+  ])('FB3 does not carry the pivot rejection of a $key to the item axis, and the pivot answers again on the way back', async ({ keys, outside }) => {
+    const message = outside ?? (await import('../endpoints')).FILTER_OUTSIDE_CONTEXT;
+    const equipmentLink = new URL(window.location.href);
+    equipmentLink.searchParams.set('axis', 'equipment');
+    for (const [name, value] of new URLSearchParams(keys)) equipmentLink.searchParams.set(name, value);
+    window.history.replaceState(null, '', equipmentLink);
+    // The pivot rejects the key and the tree accepts it.
+    const menuQuery = vi.fn(async ({ endpoint, params }: Request): Promise<ApiResponse<unknown>> => endpoint === configurationPivotEndpoint.id
+      ? { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'outside-context', message }
+      : ok(windowPage(params as TreeParams, 3, treeUnits)));
+    await render(menuQuery);
+    await vi.waitFor(() => expect(host.textContent).toContain(KEY_WARNING));
+    menuQuery.mockClear();
+
+    const itemLink = new URL(equipmentLink);
+    itemLink.searchParams.delete('axis');
+    await act(async () => platform.navigate(itemLink.pathname + itemLink.search));
+    await vi.waitFor(() => expect(host.querySelector(`[data-matrix-column="${treeUnits[0]}"]`)).not.toBeNull());
+    await settleQueries();
+    expect(host.textContent).not.toContain(KEY_WARNING);
+    expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(0);
+
+    // Back on the equipment axis the rejection comes from the pivot's own answer to this request, asked again.
+    menuQuery.mockClear();
+    await act(async () => platform.navigate(equipmentLink.pathname + equipmentLink.search));
+    await vi.waitFor(() => expect(host.textContent).toContain(KEY_WARNING));
+    expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(1);
+  });
+
+  it.each([
+    { key: 'ref', keys: 'mode=reference&ref=PHOTO0107', outside: REF_OUTSIDE_CONTEXT, asked: { ref: 'PHOTO0107' } },
+    { key: 'filter', keys: 'mode=reference&filter=value.PHOTO0107.number%3Agt%3A0', outside: null, asked: { filters: [expect.anything()] } },
+  ])('FB3 does not carry the tree rejection of a $key to the equipment axis: the pivot answers the link', async ({ keys, outside, asked }) => {
+    const message = outside ?? (await import('../endpoints')).FILTER_OUTSIDE_CONTEXT;
+    const itemLink = new URL(window.location.href);
+    for (const [name, value] of new URLSearchParams(keys)) itemLink.searchParams.set(name, value);
+    window.history.replaceState(null, '', itemLink);
+    // The tree rejects the key and the pivot accepts it: PHOTO0107 is in the pivot's list only.
+    const menuQuery = vi.fn(async ({ endpoint, params }: Request): Promise<ApiResponse<unknown>> => endpoint === configurationPivotEndpoint.id
+      ? pivot(params, pivotUnits)
+      : { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'outside-context', message });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(host.textContent).toContain(KEY_WARNING));
+    expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(0);
+    menuQuery.mockClear();
+
+    const equipmentLink = new URL(itemLink);
+    equipmentLink.searchParams.set('axis', 'equipment');
+    await act(async () => platform.navigate(equipmentLink.pathname + equipmentLink.search));
+    await vi.waitFor(() => expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(1));
+    await vi.waitFor(() => expect(host.querySelector('[role="grid"]')?.textContent).toContain(pivotUnits[0]));
+    await settleQueries();
+    expect(host.textContent).not.toContain(KEY_WARNING);
+    expect(calls(menuQuery, configurationPivotEndpoint.id).map(([request]) => request.params)).toEqual([expect.objectContaining(asked)]);
+  });
+
+  it('FB sweep: a pivot state does not come back after the pivot was off while the matrix was not mounted', async () => {
+    openTrend(true);
+    const reopenedPivot = delayedAnswer();
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === configurationTreeEndpoint.id) return ok(windowPage(params as TreeParams, 3, treeUnits));
+      if (endpoint === configurationPivotEndpoint.id) return (params as TreeParams).q ? reopenedPivot.promise : { ...ok(null), outcome: 'forbidden' };
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await vi.waitFor(() => expect(trendPanel()?.textContent).toContain(DENIED));
+
+    // An item-axis link with an invalid page key: the warning replaces the workspace, so the matrix dispatches nothing.
+    const invalidLink = new URL(window.location.href);
+    invalidLink.searchParams.delete('axis');
+    invalidLink.searchParams.set('status', 'unknown-status');
+    await act(async () => platform.navigate(invalidLink.pathname + invalidLink.search));
+    await vi.waitFor(() => expect(host.textContent).toContain(KEY_WARNING));
+    menuQuery.mockClear();
+
+    // Back on the equipment axis with another search: the pivot is asked anew and held.
+    const equipmentLink = new URL(window.location.href);
+    equipmentLink.searchParams.set('axis', 'equipment');
+    equipmentLink.searchParams.set('status', 'all');
+    equipmentLink.searchParams.set('q', 'again');
+    await act(async () => platform.navigate(equipmentLink.pathname + equipmentLink.search));
+    await vi.waitFor(() => expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(1));
+    // The tree answered under this Context and is on: its state carries the trend while the pivot starts.
+    await awaitHistory();
+    expect(host.textContent).not.toContain(DENIED);
+    expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params)).toEqual([{ itemId, equipment: treeUnits }]);
+
+    await act(async () => reopenedPivot.resolve(pivot({ offset: 0, q: 'again' }, pivotUnits)));
+    await vi.waitFor(() => expect(calls(menuQuery, configurationHistoryEndpoint.id).map(([request]) => request.params))
+      .toEqual([{ itemId, equipment: treeUnits }, { itemId, equipment: pivotUnits }]));
+  });
 });

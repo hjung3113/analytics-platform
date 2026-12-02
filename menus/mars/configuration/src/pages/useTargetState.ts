@@ -1,15 +1,14 @@
 import { useLayoutEffect, useReducer } from 'react';
-import { nextTargetState, PENDING_TARGET, type TargetAxis } from './target-state';
+import { nextTargetTracks, pendingTargetTracks, targetStateOn, type TargetAxis } from './target-state';
 
 export function useTargetState(contextKey: string, axis: TargetAxis) {
-  const [target, dispatch] = useReducer(nextTargetState, { contextKey, state: PENDING_TARGET });
-  // The matrix dispatches its answers, but it is not mounted while a page key is rejected, and the page-key check itself
-  // reads this state. An input without answers still drops a state whose source the current axis turned off, so the page
-  // cannot stay on it. The matrix's layout effect runs first; after its dispatch this one changes nothing.
+  const [tracks, dispatch] = useReducer(nextTargetTracks, contextKey, pendingTargetTracks);
+  // The matrix dispatches its answers, but it is not mounted while a page key is rejected. An input without answers still
+  // moves the tracks to the current Context and axis, so a pivot state ends when the pivot goes off even then, and does
+  // not come back when the axis returns. The matrix's layout effect runs first; after its dispatch this one changes nothing.
   useLayoutEffect(() => {
     dispatch({ contextKey, axis, tree: null, pivot: null });
   }, [contextKey, axis]);
-  // Consumers render before the matrix can dispatch an answer for the new Context.
-  const state = target.contextKey === contextKey ? target.state : PENDING_TARGET;
-  return { state, dispatch };
+  // Read per axis and per Context at render: no consumer sees a state from a source that is off, or from another Context.
+  return { state: targetStateOn(tracks, contextKey, axis), dispatch };
 }

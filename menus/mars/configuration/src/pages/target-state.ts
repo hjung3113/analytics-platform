@@ -5,7 +5,7 @@ export type TargetAxis = 'item' | 'equipment';
 export type TargetSource = 'tree' | 'pivot';
 export type MatrixAnswer = ApiResponse<{ equipment: readonly string[] } | { over: true }> | null | undefined;
 
-type Refusal = Pick<ApiResponse<unknown>, 'outcome' | 'message' | 'correlationId' | 'recovery'>;
+export type Refusal = Pick<ApiResponse<unknown>, 'outcome' | 'message' | 'correlationId' | 'recovery'>;
 
 /**
  * Evidence identity of a refusal: which reply it is, beyond its values.
@@ -81,6 +81,26 @@ export function selectTargetSource(axis: TargetAxis, tree: MatrixAnswer, pivot: 
 
 export function targetEquipment(state: TargetState): readonly string[] {
   return state.kind === 'ok' || state.kind === 'too_few' ? state.equipment : NO_EQUIPMENT;
+}
+
+/**
+ * The query whose matrix the axis shows. It alone is evidence for the page keys of a link on that axis: which units the
+ * link may name, and whether its request was rejected. The tree's state kept on the equipment axis (while the pivot
+ * starts, or as the over-limit fallback) drives the trends, but it does not say what the pivot accepts.
+ */
+function axisSource(axis: TargetAxis): TargetSource {
+  return axis === 'equipment' ? 'pivot' : 'tree';
+}
+
+/** The unit list that page keys are checked against before their request is answered: only the axis's own query's list. */
+export function membershipEquipment(state: TargetState, axis: TargetAxis): readonly string[] {
+  return state.kind !== 'pending' && state.source === axisSource(axis) ? targetEquipment(state) : NO_EQUIPMENT;
+}
+
+/** The refusal that rejects this request's page keys: only the axis's own query's refusal of this very request. */
+export function refusalOf(state: TargetState, axis: TargetAxis, request: string): Refusal | null {
+  if (state.kind !== 'refused' && state.kind !== 'too_large') return null;
+  return state.source === axisSource(axis) && state.evidence.request === request ? state.refusal : null;
 }
 
 function stableRecovery(recovery: Refusal['recovery']) {
@@ -169,4 +189,29 @@ export function nextTargetState(previous: Keyed<TargetState>, { contextKey, axis
       ? { kind, source, equipment, identity: JSON.stringify([...equipment].sort()) }
       : { kind, source, equipment },
   };
+}
+
+/**
+ * The page's state per axis, so a consumer reads the right one in the very render that changes the axis, before any
+ * dispatch. `tree` is the item axis's state: the tree alone, followed on both axes because the tree is on for both.
+ * `equipment` is the equipment axis's state under the selection rule. While the axis is `item` it follows `tree`: the
+ * equipment axis starts from the tree's state, and a pivot state ends as soon as the pivot is off.
+ */
+export type TargetTracks = { tree: Keyed<TargetState>; equipment: Keyed<TargetState> };
+
+export function pendingTargetTracks(contextKey: string): TargetTracks {
+  const pending: Keyed<TargetState> = { contextKey, state: PENDING_TARGET };
+  return { tree: pending, equipment: pending };
+}
+
+export function nextTargetTracks(tracks: TargetTracks, input: TargetInput): TargetTracks {
+  const tree = nextTargetState(tracks.tree, { ...input, axis: 'item' });
+  const equipment = input.axis === 'equipment' ? nextTargetState(tracks.equipment, input) : tree;
+  return tree === tracks.tree && equipment === tracks.equipment ? tracks : { tree, equipment };
+}
+
+/** The axis's state under this Context identity. Another Context reads as pending: consumers render before a dispatch. */
+export function targetStateOn(tracks: TargetTracks, contextKey: string, axis: TargetAxis): TargetState {
+  const track = axis === 'equipment' ? tracks.equipment : tracks.tree;
+  return track.contextKey === contextKey ? track.state : PENDING_TARGET;
 }
