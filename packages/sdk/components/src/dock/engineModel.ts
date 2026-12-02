@@ -5,6 +5,8 @@
  */
 import { canonicalDockTree, clampFloatingPanel, type DockNode, type DockFloatingPanel } from './schema';
 
+export { equalDockTrees as sameDockTree } from './schema';
+
 export type EngineLeaf = { type: 'leaf'; data: { id: string; views: string[]; activeView: string }; size: number };
 export type EngineBranch = { type: 'branch'; data: EngineNode[]; size: number };
 export type EngineNode = EngineLeaf | EngineBranch;
@@ -79,18 +81,6 @@ export function fromEngineLayout(json: { grid: { root: EngineBranch; orientation
   const rootDir = json.grid.orientation === 'VERTICAL' ? 'column' : 'row';
   const floating = (json.floatingGroups ?? []).flatMap(group => group.data.views.map(panelId => ({ panelId, x: group.position.left, y: group.position.top, width: group.position.width, height: group.position.height })));
   return { tree: canonicalDockTree(read(json.grid.root, rootDir)), measured, floating };
-}
-
-/** Same structure, same tab order and active tabs; sizes compared only when `sizes` is set, within `tolerance` points. */
-export function sameDockTree(a: DockNode, b: DockNode, options: { sizes: boolean; tolerance?: number; ignoreActive?: boolean }): boolean {
-  const tolerance = options.tolerance ?? 0.5;
-  if (a.type === 'group') {
-    return b.type === 'group' && (options.ignoreActive || a.active === b.active)
-      && a.panels.length === b.panels.length && a.panels.every((id, index) => id === b.panels[index]);
-  }
-  if (b.type !== 'branch' || a.dir !== b.dir || a.children.length !== b.children.length) return false;
-  if (options.sizes && a.sizes.some((size, index) => Math.abs(size - b.sizes[index]!) > tolerance)) return false;
-  return a.children.every((child, index) => sameDockTree(child, b.children[index]!, options));
 }
 
 const equalShares = (count: number): number[] => {

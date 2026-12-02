@@ -1015,7 +1015,7 @@ describe('#3451 kept placement', () => {
       + Array.from({ length: depth }, (_, index) => `,${JSON.stringify(leaf(`n-${index}`))}]}`).join('');
     const base = saved(row([65, 35], leaf('trend'), leaf('b')), { d: 'trend' });
     const raw = JSON.stringify(base).slice(0, -1)
-      + `,"keptPlacements":[{"snapshot":{"type":"branch","dir":"row","sizes":[50,50],"children":[${JSON.stringify(leaf('trend'))},${deep}]},"absent":["d"]}]}`;
+      + `,"keptPlacements":[{"snapshot":{"type":"branch","dir":"row","sizes":[50,50],"children":[${JSON.stringify(leaf('trend'))},${deep}]},"absent":["d"],"outside":[]}]}`;
     const current = stage('trend', 'b', 'd');
     const loaded = reader === 'URL'
       ? readWorkspaceState('workspace', current, { getItem: () => raw, setItem: () => {} })!
@@ -1030,6 +1030,7 @@ describe('#3451 kept placement', () => {
       keptPlacements: [{
         snapshot: row([1e-20, 100 - 1e-20], leaf('trend'), leaf('d')),
         absent: ['d'],
+        outside: ['a', 'other'],
       }],
     } as unknown as WorkspaceState;
     const loaded = read(raw, stage('trend', 'a', 'other', 'd'));
@@ -1043,9 +1044,11 @@ describe('#3451 kept placement', () => {
       keptPlacements: [{
         snapshot: row([40, 40, 20], leaf('trend'), leaf('b'), leaf('d')),
         absent: ['d'],
+        outside: [],
       }, {
         snapshot: row([50, 50], leaf('b'), leaf('e')),
         absent: ['e'],
+        outside: ['trend'],
       }],
     } as unknown as WorkspaceState;
     const loaded = read(raw, stage('trend', 'b', 'd', 'e'));
@@ -1115,12 +1118,14 @@ describe('#3451 kept placement', () => {
     const purgedSole = purgePanelPlacement(awaySole, 'x');
     const afterDelete = read(purgedSole, stage('trend'));
     const reused = { ...afterDelete, layout: row([50, 50], leaf('trend'), leaf('x')) };
-    expect(read(reused, { ...stage('trend', 'x', 'd'), below: ['d'] }).layout).toEqual(column([50, 50], row([50, 50], leaf('trend'), leaf('x')), leaf('d')));
+    // Reusing x leaves d's tab fallback in force, including when d declares a bottom row.
+    expect(read(reused, { ...stage('trend', 'x', 'd'), below: ['d'] }).layout).toEqual(row([50, 50], leaf('trend', 'd'), leaf('x')));
   });
-  const fixtureSplit = (anchor: string, panel: string, dir: 'row' | 'column' = 'row') => ({
+  const fixtureSplit = (anchor: string, panel: string, outside: string[], dir: 'row' | 'column' = 'row') => ({
     snapshot: branch(dir, [50, 50], leaf(anchor), leaf(panel)),
     absent: [panel],
     recipient: anchor,
+    outside,
   } satisfies NonNullable<WorkspaceState['keptPlacements']>[number]);
 
   const returnOrders = readers.flatMap(([reader, read]) =>
@@ -1144,7 +1149,8 @@ describe('#3451 kept placement', () => {
         column([80, 20], row([20, 20, 20, 20, 20], leaf('trend'), leaf('x'), leaf('d'), leaf('b'), leaf('e')), row(uAnchors.map(() => 100 / 15), ...uAnchors.map(u => leaf(u)))),
         { ...Object.fromEntries(oldIds.map((id, i) => [id, uAnchors[i]!])), d: 'x', b: 'e' },
       ),
-      keptPlacements: oldIds.map((id, i) => fixtureSplit(uAnchors[i]!, id, 'column')),
+      keptPlacements: oldIds.map((id, i) => fixtureSplit(uAnchors[i]!, id,
+        ['trend', 'x', 'e', ...uAnchors.filter((_, at) => at !== i)], 'column')),
     } as WorkspaceState;
     const awayDistinct = read(withDistinct, stage('trend', 'x', 'e', ...uAnchors));
     expect(awayDistinct.keptPlacements).toHaveLength(16);
@@ -1162,7 +1168,8 @@ describe('#3451 kept placement', () => {
       keptPlacements: [{
         snapshot: row([40, 20, 40], leaf('trend'), leaf('b'), leaf('d')),
         absent: ['d'],
-      }, fixtureSplit('x', 'e', 'column')],
+        outside: [],
+      }, fixtureSplit('x', 'e', ['trend', 'b'], 'column')],
     } as WorkspaceState;
     expect(read(raw, stage('trend', 'x', 'b', 'd', 'e')).layout)
       .toEqual(row([65, 20, 15], leaf('trend', 'd'), column([50, 50], leaf('x'), leaf('e')), leaf('b')));
@@ -1172,7 +1179,7 @@ describe('#3451 kept placement', () => {
     const ids = Array.from({ length: 16 }, (_, index) => `item-${index}`);
     const raw = {
       ...saved(leaf('trend'), Object.fromEntries([...ids, 'malformed'].map(id => [id, 'trend']))),
-      keptPlacements: [...ids.map(id => fixtureSplit('trend', id)), { ...fixtureSplit('trend', 'malformed'), absent: [] }],
+      keptPlacements: [...ids.map(id => fixtureSplit('trend', id, [])), { ...fixtureSplit('trend', 'malformed', []), absent: [] }],
     } as unknown as WorkspaceState;
     expect(read(raw, stage('trend', ids[0]!)).layout).toEqual(row([50, 50], leaf('trend'), leaf(ids[0]!)));
   });
@@ -1183,7 +1190,8 @@ describe('#3451 kept placement', () => {
       keptPlacements: [{
         snapshot: row([40, 20, 40], leaf('trend'), leaf('b'), leaf('d')),
         absent: ['d'],
-      }, fixtureSplit('trend', 'd')],
+        outside: [],
+      }, fixtureSplit('trend', 'd', ['b'])],
     } as WorkspaceState;
     expect(read(raw, stage('trend', 'b', 'd')).layout).toEqual(row([35, 32.5, 32.5], leaf('b'), leaf('trend'), leaf('d')));
   });
