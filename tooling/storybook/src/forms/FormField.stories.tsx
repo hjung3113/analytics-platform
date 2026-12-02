@@ -51,7 +51,7 @@ export const Labels: Story = {
 // One equipment ID per line; at most 4 lines.
 const rule = (line: string) => (isEquipmentId(line.trim()) ? null : '설비 ID는 영문·숫자 10자 이내여야 합니다.');
 function BulkIds() {
-  // `EQ_0408` breaks the contract rule; `EQ04O8` is not equipment-like at all. Both stay invalid.
+  // `EQ_0408` breaks the contract rule (`_`), so line 3 shows the format error; the other lines are valid ids.
   const [text, setText] = useState('EQ0142\nEQ14\nEQ_0408\nEQ04O8\nEQ0604');
   const errors = validateLines(text, rule, { maxLines: 4, maxLinesMessage: '최대 4행까지 입력할 수 있습니다.' });
   // The list is a <ul>, so it sits after the field and joins the input's description through `describedBy`.

@@ -88,6 +88,14 @@ describe('jobs on the last representable day keep exact intervals', () => {
     }
   });
 
+  it('leaves the anchor of a job dropped past the last instant missing instead of handing it to a later job', () => {
+    // PHOTO0103 on 9999-12-31: rank 62 would end after 23:59:59 and is not emitted; rank 63 starts at 23:34:58 and ends in range.
+    const equipment = EQUIPMENT.find(row => row.equipmentId === 'PHOTO0103');
+    if (!equipment) throw new Error('PHOTO0103 missing from the mock inventory');
+    expect(findJobByAnchor(equipment, '3652058062')).toBeNull();
+    expect(findJobByAnchor(equipment, '3652058063')?.startedAt).toBe('9999-12-31T23:34:58');
+  });
+
   it('iterates a period that ends on the terminal day without throwing', () => {
     expect(() => jobsInPeriod(EQUIPMENT.slice(0, 2), '9999-12-31', '9999-12-31T23:59:59')).not.toThrow();
   });
