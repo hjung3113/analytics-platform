@@ -128,7 +128,7 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
     focusHandoff.current = false;
     return held;
   };
-  return <div data-workspace-group-actions className="flex shrink-0 items-center gap-1 pr-1">
+  return <div data-workspace-group-actions data-workspace-float-controls={edgeActions?.overlay?.position ? '' : undefined} className="flex shrink-0 items-center gap-1 pr-1">
     <div ref={signal} className="contents" />
     {pin && !maximized && <Button type="button" variant={pin.pinned ? 'secondary' : 'ghost'} size="icon-sm" className={ICON} data-workspace-pin aria-label={pinLabel} title={pin.pinned ? m('panelPinned', { title }) : pinLabel} aria-pressed={pin.pinned} onClick={pin.onToggle}>
       <Pin className={pin.pinned ? 'size-3.5 fill-current' : 'size-3.5'} aria-hidden />

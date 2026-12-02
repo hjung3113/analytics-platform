@@ -15,10 +15,12 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { hashToken } from '../../api-tokens/token-format.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
 import { lifecycleSuiteResults } from '../suite-result-read-port.js';
 import { defined } from '../../../test-support/defined.js';
+import { afterLockWait } from './vf-test-locks.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -767,6 +769,63 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
       await expect(app_("update log_lifecycle.queue_settings set opinion_scale = '{\"grades\":[],\"marks\":[]}'::jsonb where workspace_id = $1", [WORKSPACE_ID])).resolves.toBeDefined();
       await expect(sql("update log_lifecycle.queue_settings set opinion_scale = '{\"grades\":[1],\"marks\":5}'::jsonb where workspace_id = $1", [WORKSPACE_ID])).rejects.toThrow(/opinion_scale_check/);
       await setScale(SCALE);
+    });
+  });
+
+  // #3431: the write re-judges the worker token after the attempt-row wait; the Round owner is re-judged by `lockRequest`.
+  describe('re-check after the lock wait (#3431)', () => {
+    beforeAll(async () => setScale(SCALE));
+    const rowLock = (table: string, column: string, id: string) => [`select 1 from ${table} where ${column} = $1 for update`, [id]] as const;
+    const written = async (requestId: string, attemptId: string) => ({ opinions: await opinionRows(attemptId), audit: await audit(requestId) });
+
+    it('a token revoked while the write waits for the attempt row is 401 and stores nothing', async () => {
+      const s = await succeeded();
+      const token = await issueServiceToken(systemA, ['validation.worker']);
+      const before = await written(s.requestId, s.attemptId);
+      const res = await afterLockWait(
+        migrate.pool,
+        rowLock('log_lifecycle.execution_attempt', 'id', s.attemptId),
+        () => write(s.requestId, { submissionId: 'r1', opinions: [item()] }, 1, token),
+        () => sql('update core.api_tokens set revoked_at = now() where secret_hash = $1', [hashToken(token)]),
+      );
+      expect(res.statusCode, res.body).toBe(401);
+      expect(res.json().code).toBe('auth.token_invalid');
+      expect(await written(s.requestId, s.attemptId)).toEqual(before);
+    });
+
+    // Characterization (passes without #3431): the hide is seen after the request-row wait.
+    it('a Round hidden while the write waits for the request row is 404 and stores nothing', async () => {
+      const s = await succeeded();
+      const modelId = (await sql('select p.model_id from log_lifecycle.validation_round r join log_lifecycle.development_project p on p.id = r.project_id where r.id = $1', [s.roundId])).rows[0].model_id as string;
+      const before = await written(s.requestId, s.attemptId);
+      const res = await afterLockWait(
+        migrate.pool,
+        rowLock('log_lifecycle.execution_request', 'id', s.requestId),
+        () => write(s.requestId, { submissionId: 'h1', opinions: [item()] }),
+        () => sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]),
+      );
+      expect(res.statusCode, res.body).toBe(404);
+      expect(res.json().code).toBe('not_found.record');
+      expect(await written(s.requestId, s.attemptId)).toEqual(before);
+    });
+
+    it('F1: a write waiting on the worker actor row (opinion insert) is 401 when the token is revoked meanwhile', async () => {
+      const s = await succeeded();
+      const actorId = (
+        await sql(`insert into core.actors (workspace_id, external_id, email, display_name, role_level, actor_type) values ($1,$2,$3,$2,'user','system') returning id`, [WORKSPACE_ID, `${TAG}-sys-f1`, `${TAG}-sys-f1@local`])
+      ).rows[0].id as string;
+      actorIds.push(actorId);
+      const token = await issueServiceToken(actorId, ['validation.worker']);
+      const before = await written(s.requestId, s.attemptId);
+      const res = await afterLockWait(
+        migrate.pool,
+        rowLock('core.actors', 'id', actorId),
+        () => write(s.requestId, { submissionId: 'f1', opinions: [item()] }, 1, token),
+        () => sql('update core.api_tokens set revoked_at = now() where secret_hash = $1', [hashToken(token)]),
+      );
+      expect(res.statusCode, res.body).toBe(401);
+      expect(res.json().code).toBe('auth.token_invalid');
+      expect(await written(s.requestId, s.attemptId)).toEqual(before);
     });
   });
 });

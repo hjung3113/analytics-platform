@@ -1211,13 +1211,14 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     db: dbHandle.db,
     registry: menuRegistry,
     sessionVersionOf: menuSessionVersionOf,
+    tokenIsActive: apiTokenService.isActive,
   });
   // The validation request queue worker REST (#1445 d, ADR-0117): token-only, `validation.worker` scope.
   await app.register(workerRoutes, {
     prefix: VALIDATION_QUEUE_ROUTE_PREFIX,
     sessionService,
     workspaceId,
-    queue: createQueueService({ db: dbHandle.db, ...(opts.validationQueueClock ? { now: opts.validationQueueClock } : {}) }),
+    queue: createQueueService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive, ...(opts.validationQueueClock ? { now: opts.validationQueueClock } : {}) }),
     vfSnapshots: createVfReviewSnapshotService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive }),
     vfFollowups: createVfFollowupWorkerService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive }),
   });

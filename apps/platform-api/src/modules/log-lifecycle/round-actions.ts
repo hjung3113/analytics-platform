@@ -69,6 +69,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
   const roundOpen: MenuActionDeclaration = {
     spec: base('roundOpen', 'none'),
     authorize,
+    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('roundOpen', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
@@ -120,6 +121,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
   const roundClose: MenuActionDeclaration = {
     spec: base('roundClose', 'version'),
     authorize,
+    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('roundClose', input),
     async currentVersion(tx, actor, input) {
       const row = await lockRound(tx, actor.workspace_id, input.id as string, viewerOf(actor));
@@ -155,6 +157,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
   const roundEvidenceAttach: MenuActionDeclaration = {
     spec: base('roundEvidenceAttach', 'none'),
     authorize,
+    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('roundEvidenceAttach', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;

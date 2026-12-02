@@ -1,10 +1,10 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type SyntheticEvent } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PlatformLink, useEndpointRefreshEpoch, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useTimeNotation, type PageProps } from '@ap/kernel';
 import { defineEndpoint, type AuditEvent, type EndpointSpec, isAnswered } from '@ap/contracts';
 import { GATE_LABEL, STAGE_LABEL, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
-import { actions, endpoints, isUuid, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK } from '../endpoints';
+import { actions, endpoints, isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
 import { lifecycleMessages } from '../messages';
 import { timeInputIn } from './timeInput';
@@ -14,7 +14,7 @@ import { Button } from '@ap/ui';
 const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(['vendors', 'processes'].map(name => [name, defineEndpoint<Params, unknown>({ id: `logKnowledge.${name}`, menuId: 'log-knowledge-catalog', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { q: true, page: true, pageSize: true, sorting: true, filters: true } })]));
 
 /** Source excerpts/evidence states and human validation records (#1808 N3: issue bodies, threads, history, Round discussion, titles). */
-const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueThread', 'validationIssueHistory', 'roundDiscussion']);
+const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueThread', 'validationIssueHistory', 'roundDiscussion', 'vfReviewItems']);
 function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> {
   const { pageParam, route } = usePlatform();
   const listRead = name === 'models' && route?.menu.id === 'log-models';
@@ -25,19 +25,22 @@ function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> 
   ] } : params;
   const spec = endpoints[name] ?? lookupEndpoints[name];
   if (!spec) throw new Error(`Unknown lifecycle read: ${name}`);
-  // Protected reads run on a per-instance query (the #1815 A3 mechanism): each mount (drawer open, page, list) starts with no
-  // prior result and shows only what that instance itself received, so a cached body never outlives a close or a revoked
-  // right, also offline (a paused re-read of a shared key would show the old answer as `done`). Write invalidation still
-  // re-reads through the endpoint refresh epoch. Every other read stays on the shared menu query.
+  // Protected reads run on a per-instance query (the #1815 A3 mechanism): each mount (drawer open, page, list), endpoint
+  // refresh epoch (#3477) and retry keys a new query instance so a cached body never outlives a close, invalidation or
+  // revoked right — including when a refetch pauses offline (TanStack keeps `data` with `fetchStatus: 'paused'`).
+  // Every other read stays on the shared menu query.
   const gated = PROTECTED_READS.has(name);
   const shared = useMenuQuery(spec, projected, enabled && !gated);
   const { ready, fetch } = useMenuFetch(spec);
   const epoch = useEndpointRefreshEpoch(gated ? [spec.id] : []);
-  const own = usePlatformQuery(signal => fetch(projected, signal), { pageInputs: [spec.id, projected], enabled: enabled && gated && ready, refreshEpoch: epoch });
+  const [retryCount, setRetryCount] = useState(0);
+  const retryOwn = useCallback(() => setRetryCount(count => count + 1), []);
+  const own = usePlatformQuery(signal => fetch(projected, signal), { pageInputs: [spec.id, projected, epoch, retryCount], enabled: enabled && gated && ready });
   const query = gated ? own : shared;
   // Within one instance a re-read (retry, write refresh) never shows the prior answer either: a revoked right must not re-show it.
   const response = gated && query.status === 'refreshing' ? undefined : query.response;
-  return { status: response ? isAnswered(response.outcome) ? 'done' : 'error' : 'loading', completedAt: query.completedAt, data: response?.data as T | null, denied: response?.outcome === 'forbidden', retry: query.refetch };
+  const answered = response ? isAnswered(response.outcome) : false;
+  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: query.completedAt, data: response?.data as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
 }
 function useAction(name: string): Action {
   const spec = actions[name];
@@ -105,9 +108,17 @@ const ui: Presentation = {
   trust: (reasons, completedAt) => completedAt ? <DataTrustIndicator summary wrap showWithoutTrust trust={null} assessments={reasons.length ? [{ kind: 'coverage', state: 'unknown', reason: 'check_failed', detail: reasons.join(', ') }] : []} /> : null,
 };
 
+const adapterEpochs = new WeakMap<object, number>();
+let nextAdapterEpoch = 1;
+function adapterEpoch(adapter: object): number {
+  let id = adapterEpochs.get(adapter);
+  if (id === undefined) { id = nextAdapterEpoch++; adapterEpochs.set(adapter, id); }
+  return id;
+}
+
 export default function LifecyclePage({ params = {} }: PageProps) {
   const platform = usePlatform();
-  const { page, pageParam, setPage, navigate, linkTo, can, user, revision } = platform;
+  const { page, pageParam, setPage, navigate, linkTo, can, user, revision, adapter, returnOrigin } = platform;
   // Instants in the viewer's zone through the Kernel notation; `list` also takes the run window's zone for the server time (#2587).
   // The request-period inputs use the same zone as `list`: the Kernel default, the runtime zone.
   const notation = useTimeNotation();
@@ -125,9 +136,14 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   // The first session/revision this page instance saw; a later one means the screen was replaced under the user.
   const firstSession = useRef(`${user.id}:${revision}`);
   const replaced = firstSession.current !== `${user.id}:${revision}`;
-  const props = useMemo<ScreenProps>(() => ({ api, ui, state: Object.fromEntries(page), setState: patch => setPage(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v ?? null]))), actorId: user.id, canProject: can(PROJECT_MANAGE), canRound: can(ROUND_MANAGE), canGate: can(GATE_DECIDE), canContribute: can(ISSUE_CONTRIBUTE), canLink: can(ISSUE_LINK), selection: pageParam('request') ?? undefined, setSelection: id => setPage({ request: id ?? null }),
+  const sessionGeneration = `${adapterEpoch(adapter)}:${revision}:${user.id}`;
+  const origin = returnOrigin();
+  const originPath = origin.accepted ? new URL(origin.href, 'https://host.invalid').pathname : '';
+  const queueReturnHref = origin.accepted && /\/(?:log-my-queue|my-queue)$/u.test(originPath) ? origin.href : null;
+  const props = useMemo<ScreenProps>(() => ({ api, ui, state: Object.fromEntries(page), setState: patch => setPage(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v ?? null]))), actorId: user.id, sessionGeneration, workspaceId: 'default', canProject: can(PROJECT_MANAGE), canRound: can(ROUND_MANAGE), canGate: can(GATE_DECIDE), canContribute: can(ISSUE_CONTRIBUTE), canLink: can(ISSUE_LINK), selection: pageParam('request') ?? undefined, setSelection: id => setPage({ request: id ?? null }),
+    ...(queueReturnHref ? { QueueReturnLink: ({ children }) => <PlatformLink href={queueReturnHref}>{children}</PlatformLink> } : {}),
     // The RuleSet history of the validation rules menu (#1496); a registry without that menu shows the name without a link.
-    RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, can, pageParam, setPage, linkTo]);
+    RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, queueReturnHref, can, pageParam, setPage, linkTo]);
   const projectId = params.projectId;
   const roundId = params.roundId;
   const selection = pageParam('request');
@@ -142,9 +158,10 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     { key: 'state', label: { ko: '요청 상태', en: 'Request state' }, valid: v => ['queued','claimed','succeeded','failed','cancelled','expired'].includes(v) },
     { key: 'priority', label: { ko: '우선순위', en: 'Priority' }, valid: v => ['0','1','2'].includes(v) },
     { key: 'tab', label: { ko: '탭', en: 'Tab' }, valid: v => ['rounds','history'].includes(v) },
+    { key: 'vfItem', label: { ko: 'VF 검토 항목', en: 'VF review item' }, valid: isVfItemId },
     { key: 'diagnosticRule', label: lifecycleMessages.diagnosticRuleLabel, valid: isUuid },
     { key: 'diagnostic', label: lifecycleMessages.diagnosticLabel, valid: isDiagnosticSelection },
-    { key: 'view', label: { ko: '보기', en: 'View' }, valid: v => ['verify', 'diagnostics', 'source', 'discussion', 'history'].includes(v) },
+    { key: 'view', label: { ko: '보기', en: 'View' }, valid: v => ['verify', 'diagnostics', 'source', 'discussion', 'history', 'vf-review'].includes(v) },
     { key: 'sourceTab', label: { ko: '원본/시퀀스', en: 'Source tab' }, valid: v => v === 'raw' || v === 'sequence' },
     { key: 'sourceFocus', label: { ko: '근거 위치', en: 'Evidence location' }, valid: v => { const m = /^([1-9]\d{0,6}):([1-9]\d*)$/.exec(v); return !!m && Number.isSafeInteger(Number(m[2])); } },
     { key: 'sourceDrawer', label: { ko: '서랍', en: 'Drawer' }, valid: v => v === 'record' },

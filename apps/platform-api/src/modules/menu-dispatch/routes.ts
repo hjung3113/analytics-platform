@@ -23,7 +23,7 @@ import {
   installPlatformTransport,
   platformActorOf,
 } from '../platform-port/transport.js';
-import { createMenuActionEngine } from './action.js';
+import { type MenuActionEngineDeps, createMenuActionEngine } from './action.js';
 import { MenuUpstreamError } from './forwarder.js';
 import { judgeQueryShape, runQuery, unavailableSessionVersion, type QueryAnswer } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
@@ -41,6 +41,8 @@ export interface MenuDispatchRoutesOptions {
 
 export interface MenuActionRoutesOptions extends MenuDispatchRoutesOptions {
   db: Db;
+  /** The token judgment of the pre-commit check (#3431); required when a declaration has `authorizeAtCommit`. */
+  tokenIsActive?: MenuActionEngineDeps['tokenIsActive'];
 }
 
 export const menuQueryDispatchRoutes: FastifyPluginAsync<MenuDispatchRoutesOptions> = async (
@@ -117,7 +119,7 @@ export const menuActionRoutes: FastifyPluginAsync<MenuActionRoutesOptions> = asy
     workspaceId: opts.workspaceId,
   });
   const csrf = requireCsrf(opts.sessionService);
-  const engine = createMenuActionEngine({ db: opts.db, registry: opts.registry });
+  const engine = createMenuActionEngine({ db: opts.db, registry: opts.registry, ...(opts.tokenIsActive ? { tokenIsActive: opts.tokenIsActive } : {}) });
 
   // The session is loaded once, before the CSRF hook: a stale cookie never reaches the CSRF check.
   const authenticated = new WeakMap<FastifyRequest, LoadedSession>();

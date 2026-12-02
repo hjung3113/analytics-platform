@@ -21,8 +21,9 @@ export type MockEndpoint<P, T> = {
   /** Trust source shown in Data Trust; defaults like serve(). */
   source?: string;
   /**
-   * A permission the actor must hold instead of the spec's, for a read the real server judges in its handler on top of the declared
-   * right (e.g. manager-only picker lists): the same `forbidden` answer, before any scenario. Default: the spec's permission.
+   * An additional permission the actor must hold on top of the spec's permission, for a read the real server judges in its
+   * handler on top of the declared right (e.g. manager-only picker lists or capability-gated queues): the same `forbidden`
+   * answer, before any scenario.
    */
   requires?: EndpointSpec<P, T>['permission'];
   /** False for a non-mart source: no Data Trust and no mart dev scenarios (ServeOptions.mart). Default true. */
@@ -151,7 +152,8 @@ export async function serveEndpoint(
     const invalid = endpoint.validate?.({ context: global, params: req.params });
     if (invalid) return requestError(invalid);
     return await serve({
-      permission: endpoint.requires ?? endpoint.spec.permission,
+      permission: endpoint.spec.permission,
+      extraPermissions: endpoint.requires ? [endpoint.requires] : undefined,
       kinds: [...endpoint.spec.kinds],
       requiresScope: endpoint.spec.requiresScope,
       maxHours: endpoint.spec.limits?.maxHours,

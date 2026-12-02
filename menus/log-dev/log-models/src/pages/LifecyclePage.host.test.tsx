@@ -1120,3 +1120,192 @@ describe('Round compact table toolbar (#2308)', () => {
     expect(element('[data-table-page-controls]')).toBe(controls);
   });
 });
+
+it('warns on a malformed VF item URL before reading VF data', async () => {
+  const host = mount('&request=' + ID + '&attempt=' + ID + '&vfItem=%2Fbad');
+  await waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('VF 검토 항목'));
+  expect(host.queries.some(q => q.endpoint === 'logLifecycle.vfReviewItems')).toBe(false);
+  expect(document.querySelector('[data-testid="result-first-workbench"]')).toBeNull();
+});
+
+it('re-reads VF detail on reopen and removes decision reasons when access is denied', async () => {
+  const reason = '합성 VF 결정 사유';
+  const actor = { id: ID, displayName: '합성 검토자' };
+  const decision = { decisionId: ID, choice: 'confirm', actor, version: 1, recordedAt: AT };
+  const row = { itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', currentDecision: decision };
+  const body = { verdictRevision: 'synthetic', counts: { all: 1, pending: 0, stale: 0, hold: 0, missing: 0 }, rows: [row], nextCursor: null, followups: { updateNeeded: false } };
+  let revoked = false;
+  const host = mount('&view=vf-review', 1, 'round', q => {
+    if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+    if (!q.params.itemId) return ok({ ...body, selected: null });
+    if (revoked) return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never>;
+    return ok({ ...body, selected: { ...row, reason, evidenceRefs: [], ruleResultIds: [], decisions: [] } });
+  });
+  await waitFor(() => expect(button('VF-001')).toBeTruthy());
+  click(button('VF-001'));
+  await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain(reason));
+  click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
+  await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  const detailReads = () => host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.itemId === 'VF-001').length;
+  const network = (online: boolean) => act(() => { window.dispatchEvent(new Event(online ? 'online' : 'offline')); });
+  revoked = true;
+  network(false);
+  try {
+    click(button('VF-001'));
+    await act(async () => { await settleQueries(); });
+    expect(document.body.textContent).not.toContain(reason);
+    expect(detailReads()).toBe(1);
+    network(true);
+    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    expect(document.body.textContent).not.toContain(reason);
+    expect(detailReads()).toBe(2);
+  } finally { network(true); }
+});
+
+it('re-reads the first VF page once when the next cursor expires', async () => {
+  const body = { verdictRevision: 'synthetic', counts: { all: 26, pending: 0, stale: 0, hold: 0, missing: 0 }, rows: [], selected: null, nextCursor: 'second-page', followups: { updateNeeded: false } };
+  const host = mount('&view=vf-review', 1, 'round', q => {
+    if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+    return q.params.cursor ? { outcome: 'error', data: null, message: 'cursor_invalid', assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never> : ok(body);
+  });
+  const panel = () => element('[data-testid="vf-review-items"]');
+  await waitFor(() => expect(button('다음', panel()).disabled).toBe(false));
+  click(button('다음', panel()));
+  await waitFor(() => expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 25).map(q => q.params.cursor)).toEqual([undefined, 'second-page', undefined]));
+  await waitFor(() => expect(panel().textContent).toContain('1페이지'));
+});
+
+it('keeps the VF page and offers a retry when the next page times out', async () => {
+  const body = { verdictRevision: 'synthetic', counts: { all: 26, pending: 2, stale: 0, hold: 0, missing: 0 }, rows: [], selected: null, nextCursor: 'second-page', followups: { updateNeeded: false } };
+  const host = mount('&view=vf-review', 1, 'round', q => {
+    if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+    return q.params.cursor ? { outcome: 'timeout', data: null, message: 'client_timeout', assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never> : ok(body);
+  });
+  const panel = () => element('[data-testid="vf-review-items"]');
+  await waitFor(() => expect(button('다음', panel()).disabled).toBe(false));
+  click(button('다음', panel()));
+  await waitFor(() => expect(document.querySelector('[role="tabpanel"][data-state="active"]')?.textContent).toContain('데이터를 불러오지 못했습니다.'));
+  expect(button('다시 시도')).toBeTruthy();
+  await act(async () => { await settleQueries(); });
+  expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 25).map(q => q.params.cursor)).toEqual([undefined, 'second-page']);
+  expect(document.body.textContent).not.toContain('VF 결정 필요 2');
+});
+
+// Review 2 (R1, R2): every VF read is a protected per-instance read. Each VF tab entry reads afresh and shows only its own
+// answer; a refusal hides every VF surface until a read started after it answers.
+describe('VF protected reads per instance (#3426 part a review 2)', () => {
+  const network = (online: boolean) => act(() => { window.dispatchEvent(new Event(online ? 'online' : 'offline')); });
+  const forbidden = { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'synthetic' } as unknown as ApiResponse<never>;
+  const decider = (n: number) => `합성 검토자 ${n}`;
+  const vfRow = (n: number) => ({ itemId: `VF-${String(n).padStart(3, '0')}`, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: false, previousDecision: null, currentDecision: { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: decider(n) }, version: 1, recordedAt: AT } });
+  const counts = { all: 26, pending: 3, stale: 1, hold: 0, missing: 0 };
+  const snapshot = (rows: unknown[], nextCursor: string | null = null) => ({ verdictRevision: 'synthetic-1', counts, rows, selected: null, nextCursor, followups: { updateNeeded: false } });
+  const unpublished = { ...snapshot([]), verdictRevision: null, counts: { all: 0, pending: 0, stale: 0, hold: 0, missing: 0 } };
+  const listReads = (host: ReturnType<typeof mount>) => host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && !q.params.itemId);
+  const vfTab = () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(n => n.textContent?.startsWith('VF 검토 항목'));
+  const anyDecider = () => /합성 검토자/.test(document.body.textContent ?? '');
+  const anyCount = () => /결정 필요 \d|Gate 결정과 별개/.test(document.body.textContent ?? '');
+
+  it('reads the snapshot published after the default tab\'s summary read when the VF tab opens', async () => {
+    let published = false;
+    const host = mount('', 1, 'round', q => q.endpoint === 'logLifecycle.vfReviewItems' ? ok(published ? snapshot([vfRow(1)]) : unpublished) : undefined);
+    await ready();
+    await waitFor(() => expect(listReads(host).length).toBeGreaterThan(0));
+    expect(vfTab()?.textContent).toBe('VF 검토 항목');
+    const before = listReads(host).length;
+    published = true;
+    activateRoundTab('VF 검토 항목');
+    await waitFor(() => expect(text(decider(1))).toBe(true));
+    expect(listReads(host).length).toBeGreaterThan(before);
+    expect(vfTab()?.textContent).toBe('VF 검토 항목3');
+    expect(button('VF 결정 필요 3 · 근거 변경 1')).toBeTruthy();
+  });
+
+  it('shows no decider name on VF tab entry once access is revoked after the summary read', async () => {
+    let revoked = false;
+    const host = mount('', 1, 'round', q => {
+      if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+      return revoked ? forbidden : ok(snapshot([vfRow(1)]));
+    });
+    await ready();
+    await waitFor(() => expect(button('VF 결정 필요 3 · 근거 변경 1')).toBeTruthy());
+    revoked = true;
+    activateRoundTab('VF 검토 항목');
+    expect(anyDecider()).toBe(false);
+    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    expect(anyDecider()).toBe(false);
+    expect(anyCount()).toBe(false);
+    expect(vfTab()?.textContent).toBe('VF 검토 항목');
+    // Withdrawn: leaving the tab sends no summary read and draws no count until the next VF tab entry.
+    const withdrawnReads = listReads(host).length;
+    activateRoundTab('결과·결함');
+    await act(async () => { await settleQueries(); });
+    expect(listReads(host)).toHaveLength(withdrawnReads);
+    expect(anyCount()).toBe(false);
+  });
+
+  it('keeps a page-two detail refusal over every VF surface across Gate and an offline return, until a fresh read answers', async () => {
+    let revoked = false;
+    const host = mount('&view=vf-review', 1, 'round', q => {
+      if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+      if (q.params.itemId) return revoked ? forbidden : ok({ ...snapshot([vfRow(26)]), selected: { ...vfRow(26), reason: '합성 사유', evidenceRefs: [], ruleResultIds: [], decisions: [] } });
+      return ok(q.params.cursor ? snapshot([vfRow(26)]) : snapshot([vfRow(1)], 'second-page'));
+    });
+    const panel = () => element('[data-testid="vf-review-items"]');
+    await waitFor(() => expect(text(decider(1))).toBe(true));
+    click(button('다음', panel()));
+    await waitFor(() => expect(text(decider(26))).toBe(true));
+    revoked = true;
+    click(button('VF-026'));
+    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    expect(anyDecider()).toBe(false);
+    expect(anyCount()).toBe(false);
+    network(false);
+    try {
+      click(button('Gate 결정'));
+      await act(async () => { await settleQueries(); });
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Gate 결정');
+      expect(anyDecider()).toBe(false);
+      expect(anyCount()).toBe(false);
+      expect(vfTab()?.textContent).toBe('VF 검토 항목');
+      const before = listReads(host).length;
+      activateRoundTab('VF 검토 항목');
+      await act(async () => { await settleQueries(); });
+      expect(anyDecider()).toBe(false);
+      expect(anyCount()).toBe(false);
+      expect(vfTab()?.textContent).toBe('VF 검토 항목');
+      network(true);
+      await waitFor(() => expect(text(decider(1))).toBe(true));
+      expect(listReads(host).length).toBeGreaterThan(before);
+      expect(vfTab()?.textContent).toBe('VF 검토 항목3');
+    } finally { network(true); }
+  });
+
+  it('never replays a cached VF page offline when paging back, and reads it afresh on reconnect', async () => {
+    let revoked = false;
+    const host = mount('&view=vf-review', 1, 'round', q => {
+      if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+      if (revoked) return forbidden;
+      return ok(q.params.cursor ? snapshot([vfRow(26)]) : snapshot([vfRow(1)], 'second-page'));
+    });
+    const panel = () => element('[data-testid="vf-review-items"]');
+    await waitFor(() => expect(text(decider(1))).toBe(true));
+    click(button('다음', panel()));
+    await waitFor(() => expect(text(decider(26))).toBe(true));
+    revoked = true;
+    network(false);
+    try {
+      const before = listReads(host).length;
+      click(button('이전', panel()));
+      await act(async () => { await settleQueries(); });
+      expect(anyDecider()).toBe(false);
+      expect(anyCount()).toBe(false);
+      expect(listReads(host)).toHaveLength(before);
+      network(true);
+      await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+      expect(listReads(host)).toHaveLength(before + 1);
+      expect(anyDecider()).toBe(false);
+      expect(anyCount()).toBe(false);
+    } finally { network(true); }
+  });
+});

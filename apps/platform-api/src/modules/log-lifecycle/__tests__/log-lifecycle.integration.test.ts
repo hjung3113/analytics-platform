@@ -15,6 +15,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
+import { afterLockWait } from './vf-test-locks.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
 import { LEGAL_STAGE_PAIRS, STAGES } from '../domain/stage-transitions.js';
 
@@ -929,6 +930,169 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       );
       const source = (await sql('select subject_type, event_type from core.audit_log where workspace_id = $1 and subject_id = any($2)', [WORKSPACE_ID, [project.id, round.data.roundId]])).rows;
       expect(source.map(r => [r.subject_type, r.event_type]).sort()).toEqual([['development_project', 'lifecycle.project.created'], ['validation_round', 'lifecycle.round.opened']].sort());
+    });
+  });
+
+  // #3431: a concurrency-'none' write re-judges its right after the lock it waited on (no dispatcher re-check covers it).
+  describe('re-check after the lock wait (#3431)', () => {
+    async function granted(capability: string) {
+      const who = await person('developer');
+      await sql(`insert into permission.permission_grants (workspace_id, actor_id, capability, managed_system_id, granted_by_actor_id) values ($1, $2, $3, null, $4)`, [WORKSPACE_ID, who.id, capability, admin.id]);
+      return who;
+    }
+    const revoke = (who: Person, capability: string) =>
+      sql('update permission.permission_grants set revoked_at = now(), revoked_by_actor_id = $3 where actor_id = $1 and capability = $2', [who.id, capability, admin.id]);
+
+    it('projectCreate: a grant revoked while the create waits for the model owner lock is forbidden and creates nothing', async () => {
+      const modelId = await newModel();
+      const who = await granted('lifecycle.project.manage');
+      const res = await afterLockWait(
+        migrate.pool,
+        ['select 1 from knowledge.equipment_model where id = $1 for update', [modelId]],
+        () => act('projectCreate', { modelId, kind: 'new', ownerActorId: owner.id }, { who }),
+        () => revoke(who, 'lifecycle.project.manage'),
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect((await sql('select id from log_lifecycle.development_project where model_id = $1', [modelId])).rows).toEqual([]);
+      expect((await sql("select 1 from core.audit_log where event_type = 'lifecycle.project.created' and actor_id = $1", [who.id])).rows).toEqual([]);
+    });
+
+    it('roundOpen: a grant revoked while the open waits for the project row is forbidden and opens nothing', async () => {
+      const project = await makeProject();
+      const who = await granted('lifecycle.round.manage');
+      const res = await afterLockWait(
+        migrate.pool,
+        ['select 1 from log_lifecycle.development_project where id = $1 for update', [project.id]],
+        () => openRound(project.id, {}, who),
+        () => revoke(who, 'lifecycle.round.manage'),
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect(await rounds(project.id)).toEqual([]);
+      expect((await sql("select 1 from core.audit_log where event_type = 'lifecycle.round.opened' and actor_id = $1", [who.id])).rows).toEqual([]);
+    });
+
+    // Review round 1 (F5): the write waits on the partial unique index slot of an open project / open Round until the holder that
+    // closes the other one COMMITS, then succeeds. The judgment is the last statement, so a grant revoked meanwhile still refuses.
+    const cancelProject = (id: string) => ['update log_lifecycle.development_project set stage = \'cancelled\', row_version = row_version + 1 where id = $1', [id]] as const;
+    const writesOf = async (who: Person) => ({
+      audit: (await sql('select event_type from core.audit_log where actor_id = $1', [who.id])).rows,
+      idempotency: (await sql('select 1 from core.idempotency_keys where actor_id = $1', [who.id])).rows,
+    });
+
+    it('F5: projectCreate waiting on the open-project slot of its model is forbidden when the grant is revoked meanwhile', async () => {
+      const open = await makeProject();
+      const who = await granted('lifecycle.project.manage');
+      const res = await afterLockWait(
+        migrate.pool,
+        cancelProject(open.id),
+        () => act('projectCreate', { modelId: open.modelId, kind: 'redevelopment', ownerActorId: owner.id }, { who }),
+        () => revoke(who, 'lifecycle.project.manage'),
+        { holder: 'commit' },
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect((await sql('select id from log_lifecycle.development_project where model_id = $1 and id <> $2', [open.modelId, open.id])).rows).toEqual([]);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
+    });
+
+    it('F5: projectReopen waiting on the open-project slot is forbidden when the grant is revoked meanwhile', async () => {
+      const first = await makeProject();
+      const who = await granted('lifecycle.project.manage');
+      const v = await setStage(first.id, first.version, 'cancelled', 'stop');
+      const second = await act('projectCreate', { modelId: first.modelId, kind: 'redevelopment', ownerActorId: owner.id });
+      expect(second.outcome, JSON.stringify(second)).toBe('ok');
+      const res = await afterLockWait(
+        migrate.pool,
+        cancelProject(second.data.projectId as string),
+        () => act('projectReopen', { id: first.id, reason: 'back' }, { who, expectedVersion: v }),
+        () => revoke(who, 'lifecycle.project.manage'),
+        { holder: 'commit' },
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect((await projectRow(first.id)).stage).toBe('cancelled');
+      expect((await events(first.id)).map((e) => e.kind)).toEqual(['created', 'cancelled']);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
+    });
+
+    it('F5: roundOpen waiting on the open-Round slot of its project is forbidden when the grant is revoked meanwhile', async () => {
+      const project = await makeProject();
+      const first = await openRound(project.id);
+      expect(first.outcome, JSON.stringify(first)).toBe('ok');
+      const who = await granted('lifecycle.round.manage');
+      const closeRound = ['update log_lifecycle.validation_round set status = \'closed\', closed_at = now(), closed_by = $2, row_version = row_version + 1 where id = $1', [first.data.roundId, admin.id]] as const;
+      const res = await afterLockWait(migrate.pool, closeRound, () => openRound(project.id, {}, who), () => revoke(who, 'lifecycle.round.manage'), { holder: 'commit' });
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect((await rounds(project.id)).map((r) => r.id)).toEqual([first.data.roundId]);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
+    });
+
+    // Review round 2 (F11): the holder rolls back, so the slot stays taken and the write ends in the unique violation. The
+    // dispatcher rolls back to its savepoint and judges: a grant revoked meanwhile is `forbidden` (no state of the open duplicate);
+    // a grant kept is the original `invalid`. Nothing is written either way.
+    const keep = async () => undefined;
+    const duplicateCases = [['revoked', 'forbidden'], ['kept', 'invalid']] as const;
+
+    it.each(duplicateCases)('F11: projectCreate hitting the open project of its model after the slot wait, grant %s, answers %s', async (grant, outcome) => {
+      const open = await makeProject();
+      const who = await granted('lifecycle.project.manage');
+      const res = await afterLockWait(
+        migrate.pool,
+        cancelProject(open.id),
+        () => act('projectCreate', { modelId: open.modelId, kind: 'redevelopment', ownerActorId: owner.id }, { who }),
+        grant === 'revoked' ? () => revoke(who, 'lifecycle.project.manage') : keep,
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe(outcome);
+      expect(fe(res)).toEqual(outcome === 'invalid' ? ['modelId:open_project_exists'] : []);
+      expect((await sql('select id from log_lifecycle.development_project where model_id = $1 and id <> $2', [open.modelId, open.id])).rows).toEqual([]);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
+    });
+
+    it.each(duplicateCases)('F11: projectReopen hitting the open project after the slot wait, grant %s, answers %s', async (grant, outcome) => {
+      const first = await makeProject();
+      const who = await granted('lifecycle.project.manage');
+      const v = await setStage(first.id, first.version, 'cancelled', 'stop');
+      const second = await act('projectCreate', { modelId: first.modelId, kind: 'redevelopment', ownerActorId: owner.id });
+      expect(second.outcome, JSON.stringify(second)).toBe('ok');
+      const res = await afterLockWait(
+        migrate.pool,
+        cancelProject(second.data.projectId as string),
+        () => act('projectReopen', { id: first.id, reason: 'back' }, { who, expectedVersion: v }),
+        grant === 'revoked' ? () => revoke(who, 'lifecycle.project.manage') : keep,
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe(outcome);
+      expect(fe(res)).toEqual(outcome === 'invalid' ? ['id:open_project_exists'] : []);
+      expect((await projectRow(first.id)).stage).toBe('cancelled');
+      expect((await events(first.id)).map((e) => e.kind)).toEqual(['created', 'cancelled']);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
+    });
+
+    it.each(duplicateCases)('F11: roundOpen hitting the open Round after the slot wait, grant %s, answers %s', async (grant, outcome) => {
+      const project = await makeProject();
+      const first = await openRound(project.id);
+      expect(first.outcome, JSON.stringify(first)).toBe('ok');
+      const who = await granted('lifecycle.round.manage');
+      const closeRound = ['update log_lifecycle.validation_round set status = \'closed\', closed_at = now(), closed_by = $2, row_version = row_version + 1 where id = $1', [first.data.roundId, admin.id]] as const;
+      const res = await afterLockWait(migrate.pool, closeRound, () => openRound(project.id, {}, who), grant === 'revoked' ? () => revoke(who, 'lifecycle.round.manage') : keep);
+      expect(res.outcome, JSON.stringify(res)).toBe(outcome);
+      expect(fe(res)).toEqual(outcome === 'invalid' ? ['projectId:open_round_exists'] : []);
+      expect((await rounds(project.id)).map((r) => r.id)).toEqual([first.data.roundId]);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
+    });
+
+    // F6: the role is read again at commit; a demotion by role only (no grant or deny row) must refuse a versioned write too,
+    // and the refusal must not leak the current version (`forbidden`, not `conflict`).
+    it.each([['the current', true], ['a stale', false]] as const)('F6: projectUpdate with %s version by an admin demoted during the project-row wait is forbidden', async (_name, current) => {
+      const project = await makeProject();
+      const who = await person('admin');
+      const res = await afterLockWait(
+        migrate.pool,
+        ['select 1 from log_lifecycle.development_project where id = $1 for update', [project.id]],
+        () => act('projectUpdate', { id: project.id, targetDate: '2027-03-03' }, { who, expectedVersion: current ? project.version : '999' }),
+        () => sql("update core.actors set role_level = 'developer' where id = $1", [who.id]),
+      );
+      expect(res.outcome, JSON.stringify(res)).toBe('forbidden');
+      expect(res.version).toBeNull();
+      expect(String((await projectRow(project.id)).row_version)).toBe(project.version);
+      expect(await writesOf(who)).toEqual({ audit: [], idempotency: [] });
     });
   });
 });

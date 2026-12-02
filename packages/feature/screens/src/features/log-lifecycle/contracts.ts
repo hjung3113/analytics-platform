@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from 'react';
+import type { VfReference } from './VfReview.types';
 
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed'] as const;
 export const STAGE_LABEL: Record<string, string> = { registered: '등록', kickoff: '착수', alpha: '알파', beta: '베타', completed: '완료', cancelled: '취소' };
@@ -53,8 +54,13 @@ export type DiagnosticTable = { tableKey: string; title: string | null; columns:
 export type DiagnosticItem = DiagnosticIdentity & { title: string | null; explanation: string | null; evidenceRefs: OpinionEvidence[]; tables: DiagnosticTable[] };
 export type QueueStatus = { runWindow: { timezone: string; weekday: { fromHour: number; toHour: number }; weekendAllDay: boolean }; immediateLimit: number; serverAt: string; withinWindow: boolean };
 export type Params = Record<string, unknown>;
-export type ReadState<T> = { completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean; retry(): void };
-export type WriteResult = { outcome: string; data: Record<string, unknown> | null; version: string | null; fieldErrors: readonly { path: readonly string[]; code: string }[]; retry?: () => Promise<WriteResult> };
+export type ReadState<T> = {
+  completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean;
+  /** The failed answer's short code (`cursor_invalid`, `client_timeout`, `http_429`, …); absent unless `status` is `error`. */
+  code?: string | undefined;
+  retry(): void;
+};
+export type WriteResult = { outcome: string; data: Record<string, unknown> | null; version: string | null; fieldErrors: readonly { path: readonly string[]; code: string }[]; message?: string; retry?: () => Promise<WriteResult> };
 export type Action = { pending: boolean; run(input: Params, options?: { expectedVersion?: string }): Promise<WriteResult> };
 /** Host supplies Kernel query/action hooks, so native menu dispatch owns session, idempotency and invalidation. */
 export type LifecycleApi = { useRead<T>(name: string, params: Params, enabled?: boolean): ReadState<T>; useAction(name: string): Action };
@@ -75,4 +81,4 @@ export type PageParts = {
   children: ReactNode;
 };
 export type Presentation = { page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
-export type ScreenProps = { RuleSetLink?(p: { ruleSetKey: string; children: ReactNode }): ReactNode; state?: Record<string, string>; setState?(patch: Record<string, string | undefined>): void; api: LifecycleApi; ui: Presentation; canProject: boolean; canRound: boolean; canGate?: boolean; /** `lifecycle:issue-contribute`: register and comment (#1808). */ canContribute?: boolean; /** `lifecycle:issue-link`: link a rule result and its evidence to an issue. */ canLink?: boolean; actorId: string; selection?: string; setSelection(id: string | undefined): void };
+export type ScreenProps = { RuleSetLink?(p: { ruleSetKey: string; children: ReactNode }): ReactNode; /** Host-validated return link to «내 검증 대기» (`returnOrigin().accepted` + queue path). */ QueueReturnLink?(p: { children: ReactNode }): ReactNode; /** Approved resolver for VF apply report references (`VfReference.locator` is never a UI URL; draw no link when absent or returning null). */ resolveVfReport?(ref: VfReference): string | null; state?: Record<string, string>; setState?(patch: Record<string, string | undefined>): void; api: LifecycleApi; ui: Presentation; canProject: boolean; canRound: boolean; canGate?: boolean; /** `lifecycle:issue-contribute`: register and comment (#1808). */ canContribute?: boolean; /** `lifecycle:issue-link`: link a rule result and its evidence to an issue. */ canLink?: boolean; actorId: string; /** Session generation for memory-only drafts (`adapter:revision:userId`, K6). */ sessionGeneration?: string; /** Workspace boundary for memory-only drafts (K6). */ workspaceId?: string; selection?: string; setSelection(id: string | undefined): void };

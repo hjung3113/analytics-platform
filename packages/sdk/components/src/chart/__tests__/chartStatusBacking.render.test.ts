@@ -30,8 +30,8 @@ it('preserves the legacy time stacked-bar option and status rendering with share
   const rings = (option.series as CustomSeriesOption[]).filter(s => s.type === 'custom' && s.z === 3);
   const rendered = rings.map(({ data, renderItem }) => (data as number[][]).map(row =>
     (renderItem as (params: unknown, api: unknown) => unknown)({}, { value: (d: number) => row[d], coord: ([x, y]: number[]) => [x / 3_600_000, y * 20], barLayout: () => undefined, size: () => [20, 20] })));
-  // #2726 changes only the status and reference mark font sizes in this baseline.
-  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('76429f529ed6ab9024f243b63934fdaf6127e6b73fb4da81d91a02b86f737670');
+  // #2726 changes only the status and reference mark font sizes in this baseline; #3462 adds `yAxis.axisLabel.hideOverlap`.
+  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('d2e5aa84ebecc043d30f780ad8466d834f521ffca0c23659470298d92d2a9783');
 });
 
 it('adds a dashed emphasis around only the matching status bar', () => {

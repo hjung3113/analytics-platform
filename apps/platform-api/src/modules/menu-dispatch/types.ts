@@ -183,6 +183,13 @@ export interface MenuActionDeclaration {
     input: Record<string, unknown>,
     ctx: ActionHandlerContext,
   ): Promise<ActionHandlerResult>;
+  /**
+   * Pre-commit judgment (#3431). When declared, the engine calls it as the LAST statement of the write transaction: after `handle`,
+   * its audit rows and the idempotency record. `actor` is re-read from the database on `tx`. `false` answers `forbidden`; a throw of
+   * `MenuActionInvalidError` / `MenuActionForbiddenError` answers as it does from `handle`. Either way the transaction rolls back.
+   * It states the action's full right as it must hold AFTER the write, so it must not read state the action itself changes.
+   */
+  authorizeAtCommit?(actor: PlatformActor, tx: Tx, input: Record<string, unknown>): Promise<boolean>;
 }
 
 /**

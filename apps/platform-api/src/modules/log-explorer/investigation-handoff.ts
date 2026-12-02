@@ -62,22 +62,34 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
     return set;
   };
 
+  const holdsHandoff = async (actor: PlatformActor, tx: Tx) =>
+    applyAdminModuleBypass(
+      actor.role_level,
+      EXPLORER_HANDOFF_PERMISSION,
+      await deps.checkService.checkCapability(actor, EXPLORER_HANDOFF_PERMISSION, { workspace_id: actor.workspace_id }, { tx }),
+    ).allow;
+  /** The selected receiver's own right, read from the raw input without throwing; an unknown or missing kind is `undefined`. */
+  const holdsReceiver = async (actor: PlatformActor, tx: Tx, input: Record<string, unknown> | undefined) => {
+    const target: unknown = input?.target;
+    const kind = typeof target === 'object' && target !== null ? (target as { kind?: unknown }).kind : undefined;
+    if (kind === 'round') return handoff.roundIntake.canAttach(tx, actor);
+    if (kind === 'knowledgeDraft') return handoff.draftIntake.canIntake(tx, actor);
+    return undefined;
+  };
 
   return {
     spec: shared.base('evidenceHandoff', EXPLORER_HANDOFF_INPUT_KEYS, EXPLORER_HANDOFF_MENU_PERMISSION),
     // Judged before an idempotency replay too, so the receiver's right is part of it: read from the raw input without throwing
     // (an unknown or missing kind adds nothing; `validate` refuses it later). Only the selected receiver's right is required.
     authorize: async (actor, tx, input) => {
-      const own = applyAdminModuleBypass(
-        actor.role_level,
-        EXPLORER_HANDOFF_PERMISSION,
-        await deps.checkService.checkCapability(actor, EXPLORER_HANDOFF_PERMISSION, { workspace_id: actor.workspace_id }, { tx }),
-      ).allow;
-      if (!own) return false;
-      const target: unknown = input?.target;
-      const kind = typeof target === 'object' && target !== null ? (target as { kind?: unknown }).kind : undefined;
-      if (kind === 'round') return handoff.roundIntake.canAttach(tx, actor);
-      if (kind === 'knowledgeDraft') return handoff.draftIntake.canIntake(tx, actor);
+      if (!(await holdsHandoff(actor, tx))) return false;
+      return (await holdsReceiver(actor, tx, input)) ?? true;
+    },
+    // At commit (#3431) the two rights answer as they do inside `handle`: the explorer's own right lost is `forbidden`, the
+    // receiver's right lost is the receiver's refusal `target/forbidden`.
+    authorizeAtCommit: async (actor, tx, input) => {
+      if (!(await holdsHandoff(actor, tx))) return false;
+      if ((await holdsReceiver(actor, tx, input)) === false) throw invalid({ path: ['target'], code: 'forbidden' });
       return true;
     },
     async canReplay(tx, actor, input, saved) {

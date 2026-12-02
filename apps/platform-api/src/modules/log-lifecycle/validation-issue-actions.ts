@@ -91,6 +91,8 @@ function changeStateAction(deps: LogLifecycleDeps, service: ReturnType<typeof cr
       await visibleTarget(tx, actor, 'changeState', input);
       return allowed(actor, tx, input);
     },
+    // The rights without the target read: the visibility of the issue is already judged under its locks.
+    authorizeAtCommit: allowed,
     validate(input) {
       const p = parseValidationIssueInput('changeState', input);
       return p.success ? [] : p.error.issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
@@ -134,6 +136,7 @@ export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclar
         await visibleTarget(tx, actor, op, input);
         return allowed(actor, tx);
       },
+      authorizeAtCommit: async (actor, tx) => allowed(actor, tx),
       validate(input) {
         const p = parseValidationIssueInput(op, input);
         return p.success ? [] : p.error.issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));

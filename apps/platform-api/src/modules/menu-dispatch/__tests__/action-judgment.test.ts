@@ -10,6 +10,7 @@ import {
   stubSessionService,
   transportApp,
 } from '../../../test-support/platform-route-stubs.js';
+import { runAsToken } from '../../../lib/auth-context.js';
 import {
   MENU_ACTION_REPLAY_MAX_BYTES,
   createMenuActionEngine,
@@ -259,5 +260,200 @@ describe('authorize receives the raw request input (before replay and after the 
     expect(result.outcome).toBe('ok');
     expect(authorize).toHaveBeenCalledTimes(2);
     for (const call of authorize.mock.calls as unknown[][]) expect(call[2]).toEqual({ name: 'a' });
+  });
+});
+
+// #3431: a declaration with `authorizeAtCommit` gets one judgment as the last statement of its write transaction.
+describe('authorizeAtCommit (the pre-commit judgment, #3431)', () => {
+  const requestActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };
+  const demoted = { ...requestActor, role_level: 'developer' };
+
+  function engineWith(
+    hook: (actor: { role_level: string }) => Promise<boolean>,
+    opts: {
+      handle?: () => Promise<{ data: unknown; version: string | null }>;
+      fresh?: typeof demoted | null;
+      tokenActive?: boolean;
+      concurrency?: 'none' | 'version';
+      authorize?: (actor: { role_level: string }) => Promise<boolean>;
+    } = {},
+  ) {
+    const { declaration } = testAction(opts.concurrency ? { concurrency: opts.concurrency } : {});
+    if (opts.handle) declaration.handle = opts.handle;
+    if (opts.authorize) declaration.authorize = opts.authorize as never;
+    const seen = { recordedBeforeHook: -1, hookActors: [] as unknown[] };
+    declaration.authorizeAtCommit = async (actor) => {
+      seen.recordedBeforeHook = recorded.length;
+      seen.hookActors.push(actor);
+      return hook(actor);
+    };
+    let rolledBack = false;
+    const db = {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+        try {
+          return await fn({ execute: async () => undefined });
+        } catch (error) {
+          rolledBack = true;
+          throw error;
+        }
+      },
+    };
+    const currentActor = vi.fn(async () => (opts.fresh === undefined ? demoted : opts.fresh));
+    const tokenIsActive = vi.fn(async () => opts.tokenActive ?? true);
+    const engine = createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]), currentActor, tokenIsActive });
+    return { engine, seen, currentActor, tokenIsActive, rolledBack: () => rolledBack };
+  }
+  const body = (concurrency?: 'version') => (concurrency ? versioned : base);
+
+  it('runs after the idempotency record; false answers forbidden and rolls the record back', async () => {
+    recorded.length = 0;
+    const t = engineWith(async () => false);
+    const result = await t.engine.run(requestActor, body(), 'corr-h1');
+    expect(result).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
+    expect(t.seen.recordedBeforeHook).toBe(1);
+    expect(t.rolledBack()).toBe(true);
+  });
+
+  it('true keeps the ok answer', async () => {
+    recorded.length = 0;
+    const t = engineWith(async () => true);
+    expect(await t.engine.run(requestActor, body(), 'corr-h2')).toMatchObject({ outcome: 'ok', version: '2' });
+    expect(t.rolledBack()).toBe(false);
+    expect(recorded).toHaveLength(1);
+  });
+
+  it('receives the actor re-read on the transaction, not the request actor (role demoted while waiting)', async () => {
+    const t = engineWith(async (actor) => actor.role_level === 'admin');
+    expect((await t.engine.run(requestActor, body(), 'corr-h3')).outcome).toBe('forbidden');
+    expect(t.seen.hookActors).toEqual([demoted]);
+    expect(t.currentActor).toHaveBeenCalledWith(expect.anything(), requestActor);
+  });
+
+  it('an actor row gone from the workspace answers forbidden without calling the hook', async () => {
+    const t = engineWith(async () => true, { fresh: null });
+    expect((await t.engine.run(requestActor, body(), 'corr-h4')).outcome).toBe('forbidden');
+    expect(t.seen.hookActors).toEqual([]);
+    expect(t.rolledBack()).toBe(true);
+  });
+
+  it('a handler refusal is answered forbidden when the right is gone, and as invalid while it holds', async () => {
+    const refuse = async () => {
+      throw new MenuActionInvalidError([{ path: ['code'], code: 'duplicate' }]);
+    };
+    const lost = engineWith(async () => false, { handle: refuse });
+    expect((await lost.engine.run(requestActor, body(), 'corr-h5')).outcome).toBe('forbidden');
+    const kept = engineWith(async () => true, { handle: refuse });
+    expect(await kept.engine.run(requestActor, body(), 'corr-h6')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['code'], code: 'duplicate' }] });
+  });
+
+  it('a token call whose token is no longer active throws auth.token_invalid and rolls back', async () => {
+    const t = engineWith(async () => true, { tokenActive: false });
+    await expect(runAsToken('tok-1', ['test'], () => t.engine.run(requestActor, body(), 'corr-h7'))).rejects.toMatchObject({ code: 'auth.token_invalid' });
+    expect(t.tokenIsActive).toHaveBeenCalledWith('tok-1', expect.anything());
+    expect(t.rolledBack()).toBe(true);
+  });
+
+  it('a session call never looks a token up', async () => {
+    const t = engineWith(async () => true, { tokenActive: false });
+    expect((await t.engine.run(requestActor, body(), 'corr-h8')).outcome).toBe('ok');
+    expect(t.tokenIsActive).not.toHaveBeenCalled();
+  });
+
+  it('step 7 re-authorizes a versioned write with the re-read actor: a demoted actor gets forbidden, not conflict', async () => {
+    const authorize = vi.fn(async (actor: { role_level: string }) => actor.role_level === 'admin');
+    const stale = engineWith(async () => true, { concurrency: 'version', authorize });
+    const answer = await stale.engine.run(requestActor, { ...versioned, expectedVersion: 'stale' }, 'corr-h9');
+    expect(answer.outcome).toBe('forbidden');
+  });
+
+  it('a declaration without the hook runs as before: no actor re-read, no token lookup', async () => {
+    recorded.length = 0;
+    const { declaration } = testAction();
+    const currentActor = vi.fn(async () => demoted);
+    const tokenIsActive = vi.fn(async () => false);
+    const db = { transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({ execute: async () => undefined }) };
+    const engine = createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]), currentActor, tokenIsActive });
+    const answer = await runAsToken('tok-2', ['test'], () => engine.run(requestActor, base, 'corr-h10'));
+    expect(answer.outcome).toBe('ok');
+    expect(currentActor).not.toHaveBeenCalled();
+    expect(tokenIsActive).not.toHaveBeenCalled();
+  });
+
+  it('refuses to build when a declaration has the hook but no token check is wired (fail closed at startup)', () => {
+    const { declaration } = testAction();
+    declaration.authorizeAtCommit = async () => true;
+    const db = { transaction: async () => undefined };
+    expect(() => createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]) })).toThrow(/tokenIsActive/);
+  });
+});
+
+// #3431 review round 2 (F11): a hooked write runs inside a savepoint, so a database error that aborts the transaction (a unique
+// violation mapped to `invalid`) is rolled back to the savepoint and the pre-commit judgment still runs on a live transaction.
+describe('authorizeAtCommit after a database error (savepoint, #3431 F11)', () => {
+  const requestActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };
+  const aborted = () => Object.assign(new Error('current transaction is aborted'), { code: '25P02' });
+  const statementOf = (query: { queryChunks?: { value?: string[] }[] }) =>
+    (query.queryChunks ?? []).map((chunk) => chunk.value?.join('') ?? '?').join('').trim();
+
+  /** A transaction that is aborted by the handler's failed insert until `ROLLBACK TO SAVEPOINT`, like PostgreSQL's. */
+  function abortingEngine(hold: boolean, opts: { hook?: boolean; tokenActive?: boolean } = {}) {
+    const { declaration } = testAction();
+    const statements: string[] = [];
+    const state = { aborted: false };
+    const tx = {
+      execute: async (query: never) => {
+        const text = statementOf(query);
+        if (state.aborted && !text.startsWith('ROLLBACK TO SAVEPOINT')) throw aborted();
+        if (text.startsWith('ROLLBACK TO SAVEPOINT')) state.aborted = false;
+        statements.push(text.split(' ')[0] === 'SELECT' ? 'lock' : text);
+      },
+    };
+    declaration.handle = async () => {
+      state.aborted = true;
+      throw new MenuActionInvalidError([{ path: ['modelId'], code: 'open_project_exists' }]);
+    };
+    if (opts.hook !== false) {
+      declaration.authorizeAtCommit = async () => {
+        if (state.aborted) throw aborted();
+        return hold;
+      };
+    }
+    const db = { transaction: async (fn: (handle: unknown) => Promise<unknown>) => fn(tx) };
+    const currentActor = vi.fn(async (_tx: unknown, actor: typeof requestActor) => {
+      if (state.aborted) throw aborted();
+      return actor;
+    });
+    const tokenIsActive = vi.fn(async () => {
+      if (state.aborted) throw aborted();
+      return opts.tokenActive ?? true;
+    });
+    const engine = createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]), currentActor, tokenIsActive });
+    return { engine, statements };
+  }
+
+  it('a right lost while waiting answers forbidden, not the duplicate (no state of the open target)', async () => {
+    const t = abortingEngine(false);
+    const answer = await t.engine.run(requestActor, base, 'corr-s1');
+    expect(answer).toMatchObject({ outcome: 'forbidden', fieldErrors: [], data: null, version: null });
+    expect(t.statements).toEqual(['lock', 'SAVEPOINT menu_action_write', 'ROLLBACK TO SAVEPOINT menu_action_write']);
+  });
+
+  it('a right kept answers the original invalid', async () => {
+    const t = abortingEngine(true);
+    expect(await t.engine.run(requestActor, base, 'corr-s2')).toMatchObject({
+      outcome: 'invalid',
+      fieldErrors: [{ path: ['modelId'], code: 'open_project_exists' }],
+    });
+  });
+
+  it('a token revoked while waiting answers 401 after the rollback to the savepoint', async () => {
+    const t = abortingEngine(true, { tokenActive: false });
+    await expect(runAsToken('tok-s', ['test'], () => t.engine.run(requestActor, base, 'corr-s3'))).rejects.toMatchObject({ code: 'auth.token_invalid' });
+  });
+
+  it('a declaration without the hook pays no savepoint', async () => {
+    const t = abortingEngine(true, { hook: false });
+    expect((await t.engine.run(requestActor, base, 'corr-s4')).outcome).toBe('invalid');
+    expect(t.statements).toEqual(['lock']);
   });
 });

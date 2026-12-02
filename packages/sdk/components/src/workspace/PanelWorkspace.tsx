@@ -765,13 +765,14 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     };
     const float = () => {
       setPeek(null); setMaximized(null);
-      const box = clampFloatingPanel(floating ?? { panelId: id, x: FLOAT_INSET, y: FLOAT_INSET, ...FLOAT_SMALL }, area());
+      // «띄우기» is offered only to a docked panel or the open peek; it opens at the standard place, never in the peek box (#3450).
+      const box = clampFloatingPanel({ panelId: id, x: FLOAT_INSET, y: FLOAT_INSET, ...FLOAT_SMALL }, area());
       closeFocus.current = () => { focusTab(id); };
       layoutChange(current => floatPanel(current, box, primaryId));
     };
     const pinOpen = () => {
       setPeek(null);
-      update(current => showPanel(current, id, primaryId, presets.find(preset => preset.id === current.preset) ?? presets[0]!, [], sharedRows));
+      update(current => showPanel(current, id, primaryId, presets.find(preset => preset.id === current.preset) ?? presets[0]!, [], sharedRows, live.current.below));
       focusTab(id);
     };
     const changeBox = (change: Partial<DockFloatingPanel>) => {
@@ -853,9 +854,10 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     // `placed` is always the workspace's own value, never a field the menu passed.
     items: analysisPanelAddition.items.flatMap((item): (PanelAddItem & { placed: boolean })[] => {
       const slots = item.slots ?? [item.id];
-      const inView = slots.some(slot => shown.includes(slot) && !state.collapsed?.[slot] && !isFloating(slot));
+      // `collapsed` also remembers the edge of a panel pinned open again (#2435), so it means collapsed only while the panel is hidden (#3450).
+      const inView = slots.some(slot => shown.includes(slot) && !isFloating(slot));
       if (inView) return item.again ? [{ ...item, placed: true }] : [];
-      if (slots.some(slot => state.collapsed?.[slot] || isFloating(slot))) return [];
+      if (slots.some(slot => (state.hidden.includes(slot) && state.collapsed?.[slot]) || isFloating(slot))) return [];
       return [{ ...item, placed: false }];
     }),
   } : null;

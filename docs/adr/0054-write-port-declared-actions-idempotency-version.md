@@ -50,3 +50,7 @@
 - 권한 부여·회수 쓰기(#98)는 이 결정과 별개다. 그 원천이 정해질 때까지 그 화면과 동작은 만들지 않는다.
 - 모듈 동작의 `permission`은 지금 `EndpointSpec`처럼 플랫폼 `Permission`이다. 모듈 접두사 권한은 [#492](https://github.com/hjung3113/analytics-platform/issues/492)가 조회와 함께 연다.
 - 실서버(FastAPI) 쪽 전송은 `POST` + `Idempotency-Key`·`If-Match` 헤더가 기본 후보다(체크리스트 절에 적음). 정하는 주체는 HTTP 어댑터(#149)다.
+
+## 보충 (2026-12-02, #3431)
+
+- 바뀐 것은 «서버 판정 순서» 하나다. `authorizeAtCommit`을 선언한 동작은 핸들러와 재생 기록 뒤에 **커밋 전 판정**을 한 번 더 받는다(트랜잭션의 마지막 문장; 토큰 유효성 → 다시 읽은 역할 → 선언의 판정). 거부하면 `forbidden`(토큰은 HTTP 401)이고 쓰기와 재생 기록이 함께 되돌려진다. 이유: 핸들러가 기다린 잠금 동안 잃은 권리로 쓰기가 커밋되지 않게 하려는 것이다. 선언하지 않은 동작의 순서와 답은 그대로다. 세부는 [실서버 체크리스트](../integration/real-server-checklist.md) `menuAction` 판정 순서 9단계.

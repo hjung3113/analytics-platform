@@ -23,7 +23,8 @@ import { VF_SNAPSHOT_BODY_LIMIT } from './domain/vf-review-snapshot.js';
 import type { createVfFollowupWorkerService } from './vf-followup-worker-service.js';
 import type { createVfReviewSnapshotService } from './vf-review-snapshot-service.js';
 import { AttemptNotSucceededError } from './opinion-service.js';
-import { LeaseLostError, type QueueService, type WorkerCaller } from './queue-service.js';
+import { LeaseLostError, type QueueService } from './queue-service.js';
+import type { TokenWorkerCaller } from './worker-token.js';
 
 const VF_FOLLOWUP_BODY_LIMIT = 16 * 1024;
 
@@ -53,7 +54,7 @@ export const workerRoutes: FastifyPluginAsync<WorkerRoutesOptions> = async (app,
   const pre = [requireSession(opts.sessionService), requireWorkspace(opts.workspaceId), requireWorker];
   const config = { tokenCallable: true };
 
-  const callerOf = (req: FastifyRequest): WorkerCaller & { tokenId: string } => {
+  const callerOf = (req: FastifyRequest): TokenWorkerCaller => {
     const loaded = tokenSessionOf(req);
     const ctx = currentAuthContext();
     if (!loaded || ctx.kind !== 'token') throw new HttpError('internal.unexpected', 'worker route reached without a token');

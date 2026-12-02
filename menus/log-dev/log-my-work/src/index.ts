@@ -1,7 +1,8 @@
 /**
  * @ap/menu-log-my-work — logMyWork group manifests (표준 로그 개발 — 내 작업, #252, ADR-0065).
- * Planned menus only: the screens are built in-house later (docs/15 §2).
+ * My validation queue (`log-my-queue`, ADR-0181 decision 7); recent models remain planned.
  */
+import { lazy } from 'react';
 import { History, Inbox } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
@@ -11,9 +12,11 @@ const GROUP = groupId('logMyWork');
 export const manifests: MenuEntry[] = [
   {
     id: 'log-my-queue', primary: true, group: GROUP, label: { ko: '내 검증 대기', en: 'My validation queue' },
-    description: { ko: '나에게 배정된 검증 Round와 재검증 (예정)', en: 'Validation rounds and re-checks assigned to me (planned)' },
+    description: { ko: '내가 결정할 수 있는 VF 검토 항목', en: 'VF review items I can decide' },
     path: '/log/my-queue', icon: Inbox, permission: 'platform:view', requiresScope: false, pageType: 'overview',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
+    linkTargets: { optional: ['log-model-round'] },
+    component: lazy(() => import('./pages/MyQueuePage')),
   },
   {
     id: 'log-recent-models', group: GROUP, label: { ko: '최근 모델', en: 'Recent models' },

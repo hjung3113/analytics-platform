@@ -1,6 +1,6 @@
 import { AnalysisChartFrame } from '../../chart/AnalysisChartFrame';
 import { PageDensityProvider } from '../../pageDensity';
-import { StrictMode, useEffect, useState, type ReactNode } from 'react';
+import { StrictMode, useContext, useEffect, useState, type ReactNode } from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
@@ -12,17 +12,26 @@ import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { WorkspaceCommandsHost, useWorkspaceCommands, type WorkspaceCommand } from '../../dock';
 import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { movePanel } from '../../dock/commands';
+import type { DockFloating } from '../../dock/dockTypes';
 import { PageFlowContext } from '../../pageFlow';
 import { PanelSettingsDrawer } from '../PanelSettingsDrawer';
+import { AnalysisPanelAddContext } from '../PanelAdd';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 
 // The props the workspace hands the layout, to play the engine's drop report (a real drop needs engine geometry jsdom has not).
-const dockProps = vi.hoisted(() => ({ current: null as null | { layout: unknown; onLayoutChange: (layout: unknown) => void; rows?: { onPanelDrop?: (panelId: string | null) => void } } }));
+const dockProps = vi.hoisted(() => ({
+  current: null as null | { layout: unknown; onLayoutChange: (layout: unknown) => void; rows?: { onPanelDrop?: (panelId: string | null) => void } },
+  inspectFloating: undefined as ((floating?: DockFloating) => void) | undefined,
+}));
 vi.mock('../../dock/DockLayout', async importOriginal => {
   const actual = await importOriginal<typeof import('../../dock/DockLayout')>();
-  return { ...actual, DockLayoutBase: (props: Parameters<typeof actual.DockLayoutBase>[0]) => { dockProps.current = props as typeof dockProps.current; return <actual.DockLayoutBase {...props} />; } };
+  return { ...actual, DockLayoutBase: (props: Parameters<typeof actual.DockLayoutBase>[0]) => {
+    dockProps.current = props as typeof dockProps.current;
+    dockProps.inspectFloating?.(props.floating);
+    return <actual.DockLayoutBase {...props} />;
+  } };
 });
 
 const observer = installResizeObserver();
@@ -146,7 +155,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', PERIOD);
   observer.resize(1200, 600);
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace: remount 0, query 0', () => {
   it('renders the initial preset', async () => {
@@ -1964,6 +1973,69 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     await waitFor(() => expect(floating('selector')).not.toBeNull());
     await userEvent.click(screen.getByRole('button', { name: '접기' }));
     expect(edge('selector').closest('[aria-orientation="vertical"]')).not.toBeNull();
+  });
+  it('opens a floating window at the standard inset after a peek', async () => {
+    const inspectFloating = vi.fn<(floating?: DockFloating) => void>();
+    dockProps.inspectFloating = inspectFloating;
+    mountWorkspace(); await ready();
+    await chooseFromMenu('선택기 동작', '왼쪽으로 접기');
+    await userEvent.click(edge('selector'));
+    await waitFor(() => expect(floating('selector')).not.toBeNull());
+    expect(edge('selector')).toHaveAttribute('aria-expanded', 'true');
+    expect(floating('selector')!.querySelector('[data-workspace-float-controls]')).toBeNull();
+    const peekBox = inspectFloating.mock.lastCall?.[0]?.panels[0];
+    inspectFloating.mockClear();
+    await chooseFromMenu('선택기 동작', '띄우기');
+    // The engine has no viewport geometry in jsdom. Check the box the workspace first asks it to open.
+    const opened = inspectFloating.mock.calls.find(([config]) => config?.panels.length && !config.peekId)?.[0]?.panels[0];
+    expect(opened).toEqual({ panelId: 'selector', x: 8, y: 8, width: 560, height: 440 });
+    expect(opened).not.toEqual(peekBox);
+    expect(edge('selector')).toBeNull();
+    expect(floating('selector')!.querySelector('[data-workspace-float-controls]')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '선택기 동작' }));
+    expect(screen.getByRole('menuitem', { name: '가운데' })).toBeInTheDocument();
+  });
+  it('pins a collapsed panel into its own column and marks its destination placed', async () => {
+    function Destination() {
+      const placed = useContext(AnalysisPanelAddContext)?.items.find(item => item.id === 'selector')?.placed;
+      return <output aria-label="destination">{String(placed)}</output>;
+    }
+    mountWorkspace({
+      panels: PANELS.map(panel => panel.primary ? { ...panel, render: () => <Destination /> } : panel),
+      analysisPanelAddition: { items: [{ id: 'selector', title: PANELS[1]!.title, again: 'follow' }], onAdd: () => {} },
+    });
+    await ready();
+    await chooseFromMenu('선택기 동작', '왼쪽으로 접기');
+    expect(screen.getByLabelText('destination')).toHaveTextContent('undefined');
+    await userEvent.click(edge('selector'));
+    await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
+    await sleep(400);
+    // The edge stays remembered (#2435); only hidden panels count as collapsed.
+    expect(JSON.parse(written().at(-1)![1]).collapsed?.selector).toBe('left');
+    expect(screen.getByLabelText('destination')).toHaveTextContent('true');
+    expect(groups()).toEqual([['selector'], ['kpi'], ['trend'], ['detail']]);
+  });
+  it('pins a collapsed declared bottom row without splitting it beside an upper pane (#3450)', async () => {
+    mountWorkspace({
+      panels: PANELS.filter(panel => panel.id !== 'kpi').map(panel => panel.id === 'detail' ? { ...panel, placement: 'below' as const } : panel),
+      presets: [{ id: 'rows', label: { ko: '줄', en: 'Rows' }, layout: { type: 'branch', dir: 'column', sizes: [60, 40], children: [
+        { type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend'])] }, group(['detail']),
+      ] } }],
+      initialPreset: 'rows',
+    });
+    await ready();
+    await chooseFromMenu('상세 동작', '왼쪽으로 접기');
+    await userEvent.click(edge('detail'));
+    await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
+    await sleep(400);
+    const layout = JSON.parse(written().at(-1)![1]).layout;
+    // A declared bottom row never gets a new split beside an upper pane; its row placement on pin is the older pin-open path (main).
+    // A lone `detail` pane is allowed only as a direct child of a root column (its own bottom row); anywhere else it sits beside an upper pane.
+    type Node = { type: string; dir?: string; panels?: string[]; children?: Node[] };
+    const lone = (node: Node) => node.type === 'group' && node.panels!.length === 1 && node.panels![0] === 'detail';
+    const besideUpper = (node: Node, root: boolean): boolean => node.type === 'branch'
+      && ((!(root && node.dir === 'column') && node.children!.some(lone)) || node.children!.some(child => besideUpper(child, false)));
+    expect(besideUpper(layout, true)).toBe(false);
   });
   it('primary and opt-outs have no forbidden actions; edges limits the menu', async () => {
     mountWorkspace({ edges: ['top'], panels: PANELS.map(p => p.id === 'selector' ? { ...p, collapse: false, float: false } : p) }); await ready();

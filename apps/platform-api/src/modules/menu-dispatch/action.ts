@@ -3,6 +3,9 @@
 // and again on it after the (actor, key) advisory lock; replay precedes input values, so the same
 // key with another input — an extra key included — is `error`, not `invalid`. Only an `ok` answer
 // is recorded. The engine writes no audit row: the declaration's handler does, in the same transaction.
+// A declaration with `authorizeAtCommit` (#3431) gets one more judgment as the LAST statement of its write transaction, after the
+// idempotency record: the token (for a token call), the actor's role re-read from the database, then the hook. Every lock the
+// write waited on is behind it, so a right lost during any of those waits rolls the whole write back.
 
 import { Buffer } from 'node:buffer';
 
@@ -12,7 +15,9 @@ import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
-import type { PlatformActor } from '../platform-port/permissions.js';
+import { currentAuthContext } from '../../lib/auth-context.js';
+import { HttpError } from '../../lib/errors.js';
+import { type PlatformActor, currentPlatformActor } from '../platform-port/permissions.js';
 import { resolveRequestScopes } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
 import {
@@ -39,6 +44,9 @@ export const fitsReplayRecord = (answer: unknown): boolean =>
   Buffer.byteLength(JSON.stringify(answer) ?? 'null', 'utf8') <= MENU_ACTION_REPLAY_MAX_BYTES;
 
 class ReplayTooLargeError extends Error {}
+
+/** The savepoint a declaration with `authorizeAtCommit` writes inside (#3431 F11). */
+const WRITE_SAVEPOINT = 'menu_action_write';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -109,10 +117,40 @@ export function judgeIdempotencyKey(key: unknown, format?: MenuActionDeclaration
 export interface MenuActionEngineDeps {
   db: Db;
   registry: MenuDispatchRegistry;
+  /** The actor as stored now, read on the transaction (default: `core.actors`); `null` = gone. Used for `authorizeAtCommit` only. */
+  currentActor?: (tx: Tx, actor: PlatformActor) => Promise<PlatformActor | null>;
+  /** Whether an API token is still active, read on the transaction. Required as soon as one declaration has `authorizeAtCommit`. */
+  tokenIsActive?: (tokenId: string, tx: Tx) => Promise<boolean>;
 }
 
 export function createMenuActionEngine(deps: MenuActionEngineDeps) {
   const idempotency = createIdempotencyService();
+  const currentActor = deps.currentActor ?? currentPlatformActor;
+  const tokenIsActive = deps.tokenIsActive;
+  // Fail closed at startup: a pre-commit judgment that could not judge the token of a token call would let a revoked token write.
+  const judged = deps.registry.actionIds.filter((id) => deps.registry.action(id)?.authorizeAtCommit);
+  if (judged.length > 0 && !tokenIsActive) {
+    throw new Error(`menu action engine: ${judged.join(', ')} declare authorizeAtCommit, which needs tokenIsActive`);
+  }
+
+  /** The actor to judge a hooked declaration with after a wait: re-read, so a role demoted meanwhile counts (#3431 F6). */
+  const actorAfterWait = (declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor) =>
+    declaration.authorizeAtCommit ? currentActor(tx, actor) : Promise.resolve(actor);
+
+  /**
+   * The pre-commit judgment (#3431): the last statement of the write transaction for a declaration with `authorizeAtCommit`.
+   * Throws to roll back: `auth.token_invalid` (HTTP 401) for a token no longer active, `MenuActionForbiddenError` for a lost right.
+   */
+  async function judgeAtCommit(declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor, input: Record<string, unknown>) {
+    const hook = declaration.authorizeAtCommit;
+    if (!hook) return;
+    const auth = currentAuthContext();
+    if (auth.kind === 'token' && !(await (tokenIsActive as NonNullable<typeof tokenIsActive>)(auth.tokenId, tx))) {
+      throw new HttpError('auth.token_invalid', 'API token is not valid');
+    }
+    const fresh = await currentActor(tx, actor);
+    if (!fresh || !(await hook.call(declaration, fresh, tx, input))) throw new MenuActionForbiddenError();
+  }
 
   const answer = (
     correlationId: string,
@@ -202,31 +240,51 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
             throw new Error(`action ${spec.id}: concurrency 'version' without a currentVersion reader`);
           }
           // The read may have queued behind a writer; judge permission again before revealing anything.
-          if (!(await declaration.authorize(actor, tx, input))) return forbidden();
+          const judgeActor = await actorAfterWait(declaration, tx, actor);
+          if (!judgeActor || !(await declaration.authorize(judgeActor, tx, input))) return forbidden();
           if (current === null) return answer(correlationId, 'not_found');
           if (current !== expectedVersion) {
             return answer(correlationId, 'conflict', { version: current });
           }
         }
 
-        // Step 8: the write.
-        const written = await declaration.handle(tx, actor, input, actionContext);
-        if (spec.concurrency === 'version' && typeof written.version !== 'string') {
-          throw new Error(`action ${spec.id}: a versioned write must return the new version`);
+        // Step 8: the write. A hooked declaration writes inside a savepoint (#3431 F11): a database error that aborts the
+        // transaction (a unique violation the handler maps to `invalid`) is rolled back to it, so the pre-commit judgment still
+        // runs on a live transaction and a right lost while the write waited is answered `forbidden`, never with the state of
+        // the object the write collided with. A declaration without the hook pays nothing.
+        const hooked = declaration.authorizeAtCommit !== undefined;
+        if (hooked) await tx.execute(sql.raw(`SAVEPOINT ${WRITE_SAVEPOINT}`));
+        let result: ActionAnswer;
+        try {
+          const written = await declaration.handle(tx, actor, input, actionContext);
+          if (spec.concurrency === 'version' && typeof written.version !== 'string') {
+            throw new Error(`action ${spec.id}: a versioned write must return the new version`);
+          }
+          result = answer(correlationId, 'ok', { data: written.data ?? null, version: written.version });
+          // Never answer `ok` for a write that cannot replay: roll the whole transaction back instead.
+          if (!fitsReplayRecord(result)) throw new ReplayTooLargeError();
+          await idempotency.record(tx, actor.actor_id, key, requestHash, 200, result, {
+            responseBodyMaxBytes: MENU_ACTION_REPLAY_MAX_BYTES,
+          });
+        } catch (error) {
+          // Any failure of a hooked write is judged before it is answered: a lost right (`forbidden`) or token (401) wins;
+          // otherwise the original failure stands. Nothing is written either way: the transaction rolls back.
+          if (hooked) {
+            await tx.execute(sql.raw(`ROLLBACK TO SAVEPOINT ${WRITE_SAVEPOINT}`));
+            await judgeAtCommit(declaration, tx, actor, input);
+          }
+          throw error;
         }
-        const result = answer(correlationId, 'ok', { data: written.data ?? null, version: written.version });
-        // Never answer `ok` for a write that cannot replay: roll the whole transaction back instead.
-        if (!fitsReplayRecord(result)) throw new ReplayTooLargeError();
-        await idempotency.record(tx, actor.actor_id, key, requestHash, 200, result, {
-          responseBodyMaxBytes: MENU_ACTION_REPLAY_MAX_BYTES,
-      });
-      return result;
+        // Last statement before COMMIT: nothing the write waited on can come after this judgment. The savepoint is left
+        // open (COMMIT releases it), so the success path pays one extra statement only.
+        await judgeAtCommit(declaration, tx, actor, input);
+        return result;
       });
     } catch (error) {
       if (error instanceof ReplayTooLargeError) {
         return answer(correlationId, 'error', { message: REPLAY_TOO_LARGE_MESSAGE });
       }
-      // A permission lost while the handler waited on its own lock: the transaction rolled back.
+      // A permission lost while the write waited (the pre-commit judgment or the handler): the transaction rolled back.
       if (error instanceof MenuActionForbiddenError) return forbidden();
       // A DB-judged refusal thrown by the declaration: the transaction already rolled back.
       if (error instanceof MenuActionInvalidError) {

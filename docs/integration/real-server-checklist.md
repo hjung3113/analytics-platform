@@ -164,6 +164,7 @@ platform-api의 `menuQuery`·`menuAction`은 `apps/platform-api/src/modules/menu
 6. **입력 값** → `inputKeys` 밖 키는 `invalid`, 키마다 `{ path: [키], code: 'unexpected_field' }`(행위자·시각 필드가 여기서 걸린다). 그다음 동작의 값 검증이 거부하면 `invalid`와 그 필드 오류.
 7. **버전** → 버전 방식이면 대상이 없으면 `not_found`, `expectedVersion`이 현재와 다르면 `conflict`이고 `version`에 현재 버전을 싣는다.
 8. **핸들러** → 쓰기를 적용하고 `ok`에 `data`와 쓴 뒤의 `version`을 싣는다. 데이터베이스만 판정할 수 있는 거부(중복 키, 모르는·비활성 상위 행)는 핸들러가 `MenuActionInvalidError(fieldErrors)`를 던져 알린다 — 엔진이 트랜잭션 밖에서 받아 쓰기를 되돌리고 `invalid`와 그 필드 오류로 답하며 아무것도 기록하지 않는다(500이 아니다).
+9. **커밋 전 판정** (`authorizeAtCommit`을 선언한 동작만, #3431) → 핸들러·감사·재생 기록 뒤 트랜잭션의 마지막 문장으로 권리를 다시 판정한다. 토큰 호출이면 토큰이 아직 유효한지 보고 아니면 HTTP 401 `auth.token_invalid`, 그다음 행위자의 역할을 그 트랜잭션에서 다시 읽고 선언의 판정이 거부하면 `forbidden`이다. 어느 쪽이든 쓰기와 재생 기록이 함께 되돌려진다. 핸들러가 `invalid`로 거부할 때도 이 판정을 먼저 해서 권리를 잃은 사용자는 `forbidden`을 받는다. 이런 동작은 핸들러와 재생 기록을 savepoint 안에서 실행한다. 그래서 데이터베이스 오류에서 온 거부(중복 키)도 savepoint로 되돌린 뒤 같은 판정을 받는다. 권리를 잃었으면 `forbidden`(중복 대상의 상태는 답하지 않는다), 지켰으면 원래 `invalid`이며 어느 쪽이든 아무것도 쓰지 않는다. 7단계의 재판정도 이런 동작에서는 다시 읽은 행위자로 한다.
 
 `replayed`는 새 답에서 항상 `false`다. 기록하는 것은 핸들러가 상태를 바꾼 `ok`뿐이다 — `invalid`·`conflict`·`not_found`·`forbidden`·`error`는 같은 키로 다시 보내면 처음부터 다시 판정한다. 보관 기간은 서버가 정하며 24시간 이상이다(mock은 기한 없이 보관). 감사는 핸들러가 같은 트랜잭션에서 남긴다 — 플랫폼 엔진은 감사 행을 쓰지 않으며, 계약은 입력에 행위자·시각이 오는 것만 금지한다(6단계).
 
