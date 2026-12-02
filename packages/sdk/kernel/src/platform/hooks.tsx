@@ -1,6 +1,7 @@
 import { use, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { PortCache } from '../scope/selection-port-cache';
 import type { QueryEngine } from '../query/query-engine';
+import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
 import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
@@ -35,6 +36,27 @@ export function useRecentVisits(): readonly Recent[] {
   const value = useContext(RecentContext);
   if (value === null) throw new Error('useRecentVisits outside PlatformProvider');
   return value;
+}
+
+const EMPTY_RECENT_LINKS: readonly { menu: MenuEntry; href: string; at: number }[] = Object.freeze([]);
+
+/**
+ * Newest-first links resolved with the main screen's current Context. Skips visits that cannot be resumed.
+ * A pane or a lent-panel source receives the same empty list across renders.
+ */
+export function useRecentLinks(): readonly { menu: MenuEntry; href: string; at: number }[] {
+  const embedded = use(PaneScreenContext) !== null || use(LentPanelPlatformContext) !== null;
+  const visits = embedded ? null : use(RecentContext);
+  const recentHref = embedded ? undefined : use(MainBoundContext)?.recentHref;
+  const registry = embedded ? undefined : use(AppContext)?.pub.registry;
+  return useMemo(() => {
+    if (embedded) return EMPTY_RECENT_LINKS;
+    if (!visits || !recentHref || !registry) throw new Error('useRecentLinks outside PlatformProvider');
+    return visits.flatMap(visit => {
+      const href = recentHref(visit);
+      return href === null ? [] : [{ menu: registry.menuById(visit.menuId), href, at: visit.at }];
+    });
+  }, [embedded, visits, recentHref, registry]);
 }
 
 /** The shell toast list (`@ap/kernel/host`). Raising and dismissing stay `toast`/`dismissToast`. Throws outside a provider. */

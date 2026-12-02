@@ -634,6 +634,98 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     });
   });
 
+  describe('claim by engine profile (#3521)', () => {
+    const claimFor = (engineProfiles: unknown, token = workerA) => post(token, '/claim', { engineProfiles });
+    const claimedId = async (res: Awaited<ReturnType<typeof claim>>) => {
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json().request.id as string;
+    };
+
+    it('a worker gets only the profiles it declares, by priority then age; without a declaration only unprofiled requests', async () => {
+      const A = `${TAG}-engine-a`;
+      const B = `${TAG}-engine-b`;
+      const round = await makeRound();
+      const a1 = await makeRequest(round.roundId, { priority: 0, engineProfileRef: A });
+      const b1 = await makeRequest(round.roundId, { priority: 1, engineProfileRef: B });
+      const a2 = await makeRequest(round.roundId, { priority: 2, engineProfileRef: A });
+      const b2 = await makeRequest(round.roundId, { priority: 2, engineProfileRef: B });
+      const plain = await makeRequest(round.roundId, { priority: 0 });
+      // Equal priority across the two declared profiles: the older one first.
+      expect(await claimedId(await claimFor([A, B]))).toBe(a2.id);
+      // Only A, although B requests of a higher priority are waiting.
+      expect(await claimedId(await claimFor([A]))).toBe(a1.id);
+      // The unprofiled request stays out of a filtered claim.
+      expect((await claimFor([A])).statusCode).toBe(204);
+      // No declaration: the unprofiled request, although profiled requests of a higher priority are waiting.
+      expect(await claimedId(await claim())).toBe(plain.id);
+      expect((await claim()).statusCode).toBe(204);
+      expect(await claimedId(await claimFor([A, B]))).toBe(b2.id);
+      expect(await claimedId(await claimFor([B, A]))).toBe(b1.id);
+      expect((await claimFor([A, B])).statusCode).toBe(204);
+      expect(await requestRow(b1.id)).toMatchObject({ state: 'claimed', engine_profile_ref: B, claimed_by_actor_id: systemA });
+    });
+
+    it('takes the boundary values: 20 profiles, a 200-character profile; an unknown body field keeps today\'s handling', async () => {
+      const long = 'p'.repeat(200);
+      const round = await makeRound();
+      const request = await makeRequest(round.roundId, { engineProfileRef: long });
+      expect((await post(workerA, '/claim', { other: 1 })).statusCode).toBe(204);
+      const twenty = [...Array.from({ length: 19 }, (_v, i) => `${TAG}-none-${i}`), long];
+      expect(await claimedId(await post(workerA, '/claim', { engineProfiles: twenty, other: 1 }))).toBe(request.id);
+    });
+
+    it('a refused claim body is answered before the transaction: an expired lease stays as it was until the next valid claim', async () => {
+      const round = await makeRound();
+      const request = await makeRequest(round.roundId);
+      expect(await claimedId(await claim())).toBe(request.id);
+      await expireLease(request.id);
+      const before = await requestRow(request.id);
+      const refused = await claimFor([]);
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(await requestRow(request.id)).toEqual(before);
+      expect((await attempts(request.id)).map((x) => [x.attempt_no, x.outcome])).toEqual([[1, 'running']]);
+      expect((await audit(request.id)).map((e) => e.event_type)).not.toContain('lifecycle.request.lease_expired');
+      const next = await claim();
+      expect(next.statusCode, next.body).toBe(200);
+      expect(next.json().request).toMatchObject({ id: request.id, attemptNo: 2 });
+      expect((await attempts(request.id)).map((x) => [x.attempt_no, x.outcome])).toEqual([[1, 'lease_expired'], [2, 'running']]);
+      expect((await audit(request.id)).map((e) => e.event_type)).toContain('lifecycle.request.lease_expired');
+    });
+
+    it('the 합성 fixture reference worker declares the profiles it is given', async () => {
+      const round = await makeRound();
+      const request = await makeRequest(round.roundId, { engineProfileRef: `${TAG}-engine-mock` });
+      const send = async (method: 'POST', path: string, body: unknown) => {
+        const res = await app.inject({ method, url: path, headers: bearer(workerA), payload: body as object });
+        return { status: res.statusCode, body: res.statusCode === 204 ? null : res.json() };
+      };
+      expect((await runMockWorker({ send })).claimed).toBe(false);
+      const out = await runMockWorker({ send, engineProfiles: [`${TAG}-engine-mock`] });
+      expect(out.request?.id).toBe(request.id);
+      expect(out.result?.status).toBe(200);
+    });
+
+    it.each([
+      ['an empty list', [], 'engineProfiles:malformed'],
+      ['not a list', 'engine-a', 'engineProfiles:malformed'],
+      ['null', null, 'engineProfiles:malformed'],
+      ['a non-string entry', ['engine-a', 7], 'engineProfiles.1:malformed'],
+      ['an empty entry', [''], 'engineProfiles.0:malformed'],
+      ['a duplicate entry', ['engine-a', 'engine-b', 'engine-a'], 'engineProfiles.2:duplicate'],
+      ['21 entries', Array.from({ length: 21 }, (_v, i) => `engine-${i}`), 'engineProfiles:too_many'],
+      ['a 201-character entry', ['x'.repeat(201)], 'engineProfiles.0:too_long'],
+    ])('refuses %s with 422 validation.failed and claims nothing', async (_label, engineProfiles, field) => {
+      const round = await makeRound();
+      const request = await makeRequest(round.roundId, { engineProfileRef: 'engine-a' });
+      const res = await claimFor(engineProfiles);
+      expect(res.statusCode, res.body).toBe(422);
+      const body = res.json();
+      expect(body.code).toBe('validation.failed');
+      expect(body.detail.fields.map((f: { path: (string | number)[]; code: string }) => `${f.path.join('.')}:${f.code}`)).toEqual([field]);
+      expect(await requestRow(request.id)).toMatchObject({ state: 'queued', attempt_count: 0 });
+    });
+  });
+
   describe('late results (lease expired, nobody else took the request)', () => {
     it.each([
       { action: 'result', maxAttempts: 1 },

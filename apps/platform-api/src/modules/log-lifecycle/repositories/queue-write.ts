@@ -6,7 +6,7 @@ import { attemptVisibleSql, requestVisibleSql, workerRequestVisibleSql, roundVis
 // UPDATE on request and attempt, INSERT only on rule results and excerpts (migration 0104); the guard triggers refuse a
 // missing `row_version` bump, an illegal state pair and any edit of a finished attempt.
 
-import { and, asc, desc, eq, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import {
   excerptReaders,
@@ -19,6 +19,7 @@ import {
   validationRounds,
 } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
+import type { ClaimFilter } from '../domain/claim-filter.js';
 import { type RunWindow, DEFAULT_RUN_WINDOW, parseRunWindow } from '../domain/run-window.js';
 import type { ParsedRuleResult } from '../domain/result-payload.js';
 import { type Verdict, stateAfterLeaseExpiry } from '../domain/request-states.js';
@@ -242,9 +243,19 @@ export async function subjectOf(tx: Tx, workspaceId: string, request: RequestRow
   return { roundId: round.id, suiteRunItemId: null, sampleSet: round.sampleSet as SampleSet, sampleManifestDigest: round.sampleManifestDigest, specPin: round.specPin ?? null };
 }
 
+/** The engine profile part of the claim predicate (#3521): the declared profiles, or only unprofiled requests. */
+function engineProfileSql(filter: ClaimFilter) {
+  switch (filter.kind) {
+    case 'unprofiled':
+      return isNull(q.engineProfileRef);
+    case 'profiles':
+      return inArray(q.engineProfileRef, [...filter.profiles]);
+  }
+}
+
 /**
- * The claim (decision 3): lock the highest-priority, oldest `queued` request that is due, whose round is still open and
- * that may run now (`windowOpen`, or the request is `immediate`) with `for update skip locked`; move it to `claimed`,
+ * The claim (decision 3): lock the highest-priority, oldest `queued` request that is due, whose round is still open,
+ * whose engine profile the worker declared (`filter`, #3521) and that may run now (`windowOpen`, or the request is `immediate`) with `for update skip locked`; move it to `claimed`,
  * set the lease, and open the attempt. `claimed` null = nothing claimable. A request cannot hold two leases: the state is the
  * judge and the row is locked. `candidate` false = no row was found, so the call locked nothing and waited on nothing.
  */
@@ -252,7 +263,7 @@ export async function claimNext(
   tx: Tx,
   workspaceId: string,
   worker: { actorId: string; tokenId: string | null },
-  opts: { windowOpen: boolean; leaseSeconds: number },
+  opts: { windowOpen: boolean; leaseSeconds: number; filter: ClaimFilter },
 ): Promise<{ candidate: boolean; claimed: Claimed | null }> {
   // Lock only the request row: Postgres rejects the schema-qualified name Drizzle writes after `for update of`, and a
   // plain `for update` over the join would also lock the round row (blocking a round close). The open-round test is
@@ -266,6 +277,7 @@ export async function claimNext(
         eq(q.state, 'queued'), workerRequestVisibleSql({ workspaceId, actorId: worker.actorId }, ref(q.id)),
         sql`(${q.notBefore} is null or ${q.notBefore} <= now())`,
         opts.windowOpen ? sql`true` : eq(q.immediate, true),
+        engineProfileSql(opts.filter),
         // A Round subject needs its round open; a suite subject has no round and is claimable whenever it is queued.
         sql`(log_lifecycle.execution_request.round_id is null or exists (select 1 from log_lifecycle.validation_round v where v.workspace_id = ${workspaceId} and v.id = log_lifecycle.execution_request.round_id and v.status = 'open'))`,
       ),

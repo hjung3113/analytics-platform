@@ -2,7 +2,7 @@
 // caller must be an authenticated API token (ADR-0116) whose scopes hold `validation.worker`; a cookie session is
 // refused with `permission.denied` (the capability is never granted to a human session) and a token without the scope
 // likewise. Each route opts in with `tokenCallable` so the token gate lets the call through.
-//   POST /claim                        -> 200 { request, attempt, leaseExpiresAt } | 204 (nothing claimable now)
+//   POST /claim                        { engineProfiles? } -> 200 { request, attempt, leaseExpiresAt } | 204 (nothing claimable now) | 422
 //   POST /requests/:id/heartbeat       { attemptNo }  -> 200 { leaseExpiresAt } | 409 queue.lease_lost
 //   POST /requests/:id/result          { attemptNo, ... } -> 200 | 409 conflict.stale_write | 409 queue.lease_lost | 422
 //   POST /requests/:id/fail            { attemptNo, reason? } -> 200 | 409 ...
@@ -86,7 +86,7 @@ export const workerRoutes: FastifyPluginAsync<WorkerRoutesOptions> = async (app,
 
   app.post('/claim', { preHandler: pre, config }, async (req, reply) =>
     guard(reply, async () => {
-      const claimed = await opts.queue.claim(callerOf(req));
+      const claimed = await opts.queue.claim(callerOf(req), req.body);
       return claimed ? claimed : reply.code(204).send();
     }),
   );

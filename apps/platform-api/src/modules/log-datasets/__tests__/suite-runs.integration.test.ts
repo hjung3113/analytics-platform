@@ -601,6 +601,19 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
 
   // ============================================================================================================
   describe('claim: both request subjects (ADR-0117 amendment)', () => {
+    it('a profiled suite run item request stays queued for a worker that declares no or another profile, and goes to the one that declares it (#3521)', async () => {
+      const a = await approvedDataset(['e1.log']);
+      const suite = await makeSuite([{ datasetId: a.ds.id }], { engineProfileRef: 'engine-y' });
+      const r = await run(suite.id);
+      const requestId = r.data.items[0].requestId as string;
+      expect((await claim()).statusCode).toBe(204);
+      expect((await post('/claim', { engineProfiles: ['engine-z'] })).statusCode).toBe(204);
+      expect(await requestRow(requestId)).toMatchObject({ state: 'queued', attempt_count: 0 });
+      const res = await post('/claim', { engineProfiles: ['engine-z', 'engine-y'] });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().request).toMatchObject({ id: requestId, roundId: null, engineProfileRef: 'engine-y' });
+    });
+
     it('a suite run item request is claimed with the pinned sample list of its revision; the response satisfies the worker contract; roundId is null', async () => {
       const a = await approvedDataset(['c1.log', 'c2.log']);
       const suite = await makeSuite([{ datasetId: a.ds.id }], { engineProfileRef: 'engine-x' });
@@ -608,7 +621,8 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
       const itemId = (await sql('select id from log_datasets.suite_run_item where suite_run_id = $1', [r.data.suiteRunId])).rows[0].id as string;
       const requestRowBefore = await requestRow(r.data.items[0].requestId);
       expect(requestRowBefore).toMatchObject({ round_id: null, suite_run_item_id: itemId, suite_run_id: r.data.suiteRunId, priority: 0, immediate: false, engine_profile_ref: 'engine-x', state: 'queued' });
-      const res = await claim();
+      // #3521: a profiled request is claimed only by a worker that declares its profile.
+      const res = await post('/claim', { engineProfiles: ['engine-x'] });
       expect(res.statusCode, res.body).toBe(200);
       const body = res.json();
       expect(validationClaimResponseSchema.safeParse(body).success, JSON.stringify(validationClaimResponseSchema.safeParse(body))).toBe(true);

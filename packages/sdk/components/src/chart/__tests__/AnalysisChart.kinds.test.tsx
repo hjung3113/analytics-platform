@@ -307,7 +307,7 @@ it.each(['ko', 'en'])('names box tooltip statistics in %s and preserves all data
   mount(box); await screen.findByRole('img');
   if (lang === 'en') fireEvent.click(screen.getByRole('button', { name: 'english' }));
   const tooltip = (plot.option as { tooltip: { renderMode: string; formatter: (p: { seriesIndex: number; dataIndex: number }) => string } }).tooltip;
-  expect(tooltip.renderMode).toBe('richText');
+  expect(tooltip.renderMode).toBe('html');
   const text = tooltip.formatter({ seriesIndex: 0, dataIndex: 0 });
   expect(text).toContain(lang === 'ko' ? '그룹: Alpha' : 'Group: Alpha');
   expect(text).toContain(lang === 'ko' ? '중앙값: 3 ea' : 'Median: 3 ea');

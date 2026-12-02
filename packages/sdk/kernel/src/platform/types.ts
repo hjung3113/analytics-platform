@@ -312,6 +312,8 @@ export type HostPlatform = {
   sidebarSpace: SpaceDef | null;
   /** Last admitted URL in this tab for a space, re-validated on every read. Null when missing or rejected. */
   spaceResume: (spaceId: SpaceId) => { menuId: string; href: string } | null;
+  /** Rebuilds a recent visit's link with the current global Context and only that menu's own stored page state (06 §6.4, #3504). Null when invalid or not openable. */
+  recentHref: (visit: Pick<Recent, 'menuId' | 'url'>) => string | null;
   /** Last screen, then openable home, then first openable sidebar menu (06 §9.1). */
   spaceEntry: (spaceId: SpaceId) => { menuId: string; href: string; resumed: boolean } | null;
   /** No-op when spaceId is the current space or has no entry; else push spaceEntry. */

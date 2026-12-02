@@ -80,6 +80,7 @@ v0.30.0 묶음(소유자 2026-11-07): **#1108**([ADR-0118](../../../adr/0118-dyn
 
 `id`, `workspace_id`, `round_id`, `priority`(0–2), `immediate`(bool, 소유자 2026-11-07), `state`, `request_digest`, `engine_profile_ref?`, `requested_by_actor_id`, `idempotency_key`, `attempt_count`, `max_attempts`, `not_before?`, 현재 lease(`claimed_by_actor_id?`, `lease_expires_at?`, `last_heartbeat_at?`), 생성·종료 시각.
 
+- `engine_profile_ref`가 있는 요청은 claim 본문 `engineProfiles`에 그 프로파일을 밝힌 작업자만 가져가고, 프로파일을 밝히지 않은 claim은 `engine_profile_ref`가 없는 요청만 가져간다([ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md) 개정 3, #3521).
 - `immediate=true`는 실행 시간대 밖에서도 claim에 내준다([ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md) 결정 8: 요청자 권한 안에서, 감사, 사용자당 동시 5건).
 - `state`: `queued → claimed → succeeded | failed | cancelled`, 그리고 lease 만료·시도 소진 시 `expired`. 상태 전이 표와 lease 규칙은 [ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md)이 소유한다.
 - `round_id`는 **필수**다. #1420 본문은 «처음엔 요청·결과만, Round는 #1330 때»라 했지만 둘이 같은 릴리스에 들어가고, 샘플 위치·해시·모델·SW는 이미 Round가 불변으로 들고 있어 요청에 따로 두면 모양이 둘이 된다. 소유자 2026-11-07이 Round 필수를 확정했다.
@@ -184,7 +185,7 @@ log-lifecycle/
 ### 작업자 — 토큰 호출 REST (`v0`, 계약은 [ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md))
 
 ```text
-POST /api/v1/validation-queue/claim                 → 200 { request, attempt, leaseExpiresAt } | 204
+POST /api/v1/validation-queue/claim { engineProfiles? } → 200 { request, attempt, leaseExpiresAt } | 204 | 422
 POST /api/v1/validation-queue/requests/:id/heartbeat → 200 { leaseExpiresAt } | 409 lease_lost
 POST /api/v1/validation-queue/requests/:id/result    → 200 | 200 (같은 digest 재전송) | 409 conflict
 POST /api/v1/validation-queue/requests/:id/fail      → 200

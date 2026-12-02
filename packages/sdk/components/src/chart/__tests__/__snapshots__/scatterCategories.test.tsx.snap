@@ -109,7 +109,9 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
     "tooltip": {
       "backgroundColor": "rgb(255,255,255)",
       "borderColor": "rgb(229,234,240)",
-      "renderMode": "richText",
+      "confine": true,
+      "extraCssText": "box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere",
+      "renderMode": "html",
       "textStyle": {
         "color": "rgb(16,24,40)",
       },

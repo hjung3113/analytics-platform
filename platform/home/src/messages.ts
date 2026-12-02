@@ -12,7 +12,7 @@ export const HOME_MESSAGES = {
   operationsHomePlatform: { ko: '플랫폼', en: 'Platform' },
   operationsHomeContinue: { ko: '이어서: {label}', en: 'Continue: {label}' },
   operationsHomeVOC: { ko: 'VOC', en: 'VOC' },
-  operationsHomeReturnsWithTheFiltersYouUsedAccess: { ko: '방문했던 조회 조건으로 돌아갑니다. 권한은 다시 확인합니다.', en: 'Returns with the filters you used. Access is checked again.' },
+  operationsHomeRecentCurrentFilters: { ko: '지금 조회 조건으로 그때 보던 화면을 엽니다. 권한은 다시 확인합니다.', en: 'Opens previously visited screens with your current filters. Access is checked again.' },
   operationsHomeOpensTheScreenSDefaultViewWithYour: { ko: '지금 조회 조건을 유지하고 그 화면의 기본 보기로 이동합니다.', en: 'Opens the screen\'s default view with your current filters.' },
   operationsHomeWorkSystems: { ko: '업무 시스템', en: 'Work systems' },
   operationsHomeNoWorkSystemsAreAvailable: { ko: '접근 가능한 업무 시스템이 없습니다', en: 'No work systems are available' },

@@ -4,11 +4,11 @@ import { contextCapabilities, defineEndpoint, emptyGlobal, groupId, menuPermissi
 import { useContext, useEffect, useState } from 'react';
 import { HeldAnalysisSelections, type HeldAnalysisSelection } from '../../context/analysisSelection';
 import { I18nProvider } from '../../i18n';
-import { PlatformProvider, usePlatform } from '../../platform/platform';
+import { PlatformProvider, usePlatform, useRecentLinks } from '../../platform/platform';
 import { LentPanelQueryContext } from '../../query/lent-panel-context';
 import { useQueryDraft } from '../../query/query-draft';
 import { useMenuFetch, useMenuQuery, type MenuFetch } from '../../query/query';
-import { settleQueries, testAdapter, testMenu, testSession, testSpace } from '../../testing';
+import { memoryStorage, settleQueries, testAdapter, testMenu, testSession, testSpace } from '../../testing';
 import { at } from '../../test-support';
 import { LentPanel, useLentPanel, registerLentPanel, type LentPanelProps } from '../LentPanel';
 import { createRegistry } from '../registry';
@@ -77,7 +77,10 @@ function mount(selection: Readonly<Record<string, unknown>>, { permission = true
   return { menuQuery, update: (selected: Readonly<Record<string, unknown>>) => result.rerender(tree(selected)) };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('LentPanel held time', () => {
   const holdTime = { key: 'period', dimension: 'wall-clock' };
@@ -179,6 +182,40 @@ describe('LentPanel held time', () => {
 });
 
 describe('LentPanel', () => {
+  it('gives a lent source a stable empty recent list even when main has recents', async () => {
+    vi.stubGlobal('localStorage', memoryStorage());
+    localStorage.setItem('platform:recent:u1', JSON.stringify([
+      { menuId: owner.id, url: '/mars/source?v=1&scopeId=MEM&level=saved', at: 1 },
+    ]));
+    const observe = vi.fn<(links: ReturnType<typeof useRecentLinks>) => void>();
+
+    function Source() {
+      const [count, setCount] = useState(0);
+      observe(useRecentLinks());
+      return <button type="button" onClick={() => setCount(count + 1)}>Source render {count}</button>;
+    }
+
+    function MainRecents() {
+      return <>{useRecentLinks().map(({ menu }) => <p key={menu.id}>Recent {menu.id}</p>)}</>;
+    }
+
+    registerLentPanel(source, Source);
+    const session = testSession([receiving, owning, reading]);
+    const adapter = testAdapter({ session: () => session });
+    window.history.replaceState(null, '', url);
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+      <MainRecents />
+      <Receiver selection={values} />
+    </PlatformProvider></I18nProvider>);
+    const button = await screen.findByRole('button', { name: 'Source render 0' });
+    expect(screen.getByText('Recent source')).toBeInTheDocument();
+    expect(observe).toHaveBeenLastCalledWith([]);
+    const emptyLinks = observe.mock.lastCall?.[0];
+    fireEvent.click(button);
+    expect(screen.getByRole('button', { name: 'Source render 1' })).toBeInTheDocument();
+    expect(observe.mock.lastCall?.[0]).toBe(emptyLinks);
+  });
+
   it('keeps source rendering and its platform reference stable across an equivalent receiver rerender', async () => {
     const observed = vi.fn();
     function Probe({ actions }: LentPanelProps) {

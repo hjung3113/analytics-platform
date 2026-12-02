@@ -99,11 +99,11 @@ function mount(option: Built, width: number) {
     },
     hover: ([x, y]: readonly number[]) => zr.handler.dispatch('mousemove', { zrX: x, zrY: y, offsetX: x, offsetY: y }),
     leave: () => zr.handler.dispatch('mouseout', { zrEventControl: 'only_globalout' }),
-    /** The text of the tooltip ECharts appends to the chart's root; a hidden tooltip keeps its last text, so it reads as none. */
+    /** Read the visible tooltip text, preserving line breaks between the header and rows. */
     tooltipText: () => {
       const tip = root.lastElementChild as HTMLElement | null;
       const hidden = !tip || tip.style.visibility === 'hidden' || tip.style.display === 'none';
-      return hidden ? '' : (tip.textContent ?? '').trim();
+      return hidden ? '' : [...tip.childNodes].map(node => node.nodeName === 'BR' ? '\n' : node.textContent).join('').trim();
     },
   };
 }
@@ -158,11 +158,11 @@ describe('a group name in a cut column shows in full on hover (#3470)', () => {
   it('hovering a bar in a cut grouped chart shows the row tooltip, even after hovering a group label', () => {
     const chart = mount(build(narrow), 234);
     chart.hover(chart.onBarRow('PM1'));
-    expect(chart.tooltipText()).toBe('설비: MEM-PHOTO-0103 · PM1 · A: 24 h s');
+    expect(chart.tooltipText()).toBe('설비: MEM-PHOTO-0103 · PM1\nA: 24 h s');
     chart.hover(chart.onText('MEM-PH…'));
     expect(chart.tooltipText()).toBe('설비: MEM-PHOTO-0104');
     chart.hover(chart.onBarRow('PM1'));
-    expect(chart.tooltipText()).toBe('설비: MEM-PHOTO-0103 · PM1 · A: 24 h s');
+    expect(chart.tooltipText()).toBe('설비: MEM-PHOTO-0103 · PM1\nA: 24 h s');
   });
   it('under zoom [70, 100] after leading runs are filtered out, hovering a label resolves the right run name', () => {
     const zoomCells: [string, string][] = [];

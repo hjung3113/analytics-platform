@@ -158,11 +158,14 @@ export {
   usageRowSchema,
 } from './log-explorer-export.ts';
 export {
+  ENGINE_PROFILES_MAX,
+  ENGINE_PROFILE_REF_MAX,
   VALIDATION_QUEUE_ERROR_CODES,
   VALIDATION_QUEUE_VERSION,
   evidenceInputSchema,
   ruleResultInputSchema,
   ruleResultValueSchema,
+  validationClaimInputSchema,
   validationClaimResponseSchema,
   validationFailInputSchema,
   validationFailResponseSchema,
@@ -296,6 +299,7 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   validationVerdict: queue.verdictSchema,
   validationEvidenceInput: queue.evidenceInputSchema,
   validationRuleResultInput: queue.ruleResultInputSchema,
+  validationClaimInput: queue.validationClaimInputSchema,
   validationClaimResponse: queue.validationClaimResponseSchema,
   knowledgeSearchOwnerFilter: knowledgeSearch.knowledgeSearchOwnerFilterSchema,
   knowledgeSearchRelation: knowledgeSearch.knowledgeSearchRelationSchema,

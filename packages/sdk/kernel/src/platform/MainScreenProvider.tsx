@@ -1,15 +1,16 @@
 import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addressPath, addressStateReference } from '../context/address-state-location';
-import { hasDotSegment, isAppPath } from '../context/location';
+import { isAppPath } from '../context/location';
 import { hiddenKeysOf, readHiddenState, sameHidden, splitHidden, validateHidden, withHiddenState } from '../context/hiddenState';
 import { stripDetailExpansion } from '../links/detail-expansion';
 import { isImplementedMenu, routeParamNames, SHARE_PATH, withPagePreset } from '../registry/registry';
-import { addressStateId, isAddressStateHref, incompleteMetricPair, menuPermissions, isAppRelativePath, isShareSnapshotHref, type ShareSnapshotOpened, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, type SpaceId } from '@ap/contracts';
-import { readSpaceLast, sameParams, writeSpaceLast } from './preferences';
+import { addressStateId, isAddressStateHref, menuPermissions, isShareSnapshotHref, type ShareSnapshotOpened, type Pair, type SpaceId } from '@ap/contracts';
+import { readSpaceLast, writeSpaceLast } from './preferences';
+import { resolveStoredResume } from './resume';
 import { MainBoundContext, SavedViewTraversalContext, ScreenContext, type AppValue, type CommitOptions, type MainBound, type SavedViewTraversal, type ScreenSource } from './contexts';
 import { useScreenState } from './useScreenState';
 import { ShareArrivalContext } from './useShareArrival';
-import type { HostPlatform } from './types';
+import type { HostPlatform, Recent } from './types';
 import { MyMenuPickContext, useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
 import { ScreenSavedViews } from '../saved-view/useSavedViews';
 import { createOriginHistory, originPosition, recordOrigin, type OriginRecord } from './return-origin';
@@ -440,39 +441,16 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
 
   const visibleMenus = useMemo(() => (sidebarSpace === null ? [] : menusInSpace(sidebarSpace.id)), [menusInSpace, sidebarSpace]);
   // Read at call time. Stored globals are not restored. Entries start clean: they carry the current global but never the current carry-set page state, and only the target's own stored non-carry-set page values come back.
-  const spaceResume = useCallback((spaceId: SpaceId): { menuId: string; href: string } | null => {
-    const stored = readSpaceLast(userId, spaceIdMigrations)[spaceId];
-    // Raw-character checks cover the whole href; the path rules cover the path only, so an encoded `#`, `//` or `\` in a query value still resumes (#3286).
-    if (typeof stored !== 'string' || /[#\\\u0000-\u001F\u007F]/.test(stored)) return null;
-    const q = stored.indexOf('?');
-    const path = q === -1 ? stored : stored.slice(0, q);
-    if (!isAppRelativePath(path)) return null;
-    const search = q === -1 ? '' : stored.slice(q);
-    // A stored `..` (including `%2e%2e`) matches a param route, then the browser normalizes it to a different path.
-    if (hasDotSegment(path)) return null;
-    const matched = matchRoute(path);
-    if (!matched) return null;
-    if (registry.spaceOf(matched.menu)?.id !== spaceId) return null;
-    if (!canOpen(matched.menu.id)) return null;
-    let parsed: ParsedQuery;
-    try { parsed = parseQuery(search, matched.menu.pageKeys, { repeated: matched.menu.repeatedPageKeys }); } catch { return null; }
-    if (incompleteMetricPair(matched.menu, parsed.global.metricId, parsed.global.metricVersion)) return null;
-    // Every pair of a repeated key stays, in order (a record would keep only the last).
-    const page: Record<string, string | string[]> = {};
-    // A space entry ends the flow (06 §22): the last screen comes back, its carry-set keys do not.
-    const carried = registry.carrySetOf(matched.menu)?.pageKeys ?? [];
-    for (const [key, value] of parsed.page) {
-      if (key === RETURN_TO_KEY || carried.includes(key)) continue;
-      const seen = page[key];
-      page[key] = seen === undefined ? (matched.menu.repeatedPageKeys?.includes(key) ? [value] : value) : [...(Array.isArray(seen) ? seen : [seen]), value];
-    }
-    const href = resolveEntryLink(matched.menu.id, { params: matched.params, page }).href;
-    let normalized: string;
-    try { normalized = new URL(href, 'http://x').pathname; } catch { return null; }
-    const again = matchRoute(normalized);
-    if (!again || again.menu.id !== matched.menu.id || !sameParams(again.params, matched.params)) return null;
-    return { menuId: matched.menu.id, href };
-  }, [userId, matchRoute, registry, canOpen, resolveEntryLink, spaceIdMigrations]);
+  const spaceResume = useCallback(
+    (spaceId: SpaceId): { menuId: string; href: string } | null =>
+      resolveStoredResume(readSpaceLast(userId, spaceIdMigrations)[spaceId], { registry, canOpen, resolveEntryLink }, { spaceId }),
+    [userId, registry, canOpen, resolveEntryLink, spaceIdMigrations],
+  );
+  const recentHref = useCallback(
+    (visit: Pick<Recent, 'menuId' | 'url'>): string | null =>
+      resolveStoredResume(visit.url, { registry, canOpen, resolveEntryLink }, { menuId: visit.menuId })?.href ?? null,
+    [registry, canOpen, resolveEntryLink],
+  );
   const spaceEntry = useCallback((spaceId: SpaceId): { menuId: string; href: string; resumed: boolean } | null => {
     const space = accessibleSpaces.find(s => s.id === spaceId);
     if (!space) return null;
@@ -496,8 +474,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     if (entry) navigate(entry.href, { focus: 'page', via: 'switcher' });
   }, [currentSpace, spaceEntry, navigate]);
 
-  // Stable while the five members are: an unrelated main Scope update must not re-render every pane consumer.
-  const mainBound = useMemo<MainBound>(() => ({ visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace }), [visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace]);
+  // Stable while the six members are: an unrelated main Scope update must not re-render every pane consumer.
+  const mainBound = useMemo<MainBound>(() => ({ visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace, recentHref }), [visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace, recentHref]);
   // A cold short address is a share screen until the live open replaces it with its logical address.
   const traversal = pendingAddress === null && arrival.traversal?.owner === traversalOwner ? arrival.traversal : null;
   return <MainBoundContext.Provider value={mainBound}><ScreenContext.Provider value={screen}>

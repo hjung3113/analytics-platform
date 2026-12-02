@@ -6,6 +6,7 @@ import { chartDiagnostic, readCategoryTopN, type ChartRow } from './analysisChar
 import { otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, sumCategoryValues } from './categoryTopN';
 import type { KindProjection } from './analysisChartKinds';
 import { chartTheme, token } from './EChart';
+import { kindItemTooltip } from './kindItemTooltip';
 import { barRadius, selectionRing } from './chartMarks';
 import { insideLabelStyle, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
@@ -56,7 +57,7 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
       };
       return {
         grid: { top: 12, bottom: 12, left: 16, right: 24, containLabel: true },
-        tooltip: { ...theme.tooltip, renderMode: 'richText', formatter: (p: { dataIndex: number }) => tableValues[p.dataIndex]?.join(' · ') ?? '' },
+        tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
         xAxis: { type: 'value', min: Math.min(0, ...xReferences),
           ...(xReferences.length ? { max: (extent: { max: number }) => Math.max(extent.max, ...xReferences) } : {}),
           axisLine: theme.axisLine, axisLabel: theme.axisLabel, splitLine: theme.splitLine },
