@@ -30,7 +30,7 @@ import { readWorkspaceState, sameWorkspaceState, scopedWorkspaceStorage, workspa
 import { applyPreset, changeMode, collapsePanel, floatPanel, hasAutomaticRows, hidePanel, initialWorkspaceState, measureWorkspaceRows, normalizeWorkspaceState, purgePanelPlacement, rememberPlacement, rememberSharedRows, resetLayout, resizeWorkspaceRows, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, workspacePreference, WORKSPACE_ID, WORKSPACE_PANEL_ID, type PanelWorkspaceLayout, type RowEnv, type WorkspacePanelSplit, type WorkspaceSpec, type WorkspaceState } from './workspaceState';
 import { canMoveBelow, MAX_STORED_ROW_PX, moveToNewRow, NEW_ROW_HEIGHT, rowMinimumOf, rowPreferredOf, stackPanelMinimums, topLevelRows, validPreferred } from './workspaceRows';
 import { useRegisterPageFlow } from '../pageFlow';
-import { alignUnderChrome, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight, visibleAreaHeight } from '../visibleArea';
+import { alignUnderChrome, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight } from '../visibleArea';
 
 export type { PanelWorkspaceLayout, WorkspacePanelSplit } from './workspaceState';
 export type { PanelWorkspaceStorage } from './workspaceStorage';
@@ -377,10 +377,6 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const count = topRows.length;
   const storedRows = stored.rows !== undefined && stored.rows.length === count ? stored.rows : undefined;
   const needsRows = storedRows === undefined;
-  // A capped minimum can distort the provisional row box. If measurement preserves the preset shares, the engine has no tree change to apply later.
-  const [dockStarted, setDockStarted] = useState(false);
-  const waitingForRows = !dockStarted && stackActive && needsRows && topRows.some(row => rowMinimum(row) >= MAX_STORED_ROW_PX);
-  if (!dockStarted && !waitingForRows) setDockStarted(true);
   const automaticRows = hasAutomaticRows(stored);
   const rowDeclarations = JSON.stringify(panels.map(panel => [panel.id, panel.minHeight, panel.preferredHeight]));
   const fitSlot = useRef<HTMLDivElement>(null);
@@ -475,20 +471,14 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   }, [update, rowEnv]);
   // Measure missing rows before paint. An automatic fill row stays tied to the scrollport while its provenance is intact.
   useLayoutEffect(() => {
-    if (!stackActive || narrowNow.current || !needsRows) return;
-    if (visible === null) {
-      // The visible-area hook publishes only positive heights. A zero first reading must still let the dock mount.
-      if (waitingForRows && root.current && visibleAreaHeight(root.current) === 0) setDockStarted(true);
-      return;
-    }
+    if (!stackActive || narrowNow.current || !needsRows || visible === null) return;
     const env = rowEnv();
     const declaredBelow = live.current.below;
     setStored(previous => {
       if (previous.mode !== 'stack' || previous.rows?.length === topLevelRows(previous.layout).length) return previous;
       return measureWorkspaceRows(previous, env, declaredBelow, live.current.sharedRows);
     });
-    if (waitingForRows) setDockStarted(true);
-  }, [stackActive, needsRows, visible, rowEnv, waitingForRows]);
+  }, [stackActive, needsRows, visible, rowEnv]);
 
   useLayoutEffect(() => {
     const element = root.current;
@@ -522,6 +512,14 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     window.addEventListener('resize', measure);
     return () => { resize?.disconnect(); mutations?.disconnect(); window.removeEventListener('resize', measure); };
   }, [automaticRows, count, rowDeclarations, rowEnv, stackActive, visible]);
+
+  // A live floor can grow a measured row. Use the same commit as restore without reapplying the viewport cap to its siblings.
+  useLayoutEffect(() => {
+    if (!stackActive || narrowNow.current || automaticRows) return;
+    const { rowMinimum: minimum, sharedRows: declarations } = live.current;
+    setStored(previous => previous.rows === undefined ? previous
+      : resizeWorkspaceRows(previous, 'clamp', previous.rows, minimum, Infinity, declarations));
+  }, [automaticRows, rowDeclarations, stackActive]);
 
   // Restored rows obey the visible-height cap once, when a scrollport measurement first exists. Not again: a later window resize never rewrites the preference.
   // Keyed on the read it clamped: each scope's saved rows are clamped once on arrival, as when a scope change remounted the body (#3128).
@@ -716,7 +714,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   }, [update]);
   const rowMinimums = stackRows ? topLevelRows(state.layout).map(rowMinimum) : [];
   const rows: DockRows | undefined = stackRows ? {
-    heights: stackRows.map((px, index) => Math.max(px, rowMinimums[index]!)), minimums: rowMinimums, maximum: maxRow,
+    heights: stackRows, minimums: rowMinimums, maximum: maxRow,
     onHeightsChange: next => {
       setStored(previous => {
         const { rowMinimum: minimum, maxRow: maximum, sharedRows: declarations } = live.current;
@@ -901,7 +899,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       <div className={cn('flex min-w-0', !rows && 'min-h-0 flex-1')}>
       <WorkspaceEdges edge="left" items={edgeItems('left')} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
       <div ref={fitSlot} data-workspace-dock className={cn('min-h-0 min-w-0 flex-1', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
-        {dockStarted && <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
+        <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
           floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek, onChange: (next, tree) => { update(current => withFloatingLayout(current, next, tree)); } }}
           onPlacement={onPlacement}
           onLayoutChange={next => { update(current => ({ ...current, layout: next }), 'keep', undefined, { dockEdit: true }); }}
@@ -909,7 +907,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
           maximizedPanelId={maximizedId} onMaximizedChange={requestMaximized}
           renderGroupActions={groupActions} mergeChartHead
           separatorLabel={info => info.after.length === 0 ? m('workspaceSeparatorRowBottom', { before: titleOf(info.before[0]!) }) : m(info.dir === 'row' ? 'workspaceSeparatorColumns' : 'workspaceSeparatorRows', { before: titleOf(info.before[0]!), after: titleOf(info.after[0]!) })}
-          narrow={compactSpec ? false : narrow} /></WorkspaceQueryHeads>}
+          narrow={compactSpec ? false : narrow} /></WorkspaceQueryHeads>
         {canHoldSelection && <WorkspaceSelectionDrag root={fitSlot} panels={panels} />}
         {panelAddDrag && <>{addDrag.overlays}<p role="status" data-panel-add-status className={addDrag.status ? 'pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-md border border-border-subtle bg-surface-canvas px-2 py-1 text-sm text-text-primary' : 'sr-only'}>{addDrag.status}</p></>}
       </div>

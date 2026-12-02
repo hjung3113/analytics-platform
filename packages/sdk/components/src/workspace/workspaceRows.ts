@@ -34,12 +34,27 @@ export function stackPanelMinimums(layout: DockNode, panels: PanelMinimums, mini
   const result = new Map<string, number>();
   for (const row of topLevelRows(layout)) {
     if (minimum(row) < MAX_STORED_ROW_PX) continue;
-    const bounded = new Map(panelOrder(row).map(id => [id, {
-      minHeight: Math.min(panels.get(id)?.minHeight ?? DEFAULT_MIN_PANEL_SIZE.height, MAX_STORED_ROW_PX - DOCK_STRIP_HEIGHT),
-    }]));
-    const total = minAlong(row, 'column', DEFAULT_MIN_PANEL_SIZE, bounded, DOCK_STRIP_HEIGHT);
-    const scale = Math.min(1, MAX_STORED_ROW_PX / total);
-    for (const [id, panel] of bounded) result.set(id, panel.minHeight * scale);
+    const bounded = new Map(panelOrder(row).map(id => [id,
+      Math.min(panels.get(id)?.minHeight ?? DEFAULT_MIN_PANEL_SIZE.height, MAX_STORED_ROW_PX - DOCK_STRIP_HEIGHT),
+    ]));
+    const requirement = (node: DockNode, scale: number): number => {
+      if (node.type === 'group') return DOCK_STRIP_HEIGHT + scale * Math.max(...node.panels.map(id => bounded.get(id)!));
+      const parts = node.children.map(child => requirement(child, scale));
+      return node.dir === 'column' ? sum(parts) : Math.max(...parts);
+    };
+    // A horizontal branch can change which child is tallest as the bodies shrink and the strips stay fixed.
+    let scale = 1;
+    if (requirement(row, scale) > MAX_STORED_ROW_PX) {
+      let lower = 0;
+      let upper = scale;
+      while (upper - lower > Number.EPSILON) {
+        const middle = (lower + upper) / 2;
+        if (requirement(row, middle) <= MAX_STORED_ROW_PX) lower = middle;
+        else upper = middle;
+      }
+      scale = lower;
+    }
+    for (const [id, height] of bounded) result.set(id, height * scale);
   }
   return result;
 }
