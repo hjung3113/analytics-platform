@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  ENGINE_PROFILES_MAX,
+  ENGINE_PROFILE_REF_MAX,
+  validationClaimInputSchema,
   validationClaimResponseSchema,
   validationFailInputSchema,
   validationHeartbeatInputSchema,
@@ -37,6 +40,29 @@ describe('validation queue worker REST v0', () => {
   it('the result response names the server-computed verdict', () => {
     expect(validationResultResponseSchema.safeParse({ requestId: ID, attemptNo: 1, state: 'succeeded', verdict: 'incomplete', resultDigest: H('c'), ruleCount: 3 }).success).toBe(true);
     expect(validationResultResponseSchema.safeParse({ requestId: ID, attemptNo: 1, state: 'succeeded', verdict: 'ok', resultDigest: H('c'), ruleCount: 3 }).success).toBe(false);
+  });
+  // #3521: the claim body. Unknown fields are ignored (non-strict object), the limits count code points.
+  it.each([
+    ['an empty body (only unprofiled requests)', {}],
+    ['one profile', { engineProfiles: ['engine-a'] }],
+    ['20 profiles', { engineProfiles: Array.from({ length: ENGINE_PROFILES_MAX }, (_v, i) => `e${i}`) }],
+    ['a 200-code-point profile', { engineProfiles: ['p'.repeat(ENGINE_PROFILE_REF_MAX)] }],
+    ['a 200-code-point profile of astral characters', { engineProfiles: ['\u{1F600}'.repeat(ENGINE_PROFILE_REF_MAX)] }],
+    ['an unknown field', { engineProfiles: ['engine-a'], other: 1 }],
+  ])('the claim body accepts %s', (_label, body) => {
+    expect(validationClaimInputSchema.safeParse(body).success).toBe(true);
+  });
+  it.each([
+    ['an empty list', { engineProfiles: [] }],
+    ['null', { engineProfiles: null }],
+    ['not a list', { engineProfiles: 'engine-a' }],
+    ['a non-string entry', { engineProfiles: ['engine-a', 7] }],
+    ['an empty entry', { engineProfiles: [''] }],
+    ['a duplicate entry', { engineProfiles: ['engine-a', 'engine-a'] }],
+    ['21 profiles', { engineProfiles: Array.from({ length: ENGINE_PROFILES_MAX + 1 }, (_v, i) => `e${i}`) }],
+    ['a 201-code-point profile', { engineProfiles: ['p'.repeat(ENGINE_PROFILE_REF_MAX + 1)] }],
+  ])('the claim body refuses %s', (_label, body) => {
+    expect(validationClaimInputSchema.safeParse(body).success).toBe(false);
   });
   const claimOf = (subject: { roundId: string | null; suiteRunItemId: string | null }) => ({
     request: {

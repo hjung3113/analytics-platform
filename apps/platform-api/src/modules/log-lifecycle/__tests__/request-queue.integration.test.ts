@@ -674,6 +674,24 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(await claimedId(await post(workerA, '/claim', { engineProfiles: twenty, other: 1 }))).toBe(request.id);
     });
 
+    it('a refused claim body is answered before the transaction: an expired lease stays as it was until the next valid claim', async () => {
+      const round = await makeRound();
+      const request = await makeRequest(round.roundId);
+      expect(await claimedId(await claim())).toBe(request.id);
+      await expireLease(request.id);
+      const before = await requestRow(request.id);
+      const refused = await claimFor([]);
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(await requestRow(request.id)).toEqual(before);
+      expect((await attempts(request.id)).map((x) => [x.attempt_no, x.outcome])).toEqual([[1, 'running']]);
+      expect((await audit(request.id)).map((e) => e.event_type)).not.toContain('lifecycle.request.lease_expired');
+      const next = await claim();
+      expect(next.statusCode, next.body).toBe(200);
+      expect(next.json().request).toMatchObject({ id: request.id, attemptNo: 2 });
+      expect((await attempts(request.id)).map((x) => [x.attempt_no, x.outcome])).toEqual([[1, 'lease_expired'], [2, 'running']]);
+      expect((await audit(request.id)).map((e) => e.event_type)).toContain('lifecycle.request.lease_expired');
+    });
+
     it('the 합성 fixture reference worker declares the profiles it is given', async () => {
       const round = await makeRound();
       const request = await makeRequest(round.roundId, { engineProfileRef: `${TAG}-engine-mock` });

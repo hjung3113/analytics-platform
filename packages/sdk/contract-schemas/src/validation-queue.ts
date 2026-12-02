@@ -4,8 +4,8 @@ import { z } from 'zod/v4';
 // without compatibility until a first real worker pins them. Token-only: `Authorization: Bearer ap_…` with the scope
 // `validation.worker` (service token); a login session or a token without the scope is 403 `permission.denied`.
 //   POST /api/v1/validation-queue/claim                       -> 200 claim response | 204 (nothing claimable now) | 422
-//     body { engineProfiles?: string[] } (#3521, 1-20 distinct, each 1-200): only requests of those engine profiles; absent =
-//     only requests without an engine profile.
+//     body `validationClaimInputSchema` (#3521): `engineProfiles` takes only requests of those engine profiles; absent = only
+//     requests without an engine profile.
 //   POST /api/v1/validation-queue/requests/:id/heartbeat      -> 200 | 409 `queue.lease_lost`
 //   POST /api/v1/validation-queue/requests/:id/result         -> 200 | 409 `conflict.stale_write` | 409 `queue.lease_lost` | 422
 //   POST /api/v1/validation-queue/requests/:id/fail           -> 200 | 409 `conflict.stale_write` | 409 `queue.lease_lost`
@@ -63,6 +63,32 @@ export const validationResultResponseSchema = z.strictObject({
   verdict: verdictSchema,
   resultDigest: sha256,
   ruleCount: z.number().int().min(0),
+});
+
+/** At most this many engine profiles in one claim (#3521). */
+export const ENGINE_PROFILES_MAX = 20;
+/** Code points of one engine profile reference: the claim entry and the stored `engineProfileRef` of a request or suite. */
+export const ENGINE_PROFILE_REF_MAX = 200;
+// JSON Schema length counts code points; use the same measure at runtime (rather than UTF-16 units).
+const engineProfileRef = z
+  .string()
+  .refine((value) => value.length > 0 && [...value].length <= ENGINE_PROFILE_REF_MAX)
+  .meta({ minLength: 1, maxLength: ENGINE_PROFILE_REF_MAX });
+
+/**
+ * The claim body (#3521, ADR-0117 amendment 3). `engineProfiles` are the engine profiles the worker runs, compared exactly
+ * with the request's `engineProfileRef` (no trimming); absent = only requests without one. Not strict: other fields are
+ * ignored by the server, as before the field existed. The server answers a refusal with one field code (`malformed`,
+ * `duplicate`, `too_many`, `too_long`).
+ */
+export const validationClaimInputSchema = z.object({
+  engineProfiles: z
+    .array(engineProfileRef)
+    .min(1)
+    .max(ENGINE_PROFILES_MAX)
+    .refine((list) => new Set(list).size === list.length, { message: 'duplicate' })
+    .meta({ uniqueItems: true })
+    .optional(),
 });
 
 export const validationHeartbeatInputSchema = z.strictObject({ attemptNo });

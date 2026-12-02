@@ -2,6 +2,7 @@
 // `lifecycle-input.ts`: one zod schema per action shared by the engine's `validate` and the handler's typed parse.
 // What needs the database (round open, immediate limit, request state) is the handler's.
 
+import { ENGINE_PROFILE_REF_MAX } from '@ap/contract-schemas';
 import { z } from 'zod';
 
 import { bounded, uuid } from '../../../lib/input/fields.js';
@@ -20,7 +21,7 @@ export const QUEUE_INPUT_SCHEMAS = {
     roundId: uuid,
     priority: intIn(PRIORITY_MIN, PRIORITY_MAX),
     immediate: z.boolean({ invalid_type_error: 'malformed' }).optional(),
-    engineProfileRef: bounded(200).nullable().optional(),
+    engineProfileRef: bounded(ENGINE_PROFILE_REF_MAX).nullable().optional(),
     maxAttempts: intIn(1, MAX_ATTEMPTS_LIMIT).optional(),
   }),
   requestCancel: z.object({ id: uuid, reason: reasonText }),

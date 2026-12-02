@@ -3,10 +3,11 @@
 // `engine_profile_ref` is set reaches only a worker that declares that profile; a worker that declares none takes only
 // unprofiled requests, so it never consumes (and then fails) a request meant for another engine.
 
-/** At most this many profiles in one claim. */
-export const ENGINE_PROFILES_MAX = 20;
-/** Code points of one engine profile reference, the same bound as `requestCreate.engineProfileRef`. */
-export const ENGINE_PROFILE_REF_MAX = 200;
+import { ENGINE_PROFILES_MAX, ENGINE_PROFILE_REF_MAX } from '@ap/contract-schemas';
+
+// The limits are the published worker contract's (`validationClaimInputSchema`); `ENGINE_PROFILE_REF_MAX` is also the bound of
+// the stored reference (`requestCreate`, suites), so the claim can name every profile a request can carry.
+export { ENGINE_PROFILES_MAX, ENGINE_PROFILE_REF_MAX };
 
 export type ClaimFilter =
   | { kind: 'unprofiled' }
