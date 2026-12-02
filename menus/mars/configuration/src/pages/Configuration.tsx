@@ -1,5 +1,5 @@
 /** A′ Configuration consumer: targets come from the common Context; the server owns comparison, filtering and hierarchy. */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Info, X } from 'lucide-react';
 import { encodeFilterParams, formatNumber, isEquipmentId, missingRequiredContext, projectContext, type ColumnFilter, type GlobalContext, type Pair, type MatrixCell, type MatrixColumn, type MatrixEmphasisRule } from '@ap/contracts';
 import { formatSummaryTime, useI18n, useMenuFetch, useMenuQuery, useMessages, usePlatform, useQueryDraft, useScopeValidationId, type QueryDraft, type QueryState } from '@ap/kernel';
@@ -12,8 +12,9 @@ import { EquipmentAxisTable, itemFromEquipment, validEquipmentResult } from './E
 import { distribution, distributionText, PrimaryChip, RowStatus, valueMeaning, valueTone, type Message } from './comparison';
 import { referenceOutsideSet } from './draft-guard';
 import { TargetStateView } from './TargetStateView';
-import { isSourceOn, membershipEquipment, refusalOf, targetEquipment, type TargetAxis, type TargetInput, type TargetSource, type TargetState } from './target-state';
-import { useTargetState } from './useTargetState';
+import { isSourceOn, refusalOf, targetEquipment, type TargetAxis, type TargetInput, type TargetRequest, type TargetSource, type TargetState } from './target-state';
+import { FIRST_WINDOW, useMatrixRequests, type TreeWindow } from './useMatrixRequests';
+import { useTargetState, useTargetTracks } from './useTargetState';
 
 const SEGMENTS = ['bg-chart-series-1', 'bg-chart-series-2', 'bg-chart-series-3', 'bg-chart-series-4'];
 function conditionParams(page: readonly Pair[]): CompareParams {
@@ -207,11 +208,13 @@ function useItemAxisTools(owner: string, conditions: string, swapped: boolean) {
 }
 
 const valueOf = (node: TreeRow, column: MatrixColumn) => node.item?.values[column.id]?.value ?? null;
-function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requestKey, dispatchTarget, retrySources, retryTarget, m, openTrend, followSelection, reason, matrixRoot }: {
-  params: PivotParams; axis: TargetAxis; hideSame: boolean; itemTools: ReturnType<typeof useItemAxisTools>;
+function Comparison({ params, treeParams, setWindow, axis, hideSame, itemTools, state, contextKey, targetRequest, dispatchTarget, retrySources, retryTarget, m, openTrend, followSelection, reason, matrixRoot }: {
+  /** The pivot's request and the tree's (`params` plus the row window the page holds): the objects the queries are called with. */
+  params: PivotParams; treeParams: TreeParams; setWindow: (next: SetStateAction<TreeWindow>) => void;
+  axis: TargetAxis; hideSame: boolean; itemTools: ReturnType<typeof useItemAxisTools>;
   state: TargetState; contextKey: string;
-  /** The page keys both matrix requests carry (`TargetInput.request`). */
-  requestKey: string;
+  /** The identities of those two requests (`TargetInput.request`). */
+  targetRequest: TargetRequest;
   dispatchTarget: Dispatch<TargetInput>;
   retrySources: RefObject<Record<TargetSource, () => void> | null>;
   retryTarget: (source: TargetSource) => void;
@@ -221,7 +224,9 @@ function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requ
   const { lang } = useI18n();
   const { setPage } = usePlatform();
   const { grouped, setGrouped, hidden, setHidden } = itemTools;
-  const [window, setWindow] = useState({ expanded: [] as string[], offset: 0, reveal: null as MatrixCell | null });
+  // The window is this matrix's scroll position and expansion: the next matrix starts at the top.
+  useLayoutEffect(() => () => setWindow(FIRST_WINDOW), [setWindow]);
+  const [reveal, setReveal] = useState<MatrixCell | null>(null);
   const [selection, setSelection] = useState<MatrixCell | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<ConfigRow | null>(null);
@@ -240,7 +245,7 @@ function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requ
   const [searchGeneration, setSearchGeneration] = useState(params.q);
   if (searchGeneration !== params.q) {
     setSearchGeneration(params.q);
-    setWindow({ expanded: [], offset: 0, reveal: null });
+    setReveal(null);
     setSelection(null); setSelectedPath(null); setDrawer(null);
     setEmphasis([]); setOnlyMatching(false);
     setNav({ kind: 'idle', ordinal: null }); setExportError(false);
@@ -251,7 +256,6 @@ function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requ
     setSelection(null); setSelectedPath(null); setDrawer(null);
     setNav({ kind: 'idle', ordinal: null }); setExportError(false);
   }
-  const treeParams: TreeParams = { ...params, expanded: window.expanded, offset: window.offset, limit: TREE_WINDOW };
   const query = useMenuQuery(configurationTreeEndpoint, treeParams, { keepPrevious: true });
   const pivotQuery = useMenuQuery(configurationPivotEndpoint, params, { enabled: isSourceOn(axis, 'pivot') });
   const checkedResponse = useMemo(() => checkedPivot(pivotQuery.response, params), [pivotQuery.response, params]);
@@ -272,8 +276,8 @@ function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requ
   }, [response, selectedId]);
   const treeAnswer = query.showingPrevious ? null : response;
   useLayoutEffect(() => {
-    dispatchTarget({ contextKey, axis, tree: treeAnswer, pivot: checkedResponse, request: requestKey });
-  }, [contextKey, axis, treeAnswer, checkedResponse, requestKey, dispatchTarget]);
+    dispatchTarget({ contextKey, axis, tree: treeAnswer, pivot: checkedResponse, request: targetRequest });
+  }, [contextKey, axis, treeAnswer, checkedResponse, targetRequest, dispatchTarget]);
 
   useLayoutEffect(() => {
     retrySources.current = { tree: query.refetch, pivot: pivotQuery.refetch };
@@ -313,7 +317,7 @@ function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requ
       if (controller.signal.aborted) return;
       if (navResponse.outcome !== 'ok' && navResponse.outcome !== 'empty') throw new Error('navigation');
       const target = navResponse.data;
-      if (target) { setEmphasis([]); setOnlyMatching(false); setWindow({ expanded: target.expanded, offset: target.offset, reveal: { row: target.focus, column: eq } }); setSelection({ row: target.focus, column: eq }); followSelection(target.focus, target.linkedMotion); }
+      if (target) { setEmphasis([]); setOnlyMatching(false); setWindow({ expanded: target.expanded, offset: target.offset }); setReveal({ row: target.focus, column: eq }); setSelection({ row: target.focus, column: eq }); followSelection(target.focus, target.linkedMotion); }
       setNav(current => ({ kind: 'idle', ordinal: target?.ordinal ?? current.ordinal }));
     } catch { if (!controller.signal.aborted) setNav(current => ({ ...current, kind: 'error' })); } // Failure is visible; no empty destination is substituted.
   };
@@ -371,8 +375,8 @@ function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requ
         <div className="px-2"><MatrixEmphasisBar emphasis={emphasis} onEmphasisChange={setEmphasis} onlyMatchingColumns={onlyMatching} onOnlyMatchingColumnsChange={setOnlyMatching} rowLabel={id => result.nodes.find(row => row.id === id)?.label ?? id} label={count => m('emphasisCount', { count })} onlyMatchingLabel={m('onlyMatching')} /></div>
         <TreeMatrix fill keepSelectionInView nodes={result.nodes} columns={columns} identityColumn={STRUCTURAL_COLUMN.identity} label={m('title')} offset={result.offset} totalVisible={result.totalVisible} windowSize={TREE_WINDOW}
           renderCell={renderCell} valueOf={valueOf} selectedCell={selection} onSelectCell={cell => { if (staleSearch) return; request.current?.abort(); setNav({ kind: 'idle', ordinal: null }); setSelection(cell); const item = result.nodes.find(row => row.id === cell.row)?.item ?? null; followSelection(cell.row, item?.linkedMotion); setDrawer(current => current && item); }} onActivate={staleSearch ? undefined : node => { if (node.item) openTrend(node.id, node.item.linkedMotion); }} activateOn="doubleClick"
-          onToggle={id => { if (staleSearch) return; request.current?.abort(); setSelection(null); setSelectedPath(null); setDrawer(null); setEmphasis([]); setOnlyMatching(false); setNav({ kind: 'idle', ordinal: null }); const next = new Set(result.expanded.filter(value => value !== 'collapsed')); if (next.has(id)) next.delete(id); else next.add(id); setWindow({ expanded: next.size ? [...next] : ['collapsed'], offset: 0, reveal: null }); }}
-          onWindowChange={offset => { if (!staleSearch) setWindow(current => ({ ...current, offset, reveal: null })); }} reveal={window.reveal} hiddenColumns={hiddenColumns} busy={query.status === 'loading' || query.status === 'refreshing'} generation={generation}
+          onToggle={id => { if (staleSearch) return; request.current?.abort(); setSelection(null); setSelectedPath(null); setDrawer(null); setEmphasis([]); setOnlyMatching(false); setNav({ kind: 'idle', ordinal: null }); const next = new Set(result.expanded.filter(value => value !== 'collapsed')); if (next.has(id)) next.delete(id); else next.add(id); setWindow({ expanded: next.size ? [...next] : ['collapsed'], offset: 0 }); setReveal(null); }}
+          onWindowChange={offset => { if (staleSearch) return; setWindow(current => ({ expanded: current.expanded, offset })); setReveal(null); }} reveal={reveal} hiddenColumns={hiddenColumns} busy={query.status === 'loading' || query.status === 'refreshing'} generation={generation}
           emphasis={emphasis} onEmphasisChange={staleSearch ? undefined : setEmphasis} onlyMatchingColumns={onlyMatching} emphasisActionLabel={m('emphasisAction')} emphasisColumnLabel={m('emphasis')} formatEmphasisCount={count => m('matchCount', { count })}
           cellTone={(node, column) => { if (!node.item || !(column.id in node.item.values)) return undefined; return valueTone(valueMeaning(node.item, column.id, params, resolved)); }}
           />
@@ -395,7 +399,7 @@ function Comparison({ params, axis, hideSame, itemTools, state, contextKey, requ
  * The page key the server rejected for this request. It is read from the state of the axis's own query, which owns the
  * Context, the source and the request of every refusal: there is no second record to outlive any of them.
  */
-function rejectedPageKey(state: TargetState, axis: TargetAxis, request: string): 'ref' | 'filter' | null {
+function rejectedPageKey(state: TargetState, axis: TargetAxis, request: TargetRequest): 'ref' | 'filter' | null {
   const refusal = refusalOf(state, axis, request);
   if (refusal?.outcome !== 'error') return null;
   if (refusal.message === REF_OUTSIDE_CONTEXT) return 'ref';
@@ -414,15 +418,27 @@ export default function Configuration() {
   const levelsKey = pageParam('levels');
   const levels = useMemo(() => levelsKey?.split(',') ?? DEFAULT_LEVELS, [levelsKey]);
   const rawFilters = pageParams('filter');
-  // Every page key the two matrix requests carry. A refusal belongs to the request it answered: its recovery, its Retry and
-  // the page keys it rejects are read only while this is that request.
-  const requestKey = JSON.stringify([conditionParams(page), levels, rawFilters]);
-  const { state, axisState, dispatch: dispatchTarget } = useTargetState(contextKey, axis, requestKey);
-  const resolvedEquipment = targetEquipment(state);
   // Page keys are judged by the axis's own query (item: tree, equipment: pivot), whichever source the target state takes:
   // its unit list, and its rejection of this request. Until it answers, the request runs and its answer decides.
-  const memberEquipment = membershipEquipment(axisState, axis);
-  const rejectedKey = rejectedPageKey(axisState, axis, requestKey);
+  const target = useTargetTracks(contextKey, axis);
+  const { memberEquipment } = target;
+  const filterScope = useMemo(
+    () => memberEquipment.length >= MIN_EQUIPMENT ? memberEquipment : filterEquipmentIds(rawFilters),
+    [memberEquipment, rawFilters],
+  );
+  const parsedFilters = useMemo(() => readFilters(rawFilters, filterScope), [rawFilters, filterScope]);
+  const params = useMemo<PivotParams>(() => {
+    const conditions = conditionParams(page);
+    return { ...conditions, levels, filters: parsedFilters.ok ? parsedFilters.filters : [] };
+  }, [page, levels, parsedFilters]);
+  const identity = JSON.stringify([{ ...params, q: undefined }, session.user.id, revision, global]);
+  const conditionsKey = JSON.stringify([identity, params.q]);
+  // The requests the two matrix queries send, whole. A refusal belongs to the request it answered: its recovery, its Retry
+  // and the page keys it rejects are read only while its source is asked that request.
+  const { treeParams, request, setWindow } = useMatrixRequests(params, conditionsKey);
+  const { state, axisState } = useTargetState(target, contextKey, axis, request);
+  const resolvedEquipment = targetEquipment(state);
+  const rejectedKey = rejectedPageKey(axisState, axis, request);
   const retrySources = useRef<Record<TargetSource, () => void> | null>(null);
   const retryTarget = useCallback((source: TargetSource) => { retrySources.current?.[source](); }, []);
   const issues = [];
@@ -463,15 +479,6 @@ export default function Configuration() {
   }, [hasLegacyEquipment, setPage]);
   useAxisDraft(query, JSON.stringify([session.user.id, revision, global, page.filter(([key]) => key !== AXIS_KEY)]), swapped);
   const trendItem = pageParam(TREND_ITEM_KEY);
-  const filterScope = useMemo(
-    () => memberEquipment.length >= MIN_EQUIPMENT ? memberEquipment : filterEquipmentIds(rawFilters),
-    [memberEquipment, rawFilters],
-  );
-  const parsedFilters = useMemo(() => readFilters(rawFilters, filterScope), [rawFilters, filterScope]);
-  const params = useMemo<PivotParams>(() => {
-    const conditions = conditionParams(page);
-    return { ...conditions, levels, filters: parsedFilters.ok ? parsedFilters.filters : [] };
-  }, [page, levels, parsedFilters]);
   const validation = usePageKeyRules([
     { key: AXIS_KEY, label: MESSAGES.axis, valid: raw => raw === EQUIPMENT_AXIS },
     { key: 'mode', label: MESSAGES.compareMode, valid: raw => raw === 'all' || raw === 'reference' },
@@ -489,8 +496,7 @@ export default function Configuration() {
     { key: 'hideSameCols', label: MESSAGES.hideSame, valid: raw => raw === '1' },
     { key: 'filter', label: MESSAGES.filter, repeated: true, valid: () => parsedFilters.ok && rejectedKey !== 'filter' },
   ]);
-  const identity = JSON.stringify([{ ...params, q: undefined }, session.user.id, revision, global]);
-  const tools = useItemAxisTools(JSON.stringify([session.user.id, revision, global.scopeId]), JSON.stringify([identity, params.q]), swapped);
+  const tools = useItemAxisTools(JSON.stringify([session.user.id, revision, global.scopeId]), conditionsKey, swapped);
   const legacyNotice = showLegacyNotice ? <div role="status">
     <Callout size="compact" tone="blue" icon={<Info className="size-3.5" aria-hidden />}
       action={<Button type="button" variant="ghost" size="icon-xs" aria-label={m('dismissNotice')} onClick={() => setLegacyNoticeState(null)}><X className="size-3.5" aria-hidden /></Button>}>
@@ -501,8 +507,8 @@ export default function Configuration() {
   if (validation.invalid) {
     content = <PageKeyWarning sentences={validation.sentences} onRecover={validation.recover} />;
   } else content = <ConfigurationWorkspace itemId={trendItem} params={params} state={state} retryTarget={retryTarget}>
-    {actions => <Comparison key={`matrix:${identity}`} params={params} axis={axis} hideSame={pageParam('hideSameCols') === '1'} itemTools={tools}
-      state={state} contextKey={contextKey} requestKey={requestKey} dispatchTarget={dispatchTarget} retrySources={retrySources} retryTarget={retryTarget}
+    {actions => <Comparison key={`matrix:${identity}`} params={params} treeParams={treeParams} setWindow={setWindow} axis={axis} hideSame={pageParam('hideSameCols') === '1'} itemTools={tools}
+      state={state} contextKey={contextKey} targetRequest={request} dispatchTarget={target.dispatch} retrySources={retrySources} retryTarget={retryTarget}
       m={m} {...actions} />}
   </ConfigurationWorkspace>;
   return <PlatformPage layout="fill" notice={legacyNotice} contextExtension={<Conditions m={m} equipment={resolvedEquipment} />}

@@ -3116,4 +3116,106 @@ describe('Configuration target state rewrite', () => {
     expect(calls(menuQuery, configurationPivotEndpoint.id)).toHaveLength(0);
     expect(trendReads(menuQuery)).toEqual([]);
   });
+
+  // Scrolling asks the tree for a later window of rows; unlike a cell focus it selects nothing, so a held navigation stays held.
+  function scrollMatrixDown() {
+    const viewport = host.querySelector<HTMLElement>('[data-matrix-viewport]')!;
+    viewport.scrollTop = 32 * 100;
+    act(() => { viewport.dispatchEvent(new Event('scroll', { bubbles: true })); });
+  }
+
+  // Sol's probe (W-3485-FINAL-FB3 N1): the tree's request is its page keys and its row window. The page keys never change here.
+  it.each([
+    { name: 'period recovery', outcome: 'timeout', recovery: { maxHours: 12 }, action: '기간 12시간으로 줄이기' },
+    { name: 'Retry', outcome: 'timeout', recovery: { retryable: true }, action: '다시 시도' },
+    // The unit cap is the Context's population and stays on screen; only its reply's recovery belongs to the window.
+    { name: 'period recovery of a unit cap', outcome: 'too_large', recovery: { maxHours: 12 }, action: '기간 12시간으로 줄이기' },
+  ] as const)('FABLE4-N1 offers no $name from an earlier tree window while the window Next difference moved to is pending', async ({ outcome, recovery, action }) => {
+    const capped = outcome === 'too_large';
+    const NOTICE = capped ? '최대 20대' : TIMED_OUT;
+    openTrend(false);
+    const navigationId = (await import('../endpoints')).configurationTreeNavigationEndpoint.id;
+    const heldNavigation = delayedAnswer();
+    const heldScroll = delayedAnswer();
+    const heldWindow = delayedAnswer();
+    const refusal = (): ApiResponse<unknown> => ({ ...ok(null), outcome, message: capped ? 'fixed_equipment_limit: 22/20' : 'Read timed out', recovery });
+    const destination = TREE_WINDOW * 2;
+    const menuQuery = vi.fn(async ({ endpoint, params, context }: Request): Promise<ApiResponse<unknown>> => {
+      if (endpoint === navigationId) return heldNavigation.promise;
+      if (endpoint === configurationTreeEndpoint.id) {
+        const { offset } = params as TreeParams;
+        if (offset === 0) return ok(windowPage(params as TreeParams, FULL_TREE, treeUnits));
+        return offset === destination ? heldWindow.promise : heldScroll.promise;
+      }
+      if (endpoint === configurationHistoryEndpoint.id) return history(params, context);
+      return ok(null);
+    });
+    await render(menuQuery);
+    await awaitHistory();
+    const period = [platform.global.from, platform.global.to];
+    const offsets = () => calls(menuQuery, configurationTreeEndpoint.id).map(([request]) => (request.params as TreeParams).offset);
+    const offered = () => [...(trendPanel()?.querySelectorAll('button') ?? [])].some(button => button.textContent?.includes(action));
+
+    // Next difference is asked from the first window and held.
+    const next = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('button[aria-label="다음 차이"]');
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    await act(async () => next.click());
+    await vi.waitFor(() => expect(calls(menuQuery, navigationId)).toHaveLength(1));
+
+    // The grid moves to another window. A unit list is the Context's population, not one window's evidence (R2.3): the
+    // history stays as it is while that window loads, and nothing is read again.
+    menuQuery.mockClear();
+    scrollMatrixDown();
+    await vi.waitFor(() => expect(offsets()).toHaveLength(1));
+    await settleQueries();
+    const scrolledParams = calls(menuQuery, configurationTreeEndpoint.id)[0]![0].params;
+    const scrolled = offsets()[0]!;
+    expect(scrolled).toBeGreaterThan(0);
+    expect(scrolled).not.toBe(destination);
+    expect(trendPanel()?.querySelector('[data-lane-scroll]')).toBeTruthy();
+    expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(trendReads(menuQuery)).toEqual([]);
+    // That window's read is refused with a recovery of its own.
+    await act(async () => heldScroll.resolve(refusal()));
+    await vi.waitFor(() => expect(offered()).toBe(true));
+    expect(trendPanel()?.textContent).toContain(NOTICE);
+    menuQuery.mockClear();
+
+    // Next difference answers and moves the grid to a third window, whose read is held. Only the first row differs from the
+    // refused window's request: the expansion and every page key are the same.
+    await act(async () => heldNavigation.resolve(ok({ focus: `cfg-${String(destination).padStart(6, '0')}`, expanded: [], offset: destination, ordinal: destination + 1, total: FULL_TREE, linkedMotion: null })));
+    await vi.waitFor(() => expect(offsets()).toEqual([destination]));
+    expect(calls(menuQuery, configurationTreeEndpoint.id)[0]![0].params).toEqual({ ...(scrolledParams as TreeParams), offset: destination });
+    await settleQueries();
+    // The refusal answered another window: neither its recovery nor its message is this request's.
+    expect(offered()).toBe(false);
+    expect(host.textContent).not.toContain(action);
+    if (capped) expect(trendPanel()?.textContent).toContain(NOTICE);
+    else {
+      expect(trendPanel()?.textContent).not.toContain(NOTICE);
+      expect(trendPanel()?.querySelector('[aria-busy="true"]')).toBeTruthy();
+    }
+    expect([platform.global.from, platform.global.to]).toEqual(period);
+    expect(trendReads(menuQuery)).toEqual([]);
+
+    // The current window's own refusal is actionable.
+    await act(async () => heldWindow.resolve(refusal()));
+    await vi.waitFor(() => expect(offered()).toBe(true));
+    expect(trendPanel()?.textContent).toContain(NOTICE);
+
+    // The window is the mounted matrix's scroll position: after a page-key warning replaced the matrix, the next matrix asks
+    // the first window again, not the one the earlier matrix had moved to.
+    const invalid = pageLink('hwTrendItem=not-a-row');
+    await act(async () => platform.navigate(invalid.pathname + invalid.search));
+    await vi.waitFor(() => expect(host.textContent).toContain(KEY_WARNING));
+    expect(host.querySelector('[data-matrix-viewport]')).toBeNull();
+    const recover = recoverButton();
+    expect(recover).toBeDefined();
+    await act(async () => recover!.click());
+    await vi.waitFor(() => expect(host.querySelector(`[data-matrix-row="${itemId}"]`)).not.toBeNull());
+    expect(trendPanel()?.textContent).not.toContain(NOTICE);
+  });
 });

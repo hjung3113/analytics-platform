@@ -14,9 +14,9 @@ export type Refusal = Pick<ApiResponse<unknown>, 'outcome' | 'message' | 'correl
  *   (`affectedEquipmentIds` + `authorizedEquipmentIds` in packages/sdk/kernel/src/query/recovery-evidence.ts:35-63).
  *   Period/scope recovery (`maxHours`, `deniedScope`) depends solely on Context and source, which are already part of
  *   state identity.
- * - `request`: the request the refusal answers (see `TargetInput.request`). The server can reject two different requests
- *   with equal values, and what a consumer may do with the refusal (its recovery, Retry, which page keys it rejects)
- *   belongs to that request alone (`underRequest`).
+ * - `request`: the request the refusal answers, that of its source (see `TargetRequest`). The server can reject two different
+ *   requests with equal values, and what a consumer may do with the refusal (its recovery, Retry, which page keys it
+ *   rejects) belongs to that request alone (`underRequest`).
  */
 export type TargetEvidence = {
   correlationId: string;
@@ -38,16 +38,31 @@ export const PENDING_TARGET: TargetState = { kind: 'pending' };
 const NO_EQUIPMENT: readonly string[] = [];
 
 export type Keyed<T> = { contextKey: string; state: T };
+
+/**
+ * Identity of what a source's query is asked beyond the Context: everything its request sends. The two sources send
+ * different requests (the tree's also carries its row window), so it is given per source; one string stands for both when
+ * they are asked the same. Build each from the params object the query itself is called with (`requestOf`), never from a
+ * list of chosen keys: a param added to a request is then part of its identity without a change here.
+ */
+export type TargetRequest = string | Readonly<Record<TargetSource, string>>;
+
+/** The identity of one request: the whole params object its query is called with. */
+export function requestOf(params: object): string {
+  return JSON.stringify(params);
+}
+
+function requestTo(request: TargetRequest | undefined, source: TargetSource): string | undefined {
+  return typeof request === 'object' ? request[source] : request;
+}
+
 export type TargetInput = {
   contextKey: string;
   axis: TargetAxis;
   tree: MatrixAnswer;
   pivot: MatrixAnswer;
-  /**
-   * Identity of the request inputs outside the Context (Configuration: every page key the matrix requests carry). A
-   * non-pending answer in the same input was asked with it. Omit when there are none.
-   */
-  request?: string;
+  /** The request each source is asked now. A non-pending answer in the same input answers its source's. Omit when there are no request inputs. */
+  request?: TargetRequest;
 };
 export type SelectedTargetSource = {
   source: TargetSource;
@@ -100,9 +115,14 @@ export function membershipEquipment(state: TargetState, axis: TargetAxis): reado
 }
 
 /** The refusal that rejects this request's page keys: only the axis's own query's refusal of this very request. */
-export function refusalOf(state: TargetState, axis: TargetAxis, request: string): Refusal | null {
+export function refusalOf(state: TargetState, axis: TargetAxis, request: TargetRequest): Refusal | null {
   if (state.kind !== 'refused' && state.kind !== 'too_large') return null;
-  return state.source === axisSource(axis) && state.evidence.request === request ? state.refusal : null;
+  return state.source === axisSource(axis) && answersRequest(state, request) ? state.refusal : null;
+}
+
+/** Whether the refusal is its source's answer to the request that source is asked now. */
+function answersRequest(state: RefusalState, request: TargetRequest | undefined): boolean {
+  return state.evidence.request === requestTo(request, state.source);
 }
 
 function stableRecovery(recovery: Refusal['recovery']) {
@@ -165,8 +185,9 @@ function keptState(previous: Keyed<TargetState>, contextKey: string, axis: Targe
   return kept ? previous : { contextKey, state: PENDING_TARGET };
 }
 
-function reduceAnswer(current: Keyed<TargetState>, { source, answer }: SelectedTargetSource, request: string | undefined): Keyed<TargetState> {
+function reduceAnswer(current: Keyed<TargetState>, { source, answer }: SelectedTargetSource, requests: TargetRequest | undefined): Keyed<TargetState> {
   if (answer == null) return current;
+  const request = requestTo(requests, source);
 
   if (!isAnswered(answer.outcome)) return nextRefusal(current, source, answer, request);
 
@@ -227,16 +248,17 @@ function capVerdict(state: Extract<TargetState, { kind: 'too_large' }>): TargetS
 }
 
 /**
- * What stands of a state under `request`. A reply's recovery (units to exclude, a shorter period, Retry) and its rejection
- * of page keys are evidence of the one request it answered (docs/contract/components.md §19 «조회 응답 복구 값»), so under
- * another request:
+ * What stands of a state under `request`, the request each source is asked now. A reply's recovery (units to exclude, a
+ * shorter period, Retry) and its rejection of page keys are evidence of the one request it answered
+ * (docs/contract/components.md §19 «조회 응답 복구 값»), so while its source is asked another request (for the tree: also
+ * another window of rows):
  * - `refused` is pending: that request is no longer asked and the current one has not answered;
  * - `too_large` keeps its verdict without the reply's recovery. The unit cap is a fact of the Context's population, like a
  *   unit list, and every request under this Context meets it again.
  * Unit lists (`ok`, `too_few`) are that population and stand under every request of the Context.
  */
-function underRequest(state: TargetState, request: string | undefined): TargetState {
-  if ((state.kind !== 'refused' && state.kind !== 'too_large') || state.evidence.request === request) return state;
+function underRequest(state: TargetState, request: TargetRequest | undefined): TargetState {
+  if ((state.kind !== 'refused' && state.kind !== 'too_large') || answersRequest(state, request)) return state;
   return state.kind === 'refused' ? PENDING_TARGET : capVerdict(state);
 }
 
@@ -258,7 +280,7 @@ export function pendingTargetTracks(contextKey: string): TargetTracks {
 }
 
 /** A refusal ends when another request is asked: it does not come back when its own request is asked again later. */
-function asked(track: Keyed<TargetState>, request: string | undefined): Keyed<TargetState> {
+function asked(track: Keyed<TargetState>, request: TargetRequest | undefined): Keyed<TargetState> {
   const state = underRequest(track.state, request);
   return state === track.state ? track : { contextKey: track.contextKey, state };
 }
@@ -271,16 +293,16 @@ export function nextTargetTracks(tracks: TargetTracks, input: TargetInput): Targ
 }
 
 /** A track under this Context identity and this request. Another Context reads as pending: consumers render before a dispatch. */
-function readTrack(track: Keyed<TargetState>, contextKey: string, request: string | undefined): TargetState {
+function readTrack(track: Keyed<TargetState>, contextKey: string, request: TargetRequest | undefined): TargetState {
   return track.contextKey === contextKey ? underRequest(track.state, request) : PENDING_TARGET;
 }
 
 /** The axis's target state: the unit set the trends and the matrix use, failing closed on a denial. */
-export function targetStateOn(tracks: TargetTracks, contextKey: string, axis: TargetAxis, request?: string): TargetState {
+export function targetStateOn(tracks: TargetTracks, contextKey: string, axis: TargetAxis, request?: TargetRequest): TargetState {
   return readTrack(axis === 'equipment' ? tracks.equipment : tracks.tree, contextKey, request);
 }
 
 /** The state of the axis's own query (item: tree, equipment: pivot): the evidence for a link's page keys. */
-export function axisQueryStateOn(tracks: TargetTracks, contextKey: string, axis: TargetAxis, request?: string): TargetState {
+export function axisQueryStateOn(tracks: TargetTracks, contextKey: string, axis: TargetAxis, request?: TargetRequest): TargetState {
   return readTrack(axis === 'equipment' ? tracks.pivot : tracks.tree, contextKey, request);
 }

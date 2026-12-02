@@ -7,6 +7,7 @@ import {
   nextTargetTracks,
   pendingTargetTracks,
   refusalOf,
+  requestOf,
   selectTargetSource,
   targetStateOn,
   type Keyed,
@@ -638,5 +639,87 @@ describe('Page keys are judged by the answer of the axis own query, whichever so
     expect(nextTargetTracks(kept, on(okTree, rejection(), 'item'))).toBe(kept);
     const back = nextTargetTracks(kept, on(okTree, null));
     expect(axisQueryStateOn(back, 'A', 'equipment', 'ref=ETCH0125')).toEqual({ kind: 'pending' });
+  });
+});
+
+describe('A request is everything its source is asked: the tree request carries its row window, the pivot request does not', () => {
+  const start = () => pendingTargetTracks('A');
+  // The params objects the two queries are called with: the tree's is the pivot's plus the row window.
+  const page = { mode: 'all', q: '', levels: ['module'], filters: [] };
+  const windowAt = (offset: number, expanded: string[] = []) => ({ ...page, expanded, offset, limit: 80 });
+  const asking = (tree: object, pivot: object = page) => ({ tree: requestOf(tree), pivot: requestOf(pivot) });
+  const otherWindows = [windowAt(160), windowAt(80, ['PM1']), { ...windowAt(80), limit: 40 }, { ...windowAt(80), focus: 'cfg-000001' }];
+  const limited = (): MatrixAnswer => ({ ...answer('timeout'), message: 'Read timed out', recovery: { maxHours: 12 } });
+
+  it('takes the identity from the whole params object: a different or added param is another request', () => {
+    expect(requestOf(windowAt(80))).toBe(requestOf(windowAt(80)));
+    for (const other of [...otherWindows, { ...windowAt(80), q: 'pump' }, page]) expect(requestOf(other)).not.toBe(requestOf(windowAt(80)));
+  });
+
+  it('reads a tree refusal as pending under another tree window before any dispatch, and ends it when that window is asked', () => {
+    const reply = limited();
+    const refusedTracks = nextTargetTracks(start(), { contextKey: 'A', axis: 'item', tree: reply, pivot: null, request: asking(windowAt(80)) });
+    const own = targetStateOn(refusedTracks, 'A', 'item', asking(windowAt(80)));
+    expect(own).toMatchObject({ kind: 'refused', source: 'tree', response: reply, evidence: { request: requestOf(windowAt(80)) } });
+    expect(refusalOf(own, 'item', asking(windowAt(80)))).toMatchObject({ outcome: 'timeout', recovery: { maxHours: 12 } });
+    // The same window answered again with equal values keeps the state.
+    expect(nextTargetTracks(refusedTracks, { contextKey: 'A', axis: 'item', tree: limited(), pivot: null, request: asking(windowAt(80)) })).toBe(refusedTracks);
+
+    // The render that moves the window (rows, expansion or any other param of the tree request): nothing is dispatched yet.
+    for (const other of otherWindows) {
+      expect(targetStateOn(refusedTracks, 'A', 'item', asking(other))).toEqual({ kind: 'pending' });
+      expect(axisQueryStateOn(refusedTracks, 'A', 'item', asking(other))).toEqual({ kind: 'pending' });
+      expect(refusalOf(own, 'item', asking(other))).toBeNull();
+    }
+    // The window is asked and has not answered: the refusal ends, and does not come back with its own window.
+    const moved = nextTargetTracks(refusedTracks, { contextKey: 'A', axis: 'item', tree: null, pivot: null, request: asking(windowAt(160)) });
+    expect(targetStateOn(moved, 'A', 'item', asking(windowAt(160)))).toEqual({ kind: 'pending' });
+    expect(targetStateOn(moved, 'A', 'item', asking(windowAt(80)))).toEqual({ kind: 'pending' });
+    const answered = nextTargetTracks(moved, { contextKey: 'A', axis: 'item', tree: reply, pivot: null, request: asking(windowAt(160)) });
+    expect(targetStateOn(answered, 'A', 'item', asking(windowAt(160)))).toMatchObject({ kind: 'refused', evidence: { request: requestOf(windowAt(160)) } });
+
+    // A unit list is the Context's population, not one window's evidence: it stands under every window (R2.3).
+    const listed = nextTargetTracks(start(), { contextKey: 'A', axis: 'item', tree: answer('ok', accepted), pivot: null, request: asking(windowAt(0)) });
+    expect(targetStateOn(listed, 'A', 'item', asking(windowAt(80)))).toBe(targetStateOn(listed, 'A', 'item', asking(windowAt(0))));
+    expect(targetStateOn(listed, 'A', 'item', asking(windowAt(80)))).toMatchObject({ kind: 'ok', source: 'tree', equipment: accepted });
+    expect(nextTargetTracks(listed, { contextKey: 'A', axis: 'item', tree: null, pivot: null, request: asking(windowAt(80)) })).toBe(listed);
+  });
+
+  it('keeps the unit cap under another tree window without the recovery of the reply', () => {
+    const reply: MatrixAnswer = { ...tooLargeAnswer, recovery: { maxHours: 12 } };
+    const capped = nextTargetTracks(start(), { contextKey: 'A', axis: 'item', tree: reply, pivot: null, request: asking(windowAt(80)) });
+    const own = targetStateOn(capped, 'A', 'item', asking(windowAt(80)));
+    expect(own).toMatchObject({ kind: 'too_large', refusal: { recovery: { maxHours: 12 } } });
+    const other = targetStateOn(capped, 'A', 'item', asking(windowAt(160)));
+    expect(other).toMatchObject({ kind: 'too_large', source: 'tree', response: { recovery: undefined } });
+    if (other.kind === 'too_large') expect(other.refusal).toEqual({ outcome: 'too_large', message: 'fixed_equipment_limit: 22/20', correlationId: 'target-test' });
+    expect(targetStateOn(capped, 'A', 'item', asking(windowAt(160)))).toBe(other);
+  });
+
+  it('keeps a pivot refusal while only the tree window moves, and ends it when the pivot is asked something else', () => {
+    const reply = limited();
+    const input = (tree: MatrixAnswer, window: object) => ({ contextKey: 'A', axis: 'equipment' as const, tree, pivot: reply, request: asking(window) });
+    const refusedTracks = nextTargetTracks(start(), input(null, windowAt(0)));
+    const own = targetStateOn(refusedTracks, 'A', 'equipment', asking(windowAt(0)));
+    // The pivot's request is its own params: the tree's window is no part of it.
+    expect(own).toMatchObject({ kind: 'refused', source: 'pivot', response: reply, evidence: { request: requestOf(page) } });
+    const ownAnswer = axisQueryStateOn(refusedTracks, 'A', 'equipment', asking(windowAt(0)));
+    expect(ownAnswer).toMatchObject({ kind: 'refused', source: 'pivot', response: reply });
+    for (const other of otherWindows) {
+      expect(targetStateOn(refusedTracks, 'A', 'equipment', asking(other))).toBe(own);
+      expect(axisQueryStateOn(refusedTracks, 'A', 'equipment', asking(other))).toBe(ownAnswer);
+      expect(refusalOf(own, 'equipment', asking(other))).toMatchObject({ outcome: 'timeout' });
+      expect(nextTargetTracks(refusedTracks, input(null, other))).toBe(refusedTracks);
+    }
+    const searched = asking(windowAt(0), { ...page, q: 'pump' });
+    expect(targetStateOn(refusedTracks, 'A', 'equipment', searched)).toEqual({ kind: 'pending' });
+    expect(axisQueryStateOn(refusedTracks, 'A', 'equipment', searched)).toEqual({ kind: 'pending' });
+    expect(refusalOf(own, 'equipment', searched)).toBeNull();
+
+    // A tree denial that closes the equipment axis is the tree's answer to its own window; the pivot's list is not.
+    const denied = nextTargetTracks(start(), { contextKey: 'A', axis: 'equipment', tree: forbiddenAnswer, pivot: answer('ok', pivotAccepted), request: asking(windowAt(0)) });
+    expect(targetStateOn(denied, 'A', 'equipment', asking(windowAt(0)))).toMatchObject({ kind: 'refused', source: 'tree', refusal: { outcome: 'forbidden' } });
+    expect(targetStateOn(denied, 'A', 'equipment', asking(windowAt(80)))).toEqual({ kind: 'pending' });
+    expect(membershipEquipment(axisQueryStateOn(denied, 'A', 'equipment', asking(windowAt(80))), 'equipment')).toEqual(pivotAccepted);
   });
 });
