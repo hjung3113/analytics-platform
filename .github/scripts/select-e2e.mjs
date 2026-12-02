@@ -18,7 +18,7 @@
 //   every other path (product code, helpers, config, docs) → needs nothing; main push runs every spec after the merge
 // A PR selection's shard count comes from its estimated test time (#3471): test calls counted statically in each spec × that file's seconds a test
 // (apps/platform-e2e/shard-weights.json). The count is an estimate calibrated on the observed suite (see TEST_CALL below); the budget's margin
-// is its only allowance. An invalid weights file fails the estimate, so the PR runs the full suite.
+// is its only allowance. An invalid weights file (a weight outside (0, 600] s) fails the estimate, so the PR runs the full suite.
 // Uncomputable/empty diffs, full=true and non-PR events use the full matrix.
 // Fail-safe: an exception (the time estimate included) prints e2e=all e2e_base_path=true e2e_shards=[1,2,3,4,5,6,7,8] e2e_total=8 and exits 0 (stderr says why).
 // If the job itself fails the outputs are empty and ci.yml treats empty as "run everything".
@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { changedFiles } from './classify-changes.mjs';
-import { readWeights } from './lib/shard-weights.mjs';
+import { formatThrown, formatValue, readWeights } from './lib/shard-weights.mjs';
 
 const SPEC_DIR = 'apps/platform-e2e/tests';
 const SPEC = /^apps\/platform-e2e\/tests\/([^/]+\.spec\.ts)$/;
@@ -42,16 +42,18 @@ const E2E_TEST_FILE = /^apps\/platform-e2e\/tests\/.*\.(?:spec|test)\.[cm]?[jt]s
 // Playwright reads positional arguments as regexes. Allow plain names starting with a letter or digit.
 // `.` can over-match; other regex metacharacters or line breaks could miss a file or inject output lines.
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.spec\.ts$/;
-// A static count of test calls in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`. Calibrated on the observed
-// suite, not exact: a loop or `.each` that registers many tests on one line counts once, and nothing bounds that
+// A static count of matching call sites in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`; two on one line
+// count two, and a literal `test.each(...)` counts none. Calibrated on the observed suite, not exact: a loop that registers many tests at one
+// call site counts once, and nothing bounds that
 // (contract-chart.spec.ts:309–310, features-admin.spec.ts:45–53,83–91). There is no parser for it by design.
 const TEST_CALL = /\btest(?:\.(?:only|skip|fixme|fail|slow))?\s*\(/g;
 
 const FULL_SHARDS = 8;
 // #3471: estimated test time one shard of a PR selection may get, 600 s, chosen from #3469's numbers. The shard job's timeout is 30 minutes, and
 // CI is slower per test than the weights (measured on one worker): #3469's 13 specs (329 tests) estimate at about 30 minutes, and its single
-// shard passed 276 tests before it was cancelled at 30 minutes, setup included. The margin covers setup, that slower pace and the uncounted
-// generated tests above.
+// shard passed 276 tests before it was cancelled at 30 minutes, setup included. The margin covers setup, that slower pace and the undercount
+// seen in the current suite (320 counted call sites against 329 tests for #3469). It does not cover a new loop that registers many tests at one
+// call site: such a spec still counts as its call sites.
 export const SHARD_BUDGET_SECONDS = 600;
 // A PR fail-safe 'all' runs its eight shards three at a time, so it stays inside the PR runner budget (.github/ci-budget.json).
 export const PR_ALL_PARALLEL = 3;
@@ -133,9 +135,9 @@ export function run(env, cwd, { stderr = process.stderr, exists = (name) => exis
   const estimate = (names) => {
     try {
       const seconds = estimateWith(names, cwd);
-      if (!usableSeconds(seconds)) estimateWhy = String(seconds);
+      if (!usableSeconds(seconds)) estimateWhy = formatValue(seconds);
       return seconds;
-    } catch (error) { estimateWhy = error.message; throw error; }
+    } catch (error) { estimateWhy = formatThrown(error); throw error; }
   };
   const result = select({ event, files, fullInput: env.FULL_INPUT, exists, estimate });
   if (result.e2e === 'all' && env.FULL_INPUT !== 'true') {
@@ -155,7 +157,7 @@ export function main({ env = process.env, cwd = process.cwd(), stdout = process.
   try {
     ({ result, files } = run(env, cwd, { stderr, exists }));
   } catch (error) {
-    stderr.write(`select-e2e: ${error.stack ?? error}\n`);
+    stderr.write(`select-e2e: ${error instanceof Error ? error.stack ?? error.message : formatValue(error)}\n`);
     result = { ...ALL };
   }
   if (files) stdout.write(`changed files:\n${files.join('\n')}\n`);
@@ -319,11 +321,17 @@ function selfTest() {
     // (eight shards, three at a time), and stderr names the entry. The spec has two test calls, so its weight is used.
     const CALLS = `${"test('t', async () => {});\n".repeat(2)}`;
     for (const [label, json, why, got] of [
-      ['default = 1e400', '{"default":1e400,"files":{}}', '"default" must be a finite number > 0', 'Infinity'],
-      ['default = "x"', '{"default":"x","files":{}}', '"default" must be a finite number > 0', 'x'],
-      ['default = 0', '{"default":0,"files":{}}', '"default" must be a finite number > 0', '0'],
-      ['default = -1', '{"default":-1,"files":{}}', '"default" must be a finite number > 0', '-1'],
-      ['a files value of -250', '{"default":3,"files":{"late.spec.ts":-250}}', 'files["late.spec.ts"] must be a finite number > 0', '-250'],
+      ['default = 1e400', '{"default":1e400,"files":{}}', '"default" must be a number of seconds in (0, 600]', 'Infinity'],
+      ['default = "x"', '{"default":"x","files":{}}', '"default" must be a number of seconds in (0, 600]', '"x"'],
+      ['default = 0', '{"default":0,"files":{}}', '"default" must be a number of seconds in (0, 600]', '0'],
+      ['default = -1', '{"default":-1,"files":{}}', '"default" must be a number of seconds in (0, 600]', '-1'],
+      // Finite but past the cap: the sum of such weights overflows to Infinity, which would load one shard with the whole suite.
+      ['default = 9e307', '{"default":9e307,"files":{}}', '"default" must be a number of seconds in (0, 600]', '9e+307'],
+      ['default = 601', '{"default":601,"files":{}}', '"default" must be a number of seconds in (0, 600]', '601'],
+      // An object must not break the message: the entry stays named.
+      ['default = {"toString":0}', '{"default":{"toString":0},"files":{}}', '"default" must be a number of seconds in (0, 600]', '{"toString":0}'],
+      ['an unused files value of {"toString":0}', '{"default":2,"files":{"unused.spec.ts":{"toString":0}}}', 'files["unused.spec.ts"] must be a number of seconds in (0, 600]', '{"toString":0}'],
+      ['a files value of -250', '{"default":3,"files":{"late.spec.ts":-250}}', 'files["late.spec.ts"] must be a number of seconds in (0, 600]', '-250'],
       ['files is an array', '{"default":3,"files":[]}', '"files" must be a plain object', null],
     ]) {
       const bad = commit(`bad weights: ${label}`, [weights, `${T}late.spec.ts`], [], { [weights]: json, [`${T}late.spec.ts`]: CALLS });
@@ -335,6 +343,15 @@ function selfTest() {
       check(`estimate ${label} → all`, r({ EVENT: 'pull_request', BASE: docs, HEAD: spec }, { stderr, estimateWith: () => value }), ALLV);
       check(`estimate ${label} → the reason is the estimate`, err(), `select-e2e: all because of the time estimate failed (${value})\n`);
     }
+    // A thrown value that is not an Error still names the estimate as the cause.
+    for (const [label, thrown, shown] of [['null', null, 'null'], ['a string', 'estimate timeout', 'estimate timeout'], ['an object', { toString: 0 }, '{"toString":0}']]) {
+      check(`estimate throws ${label} → all`, r({ EVENT: 'pull_request', BASE: docs, HEAD: spec }, { stderr, estimateWith: () => { throw thrown; } }), ALLV);
+      check(`estimate throws ${label} → the reason is the estimate`, err(), `select-e2e: all because of the time estimate failed (${shown})\n`);
+    }
+    // A non-Error escaping run() still gives the full matrix and a diagnostic.
+    const escapedNull = cli({ EVENT: 'pull_request', BASE: docs, HEAD: spec }, { exists: () => { throw null; } });
+    check('exception: null escaping run() → the full matrix', escapedNull.out.trim().split('\n').slice(0, 4).join('\n'), 'e2e=all\ne2e_base_path=true\ne2e_shards=[1,2,3,4,5,6,7,8]\ne2e_total=8');
+    check('exception: null escaping run() → stderr', escapedNull.err, 'select-e2e: null\n');
     // An exception that escapes run() keeps its diagnostic: the full matrix, and the stack on stderr.
     const escaped = cli({ EVENT: 'pull_request', BASE: docs, HEAD: spec }, { exists: () => { throw new Error('injected exists failure'); } });
     check('exception: escaping run() → the full matrix', escaped.out.trim().split('\n').slice(0, 4).join('\n'), 'e2e=all\ne2e_base_path=true\ne2e_shards=[1,2,3,4,5,6,7,8]\ne2e_total=8');

@@ -84,12 +84,15 @@ function selfTest() {
   // #3471: the weights are checked before anything is partitioned, so a bad entry fails every shard of a run the same way (native sharding),
   // never only the shards that would have noticed. The message names the entry.
   for (const [label, bad, entry] of [
-    ['default = Infinity', { default: Number.POSITIVE_INFINITY, files: {} }, '"default" must be a finite number > 0, got Infinity'],
-    ['default = "x"', { default: 'x', files: {} }, '"default" must be a finite number > 0, got x'],
-    ['default = 0', { default: 0, files: {} }, '"default" must be a finite number > 0, got 0'],
-    ['default = -1', { default: -1, files: {} }, '"default" must be a finite number > 0, got -1'],
-    ['a files value of -250', { ...weights, files: { ...weights.files, 'fast.spec.ts': -250 } }, 'files["fast.spec.ts"] must be a finite number > 0, got -250'],
-    ['a files value of NaN', { ...weights, files: { ...weights.files, 'fast.spec.ts': Number.NaN } }, 'files["fast.spec.ts"] must be a finite number > 0, got NaN'],
+    ['default = Infinity', { default: Number.POSITIVE_INFINITY, files: {} }, '"default" must be a number of seconds in (0, 600], got Infinity'],
+    ['default = "x"', { default: 'x', files: {} }, '"default" must be a number of seconds in (0, 600], got "x"'],
+    ['default = 0', { default: 0, files: {} }, '"default" must be a number of seconds in (0, 600], got 0'],
+    ['default = -1', { default: -1, files: {} }, '"default" must be a number of seconds in (0, 600], got -1'],
+    // Finite but past the cap: the loads would overflow to Infinity and the first shard would take almost the whole suite.
+    ['default = 9e307', { default: 9e307, files: {} }, '"default" must be a number of seconds in (0, 600], got 9e+307'],
+    ['default = {"toString":0}', { default: { toString: 0 }, files: {} }, '"default" must be a number of seconds in (0, 600], got {"toString":0}'],
+    ['a files value of -250', { ...weights, files: { ...weights.files, 'fast.spec.ts': -250 } }, 'files["fast.spec.ts"] must be a number of seconds in (0, 600], got -250'],
+    ['a files value of NaN', { ...weights, files: { ...weights.files, 'fast.spec.ts': Number.NaN } }, 'files["fast.spec.ts"] must be a number of seconds in (0, 600], got NaN'],
     ['files is an array', { default: 3, files: [] }, '"files" must be a plain object'],
     ['files is missing', { default: 3 }, '"files" must be a plain object'],
   ]) {
