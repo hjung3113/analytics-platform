@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { ChevronLeft, Clock3, Star } from 'lucide-react';
 import { emptyGlobal, type NavView, type SpaceId } from '@ap/contracts';
 import { badgeCountText } from '@ap/components';
-import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentVisits } from '@ap/kernel';
+import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentLinks } from '@ap/kernel';
 import { isImplementedMenu, useHostPlatform } from '@ap/kernel/host';
 import { navRowVariants, NavCurrentMarker, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { MyMenusSection } from './MyMenusSection';
@@ -133,16 +133,10 @@ function SpaceNavSectionSlot({ spaceId, menu }: { spaceId: SpaceId; menu: MenuEn
 
 /** The recent-visit list, a leaf of its own: a visit wakes only this list, never the menu tree around it (#824). */
 function SidebarRecent() {
-  const { visibleMenus, registry, recentHref } = useHostPlatform();
-  const recent = useRecentVisits();
+  const { visibleMenus } = useHostPlatform();
+  const recent = useRecentLinks();
   const { t } = useI18n();
-  const recentItems = recent
-    .filter(r => visibleMenus.some(m => m.id === r.menuId))
-    .flatMap(r => {
-      const href = recentHref(r);
-      return href === null ? [] : [{ menu: registry.menuById(r.menuId), href }];
-    })
-    .slice(0, 5);
+  const recentItems = recent.filter(({ menu }) => visibleMenus.some(visible => visible.id === menu.id)).slice(0, 5);
   return <section aria-label={t('recent')}>
     <p className={cn(SIDEBAR_GROUP_TITLE, 'mt-3.5 flex items-center gap-1')}><Clock3 className="size-3" aria-hidden />{t('recent')}</p>
     {recentItems.length > 0
