@@ -430,7 +430,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     const padding = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
     return Math.floor(area - offset - above - padding);
   }, []);
-  const rowEnv = useCallback((): RowEnv => ({ minimum: live.current.rowMinimum, maximum: live.current.maxRow, baseline: lastFit.current ?? Math.max(NEW_ROW_HEIGHT, live.current.maxRow - TOOLBAR_CHROME), oneRow: oneRowHeight(), preferred: live.current.rowPreferred }), [oneRowHeight]);
+  const rowEnv = useCallback((maximum = live.current.maxRow): RowEnv => ({ minimum: live.current.rowMinimum, maximum, baseline: lastFit.current ?? Math.max(NEW_ROW_HEIGHT, maximum - TOOLBAR_CHROME), oneRow: oneRowHeight(), preferred: live.current.rowPreferred }), [oneRowHeight]);
   /** `keep`: an edit; rows follow the panels (`created`: the panel the edit moved into a row of its own, which is then a new row). `enter`: preset or reset; rows come from the new shares and the fit baseline, so repeating it cannot add height. `raw`: the edit decided the rows itself. */
   const update = useCallback((change: (current: WorkspaceState) => WorkspaceState, settle: 'keep' | 'enter' | 'raw' = 'keep', created?: string, { dockEdit = false } = {}) => {
     if (live.current.compact) setCompactState(previous => change(previous ?? live.current.derived));
@@ -491,12 +491,14 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   // Measure missing rows before paint. An automatic fill row stays tied to the scrollport while its provenance is intact.
   useLayoutEffect(() => {
     if (!stackActive || narrowNow.current || !needsRows || (waitingForCappedRows && widthNarrow === null)) return;
-    if (visible === null) {
-      // The visible-area hook publishes only positive heights. Release the dock after a zero-height attempt too.
-      if (waitingForCappedRows && root.current && visibleAreaHeight(root.current) === 0) setDockStarted(true);
+    const element = root.current;
+    const maximum = visible ?? (waitingForCappedRows && element ? visibleAreaHeight(element) : null);
+    if (maximum === null) return;
+    if (maximum === 0) {
+      setDockStarted(true);
       return;
     }
-    const env = rowEnv();
+    const env = rowEnv(maximum);
     const declaredBelow = live.current.below;
     setStored(previous => {
       if (previous.mode !== 'stack' || previous.rows?.length === topLevelRows(previous.layout).length) return previous;

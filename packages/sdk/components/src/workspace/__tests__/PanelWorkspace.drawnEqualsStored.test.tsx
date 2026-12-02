@@ -199,6 +199,43 @@ it('releases a capped fresh mount with zero visible height and no initial width 
   expect(ready).toHaveBeenCalledTimes(1);
 });
 
+it('sizes and mounts a capped fresh stack when the width fallback finds a visible scrollport', async () => {
+  observer.restore();
+  observer = installResizeObserver({ deferred: true });
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
+  let width = 0;
+  let scrollportHeight = 0;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 0));
+  const scrollport = document.createElement('div');
+  scrollport.style.overflowY = 'auto';
+  vi.spyOn(scrollport, 'clientHeight', 'get').mockImplementation(() => scrollportHeight);
+  document.body.append(scrollport);
+  const storage = memoryStorage();
+  const panels = [tallPanels[0]!, tallPanels[1]!, { ...panel('second'), preferredHeight: 160 }];
+  render(
+    <I18nProvider>
+      <PanelWorkspace panels={panels} presets={[{ id: 'base', label, layout: twoRows }]} initialPreset="base"
+        persistKey={key} label={label} persistence={{ key, storage }} />
+    </I18nProvider>,
+    { container: scrollport },
+  );
+  expect(ready).not.toHaveBeenCalled();
+  expect(measureWorkspaceRows).not.toHaveBeenCalled();
+
+  // Supply layout without delivering any resize records or a window resize event.
+  width = 1200;
+  scrollportHeight = 640;
+  act(() => { frames.splice(0).forEach(callback => callback(performance.now())); });
+
+  expect(scrollport.querySelector('[data-workspace-dock] [data-dock-layout]')).toBeInTheDocument();
+  await screen.findByRole('tab', { name: 'first' });
+  expect(ready).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(measureWorkspaceRows).mock.lastCall?.[1].maximum).toBe(640);
+  fireEvent(window, new Event('pagehide'));
+  expect(JSON.parse(storage.getItem(key)!).rows).toEqual([20_000, 200]);
+});
+
 it('budgets for both fixed strips when scaling a mixed capped row', async () => {
   const nested = column([65, 35], group(['first', 'tab']), group(['nested']));
   const layout = column([50, 50], row([50, 50], nested, group(['peer'])), group(['second']));
