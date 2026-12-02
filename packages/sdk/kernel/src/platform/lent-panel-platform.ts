@@ -30,7 +30,7 @@ export function lentPanelPlatform(receiver: HostPlatform, inputs: LentPanelProps
     location: { read: () => url, push: noWrite, replace: noWrite, href: href => receiver.location.href(href), absoluteUrl: href => receiver.location.absoluteUrl(href) },
     pageNavigation: createPageNavigation(url),
     navigate: () => false, setPage: noWrite, setGlobal: noWrite, resetContext: noWrite, switchSpace: noWrite,
-    spaceEntry: () => null, spaceResume: () => null,
+    spaceEntry: () => null, spaceResume: () => null, recentHref: () => null,
     detailExpanded: false, setDetailExpanded: noWrite, retryScope: noWrite, scopeSelector,
     // Cross-menu link and return state belong to the action slot's receiving screen.
     resolveLink: () => ({ kind: 'none', href: null, allowed: false, droppedPageKeys: [] }),

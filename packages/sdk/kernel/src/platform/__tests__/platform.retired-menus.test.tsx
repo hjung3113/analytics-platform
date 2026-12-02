@@ -112,6 +112,21 @@ describe('a retired menu on the main screen (#2330)', () => {
 });
 
 describe('stored references to a retired id (#2330)', () => {
+  it('resumes stored page values in a space and applies the retired alias preset to Recent links', () => {
+    const url = '/mars/hub-compare?v=1&tab=a';
+    sessionStorage.setItem('platform:space-last:u1', JSON.stringify({ mars: url }));
+    localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'hub-compare', url, at: 1 }]));
+    // Start without recording a visit that would overwrite the stored last screen.
+    window.history.replaceState(null, '', '/');
+    mount();
+
+    expect(platform.spaceResume(spaceId('mars'))).toEqual({ menuId: 'hub', href: '/mars/hub?v=1&tab=a' });
+    const recent = platform.readRecent().find(visit => visit.menuId === 'hub');
+    expect(recent).toEqual({ menuId: 'hub', url: '/mars/hub?v=1&tab=a&view=compare', at: 1 });
+    expect(platform.recentHref(recent!)).toBe('/mars/hub?v=1&tab=a&view=compare');
+    expect(platform.recentHref({ menuId: 'hub', url })).toBe('/mars/hub?v=1&tab=a&view=compare');
+  });
+
   it('reads favorites and recent visits of a retired id as its successor, and rewrites them at the next edit', async () => {
     localStorage.setItem('platform:favorites:u1', JSON.stringify(['hub-compare', 'other', 'hub-table']));
     localStorage.setItem('platform:recent:u1', JSON.stringify([
