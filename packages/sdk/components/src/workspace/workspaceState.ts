@@ -6,10 +6,11 @@ import { isRecord } from '@ap/contracts';
 import { groupOf, panelOrder, removePanel } from '../dock/commands';
 import { dockTheme } from '../dock/dockPresentation';
 import { isValidDockTree, normalizeDockTree, parseFloatingPanels, type DockNode, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
-import { MAX_STORED_ROW_PX, namedIds, readPendingHeights, readPlacementMemory, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
+import { projectWorkspaceTree } from './workspaceDockProjection';
+import { namedIds, readPendingHeights, readPlacementMemory, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
 import { presetTree, reconcile } from './workspaceReconcile';
 import { legacyFitShares, readSharedRowSizes, rememberSharedRowSizes, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
-import { roundRowPx, ROW_MIN_HEIGHT, topLevelRows, validPreferred, withRowShares, type PreferredHeight, type RowMinimum } from './workspaceRows';
+import { commitRowPx, MAX_STORED_ROW_PX, roundRowPx, ROW_MIN_HEIGHT, topLevelRows, validPreferred, withRowShares, type PreferredHeight, type RowMinimum } from './workspaceRows';
 import { allocateRows, rowConstraintsOf, rowSizingRequests, sameArrangement, type RowAllocation } from './workspaceRowSizing';
 
 /** The arrangement a preset describes. Structurally the dock tree; `sizes` are ratios (any positive numbers, only their proportions count). */
@@ -124,15 +125,15 @@ export function workspacePreference(state: WorkspaceState, declaredIds?: Readonl
 }
 
 /** Commit the allocator's px and shared-height updates once. */
-function withAllocation(state: WorkspaceState, { rows, automatic, pendingRowHeights, sharedHeights }: RowAllocation): WorkspaceState {
-  const next = withRows(state, 'stack', rows);
+function withAllocation(state: WorkspaceState, { rows, automatic, pendingRowHeights, sharedHeightRows }: RowAllocation): WorkspaceState {
+  const next = withRows(state, 'stack', rows?.map(commitRowPx));
   if (automatic) next[AUTOMATIC_HEIGHT] = true;
   if (pendingRowHeights) next.pendingRowHeights = Object.fromEntries(
     Object.entries(pendingRowHeights).map(([id, px]) => [id, roundRowPx(px)]),
   );
-  if (sharedHeights?.size) next.sharedRowSizes = state.sharedRowSizes?.map(size => {
-    const height = sharedHeights.get(size.id);
-    return height === undefined || size.height === undefined ? size : { ...size, height: roundRowPx(height) };
+  if (sharedHeightRows?.size) next.sharedRowSizes = state.sharedRowSizes?.map(size => {
+    const index = sharedHeightRows.get(size.id);
+    return index === undefined || size.height === undefined ? size : { ...size, height: next.rows![index]! };
   });
   return next;
 }
@@ -191,7 +192,7 @@ export function resizeWorkspaceRows(state: WorkspaceState, kind: 'clamp' | 'sash
   if (state.mode !== 'stack') return state;
   const requests = rowSizingRequests(state.layout, { kind, heights, maximum });
   if (heights.length !== requests.length) return state;
-  const rows = allocateRows(requests, rowConstraintsOf(requests, minimum)).rows!;
+  const rows = allocateRows(requests, rowConstraintsOf(requests, minimum)).rows!.map(commitRowPx);
   return kind === 'clamp' ? withAdjustedRowHeights(state, rows, sharedRows) : rememberSharedRows(state, withRows(state, 'stack', rows), sharedRows);
 }
 
@@ -228,32 +229,6 @@ export function changeMode(current: WorkspaceState, mode: 'fit' | 'stack', spec:
   return withAllocation(arranged, allocateRows(requests, rowConstraintsOf(requests, env.minimum, env.preferred)));
 }
 
-/** An intact split has the same direction and first surviving panel in each slot, even if an ancestor collapsed. */
-function preserveDockShares(source: DockNode, repaired: DockNode, placed: ReadonlySet<string>): DockNode {
-  const vectors = new Map<string, number[]>();
-  const key = (dir: 'row' | 'column', anchors: readonly (string | undefined)[]) => JSON.stringify([dir, ...anchors]);
-  const index = (node: DockNode): string | undefined => {
-    if (node.type === 'group') return node.panels.find(id => placed.has(id));
-    const anchors = node.children.map(index);
-    const total = node.sizes.reduce((sum, size) => sum + size, 0);
-    if (Math.abs(total - 100) <= 1e-9 && anchors.every(id => id !== undefined)) {
-      vectors.set(key(node.dir, anchors), node.sizes);
-    }
-    return anchors.find(id => id !== undefined);
-  };
-  const restore = (node: DockNode): { node: DockNode; anchor: string } => {
-    if (node.type === 'group') return { node, anchor: node.panels[0]! };
-    const children = node.children.map(restore);
-    const sizes = vectors.get(key(node.dir, children.map(child => child.anchor)));
-    return {
-      node: { ...node, sizes: sizes ? [...sizes] : node.sizes, children: children.map(child => child.node) },
-      anchor: children[0]!.anchor,
-    };
-  };
-  index(source);
-  return restore(repaired).node;
-}
-
 /**
  * Repairs any value into a valid state for `spec`. Never throws. A wrong `v` or a value that is not an object gives the initial state;
  * an unknown preset keeps the layout and falls back to the initial preset's name; `hidden` keeps known, non-primary, distinct ids; a
@@ -281,11 +256,14 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, {
     const preset = typeof raw.preset === 'string' && spec.presets.some(candidate => candidate.id === raw.preset) ? raw.preset : presetOf(spec, spec.initialPreset).id;
     const shown = spec.panelIds.filter(id => !hidden.includes(id));
     const named = namedIds(raw.layout);
+    const namedPanels = [...named];
+    const validTree = isValidDockTree(raw.layout, namedPanels) ? raw.layout as DockNode : undefined;
+    const previous = validTree ? projectWorkspaceTree(validTree, namedPanels, named) : normalizeDockTree(raw.layout, namedPanels);
     const shared = spec.sharedRows ?? [];
     const sizes = readSharedRowSizes(raw.sharedRowSizes);
     let legacy = (raw as Partial<WorkspaceState>)[LEGACY_FIT_SHARES] ?? [];
-    if (fromStorage && raw.mode !== 'stack' && raw.sharedRowSizes === undefined && isValidDockTree(raw.layout, [...named])) {
-      legacy = legacyFitShares(normalizeDockTree(raw.layout, [...named]), spec.primaryId);
+    if (fromStorage && raw.mode !== 'stack' && raw.sharedRowSizes === undefined && validTree) {
+      legacy = legacyFitShares(previous, spec.primaryId);
     }
     const pending = legacy.filter(({ panels, share }) => {
       const declaration = shared.find(row => panels.every(id => row.panels.includes(id)));
@@ -299,12 +277,7 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, {
     const memory = readPlacementMemory(raw);
     const keptHeights = readPendingHeights(raw.mode === 'stack' ? raw.pendingRowHeights : undefined);
     for (const id of keptHeights.keys()) { if (!Object.hasOwn(memory.movedPanels ?? {}, id)) keptHeights.delete(id); }
-    const namedPanels = [...named];
-    const previous = normalizeDockTree(raw.layout, namedPanels);
-    const repaired = normalizeDockTree(raw.layout, placed);
-    const survivors = isValidDockTree(raw.layout, namedPanels)
-      ? preserveDockShares(raw.layout as DockNode, repaired, new Set(placed))
-      : repaired;
+    const survivors = validTree ? projectWorkspaceTree(validTree, placed, named) : normalizeDockTree(raw.layout, placed);
     const mode: 'fit' | 'stack' = raw.mode === 'stack' ? 'stack' : 'fit';
     const previousLayout = { tree: previous, rows: mode === 'stack' ? readStoredRows(raw.rows) : undefined, mode };
     const seen = isRecord(raw.preferredSeen) ? raw.preferredSeen : {};

@@ -1,7 +1,7 @@
 import { isRecord } from '@ap/contracts';
 import { panelOrder } from '../dock/commands';
 import { dockBranch, normalizeDockTree, type DockNode } from '../dock/schema';
-import { roundRowPx, topLevelRows } from './workspaceRows';
+import { readRowPx, topLevelRows } from './workspaceRows';
 
 export type SharedRow = { id: string; panels: readonly string[] };
 export type SharedRowSize = { id: string; share?: number; height?: number; widths?: Record<string, number> };
@@ -16,10 +16,11 @@ export function readSharedRowSizes(raw: unknown): SharedRowSize[] {
   return raw.flatMap(entry => {
     if (!isRecord(entry) || typeof entry.id !== 'string') return [];
     const widths = isRecord(entry.widths) ? Object.entries(entry.widths).filter((pair): pair is [string, number] => share(pair[1])) : [];
+    const height = readRowPx(entry.height);
     return [{
       id: entry.id,
       ...(share(entry.share) && entry.share < 100 ? { share: entry.share } : {}),
-      ...(positive(entry.height) && entry.height <= 20000 ? { height: roundRowPx(entry.height) } : {}),
+      ...(height !== undefined ? { height } : {}),
       ...(widths.length > 1 ? { widths: Object.fromEntries(widths) } : {}),
     }];
   });

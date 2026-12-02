@@ -1,10 +1,10 @@
 import { isRecord } from '@ap/contracts';
 import { panelOrder } from '../dock/commands';
 import { canonicalDockTree, dockBranch, dockGroups, equalDockTrees, isValidDockTree, normalizeDockTree, type DockNode } from '../dock/schema';
-import { roundRowPx } from './workspaceRows';
+import { projectDockDepartures } from './workspaceDockProjection';
+import { readRowPx } from './workspaceRows';
 
 /** A taller stored value is corrupt. */
-export const MAX_STORED_ROW_PX = 20000;
 /** Room for a prefix and five-character escapes for each UTF-16 unit of a saved instance ID. */
 export const WORKSPACE_PANEL_ID = /^[a-z][a-z0-9._-]{0,1023}$/;
 const KEPT_PLACEMENT_LIMIT = 16;
@@ -71,17 +71,11 @@ function usableShares(shares: readonly number[]): number[] | undefined {
   return weights.every(weight => Number.isFinite(weight) && weight >= MIN_USABLE_SHARE && 100 - weight >= MIN_USABLE_SHARE) ? weights : undefined;
 }
 
-function rowHeight(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value > MAX_STORED_ROW_PX) return undefined;
-  const px = roundRowPx(value);
-  return px > 0 ? px : undefined;
-}
-
 export function readPendingHeights(raw: unknown): Map<string, number> {
   const result = new Map<string, number>();
   if (!isRecord(raw)) return result;
   for (const [id, value] of Object.entries(raw)) {
-    const px = rowHeight(value);
+    const px = readRowPx(value);
     if (isPanelId(id) && px !== undefined) result.set(id, px);
   }
   return result;
@@ -132,7 +126,7 @@ function readRecord(raw: unknown, moved: Record<string, string | true>): KeptPla
   // Read scalar fields and the earlier v1 single-panel records. Cohorts have no single recorded slot.
   const recipient = raw.recipient ?? (isRecord(raw.recipients) ? raw.recipients[id] : undefined)
     ?? (isRecord(raw.targets) ? raw.targets[id] : undefined) ?? moved[id];
-  const height = rowHeight(raw.height ?? (isRecord(raw.heights) ? raw.heights[id] : undefined));
+  const height = readRowPx(raw.height ?? (isRecord(raw.heights) ? raw.heights[id] : undefined));
   if (raw.structureChanged === true) return undefined;
   const record = makeRecord(snapshot, id, isPanelId(recipient) ? recipient : undefined, height);
   if (!record || snapshot.type === 'group') return record;
@@ -357,56 +351,50 @@ export function captureDepartures(
   const fresh: KeptPlacement[] = [];
   const order = panelOrder(tree);
   const rank = new Map(order.map((id, index) => [id, index]));
-  const walk = (node: DockNode): DockNode | undefined => {
-    if (node.type === 'group') {
-      const panels = node.panels.filter(id => shown.has(id));
-      if (!panels.length) return undefined;
+  const layout = projectDockDepartures(tree, shown, {
+    group(node, projected) {
       const id = node.panels.filter(id => !shown.has(id) && Object.hasOwn(moved, id)).at(-1);
-      if (id !== undefined) {
-        const kept = node.panels.filter(panel => shown.has(panel) || panel === id);
-        const snapshot = { ...node, panels: kept, active: kept.includes(node.active) ? node.active : kept[0]! };
-        fresh.push({ snapshot, absent: [id] });
-      }
-      return { ...node, panels, active: panels.includes(node.active) ? node.active : panels[0]! };
-    }
-    const projected = node.children.map(walk);
-    const surviving = projected.flatMap((child, index) => child ? [index] : []);
-    if (!surviving.length) return undefined;
-    const weights = node.sizes.slice();
-    let last: { id: string; source: number; target: number } | undefined;
-    node.children.forEach((child, source) => {
-      if (projected[source]) return;
-      const id = panelOrder(child).filter(panel => Object.hasOwn(moved, panel)).at(-1);
       if (id === undefined) return;
-      const target = recipientIndex(node, source, surviving, moved[id]!);
-      weights[target] = weights[target]! + weights[source]!;
-      last = { id, source, target };
-    });
-
-    if (last) {
-      const { id, source, target } = last;
-      const recipient = panelOrder(projected[target]!)[0]!;
-      const slot: DockNode = { type: 'group', panels: [id], active: id };
-      const children = projected.flatMap((child, index) => index === source ? [slot] : child ? [child] : []);
-      const sizes = weights.flatMap((weight, index) => {
-        if (index === source) return [weight];
-        if (!projected[index]) return [];
-        return [index === target ? weight - weights[source]! : weight];
+      const kept = node.panels.filter(panel => shown.has(panel) || panel === id);
+      const snapshot = { ...projected, panels: kept, active: kept.includes(node.active) ? node.active : kept[0]! };
+      fresh.push({ snapshot, absent: [id] });
+    },
+    weights(node, projected, surviving) {
+      if (surviving.length === node.children.length) return node.sizes;
+      const weights = node.sizes.slice();
+      let last: { id: string; source: number; target: number } | undefined;
+      node.children.forEach((child, source) => {
+        if (projected[source]) return;
+        const id = panelOrder(child).filter(panel => Object.hasOwn(moved, panel)).at(-1);
+        if (id === undefined) return;
+        const target = recipientIndex(node, source, surviving, moved[id]!);
+        weights[target] = weights[target]! + weights[source]!;
+        last = { id, source, target };
       });
-      // Keep a flattened recipient's children together in the record, since
-      // each received part of the transfer when the engine flattened the split.
-      const snapshot = dockBranch(node.dir, reweight(sizes), children);
-      const record = makeRecord(snapshot, id, recipient, rowHeight(heights.get(id)));
-      if (record) {
-        const inside = new Set(panelOrder(snapshot));
-        const outside = order.filter(panel => shown.has(panel) && !inside.has(panel));
-        if (outside.length <= MAX_RECORD_ENTRIES) fresh.push({ ...record, outside });
-      }
-    }
-    return canonicalDockTree(dockBranch(node.dir, reweight(surviving.map(index => weights[index]!)), surviving.map(index => projected[index]!)));
-  };
 
-  const layout = walk(tree);
+      if (last) {
+        const { id, source, target } = last;
+        const recipient = panelOrder(projected[target]!)[0]!;
+        const slot: DockNode = { type: 'group', panels: [id], active: id };
+        const children = projected.flatMap((child, index) => index === source ? [slot] : child ? [child] : []);
+        const sizes = weights.flatMap((weight, index) => {
+          if (index === source) return [weight];
+          if (!projected[index]) return [];
+          return [index === target ? weight - weights[source]! : weight];
+        });
+        // Keep a flattened recipient's children together in the record, since
+        // each received part of the transfer when the engine flattened the split.
+        const snapshot = dockBranch(node.dir, reweight(sizes), children);
+        const record = makeRecord(snapshot, id, recipient, readRowPx(heights.get(id)));
+        if (record) {
+          const inside = new Set(panelOrder(snapshot));
+          const outside = order.filter(panel => shown.has(panel) && !inside.has(panel));
+          if (outside.length <= MAX_RECORD_ENTRIES) fresh.push({ ...record, outside });
+        }
+      }
+      return weights;
+    },
+  });
   // All candidates are ordered by their departing panel in the original tree,
   // including candidates from nested branches that collapse to the same node.
   fresh.sort((a, b) => rank.get(a.absent[0])! - rank.get(b.absent[0])!);

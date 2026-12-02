@@ -28,6 +28,22 @@ export const clampRow = (px: number, minimum: number, maximum: number) => Math.m
 /** The whole-pixel precision of committed workspace row heights. */
 export const roundRowPx = (px: number) => Math.round(px);
 
+export type AllocatedRowHeight = { px: number; minimum: number; maximum: number };
+
+/** Round once within the effective whole-pixel interval. The minimum wins if it is empty. */
+export function commitRowPx({ px, minimum, maximum }: AllocatedRowHeight): number {
+  return clampRow(roundRowPx(px), Math.ceil(minimum), Math.floor(maximum));
+}
+
+export const MAX_STORED_ROW_PX = 20000;
+
+/** The v1 pending, kept and shared height fields all require positive whole px. */
+export function readRowPx(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value > MAX_STORED_ROW_PX) return undefined;
+  const px = roundRowPx(value);
+  return px > 0 ? px : undefined;
+}
+
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
 /** The px a row asks for, or undefined when no panel in it declares a `preferredHeight` (the row then follows the share formula). */

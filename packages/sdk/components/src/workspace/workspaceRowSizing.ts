@@ -1,8 +1,9 @@
 import { panelOrder } from '../dock/commands';
-import { normalizeDockTree, type DockNode } from '../dock/schema';
+import type { DockNode } from '../dock/schema';
+import { projectDockDepartures } from './workspaceDockProjection';
 import { sharedRowOf, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
 import {
-  clampRow, enterRows, matchRowHeights, NEW_ROW_HEIGHT, reconcileRows, topLevelRows, validPreferred, type PreferredHeight, type RowMinimum,
+  clampRow, enterRows, matchRowHeights, NEW_ROW_HEIGHT, topLevelRows, validPreferred, type AllocatedRowHeight, type PreferredHeight, type RowMinimum,
 } from './workspaceRows';
 
 type Declarations = { below?: readonly string[]; sharedRows?: readonly SharedRow[] };
@@ -31,10 +32,10 @@ export type RowSizingRequest = {
 
 type RowConstraint = { minimum: number; preferred?: number; baseline?: { minimum: number; preferred?: number } };
 export type RowAllocation = {
-  rows?: number[];
+  rows?: AllocatedRowHeight[];
   automatic?: boolean;
   pendingRowHeights?: Record<string, number>;
-  sharedHeights?: ReadonlyMap<string, number>;
+  sharedHeightRows?: ReadonlyMap<string, number>;
 };
 
 /** Compare shape and group membership, ignoring ratios, active tabs and tab order. */
@@ -75,7 +76,7 @@ export function rowSizingRequests(
   if (event.kind === 'measure' && facts.some(row => row.kept.length)) {
     // Away-stage baseline excludes entire restored rows. Its row order maps onto the unkept final rows.
     const ids = facts.flatMap(row => row.kept.length ? [] : panelOrder(row.node));
-    if (ids.length) event = { ...event, baseline: projectRows(normalizeDockTree(tree, ids), declarations, sizes) };
+    if (ids.length) event = { ...event, baseline: projectRows(projectDockDepartures(tree, new Set(ids))!, declarations, sizes) };
   }
   return facts.map(row => ({ ...row, event }));
 }
@@ -116,6 +117,9 @@ function followsAutomatic(before: RowHistory, next: RowProjection, { unchanged }
   return candidate?.kind === 'shared' && panelOrder(old[1]!).some(id => panelOrder(next.nodes[1]!).includes(id));
 }
 
+// Retained heights have no viewport cap until an explicit clamp.
+const rowHeight = (px: number, minimum: number, maximum = Infinity): AllocatedRowHeight => ({ px: clampRow(px, minimum, maximum), minimum, maximum });
+
 function raisedHeight(px: number, { minimum, preferred }: RowConstraint, maximum: number): number {
   return validPreferred(preferred) && px < preferred ? Math.max(px, clampRow(preferred, minimum, maximum)) : px;
 }
@@ -140,29 +144,29 @@ function allocateStage(
   }
 
   const previousIds = new Set(panelOrder(before.tree));
-  const sharedHeights = new Map<string, number>();
+  const sharedHeightRows = new Map<string, number>();
   const cap = Math.min(maximum, storedMaximum);
   const rows = requests.map(({ node, kept, shared, raise }, index) => {
     const constraint = constraints[index]!;
     const { minimum, preferred } = constraint;
-    let px: number;
-    if (belowRemoved) px = liveRows[0]!;
-    else if (!lineage) px = Math.max(minimum, before.rows![index]!);
+    let allocated: AllocatedRowHeight;
+    if (belowRemoved) allocated = rowHeight(liveRows[0]!, minimum);
+    else if (!lineage) allocated = rowHeight(before.rows![index]!, minimum);
     else {
       const survives = panelOrder(node).some(id => previousIds.has(id));
       const restored = !survives ? kept[0]?.[1] : undefined;
-      const matched = lineage[index];
-      const fresh = clampRow(preferred ?? NEW_ROW_HEIGHT, minimum, cap);
-      if (restored !== undefined) px = clampRow(restored, minimum, cap);
       // A tracked repair retains the legacy fallback for a survivor that lost the lineage tie-break.
-      else if (tracked && survives) px = Math.max(minimum, matched ?? fresh);
-      else px = Math.max(minimum, shared?.height ?? matched ?? fresh);
+      const retained = tracked && survives ? lineage[index] : shared?.height ?? lineage[index];
+      if (restored !== undefined) allocated = rowHeight(restored, minimum, cap);
+      else if (retained !== undefined) allocated = rowHeight(retained, minimum);
+      else allocated = rowHeight(preferred ?? NEW_ROW_HEIGHT, minimum, cap);
     }
-    const height = raise ? raisedHeight(px, constraint, cap) : px;
-    if (height !== px && shared?.height !== undefined) sharedHeights.set(shared.id, height);
-    return height;
+    const height = raise ? raisedHeight(allocated.px, constraint, cap) : allocated.px;
+    if (height === allocated.px) return allocated;
+    if (shared?.height !== undefined) sharedHeightRows.set(shared.id, index);
+    return rowHeight(height, minimum, cap);
   });
-  return { rows, automatic, sharedHeights };
+  return { rows, automatic, sharedHeightRows };
 }
 
 function enterHeights(projection: RowProjection, constraints: readonly RowConstraint[], viewport: Viewport): number[] {
@@ -181,12 +185,16 @@ function measureHeights(
   const pair = projection.nodes.length === 2;
   const fill = allowFill && (automatic || (first.preferred === undefined && (projection.nodes.length === 1 || (!rows && projection.companion))));
   if (!fill || first.preferred !== undefined) {
-    if (fill && rows?.length === projection.nodes.length) return { rows: [...rows] };
+    if (fill && rows?.length === projection.nodes.length) return { rows: rows.map((px, index) => rowHeight(px, constraints[index]!.minimum)) };
     const heights = enterHeights(projection, constraints, viewport);
-    return { rows: heights.map((px, index) => Math.max(constraints[index]!.minimum, (!fill ? shared[index] : undefined) ?? px)) };
+    return { rows: heights.map((px, index) => {
+      const minimum = constraints[index]!.minimum;
+      const saved = fill ? undefined : shared[index];
+      return saved === undefined ? rowHeight(px, minimum, viewport.maximum) : rowHeight(saved, minimum);
+    }) };
   }
   const available = clampRow(viewport.oneRow, first.minimum, viewport.maximum);
-  if (!pair) return { rows: [available], automatic: true };
+  if (!pair) return { rows: [rowHeight(available, first.minimum, viewport.maximum)], automatic: true };
   const last = constraints[1]!;
   const split = available - viewport.gap;
   const top = Math.ceil(split / 2);
@@ -194,7 +202,7 @@ function measureHeights(
   const heights = top >= first.minimum && bottom >= last.minimum
     ? [top, bottom]
     : [available, clampRow(last.preferred ?? NEW_ROW_HEIGHT, last.minimum, viewport.maximum)];
-  return { rows: heights, automatic: true };
+  return { rows: heights.map((px, index) => rowHeight(px, constraints[index]!.minimum, viewport.maximum)), automatic: true };
 }
 
 function allocateMeasurement(requests: readonly RowSizingRequest[], constraints: readonly RowConstraint[],
@@ -211,9 +219,11 @@ function allocateMeasurement(requests: readonly RowSizingRequest[], constraints:
   let baseIndex = 0;
   return { rows: requests.map(({ kept }, index) => {
     const { minimum, preferred } = constraints[index]!;
-    if (kept.length) return clampRow(kept[0]![1], minimum, viewport.maximum);
+    if (kept.length) return rowHeight(kept[0]![1], minimum, viewport.maximum);
     const base = baselineHeights?.[baseIndex++];
-    return Math.max(minimum, shared[index] ?? base ?? clampRow(preferred ?? NEW_ROW_HEIGHT, minimum, viewport.maximum));
+    const saved = shared[index];
+    if (saved !== undefined) return rowHeight(saved, minimum);
+    return rowHeight(base?.px ?? preferred ?? NEW_ROW_HEIGHT, minimum, base?.maximum ?? viewport.maximum);
   }) };
 }
 
@@ -237,23 +247,21 @@ export function allocateRows(requests: readonly RowSizingRequest[], constraints:
         const pending = requests.flatMap(row => row.kept);
         return { pendingRowHeights: pending.length ? Object.fromEntries(pending) : undefined };
       }
-      if (sameArrangement(before.tree, projection.tree)) {
-        const byNode = new Map(projection.nodes.map((node, index) => [node, constraints[index]!]));
-        return { rows: reconcileRows(before.tree, before.rows, projection.tree, node => byNode.get(node)!.minimum, viewport.maximum,
-          created, node => byNode.get(node)!.preferred) };
-      }
       // A structural edit offers its lineage as the baseline for a manually sized shared row.
+      const unchanged = sameArrangement(before.tree, projection.tree);
       const baseline = matchRowHeights(before.tree, before.rows, projection.nodes, created);
       return { rows: baseline.map((px, index) => {
         const { minimum, preferred } = constraints[index]!;
-        return Math.max(minimum, shared[index] ?? px ?? clampRow(preferred ?? NEW_ROW_HEIGHT, minimum, viewport.maximum));
+        const retained = (unchanged ? undefined : shared[index]) ?? px;
+        return retained === undefined ? rowHeight(preferred ?? NEW_ROW_HEIGHT, minimum, viewport.maximum) : rowHeight(retained, minimum);
       }) };
     }
     case 'clamp':
     case 'sash':
       return { rows: event.heights.map((px, index) => {
+        // A sash may leave an already oversized row above the viewport cap.
         const cap = event.kind === 'sash' ? Math.max(event.maximum, px) : event.maximum;
-        return clampRow(px, constraints[index]!.minimum, cap);
+        return rowHeight(px, constraints[index]!.minimum, cap);
       }) };
   }
 }

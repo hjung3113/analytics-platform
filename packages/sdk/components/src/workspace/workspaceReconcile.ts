@@ -1,8 +1,9 @@
 import { isRecord } from '@ap/contracts';
 import { addPanel, addSplitBeside, groupOf, moveToNewRow, panelOrder, removeSplitToAnchor, splitBesideOf } from '../dock/commands';
 import { canonicalDockTree, dockBranch, dockGroups, dockGroupsInReadingOrder, normalizeDockTree, type DockNode, type PanelEdge } from '../dock/schema';
-import { captureDepartures, forgetPlacement, hasTrackedDeparture, isPlacementReturn, keepAbsentPlacements, MAX_STORED_ROW_PX, matchReturningPlacements, namedIds, restoreSlot, type PlacementMemory } from './workspacePlacement';
-import { topLevelRows } from './workspaceRows';
+import { projectWorkspaceTree } from './workspaceDockProjection';
+import { captureDepartures, forgetPlacement, hasTrackedDeparture, isPlacementReturn, keepAbsentPlacements, matchReturningPlacements, namedIds, restoreSlot, type PlacementMemory } from './workspacePlacement';
+import { MAX_STORED_ROW_PX, topLevelRows } from './workspaceRows';
 import { rowSizingRequests, sameArrangement, type RowSizingRequest } from './workspaceRowSizing';
 import { emitSharedRows, presetSharedRows, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
 import type { PanelWorkspaceLayout, WorkspacePanelSplit, WorkspacePreset, WorkspaceSpec } from './workspaceState';
@@ -204,7 +205,7 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
       tree = captured.layout ?? survivors;
       memory = captured.memory;
     }
-    if (!bootstrap) base = normalizeDockTree(tree, shown.filter(id => named.has(id) || id === primaryId));
+    if (!bootstrap) base = projectWorkspaceTree(tree, shown.filter(id => named.has(id) || id === primaryId), new Set(panelOrder(tree)));
   }
 
   if (bootstrap) base = presetTree(preset, shown.filter(id => id === primaryId || !isPlacementReturn(memory, id)), below, sharedRows);
