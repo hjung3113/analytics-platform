@@ -486,20 +486,17 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
     let layout = hasPlacedPanel
       ? normalizeDockTree(rawLayout, baseIds)
       : presetTree(presetOf(spec, preset).layout, baseIds, spec.below, shared);
+    const restored = restorePlacements(layout, memory, new Set(incoming));
+    for (const [id, px] of restored.heights) keptHeights.set(id, px);
+    layout = restored.layout;
+
     let appended = false;
     const managedShared = sharedChanged
       ? shared.map(row => ({ ...row, panels: row.panels.filter(id => !isPlacementReturn(memory, id)) }))
       : shared;
-    const tabJoins: string[] = [];
-    const isReturning = (id: string) => isPlacementReturn(memory, id);
-    const hasIncomingDeclaration = incoming.some(id => !isReturning(id) && (spec.panelSplits?.[id] || spec.below?.includes(id)));
-    const reconcileShared = hasPlacedPanel && sharedChanged;
-    const sharedShown = reconcileShared ? shown.filter(id => baseSet.has(id) || !isReturning(id)) : shown;
-    const hasManagedShared = reconcileShared && managedShared.some(row => row.panels.some(id => sharedShown.includes(id)));
-    const placeDeclarations = hasIncomingDeclaration || hasManagedShared;
+    const sharedMembers = new Set(managedShared.flatMap(row => row.panels));
     for (const id of incoming) {
-      if (isReturning(id)) { tabJoins.push(id); continue; }
-      if (managedShared.some(row => row.panels.includes(id))) continue;
+      if (isPlacementReturn(memory, id) || restored.handled.has(id) || sharedMembers.has(id)) continue;
       const split = spec.panelSplits?.[id];
       if (split && 'before' in split && validSplitShare(split.share) && groupOf(layout, split.before)) {
         layout = addSplitBefore(layout, id, split.before, split.share);
@@ -507,18 +504,16 @@ export function normalizeWorkspaceState(raw: unknown, spec: WorkspaceSpec, { fro
         const share = split && 'below' in split && validSplitShare(split.below) ? split.below : undefined;
         layout = moveToNewRow(joinPrimary(layout, id, spec.primaryId), id, share);
         appended = true;
-      } else if (placeDeclarations) {
-        layout = joinPrimary(layout, id, spec.primaryId);
-      } else {
-        tabJoins.push(id);
       }
     }
-    if (hasManagedShared) layout = placeSharedRows(layout, sharedShown, managedShared, sizes, spec.below ?? []);
-    const restored = restorePlacements(layout, memory, new Set(incoming));
-    for (const [id, px] of restored.heights) keptHeights.set(id, px);
-    layout = restored.layout;
-    for (const id of tabJoins) if (!restored.handled.has(id)) layout = joinPrimary(layout, id, spec.primaryId);
-    const returnedAsTabs = new Set(incoming.filter(id => !restored.handled.has(id)));
+    if (hasPlacedPanel && sharedChanged) {
+      const placedIds = new Set(panelOrder(layout));
+      const sharedShown = shown.filter(id => placedIds.has(id) || sharedMembers.has(id));
+      layout = placeSharedRows(layout, sharedShown, managedShared, sizes, spec.below ?? []);
+    }
+    const placedIds = new Set(panelOrder(layout));
+    const returnedAsTabs = new Set(incoming.filter(id => !placedIds.has(id)));
+    for (const id of returnedAsTabs) layout = joinPrimary(layout, id, spec.primaryId);
     const state = { v: 1 as const, preset, layout, hidden, ...extra, ...keepAbsentPlacements(restored.memory, known, layout, returnedAsTabs) };
     const placementChanged = movedDeparture || restored.handled.size > 0;
     const reconcile = appended || placementChanged || (hasPlacedPanel && (sharedChanged || (sizes.length > 0 && named.size !== shown.length)));

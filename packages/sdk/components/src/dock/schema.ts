@@ -34,6 +34,18 @@ export type DockNode =
 type Group = Extract<DockNode, { type: 'group' }>;
 type Branch = Extract<DockNode, { type: 'branch' }>;
 
+/** Compare the tree and ordered tab membership, with optional sizing and active-tab checks. */
+export function equalDockTrees(a: DockNode, b: DockNode, options: { sizes: boolean; tolerance?: number; ignoreActive?: boolean }): boolean {
+  if (a.type === 'group') {
+    return b.type === 'group' && (options.ignoreActive || a.active === b.active)
+      && a.panels.length === b.panels.length && a.panels.every((id, index) => id === b.panels[index]);
+  }
+  if (b.type !== 'branch' || a.dir !== b.dir || a.children.length !== b.children.length) return false;
+  const tolerance = options.tolerance ?? 0.5;
+  if (options.sizes && a.sizes.some((size, index) => Math.abs(size - b.sizes[index]!) > tolerance)) return false;
+  return a.children.every((child, index) => equalDockTrees(child, b.children[index]!, options));
+}
+
 const SUM_TOLERANCE = 0.01;
 
 const isDir = (value: unknown): value is 'row' | 'column' => value === 'row' || value === 'column';

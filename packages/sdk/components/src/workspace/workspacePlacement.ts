@@ -1,6 +1,6 @@
 import { isRecord } from '@ap/contracts';
 import { panelOrder } from '../dock/commands';
-import { canonicalDockTree, dockBranch, isValidDockTree, normalizeDockTree, type DockNode } from '../dock/schema';
+import { canonicalDockTree, dockBranch, dockGroups, equalDockTrees, isValidDockTree, normalizeDockTree, type DockNode } from '../dock/schema';
 
 /** A taller stored value is corrupt. */
 export const MAX_STORED_ROW_PX = 20000;
@@ -15,6 +15,8 @@ const MIN_USABLE_SHARE = 1e-4;
 const SHARE_SUM_TOLERANCE = 0.01;
 /** Smallest positive share the engine can report, in percentage points. */
 const MIN_REPLAY_SHARE = 0.01;
+/** Floating-point error for a balance expressed as a percentage of 100. */
+const SHARE_ROUNDOFF = 100 * Number.EPSILON;
 
 type Branch = Extract<DockNode, { type: 'branch' }>;
 
@@ -132,7 +134,7 @@ function readRecord(raw: unknown, moved: Record<string, string | true>): KeptPla
   const height = rowHeight(raw.height ?? (isRecord(raw.heights) ? raw.heights[id] : undefined));
   if (raw.structureChanged === true) return undefined;
   const record = makeRecord(snapshot, id, isPanelId(recipient) ? recipient : undefined, height);
-  if (!record || raw.outside === undefined) return record;
+  if (!record || snapshot.type === 'group') return record;
   const inside = new Set(panelOrder(snapshot));
   if (!Array.isArray(raw.outside) || raw.outside.length > MAX_RECORD_ENTRIES
     || !raw.outside.every(panel => isPanelId(panel) && !inside.has(panel))) return undefined;
@@ -157,34 +159,34 @@ export function readPlacementMemory(raw: Record<string, unknown>): PlacementMemo
   return memoryOf(movedPanels, keptPlacements, tabOnReturn);
 }
 
-/** Capture and replay compare split direction, child order and tab membership. */
-function sameStructure(a: DockNode, b: DockNode): boolean {
-  if (a.type === 'group' || b.type === 'group') {
-    return a.type === 'group' && b.type === 'group'
-      && a.panels.length === b.panels.length && a.panels.every((id, index) => id === b.panels[index]);
-  }
-  return a.dir === b.dir && a.children.length === b.children.length
-    && a.children.every((child, index) => sameStructure(child, b.children[index]!));
-}
-
 /**
  * Find the recorded split's position from its inside and outside panel IDs.
  * Descend through ancestors that still contain an outside witness. The first
  * node inside that boundary is the whole branch, including any newly added
- * children. Older records without witnesses use the smallest containing node.
+ * children. A tab slot's position is its surviving group.
  */
 function matchingNode(tree: DockNode, record: KeptPlacement): DockNode | undefined {
   const ids = livePanelIds(record);
-  const contains = (members: readonly string[]) => ids.every(id => members.includes(id));
-  if (!contains(panelOrder(tree))) return undefined;
-  const outside = record.snapshot.type === 'branch' && record.outside ? new Set(record.outside) : undefined;
+  const expected = normalizeDockTree(record.snapshot, ids);
+  const matches = (node: DockNode) => equalDockTrees(node, expected, { sizes: false, ignoreActive: true });
+  if (record.snapshot.type === 'group') {
+    const group = dockGroups(tree).find(candidate => candidate.panels.includes(ids[0]!));
+    return group && matches(group) ? group : undefined;
+  }
+  if (!record.outside) return undefined;
+  const outside = new Set(record.outside);
+  const contains = (node: DockNode) => {
+    const panels = new Set(panelOrder(node));
+    return ids.every(id => panels.has(id));
+  };
+  if (!contains(tree)) return undefined;
   let node = tree;
-  while (node.type === 'branch' && (!outside || panelOrder(node).some(id => outside.has(id)))) {
-    const child: DockNode | undefined = node.children.find(part => contains(panelOrder(part)));
+  while (node.type === 'branch' && panelOrder(node).some(id => outside.has(id))) {
+    const child: DockNode | undefined = node.children.find(contains);
     if (!child) break;
     node = child;
   }
-  return sameStructure(node, normalizeDockTree(record.snapshot, ids)) ? node : undefined;
+  return matches(node) ? node : undefined;
 }
 
 /** Prefer a surviving anchor; among equidistant siblings prefer the preceding one. */
@@ -241,10 +243,21 @@ function restoreSlot(record: KeptPlacement, live: DockNode): DockNode {
 
   const sizes = sections.map(section => section.weight);
   const recipientSlot = recipientIndex(snapshot, returning, survivors, recipient ?? true);
-  const desired = Math.min(snapshot.sizes[returning]!, 100 - survivors.length * MIN_REPLAY_SHARE);
-  const shortfall = takeBackShare(sizes, survivors.indexOf(recipientSlot), desired);
+  const recipientSection = survivors.indexOf(recipientSlot);
+  const recorded = snapshot.sizes[returning]!;
+  const balance = snapshot.sizes[recipientSlot]!;
+  const credit = sizes[recipientSection]! - (balance + recorded);
+  let repaid = recorded;
+  if (Math.abs(credit) <= SHARE_ROUNDOFF) {
+    sizes[recipientSection] = balance;
+  } else if (credit > 0) {
+    sizes[recipientSection] = sizes[recipientSection]! - recorded;
+  } else {
+    const desired = Math.min(recorded, 100 - survivors.length * MIN_REPLAY_SHARE);
+    repaid = desired - takeBackShare(sizes, recipientSection, desired);
+  }
   const children = sections.map(section => section.child);
-  sizes.splice(returning, 0, desired - shortfall);
+  sizes.splice(returning, 0, repaid);
   children.splice(returning, 0, snapshot.children[returning]!);
   return dockBranch(snapshot.dir, sizes, children);
 }
@@ -262,17 +275,20 @@ export function forgetPlacement<T extends PlacementMemory>(state: T, id: string)
 export function purgePanelPlacement<T extends PlacementMemory>(state: T, id: string): T {
   const { movedPanels, keptPlacements, pendingRowHeights, tabOnReturn, ...rest } = forgetPlacement(state, id);
   const marks = { ...movedPanels };
+  const tabs = new Set(tabOnReturn);
   for (const [panel, target] of Object.entries(marks)) if (target === id) marks[panel] = true;
   const kept = (keptPlacements ?? []).flatMap(record => {
     if (panelOrder(record.snapshot).includes(id)) {
-      delete marks[record.absent[0]];
+      const [absent] = record.absent;
+      delete marks[absent];
+      tabs.add(absent);
       return [];
     }
     return [record.outside?.includes(id) ? { ...record, outside: record.outside.filter(panel => panel !== id) } : record];
   });
   const pending = { ...pendingRowHeights };
   delete pending[id];
-  return { ...rest, ...memoryOf(marks, kept, tabOnReturn), ...(Object.keys(pending).length ? { pendingRowHeights: pending } : {}) } as T;
+  return { ...rest, ...memoryOf(marks, kept, [...tabs]), ...(Object.keys(pending).length ? { pendingRowHeights: pending } : {}) } as T;
 }
 
 /** Mark the edit and invalidate a saved branch that the edit touches. */

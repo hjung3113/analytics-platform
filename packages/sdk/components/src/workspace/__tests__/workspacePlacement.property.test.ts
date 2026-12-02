@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { activatePanel, addPanel, groupOf, movePanel, panelOrder, removePanel, resizeBoundary, type DockDropPosition, type DockEdge } from '../../dock/commands';
+import { activatePanel, addPanel, addSplitBefore, groupOf, movePanel, panelOrder, removePanel, resizeBoundary, type DockDropPosition, type DockEdge } from '../../dock/commands';
 import { fromEngineLayout, keepStoredSizes, toEngineLayout } from '../../dock/engineModel';
 import { canonicalDockTree, dockBranch, dockGroups, isValidDockTree, type DockNode } from '../../dock/schema';
 import { NEW_ROW_HEIGHT, ROW_MIN_HEIGHT, topLevelRows, withRowShares } from '../workspaceRows';
@@ -216,7 +216,8 @@ function restoreExpected({ id, slot, snapshot }: SpecBranch, live: DockNode, edi
     const group = live as Extract<DockNode, { type: 'group' }>;
     return { ...group, panels: [...group.panels.slice(0, slot.index), id, ...group.panels.slice(slot.index)] };
   }
-  const original = (snapshot as Branch).children.filter((_, index) => index !== slot.index);
+  const savedBranch = snapshot as Branch;
+  const original = savedBranch.children.filter((_, index) => index !== slot.index);
   const parts = original.length === 1 ? [{ node: edited, weight: 100 }] : original.map(child => {
     const ids = panelOrder(child);
     const indices = (live as Branch).children.flatMap((part, index) =>
@@ -231,8 +232,10 @@ function restoreExpected({ id, slot, snapshot }: SpecBranch, live: DockNode, edi
   const siblings = parts.map(part => part.node);
   const sizes = parts.map(part => part.weight);
   const recipient = siblings.findIndex(child => panelOrder(child).includes(slot.recipient));
-  const desired = Math.min(slot.share, 100 - siblings.length * ORACLE_MIN_SHARE);
-  const paid = Math.min(desired, Math.max(0, sizes[recipient]! - ORACLE_MIN_SHARE));
+  const savedRecipient = savedBranch.children.findIndex(child => panelOrder(child).includes(slot.recipient));
+  const canRepayCredit = sizes[recipient]! + 100 * Number.EPSILON >= savedBranch.sizes[savedRecipient]! + slot.share;
+  const desired = canRepayCredit ? slot.share : Math.min(slot.share, 100 - siblings.length * ORACLE_MIN_SHARE);
+  const paid = canRepayCredit ? desired : Math.min(desired, Math.max(0, sizes[recipient]! - ORACLE_MIN_SHARE));
   sizes[recipient] = sizes[recipient]! - paid;
   const others = sizes.map((share, index) => ({ share, index }))
     .filter(({ share, index }) => index !== recipient && share > ORACLE_MIN_SHARE);
@@ -407,6 +410,7 @@ function createOracle(
   let rows = initialStackRows ? [...initialStackRows] : undefined;
   let tracked: SpecBranch[] = [];
   const marks = new Map(Object.entries(initialMarks));
+  const fallback = new Set<string>();
   const resized = new Set<SpecBranch>();
 
   function discard(predicate: (record: SpecBranch) => boolean) {
@@ -429,9 +433,11 @@ function createOracle(
     onMove(id: string, target: string, position: DockDropPosition) {
       tree = movePanel(tree, id, { panelId: target, position });
       marks.set(id, target);
+      fallback.delete(id);
       const involvedBranchIndices = discard(record => {
         if (recordNode(tree, record)) return false;
         marks.delete(record.id);
+        fallback.add(record.id);
         return true;
       });
       return { involvedBranchIndices };
@@ -440,10 +446,12 @@ function createOracle(
     onOuterEdgeDrop(id: string, edge: DockEdge) {
       tree = outerEdgeDropTree(tree, id, edge);
       marks.set(id, true);
+      fallback.delete(id);
       scenarioCounts.outerEdgeDrops++;
       const involvedBranchIndices = discard(record => {
         if (recordNode(tree, record)) return false;
         marks.delete(record.id);
+        fallback.add(record.id);
         return true;
       });
       const droppedTree = tree;
@@ -474,10 +482,12 @@ function createOracle(
       const previousRecords = tracked;
       if (wasLive) tree = removePanel(tree, id);
       marks.delete(id);
+      fallback.delete(id);
       for (const [panel, target] of marks) if (target === id) marks.set(panel, true);
       const involvedBranchIndices = discard(record => {
         if (!panelOrder(record.snapshot).includes(id)) return false;
         marks.delete(record.id);
+        fallback.add(record.id);
         return true;
       });
       tracked = tracked.map(record => {
@@ -493,7 +503,7 @@ function createOracle(
       return { involvedBranchIndices };
     },
 
-    onTransition(nextShown: readonly string[]) {
+    onTransition(nextShown: readonly string[], splits: Readonly<Record<string, { before: string; share: number }>> = {}) {
       const before = tree;
       const beforeIds = new Set(panelOrder(before));
       const shown = new Set(nextShown);
@@ -527,7 +537,6 @@ function createOracle(
         plan.set(recordNode(remaining, record)!, record);
       }
       const restoredIds = new Set([...plan.values()].map(record => record.id));
-      const tabJoins = incoming.filter(id => !restoredIds.has(id));
       const assemble = (node: DockNode): DockNode => {
         const record = plan.get(node);
         const edited = node.type === 'branch' ? { ...node, children: node.children.map(assemble) } : node;
@@ -537,8 +546,19 @@ function createOracle(
         if (resized.has(record)) scenarioCounts.resizedRestores++;
         return restoreExpected(record, node, edited);
       };
-      tree = joinPrimary(collapse(assemble(remaining)), tabJoins);
-      scenarioCounts.structureFallbacks += tabJoins.filter(id => marks.has(id) || previous.some(record => record.id === id)).length;
+      tree = collapse(assemble(remaining));
+      const ordinary = incoming.filter(id => !restoredIds.has(id));
+      const tabJoins: string[] = [];
+      for (const id of ordinary) {
+        const split = splits[id];
+        if (split && !marks.has(id) && !fallback.has(id) && panelOrder(tree).includes(split.before)) {
+          tree = addSplitBefore(tree, id, split.before, split.share);
+        } else {
+          tabJoins.push(id);
+        }
+      }
+      tree = joinPrimary(tree, tabJoins);
+      scenarioCounts.structureFallbacks += tabJoins.filter(id => marks.has(id) || fallback.has(id)).length;
 
       const absent = [...prior, ...fresh].filter(record => {
         if (!shown.has(record.id) && recordNode(tree, record)) return true;
@@ -555,7 +575,14 @@ function createOracle(
       tracked = absent.slice(overflow);
       const retained = new Set(tracked.map(record => record.id));
       for (const id of marks.keys()) {
-        if ((!shown.has(id) && !retained.has(id)) || tabJoins.includes(id)) marks.delete(id);
+        if (!shown.has(id) && !retained.has(id)) {
+          marks.delete(id);
+          fallback.add(id);
+        }
+      }
+      for (const id of tabJoins) {
+        marks.delete(id);
+        fallback.delete(id);
       }
 
       if (rows) {
@@ -1278,6 +1305,93 @@ const stackStage = (...panelIds: string[]): WorkspaceSpec => ({
   presets: [{ id: 'base', layout: { type: 'group', panels: [PRIMARY] } }],
 });
 
+describe('#3451 fixed transition order and return fallbacks', () => {
+  it.each(readers)('%s F9-1 restores the anchor of an incoming declaration', (_reader, read) => {
+    const original = row([60, 40], leaf('trend'), leaf('a'));
+    const away = read(saved(original, { a: 'trend' }), stage('trend'));
+    const back = read(away, { ...stage('trend', 'a', 'x'), panelSplits: { x: { before: 'a', share: 25 } } });
+    expect(groupsOf(back.layout)).toEqual([['trend'], ['x'], ['a']]);
+  });
+
+  it.each(readers.flatMap(([reader, read]) => [true, false].map(declared => ({ reader, read, declared }))))(
+    '$reader F9-1 restores before an ordinary arrival with unrelated declaration=$declared', ({ read, declared }) => {
+      const original = column([70, 30], row([50, 30, 20], leaf('trend'), leaf('a'), leaf('b')), leaf('q'));
+      const away = read(saved(original, { a: 'trend' }), stage('trend', 'b', 'q'));
+      const back = read(away, declared
+        ? { ...stage('trend', 'a', 'b', 'q', 'x', 'y'), panelSplits: { y: { before: 'q', share: 25 } } }
+        : stage('trend', 'a', 'b', 'q', 'x'));
+      const firstBranch = (back.layout as Branch).children[0];
+      expect(firstBranch).toEqual(row([50, 30, 20], leaf('trend', 'x'), leaf('a'), leaf('b')));
+      expect(groupsOf(back.layout)).toEqual([['trend', 'x'], ['a'], ['b'], ...(declared ? [['y']] : []), ['q']]);
+    },
+  );
+
+  it.each(readers)('%s F9-2 ignores a saved record missing its position', (_reader, read) => {
+    const away = read(saved(row([60, 40], leaf('trend'), leaf('a')), { a: 'trend' }), stage('trend'));
+    const [{ outside: _outside, ...record }] = away.keptPlacements!;
+    const back = read({ ...away, keptPlacements: [record] }, {
+      ...stage('trend', 'a', 'x'), panelSplits: { x: { before: 'trend', share: 25 } },
+    });
+    expect(groupsOf(back.layout)).toEqual([['x'], ['trend', 'a']]);
+  });
+
+  it.each(readers)('%s F9-2 explicit root position uses the whole live root', (_reader, read) => {
+    const away = read(saved(row([60, 40], leaf('trend'), leaf('a')), { a: 'trend' }), stage('trend'));
+    const [{ outside, ...record }] = away.keptPlacements!;
+    expect(outside).toEqual([]);
+    const panelSplits = { x: { before: 'trend', share: 25 } };
+    const edited = read(away, { ...stage('trend', 'x'), panelSplits });
+    const back = read({ ...edited, keptPlacements: [{ ...record, outside: [] }] }, {
+      ...stage('trend', 'a', 'x'), panelSplits,
+    });
+    expect(groupsOf(back.layout)).toEqual([['x'], ['trend', 'a']]);
+  });
+
+  it.each(readers)('%s F9-2 reads a v1 layout with no placement fields', (_reader, read) => {
+    const original = saved(row([60, 40], leaf('trend'), leaf('b')));
+    expect(read(original, stage('trend', 'b'))).toEqual(original);
+  });
+
+  it.each(readers.flatMap(([reader, read]) => (['stack split-before', 'stack below', 'stack shared row', 'fit split-before'] as const)
+    .map(declaration => ({ reader, read, declaration }))))(
+    '$reader F9-3 Delete keeps tab fallback through $declaration', ({ read, declaration }) => {
+      const fit = declaration === 'fit split-before';
+      const spec = fit ? stage : stackStage;
+      const tree = (fit ? row : column)([40, 30, 30], leaf('trend'), leaf('a'), leaf('b'));
+      const start = saved(tree, { a: 'trend', b: 'trend' });
+      const away = read(fit ? start : withRows(start, 'stack', [400, 300, 300]), spec('trend', 'b'));
+      expect(away.keptPlacements?.[0]?.absent).toEqual(['a']);
+      const deleted = purgePanelPlacement(away, 'b');
+      const placement = {
+        'stack split-before': { panelSplits: { a: { before: 'trend', share: 25 } } },
+        'stack below': { below: ['a'] },
+        'stack shared row': { sharedRows: [{ id: 'a-row', panels: ['a'] }] },
+        'fit split-before': { panelSplits: { a: { before: 'trend', share: 25 } } },
+      }[declaration];
+      expect(groupsOf(read(deleted, { ...spec('trend', 'a'), ...placement }).layout)).toEqual([['trend', 'a']]);
+      expect(deleted.tabOnReturn).toEqual(['a']);
+      expect(deleted.movedPanels).toBeUndefined();
+      expect(deleted.keptPlacements).toBeUndefined();
+    },
+  );
+
+  it.each(readers.flatMap(([reader, read]) => [[0.005, 0.005, 99.99], [0.00390625, 0.0078125, 99.98828125]]
+    .map(sizes => ({ reader, read, sizes }))))(
+    '$reader F9-4 repays the exact untouched shares $sizes', ({ read, sizes }) => {
+      const original = row(sizes, leaf('trend'), leaf('a'), leaf('b'));
+      const away = read(saved(original, { a: 'trend' }), stage('trend', 'b'));
+      expect(read(away, stage('trend', 'a', 'b')).layout).toEqual(original);
+    },
+  );
+
+  it.each(readers)('%s F9-6 restores tab order while keeping the live active tab', (_reader, read) => {
+    const original = leaf('trend', 'a', 'b');
+    const away = read(saved(original, { a: 'trend' }), stage('trend', 'b'));
+    const edited = { ...away, layout: activatePanel(away.layout, 'b') };
+    expect(read(edited, stage('trend', 'a', 'b')).layout).toEqual(activatePanel(original, 'b'));
+  });
+});
+
 describe('#3451 direct branch restoration', () => {
   it.each(readers)('%s F8-1 joins as a tab after an unmarked sibling leaves', (_reader, read) => {
     const original = row([25, 25, 25, 25], leaf('trend'), leaf('a'), leaf('b'), leaf('c'));
@@ -1844,7 +1958,11 @@ function runDeclarationSequence(seed: number): void {
   const added = recipient * share / 100;
   const edited = wrap(addSibling ? row([added, recipient - added, sibling!], leaf('extra'), leaf(PRIMARY), leaf('b')) : leaf(PRIMARY));
   expect(recordNode(edited, record!)).toBeUndefined();
-  const expected = joinPrimary(edited, ['a']);
+  const oracle = createOracle(original, marks);
+  oracle.onTransition(awayIds);
+  if (!returnWithEdit) oracle.onTransition(editedIds, panelSplits);
+  oracle.onTransition([...editedIds, 'a'], panelSplits);
+  const expected = oracle.tree;
   for (const [reader, read] of readers) {
     const away = read(saved(original, marks), stage(...awayIds));
     const current = returnWithEdit ? away : read(away, { ...stage(...editedIds), panelSplits });
@@ -1852,6 +1970,38 @@ function runDeclarationSequence(seed: number): void {
     if (!sameTreeWithinTol(back.layout, expected)) {
       fail(seed, `Oracle: ${reader} declaration edit`, [`nested=${nested} add=${addSibling} simultaneous=${returnWithEdit}`],
         `expected=${JSON.stringify(expected)}\nactual=${JSON.stringify(back.layout)}`);
+    }
+  }
+}
+
+/** Exercise an ordinary arrival, an unrelated split, or a declared return after deleting a peer. */
+function runFixedOrderSequence(seed: number, scenario: 'ordinary' | 'unrelated split' | 'delete peer'): void {
+  scenarioCounts.sequences++;
+  const rng = createRng(seed);
+  const mark = { a: rng.pick([PRIMARY, 'b']) };
+  const original = column([70, 30],
+    row(reweight([10 + rng.int(50), 10 + rng.int(50), 10 + rng.int(50)]), leaf(PRIMARY), leaf('a'), leaf('b')),
+    leaf('q'));
+  const awayIds = [PRIMARY, 'b', 'q'];
+  const deletesPeer = scenario === 'delete peer';
+  const unrelated = scenario === 'unrelated split';
+  const arrivals = deletesPeer ? ['a'] : ['a', 'x', ...unrelated ? ['y'] : []];
+  const ids = [...awayIds.filter(id => !deletesPeer || id !== 'b'), ...arrivals];
+  const share = 10 + rng.int(80);
+  const panelSplits: Record<string, { before: string; share: number }> = {};
+  if (deletesPeer) panelSplits.a = { before: PRIMARY, share };
+  if (unrelated) panelSplits.y = { before: 'q', share };
+  const oracle = createOracle(original, mark);
+  oracle.onTransition(awayIds);
+  if (deletesPeer) oracle.onDelete('b', true);
+  oracle.onTransition(ids, panelSplits);
+  for (const [reader, read] of readers) {
+    const away = read(saved(original, mark), stage(...awayIds));
+    const current = deletesPeer ? purgePanelPlacement(away, 'b') : away;
+    const actual = read(current, { ...stage(...ids), panelSplits });
+    if (!sameTreeWithinTol(actual.layout, oracle.tree)) {
+      fail(seed, `Oracle: ${reader} fixed transition order`, [scenario],
+        `expected=${JSON.stringify(oracle.tree)}\nactual=${JSON.stringify(actual.layout)}`);
     }
   }
 }
@@ -1892,6 +2042,10 @@ describe('#3451 strict placement property tests (seeded random sequences)', () =
     for (let seed = 13001; seed < 13081; seed++) runDeclarationSequence(seed);
   });
 
+  it.each(['ordinary', 'unrelated split', 'delete peer'] as const)('fixed order generator: %s (80 seeds)', scenario => {
+    for (let seed = 14001; seed <= 14080; seed++) runFixedOrderSequence(seed, scenario);
+  });
+
   it('F6-3: seeded transition 25599 compares each original live node', () => {
     runSeededSequence(25599);
   });
@@ -1899,6 +2053,15 @@ describe('#3451 strict placement property tests (seeded random sequences)', () =
   if (process.env.WORKSPACE_PLACEMENT_SWEEP === '1') {
     it('additional seeds 20001..28000', () => {
       for (let seed = 20001; seed <= 28000; seed++) runSeededSequence(seed);
+    }, 60_000);
+  }
+  if (process.env.WORKSPACE_PLACEMENT_SWEEP === '2') {
+    it('additional seeds 31001..36500', () => {
+      for (let seed = 31001; seed <= 35000; seed++) runSeededSequence(seed);
+      for (let seed = 35001; seed <= 35500; seed++) runStackModeSequence(seed);
+      for (let seed = 35501; seed <= 36000; seed++) runTwoStepNestedSequence(seed);
+      const scenarios = ['ordinary', 'unrelated split', 'delete peer'] as const;
+      for (let seed = 36001; seed <= 36500; seed++) runFixedOrderSequence(seed, scenarios[seed % scenarios.length]!);
     }, 60_000);
   }
 
