@@ -265,11 +265,11 @@ export function replaceDockBlock(tree: DockNode, expected: DockNode, replace: (m
   return next && canonicalDockTree(next);
 }
 
-/** Put reinserted siblings in branch order without changing the space of any child. */
-export function restoreSiblingOrder(tree: DockNode, dir: Branch['dir'], order: readonly (readonly string[])[]): DockNode {
+/** Put reinserted siblings in branch order, rejecting a record that would reorder children already present. */
+export function restoreSiblingOrder(tree: DockNode, dir: Branch['dir'], order: readonly (readonly string[])[], returning: ReadonlySet<string>): DockNode | undefined {
   const rank = new Map(order.flatMap((ids, index) => ids.map(id => [id, index] as const)));
   const present = panelOrder(tree).filter(id => rank.has(id)).length;
-  const walk = (node: DockNode): DockNode => {
+  const walk = (node: DockNode): DockNode | undefined => {
     if (node.type === 'group') return node;
     const slots = node.children.flatMap((child, index) => {
       const ids = panelOrder(child).filter(id => rank.has(id));
@@ -277,6 +277,8 @@ export function restoreSiblingOrder(tree: DockNode, dir: Branch['dir'], order: r
     });
     if (node.dir === dir && slots.length > 1 && slots.reduce((count, slot) => count + slot.ids.length, 0) === present
       && slots.every(slot => slot.ids.every(id => rank.get(id) === slot.rank))) {
+      const existing = slots.filter(slot => slot.ids.some(id => !returning.has(id)));
+      if (existing.some((slot, index) => index > 0 && existing[index - 1]!.rank > slot.rank)) return undefined;
       const children = [...node.children];
       const sizes = [...node.sizes];
       const ordered = [...slots].sort((a, b) => a.rank - b.rank);
@@ -287,7 +289,13 @@ export function restoreSiblingOrder(tree: DockNode, dir: Branch['dir'], order: r
       });
       return { ...node, children, sizes };
     }
-    return { ...node, children: node.children.map(walk) };
+    const children: DockNode[] = [];
+    for (const child of node.children) {
+      const result = walk(child);
+      if (!result) return undefined;
+      children.push(result);
+    }
+    return { ...node, children };
   };
   return walk(tree);
 }

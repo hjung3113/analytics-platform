@@ -82,10 +82,11 @@ export function fromEngineLayout(json: { grid: { root: EngineBranch; orientation
 }
 
 /** Same structure, same tab order and active tabs; sizes compared only when `sizes` is set, within `tolerance` points. */
-export function sameDockTree(a: DockNode, b: DockNode, options: { sizes: boolean; tolerance?: number }): boolean {
+export function sameDockTree(a: DockNode, b: DockNode, options: { sizes: boolean; tolerance?: number; ignoreActive?: boolean }): boolean {
   const tolerance = options.tolerance ?? 0.5;
   if (a.type === 'group') {
-    return b.type === 'group' && a.active === b.active && a.panels.length === b.panels.length && a.panels.every((id, index) => id === b.panels[index]);
+    return b.type === 'group' && (options.ignoreActive || a.active === b.active)
+      && a.panels.length === b.panels.length && a.panels.every((id, index) => id === b.panels[index]);
   }
   if (b.type !== 'branch' || a.dir !== b.dir || a.children.length !== b.children.length) return false;
   if (options.sizes && a.sizes.some((size, index) => Math.abs(size - b.sizes[index]!) > tolerance)) return false;

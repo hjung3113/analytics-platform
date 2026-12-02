@@ -10,10 +10,10 @@ import { activatePanel, groupOf, movePanel, panelOrder } from '../dock/commands'
 import type { DockChartCloseFocus } from '../dock/DockChartHead';
 import { focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
-import type { DockPanel, DockRows } from '../dock/dockTypes';
+import type { DockPanel, DockPlacementEdit, DockRows } from '../dock/dockTypes';
 import { dockTheme } from '../dock/dockPresentation';
 import { dockLayoutMenu } from '../dock/layoutMenu';
-import { clampFloatingPanel, dockGroupsInReadingOrder, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
+import { clampFloatingPanel, dockGroupsInReadingOrder, type DockFloatingPanel, type DockNode, type PanelEdge } from '../dock/schema';
 import { useRegisterWorkspaceCommands, useWorkspaceDepth, WorkspaceDepthProvider, type WorkspaceCommand } from '../dock/WorkspaceCommandsHost';
 import { InWorkspacePanelProvider } from './panelContext';
 import { PanelBadge } from './PanelBadge';
@@ -28,7 +28,7 @@ import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdges } from './WorkspaceEdges';
 import { readWorkspaceState, sameWorkspaceState, scopedWorkspaceStorage, workspaceStorageKey, writeWorkspaceState, WORKSPACE_WRITE_DELAY_MS, type PanelWorkspaceStorage } from './workspaceStorage';
 import { applyPreset, changeMode, collapsePanel, floatPanel, hasAutomaticRows, hidePanel, initialWorkspaceState, measureWorkspaceRows, normalizeWorkspaceState, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withAdjustedRowHeights, withRows, workspacePreference, WORKSPACE_ID, WORKSPACE_PANEL_ID, type PanelWorkspaceLayout, type RowEnv, type WorkspacePanelSplit, type WorkspaceSpec, type WorkspaceState } from './workspaceState';
-import { forgetPlacement, rememberPlacement } from './workspacePlacement';
+import { purgePanelPlacement, rememberPlacement } from './workspacePlacement';
 import { canMoveBelow, clampRow, moveToNewRow, NEW_ROW_HEIGHT, rowMinimumOf, rowPreferredOf, topLevelRows, validPreferred } from './workspaceRows';
 import { useRegisterPageFlow } from '../pageFlow';
 import { alignUnderChrome, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight } from '../visibleArea';
@@ -269,6 +269,12 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
   const canHoldSelection = platform !== null && props.panels.some(panel => panel.analysisSelectionDrop);
   const bodyKey = storageKey ?? `memory:${props.persistKey}`;
   return <WorkspaceBody key={bodyKey} {...props} persistenceScope={persistenceScope} storageKey={storageKey} storage={storage} dragScope={dragScope} canHoldSelection={canHoldSelection} />;
+}
+
+function withFloatingLayout(current: WorkspaceState, floating: DockFloatingPanel[], layout: DockNode): WorkspaceState {
+  const floatingIds = new Set(floating.map(panel => panel.panelId));
+  const returned = new Set(current.floating?.filter(panel => !floatingIds.has(panel.panelId)).map(panel => panel.panelId));
+  return { ...current, floating, layout, hidden: [...new Set([...current.hidden.filter(id => !returned.has(id)), ...floatingIds])] };
 }
 
 function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, compactPreset, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, storageKey, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & { storageKey: string | null; storage: PanelWorkspaceStorage | undefined; dragScope: object; canHoldSelection: boolean }) {
@@ -696,6 +702,14 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     dropped.current = drop;
     if (drop) setTimeout(() => { if (dropped.current === drop) dropped.current = null; }, 0);
   }, [persistenceScope, dragScope, panelIdentity]);
+  const onPlacement = useCallback((edit: DockPlacementEdit) => {
+    dropped.current = null;
+    update(current => {
+      let next = edit.floating ? withFloatingLayout(current, edit.floating, edit.layout) : { ...current, layout: edit.layout };
+      for (const id of edit.panelIds) next = rememberPlacement(next, id, edit.anchor);
+      return next;
+    }, 'keep', edit.singleTab ? edit.panelIds[0] : undefined, { dockEdit: true });
+  }, [update]);
   const rowMinimums = stackRows ? topLevelRows(state.layout).map(rowMinimum) : [];
   const rows: DockRows | undefined = stackRows ? {
     heights: stackRows.map((px, index) => Math.max(px, rowMinimums[index]!)), minimums: rowMinimums, maximum: maxRow,
@@ -828,8 +842,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       hideBlocked={panel?.keep ? { reason: tx(panel.keep.reason) } : undefined}
       onRemove={id !== primaryId && panel?.onRemove ? () => {
         prepareToLeave();
-        setStored(current => forgetPlacement(current, id));
-        if (compact) setCompactState(current => forgetPlacement(current ?? derived, id));
+        setStored(current => purgePanelPlacement(current, id));
+        if (compact) setCompactState(current => purgePanelPlacement(current ?? derived, id));
         panel.onRemove?.();
       } : undefined}
       onHide={id === primaryId ? undefined : () => {
@@ -886,10 +900,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       <WorkspaceEdges edge="left" items={edgeItems('left')} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
       <div ref={fitSlot} data-workspace-dock className={cn('min-h-0 min-w-0 flex-1', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
         <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
-          floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek, onChange: (next, tree) => { update(current => {
-            const returned = (current.floating ?? []).filter(item => !next.some(panel => panel.panelId === item.panelId)).map(item => item.panelId);
-            return { ...current, floating: next, hidden: [...new Set([...current.hidden.filter(id => !returned.includes(id)), ...next.map(panel => panel.panelId)])], layout: tree };
-          }); } }}
+          floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek, onChange: (next, tree) => { update(current => withFloatingLayout(current, next, tree)); } }}
+          onPlacement={onPlacement}
           onPanelDrop={onPanelDrop}
           onLayoutChange={next => {
             const drop = dropped.current;
