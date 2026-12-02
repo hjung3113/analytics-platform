@@ -4,13 +4,17 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { DockviewApi } from 'dockview-react';
 import { Profiler } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { dockTheme } from '../../dock/dockPresentation';
+import { DOCK_STRIP_HEIGHT } from '../../dock/displayModel';
 import { column, group, installResizeObserver, row } from '../../dock/__tests__/harness';
 import type { DockNode } from '../../dock/schema';
 import { PanelWorkspace, type PanelWorkspacePanel } from '../PanelWorkspace';
 import { rowMinimumOf, withRowShares } from '../workspaceRows';
+import { measureWorkspaceRows, resizeWorkspaceRows } from '../workspaceState';
 import { readWorkspaceState, writeWorkspaceState } from '../workspaceStorage';
 
 const { edits, rebuilds, ready } = vi.hoisted(() => ({ edits: vi.fn(), rebuilds: vi.fn(), ready: vi.fn<(api: DockviewApi) => void>() }));
+vi.mock('../workspaceState', { spy: true });
 vi.mock('../../dock/DockLayout', async importOriginal => {
   const actual = await importOriginal<typeof import('../../dock/DockLayout')>();
   return { ...actual, DockLayoutBase: (props: Parameters<typeof actual.DockLayoutBase>[0]) => (
@@ -45,6 +49,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   observer.restore();
   vi.unstubAllGlobals();
 });
@@ -56,10 +61,13 @@ function mountWorkspace({ layout = twoRows, panels = tallPanels, rows, compact =
   if (compact) presets.push({ id: 'compact', label, layout: group(['first', 'peer', 'second']) });
   if (rows) writeWorkspaceState(key, { v: 1, preset: 'base', layout: withRowShares(layout, rows), hidden: [], mode: 'stack', rows }, storage);
   let firstCommitHasDock: boolean | undefined;
+  let firstCompactCommitHasDock: boolean | undefined;
   const committedBoxes: (string | undefined)[] = [];
   const workspace = (declarations: PanelWorkspacePanel[]) => (
     <I18nProvider><Profiler id="workspace" onRender={(_, phase) => {
-      if (phase === 'mount') firstCommitHasDock = document.querySelector('[data-workspace-dock] [data-dock-layout]') !== null;
+      const hasDock = document.querySelector('[data-workspace-dock] [data-dock-layout]') !== null;
+      if (phase === 'mount') firstCommitHasDock = hasDock;
+      if (document.querySelector('[data-workspace-compact]')) firstCompactCommitHasDock ??= hasDock;
       committedBoxes.push(document.querySelector<HTMLElement>('[data-dock-rows]')?.style.getPropertyValue('--dock-rows-height'));
     }}>
       <PanelWorkspace panels={declarations} presets={presets} initialPreset="base" persistKey={key}
@@ -69,6 +77,7 @@ function mountWorkspace({ layout = twoRows, panels = tallPanels, rows, compact =
   const view = render(workspace(panels));
   return {
     ...view, firstCommitHasDock, storage, presets, committedBoxes,
+    get firstCompactCommitHasDock() { return firstCompactCommitHasDock; },
     setPanels: (declarations: PanelWorkspacePanel[]) => view.rerender(workspace(declarations)),
     drawn: () => Array.from(view.container.querySelectorAll<HTMLElement>(
       '[data-dock-rows-grid] > .dv-branch-node > .dv-split-view-container > .dv-view-container > .dv-view',
@@ -80,34 +89,57 @@ function mountWorkspace({ layout = twoRows, panels = tallPanels, rows, compact =
   };
 }
 
+const gap = dockTheme(true).gap;
+
+async function ordinaryGeometry(layout: DockNode, ids: string[], rows: number[], widths: number[] = []) {
+  vi.stubGlobal('innerHeight', Math.max(800, ...rows));
+  const view = mountWorkspace({ layout, panels: ids.map(id => panel(id)), rows });
+  await screen.findByRole('tab', { name: 'first' });
+  expect(view.saved().rows).toEqual(rows);
+  const api = ready.mock.lastCall![0];
+  const heights = [view.drawn()];
+  for (const width of widths) {
+    act(() => api.layout(width, rows.reduce((sum, px) => sum + px, (rows.length - 1) * gap), true));
+    heights.push(view.drawn());
+  }
+  view.unmount();
+  vi.stubGlobal('innerHeight', 800);
+  return heights;
+}
+
 it.each([
   { path: 'restore', rows: [20_000, 200] },
   { path: 'fresh mount', rows: undefined },
   { path: 'Home on the separator', rows: [20_000, 250], home: true },
-])('draws both the capped row and its exact-floor sibling after $path', async ({ rows, home }) => {
-  const view = mountWorkspace({ layout: withRowShares(twoRows, [20_000, 200]), rows });
+])('matches ordinary stack geometry for a capped row and its floor-height sibling after $path', async ({ rows, home }) => {
+  const layout = withRowShares(twoRows, [20_000, 200]);
+  const [control] = await ordinaryGeometry(layout, ['first', 'peer', 'second'], [20_000, 200]);
+  const view = mountWorkspace({ layout, rows });
   await screen.findByRole('tab', { name: 'first' });
   if (home) fireEvent.keyDown(view.container.querySelector('[data-dock-row-separator="1"]')!, { key: 'Home' });
-  expect.soft(view.drawn()).toEqual([20_000, 200]);
+  expect.soft(view.drawn()).toEqual(control);
   expect(view.saved().rows).toEqual([20_000, 200]);
 });
 
-it('draws four capped rows at their stored heights', async () => {
+it('matches ordinary stack geometry for four capped rows before and after a width change', async () => {
   const panels = ['first', 'second', 'third', 'fourth'].map(id => panel(id, 25_000.25));
   const layout = column([25, 25, 25, 25], ...panels.map(item => group([item.id])));
   const rows = [20_000, 20_000, 20_000, 20_000];
+  const [control, resizedControl] = await ordinaryGeometry(layout, panels.map(item => item.id), rows, [1350]);
   const view = mountWorkspace({ layout, panels, rows });
   await screen.findByRole('tab', { name: 'fourth' });
-  expect(view.drawn()).toEqual(rows);
-  const api = ready.mock.calls[0]![0];
+  expect(view.drawn()).toEqual(control);
+  const api = ready.mock.lastCall![0];
   act(() => api.layout(1350, 80_018, true));
-  expect(view.drawn()).toEqual(rows);
+  expect(view.drawn()).toEqual(resizedControl);
+  expect(view.saved().rows).toEqual(rows);
 });
 
-it('draws an ordinary stack at its stored heights', async () => {
+it('draws an ordinary stack with the native gap spread and keeps its stored heights', async () => {
   const view = mountWorkspace({ panels: [panel('first'), panel('peer'), panel('second')], rows: [300, 500] });
   await screen.findByRole('tab', { name: 'first' });
-  expect(view.drawn()).toEqual([300, 500]);
+  expect(view.drawn()).toEqual([299, 501]);
+  expect(view.saved().rows).toEqual([300, 500]);
 });
 
 it('commits a raised live floor with its root shares and preserves the result when the floor falls', async () => {
@@ -139,8 +171,31 @@ it('mounts the dock in the first measured commit of an 800px capped compact work
   observer.resize(800, 800);
   const view = mountWorkspace({ compact: true });
   await screen.findByRole('tab', { name: 'first' });
-  expect(view.firstCommitHasDock).toBe(true);
+  expect(view.firstCompactCommitHasDock).toBe(true);
   expect(view.container.querySelector('[data-workspace-compact]')).toBeInTheDocument();
+  expect(ready).toHaveBeenCalledTimes(1);
+});
+
+it('waits for width classification before measuring a capped compact workspace', async () => {
+  observer.restore();
+  observer = installResizeObserver({ deferred: true });
+  observer.resize(800, 800);
+  const view = mountWorkspace({ compact: true });
+  expect.soft(measureWorkspaceRows).not.toHaveBeenCalled();
+  expect.soft(view.firstCommitHasDock).toBe(false);
+  observer.deliver();
+  await screen.findByRole('tab', { name: 'first' });
+  expect(view.firstCompactCommitHasDock).toBe(true);
+  expect(ready).toHaveBeenCalledTimes(1);
+});
+
+it('releases a capped fresh mount with zero visible height and no initial width record', async () => {
+  observer.restore();
+  observer = installResizeObserver({ deferred: true });
+  vi.stubGlobal('innerHeight', 0);
+  const view = mountWorkspace();
+  await screen.findByRole('tab', { name: 'first' });
+  expect(view.drawn()).toEqual([]);
   expect(ready).toHaveBeenCalledTimes(1);
 });
 
@@ -151,17 +206,102 @@ it('budgets for both fixed strips when scaling a mixed capped row', async () => 
   mountWorkspace({ layout, panels, rows: [20_000, 200] });
   await screen.findByRole('tab', { name: 'first' });
   const bounds = ready.mock.calls[0]![0].toJSON().panels;
-  const scale = bounds.first!.minimumHeight! / 19_960;
-  expect(Math.max(bounds.first!.minimumHeight!, bounds.tab!.minimumHeight!) + bounds.nested!.minimumHeight! + 80).toBeLessThanOrEqual(20_000);
-  expect(bounds.tab!.minimumHeight).toBeCloseTo(9500 * scale, 8);
-  expect(bounds.nested!.minimumHeight).toBeCloseTo(12_000 * scale, 8);
-  expect(bounds.peer!.minimumHeight).toBeCloseTo(18_000 * scale, 8);
+  const verticalOverhead = DOCK_STRIP_HEIGHT + gap / 2;
+  const scale = (bounds.nested!.minimumHeight! - verticalOverhead) / 12_000;
+  expect(Math.max(bounds.first!.minimumHeight!, bounds.tab!.minimumHeight!) + bounds.nested!.minimumHeight!).toBeLessThanOrEqual(20_000);
+  expect(bounds.tab!.minimumHeight).toBe(Math.ceil(9500 * scale + verticalOverhead));
+  expect(bounds.nested!.minimumHeight).toBe(Math.ceil(12_000 * scale + verticalOverhead));
+  expect(bounds.peer!.minimumHeight).toBe(Math.ceil(18_000 * scale + DOCK_STRIP_HEIGHT));
   expect(bounds.second!.minimumHeight).toBe(160);
+});
+
+it.each([4, 5])('keeps an equal inner split during width changes in a %i-row stack', async count => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  const ids = Array.from({ length: count - 1 }, (_, index) => `row-${index}`);
+  const panels = ['first', 'peer', ...ids].map(id => panel(id));
+  const layout = column(Array<number>(count).fill(100 / count), row([50, 50], group(['first']), group(['peer'])), ...ids.map(id => group([id])));
+  const rows = Array<number>(count).fill(400);
+  const view = mountWorkspace({ layout, panels, rows });
+  await screen.findByRole('tab', { name: 'first' });
+  const api = ready.mock.calls[0]![0];
+  const widthOf = (id: string) => Number.parseFloat(api.getPanel(id)!.group.element.closest<HTMLElement>('.dv-view')!.style.width);
+  for (const width of [1200, 1500, 1000]) {
+    act(() => api.layout(width, count * 400 + (count - 1) * gap, true));
+    expect.soft([widthOf('first'), widthOf('peer')]).toEqual(Array<number>(2).fill((width - gap) / 2));
+  }
+  expect(view.saved().layout.children[0].sizes).toEqual([50, 50]);
+});
+
+it('recovers committed row geometry after a queued stale native resize', async () => {
+  const panels = ['first', 'second', 'third', 'fourth'].map(id => panel(id));
+  const layout = column([25, 25, 25, 25], ...panels.map(item => group([item.id])));
+  const rows = [300, 410, 280, 200];
+  const view = mountWorkspace({ layout, panels, rows });
+  await screen.findByRole('tab', { name: 'first' });
+  vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(document.body);
+  const api = ready.mock.calls[0]![0];
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
+  const deliverFrame = () => {
+    act(() => { frames.splice(0).forEach(callback => callback(performance.now())); });
+  };
+  observer.resize(1210, 1208);
+  fireEvent.keyDown(view.container.querySelector('[data-dock-row-separator="0"]')!, { key: 'End' });
+  const committed = view.drawn();
+  expect(view.saved().rows).toEqual([800, 410, 280, 200]);
+  deliverFrame();
+  expect(api.height).toBe(1208);
+  expect(view.drawn()).not.toEqual(committed);
+  observer.resize(1210, 1708);
+  deliverFrame();
+  expect(api.height).toBe(1708);
+  expect(view.drawn()).toEqual(committed);
+  expect(view.saved().rows).toEqual([800, 410, 280, 200]);
+});
+
+it('recovers committed row geometry after a native height underflow', async () => {
+  const panels = ['first', 'second', 'third', 'fourth'].map(id => panel(id, 600));
+  const layout = column([25, 25, 25, 25], ...panels.map(item => group([item.id])));
+  const rows = [640, 640, 640, 640];
+  const view = mountWorkspace({ layout, panels, rows });
+  await screen.findByRole('tab', { name: 'first' });
+  const api = ready.mock.calls[0]![0];
+  const committed = view.drawn();
+  act(() => api.layout(1200, 700, true));
+  expect(view.drawn().every(px => px < 640)).toBe(true);
+  act(() => api.layout(1200, 2578, true));
+  expect(view.drawn()).toEqual(committed);
+  expect(view.saved().rows).toEqual(rows);
+});
+
+it('fits the scaled panel bodies inside the rendered groups of a mixed capped row', async () => {
+  const nested = column([65, 35], group(['first', 'tab']), group(['nested']));
+  const layout = column([50, 50], row([50, 50], nested, group(['peer'])), group(['second']));
+  const panels = [panel('first', 25_000.25), panel('tab', 9500), panel('nested', 12_000), panel('peer', 18_000), panel('second')];
+  mountWorkspace({ layout, panels, rows: [20_000, 200] });
+  await screen.findByRole('tab', { name: 'first' });
+  const api = ready.mock.calls[0]![0];
+  // At the largest feasible scale the lower body has 7,477px, plus its 40px strip and its 3px share of the vertical gap.
+  const scale = 7477 / 12_000;
+  for (const [id, minimum] of [['first', 19_960], ['nested', 12_000], ['peer', 18_000]] as const) {
+    const body = api.getPanel(id)!.group.api.height - DOCK_STRIP_HEIGHT;
+    expect.soft(body, id).toBeGreaterThanOrEqual(minimum * scale);
+  }
+});
+
+it('skips floor allocation when only a preferred height changes', async () => {
+  const panels = [panel('first'), panel('peer'), panel('second')];
+  const view = mountWorkspace({ panels, rows: [300, 500] });
+  await screen.findByRole('tab', { name: 'first' });
+  const saved = view.saved();
+  vi.mocked(resizeWorkspaceRows).mockClear();
+  view.setPanels([{ ...panels[0]!, preferredHeight: 190 }, ...panels.slice(1)]);
+  expect.soft(resizeWorkspaceRows).not.toHaveBeenCalled();
+  expect(view.saved()).toEqual(saved);
 });
 
 it.each([
   { stack: 'capped', rows: [20_000, 200], panels: tallPanels },
-  { stack: 'ordinary with a bounded inner split', rows: [300, 500], panels: [{ ...panel('first'), minWidth: 700 }, panel('peer'), panel('second')] },
 ])('reports no edit or rebuild for an inner sash press with no movement in the $stack stack', async ({ rows, panels }) => {
   const view = mountWorkspace({ rows, panels });
   await screen.findByRole('tab', { name: 'first' });

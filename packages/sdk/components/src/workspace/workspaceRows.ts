@@ -27,34 +27,44 @@ export const rowMinimumOf = (panels: PanelMinimums): RowMinimum => row =>
   Math.min(MAX_STORED_ROW_PX, Math.max(ROW_MIN_HEIGHT, minAlong(row, 'column', DEFAULT_MIN_PANEL_SIZE, panels, DOCK_STRIP_HEIGHT)));
 
 /**
- * Dockview enforces panel minimums independently. Scale the minimums inside an oversized row together so even a nested vertical split fits.
+ * Scale the bodies inside an oversized row together. Dockview constrains whole tracks before subtracting its share of the gap.
  * Bound each declaration before summing so a declaration larger than the storage limit cannot dominate the other panels' minimums.
  */
 export function stackPanelMinimums(layout: DockNode, panels: PanelMinimums, minimum: RowMinimum): ReadonlyMap<string, number> {
   const result = new Map<string, number>();
+  const gap = dockTheme(true).gap;
   for (const row of topLevelRows(layout)) {
     if (minimum(row) < MAX_STORED_ROW_PX) continue;
     const bounded = new Map(panelOrder(row).map(id => [id,
       Math.min(panels.get(id)?.minHeight ?? DEFAULT_MIN_PANEL_SIZE.height, MAX_STORED_ROW_PX - DOCK_STRIP_HEIGHT),
     ]));
-    const requirement = (node: DockNode, scale: number): number => {
-      if (node.type === 'group') return DOCK_STRIP_HEIGHT + scale * Math.max(...node.panels.map(id => bounded.get(id)!));
-      const parts = node.children.map(child => requirement(child, scale));
-      return node.dir === 'column' ? sum(parts) : Math.max(...parts);
+    const requirement = (node: DockNode, scale: number, inset: number, output?: Map<string, number>): number => {
+      if (node.type === 'group') {
+        return Math.max(...node.panels.map(id => {
+          const track = Math.ceil(bounded.get(id)! * scale + DOCK_STRIP_HEIGHT + inset);
+          output?.set(id, track);
+          return track;
+        }));
+      }
+      if (node.dir === 'row') return Math.max(...node.children.map(child => requirement(child, scale, inset, output)));
+      // Pass the parent inset and this split's gap to the child tracks so both are included in the native branch minimum.
+      const count = node.children.length;
+      const childInset = (inset + gap * (count - 1)) / count;
+      return sum(node.children.map(child => requirement(child, scale, childInset, output)));
     };
     // A horizontal branch can change which child is tallest as the bodies shrink and the strips stay fixed.
     let scale = 1;
-    if (requirement(row, scale) > MAX_STORED_ROW_PX) {
+    if (requirement(row, scale, 0) > MAX_STORED_ROW_PX) {
       let lower = 0;
       let upper = scale;
       while (upper - lower > Number.EPSILON) {
         const middle = (lower + upper) / 2;
-        if (requirement(row, middle) <= MAX_STORED_ROW_PX) lower = middle;
+        if (requirement(row, middle, 0) <= MAX_STORED_ROW_PX) lower = middle;
         else upper = middle;
       }
       scale = lower;
     }
-    for (const [id, height] of bounded) result.set(id, height * scale);
+    requirement(row, scale, 0, result);
   }
   return result;
 }

@@ -237,22 +237,6 @@ const COMPONENTS = { panel: PanelHost };
 const TAB_COMPONENTS = { tab: DockTab };
 /** Module-level so the option object keeps its identity across renders (a new one re-applies the theme). */
 const THEME = dockTheme(true);
-const rowTrackMargin = (count: number) => THEME.gap * (count - 1) / count;
-
-/** A native edit can be accepted without rebuilding if it kept the exact root tracks. */
-function hasRowTracks(api: DockviewApi, wanted: DockNode, heights: readonly number[] | undefined): boolean {
-  if (!heights || wanted.type !== 'branch' || wanted.dir !== 'column' || api.hasMaximizedGroup()) return true;
-  const { grid } = api.toJSON();
-  if (grid.orientation !== 'VERTICAL' || !Array.isArray(grid.root.data) || grid.root.data.length !== heights.length) return false;
-  const margin = rowTrackMargin(heights.length);
-  // Summing fractional margins can leave a subpixel floating-point remainder on the last track.
-  return grid.root.data.every((child, index) => child.size !== undefined && Math.abs(child.size - (heights[index]! + margin)) < 1e-6);
-}
-
-/** Inner sashes edit the measured split. The disabled root sashes leave the stored row shares in charge. */
-function keepRowShares(tree: DockNode, stored: DockNode): DockNode {
-  return tree.type === 'branch' && stored.type === 'branch' && stored.dir === 'column' ? { ...tree, sizes: stored.sizes } : tree;
-}
 type SerializedLayout = Parameters<DockviewApi['fromJSON']>[0];
 
 const sameRects = (a: Record<string, DockRect>, b: Record<string, DockRect>) => {
@@ -296,7 +280,7 @@ export default function DockEngine({
   const [rects, setRects] = useState<Record<string, DockRect>>({});
   const [focusedPanel, setFocusedPanel] = useState<string | null>(null);
   const applying = useRef(false);
-  const applied = useRef<{ key: string; meta: string; tracks: string } | null>(null);
+  const applied = useRef<{ key: string; meta: string } | null>(null);
   // `emitted`: the key of the tree last reported to the parent (it already shows in the engine); `pending`: a report awaits the parent's answer.
   const emitted = useRef<string | null>(null);
   const emittedFloating = useRef<string | null>(null);
@@ -307,7 +291,6 @@ export default function DockEngine({
   const dragging = useRef(false);
   const released = useRef(false);
   const dragTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const sashStart = useRef<DockNode | null>(null);
   // `deferred`: a sash drag changed the sizes and the parent has not been told yet (it is told once, when the drag ends); `frozen`: the panel hosts held at their size.
   const deferred = useRef(false);
   const frozen = useRef<HTMLElement[]>([]);
@@ -318,14 +301,13 @@ export default function DockEngine({
   // opening beside it crosses that width. Keyed apart, every open and close rebuilt all groups and dropped focus in their headers (#3140, #3166).
   const floatingKey = JSON.stringify(floating?.panels ?? []);
   const meta = useMemo(() => JSON.stringify([panels.map(panel => [panel.id, panel.title, panel.minWidth, panel.minHeight]), minPanelSize, floatingKey]), [panels, minPanelSize, floatingKey]);
-  // Reconcile against the tree, metadata and row px independently; measuring rows can keep the same tree and shares.
+  // The effects below run on what changed (key, meta, epoch), not on every new object identity; they read the rest from here.
   const rowsTotal = rows ? rows.heights.reduce((sum, height) => sum + height, 0) : undefined;
-  // Include the spaces between the rows in the engine box.
+  // The engine spaces top-level rows by the theme gap and shares only the rest among them. The box adds the gaps, so each row is drawn at its own px
+  // and a resize of one row moves no other (the gap was shared out by proportion before: untouched rows changed by a few px while dragging).
   const rowsBox = rows && rowsTotal !== undefined ? (maximizedPanelId && rows.maximizedHeight !== undefined ? rows.maximizedHeight : rowsTotal + Math.max(0, rows.heights.length - 1) * THEME.gap) : undefined;
-  const rowHeights = rows?.heights;
-  const tracks = rowHeights?.join(',') ?? '';
-  const live = useRef({ layout, interactive, onLayoutChange, onPlacement, canonicalDisplay, panels, minPanelSize, rowsBox, rowHeights, tracks, maximizedPanelId, floating });
-  useLayoutEffect(() => { live.current = { layout, interactive, onLayoutChange, onPlacement, canonicalDisplay, panels, minPanelSize, rowsBox, rowHeights, tracks, maximizedPanelId, floating }; });
+  const live = useRef({ layout, interactive, onLayoutChange, onPlacement, canonicalDisplay, panels, minPanelSize, rowsBox, floating });
+  useLayoutEffect(() => { live.current = { layout, interactive, onLayoutChange, onPlacement, canonicalDisplay, panels, minPanelSize, rowsBox, floating }; });
   const panelMap = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
 
   const measure = useCallback(() => {
@@ -402,7 +384,6 @@ export default function DockEngine({
   const endDrag = useCallback(() => {
     clearTimeout(dragTimer.current);
     dragging.current = false;
-    sashStart.current = null;
     released.current = false;
     deferred.current = false;
     thaw();
@@ -463,7 +444,7 @@ export default function DockEngine({
     }
     if (!current.interactive) return;
     const structural = !sameDockTree(read.tree, shown, { sizes: false });
-    const resized = !structural && dragging.current && read.measured && !sameDockTree(read.tree, sashStart.current ?? shown, { sizes: true, tolerance: 0.05 });
+    const resized = !structural && dragging.current && read.measured && !sameDockTree(read.tree, shown, { sizes: true, tolerance: 0.05 });
     // The first measured notification after the pointer is up is the drag's own final one: it consumes the permission before the parent is told,
     // so nothing later (a reconcile, a window resize) can be reported as this drag's sizes.
     if (released.current && read.measured) endDrag();
@@ -476,7 +457,7 @@ export default function DockEngine({
       report(nextTree, placement);
       return;
     }
-    report(current.rowHeights ? keepRowShares(read.tree, shown) : read.tree);
+    report(read.tree);
   }, [scheduleMeasure, endDrag, report, readOnly]);
   useEffect(() => {
     if (!api) return;
@@ -490,15 +471,13 @@ export default function DockEngine({
     // No final notification came: lower the flag, and tell the parent the sizes the drag left in the engine, if it changed any.
     const settle = () => {
       const owed = deferred.current && released.current;
-      const start = sashStart.current;
       endDrag();
       scheduleMeasure();
       if (!owed) return;
-      const current = live.current;
-      const shown = canonicalDockTree(current.layout);
+      const shown = canonicalDockTree(live.current.layout);
       const read = readEngine(api, shown);
-      if (current.interactive && read.measured && sameDockTree(read.tree, shown, { sizes: false }) && !sameDockTree(read.tree, start ?? shown, { sizes: true, tolerance: 0.05 })) {
-        report(current.rowHeights ? keepRowShares(read.tree, shown) : read.tree);
+      if (live.current.interactive && read.measured && sameDockTree(read.tree, shown, { sizes: false }) && !sameDockTree(read.tree, shown, { sizes: true, tolerance: 0.05 })) {
+        report(read.tree);
       }
     };
     const up = () => {
@@ -513,11 +492,6 @@ export default function DockEngine({
       if (dragging.current && !released.current) return;
       // A released drag still waiting for its timer is owed to the parent: settle it before the next one starts.
       if (dragging.current) settle();
-      if (live.current.rowHeights) {
-        // A width minimum or rounding can make the drawn inner split differ from its stored shares before the gesture.
-        const read = readEngine(api, live.current.canonicalDisplay);
-        if (read.measured) sashStart.current = read.tree;
-      }
       dragging.current = true;
       freeze();
     };
@@ -538,7 +512,7 @@ export default function DockEngine({
   const [tabDrag, setTabDrag] = useState(false);
   /** Puts the live engine on `live.current.canonicalDisplay` (shares at the engine's current size) and brings focus back to the tab it had. */
   const applyLayout = useCallback((target: DockviewApi, appliedKey: string, appliedMeta: string) => {
-    const { canonicalDisplay: wanted, panels: wantedPanels, minPanelSize: minimum, rowsBox: total, rowHeights, tracks, maximizedPanelId, floating } = live.current;
+    const { canonicalDisplay: wanted, panels: wantedPanels, minPanelSize: minimum, rowsBox: total } = live.current;
     const focusedBefore = containerRef.current?.contains(document.activeElement) ? document.activeElement : null;
     // A group's ⋯ (or merged chart «더보기») is rebuilt with its header: focus goes to that group's tab, and on to the new menu only while a
     // caller claims it (#3140, `menuAfterRebuild`).
@@ -554,26 +528,15 @@ export default function DockEngine({
       // `fromJSON` ends with a forced relayout at the size the engine had when it started, which would scale every row of the new layout to the
       // old height until the ResizeObserver tells the engine the new one. Put the engine on the new height first, so that size is the new one.
       if (total !== undefined && target.height !== total) target.layout(target.width, total);
-      const serialized = toEngineLayout(wanted, wantedPanels, minimum, { width: target.width, height: total ?? target.height }, floating?.panels);
-      const children = serialized.grid.root.data;
-      const exactRows = !maximizedPanelId && serialized.grid.orientation === 'VERTICAL' && rowHeights?.length === children.length ? rowHeights : undefined;
-      const margin = exactRows ? rowTrackMargin(exactRows.length) : 0;
-      if (exactRows) {
-        // Dockview subtracts an equal share of the total gap from each track it draws.
-        children.forEach((child, index) => { child.size = exactRows[index]! + margin; });
-      }
-      // Proportional layout rounds the tracks on every relayout, including when only the width changes.
-      // Keep fractional gap shares for a stack whose box height is already fixed by its rows.
-      target.updateOptions({ proportionalLayout: Number.isInteger(margin) });
-      target.fromJSON(serialized as unknown as SerializedLayout, { reuseExistingPanels: true });
-      for (const item of floating?.panels ?? []) {
+      target.fromJSON(toEngineLayout(wanted, wantedPanels, minimum, { width: target.width, height: total ?? target.height }, live.current.floating?.panels) as unknown as SerializedLayout, { reuseExistingPanels: true });
+      for (const item of live.current.floating?.panels ?? []) {
         const panel = target.getPanel(item.panelId);
         if (panel?.api.location.type === 'floating') panel.group.element.dataset.dockFloating = item.panelId;
       }
     } finally {
       applying.current = false;
     }
-    applied.current = { key: appliedKey, meta: appliedMeta, tracks };
+    applied.current = { key: appliedKey, meta: appliedMeta };
     emitted.current = null;
     emittedFloating.current = null;
     pendingPlacement.current = null;
@@ -593,30 +556,30 @@ export default function DockEngine({
   // (dockview-core main.esm.mjs:17640). Never `clear()` and never `close()` (those dispose panels, D9).
   useEffect(() => {
     if (!api) return;
-    const { canonicalDisplay: wanted, panels: wantedPanels, rowHeights } = live.current;
+    const { canonicalDisplay: wanted, panels: wantedPanels } = live.current;
     const engineIds = api.panels.map(panel => panel.id).sort().join('\n');
     const wantedIds = wantedPanels.map(panel => panel.id).sort().join('\n');
     const answered = pending.current;
     pending.current = false;
     let rebuild: boolean;
-    if (!applied.current || applied.current.meta !== meta || applied.current.tracks !== tracks || engineIds !== wantedIds) rebuild = true;
-    else if (applied.current.key !== key) rebuild = key !== emitted.current || !hasRowTracks(api, wanted, rowHeights);
+    if (!applied.current || applied.current.meta !== meta || engineIds !== wantedIds) rebuild = true;
+    else if (applied.current.key !== key) rebuild = key !== emitted.current;
     else if (answered) rebuild = true;
     else {
       rebuild = !sameDockTree(readEngine(api, wanted).tree, wanted, { sizes: false });
     }
-    if (!rebuild) { applied.current = { key, meta, tracks }; return; }
+    if (!rebuild) { applied.current = { key, meta }; return; }
     applyLayout(api, key, meta);
-  }, [api, key, meta, tracks, epoch, applyLayout]);
+  }, [api, key, meta, epoch, applyLayout]);
 
   // Row mode: the container height and the top-level shares change together. The engine would otherwise relayout the new height with the old
   // shares (every row scaled) and correct it a frame later, which moves rows the user did not touch. Here, before paint, the live engine is
   // put on the new shares at the new height; the reconcile effect above then finds nothing left to do.
   useLayoutEffect(() => {
     if (!api || rowsBox === undefined || !applied.current || applied.current.meta !== meta) return;
-    if (applied.current.tracks === tracks && (applied.current.key === key || key === emitted.current)) return;
+    if (applied.current.key === key || key === emitted.current) return;
     applyLayout(api, key, meta);
-  }, [api, rowsBox, key, meta, tracks, applyLayout]);
+  }, [api, rowsBox, key, meta, applyLayout]);
 
   // Maximize is the engine's group maximize and is never stored, so it is re-asserted after every reconcile. The engine hides the other groups
   // with the px size they had, and gives that size back on restore whatever the container became meanwhile: a resize in between leaves the
@@ -627,10 +590,7 @@ export default function DockEngine({
     if (!api) return;
     const target = maximizedPanelId ? api.getPanel(maximizedPanelId) : undefined;
     if (target) {
-      if (!target.api.isMaximized()) {
-        api.updateOptions({ proportionalLayout: true });
-        target.api.maximize();
-      }
+      if (!target.api.isMaximized()) target.api.maximize();
     } else if (api.hasMaximizedGroup()) {
       api.exitMaximizedGroup();
       if (applied.current) applyLayout(api, applied.current.key, applied.current.meta);

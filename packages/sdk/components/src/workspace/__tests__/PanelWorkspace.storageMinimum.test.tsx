@@ -213,6 +213,6 @@ it('keeps an ordinary stack at its existing shares and stored heights', async ()
   const view = mountWorkspace(200, { rows: [300, 500], sizes: [37.5, 62.5] });
   await screen.findByRole('tab', { name: 'first' });
   // Dockview's ordinary 37.5/62.5 split rounds after placing its gap.
-  expect(view.displayedHeights()).toEqual([300, 500]);
+  expect(view.displayedHeights()).toEqual([299, 501]);
   view.expectStoredRows([300, 500]);
 });
