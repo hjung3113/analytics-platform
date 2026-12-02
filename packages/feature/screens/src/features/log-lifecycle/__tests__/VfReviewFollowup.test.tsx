@@ -541,7 +541,7 @@ describe('VF after-save automation (#3426 part c — moved from part b)', () => 
 
     // VF-001 (last) -> stays on VF-001 with completion banner and 검토 묶음 적용 shortcut (opens confirm dialog).
     fillAndSave('확인', '마지막 저장');
-    await waitFor(() => expect(drawer().getByText('결정을 기록했습니다. 이 Round에서 결정할 항목을 모두 처리했습니다.')).toBeVisible());
+    await waitFor(() => expect(drawer().getByText('결정을 기록했습니다. 이 시도에서 결정할 항목을 모두 처리했습니다.')).toBeVisible());
     expect(drawer().getByTestId('vf-review-drawer')).toHaveAttribute('data-vf-item', 'VF-001');
     fireEvent.click(drawer().getByRole('button', { name: '검토 묶음 적용' }));
     await waitFor(() => expect(dialog().getByText('포함 결정 3건')).toBeVisible());
@@ -566,7 +566,7 @@ describe('VF after-save automation (#3426 part c — moved from part b)', () => 
       decide: async () => { saved = true; return okWrite({ decisionVersion: 1 }); },
     });
     fillAndSave('확인', '권한 없음 완료');
-    await waitFor(() => expect(drawer().getByText('결정을 기록했습니다. 이 Round에서 결정할 항목을 모두 처리했습니다.')).toBeVisible());
+    await waitFor(() => expect(drawer().getByText('결정을 기록했습니다. 이 시도에서 결정할 항목을 모두 처리했습니다.')).toBeVisible());
     expect(drawer().queryByRole('button', { name: '검토 묶음 적용' })).toBeNull();
     // Standing link in tab only; completion banner must not add a duplicate link (D4).
     expect(drawer().queryByRole('link', { name: '내 검증 대기로 돌아가기' })).toBeNull();
@@ -756,5 +756,214 @@ describe('VF after-save automation (#3426 part c — moved from part b)', () => 
     fillAndSave('확인', '커서 만료 재시작');
     await waitFor(() => expect(drawer().getByTestId('vf-review-drawer')).toHaveAttribute('data-vf-item', 'VF-009'));
     expect(expiredOnce).toBe(true);
+  });
+});
+
+describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
+  const lastApply = makeFollowup({ followupId: 'f-apply', kind: 'apply', state: 'succeeded', reportRef: makeReportRef('rep-ok') });
+  const withReport = () => done(makeReview({
+    followups: { open: null, lastSuccessfulApply: lastApply, history: [lastApply], hasMoreHistory: false, updateNeeded: false },
+  }));
+
+  it('F5: draws only same-origin relative paths and http(s) report links; relative-looking external addresses get no link', () => {
+    const accepted = [
+      { raw: '/logDev/reports/rep-ok?view=1', href: '/logDev/reports/rep-ok?view=1', external: false },
+      { raw: 'https://reports.internal.example/vf/rep-ok', href: 'https://reports.internal.example/vf/rep-ok', external: true },
+    ];
+    for (const { raw, href, external } of accepted) {
+      const r = setup({ resolveVfReport: () => raw, read: withReport });
+      const link = followups().getAllByRole('link', { name: '보고서 열기' })[0];
+      expect(link).toHaveAttribute('href', href);
+      if (external) expect(link).toHaveAttribute('target', '_blank');
+      else expect(link).not.toHaveAttribute('target');
+      r.unmount();
+    }
+    for (const bad of ['/\\evil.example/x', '/\\/evil.example', '\\\\evil.example', '/\t/evil.example', '/\n/evil.example', '//evil.example/x', 'ftp://evil.example/x']) {
+      const r = setup({ resolveVfReport: () => bad, read: withReport });
+      expect(followups().queryByRole('link', { name: '보고서 열기' })).toBeNull();
+      r.unmount();
+    }
+  });
+
+  it.each([
+    { label: 'unknown', first: (retry: () => Promise<WriteResult>): WriteResult => ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], message: 'timeout', retry }) },
+    { label: 'general error', first: (retry: () => Promise<WriteResult>): WriteResult => ({ outcome: 'error', data: null, version: null, fieldErrors: [], message: 'http_503', retry }) },
+  ])('F4: once a re-read answers canRequestFollowup false, the $label same-request recheck sends nothing until the right returns', async ({ first }) => {
+    let rightLost = false;
+    const retry = vi.fn(async (): Promise<WriteResult> => okWrite({ followupId: 'f-replayed', state: 'queued' }));
+    const { vfFollowupCreate, refreshReads } = setup({
+      read: () => done(makeReview({ canRequestFollowup: !rightLost })),
+      followupCreate: async () => first(retry),
+    });
+    fireEvent.click(followups().getByRole('button', { name: '재병합 요청' }));
+    fireEvent.click(dialog().getByRole('button', { name: '요청 만들기' }));
+    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+
+    // A re-read reports the follow-up right lost before any recheck was sent.
+    rightLost = true;
+    refreshReads();
+    await waitFor(() => expect(followups().queryByRole('button', { name: '재병합 요청' })).toBeNull());
+    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled();
+    expect(followups().getByText('후속 처리 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeVisible();
+    fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
+    expect(retry).not.toHaveBeenCalled();
+
+    rightLost = false;
+    refreshReads();
+    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    expect(vfFollowupCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('F4 sibling: an unconfirmed item decision cannot be rechecked once a re-read answers canDecide false', async () => {
+    let rightLost = false;
+    const retry = vi.fn(async (): Promise<WriteResult> => okWrite({ decisionVersion: 1 }));
+    const { itemDecide, refreshReads } = setup({
+      initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-002' },
+      read: params => {
+        const item = makeDetail('VF-002');
+        return done(makeReview({ canDecide: !rightLost, selected: params.itemId ? item : null }));
+      },
+      decide: async () => ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], message: 'timeout', retry }),
+    });
+    fillAndSave('확인', '결과 모름');
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    rightLost = true;
+    refreshReads();
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled());
+    expect(drawer().getByText('기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeVisible();
+    fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
+    expect(retry).not.toHaveBeenCalled();
+    rightLost = false;
+    refreshReads();
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    expect(itemDecide).toHaveBeenCalledTimes(1);
+  });
+
+  const missingApply = (missingCount: number) => ({
+    included: [{ itemId: 'VF-001', itemKind: 'single' as const, reviewKind: 'defect_candidate' as const, decision: decision('confirm', '김검토', 1) }],
+    excluded: [], missingCount,
+  });
+  const isMissingRead = (params: Record<string, unknown>) => Array.isArray(params.exceptions) && params.exceptions.includes('missing');
+
+  it('F2: apply submit stays blocked while the missing-items page loads', () => {
+    const { vfFollowupCreate } = setup({
+      read: params => isMissingRead(params) ? { status: 'loading', data: null } : done(makeReview({ apply: missingApply(1) })),
+    });
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    expect(dialog().getByText('빠진 항목을 불러오는 중…')).toBeVisible();
+    expect(dialog().getByRole('button', { name: '요청 만들기' })).toBeDisabled();
+    fireEvent.click(dialog().getByRole('button', { name: '요청 만들기' }));
+    expect(vfFollowupCreate).not.toHaveBeenCalled();
+  });
+
+  it('F2: a failed missing-items page blocks submit and offers a page retry inside the confirm', async () => {
+    let fail = true;
+    const missingRow = makeRow('VF-006', { reviewState: 'missing', pending: false, waitingReason: null });
+    const { vfFollowupCreate } = setup({
+      read: params => {
+        if (isMissingRead(params)) return fail ? { status: 'error', data: null, code: 'timeout' } : done(makeReview({ rows: [missingRow], apply: missingApply(1) }));
+        return done(makeReview({ apply: missingApply(1) }));
+      },
+    });
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    await waitFor(() => expect(dialog().getByText('빠진 항목을 불러오지 못했습니다.')).toBeVisible());
+    expect(dialog().getByRole('button', { name: '요청 만들기' })).toBeDisabled();
+    fail = false;
+    fireEvent.click(dialog().getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(dialog().getByText(/VF-006/)).toBeVisible());
+    expect(dialog().getByRole('button', { name: '요청 만들기' })).toBeEnabled();
+    fireEvent.click(dialog().getByRole('button', { name: '요청 만들기' }));
+    await waitFor(() => expect(vfFollowupCreate).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    { label: 'first page', page: 'first' as const },
+    { label: 'next page', page: 'next' as const },
+  ])('F2: a missing-items $label of another revision closes the confirm, re-reads the list and sends nothing', async ({ page }) => {
+    let phase: 'v1' | 'v2' = 'v1';
+    const { vfFollowupCreate, vfRead } = setup({
+      read: params => {
+        if (isMissingRead(params)) {
+          const second = params.cursor === 'missing-p2';
+          if (page === 'first' || second) phase = 'v2';
+          return done(makeReview({
+            verdictRevision: phase === 'v1' ? 'revision-1' : 'revision-2', decisionSetDigest: phase === 'v1' ? DIGEST_1 : DIGEST_2,
+            rows: [makeRow(second ? 'VF-008' : 'VF-006', { reviewState: 'missing', pending: false, waitingReason: null })],
+            nextCursor: page === 'next' && !second ? 'missing-p2' : null, apply: missingApply(2),
+          }));
+        }
+        return done(makeReview({ verdictRevision: phase === 'v1' ? 'revision-1' : 'revision-2', decisionSetDigest: phase === 'v1' ? DIGEST_1 : DIGEST_2, apply: missingApply(2) }));
+      },
+    });
+    const listReads = () => vfRead.mock.calls.filter(([params]) => !isMissingRead(params) && !params.itemId).length;
+    const before = listReads();
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(followups().getByText('결정이 바뀌었습니다. 포함할 결정을 다시 확인해 주세요.')).toBeVisible();
+    expect(listReads()).toBeGreaterThan(before);
+    expect(vfFollowupCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'the remembered first-page candidate was decided meanwhile', laterPending: ['VF-003'], expected: 'VF-003' },
+    { label: 'the last page answers 0 pending', laterPending: [], expected: null },
+  ])('F3: on wrap the scan re-reads the first pending page instead of opening a stale candidate ($label)', async ({ laterPending, expected }) => {
+    let saved = false;
+    let pending = new Set(['VF-001', 'VF-003', 'VF-150']);
+    const rowOf = (id: string) => makeDetail(id, {
+      pending: pending.has(id), waitingReason: pending.has(id) ? 'undecided' : null,
+      decisionVersion: pending.has(id) ? 0 : 1, currentDecision: pending.has(id) ? null : decision('confirm', '다른검토', 1),
+    });
+    const ids = ['VF-001', 'VF-003', 'VF-150'];
+    const counts = () => ({ all: 3, pending: pending.size, stale: 0, hold: 0, missing: 0 });
+    setup({
+      initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-150' },
+      read: params => {
+        if (params.limit === 100) {
+          if (params.cursor === 'scan-p2') {
+            // Another reviewer decided page one's candidates before page two answers.
+            pending = new Set(laterPending);
+            return done(makeReview({ counts: counts(), rows: ['VF-150'].filter(id => pending.has(id)).map(rowOf), nextCursor: null }));
+          }
+          return done(makeReview({ counts: counts(), rows: ['VF-001', 'VF-003'].filter(id => pending.has(id)).map(rowOf), nextCursor: saved && pending.has('VF-001') ? 'scan-p2' : null }));
+        }
+        const all = ids.map(rowOf);
+        return done(makeReview({ counts: counts(), rows: all, selected: params.itemId ? all.find(r => r.itemId === params.itemId) ?? null : null }));
+      },
+      decide: async () => { saved = true; pending.delete('VF-150'); return okWrite({ decisionVersion: 1 }); },
+    });
+    fillAndSave('확인', '끝 항목 저장');
+    if (expected) {
+      await waitFor(() => expect(drawer().getByTestId('vf-review-drawer')).toHaveAttribute('data-vf-item', expected));
+      expect(drawer().getByText('결정을 기록했습니다. 다음 항목입니다.')).toBeVisible();
+    } else {
+      await waitFor(() => expect(drawer().getByText(/결정을 기록했습니다/)).toBeVisible());
+      await act(async () => {});
+      expect(drawer().getByTestId('vf-review-drawer')).toHaveAttribute('data-vf-item', 'VF-150');
+      expect(drawer().queryByText('결정을 기록했습니다. 다음 항목입니다.')).toBeNull();
+    }
+    expect(drawer().getByTestId('vf-review-drawer')).not.toHaveAttribute('data-vf-item', 'VF-001');
+  });
+
+  it('F1: a scan that keeps answering 0 pending while list and detail report a pending item offers the scan-only retry', async () => {
+    let saved = false;
+    const { itemDecide } = setup({
+      initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-002' },
+      read: params => {
+        const vf2 = makeDetail('VF-002', { pending: !saved, decisionVersion: saved ? 1 : 0, currentDecision: saved ? decision('confirm', '나검토', 1) : null });
+        const vf5 = makeDetail('VF-005');
+        if (params.limit === 100) return done(makeReview({ counts: { all: 2, pending: 0, stale: 0, hold: 0, missing: 0 }, rows: [] }));
+        return done(makeReview({ counts: { all: 2, pending: 1, stale: 0, hold: 0, missing: 0 }, rows: [vf2, vf5], selected: params.itemId === 'VF-002' ? vf2 : null }));
+      },
+      decide: async () => { saved = true; return okWrite({ decisionVersion: 1 }); },
+    });
+    fillAndSave('확인', '늦은 0건');
+    await waitFor(() => expect(drawer().getByRole('button', { name: '다음 항목 다시 찾기' })).toBeVisible());
+    expect(drawer().queryByText(/모두 처리했습니다/)).toBeNull();
+    expect(itemDecide).toHaveBeenCalledTimes(1);
   });
 });

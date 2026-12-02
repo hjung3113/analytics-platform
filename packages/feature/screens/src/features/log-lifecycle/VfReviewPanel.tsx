@@ -208,42 +208,62 @@ function VfScanPage({ api, params, onWithdraw, onDone, onError }: {
   return null;
 }
 
-type ScanCursor = { cursor?: string; firstCandidate: string | null; sawFrom: boolean; restarted: boolean; step: number };
+type ScanCursor = { cursor?: string; wrap: boolean; restarted: boolean; step: number };
+
+/** The wrap target in one answered pending page: the first other pending item, else the saved item if it is pending again. */
+function wrapCandidate(rows: VfRow[], fromItemId: string): string | null {
+  const pendingRows = rows.filter(row => row.pending);
+  return pendingRows.find(row => row.itemId !== fromItemId)?.itemId ?? (pendingRows.some(row => row.itemId === fromItemId) ? fromItemId : null);
+}
 
 /**
  * Walks pending pages after a save to find the next pending item in ascending `itemId` order, wrapping once from the end
- * (including `fromItemId` itself if a concurrent remerge made it pending again, F3).
+ * (including `fromItemId` itself if a concurrent remerge made it pending again, F3). A wrap target always comes from the
+ * answer that names it: a one-page walk takes it from that page, a longer walk re-reads the first pending page, so an
+ * item decided meanwhile is never opened; an end page answering 0 pending ends the walk (review-final F3).
  */
 function VfNextPendingScan({ api, target, fromItemId, onFound, onEmpty, onError, onWithdraw }: {
   api: LifecycleApi; target: VfTarget; fromItemId: string;
   onFound(itemId: string): void; onEmpty(pendingCount: number): void; onError(): void; onWithdraw(reason: VfBlock): void;
 }) {
-  const [scan, setScan] = useState<ScanCursor>({ firstCandidate: null, sawFrom: false, restarted: false, step: 0 });
+  const [scan, setScan] = useState<ScanCursor>({ wrap: false, restarted: false, step: 0 });
   const callbacks = useRef({ onFound, onEmpty, onError });
   useLayoutEffect(() => { callbacks.current = { onFound, onEmpty, onError }; });
 
   const handleDone = useCallback((data: VfReview) => {
-    const pendingRows = data.rows.filter(row => row.pending);
-    const firstCandidate = scan.firstCandidate ?? pendingRows.find(row => row.itemId !== fromItemId)?.itemId ?? null;
-    const sawFrom = scan.sawFrom || pendingRows.some(row => row.itemId === fromItemId);
-    const after = pendingRows.find(row => row.itemId > fromItemId)?.itemId ?? null;
+    if (scan.wrap) {
+      const wrapped = data.counts.pending > 0 ? wrapCandidate(data.rows, fromItemId) : null;
+      if (wrapped) callbacks.current.onFound(wrapped);
+      else callbacks.current.onEmpty(data.counts.pending);
+      return;
+    }
+    const after = data.rows.find(row => row.pending && row.itemId > fromItemId)?.itemId ?? null;
     if (after) {
       callbacks.current.onFound(after);
       return;
     }
     const { nextCursor } = data;
     if (nextCursor) {
-      setScan(old => ({ cursor: nextCursor, firstCandidate, sawFrom, restarted: old.restarted, step: old.step + 1 }));
+      setScan(old => ({ cursor: nextCursor, wrap: false, restarted: old.restarted, step: old.step + 1 }));
       return;
     }
-    const wrapped = firstCandidate ?? (sawFrom ? fromItemId : null);
-    if (wrapped) callbacks.current.onFound(wrapped);
-    else callbacks.current.onEmpty(data.counts.pending);
-  }, [fromItemId, scan.firstCandidate, scan.sawFrom]);
+    if (data.counts.pending === 0) {
+      callbacks.current.onEmpty(0);
+      return;
+    }
+    if (scan.cursor === undefined) {
+      // The whole walk was this one answer: its own first pending row is current.
+      const wrapped = wrapCandidate(data.rows, fromItemId);
+      if (wrapped) callbacks.current.onFound(wrapped);
+      else callbacks.current.onEmpty(data.counts.pending);
+      return;
+    }
+    setScan(old => ({ wrap: true, restarted: old.restarted, step: old.step + 1 }));
+  }, [fromItemId, scan.wrap, scan.cursor]);
 
   const handleError = useCallback((code?: string) => {
     if (scan.cursor && code === CURSOR_INVALID && !scan.restarted) {
-      setScan(old => ({ firstCandidate: null, sawFrom: false, restarted: true, step: old.step + 1 }));
+      setScan(old => ({ wrap: false, restarted: true, step: old.step + 1 }));
       return;
     }
     callbacks.current.onError();
@@ -405,12 +425,16 @@ function SelectedVfReview({ api, ui, target, writes, itemId, roundSeq, attemptNo
   }}</ReadView>;
   if (!opened) return <>{reader}{detail}</>;
   // A refused recheck shows until a re-read answers with the write right again; only then may the same request be rechecked.
+  // A latest answer without the write right blocks the recheck too, refused before or not (F4).
   const decidable = query.status === 'done' && query.data?.canDecide === true;
+  const rightDenied = query.status === 'done' && !!query.data && query.data.canDecide !== true;
   const refused = write?.refused && !decidable ? write.refused : null;
+  const recheckBlocked = (!!write?.refused && !decidable) || rightDenied;
   const unconfirmedStatus = unconfirmed && write
     ? <div role="status" className="grid gap-2">
-      {refused ? <><WriteError result={refused} /><p className="text-xs text-text-secondary">{copy.recheckRefused}</p></> : null}
-      <WriteError result={write.result} onRetry={() => writes.retry(itemId)} retryDisabled={writes.pending || (!!write.refused && !decidable)} />
+      {refused ? <WriteError result={refused} /> : null}
+      {recheckBlocked ? <p className="text-xs text-text-secondary">{copy.recheckRefused}</p> : null}
+      <WriteError result={write.result} onRetry={() => { if (!recheckBlocked) writes.retry(itemId); }} retryDisabled={writes.pending || recheckBlocked} />
     </div>
     : null;
   const postSaveBanner = <VfPostSaveBanner postSave={writes.postSave} itemId={itemId} listPending={listPending}

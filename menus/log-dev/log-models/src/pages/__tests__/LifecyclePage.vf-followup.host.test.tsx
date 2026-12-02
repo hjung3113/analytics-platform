@@ -463,3 +463,51 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
     expect(host.actions[3]?.input).toEqual(host.actions[1]?.input);
   });
 });
+
+describe('VF after-save scan on the real Kernel host — review-final F1 (#3426 part c FIX1)', () => {
+  it('F1: a held 0-pending scan answer released after the list and detail showed a newer pending item still opens that item', async () => {
+    let saved = false;
+    let scans = 0;
+    let releaseFirstScan: ((response: ApiResponse<never>) => void) | undefined;
+    const drawerHost = () => document.querySelector('aside') as HTMLElement;
+    const host = mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        const vf2 = detail('VF-002', {
+          pending: !saved, waitingReason: saved ? null : 'undecided', decisionVersion: saved ? 1 : 0,
+          currentDecision: saved ? { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 1 } : null,
+          reason: saved ? '저장 사유' : null,
+        });
+        const vf5 = detail('VF-005');
+        if (q.params.limit === 100) {
+          scans++;
+          // Revision A's scan answers late with 0 pending; revision B (VF-005 pending) is what every later read sees.
+          if (scans === 1) return new Promise<ApiResponse<never>>(resolve => { releaseFirstScan = resolve; });
+          return ok(review({ verdictRevision: 'rev-2', counts: { all: 2, pending: 1, stale: 0, hold: 0, missing: 0 }, rows: [vf5] }));
+        }
+        if (!saved) return ok(review({ rows: [vf2], selected: q.params.itemId ? vf2 : null }));
+        return ok(review({
+          verdictRevision: 'rev-2', counts: { all: 2, pending: 1, stale: 0, hold: 0, missing: 0 }, rows: [vf2, vf5],
+          selected: q.params.itemId === 'VF-005' ? vf5 : q.params.itemId === 'VF-002' ? vf2 : null,
+        }));
+      },
+      () => { saved = true; return { outcome: 'ok', data: { decisionVersion: 1 }, version: null, fieldErrors: [], replayed: false, correlationId: 'c1' }; },
+    );
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '저장 사유');
+    act(() => button('결정 기록').click());
+
+    // The list and detail of revision B answer (1 pending) while revision A's scan is held.
+    await waitFor(() => expect(releaseFirstScan).toBeDefined());
+    await waitFor(() => expect(button('결정 바꾸기', drawerHost())).toBeTruthy());
+    expect(document.body.textContent).toContain('VF-005');
+
+    await act(async () => {
+      releaseFirstScan?.(ok(review({ counts: { all: 1, pending: 0, stale: 0, hold: 0, missing: 0 }, rows: [] })));
+    });
+    await waitFor(() => expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')?.getAttribute('data-vf-item')).toBe('VF-005'));
+    expect(drawerHost().textContent).toContain('결정을 기록했습니다. 다음 항목입니다.');
+    expect(host.actions).toHaveLength(1);
+  });
+});

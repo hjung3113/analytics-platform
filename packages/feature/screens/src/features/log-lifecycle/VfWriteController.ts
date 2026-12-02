@@ -50,13 +50,20 @@ type State = {
   drafts: ReadonlyMap<string, VfDraft>;
   writes: ReadonlyMap<string, VfItemWrite>;
   postSave: VfPostSave | null;
+  /**
+   * The latest pending count a list, detail or summary read answered since the last save, also while a scan runs, so a
+   * scan's end is judged against answers that already arrived (review-final F1).
+   */
+  observed: number | null;
   scanSeq: number;
   followup: VfFollowupWrite | null;
+  /** A confirmation found its projection changed before any write: the notice outlives the re-read it starts. */
+  followupNotice: VfFollowup['kind'] | null;
   reads: number;
 };
 
 const fresh = (key: string): State => ({
-  key, drafts: new Map(), writes: new Map(), postSave: null, scanSeq: 0, followup: null, reads: 0,
+  key, drafts: new Map(), writes: new Map(), postSave: null, observed: null, scanSeq: 0, followup: null, followupNotice: null, reads: 0,
 });
 
 /** A write reply that says the target itself is gone or hidden: the same withdrawal as a refused or `ok/null` read. */
@@ -144,6 +151,7 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
           writes: withEntry(old.writes, itemId, null),
           scanSeq: scanId,
           postSave: { kind: 'scanning', fromItemId: itemId, scanId, rescanTried: false },
+          observed: null,
           reads: old.reads + 1,
         };
       });
@@ -223,14 +231,19 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   const followupUnconfirmed = state.followup?.result.outcome === 'unknown';
   const followupLocked = followupPending || followupUnconfirmed;
 
+  const confirmChanged = useCallback((kind: VfFollowup['kind']) => {
+    update(key, old => ({ ...old, followupNotice: kind, reads: old.reads + 1 }));
+  }, [key, update]);
+
   const deleteDraft = useCallback((itemId: string) => {
     update(key, old => old.drafts.has(itemId) ? { ...old, drafts: withEntry(old.drafts, itemId, null) } : old);
   }, [key, update]);
 
   const observeRead = useCallback((pendingCount: number, inTab: boolean) => {
-    if (pendingCount <= 0) return;
-    update(key, old => {
-      if (old.postSave?.kind !== 'settled') return old;
+    update(key, prior => {
+      // Every answer is kept, also while a scan runs; a scan's end is judged against it (F1).
+      const old = !prior.postSave || prior.observed === pendingCount ? prior : { ...prior, observed: pendingCount };
+      if (pendingCount <= 0 || old.postSave?.kind !== 'settled') return old;
       if (inTab && !old.postSave.rescanTried) {
         const scanId = old.scanSeq + 1;
         return { ...old, scanSeq: scanId, postSave: { kind: 'scanning', fromItemId: old.postSave.itemId, scanId, rescanTried: true } };
@@ -247,9 +260,18 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   }, [key, update]);
 
   const scanEmpty = useCallback((scanId: number, pendingCount: number) => {
-    update(key, old => old.postSave?.kind === 'scanning' && old.postSave.scanId === scanId
-      ? { ...old, postSave: { kind: 'settled', itemId: old.postSave.fromItemId, completionValid: pendingCount === 0, rescanTried: old.postSave.rescanTried } }
-      : old);
+    update(key, old => {
+      if (old.postSave?.kind !== 'scanning' || old.postSave.scanId !== scanId) return old;
+      const { fromItemId, rescanTried } = old.postSave;
+      // A 0-pending scan answer that contradicts a pending count already answered after the save is not the end: scan once
+      // more; if the rescan still finds nothing, keep the receipt with the scan-only retry.
+      if (pendingCount === 0 && old.observed !== null && old.observed > 0) {
+        if (rescanTried) return { ...old, postSave: { kind: 'scan_failed', itemId: fromItemId } };
+        const next = old.scanSeq + 1;
+        return { ...old, scanSeq: next, postSave: { kind: 'scanning', fromItemId, scanId: next, rescanTried: true } };
+      }
+      return { ...old, postSave: { kind: 'settled', itemId: fromItemId, completionValid: pendingCount === 0, rescanTried } };
+    });
   }, [key, update]);
 
   const scanFailed = useCallback((scanId: number) => {
@@ -311,7 +333,7 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
     /** Creates a follow-up request (`apply` with `decisionSetDigest`, or `remerge` without it). */
     createFollowup(input: VfFollowupCreateInput) {
       if (!actions || followupLocked) return;
-      update(key, old => old.followup ? { ...old, followup: null } : old);
+      update(key, old => old.followup || old.followupNotice ? { ...old, followup: null, followupNotice: null } : old);
       const payload = input.kind === 'apply'
         ? { requestId: target.requestId, kind: 'apply', verdictRevision: input.verdictRevision, decisionSetDigest: input.decisionSetDigest }
         : { requestId: target.requestId, kind: 'remerge', verdictRevision: input.verdictRevision };
@@ -321,7 +343,7 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
     /** Cancels an open follow-up request with a trimmed one-line reason. */
     cancelFollowup(followupId: string, reason: string) {
       if (!actions || followupLocked) return;
-      update(key, old => old.followup ? { ...old, followup: null } : old);
+      update(key, old => old.followup || old.followupNotice ? { ...old, followup: null, followupNotice: null } : old);
       const { run } = actions.followupCancel;
       void sendFollowup(key, { op: 'cancel', followupId }, () => run({ followupId, reason: reason.trim() }));
     },
@@ -334,8 +356,14 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
     },
     /** Clears an answered follow-up notice when starting a fresh confirmation (never drops an unconfirmed write). */
     clearFollowup() {
-      update(key, old => old.followup && old.followup.result.outcome !== 'unknown' ? { ...old, followup: null } : old);
+      update(key, old => {
+        const followup = old.followup && old.followup.result.outcome !== 'unknown' ? null : old.followup;
+        return followup === old.followup && !old.followupNotice ? old : { ...old, followup, followupNotice: null };
+      });
     },
+    followupNotice: state.followupNotice,
+    /** A confirmation saw another projection before sending: show the change notice and re-read this generation (F2). */
+    confirmChanged,
     /** The reviewer opened a row: answered failures end; unconfirmed writes stay; `postSave` stays on the same item (C5). */
     dismiss(nextItemId?: string) {
       update(key, old => {

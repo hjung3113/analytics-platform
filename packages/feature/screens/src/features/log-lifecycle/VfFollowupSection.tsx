@@ -39,15 +39,35 @@ export function followupBlockedReasons({ roundOpen, hasOpen, includedCount }: {
   };
 }
 
-/** Validates an approved resolver's URL; raw `artifact:` locators and non-HTTP(S) schemes are never drawn as links. */
-function approvedReportHref(resolve: ScreenProps['resolveVfReport'], ref: VfReference | null): string | null {
+type ReportHref = { href: string; external: boolean };
+
+/** A backslash or control character, which browsers normalise while parsing an HTTP(S) URL (`/\\host` → `//host`). */
+function unsafeUrlCharacter(raw: string): boolean {
+  for (const char of raw) {
+    const code = char.charCodeAt(0);
+    if (char === '\\' || code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Validates an approved resolver's URL the way the browser will resolve it. A relative candidate must be a plain
+ * root-relative path (no backslash, control character or `//`) that still resolves to this app's origin; anything else
+ * must be an absolute `http(s):` URL. Raw `artifact:` locators and other schemes are never drawn as links.
+ */
+function approvedReportHref(resolve: ScreenProps['resolveVfReport'], ref: VfReference | null): ReportHref | null {
   if (!resolve || !ref) return null;
   const raw = resolve(ref)?.trim();
-  if (!raw) return null;
-  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  if (!raw || unsafeUrlCharacter(raw)) return null;
   try {
+    if (raw.startsWith('/')) {
+      if (raw.startsWith('//')) return null;
+      const origin = window.location.origin;
+      const parsed = new URL(raw, origin);
+      return parsed.origin === origin ? { href: `${parsed.pathname}${parsed.search}${parsed.hash}`, external: false } : null;
+    }
     const parsed = new URL(raw);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? { href: parsed.toString(), external: true } : null;
   } catch {
     return null;
   }
@@ -65,11 +85,10 @@ function VfReportControl({ reportRef, isApplySucceeded, resolveVfReport }: {
   reportRef: VfReference | null; isApplySucceeded: boolean; resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
 }) {
   if (!isApplySucceeded && !reportRef) return null;
-  const href = approvedReportHref(resolveVfReport, reportRef);
-  if (href) {
-    const external = href.startsWith('http://') || href.startsWith('https://');
+  const link = approvedReportHref(resolveVfReport, reportRef);
+  if (link) {
     return <Button asChild variant="link" size="toolbar">
-      <a href={href} {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{copy.report}</a>
+      <a href={link.href} {...(link.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{copy.report}</a>
     </Button>;
   }
   if (reportRef) {
@@ -83,10 +102,12 @@ function blockedFromQuery(query: ReadState<VfReview>): VfFollowupBlock | null {
   return query.status === 'done' && !query.data ? 'hidden' : null;
 }
 
+type MissingPage = { rows: VfRow[]; nextCursor: string | null; verdictRevision: string | null; decisionSetDigest: string | null };
+
 function MissingPageRead({ api, params, onWithdraw, onPage, onError }: {
   api: LifecycleApi; params: Record<string, unknown>;
   onWithdraw(reason: VfFollowupBlock): void;
-  onPage(rows: VfRow[], nextCursor: string | null): void;
+  onPage(page: MissingPage): void;
   onError(code?: string): void;
 }) {
   const query = api.useRead<VfReview>('vfReviewItems', params);
@@ -97,7 +118,8 @@ function MissingPageRead({ api, params, onWithdraw, onPage, onError }: {
     if (blocked || reported.current) return;
     if (query.status === 'done' && query.data) {
       reported.current = true;
-      onPage(query.data.rows.filter(row => row.reviewState === 'missing'), query.data.nextCursor);
+      const { rows, nextCursor, verdictRevision, decisionSetDigest } = query.data;
+      onPage({ rows: rows.filter(row => row.reviewState === 'missing'), nextCursor, verdictRevision, decisionSetDigest });
     } else if (query.status === 'error') {
       reported.current = true;
       onError(query.code);
@@ -106,36 +128,55 @@ function MissingPageRead({ api, params, onWithdraw, onPage, onError }: {
   return null;
 }
 
-/** Pages through `exceptions: ['missing']` while the apply confirmation is open (API doc §Screen queries). */
-function VfMissingExcludedItems({ api, target, missingCount, onWithdraw }: {
-  api: LifecycleApi; target: VfTarget; missingCount: number; onWithdraw(reason: VfFollowupBlock): void;
+export type VfMissingStatus = 'loading' | 'ready' | 'failed';
+type MissingState = { rows: VfRow[]; cursor?: string; status: VfMissingStatus; restarted: boolean; step: number };
+
+/**
+ * Pages through `exceptions: ['missing']` while the apply confirmation is open (API doc §Screen queries). Every page must
+ * answer the confirmation's own revision and decision set; another one makes the whole confirmation stale (review-final
+ * F2). It reports its status so the confirmation can submit only once the same projection's full list is shown.
+ */
+function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, decisionSetDigest, onStatus, onStale, onWithdraw }: {
+  api: LifecycleApi; target: VfTarget; missingCount: number; verdictRevision: string; decisionSetDigest: string;
+  onStatus(status: VfMissingStatus): void; onStale(): void; onWithdraw(reason: VfFollowupBlock): void;
 }) {
-  const [state, setState] = useState<{ rows: VfRow[]; cursor?: string; done: boolean; failed: boolean; restarted: boolean; step: number }>({
-    rows: [], done: false, failed: false, restarted: false, step: 0,
-  });
-  const onPage = useCallback((pageRows: VfRow[], nextCursor: string | null) => {
+  const [state, setState] = useState<MissingState>({ rows: [], status: 'loading', restarted: false, step: 0 });
+  const [stale, setStale] = useState(false);
+  const onPage = useCallback((page: MissingPage) => {
+    if (page.verdictRevision !== verdictRevision || page.decisionSetDigest !== decisionSetDigest) {
+      setStale(true);
+      return;
+    }
     setState(old => {
       const seen = new Set(old.rows.map(row => row.itemId));
-      const merged = [...old.rows, ...pageRows.filter(row => !seen.has(row.itemId))];
-      if (nextCursor) return { ...old, rows: merged, cursor: nextCursor, step: old.step + 1 };
-      return { ...old, rows: merged, done: true };
+      const merged = [...old.rows, ...page.rows.filter(row => !seen.has(row.itemId))];
+      if (page.nextCursor) return { ...old, rows: merged, cursor: page.nextCursor, step: old.step + 1 };
+      return { ...old, rows: merged, status: 'ready' };
     });
-  }, []);
+  }, [verdictRevision, decisionSetDigest]);
   const onError = useCallback((code?: string) => {
     setState(old => {
       if (old.cursor && code === CURSOR_INVALID && !old.restarted) {
-        return { rows: [], done: false, failed: false, restarted: true, step: old.step + 1 };
+        return { rows: [], status: 'loading', restarted: true, step: old.step + 1 };
       }
-      return { ...old, done: true, failed: true };
+      return { ...old, status: 'failed' };
     });
   }, []);
+  const retryPage = () => setState(old => ({ ...old, status: 'loading', step: old.step + 1 }));
+  useLayoutEffect(() => { onStatus(state.status); }, [state.status, onStatus]);
+  useLayoutEffect(() => { if (stale) onStale(); }, [stale, onStale]);
   const remaining = Math.max(0, missingCount - state.rows.length);
   return <>
-    {!state.done ? <MissingPageRead key={state.step} api={api}
+    {state.status === 'loading' && !stale ? <MissingPageRead key={state.step} api={api}
       params={{ ...target, exceptions: ['missing'], limit: MISSING_PAGE_LIMIT, ...(state.cursor ? { cursor: state.cursor } : {}) }}
       onWithdraw={onWithdraw} onPage={onPage} onError={onError} /> : null}
     {state.rows.map(row => <li key={`missing:${row.itemId}`}><span className="font-mono text-xs">{row.itemId}</span> · {copy.kindLabel[row.reviewKind]} · {copy.filters.missing}</li>)}
     {remaining > 0 ? <li className="text-text-secondary">{copy.missingExcludedCount(remaining)}</li> : null}
+    {state.status === 'loading' ? <li role="status" className="text-text-secondary">{copy.missingLoading}</li> : null}
+    {state.status === 'failed' ? <li role="alert" className="flex flex-wrap items-center gap-2 text-text-danger-label">
+      {copy.missingFailed}
+      <Button type="button" size="toolbar" variant="secondary" onClick={retryPage}>{copy.retry}</Button>
+    </li> : null}
   </>;
 }
 
@@ -157,11 +198,14 @@ function FollowupFeedback({ write, projectionNotice, canRequestFollowup, pending
   }
   if (!write) return null;
   const { result, operation, refused } = write;
+  // The latest read decides whether a same-request recheck may be sent: without the follow-up right, none is (F4).
+  const rightNote = canRequestFollowup ? null : <p className="text-xs text-text-secondary">{copy.followupRecheckRefused}</p>;
   if (result.outcome === 'unknown') {
     const activeRefusal = refused && !canRequestFollowup ? refused : null;
     return <div role="status" className="grid gap-2">
-      {activeRefusal ? <><WriteError result={activeRefusal} /><p className="text-xs text-text-secondary">{copy.followupRecheckRefused}</p></> : null}
-      <WriteError result={result} onRetry={onRetry} retryDisabled={pending || (!!refused && !canRequestFollowup)} />
+      {activeRefusal ? <WriteError result={activeRefusal} /> : null}
+      {rightNote}
+      <WriteError result={result} onRetry={onRetry} retryDisabled={pending || !canRequestFollowup} />
     </div>;
   }
   switch (followupErrorCode(result)) {
@@ -180,7 +224,10 @@ function FollowupFeedback({ write, projectionNotice, canRequestFollowup, pending
     case 'idempotency_key_reuse':
       return <p role="alert" className="text-xs text-text-danger-label">{copy.followupIdReused}</p>;
     default:
-      return <WriteError result={result} onRetry={onRetry} retryDisabled={pending} />;
+      return <div className="grid gap-2">
+        <WriteError result={result} onRetry={onRetry} retryDisabled={pending || !canRequestFollowup} />
+        {result.retry ? rightNote : null}
+      </div>;
   }
 }
 
@@ -251,6 +298,8 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
   const [cancelReason, setCancelReason] = useState('');
   const [cancelChecked, setCancelChecked] = useState(false);
   const [projectionNotice, setProjectionNotice] = useState<VfFollowup['kind'] | null>(null);
+  // The apply confirmation's missing-items list: submit waits until the same projection's full list is shown (F2).
+  const [missingStatus, setMissingStatus] = useState<VfMissingStatus>('ready');
   const [seenShortcutSeq, setSeenShortcutSeq] = useState(applyShortcut?.seq ?? 0);
   const opener = useRef<HTMLElement | null>(null);
 
@@ -300,8 +349,15 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
     setConfirm({ kind: 'remerge', verdictRevision });
   }
 
+  const missingBlocked = confirm?.kind === 'apply' && confirm.apply.missingCount > 0 && missingStatus !== 'ready';
+  const { confirmChanged } = writes;
+  const missingStale = useCallback(() => {
+    setConfirm(null);
+    confirmChanged('apply');
+  }, [confirmChanged]);
+
   function handleConfirmCreate() {
-    if (!confirm || writes.followupLocked) return;
+    if (!confirm || writes.followupLocked || missingBlocked) return;
     if (confirm.verdictRevision !== verdictRevision || (confirm.kind === 'apply' && confirm.decisionSetDigest !== decisionSetDigest)) {
       setProjectionNotice(confirm.kind);
       setConfirm(null);
@@ -351,7 +407,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
       <Button size="toolbar" variant="ghost" type="button" disabled={!!openReason || writes.followupLocked} aria-describedby={openReason ? disabledReasonId : undefined} onClick={event => openCreate('remerge', event)}>{copy.remerge}</Button>
       {applyReason ? <span id={disabledReasonId} className="text-xs text-text-secondary">{applyReason}</span> : null}
     </div> : null}
-    <FollowupFeedback write={writes.followup} projectionNotice={projectionNotice} canRequestFollowup={canRequestFollowup} pending={writes.followupPending} onRetry={() => writes.retryFollowup()} />
+    <FollowupFeedback write={writes.followup} projectionNotice={projectionNotice ?? writes.followupNotice} canRequestFollowup={canRequestFollowup} pending={writes.followupPending} onRetry={() => { if (canRequestFollowup) writes.retryFollowup(); }} />
     <FieldList layout="inline">
       <FieldRow label={copy.history}>
         {history.length ? <div className="grid gap-1">
@@ -394,13 +450,15 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
               {confirm.apply.excluded.map(item => <li key={item.itemId}>
                 <span className="font-mono">{item.itemId}</span> · {copy.kindLabel[item.reviewKind]} · {copy.filters[item.reason]}
               </li>)}
-              {confirm.apply.missingCount > 0 ? <VfMissingExcludedItems api={api} target={target} missingCount={confirm.apply.missingCount} onWithdraw={onWithdraw} /> : null}
+              {confirm.apply.missingCount > 0 ? <VfMissingExcludedItems api={api} target={target} missingCount={confirm.apply.missingCount}
+                verdictRevision={confirm.verdictRevision} decisionSetDigest={confirm.decisionSetDigest}
+                onStatus={setMissingStatus} onStale={missingStale} onWithdraw={onWithdraw} /> : null}
             </ul> : <p className="text-xs text-text-secondary">{copy.none}</p>}
           </div>
         </div> : null}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={writes.followupPending}>{copy.dismiss}</AlertDialogCancel>
-          <Button type="button" variant="primary" disabled={writes.followupLocked} onClick={handleConfirmCreate}>
+          <Button type="button" variant="primary" disabled={writes.followupLocked || missingBlocked} onClick={handleConfirmCreate}>
             {writes.followupPending ? copy.submittingRequest : copy.submitRequest}
           </Button>
         </AlertDialogFooter>
