@@ -3,12 +3,12 @@ import { House } from 'lucide-react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
-import { PlatformProvider, useHostPlatform } from '../../platform/platform';
-import { useEndpointWatch, type EndpointWatch } from '../query';
+import { PlatformProvider, useHostPlatform, useQueryEngine } from '../../platform/platform';
+import { useEndpointWatchSnapshot, useKeptAnswers, type KeptAnswers } from '../query';
 import { createRegistry } from '../../registry/registry';
 import { noContext, testAdapter, testSession, testSpace } from '../../testing';
 
-// #3567: the watch snapshot names each endpoint losslessly, and its revision rises on every set or count change.
+// #3567: the snapshot names each endpoint and count losslessly.
 const registry = createRegistry({
   spaces: [testSpace()],
   groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
@@ -18,11 +18,11 @@ const session = testSession(['platform:view']);
 afterEach(cleanup);
 
 function setup(initial: readonly string[]) {
-  const seen: { watch: EndpointWatch | undefined; bump: (ids: string[]) => void } = { watch: undefined, bump: () => undefined };
+  const seen: { snapshot: string; bump: (ids: string[]) => void } = { snapshot: '', bump: () => undefined };
   function Probe({ ids }: { ids: readonly string[] }) {
     const { refreshEpochs } = useHostPlatform();
     seen.bump = list => refreshEpochs.bump(list);
-    seen.watch = useEndpointWatch(ids);
+    seen.snapshot = useEndpointWatchSnapshot(ids);
     return null;
   }
   const adapter = testAdapter({ session: () => session });
@@ -31,23 +31,56 @@ function setup(initial: readonly string[]) {
   return { seen, show: (ids: readonly string[]) => { act(() => { rerender(tree(ids)); }); } };
 }
 
-describe('useEndpointWatch', () => {
+describe('useEndpointWatchSnapshot', () => {
   it('tells two ids apart from one id that joins them', () => {
     const t = setup(['fx.a', 'fx.b']);
-    const two = t.seen.watch!;
+    const two = t.seen.snapshot;
     t.show(['fx.a\u0000fx.b']);
-    expect(t.seen.watch!.snapshot).not.toBe(two.snapshot);
-    expect(t.seen.watch!.revision).toBe(two.revision + 1);
+    expect(t.seen.snapshot).not.toBe(two);
   });
 
-  it('rises on a bump of a listed endpoint only and never returns to an earlier revision', () => {
+  it('changes on a bump of a listed endpoint only', () => {
     const t = setup(['fx.a']);
+    const before = t.seen.snapshot;
     act(() => { t.seen.bump(['fx.other']); });
-    expect(t.seen.watch!.revision).toBe(0);
+    expect(t.seen.snapshot).toBe(before);
     act(() => { t.seen.bump(['fx.a']); });
-    expect(t.seen.watch!.revision).toBe(1);
-    t.show(['fx.a', 'fx.b']);
-    t.show(['fx.a']);
-    expect(t.seen.watch!.revision).toBe(3);
+    expect(t.seen.snapshot).not.toBe(before);
+  });
+
+  it('gives reordered or repeated ids the same snapshot', () => {
+    const t = setup(['fx.a', 'fx.b']);
+    const snapshot = t.seen.snapshot;
+    t.show(['fx.b', 'fx.a', 'fx.a']);
+    expect(t.seen.snapshot).toBe(snapshot);
+  });
+});
+
+describe('useKeptAnswers.drop', () => {
+  it('keeps the exception, sibling scopes, other reads and other generations', () => {
+    let kept!: KeptAnswers;
+    let engine!: ReturnType<typeof useQueryEngine>;
+    function Probe() {
+      kept = useKeptAnswers();
+      engine = useQueryEngine();
+      return null;
+    }
+    const adapter = testAdapter({ session: () => session });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Probe /></PlatformProvider></I18nProvider>);
+    const oldPage = ['table', 'k', 'old', 1];
+    const currentPage = ['table', 'k', 'current', 1];
+    const siblingPage = ['table', 'k2', 'old', 1];
+    const otherRead = ['other', 'k', 'old', 1];
+    const otherGeneration = ['kept', 'other-generation', ...oldPage];
+    act(() => {
+      for (const key of [oldPage, currentPage, siblingPage, otherRead]) kept.keep(key, 'answer');
+      engine.client.setQueryData(otherGeneration, 'other session');
+      kept.drop(['table', 'k'], ['table', 'k', 'current']);
+    });
+    expect(kept.read(oldPage)).toBeUndefined();
+    expect(kept.read(currentPage)).toBe('answer');
+    expect(kept.read(siblingPage)).toBe('answer');
+    expect(kept.read(otherRead)).toBe('answer');
+    expect(engine.client.getQueryData(otherGeneration)).toBe('other session');
   });
 });

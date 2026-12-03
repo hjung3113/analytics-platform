@@ -507,38 +507,16 @@ export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number 
   return useSyncExternalStore(refreshEpochs.subscribe, getSnapshot);
 }
 
-/** What a component watching endpoints keys its reads by (#3567): see `useEndpointWatch`. */
-export type EndpointWatch = {
-  /** The listed endpoints (sorted, without repeats) with their refresh counts, JSON-encoded: equal exactly when the set and its counts are. */
-  snapshot: string;
-  /** Rises by one on every change of `snapshot` (set or count) and never returns to an earlier value while its owner lives. */
-  revision: number;
-};
-
 /**
- * The watch over the listed endpoints (#3549, #3567). A read key that carries `snapshot` never serves an answer read before a
- * write to a watched endpoint; `revision` also keeps it off an answer kept under an earlier set the component already left
- * (A → A+B → (B bump) → A has A's first snapshot again). The revision lives in the component, or with `keep` in the session's
- * kept answers under that key, so a remounted owner continues it and reuses what it already read.
+ * JSON snapshot of the listed endpoint IDs and their refresh counts (#3549, #3567). Order and repeats have no effect.
+ * A read key with this snapshot can only reuse an answer from the same set and counts.
  */
-export function useEndpointWatch(endpointIds: readonly string[], keep?: readonly unknown[]): EndpointWatch {
+export function useEndpointWatchSnapshot(endpointIds: readonly string[]): string {
   const { refreshEpochs } = useHostPlatform();
-  const kept = useKeptAnswers();
   // The id list as one primitive: an inline array neither resubscribes nor changes the snapshot function.
   const ids = JSON.stringify([...new Set(endpointIds)].sort());
   const getSnapshot = useCallback(() => JSON.stringify((JSON.parse(ids) as string[]).map(id => [id, refreshEpochs.get(id)])), [refreshEpochs, ids]);
-  const snapshot = useSyncExternalStore(refreshEpochs.subscribe, getSnapshot);
-  const keepKey = keep ? ['endpoint-watch', ...keep] : null;
-  const [own, setOwn] = useState<EndpointWatch>({ snapshot, revision: 0 });
-  const last = keepKey ? kept.read<EndpointWatch>(keepKey) : own;
-  const watch = !last ? { snapshot, revision: 0 } : last.snapshot === snapshot ? last : { snapshot, revision: last.revision + 1 };
-  if (!keepKey && watch !== own) setOwn(watch);
-  const keptKey = keepKey && JSON.stringify(keepKey);
-  // Written on commit only: a render React discards never advances the kept revision.
-  useLayoutEffect(() => {
-    if (keptKey) kept.keep(JSON.parse(keptKey) as unknown[], watch);
-  }, [kept, keptKey, watch.snapshot, watch.revision]); // eslint-disable-line react-hooks/exhaustive-deps -- `watch` is read by value
-  return watch;
+  return useSyncExternalStore(refreshEpochs.subscribe, getSnapshot);
 }
 
 /**
@@ -563,19 +541,33 @@ export type KeptAnswers = {
   /** The answer kept under `key` in this session generation, or `undefined`. */
   read: <T>(key: readonly unknown[]) => T | undefined;
   keep: <T>(key: readonly unknown[], value: T) => void;
+  /** Removes every answer kept under `scope` (a key prefix) in this session generation, except those under `except`. */
+  drop: (scope: readonly unknown[], except: readonly unknown[]) => void;
 };
 
 /**
  * Answers a component keeps for the reads it drives itself (PlatformDataTable `loadPage`, 06 §15), held in the Kernel query engine
  * (ADR-0086) so a remounted component shows what it already read. Keys live under the session generation: a user, adapter or revision
  * change drops them, and an entry leaves the engine after the engine's gcTime (5 minutes) from when it was first kept. The caller owns the
- * key (it must name everything the answer depends on) and decides what is worth keeping.
+ * key (it must name everything the answer depends on) and decides what is worth keeping. Use `drop` on commit to clear
+ * outdated answers in a scope while preserving a prefix within it.
  */
 export function useKeptAnswers(): KeptAnswers {
   const { client, gen } = useQueryEngine();
   return useMemo(() => ({
     read: <T>(key: readonly unknown[]) => client.getQueryData<T>(['kept', gen, ...key]),
     keep: <T>(key: readonly unknown[], value: T) => { client.setQueryData<T>(['kept', gen, ...key], value); },
+    drop: (scope: readonly unknown[], except: readonly unknown[]) => {
+      const scopeKey = ['kept', gen, ...scope];
+      const exceptKey = ['kept', gen, ...except];
+      const scopeHash = jsonHash(scopeKey);
+      const exceptHash = jsonHash(exceptKey);
+      client.removeQueries({
+        queryKey: scopeKey,
+        predicate: query => jsonHash(query.queryKey.slice(0, scopeKey.length)) === scopeHash
+          && jsonHash(query.queryKey.slice(0, exceptKey.length)) !== exceptHash,
+      });
+    },
   }), [client, gen]);
 }
 

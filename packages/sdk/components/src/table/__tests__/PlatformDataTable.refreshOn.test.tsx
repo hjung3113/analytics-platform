@@ -22,7 +22,7 @@ const session = testSession(['platform:view'], { user: { id: 'user-a' } });
 const columns = [{ id: 'n', header: 'N', sortable: false, cell: (r: Row) => r.id }];
 let restore: (() => void) | undefined;
 beforeEach(() => { restore = stubCompactTableGeometry(800); });
-afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function Harness({ loadPage, refreshOn, invalidates, run, cacheKey, mounted = true }: { loadPage: TableLoadPage<Row>; refreshOn?: readonly { id: string }[] | undefined; invalidates: (typeof list)[]; run: { current: () => Promise<unknown> }; cacheKey?: string | undefined; mounted?: boolean }) {
   const action = useMenuAction(save(invalidates));
@@ -43,8 +43,8 @@ function setup(refreshOn: readonly { id: string }[] | undefined, invalidates: (t
     menuAction: vi.fn((_r: MenuAction) => new Promise<ActionResponse<unknown>>(resolve => { writes.push(resolve as never); })),
   });
   const run = { current: () => Promise.resolve() as Promise<unknown> };
-  const tree = (props: { refreshOn: readonly { id: string }[] | undefined; invalidates: (typeof list)[]; mounted?: boolean }) =>
-    <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Harness loadPage={loadPage} refreshOn={props.refreshOn} invalidates={props.invalidates} run={run} cacheKey={cacheKey} mounted={props.mounted ?? true} /></PlatformProvider></I18nProvider>;
+  const tree = (props: { refreshOn: readonly { id: string }[] | undefined; invalidates: (typeof list)[]; mounted?: boolean; cacheKey?: string }) =>
+    <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Harness loadPage={loadPage} refreshOn={props.refreshOn} invalidates={props.invalidates} run={run} cacheKey={props.cacheKey ?? cacheKey} mounted={props.mounted ?? true} /></PlatformProvider></I18nProvider>;
   const { rerender } = render(tree({ refreshOn, invalidates, mounted }));
   const rowsOf = (page: number) => [{ id: `p${page}a`, n: page }, { id: `p${page}b`, n: page }];
   return {
@@ -86,7 +86,93 @@ describe('PlatformDataTable refreshOn', () => {
     expect(t.loadPage).toHaveBeenCalledTimes(2);
   });
 
-  // #3567: the kept-page key is the watched counters' snapshot plus a watch revision kept under the cacheKey for the session.
+  it('discards the earlier set even when neither intervening read answers (T2)', async () => {
+    const t = setup([list], [other], 'refresh:pending');
+    await t.answer([{ id: 'first', n: 0 }]);
+    t.rerender({ refreshOn: [list, other], invalidates: [other] });
+    await t.write();
+    t.rerender({ refreshOn: [list], invalidates: [other] });
+    expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'true');
+    expect(t.loadPage).toHaveBeenCalledTimes(4);
+  });
+
+  it('leaves an aborted read out of the cache when it answers after a set change (T3)', async () => {
+    const t = setup([list], [other], 'refresh:aborted');
+    t.rerender({ refreshOn: [list, other], invalidates: [other] });
+    await t.write();
+    await t.answer([{ id: 'late', n: 0 }]);
+    await t.answer([{ id: 'both', n: 1 }]);
+    await t.answer([{ id: 'after-b', n: 2 }]);
+    t.rerender({ refreshOn: [list], invalidates: [other] });
+    expect(screen.queryByText('late')).toBeNull();
+    expect(t.loadPage).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not revive the earlier set when its delayed answer would still be kept (T4)', async () => {
+    vi.useFakeTimers();
+    const t = setup([list], [other], 'refresh:expiry-sets');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    await t.answer([{ id: 'first', n: 0 }]);
+    t.rerender({ refreshOn: [list, other], invalidates: [other] });
+    await t.answer([{ id: 'both', n: 1 }]);
+    await t.write();
+    await t.answer([{ id: 'after-b', n: 2 }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(299_500); });
+    t.rerender({ refreshOn: [list], invalidates: [other] });
+    expect(screen.queryByText('first')).toBeNull();
+    expect(t.loadPage).toHaveBeenCalledTimes(4);
+  });
+
+  it('reuses a late post-write page on two remounts after five minutes (T5)', async () => {
+    vi.useFakeTimers();
+    const t = setup([list], [list], 'refresh:expiry-write');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    await t.answer([{ id: 'before', n: 0 }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(199_000); });
+    await t.write();
+    await t.answer([{ id: 'after', n: 1 }]);
+    t.rerender({ refreshOn: [list], invalidates: [list], mounted: false });
+    await act(async () => { await vi.advanceTimersByTimeAsync(101_000); });
+    t.rerender({ refreshOn: [list], invalidates: [list] });
+    expect(screen.getByText('after')).toBeTruthy();
+    expect(t.loadPage).toHaveBeenCalledTimes(2);
+    t.rerender({ refreshOn: [list], invalidates: [list], mounted: false });
+    t.rerender({ refreshOn: [list], invalidates: [list] });
+    expect(t.loadPage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { when: 'with an intervening write', writes: true, reads: 4 },
+    { when: 'with only a mount', writes: false, reads: 3 },
+  ])('discards the earlier set across remounts $when (T7)', async ({ writes, reads }) => {
+    const t = setup([list], [other], 'refresh:remount-sets');
+    await t.answer([{ id: 'first', n: 0 }]);
+    t.rerender({ refreshOn: [list], invalidates: [other], mounted: false });
+    t.rerender({ refreshOn: [list, other], invalidates: [other] });
+    await t.answer([{ id: 'both', n: 1 }]);
+    if (writes) {
+      await t.write();
+      await t.answer([{ id: 'after-b', n: 2 }]);
+    }
+    t.rerender({ refreshOn: [list, other], invalidates: [other], mounted: false });
+    t.rerender({ refreshOn: [list], invalidates: [other] });
+    expect(screen.queryByText('first')).toBeNull();
+    expect(t.loadPage).toHaveBeenCalledTimes(reads);
+  });
+
+  it('reuses the earlier cache key when its set and counts still match (T9)', async () => {
+    const t = setup([list], [other], 'refresh:x');
+    await t.answer([{ id: 'x', n: 0 }]);
+    t.rerender({ refreshOn: [list, other], invalidates: [other], cacheKey: 'refresh:y' });
+    await t.answer([{ id: 'y', n: 1 }]);
+    await t.write();
+    await t.answer([{ id: 'after-b', n: 2 }]);
+    t.rerender({ refreshOn: [list], invalidates: [other], cacheKey: 'refresh:x' });
+    expect(screen.getByText('x')).toBeTruthy();
+    expect(t.loadPage).toHaveBeenCalledTimes(3);
+  });
+
+  // #3567: a cacheKey keeps pages for one watched-counter snapshot.
   it('reads again when a cached table returns to an earlier refreshOn set after a bump of the set in between (A → A+B → B bump → A)', async () => {
     const t = setup([list], [other], 'refresh:cached');
     await t.answer([{ id: 'first', n: 0 }]);
@@ -118,6 +204,7 @@ describe('PlatformDataTable refreshOn', () => {
     expect(t.queries[2].page).toBe(1);
     expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByTestId('ids')).toHaveTextContent('p2a');
+    expect(screen.getByText('p2b')).toBeTruthy();
     await t.answer(t.rowsOf(2));
     // The same set in another order or with a repeat is no change.
     t.rerender({ refreshOn: [other, list, other], invalidates: [list] });
@@ -132,6 +219,10 @@ describe('PlatformDataTable refreshOn', () => {
     t.rerender({ refreshOn: [list], invalidates: [list], mounted: false });
     t.rerender({ refreshOn: [list], invalidates: [list] });
     expect(screen.queryByText('before')).toBeNull();
+    expect(screen.getByText('after')).toBeTruthy();
+    expect(t.loadPage).toHaveBeenCalledTimes(2);
+    t.rerender({ refreshOn: [list], invalidates: [list], mounted: false });
+    t.rerender({ refreshOn: [list], invalidates: [list] });
     expect(screen.getByText('after')).toBeTruthy();
     expect(t.loadPage).toHaveBeenCalledTimes(2);
   });

@@ -15,8 +15,8 @@ type PagedRowsInput<T> = {
   columnFilters: ColumnFilter[];
   /** The row-group column (#556d): part of the request identity, NOT of the Context identity — a group change returns to page 1 but keeps the selection. */
   groupBy: string | null;
-  /** Appended to the request identity (never the Context identity): a change reads again for the same page with page and selection kept. `refreshOn` passes the endpoints' watch snapshot and revision, `rows` its counter. */
-  dataVersion: number | readonly [watchSnapshot: string, watchRevision: number];
+  /** The `refreshOn` snapshot or the `rows` counter. It joins the request identity, so a change reloads the current page and keeps selection. */
+  dataVersion: number | string;
   /** The table's active sort (`urlState.sorting` when controlled). */
   activeSorting: PageSort[];
   viewport: RefObject<HTMLDivElement | null>;
@@ -29,7 +29,7 @@ type PageResult<T> = {
   response: ApiResponse<GroupedPageResult<T>>;
 } & (
   | { source: 'local'; reader: LocalPageReader<T> }
-  | { source: 'render-cache' | 'remote' }
+  | { source: 'render-cache' | 'remote' | 'retained' }
 );
 
 function pageError(error: unknown, correlationId: string): ApiResponse<never> {
@@ -72,13 +72,16 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   const requestIdentity = JSON.stringify([contextIdentity, effectivePage, activeSorting, retryCount, groupBy, dataVersion, cacheKey ?? null, pageSize]);
   const query: TableQuery = { page: effectivePage, pageSize, sorting: activeSorting, ...(columnFilters.length > 0 ? { filters: columnFilters } : {}), ...(groupBy ? { groupBy } : {}) };
   const kept = useKeptAnswers();
-  // Keep page size in the kept-answer key as well as the request identity.
-  const keptKey = (identity: string) => ['table', identity, pageSize];
+  const keptKey = (identity: string) => ['table', cacheKey, dataVersion, identity, pageSize];
   type Kept = ApiResponse<GroupedPageResult<T>>;
   let current = result;
   if (result !== null && JSON.parse(result.identity)[0] !== contextIdentity) {
     current = null;
     if (!readPage) setResult(null);
+  } else if (loadPage && result && result.identity !== requestIdentity && result.source !== 'retained') {
+    // A snapshot can recur before the intervening read answers. Keep these rows visible as a previous result.
+    current = { identity: result.identity, response: result.response, source: 'retained' };
+    setResult(current);
   }
   if (readPage && (result?.identity !== requestIdentity || result.source !== 'local' || result.reader !== readPage)) {
     const sequence = localRequest.sequence + 1;
@@ -95,13 +98,18 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
     setResult(current);
   }
   // A page already kept for this exact request appears in the same commit (#2380).
-  const cached = cacheKey !== undefined && current?.identity !== requestIdentity ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
+  const needsAnswer = current?.identity !== requestIdentity || current.source === 'retained';
+  const cached = cacheKey !== undefined && needsAnswer ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
   if (cached) {
     // Keep the exact page displayed now so a subsequent cache miss can retain it during refresh.
     current = { identity: requestIdentity, response: cached, source: 'render-cache' };
     setResult(current);
   }
+  const loading = needsAnswer && !cached;
   const remote = loadPage !== undefined;
+  useEffect(() => {
+    if (cacheKey !== undefined) kept.drop(['table', cacheKey], ['table', cacheKey, dataVersion]);
+  }, [kept, cacheKey, dataVersion]);
   useEffect(() => {
     if (!loadPage) return;
     // The committed request already accepted this answer, even if the cache entry has since expired.
@@ -109,7 +117,7 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
     const hit = cacheKey !== undefined ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
     if (hit) {
       // A different table can publish an answer between this render and the load effect.
-      if (current?.identity !== requestIdentity) setResult({ identity: requestIdentity, response: hit, source: 'remote' });
+      if (loading) setResult({ identity: requestIdentity, response: hit, source: 'remote' });
       return;
     }
     const controller = new AbortController();
@@ -135,7 +143,6 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   const shownPage = current
     ? (JSON.parse(current.identity) as [string, number])[1]
     : effectivePage;
-  const loading = current?.identity !== requestIdentity;
   const data = shown?.outcome === 'ok' ? shown.data! : { rows: [] as T[], total: shown?.data?.total ?? 0, groups: undefined as PageGroup[] | undefined };
 
   const pageCount = Math.max(1, Math.ceil(data.total / pageSize));
