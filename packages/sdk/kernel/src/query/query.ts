@@ -322,7 +322,8 @@ function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryC
 export type MenuRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'page' | 'route' | 'scope' | 'session' | 'queryPolicy' | 'savedViewStore'> & { queryEngine: QueryEngine };
 
 /** The Context a menu request carries: `projectContext` over the global Context narrowed to the screen's applied Condition preset (06 §6.4). */
-export function projectMenuContext<P, T>(spec: EndpointSpec<P, T>, { global, page, route }: Pick<MenuRequestInputs, 'global' | 'page' | 'route'>, options?: { detached?: boolean }): MenuQueryContext {
+export function projectMenuContext<P, T>(spec: EndpointSpec<P, T>, { global, page, route }: Pick<MenuRequestInputs, 'global' | 'page' | 'route'>, options?: { detached?: boolean; lent?: ContextType<typeof LentPanelQueryContext> }): MenuQueryContext {
+  if (options?.lent) return projectContext(spec, options.lent.context);
   return projectContext(spec, !options?.detached || spec.menuId === route?.menu.id ? narrowedGlobal(route?.menu, page, global) : global);
 }
 
@@ -384,7 +385,7 @@ async function expandedMenuContext<T>(inputs: MenuRequestInputs, projected: Menu
 export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestInputs, options?: { detached?: boolean; lent?: ContextType<typeof LentPanelQueryContext> }) {
   const { adapter, global, scope, session, queryPolicy } = inputs;
   const lent = options?.lent;
-  const projected = lent ? projectContext(spec, lent.context) : projectMenuContext(spec, inputs, options);
+  const projected = projectMenuContext(spec, inputs, options);
   // A lent implementation can only read through the source specifications that passed registration.
   const endpointAllowed = !lent || lent.source.endpoints.some(endpoint => endpoint === spec);
   const scopeReady = !spec.requiresScope || (scope.status === 'valid' && scope.scopeId === global.scopeId && scope.validatedFor === session);
@@ -504,6 +505,23 @@ export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number 
   const key = endpointIds.join('\u0000');
   const getSnapshot = useCallback(() => (key === '' ? [] : key.split('\u0000')).reduce((sum, id) => sum + refreshEpochs.get(id), 0), [refreshEpochs, key]);
   return useSyncExternalStore(refreshEpochs.subscribe, getSnapshot);
+}
+
+/**
+ * Internal (#3549): one screen-bound menu read whose answer belongs to this hook instance and `generation` only. It uses
+ * the same request gate and identity as `useMenuQuery` (projected Context, Scope validation, session generation) and adds
+ * the instance and generation, so no other observer or earlier generation can supply its answer. `requestReady` is the gate.
+ */
+export function useIsolatedMenuRead<P, T>(spec: EndpointSpec<P, T>, params: P, generation: readonly [instance: string, step: number, watchRevision: number], enabled: boolean): QueryState<T> & { requestReady: boolean } {
+  const platform = useHostPlatform();
+  const scopeValidationId = useScopeValidationId();
+  const queryEngine = useQueryEngine();
+  const lent = useContext(LentPanelQueryContext);
+  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
+  const parts = ['menu-isolated', generation, spec.id, projected, lent?.instanceId ?? null,
+    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null, params] as const;
+  const state = useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, undefined, { params, requestReady: ready });
+  return { ...state, requestReady: ready };
 }
 
 /** Answers a component keeps for its own caller-driven reads (`useKeptAnswers`). */
