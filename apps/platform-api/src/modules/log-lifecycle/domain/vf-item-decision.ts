@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { VF_ITEM_DECISION_CHOICES } from '@ap/feature-shared';
+import { VF_ITEM_DECISION_CHOICES, type VfDecisionConflictCode } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
@@ -37,7 +37,7 @@ const BINDING_FIELDS = Object.keys(vfBindingFields) as BindingField[];
 export function judgeVfDecision(
   input: VfDecisionInput, current: (Pick<VfDecisionInput, BindingField> & { reviewState: string }) | null,
   currentVersion: number,
-): FieldError | null {
+): (FieldError & { code: VfDecisionConflictCode }) | null {
   if (!current || current.reviewState !== 'decidable') return { path: ['itemId'], code: 'item_not_decidable' };
   if (BINDING_FIELDS.some((field) => current[field] !== input[field])) {
     return { path: ['verdictRevision'], code: 'binding_stale' };

@@ -1,3 +1,4 @@
+import { VF_REVIEW_EXCEPTIONS } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import type { Tx } from '../../db/tx.js';
@@ -7,7 +8,7 @@ import type { MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { vfRowId } from './domain/vf-human-input.js';
-import { compareVfItemId, deriveVfReview, emptyVfReviewCounts, matchesVfReviewFilter, VF_REVIEW_EXCEPTIONS } from './domain/vf-review-derive.js';
+import { compareVfItemId, deriveVfReview, emptyVfReviewCounts, matchesVfReviewFilter } from './domain/vf-review-derive.js';
 import { vfItemIdField } from './domain/vf-review-snapshot.js';
 import { actorIsHuman } from './repositories/gate.js';
 import { readVfFollowups } from './repositories/vf-followups.js';
