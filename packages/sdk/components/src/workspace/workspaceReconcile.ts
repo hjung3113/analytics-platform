@@ -1,6 +1,6 @@
 import { isRecord } from '@ap/contracts';
 import { addPanel, addSplitBeside, groupOf, moveToNewRow, panelOrder, removeSplitToAnchor, splitBesideOf } from '../dock/commands';
-import { canonicalDockTree, dockBranch, dockGroups, dockGroupsInReadingOrder, normalizeDockTree, type DockNode, type PanelEdge } from '../dock/schema';
+import { canonicalDockTree, dockBranch, dockGroupsInReadingOrder, normalizeDockTree, type DockNode, type PanelEdge } from '../dock/schema';
 import { captureDepartures, forgetPlacement, hasTrackedDeparture, isPlacementReturn, keepAbsentPlacements, MAX_STORED_ROW_PX, matchReturningPlacements, namedIds, restoreSlot, type PlacementMemory } from './workspacePlacement';
 import { topLevelRows } from './workspaceRows';
 import { rowSizingRequests, sameArrangement, type RowSizingRequest } from './workspaceRowSizing';
@@ -228,13 +228,15 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
   const affected = changedSharedRows(sharedRows, visible, named);
   const sharedMembers = new Set(sharedRows.flatMap(row => row.panels));
   const arrivals = planArrivals(restored, incoming, memory, sharedMembers, panelSplits, below);
-  let tree = emitDeclarations(restored, arrivals.splits, arrivals.bottom);
+  let tree = emitBottomRows(restored, arrivals.bottom);
   if (!bootstrap && affected.size) {
     const enteringShared = new Set([...incoming].filter(id => sharedMembers.has(id) && !isPlacementReturn(memory, id)));
     tree = emitSharedRows(tree, sharedRows, sharedRowSizes, below, {
       affected, arriving: enteringShared, reserved, moved: new Set(Object.keys(memory.movedPanels ?? {})),
     });
   }
+  // A split joins its anchor only after shared membership is settled, so it cannot turn a changing shared row into a mixed one.
+  tree = emitSplits(tree, arrivals.splits);
   const placed = new Set(panelOrder(tree));
   const tabs = new Set([...incoming].filter(id => !placed.has(id)));
   tree = appendPrimaryTabs(tree, primaryId, tabs);
@@ -257,67 +259,35 @@ function changedSharedRows(rows: readonly SharedRow[], visible: ReadonlySet<stri
 }
 
 type DeclaredSlot = { node: Group; share: number };
+type DeclaredSplit = DeclaredSlot & { before: string };
 
+/** A split anchors on a panel placed before the arrivals, or on an earlier declared arrival. */
 function planArrivals(tree: DockNode, incoming: ReadonlySet<string>, memory: PlacementMemory, shared: ReadonlySet<string>,
   panelSplits: Readonly<Record<string, WorkspacePanelSplit>>, below: readonly string[]) {
-  const anchors = new Map(dockGroups(tree).flatMap(group => group.panels.map(id => [id, group] as const)));
-  const splits = new Map<Group, DeclaredSlot[]>();
+  const anchors = new Set(panelOrder(tree));
+  const splits: DeclaredSplit[] = [];
   const bottom: DeclaredSlot[] = [];
   const belowIds = new Set(below);
   for (const id of incoming) {
     if (isPlacementReturn(memory, id) || shared.has(id)) continue;
     const split = panelSplits[id];
-    if (split && 'before' in split && validShare(split.share)) {
-      const anchor = anchors.get(split.before);
-      if (anchor) {
-        const node = singleton(id);
-        const slots = splits.get(anchor) ?? [];
-        slots.push({ node, share: split.share });
-        splits.set(anchor, slots);
-        anchors.set(id, node);
-        continue;
-      }
-    }
-    if (belowIds.has(id)) {
+    if (split && 'before' in split && validShare(split.share) && anchors.has(split.before)) {
+      splits.push({ node: singleton(id), share: split.share, before: split.before });
+    } else if (belowIds.has(id)) {
       const share = split && 'below' in split && validShare(split.below) ? split.below : 50;
-      const node = singleton(id);
-      bottom.push({ node, share });
-      anchors.set(id, node);
-    }
+      bottom.push({ node: singleton(id), share });
+    } else continue;
+    anchors.add(id);
   }
   return { splits, bottom };
 }
 
-/** Split slot weights are local to their anchor. Below slots consume the sequential column budget. */
-function emitDeclarations(tree: DockNode, splits: ReadonlyMap<Group, readonly DeclaredSlot[]>, bottom: readonly DeclaredSlot[]): DockNode {
-  if (!splits.size && !bottom.length) return tree;
-  const slots = (group: Group, weight: number): { node: DockNode; weight: number }[] => {
-    const before = splits.get(group) ?? [];
-    const entries = before.flatMap(({ node, share }) => {
-      const added = weight * share / 100;
-      weight -= added;
-      return slots(node, added);
-    });
-    return [...entries, { node: group, weight }];
-  };
-  const walk = (node: DockNode): DockNode => {
-    if (node.type === 'group') {
-      if (!splits.has(node)) return node;
-      const entries = slots(node, 100);
-      return dockBranch('row', entries.map(entry => entry.weight), entries.map(entry => entry.node));
-    }
-    const entries = node.children.flatMap((child, index) => {
-      const weight = node.sizes[index]!;
-      if (node.dir === 'row' && child.type === 'group') return slots(child, weight);
-      return [{ node: walk(child), weight }];
-    });
-    return dockBranch(node.dir, entries.map(entry => entry.weight), entries.map(entry => entry.node));
-  };
-  const base = walk(tree);
-  if (!bottom.length) return base;
-  const column = base.type === 'branch' && base.dir === 'column' ? base : undefined;
-  const entries = (column?.children ?? [base]).map((node, index) => ({ node, share: column?.sizes[index] ?? 100 }));
-  entries.push(...bottom.map(({ node, share }) => ({ node: walk(node), share })));
+/** Below slots consume the sequential column budget. */
+function emitBottomRows(tree: DockNode, bottom: readonly DeclaredSlot[]): DockNode {
+  if (!bottom.length) return tree;
+  const column = tree.type === 'branch' && tree.dir === 'column' ? tree : undefined;
+  const entries: { node: DockNode; share: number }[] = (column?.children ?? [tree]).map((node, index) => ({ node, share: column?.sizes[index] ?? 100 }));
+  entries.push(...bottom);
   const baseCount = entries.length - bottom.length;
   const sizes = entries.map(({ share }, index) => {
     let weight = share;
@@ -330,6 +300,32 @@ function emitDeclarations(tree: DockNode, splits: ReadonlyMap<Group, readonly De
     return weight;
   });
   return dockBranch('column', sizes, entries.map(entry => entry.node));
+}
+
+/** Each split takes its share of the group that holds its anchor when it is emitted; the weights are local to that group. */
+function emitSplits(tree: DockNode, splits: readonly DeclaredSplit[]): DockNode {
+  if (!splits.length) return tree;
+  const slots = (group: Group, weight: number): { node: DockNode; weight: number }[] => {
+    const entries = splits.filter(split => group.panels.includes(split.before)).flatMap(({ node, share }) => {
+      const added = weight * share / 100;
+      weight -= added;
+      return slots(node, added);
+    });
+    return [...entries, { node: group, weight }];
+  };
+  const walk = (node: DockNode): DockNode => {
+    if (node.type === 'group') {
+      const entries = slots(node, 100);
+      return entries.length === 1 ? node : dockBranch('row', entries.map(entry => entry.weight), entries.map(entry => entry.node));
+    }
+    const entries = node.children.flatMap((child, index) => {
+      const weight = node.sizes[index]!;
+      if (node.dir === 'row' && child.type === 'group') return slots(child, weight);
+      return [{ node: walk(child), weight }];
+    });
+    return dockBranch(node.dir, entries.map(entry => entry.weight), entries.map(entry => entry.node));
+  };
+  return walk(tree);
 }
 
 function appendPrimaryTabs(tree: DockNode, primaryId: string, tabs: ReadonlySet<string>): DockNode {

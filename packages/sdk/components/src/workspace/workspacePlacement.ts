@@ -10,9 +10,6 @@ const KEPT_PLACEMENT_LIMIT = 16;
 const MAX_DOCK_DEPTH = 32;
 /** Bound optional record work while allowing large consumer-declared tab groups. */
 const MAX_RECORD_ENTRIES = 4096;
-/** Below this percentage a share rounds to zero in dock/row arithmetic or collapses against sibling sums. */
-const MIN_USABLE_SHARE = 1e-4;
-const SHARE_SUM_TOLERANCE = 0.01;
 /** Smallest positive share the engine can report, in percentage points. */
 const MIN_REPLAY_SHARE = 0.01;
 /** Absolute allowance in share points for accumulated roundoff across normalizations. */
@@ -61,13 +58,13 @@ export const hasTrackedDeparture = (memory: PlacementMemory, named: ReadonlySet<
   Object.keys(memory.movedPanels ?? {}).some(id => named.has(id) && !shown.has(id))
   || (memory.keptPlacements ?? []).some(record => livePanelIds(record).some(id => named.has(id) && !shown.has(id)));
 
-/** Reweights shares to 100 and rejects degenerate inputs whose resulting shares collapse under floating-point arithmetic. */
-function usableShares(shares: readonly number[]): number[] | undefined {
-  if (shares.length < 2 || !shares.every(share => typeof share === 'number' && Number.isFinite(share) && share > 0)) return undefined;
-  const weights = reweight(shares, 100);
-  const total = sumOf(weights);
-  if (!Number.isFinite(total) || Math.abs(total - 100) > SHARE_SUM_TOLERANCE) return undefined;
-  return weights.every(weight => Number.isFinite(weight) && weight >= MIN_USABLE_SHARE && 100 - weight >= MIN_USABLE_SHARE) ? weights : undefined;
+/**
+ * The dock schema decides which shares are valid, however small. A record adds one limit: a share that floating
+ * point cannot tell from the whole branch leaves its siblings nothing to replay.
+ */
+function replayableShares(shares: readonly unknown[]): boolean {
+  if (!shares.every((share): share is number => typeof share === 'number' && Number.isFinite(share) && share > 0)) return false;
+  return reweight(shares).every(weight => weight > 0 && weight < 100);
 }
 
 function rowHeight(value: unknown): number | undefined {
@@ -99,7 +96,7 @@ function readNode(raw: unknown): DockNode | undefined {
       return true;
     }
     if (node.type === 'branch' && Array.isArray(node.children) && node.children.length <= remaining) {
-      if (!Array.isArray(node.sizes) || node.sizes.length !== node.children.length || !usableShares(node.sizes)) return false;
+      if (!Array.isArray(node.sizes) || node.sizes.length !== node.children.length || !replayableShares(node.sizes)) return false;
       return node.children.every(child => walk(child, depth + 1));
     }
     return false;
