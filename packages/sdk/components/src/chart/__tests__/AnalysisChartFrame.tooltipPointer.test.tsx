@@ -267,6 +267,53 @@ describe('Frame axis tooltip row form and clipped geometry (#3499)', () => {
     expect(tip.style.maxWidth).toBe('100%');
   });
 
+  it('does not count an ordinary inline element whose name is an object key as atomic', async () => {
+    const series = ten.slice(0, 3);
+    const { chart, root } = await mount(series);
+    const panel = root.parentElement!.parentElement!;
+    const wrapper = document.createElement('constructor');
+    panel.before(wrapper);
+    wrapper.append('Results', panel);
+    wrapper.style.display = 'inline';
+    wrapper.style.contain = 'paint';
+    wrapper.style.overflow = 'visible';
+    const fragment = new DOMRect(0, 0, 64, 18);
+    vi.spyOn(wrapper, 'getClientRects').mockReturnValue(Object.assign([fragment], { item: (index: number) => index === 0 ? fragment : null }));
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(fragment);
+    hover(chart, 0, [toMs(FIRST), 100]);
+    expect(rows(root)).toHaveLength(series.length + 1);
+    expect(tipOf(root).style.maxWidth).toBe('100%');
+  });
+
+  // An inline fieldset or button stays `display: inline` but its box is atomic, so paint containment clips both axes.
+  it.each(['fieldset', 'button'])('fits and places the tooltip inside a paint-contained inline %s', async tag => {
+    const { chart, root } = await mount(ten);
+    const panel = root.parentElement!.parentElement!;
+    const box = document.createElement(tag);
+    if (tag === 'button') box.style.appearance = 'none';
+    panel.before(box);
+    box.append(panel);
+    box.style.display = 'inline';
+    box.style.contain = 'paint';
+    box.style.overflow = 'visible';
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 140 });
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: WIDTH });
+    vi.spyOn(box, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 30, WIDTH, 140));
+    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, WIDTH, HEIGHT));
+    expect(getComputedStyle(box).display).toBe('inline');
+    hover(chart, 0, [toMs(FIRST), 100]);
+    const shown = rows(root);
+    const height = 22 + shown.length * 18;
+    expect(height).toBeLessThanOrEqual(140);
+    expect(shown.at(-1)).toContain('외 6개');
+    const tooltip = chart.getOption().tooltip as { position: (
+      point: [number, number], params: unknown, dom: Element, rect: unknown, sizes: { contentSize: [number, number] }
+    ) => [number, number] }[];
+    const [, top] = tooltip[0]!.position([100, 160], [], tipOf(root), null, { contentSize: [100, height] });
+    expect(top).toBeGreaterThanOrEqual(30);
+    expect(top + height).toBeLessThanOrEqual(170);
+  });
+
   it('keeps the first equally close pixel candidate and skips a null value', async () => {
     const series = ten.map((s, k) => k > 2 ? s : { ...s, points: [[FIRST, k === 0 ? null : 1], [SECOND, 100]] as ChartSeries['points'] });
     const { chart, root } = await mount(series);

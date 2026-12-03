@@ -78,10 +78,18 @@ function tooltipProbe(root: HTMLElement, model: Model, width: number) {
 
 type Hover = { width: number; height: number; pin?: { axis: 0 | 1; extents: (ValueExtent | undefined)[]; index: number | undefined } };
 
-function supportsPaintContainment(display: string): boolean {
-  // CSS Containment §3.4 exempts boxless elements, non-atomic inline boxes and internal table/ruby boxes (except table cells).
+/**
+ * HTML elements laid out as atomic inline boxes while `display` computes to `inline`: an inline fieldset (HTML §15.3.12)
+ * and an inline button (HTML §15.5.3–15.5.4) behave as inline-block.
+ */
+const ATOMIC_INLINE_ELEMENTS: ReadonlySet<string> = new Set(['fieldset', 'button']);
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
+
+/** CSS Containment §3.4 exempts boxless elements, non-atomic inline boxes and internal table/ruby boxes (except table cells). */
+function supportsPaintContainment(element: Element, display: string): boolean {
   if (display === 'none' || display === 'contents') return false;
-  if (/^inline(?: flow)?(?: list-item)?$/.test(display) || display === 'ruby' || display === 'inline ruby') return false;
+  if (/^inline(?: flow)?(?: list-item)?$/.test(display)) return element.namespaceURI === HTML_NAMESPACE && ATOMIC_INLINE_ELEMENTS.has(element.localName);
+  if (display === 'ruby' || display === 'inline ruby') return false;
   if (/^table-(?:row(?:-group)?|column(?:-group)?|header-group|footer-group)$/.test(display)) return false;
   return !display.startsWith('ruby-');
 }
@@ -108,7 +116,7 @@ function visibleChartBox(instance: ECharts) {
     if (!crossesX && !crossesY) continue;
     const style = view.getComputedStyle(node);
     const clipsPaint = (style.contain === 'strict' || style.contain === 'content' || /\bpaint\b/.test(style.contain))
-      && supportsPaintContainment(style.display);
+      && supportsPaintContainment(node, style.display);
     const overflowX = style.overflowX || style.overflow;
     const overflowY = style.overflowY || style.overflow;
     if (crossesX && (clipsPaint || (overflowX && overflowX !== 'visible'))) {
