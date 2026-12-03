@@ -15,8 +15,8 @@ type PagedRowsInput<T> = {
   columnFilters: ColumnFilter[];
   /** The row-group column (#556d): part of the request identity, NOT of the Context identity — a group change returns to page 1 but keeps the selection. */
   groupBy: string | null;
-  /** Appended to the request identity (never the Context identity): a change reads again for the same page with page and selection kept. `refreshOn` passes the endpoints' refresh epoch and watch revision, `rows` its counter. */
-  dataVersion: number | readonly [epoch: number, watchRevision: number];
+  /** Appended to the request identity (never the Context identity): a change reads again for the same page with page and selection kept. `refreshOn` passes the endpoints' watch snapshot and revision, `rows` its counter. */
+  dataVersion: number | readonly [watchSnapshot: string, watchRevision: number];
   /** The table's active sort (`urlState.sorting` when controlled). */
   activeSorting: PageSort[];
   viewport: RefObject<HTMLDivElement | null>;

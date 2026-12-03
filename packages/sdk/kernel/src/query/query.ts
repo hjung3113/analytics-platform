@@ -507,21 +507,38 @@ export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number 
   return useSyncExternalStore(refreshEpochs.subscribe, getSnapshot);
 }
 
+/** What a component watching endpoints keys its reads by (#3567): see `useEndpointWatch`. */
+export type EndpointWatch = {
+  /** The listed endpoints (sorted, without repeats) with their refresh counts, JSON-encoded: equal exactly when the set and its counts are. */
+  snapshot: string;
+  /** Rises by one on every change of `snapshot` (set or count) and never returns to an earlier value while its owner lives. */
+  revision: number;
+};
+
 /**
- * A watch revision over the listed endpoints (#3549, #3567): it rises by one on every change of the endpoint set and on every
- * observed refresh bump of a listed endpoint, and never returns to an earlier value within one component instance. The epoch
- * sum only rises within a fixed set: after A → A+B → (B bump) → A it is back at its first value, so a key built on the sum
- * would match an answer kept under the first set. A key that must also hold across remounts adds the epoch, because the
- * revision starts again at 0 in a new instance.
+ * The watch over the listed endpoints (#3549, #3567). A read key that carries `snapshot` never serves an answer read before a
+ * write to a watched endpoint; `revision` also keeps it off an answer kept under an earlier set the component already left
+ * (A → A+B → (B bump) → A has A's first snapshot again). The revision lives in the component, or with `keep` in the session's
+ * kept answers under that key, so a remounted owner continues it and reuses what it already read.
  */
-export function useEndpointWatchRevision(endpointIds: readonly string[]): number {
-  const watched = [...new Set(endpointIds)].sort();
-  const membership = watched.join('\u0000');
-  const epoch = useEndpointRefreshEpoch(watched);
-  const [watch, setWatch] = useState({ membership, epoch, revision: 0 });
-  const revision = watch.membership === membership && watch.epoch === epoch ? watch.revision : watch.revision + 1;
-  if (revision !== watch.revision) setWatch({ membership, epoch, revision });
-  return revision;
+export function useEndpointWatch(endpointIds: readonly string[], keep?: readonly unknown[]): EndpointWatch {
+  const { refreshEpochs } = useHostPlatform();
+  const kept = useKeptAnswers();
+  // The id list as one primitive: an inline array neither resubscribes nor changes the snapshot function.
+  const ids = JSON.stringify([...new Set(endpointIds)].sort());
+  const getSnapshot = useCallback(() => JSON.stringify((JSON.parse(ids) as string[]).map(id => [id, refreshEpochs.get(id)])), [refreshEpochs, ids]);
+  const snapshot = useSyncExternalStore(refreshEpochs.subscribe, getSnapshot);
+  const keepKey = keep ? ['endpoint-watch', ...keep] : null;
+  const [own, setOwn] = useState<EndpointWatch>({ snapshot, revision: 0 });
+  const last = keepKey ? kept.read<EndpointWatch>(keepKey) : own;
+  const watch = !last ? { snapshot, revision: 0 } : last.snapshot === snapshot ? last : { snapshot, revision: last.revision + 1 };
+  if (!keepKey && watch !== own) setOwn(watch);
+  const keptKey = keepKey && JSON.stringify(keepKey);
+  // Written on commit only: a render React discards never advances the kept revision.
+  useLayoutEffect(() => {
+    if (keptKey) kept.keep(JSON.parse(keptKey) as unknown[], watch);
+  }, [kept, keptKey, watch.snapshot, watch.revision]); // eslint-disable-line react-hooks/exhaustive-deps -- `watch` is read by value
+  return watch;
 }
 
 /**

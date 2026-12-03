@@ -3,7 +3,7 @@ import { isAnswered, type ApiResponse, type EndpointSpec } from '@ap/contracts';
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { LentPanelQueryContext } from './lent-panel-context';
-import { projectMenuContext, useEndpointWatchRevision, useIsolatedMenuRead, type QueryState } from './query';
+import { projectMenuContext, useEndpointWatch, useIsolatedMenuRead, type QueryState } from './query';
 import type { QueryMissing } from './query-draft';
 
 type Stacks<S extends string> = Readonly<Record<S, readonly string[]>>;
@@ -122,8 +122,8 @@ export function useProtectedCursorList<S extends string, P, T>(
   const { gen } = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);
   const instance = useId();
-  // The read key carries the instance, so the revision alone keeps an earlier set's answer out (no epoch needed).
-  const watchRevision = useEndpointWatchRevision([spec.id, ...alsoInvalidatedBy]);
+  // The read key carries the instance, so the revision alone keeps an earlier set's answer out.
+  const watchRevision = useEndpointWatch([spec.id, ...alsoInvalidatedBy]).revision;
 
   const projected = projectMenuContext(spec, platform, { lent });
   const access = jsonHash([gen, spec.id, projected, lent?.instanceId ?? null, stacks]);
