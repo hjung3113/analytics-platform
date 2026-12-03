@@ -92,6 +92,8 @@ DrillLevel | type | type DrillLevel = { bases?: readonly @ap/contracts#DrillBasi
 EMPTY_GROUP_LABEL | const | const EMPTY_GROUP_LABEL: "(값 없음)"
 ENTITY_AUDIT_PAGE_MAX | const | const ENTITY_AUDIT_PAGE_MAX: 50
 ENUM_OPS | const | const ENUM_OPS: readonly [ "in", "notIn", "isEmpty", "isNotEmpty" ]
+EQUIPMENT_ID_MAX | const | const EQUIPMENT_ID_MAX: 10
+EQUIPMENT_ID_PATTERN | const | const EQUIPMENT_ID_PATTERN: RegExp
 EQUIPMENT_SELECTION_DIMENSION | const | const EQUIPMENT_SELECTION_DIMENSION: "equipmentId"
 EndpointId | type | type EndpointId = string
 EndpointSpec | type | type EndpointSpec<P, T> = { readonly _types?: { data: T; params: P; }; context: Partial<Record<@ap/contracts#ContextKey, Exclude<@ap/contracts#Capability, 'unsupported'>>>; id: string; kinds: readonly @ap/contracts#AssessmentKind[]; limits?: { maxHours?: number; maxRows?: number; }; menuId: string; mergeTimeDomain: boolean; paramKeys: Readonly<Record<keyof P & string, true>>; permission: @ap/contracts#Permission; requiredAnyContext?: readonly @ap/contracts#ContextKey[]; requiredContext?: readonly @ap/contracts#ContextKey[]; requiresScope: boolean; }
@@ -355,6 +357,7 @@ invalidMenuViewPanels | function | function invalidMenuViewPanels(raw: unknown):
 isAddressStateHref | function | function isAddressStateHref(href: unknown): href is string
 isAnswered | const | const isAnswered: (outcome: @ap/contracts#Outcome) => outcome is "empty" | "ok"
 isAppRelativePath | function | function isAppRelativePath(value: string): boolean
+isEquipmentId | function | function isEquipmentId(value: unknown): value is string
 isForbiddenSavedViewKey | const | const isForbiddenSavedViewKey: (key: string) => boolean
 isHierarchyFailure | function | function isHierarchyFailure(value: unknown): value is @ap/contracts#HierarchyFailure
 isIsoInstant | function | function isIsoInstant(value: unknown): value is string

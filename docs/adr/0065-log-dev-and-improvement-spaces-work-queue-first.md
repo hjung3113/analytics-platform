@@ -14,7 +14,7 @@ C — 내 작업 우선. 첫 화면은 내게 배정된 일이고, 한 모델(�
 
 | 공간 (`SpaceDef.id`) | 그룹 (레일 섹션) | 메뉴 |
 | --- | --- | --- |
-| 표준 로그 개발 (`log-dev`) | 내 작업 `logMyWork` | 내 검증 대기(첫 화면) · 최근 모델 |
+| 표준 로그 개발 (`log-dev`) | 내 작업 `logMyWork` | 내 검증 대기(첫 화면, 결정 가능 기준 — [ADR-0181](0181-verification-item-decisions.md) 결정 7) · 최근 모델 |
 | | 모델 `logModels` | 모델 목록 — 상세 안에 단계 → 검증 Round → 재검증 · 협력사 검토 XLSX |
 | | 전체 모아 보기 `logCross` | 결함 큐 · 협력사 검토 현황 |
 | | 기준 `logRules` | 검증 규칙 |

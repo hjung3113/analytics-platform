@@ -433,7 +433,7 @@ The availability/basis is a hint from independent reads, not an atomic authoriza
 
 ## VF review
 
-This section specifies the transport contract for [ADR-0181](../../../adr/0181-verification-item-decisions.md) and the [data model and screen design](../../../design/features/log-lifecycle/README.md#14-vf-검토). Implementation follows in #3422–#3425. See the design for the [Round lifecycle rules](../../../design/features/log-lifecycle/README.md#round-상태와-vf-검토).
+This section specifies the transport contract for [ADR-0181](../../../adr/0181-verification-item-decisions.md) and the [data model and screen design](../../../design/features/log-lifecycle/README.md#14-vf-검토). Implemented in #3422–#3425 (v0.56.0). See the design for the [Round lifecycle rules](../../../design/features/log-lifecycle/README.md#round-상태와-vf-검토).
 
 ### Worker REST for VF review
 

@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-topview-studio",
   "private": true,
-  "version": "0.4.8",
+  "version": "0.4.9",
   "ap": {
-    "sdk": ">=0.55.0 <0.56.0"
+    "sdk": ">=0.56.0 <0.57.0"
   },
   "type": "module",
   "exports": {
