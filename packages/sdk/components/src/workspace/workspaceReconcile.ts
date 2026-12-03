@@ -33,10 +33,12 @@ type StageCommand = {
   kind: 'stage'; previousDeclarations?: Declarations; previous: PreviousLayout;
   departing: ReadonlySet<string>; returning: ReadonlySet<string>; context: ReconcileContext;
 };
+/** How a shown panel uses the declared bottom rows: a new last row, that only while rows are automatic, or its own preset row. */
+export type ShowBelowPolicy = 'allow' | 'automatic' | 'pin';
 type ShowCommand = {
-  kind: 'show'; id: string; belowPolicy: 'allow' | 'automatic' | 'pin'; tree: DockNode;
+  kind: 'show'; id: string; belowPolicy: ShowBelowPolicy; tree: DockNode;
   primaryId: string; preset: WorkspacePreset; hidden: readonly string[]; edge?: PanelEdge;
-  below: readonly string[]; declaredBelow: readonly string[]; sharedRows: readonly SharedRow[];
+  below: readonly string[]; sharedRows: readonly SharedRow[];
   sharedRowSizes: readonly SharedRowSize[]; memory: PlacementMemory; automatic: boolean;
 };
 type ReconcileCommand = StageCommand | ShowCommand
@@ -117,13 +119,14 @@ export function reconcile(command: ReconcileCommand) {
   }
 }
 
-function reconcileShow({ id, belowPolicy, tree, primaryId, preset, hidden, edge, below, declaredBelow, sharedRows,
+function reconcileShow({ id, belowPolicy, tree, primaryId, preset, hidden, edge, below, sharedRows,
   sharedRowSizes, memory, automatic }: ShowCommand): Pick<ReconciledLayout, 'tree' | 'memory'> {
   const nextMemory = forgetPlacement(memory, id);
   if (memory.tabOnReturn?.includes(id)) {
     return { tree: appendPrimaryTabs(tree, primaryId, new Set([id])), memory: nextMemory };
   }
-  const allowedBelow = belowPolicy === 'automatic' && !automatic ? [] : below;
+  const newLastRow = belowPolicy === 'allow' || (belowPolicy === 'automatic' && automatic);
+  const allowedBelow = newLastRow ? below : [];
   const affected = new Set(sharedRows.filter(row => row.panels.includes(id)).map(row => row.id));
   if (affected.size) {
     const layout = emitSharedRows(tree, sharedRows, sharedRowSizes, allowedBelow, {
@@ -132,13 +135,13 @@ function reconcileShow({ id, belowPolicy, tree, primaryId, preset, hidden, edge,
     return { tree: layout, memory: nextMemory };
   }
   const shown = new Set(panelOrder(tree));
-  if (belowPolicy === 'pin' && edge !== undefined && declaredBelow.includes(id)) {
-    const projected = presetTree(preset.layout, [...shown, id], declaredBelow);
+  if (belowPolicy === 'pin' && edge !== undefined && below.includes(id)) {
+    const projected = presetTree(preset.layout, [...shown, id], below);
     const pinned = pinPresetRow(tree, projected, id);
     if (pinned) return { tree: pinned, memory: nextMemory };
   }
   const presetLayout = presetTree(preset.layout, [...shown, ...hidden], allowedBelow);
-  const noBeside = belowPolicy === 'pin' ? declaredBelow : allowedBelow;
+  const noBeside = belowPolicy === 'pin' ? below : allowedBelow;
   const beside = edge !== undefined && !noBeside.includes(id) ? splitBesideOf(presetLayout, id, shown) : undefined;
   if (beside) return { tree: addSplitBeside(tree, id, beside), memory: nextMemory };
   const sibling = groupOf(presetLayout, id)?.panels.find(panel => panel !== id && shown.has(panel));
@@ -222,7 +225,7 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
     return restoreSlot(record, current);
   };
   const restored = matched.claims.size ? canonicalDockTree(replay(base)) : base;
-  const affected = changedSharedRows(sharedRows, previousDeclarations?.sharedRows, visible, named);
+  const affected = changedSharedRows(sharedRows, visible, named);
   const sharedMembers = new Set(sharedRows.flatMap(row => row.panels));
   const arrivals = planArrivals(restored, incoming, memory, sharedMembers, panelSplits, below);
   let tree = emitDeclarations(restored, arrivals.splits, arrivals.bottom);
@@ -249,15 +252,8 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
   return { tree, memory: keepAbsentPlacements(matched.memory, known, tree, tabs), sizing };
 }
 
-function changedSharedRows(rows: readonly SharedRow[], previous: readonly SharedRow[] | undefined,
-  visible: ReadonlySet<string>, named: ReadonlySet<string>): ReadonlySet<string> {
-  const before = new Map((previous ?? rows).map(row => [row.id, row.panels.filter(id => named.has(id))]));
-  const after = new Map(rows.map(row => [row.id, row.panels.filter(id => visible.has(id))]));
-  return new Set([...before.keys(), ...after.keys()].filter(id => {
-    const old = before.get(id) ?? [];
-    const current = after.get(id) ?? [];
-    return old.length !== current.length || old.some((panel, index) => panel !== current[index]);
-  }));
+function changedSharedRows(rows: readonly SharedRow[], visible: ReadonlySet<string>, named: ReadonlySet<string>): ReadonlySet<string> {
+  return new Set(rows.filter(row => row.panels.some(id => visible.has(id) !== named.has(id))).map(row => row.id));
 }
 
 type DeclaredSlot = { node: Group; share: number };

@@ -128,11 +128,8 @@ function readRecord(raw: unknown, moved: Record<string, string | true>): KeptPla
   if (!isPanelId(id) || !Object.hasOwn(moved, id)) return undefined;
   const snapshot = readNode(raw.snapshot);
   if (!snapshot) return undefined;
-  // Read scalar fields and the earlier v1 single-panel records. Cohorts have no single recorded slot.
-  const recipient = raw.recipient ?? (isRecord(raw.recipients) ? raw.recipients[id] : undefined)
-    ?? (isRecord(raw.targets) ? raw.targets[id] : undefined) ?? moved[id];
-  const height = rowHeight(raw.height ?? (isRecord(raw.heights) ? raw.heights[id] : undefined));
-  if (raw.structureChanged === true) return undefined;
+  const recipient = raw.recipient ?? moved[id];
+  const height = rowHeight(raw.height);
   const record = makeRecord(snapshot, id, isPanelId(recipient) ? recipient : undefined, height);
   if (!record || snapshot.type === 'group') return record;
   const inside = new Set(panelOrder(snapshot));

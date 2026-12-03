@@ -112,10 +112,16 @@ export function emitSharedRows(layout: DockNode, declarations: readonly SharedRo
       current.node = node;
       continue;
     }
-    const next = entries.findIndex(entry => entry.id !== undefined && order.get(entry.id)! > order.get(row.id)!);
-    const tail = entries.findIndex(entry => entry.id === undefined && entry.node.type === 'group'
-      && entry.node.panels.length === 1 && below.includes(entry.node.active));
-    const position = next >= 0 ? next : tail >= 0 ? tail : entries.length;
+    const rank = order.get(row.id)!;
+    const next = entries.findIndex(entry => entry.id !== undefined && order.get(entry.id)! > rank);
+    const previous = entries.reduce((anchor, entry, index) =>
+      entry.id !== undefined && order.get(entry.id)! < rank ? index : anchor, -1);
+    let position = next >= 0 ? next : previous + 1;
+    if (next < 0 && previous < 0) {
+      const tail = entries.findIndex(entry => entry.id === undefined && entry.node.type === 'group'
+        && entry.node.panels.length === 1 && below.includes(entry.node.active));
+      position = tail >= 0 ? tail : entries.length;
+    }
     entries.splice(position, 0, { node, weight: 0, id: row.id });
   }
   if (!entries.some(entry => entry.id !== undefined)) return layout;

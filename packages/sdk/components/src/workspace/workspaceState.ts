@@ -7,7 +7,7 @@ import { groupOf, panelOrder, removePanel } from '../dock/commands';
 import { dockTheme } from '../dock/dockPresentation';
 import { isValidDockTree, normalizeDockTree, parseFloatingPanels, type DockNode, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { MAX_STORED_ROW_PX, namedIds, readPendingHeights, readPlacementMemory, WORKSPACE_PANEL_ID, type PlacementMemory } from './workspacePlacement';
-import { presetTree, reconcile } from './workspaceReconcile';
+import { presetTree, reconcile, type ShowBelowPolicy } from './workspaceReconcile';
 import { legacyFitShares, readSharedRowSizes, rememberSharedRowSizes, sharedRowOf, type LegacyFitShare, type SharedRow, type SharedRowSize } from './workspaceSharedRows';
 import { ROW_MIN_HEIGHT, topLevelRows, validPreferred, withRowShares, type PreferredHeight, type RowMinimum } from './workspaceRows';
 import { allocateRows, rowConstraintsOf, rowSizingRequests, sameArrangement, type RowAllocation } from './workspaceRowSizing';
@@ -358,18 +358,18 @@ export function hidePanel(state: WorkspaceState, panelId: string, primaryId: str
 /**
  * Brings `panelId` back without covering the primary: into the group of a panel that shares its group in `preset` and is still shown
  * (the active tab there, unless that group holds the primary, which then stays active); else into the first group in reading order that
- * does not hold the primary; else to the right of the primary. For a panel listed in `below`, the fallback is a new last row.
- * `declaredBelow` (default `below`) names the declared bottom rows that never return through the beside-neighbour split.
+ * does not hold the primary; else to the right of the primary. `below` names the declared bottom rows and `belowPolicy` says how they
+ * return: `allow` falls back to a new last row; `automatic` does so only while the rows are still automatic; `pin` returns a collapsed
+ * one to its own preset row and never through the beside-neighbour split or a new last row.
  */
 export function showPanel(state: WorkspaceState, panelId: string, primaryId: string, preset: WorkspacePreset,
-  below: readonly string[] = [], sharedRows: readonly SharedRow[] = [], declaredBelow?: readonly string[],
-  belowPolicy: 'allow' | 'automatic' | 'pin' = declaredBelow === undefined ? 'allow' : 'pin',
+  below: readonly string[] = [], sharedRows: readonly SharedRow[] = [], belowPolicy: ShowBelowPolicy = 'allow',
 ): WorkspaceState {
   if (!state.hidden.includes(panelId)) return state;
   const { movedPanels, keptPlacements, tabOnReturn, ...rest } = state;
   const result = reconcile({
     kind: 'show', id: panelId, belowPolicy, tree: state.layout, primaryId, preset, hidden: state.hidden, edge: state.collapsed?.[panelId],
-    below, declaredBelow: declaredBelow ?? below, sharedRows, sharedRowSizes: state.sharedRowSizes ?? [],
+    below, sharedRows, sharedRowSizes: state.sharedRowSizes ?? [],
     memory: { movedPanels, keptPlacements, tabOnReturn }, automatic: hasAutomaticRows(state),
   });
   return {
