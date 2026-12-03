@@ -51,4 +51,4 @@ export type HandoffResult = { targetKind: 'round'; targetId: string; handedOff: 
   | { targetKind: 'knowledgeDraft'; targetId: string; handedOff: number; draftVersion: string };
 export const evidenceHandoff = write<HandoffInput, HandoffResult>('evidenceHandoff', { id: true, refs: true, target: true }, 'version', HANDOFF_PERMISSION);
 export const explorerActions = [investigationCreate, investigationUpdate, evidenceAdd, evidenceRemove, investigationArchive, evidenceHandoff] as const;
-export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+export { isUuid } from '@ap/contracts';

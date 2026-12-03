@@ -76,8 +76,7 @@ export type VfDefectsResponse = {
   };
 };
 
-export const isUuid = (value: string) =>
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+export { isUuid } from '@ap/contracts';
 
 export const vfDefects = defineEndpoint<VfDefectsParams, VfDefectsResponse>({
   id: 'logLifecycle.vfDefects',
