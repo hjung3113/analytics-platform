@@ -20,7 +20,7 @@ const canvas = await vi.hoisted(async () => {
   const handlers = new Map<HTMLElement, Map<string, (params: unknown) => void>>();
   const { createRequire } = await import('node:module');
   const require = createRequire(createRequire(import.meta.url).resolve('@ap/components/testing/engines'));
-  vi.doMock(require.resolve('echarts/core'), () => ({ use: vi.fn(), init: (element: HTMLElement) => {
+  vi.doMock(require.resolve('echarts/core'), () => ({ use: vi.fn(), registerAction: vi.fn(), init: (element: HTMLElement) => {
     const events = new Map<string, (params: unknown) => void>(); handlers.set(element, events);
     return { setOption: vi.fn(), on: (name: string, callback: (params: unknown) => void) => events.set(name, callback),
       off: (name: string) => events.delete(name), dispose: vi.fn(), resize: vi.fn(), dispatchAction: vi.fn(),

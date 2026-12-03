@@ -3,8 +3,10 @@ import * as echarts from 'echarts/core';
 import { BarChart } from 'echarts/charts';
 import { GridComponent, TooltipComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
+import type { ECharts } from 'echarts/core';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EChartImpl from '../EChartImpl';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
@@ -280,6 +282,27 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     await waitFor(() => expect(plot.textContent).toContain('3 s'));
     expect(plot.textContent).not.toContain('3 ms');
     expect((await hover()).parentElement).toBe(document.body);
+  });
+
+  it('U6 installs the series formatter skipped by the previous equal drawing', async () => {
+    const label = (formatter: () => string): Build => () => ({
+      series: [{ type: 'bar', data: [3], label: { show: true, formatter } }],
+    });
+    const seconds = label(() => '3 s');
+    const { rerender, plot } = mount(label(() => '3 ms'), { id: 'tip', appendTo: dest });
+    await waitFor(() => expect(plot).toHaveTextContent('3 ms'));
+    const chart = echarts.getInstanceByDom(plot)!;
+    const setOption = vi.spyOn(chart, 'setOption');
+    const dispatch = vi.spyOn(chart, 'dispatchAction');
+
+    rerender(panel(seconds, { id: 'tip', appendTo: dest }));
+    expect(setOption).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(plot).toHaveTextContent('3 ms');
+
+    rerender(panel(seconds, { id: 'tip' }));
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
+    expect(plot).toHaveTextContent('3 s');
   });
 
   it('without any destination, a tooltip entry that appears where there was none clears nothing (C9)', async () => {
@@ -560,5 +583,148 @@ describe('a changed tooltip destination with a root media array, or beside a cha
 
     await waitFor(() => expect(plot.nextElementSibling).toHaveTextContent('new root tooltip'));
     expect(dest.childElementCount).toBe(0);
+  });
+
+  const MOVE_EVENTS = ['brushselected', 'rendered', 'finished', 'updated', 'datazoom'];
+  const BRUSH_DEBOUNCE_MS = 120;
+  // Let the Brush debounce and zrender frame finish before reading events.
+  const MOVE_DRAIN_MS = 300;
+  const drainMoveEvents = () => act(async () => {
+    await new Promise(resolve => setTimeout(resolve, MOVE_DRAIN_MS));
+  });
+  const watchEvents = (chart: ECharts, names: string[]) => {
+    const events: string[] = [];
+    for (const name of names) {
+      chart.on(name, () => { events.push(name); });
+    }
+    return events;
+  };
+
+  it('U1 moves the tooltip without rendering the chart or emitting a debounced Brush event', async () => {
+    const finished = vi.fn();
+    const onReady = (chart: ECharts) => chart.on('finished', finished);
+    const withBrush = (appendTo?: HTMLElement) => (
+      <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+        <EChartImpl ariaLabel="Chart" onReady={onReady} option={{
+          ...barOption({ id: 'tip', appendTo }),
+          media: ZOOM_MEDIA,
+          brush: { xAxisIndex: 0, brushType: 'lineX', brushMode: 'single', throttleType: 'debounce', throttleDelay: BRUSH_DEBOUNCE_MS },
+          toolbox: { show: false, feature: { brush: { type: ['lineX', 'clear'] } } },
+        }} />
+      </DeclaredQueryPanelContext.Provider>
+    );
+    const { rerender } = render(withBrush(dest));
+    await waitFor(() => expect(finished).toHaveBeenCalled());
+    const plot = screen.getByRole('img', { name: 'Chart' });
+    const chart = echarts.getInstanceByDom(plot)!;
+    chart.off('finished', finished);
+    const setOption = vi.spyOn(chart, 'setOption');
+    const events = watchEvents(chart, MOVE_EVENTS);
+
+    rerender(withBrush());
+    await drainMoveEvents();
+
+    expect(setOption).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
+  });
+
+  it('U2 moves a shown tooltip silently and waits for the next hover to show it again', async () => {
+    const { rerender, plot } = mount(withMedia, { id: 'tip', appendTo: dest });
+    const chart = echarts.getInstanceByDom(plot)!;
+    chart.getZr().flush();
+    const finished = vi.fn();
+    chart.on('finished', finished);
+    expect((await hover()).parentElement).toBe(dest);
+    // The hover can schedule an emphasis paint on the next engine frame.
+    await waitFor(() => expect(finished).toHaveBeenCalled());
+    chart.off('finished', finished);
+    const events = watchEvents(chart, [...MOVE_EVENTS, 'showtip', 'hidetip', 'updateaxispointer']);
+
+    rerender(panel(withMedia, { id: 'tip' }));
+    await drainMoveEvents();
+
+    expect(events).toEqual([]);
+    expect(dest.childElementCount).toBe(0);
+    expect(plot.nextElementSibling?.textContent).toBe('');
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
+  });
+
+  it('U3 updates a root tooltip axis pointer label formatter on a destination change', async () => {
+    const tooltip = (formatter: () => string): TooltipOption => ({
+      id: 'tip', trigger: 'axis', axisPointer: { type: 'cross', label: { show: true, formatter } },
+    });
+    const { rerender, plot } = mount(withMedia, { ...tooltip(() => 'old crosshair'), appendTo: dest });
+    expect((await hover()).parentElement).toBe(dest);
+    await waitFor(() => expect(plot).toHaveTextContent('old crosshair'));
+
+    rerender(panel(withMedia, tooltip(() => 'new crosshair')));
+
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
+    await waitFor(() => expect(plot).toHaveTextContent('new crosshair'));
+  });
+
+  it('U5 keeps live zoom when equal series records come from different realms', async () => {
+    const formatter = () => 'same bar label';
+    const crossRealmSeries: Build = () => {
+      const series: unknown = runInNewContext('({ type: "bar", data: [3], label: { show: true, formatter } })', { formatter });
+      return { media: ZOOM_MEDIA, series: [series] };
+    };
+    const { rerender, plot } = mount(crossRealmSeries, { id: 'tip', appendTo: dest });
+    const chart = echarts.getInstanceByDom(plot)!;
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
+    expect(chart.getOption().dataZoom).toMatchObject([{ start: 30, end: 60 }]);
+    const setOption = vi.spyOn(chart, 'setOption');
+
+    rerender(panel(crossRealmSeries, { id: 'tip' }));
+
+    expect({
+      draws: setOption.mock.calls.length,
+      dataZoom: chart.getOption().dataZoom,
+    }).toMatchObject({ draws: 0, dataZoom: [{ start: 30, end: 60 }] });
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
+  });
+
+  it('U7 accounts for the axis formatter installed by a theme patch after a skip', async () => {
+    const axisLabel = (formatter: () => string): Build => () => ({
+      xAxis: { type: 'category', data: ['a'], axisLabel: { formatter } },
+    });
+    const first = axisLabel(() => 'first axis label');
+    const second = axisLabel(() => 'second axis label');
+    const { rerender, plot, unmount } = mount(first, { id: 'tip', appendTo: dest });
+    await waitFor(() => expect(plot).toHaveTextContent('first axis label'));
+
+    rerender(panel(second, { id: 'tip', appendTo: dest }));
+    expect(plot).toHaveTextContent('first axis label');
+    const root = document.documentElement;
+    const previousTheme = root.getAttribute('data-theme');
+    try {
+      root.setAttribute('data-theme', 'tooltip-host-axis-patch-test');
+      await waitFor(() => expect(plot).toHaveTextContent('second axis label'));
+
+      rerender(panel(first, { id: 'tip' }));
+
+      await waitFor(() => expect(plot).toHaveTextContent('first axis label'));
+      expect((await hover()).parentElement).toBe(plot.nextElementSibling);
+    } finally {
+      unmount();
+      if (previousTheme === null) root.removeAttribute('data-theme');
+      else root.setAttribute('data-theme', previousTheme);
+    }
+  });
+
+  it('U8 removes the old tooltip on move and the new tooltip on unmount', async () => {
+    const { rerender, plot, unmount } = mount(withMedia, { id: 'tip', appendTo: dest });
+    expect((await hover()).parentElement).toBe(dest);
+
+    rerender(panel(withMedia, { id: 'tip' }));
+    const host = plot.nextElementSibling!;
+    await hover();
+    await waitFor(() => expect(host).toHaveTextContent(BAR_TEXT));
+
+    unmount();
+
+    expect(dest.childElementCount).toBe(0);
+    expect(host.childElementCount).toBe(0);
   });
 });

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import type { EChartsCoreOption } from 'echarts/core';
 
-function isPlain(value: unknown): value is Record<string, unknown> {
+/** Recognizes plain option records across realms and leaves class instances and opaque payloads out of the walk. */
+export function isOptionObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  return proto === null || Object.getPrototypeOf(proto) === null;
 }
 
 /** Drawing equality. Two functions count as equal unless `compareFunctions` is set: a rebuild mints new formatters for the same picture. */
@@ -16,7 +17,7 @@ export function sameDrawing(a: unknown, b: unknown, options?: { compareFunctions
     for (let i = 0; i < a.length; i++) if (!sameDrawing(a[i], b[i], options)) return false;
     return true;
   }
-  if (!isPlain(a) || !isPlain(b)) return false;
+  if (!isOptionObject(a) || !isOptionObject(b)) return false;
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   for (const key of keys) {

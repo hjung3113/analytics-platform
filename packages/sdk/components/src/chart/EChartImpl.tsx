@@ -8,7 +8,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, prefersReducedMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { DeclaredQueryPanelContext } from '../workspace/panelContext';
-import { sameDrawing } from './chartDrawing';
+import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type EChartProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_ECHARTS_GEOMETRY, CHART_HEIGHTS, chartAxisTextStyle, chartMarkFontSize } from './chartMarks';
@@ -16,12 +16,15 @@ import { CHART_ECHARTS_GEOMETRY, CHART_HEIGHTS, chartAxisTextStyle, chartMarkFon
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
 const MOVE_TOOLTIP = 'moveTooltipDestination';
-echarts.registerAction({ type: MOVE_TOOLTIP, update: 'prepareAndUpdate' }, (payload, ecModel) => {
+echarts.registerAction({ type: MOVE_TOOLTIP, update: 'none' }, (payload, ecModel, api) => {
   // Like ECharts' changeMagicType, merge directly into the live model to bypass preprocessors and media replay.
   ecModel.mergeOption({ tooltip: payload.tooltip });
   ecModel.eachComponent('tooltip', model => {
-    // TooltipView.init chooses the HTML parent, so prepareAndUpdate must replace the view even when the id matches.
-    model.__requireNewView = true;
+    // TooltipView.init chooses the HTML parent. Recreate its content in place so no chart update or paint is scheduled.
+    const view = api.getViewOfComponentModel(model);
+    view.dispose(ecModel, api);
+    view.init(ecModel, api);
+    view.render(model, ecModel, api, payload);
   });
 });
 
@@ -37,13 +40,6 @@ function animationOff<T extends AnimationOption>(option: T): T {
       : animationOff(option.series as AnimationOption);
   }
   return next;
-}
-
-/** A plain record from any realm (an iframe's object literal too); class instances and opaque payloads stay out of the walk. */
-function isOptionObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === null || Object.getPrototypeOf(proto) === null;
 }
 
 type AxisKey = 'xAxis' | 'yAxis';
@@ -176,11 +172,13 @@ function tooltipDestinationChanged(a: EChartsCoreOption, b: EChartsCoreOption): 
   return !same && [...left, ...right].some(value => value !== undefined);
 }
 
-function withoutRootTooltip(option: EChartsCoreOption): EChartsCoreOption {
-  if (!('tooltip' in option)) return option;
-  const rest = { ...option };
-  delete rest.tooltip;
-  return rest;
+/** The axis pointer processor copies each tooltip axisPointer. Other root tooltip callbacks are read from the live model. */
+function withOnlyTooltipAxisPointers(option: EChartsCoreOption): EChartsCoreOption {
+  if (option.tooltip === undefined) return option;
+  return {
+    ...option,
+    tooltip: optionEntries(option.tooltip).map(entry => isOptionObject(entry) ? entry.axisPointer : undefined),
+  };
 }
 
 function withoutTooltipDestinations(option: EChartsCoreOption): EChartsCoreOption {
@@ -205,6 +203,8 @@ function moveTooltip(instance: ECharts, tooltip: unknown): void {
   const withExplicitBody = (entry: unknown) => (
     isOptionObject(entry) ? { ...entry, appendToBody: entry.appendToBody === true } : entry
   );
+  // Clear the view's remembered hover so render does not schedule a showTip in the new parent.
+  instance.dispatchAction({ type: 'hideTip', escapeConnect: true }, { silent: true });
   instance.dispatchAction({
     type: MOVE_TOOLTIP,
     escapeConnect: true,
@@ -217,12 +217,20 @@ function clearTooltip(instance: ECharts): void {
   instance.setOption({ tooltip: [] }, { replaceMerge: ['tooltip'], silent: true, lazyUpdate: true });
 }
 
+type AppliedOption = {
+  source: EChartsCoreOption;
+  resolved: EChartsCoreOption;
+  /** The option whose callbacks the engine holds. Absent after a patch mixes callbacks from two options. */
+  callbacks?: EChartsCoreOption;
+  lang: string;
+};
+
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
 export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, ariaLabel, className }: EChartProps) {
   const el = useRef<HTMLDivElement>(null);
   const tooltipHost = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
-  const applied = useRef<{ source: EChartsCoreOption; resolved: EChartsCoreOption; lang: string } | null>(null);
+  const applied = useRef<AppliedOption | null>(null);
   const themeRevision = useThemeRevision();
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
   const releaseFailed = useRef<(() => void) | null>(null);
@@ -295,9 +303,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
     const previous = applied.current;
     if (previous !== null && previous.source === option) {
-      // Theme-only redraw: the consumer option is unchanged, so only the token-backed axis typography can differ.
+      // A theme redraw sends axis typography, including any axis formatter skipped on an equal drawing.
       instance.setOption(themeTypographyPatch(next), { notMerge: false, silent: true });
-      applied.current = { source: option, resolved: next, lang };
+      applied.current = { source: option, resolved: next, callbacks: previous.callbacks === option ? option : undefined, lang };
       return;
     }
     const destinationChanged = previous !== null && tooltipDestinationChanged(previous.source, option);
@@ -305,11 +313,16 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       inDeclaredPanel && previous !== null && previous.lang === lang
       && sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))
     ) {
-      const canMove = destinationChanged && rootTooltipIsWhole(next)
-        && sameDrawing(withoutRootTooltip(previous.source), withoutRootTooltip(option), { compareFunctions: true });
-      if (!destinationChanged || canMove) {
-        if (canMove) moveTooltip(instance, next.tooltip);
-        applied.current = { source: option, resolved: next, lang };
+      if (!destinationChanged) {
+        applied.current = { ...previous, source: option, resolved: next };
+        return;
+      }
+      if (
+        previous.callbacks !== undefined && rootTooltipIsWhole(next)
+        && sameDrawing(withOnlyTooltipAxisPointers(previous.callbacks), withOnlyTooltipAxisPointers(option), { compareFunctions: true })
+      ) {
+        moveTooltip(instance, next.tooltip);
+        applied.current = { source: option, resolved: next, callbacks: option, lang };
         return;
       }
     }
@@ -334,7 +347,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         return;
       }
     } else instance.setOption(next, mode);
-    applied.current = { source: option, resolved: next, lang };
+    applied.current = { source: option, resolved: next, callbacks: option, lang };
   }, [option, themeRevision, inDeclaredPanel, lang]);
 
   // Handlers are read through `events` at call time; only a changed set of event names rebinds.
