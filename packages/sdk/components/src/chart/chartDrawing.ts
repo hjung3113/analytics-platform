@@ -7,20 +7,20 @@ function isPlain(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/** Drawing equality. Two functions count as equal: a rebuild mints new formatters for the same picture. */
-export function sameDrawing(a: unknown, b: unknown): boolean {
+/** Drawing equality. Two functions count as equal unless `compareFunctions` is set: a rebuild mints new formatters for the same picture. */
+export function sameDrawing(a: unknown, b: unknown, options?: { compareFunctions?: boolean }): boolean {
   if (Object.is(a, b)) return true;
-  if (typeof a === 'function' && typeof b === 'function') return true;
+  if (typeof a === 'function' && typeof b === 'function') return !options?.compareFunctions;
   if (Array.isArray(a) && Array.isArray(b)) {
     if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!sameDrawing(a[i], b[i])) return false;
+    for (let i = 0; i < a.length; i++) if (!sameDrawing(a[i], b[i], options)) return false;
     return true;
   }
   if (!isPlain(a) || !isPlain(b)) return false;
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   for (const key of keys) {
-    if (!Object.prototype.hasOwnProperty.call(b, key) || !sameDrawing(a[key], b[key])) return false;
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !sameDrawing(a[key], b[key], options)) return false;
   }
   return true;
 }

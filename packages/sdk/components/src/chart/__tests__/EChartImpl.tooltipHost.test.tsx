@@ -295,4 +295,137 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     expect(setOption).toHaveBeenCalledTimes(2);
     expect((await hover()).parentElement).toBe(plot.nextElementSibling);
   });
+
+  it('preserves value-mode zoom on linked axes without media when only the destination changes (C1)', async () => {
+    const twoAxes: Build = () => ({
+      xAxis: [{ type: 'value', min: 0, max: 100 }, { type: 'value', min: 0, max: 200 }],
+      yAxis: [{ type: 'value' }, { type: 'value' }],
+      series: [{ type: 'bar', xAxisIndex: 0, yAxisIndex: 0, data: [[25, 3]] }, { type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: [[25, 3]] }],
+      dataZoom: [{ type: 'inside', xAxisIndex: [0, 1] }],
+    });
+    const { rerender, plot } = mount(twoAxes, [{ id: 'tip', appendTo: () => dest }]);
+    const chart = echarts.getInstanceByDom(plot)!;
+    const extent = (axisIndex: number) => (chart as unknown as {
+      getModel: () => { getComponent: (type: string, index: number) => { axis: { scale: { getExtent: () => [number, number] } } } };
+    }).getModel().getComponent('xAxis', axisIndex).axis.scale.getExtent();
+
+    act(() => chart.dispatchAction({ type: 'dataZoom', startValue: 20, endValue: 40 }));
+    expect(extent(0)).toEqual([20, 40]);
+    expect(extent(1)).toEqual([20, 40]);
+
+    rerender(panel(twoAxes, [{ id: 'tip', appendTo: () => document.body }]));
+    expect(extent(0)).toEqual([20, 40]);
+    expect(extent(1)).toEqual([20, 40]);
+  });
+
+  it('preserves value-mode zoom on linked axes under media when only the destination changes (C1)', async () => {
+    const twoAxesMedia: Build = () => ({
+      xAxis: [{ type: 'value', min: 0, max: 100 }, { type: 'value', min: 0, max: 200 }],
+      yAxis: [{ type: 'value' }, { type: 'value' }],
+      series: [{ type: 'bar', xAxisIndex: 0, yAxisIndex: 0, data: [[25, 3]] }, { type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: [[25, 3]] }],
+      dataZoom: [{ type: 'inside', xAxisIndex: [0, 1] }],
+      media: ZOOM_MEDIA,
+    });
+    const { rerender, plot } = mount(twoAxesMedia, [{ id: 'tip', appendTo: () => dest }]);
+    const chart = echarts.getInstanceByDom(plot)!;
+    const extent = (axisIndex: number) => (chart as unknown as {
+      getModel: () => { getComponent: (type: string, index: number) => { axis: { scale: { getExtent: () => [number, number] } } } };
+    }).getModel().getComponent('xAxis', axisIndex).axis.scale.getExtent();
+
+    act(() => chart.dispatchAction({ type: 'dataZoom', startValue: 20, endValue: 40 }));
+    expect(extent(0)).toEqual([20, 40]);
+    expect(extent(1)).toEqual([20, 40]);
+
+    rerender(panel(twoAxesMedia, [{ id: 'tip', appendTo: () => document.body }]));
+    expect(extent(0)).toEqual([20, 40]);
+    expect(extent(1)).toEqual([20, 40]);
+  });
+
+  it('keeps a media branch tooltip destination on replay and activates another branch after resize (C2)', async () => {
+    const mediaDest = document.createElement('div');
+    mediaDest.id = 'media-tip';
+    document.body.appendChild(mediaDest);
+    try {
+      const branchMedia: Build = () => ({
+        media: [
+          { query: { minWidth: 250 }, option: { tooltip: { id: 'tip', appendTo: '#media-tip' } } },
+          { query: { maxWidth: 249 }, option: {} },
+        ],
+      });
+      const { rerender, plot } = mount(branchMedia, [{ id: 'tip', appendTo: () => dest }]);
+      expect((await hover()).parentElement).toBe(mediaDest);
+
+      rerender(panel(branchMedia, [{ id: 'tip', appendTo: () => document.body }]));
+      expect((await hover()).parentElement).toBe(mediaDest);
+
+      const chart = echarts.getInstanceByDom(plot)!;
+      act(() => chart.resize({ width: 200, height: CHART_HEIGHT }));
+      rerender(panel(branchMedia, [{ id: 'tip', appendTo: () => dest }]));
+      expect((await hover()).parentElement).toBe(dest);
+    } finally {
+      mediaDest.remove();
+    }
+  });
+
+  it('a destination changed together with a series tooltip formatter installs both (C3)', async () => {
+    const hoverText = async (text: string) => {
+      const chart = state.charts[0]!;
+      await waitFor(() => {
+        const [x, y] = chart.convertToPixel('grid', BAR_POINT);
+        expect(chart.getZr().findHover(x!, y!).target).toBeDefined();
+      });
+      const [x, y] = chart.convertToPixel('grid', BAR_POINT);
+      act(() => { chart.getZr().handler.dispatch('mousemove', { zrX: x, zrY: y, offsetX: x, offsetY: y }); });
+      let shown: HTMLElement | null = null;
+      await waitFor(() => {
+        shown = [...document.body.querySelectorAll<HTMLElement>('div')].find(node => node.childElementCount === 0 && node.textContent === text) ?? null;
+        expect(shown).not.toBeNull();
+      });
+      return shown!;
+    };
+    const withSeriesTip = (text: string, appendTo: () => HTMLElement) => (
+      <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+        <EChartImpl
+          ariaLabel="Chart"
+          option={{
+            animation: false,
+            xAxis: { type: 'category', data: ['a'] },
+            yAxis: {},
+            tooltip: [{ id: 'tip', appendTo }],
+            series: [{ type: 'bar', data: [3], tooltip: { formatter: () => text } }],
+          }}
+        />
+      </DeclaredQueryPanelContext.Provider>
+    );
+    const { rerender } = render(withSeriesTip('old-series-tip', () => dest));
+    await screen.findByRole('img', { name: 'Chart' });
+    expect((await hoverText('old-series-tip')).parentElement).toBe(dest);
+
+    rerender(withSeriesTip('new-series-tip', () => document.body));
+    expect((await hoverText('new-series-tip')).parentElement).toBe(document.body);
+  });
+
+  it('skips setOption without throwing on an equal drawing with a stable cyclic opaque payload (C4)', async () => {
+    const canvas = document.createElement('canvas') as HTMLCanvasElement & { self?: unknown };
+    canvas.self = canvas;
+    const withGraphic: Build = () => ({ graphic: [{ type: 'image', style: { image: canvas } }] });
+    const { rerender, plot } = mount(withGraphic, [{}]);
+    const chart = echarts.getInstanceByDom(plot)!;
+    const setOption = vi.spyOn(chart, 'setOption');
+
+    expect(() => rerender(panel(withGraphic, [{}]))).not.toThrow();
+    expect(setOption).not.toHaveBeenCalled();
+  });
+
+  it('appendToBody: false alone is not a destination override and clears nothing (C5)', async () => {
+    const zoom: Build = () => ({ dataZoom: [{ type: 'inside', start: 10, end: 90 }] });
+    const { rerender, plot } = mount(zoom, []);
+    const chart = echarts.getInstanceByDom(plot)!;
+    const setOption = vi.spyOn(chart, 'setOption');
+
+    rerender(panel(zoom, [{ id: 'tip', appendToBody: false }]));
+
+    expect(setOption).toHaveBeenCalledTimes(2);
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
+  });
 });
