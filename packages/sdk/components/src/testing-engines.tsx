@@ -12,6 +12,7 @@ export function mockEchartsCanvas(): CanvasProbe {
   const probe: CanvasProbe = { init: vi.fn(), dispose: vi.fn(), options: [] };
   vi.doMock('echarts/core', () => ({
     use: vi.fn(),
+    registerAction: vi.fn(),
     init: (...args: unknown[]) => {
       probe.init(...args);
       return { setOption: (option: unknown) => probe.options.push(option), on: vi.fn(), off: vi.fn(), dispose: probe.dispose, resize: vi.fn(), dispatchAction: vi.fn(), getWidth: () => 800, getHeight: () => 300, getModel: () => ({ getComponent: () => null }) };
