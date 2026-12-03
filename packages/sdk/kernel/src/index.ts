@@ -17,7 +17,7 @@ export { customGroupItemId, customGroupMembers, customGroupReadState, expandCust
 export type { ExpandCustomGroupsInput, ExpandCustomGroupsResult } from './saved-view/expand-custom-groups';
 export type { DiagnoseCode, DiagnoseContext, DiagnoseReason, Migration, SavedViewDiagnosis } from './saved-view';
 export { useMenuAction, type MenuActionState } from './query/action';
-export { classifyProtectedRead, stepCursorPaging, useCursorPaging, useProtectedRead, type CursorPaging, type CursorPagingEvent, type CursorPagingState, type ProtectedRead, type ProtectedReadOptions } from './query/cursor-paging';
+export { useCursorPaging, useProtectedCursorRead, type CursorPaging, type CursorPagingOptions, type ProtectedCursorRead, type ProtectedCursorReadOptions } from './query/cursor-paging';
 export { useEndpointRefreshEpoch, useEntityAudit, useEntityQuery, useMenuFetch, useMenuQuery, usePlatformQuery, type AuditMore, type AuditMoreError, type AuditMoreLast, type AuditMoreStatus, type MenuFetch, type MenuQueryOptions, type MenuQueryState, type PlatformQueryOptions, type QueryState, type QueryStatus, type RequestState } from './query/query';
 export {
   CONTEXT_LABELS, CUSTOM_GROUP_LABELS, createRegistry, isBoardPath, PAGE_TYPE_LABELS, pathFor, routeParamNames, RegistryError,

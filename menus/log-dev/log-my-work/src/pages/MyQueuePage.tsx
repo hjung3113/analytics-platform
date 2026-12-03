@@ -5,7 +5,7 @@ import {
   PlatformLink,
   useCursorPaging,
   usePlatform,
-  useProtectedRead,
+  useProtectedCursorRead,
   useTimeNotation,
   type CursorPaging,
   type PageProps,
@@ -97,8 +97,8 @@ const EMPTY_RESPONSE: VfMyQueueResponse = {
  * earlier answer — including while the new read is paused offline.
  */
 function MyQueueRead({ params, paging, notice, children }: MyQueueReadProps) {
-  const read = useProtectedRead(vfMyQueue, params, paging, { empty: EMPTY_RESPONSE });
-  if (read.status === 'hidden') return null;
+  const read = useProtectedCursorRead(vfMyQueue, params, paging, { empty: EMPTY_RESPONSE });
+  if (read.status === 'denied' || read.status === 'restarting') return null;
   if (read.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{copy.loading}</p>;
   if (read.status === 'error') {
     return (
@@ -120,7 +120,7 @@ const rowId = (row: Pick<VfMyQueueRow, 'requestId' | 'itemId'>) => `${row.reques
 export default function MyQueuePage(_props: PageProps) {
   const { resolveLink } = usePlatform();
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
-  const paging = useCursorPaging(STACKS, { endpoints: [vfMyQueue.id] });
+  const paging = useCursorPaging(STACKS, { endpointIds: [vfMyQueue.id] });
   const { restart } = paging;
 
   const cursor = paging.cursor.queue;

@@ -5,7 +5,7 @@ import {
   PlatformLink,
   useCursorPaging,
   usePlatform,
-  useProtectedRead,
+  useProtectedCursorRead,
   useTimeNotation,
   type CursorPaging,
   type PageProps,
@@ -114,8 +114,8 @@ const EMPTY_RESPONSE: VfDefectsResponse = {
  * option refetches an instance's key in place.
  */
 function DefectsRead({ params, paging, notice, children }: DefectsReadProps) {
-  const read = useProtectedRead(vfDefects, params, paging, { empty: EMPTY_RESPONSE });
-  if (read.status === 'hidden') return null;
+  const read = useProtectedCursorRead(vfDefects, params, paging, { empty: EMPTY_RESPONSE });
+  if (read.status === 'denied' || read.status === 'restarting') return null;
   if (read.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{copy.loading}</p>;
   if (read.status === 'error') {
     return (
@@ -137,7 +137,7 @@ const rowId = (row: Pick<VfQueueRowBase, 'requestId' | 'itemId'>) => `${row.requ
 export default function DefectsPage(_props: PageProps) {
   const { resolveLink } = usePlatform();
   const [filters, setFilters] = useState<Filters>(initialFilters);
-  const paging = useCursorPaging(STACKS, { endpoints: [vfDefects.id] });
+  const paging = useCursorPaging(STACKS, { endpointIds: [vfDefects.id] });
   const { restart } = paging;
   const changeFilters = useCallback((change: Partial<Filters>) => {
     setFilters(current => ({ ...current, ...change }));
