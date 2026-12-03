@@ -57,6 +57,24 @@ describe('useEndpointWatchSnapshot', () => {
 });
 
 describe('useKeptAnswers.drop', () => {
+  it('matches equivalent hashed prefixes for both the scope and the exception (T10)', () => {
+    let kept!: KeptAnswers;
+    function Probe() {
+      kept = useKeptAnswers();
+      return null;
+    }
+    const adapter = testAdapter({ session: () => session });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Probe /></PlatformProvider></I18nProvider>);
+    act(() => {
+      kept.keep(['host', undefined, 'page'], 'stale');
+      kept.keep(['host', undefined, 'keep', 1], 'current');
+    });
+    expect(kept.read(['host', null, 'page'])).toBe('stale');
+    act(() => { kept.drop(['host', null], ['host', null, 'keep']); });
+    expect(kept.read(['host', null, 'page'])).toBeUndefined();
+    expect(kept.read(['host', null, 'keep', 1])).toBe('current');
+  });
+
   it('keeps the exception, sibling scopes, other reads and other generations', () => {
     let kept!: KeptAnswers;
     let engine!: ReturnType<typeof useQueryEngine>;

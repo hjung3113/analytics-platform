@@ -26,10 +26,11 @@ type PagedRowsInput<T> = {
 
 type PageResult<T> = {
   identity: string;
+  epoch: number;
   response: ApiResponse<GroupedPageResult<T>>;
 } & (
   | { source: 'local'; reader: LocalPageReader<T> }
-  | { source: 'render-cache' | 'remote' | 'retained' }
+  | { source: 'render-cache' | 'remote' }
 );
 
 function pageError(error: unknown, correlationId: string): ApiResponse<never> {
@@ -70,6 +71,10 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   const { cacheKey } = input;
   // `cacheKey` is part of the request: a new key after a write the table cannot see reads again, keeping the same Context's rows while it loads (#2380).
   const requestIdentity = JSON.stringify([contextIdentity, effectivePage, activeSorting, retryCount, groupBy, dataVersion, cacheKey ?? null, pageSize]);
+  // A recurring identity starts a new mounted request after an intervening commit.
+  const [request, setRequest] = useState({ identity: requestIdentity, epoch: 0 });
+  const epoch = request.identity === requestIdentity ? request.epoch : request.epoch + 1;
+  if (epoch !== request.epoch) setRequest({ identity: requestIdentity, epoch });
   const query: TableQuery = { page: effectivePage, pageSize, sorting: activeSorting, ...(columnFilters.length > 0 ? { filters: columnFilters } : {}), ...(groupBy ? { groupBy } : {}) };
   const kept = useKeptAnswers();
   const keptKey = (identity: string) => ['table', cacheKey, dataVersion, identity, pageSize];
@@ -78,12 +83,8 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   if (result !== null && JSON.parse(result.identity)[0] !== contextIdentity) {
     current = null;
     if (!readPage) setResult(null);
-  } else if (loadPage && result && result.identity !== requestIdentity && result.source !== 'retained') {
-    // A snapshot can recur before the intervening read answers. Keep these rows visible as a previous result.
-    current = { identity: result.identity, response: result.response, source: 'retained' };
-    setResult(current);
   }
-  if (readPage && (result?.identity !== requestIdentity || result.source !== 'local' || result.reader !== readPage)) {
+  if (readPage && (result?.identity !== requestIdentity || result.epoch !== epoch || result.source !== 'local' || result.reader !== readPage)) {
     const sequence = localRequest.sequence + 1;
     const correlationId = `${localRequest.prefix}-${sequence}`;
     let response: Kept;
@@ -93,16 +94,16 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
       // A throwing accessor has the same visible error outcome as a rejected remote load.
       response = pageError(error, correlationId);
     }
-    current = { identity: requestIdentity, response, source: 'local', reader: readPage };
+    current = { identity: requestIdentity, epoch, response, source: 'local', reader: readPage };
     setLocalRequest({ ...localRequest, sequence });
     setResult(current);
   }
   // A page already kept for this exact request appears in the same commit (#2380).
-  const needsAnswer = current?.identity !== requestIdentity || current.source === 'retained';
+  const needsAnswer = current?.identity !== requestIdentity || current.epoch !== epoch;
   const cached = cacheKey !== undefined && needsAnswer ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
   if (cached) {
     // Keep the exact page displayed now so a subsequent cache miss can retain it during refresh.
-    current = { identity: requestIdentity, response: cached, source: 'render-cache' };
+    current = { identity: requestIdentity, epoch, response: cached, source: 'render-cache' };
     setResult(current);
   }
   const loading = needsAnswer && !cached;
@@ -113,11 +114,11 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   useEffect(() => {
     if (!loadPage) return;
     // The committed request already accepted this answer, even if the cache entry has since expired.
-    if (current?.identity === requestIdentity && current.source === 'render-cache') return;
+    if (!loading && current?.source === 'render-cache') return;
     const hit = cacheKey !== undefined ? kept.read<Kept>(keptKey(requestIdentity)) : undefined;
     if (hit) {
       // A different table can publish an answer between this render and the load effect.
-      if (loading) setResult({ identity: requestIdentity, response: hit, source: 'remote' });
+      if (loading) setResult({ identity: requestIdentity, epoch, response: hit, source: 'remote' });
       return;
     }
     const controller = new AbortController();
@@ -126,13 +127,13 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
         if (controller.signal.aborted) return;
         // Only answered pages are kept: a failure is read again.
         if (cacheKey !== undefined && isAnswered(response.outcome)) kept.keep(keptKey(requestIdentity), response);
-        setResult({ identity: requestIdentity, response, source: 'remote' });
+        setResult({ identity: requestIdentity, epoch, response, source: 'remote' });
       })
       .catch(error => {
         // Only the table's own abort cancels (#186, like the Kernel #183): a menu loadPage that rejects with
         // its own DOMException('…','AbortError') (internal timeout) is an error result, never swallowed.
         if (controller.signal.aborted) return;
-        setResult({ identity: requestIdentity, response: pageError(error, clientCorrelationId()), source: 'remote' });
+        setResult({ identity: requestIdentity, epoch, response: pageError(error, clientCorrelationId()), source: 'remote' });
       });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Request identity owns refetches. Capture this render's loader and query without subscribing to their reference identity.

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
+import { useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, useMenuAction } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
@@ -106,6 +107,45 @@ describe('PlatformDataTable refreshOn', () => {
     t.rerender({ refreshOn: [list], invalidates: [other] });
     expect(screen.queryByText('late')).toBeNull();
     expect(t.loadPage).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the returning set busy when the first read answers before passive cleanup (C5)', () => {
+    type Answer = Awaited<ReturnType<TableLoadPage<Row>>>;
+    const pending: ((id: string) => void)[] = [];
+    const loadPage = vi.fn<TableLoadPage<Row>>((_query, signal) => ({
+      // Deliver before passive cleanup, without waiting for a promise microtask.
+      then(listener: (answer: Answer) => void) {
+        pending.push(id => {
+          expect(signal.aborted).toBe(false);
+          listener({ outcome: 'ok', data: { rows: [{ id, n: 0 }], total: 1 }, assessments: [], trust: null, correlationId: 'c' });
+        });
+        return { catch: () => undefined };
+      },
+    }) as unknown as Promise<Answer>);
+    function ReturningTable() {
+      const [includeOther, setIncludeOther] = useState(false);
+      useLayoutEffect(() => {
+        if (!includeOther) return;
+        pending[0]!('late');
+        setIncludeOther(false);
+      }, [includeOther]);
+      return <>
+        <button type="button" onClick={() => setIncludeOther(true)}>Watch both</button>
+        <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={row => row.id}
+          loadPage={loadPage} refreshOn={includeOther ? [list, other] : [list]} cacheKey="refresh:late-before-cleanup"
+          preferenceKey="refresh-table" pageSize={2} height={200} />
+      </>;
+    }
+    const adapter = testAdapter({ session: () => session });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><ReturningTable /></PlatformProvider></I18nProvider>);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Watch both' }));
+    expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'true');
+    expect(loadPage).toHaveBeenCalledTimes(3);
+    act(() => { pending[2]!('again'); });
+    expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByText('again')).toBeTruthy();
+    expect(screen.queryByText('late')).toBeNull();
   });
 
   it('does not revive the earlier set when its delayed answer would still be kept (T4)', async () => {

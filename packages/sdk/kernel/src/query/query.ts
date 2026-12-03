@@ -541,7 +541,7 @@ export type KeptAnswers = {
   /** The answer kept under `key` in this session generation, or `undefined`. */
   read: <T>(key: readonly unknown[]) => T | undefined;
   keep: <T>(key: readonly unknown[], value: T) => void;
-  /** Removes every answer kept under `scope` (a key prefix) in this session generation, except those under `except`. */
+  /** Removes this session generation's answers under `scope`, preserving those under `except`. Prefixes match by the engine's hashed identity. */
   drop: (scope: readonly unknown[], except: readonly unknown[]) => void;
 };
 
@@ -563,8 +563,9 @@ export function useKeptAnswers(): KeptAnswers {
       const scopeHash = jsonHash(scopeKey);
       const exceptHash = jsonHash(exceptKey);
       client.removeQueries({
-        queryKey: scopeKey,
-        predicate: query => jsonHash(query.queryKey.slice(0, scopeKey.length)) === scopeHash
+        // TanStack's queryKey filter can reject prefixes with the same hash (for example, undefined and null).
+        predicate: query => query.queryKey[0] === 'kept' && query.queryKey[1] === gen
+          && jsonHash(query.queryKey.slice(0, scopeKey.length)) === scopeHash
           && jsonHash(query.queryKey.slice(0, exceptKey.length)) !== exceptHash,
       });
     },
