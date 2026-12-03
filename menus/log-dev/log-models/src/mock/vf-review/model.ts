@@ -1,4 +1,4 @@
-import { MockActionInvalid, MockRequestError, type RoleId } from '@ap/mock-server';
+import { MockActionInvalid, mockDigest as mockDigestOf, MockRequestError, type RoleId } from '@ap/mock-server';
 import {
   isUuid, isVfItemId, VF_BINDING_KEYS, VF_EXCEPTIONS, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
   type VfFollowup, type VfFrozenDecision, type VfReview, type VfRow,
@@ -30,12 +30,8 @@ const binding: VfBinding = {
   membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
 };
 
-// Synthetic equality token for mock projections. Requests to the server use the server's SHA-256.
-function mockDigest(value: unknown): string {
-  let hash = 2166136261;
-  for (const char of JSON.stringify(value)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-  return (hash >>> 0).toString(16).padStart(64, '0');
-}
+// Synthetic equality token for mock projections, as wide as the server's SHA-256 hex. Requests to the server use the real SHA-256.
+const mockDigest = (value: unknown): string => mockDigestOf(value, 64);
 const seededDecision = (id: number, choice: VfChoice, reason: string): StoredDecision => ({
   decisionId: fixtureId(id), choice, actor: { id: fixtureId(342641), displayName: '검토자 A' },
   version: 1, recordedAt: AT, reason, digest: mockDigest(id),
