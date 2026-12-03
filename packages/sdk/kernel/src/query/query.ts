@@ -506,6 +506,34 @@ export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number 
   return useSyncExternalStore(refreshEpochs.subscribe, getSnapshot);
 }
 
+/**
+ * Internal (#3549): reads the current summed refresh epoch of `endpointIds` at call time, the same value
+ * `useEndpointRefreshEpoch` renders. A callback uses it to refuse work for a generation an invalidation already replaced.
+ */
+export function useEndpointEpochReader(endpointIds: readonly string[]): () => number {
+  const { refreshEpochs } = useHostPlatform();
+  const key = endpointIds.join('\u0000');
+  return useCallback(() => (key === '' ? [] : key.split('\u0000')).reduce((sum, id) => sum + refreshEpochs.get(id), 0), [refreshEpochs, key]);
+}
+
+/**
+ * Internal (#3549): one screen-bound menu read whose answer belongs to this hook instance and `generation` only. It uses
+ * the same request gate and identity as `useMenuQuery` (projected Context, Scope validation, session generation) and adds
+ * the instance and generation, so no other observer or earlier generation can supply its answer. `requestReady` is the gate.
+ */
+export function useIsolatedMenuRead<P, T>(spec: EndpointSpec<P, T>, params: P, generation: string): QueryState<T> & { requestReady: boolean } {
+  const platform = useHostPlatform();
+  const scopeValidationId = useScopeValidationId();
+  const queryEngine = useQueryEngine();
+  const lent = useContext(LentPanelQueryContext);
+  const instance = useId();
+  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
+  const parts = ['menu-isolated', instance, generation, spec.id, projected, lent?.instanceId ?? null,
+    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null, params] as const;
+  const state = useQueryLifecycle<T>(parts, signal => read(params, signal), ready, 0, missing, undefined, { params, requestReady: ready });
+  return { ...state, requestReady: ready };
+}
+
 /** Answers a component keeps for its own caller-driven reads (`useKeptAnswers`). */
 export type KeptAnswers = {
   /** The answer kept under `key` in this session generation, or `undefined`. */
