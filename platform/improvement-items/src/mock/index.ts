@@ -1,5 +1,5 @@
 /** Deterministic menu-owned fixtures; production screens never import this module. */
-import { filterRows, validateFilters, type ActionSpec, type FieldError, type PageResult } from '@ap/contracts';
+import { filterRows, isAppRelativePath, validateFilters, type ActionSpec, type FieldError, type PageResult } from '@ap/contracts';
 import { USERS, MockActionInvalid, MockRequestError, defineMockAction, defineMockEndpoint, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
 import { FORWARD, QUEST_QUERY_MAX, QUEST_SEARCH_PAGE_SIZE_MAX, REOPEN, SORT_IDS, actionSpecs, detailEndpoint, eventsEndpoint, filterSpecs, itemCreate, itemsEndpoint, questEndpoint, questSearchEndpoint, type CreateInput, type ItemEvent, type ItemRow, type ListParams, type Quest, type QuestSearchParams, type Status, type StatusInput, type Target, type UpdateInput } from '../endpoints';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -39,18 +39,6 @@ const EFFECT_RESULTS = ['effective', 'ineffective', 'inconclusive'];
 const TARGET_KINDS = ['equipment', 'process'];
 const STATUSES = Object.keys(FORWARD) as Status[];
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
-/** Backend mirror of the server's `appRelativePath`: an app-relative, same-origin path. */
-const appRelative = (value: string): boolean => {
-  if (!value.startsWith('/') || value.startsWith('//')) return false;
-  if (value.includes('#') || value.includes('\\') || value.includes('//')) return false;
-  if (/[\u0000-\u001F\u007F]/.test(value)) return false;
-  let decoded: string;
-  try { decoded = decodeURIComponent(value); } catch { return false; }
-  if (!decoded.startsWith('/') || decoded.startsWith('//')) return false;
-  if (decoded.includes('#') || decoded.includes('\\') || decoded.includes('//')) return false;
-  if (/[\u0000-\u001F\u007F]/.test(decoded)) return false;
-  return !(decoded.split('?')[0] ?? '').includes(':');
-};
 const isDay = (v: unknown): boolean => {
   if (typeof v !== 'string') return false;
   const m = DAY.exec(v);
@@ -140,7 +128,7 @@ const compareLinkCheck = (v: unknown, path: string[]): Check => {
   if (unsafe(v)) return fieldAt(path, 'malformed');
   if (len(v) > LONG_MAX) return fieldAt(path, 'too_long');
   const text = v.trim();
-  return text === '' || appRelative(text) ? null : fieldAt(path, 'malformed');
+  return text === '' || isAppRelativePath(text) ? null : fieldAt(path, 'malformed');
 };
 const effectCheck = (v: unknown, name: string): Check => {
   if (v === undefined) return null;
