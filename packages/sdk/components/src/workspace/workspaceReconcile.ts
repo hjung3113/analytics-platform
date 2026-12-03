@@ -241,9 +241,11 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
   const placed = new Set(panelOrder(tree));
   const tabs = new Set([...incoming].filter(id => !placed.has(id)));
   tree = appendPrimaryTabs(tree, primaryId, tabs);
+  // The transition without its split arrivals: it names each row's shared row and decides whether shared heights follow lineage.
+  const settled = appendPrimaryTabs(beforeSplits, primaryId, tabs);
   const placementChanged = movedDeparture || matched.claims.size > 0;
   const match = arrivals.bottom.length > 0 || placementChanged ||
-    (!bootstrap && (affected.size > 0 || (sharedRowSizes.length > 0 && named.size !== shown.length)));
+    (!bootstrap && (affected.size > 0 || (sharedRowSizes.length > 0 && named.size !== panelOrder(settled).length)));
   const sizing = rowSizingRequests(tree, previous.mode === 'fit' ? { kind: 'fit' } : {
     kind: 'stage', before: {
       tree: previous.tree, rows: previous.rows, automatic: context.automatic,
@@ -252,7 +254,7 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
     match, tracked: placementChanged, live: previousDeclarations !== undefined, liveRows: context.liveRows,
     maximum: context.maximum, storedMaximum: MAX_STORED_ROW_PX,
     // A split only widens the row of its anchor, so each row keeps its index and the row a split extended keeps its shared height.
-    settled: topLevelRows(appendPrimaryTabs(beforeSplits, primaryId, tabs)),
+    settled: topLevelRows(settled),
   }, declarations, sharedRowSizes, keptHeights, context.unseen);
   return { tree, memory: keepAbsentPlacements(matched.memory, known, tree, tabs), sizing };
 }

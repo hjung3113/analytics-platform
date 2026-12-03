@@ -110,6 +110,25 @@ describe.each(readers)('$reader stage placement', ({ read }) => {
     expectTree(result.layout, split('column', column.sizes, group(PRIMARY), split('row', [15, 35, 50], group('x'), group('a'), group('b'))));
     expect(result.rows).toEqual([480, remembered]);
   });
+
+  it.each([
+    { change: 'R4-1 a tab that replaces a tab keeps the resized height', tabs: ['y'], rows: [480, 360] },
+    { change: '#3546 a tab that only leaves restores the remembered height', tabs: [], rows: [480, 555] },
+  ])('$change of a shared row, with or without a same-transition split', ({ tabs, rows }) => {
+    const sharedRows = [{ id: 's', panels: ['a', 'b'] }];
+    // Shared row `s` is remembered at 555 px, but its row was resized to 360 px while a split panel shared it; tab `z` took that panel's place.
+    const start: WorkspaceState = {
+      ...saved(split('column', [57.1429, 42.8571], group(PRIMARY, 'z'), split('row', [50, 50], group('a'), group('b'))), 'stack', [480, 360]),
+      sharedRowSizes: [{ id: 's', height: 555 }],
+    };
+    const control = read(start, stage([PRIMARY, 'a', 'b', ...tabs], { sharedRows }));
+    const result = read(start, stage([PRIMARY, 'a', 'b', ...tabs, 'x'], { sharedRows, panelSplits: { x: { before: 'a', share: 30 } } }));
+    const column = control.layout as Branch;
+    expectTree(column, split('column', column.sizes, group(PRIMARY, ...tabs), split('row', [50, 50], group('a'), group('b'))));
+    expect(control.rows).toEqual(rows);
+    expect(result.rows).toEqual(rows);
+    expectTree(result.layout, split('column', column.sizes, group(PRIMARY, ...tabs), split('row', [15, 35, 50], group('x'), group('a'), group('b'))));
+  });
 });
 
 it('R3-2 an automatic pair stays automatic when a same-transition split extends its shared row', () => {
