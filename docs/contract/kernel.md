@@ -684,6 +684,11 @@ You do not have access to this scope
 
 URL Context는 보안 경계가 아니며 서버가 항상 재검증한다.
 
+**보호된 커서 목록(#3549).** 서버 커서로 앞·뒤 페이지를 넘기는 보호된 목록은 `useCursorPaging(stacks, { endpoints })`와 `useProtectedRead(spec, params, paging, { empty })`로 만든다. 메뉴는 스택 이름(한 응답에 따로 넘기는 목록마다 하나), 필터, 문구와 화면을 선언한다.
+- 앞·뒤 이동, 필터 변경(`restart`), 다시 시도는 모두 새 읽기다. 메뉴는 읽기 컴포넌트를 `readKey`로 다시 마운트한다. 그래서 오프라인으로 멈춘 동안에도 이전 답을 보이지 않는다.
+- `forbidden`은 다시 시도할 때까지 목록 전체를 닫는다.
+- 첫 페이지가 아닐 때 `cursor_invalid`가 오면 모든 스택을 1페이지로 한 번 되돌리고 안내 상태를 둔다. 첫 페이지의 `cursor_invalid`와 그 밖의 실패는 같은 페이지의 오류로 둔다.
+
 ---
 
 ## 21. Saved View Contract
