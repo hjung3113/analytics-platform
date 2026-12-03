@@ -216,7 +216,7 @@ _Avoid_: 분류값을 `챔버`(단독)로 부르기 — 분류값은 ChamberType
 설비 안의 개별 챔버를 가리키는 말. 설비를 나누는 분류값인 ChamberType과 구별한다(ChamberType은 분류, Chamber는 개별 대상). Module/Slot과의 정확한 관계는 도메인 담당 확인 전이라 임시다(사용자 2026-10-27: 개별 챔버도 용어로 둔다. 화면 문구는 그대로).
 
 **EquipmentID**:
-실제 설비 한 대를 가리키는 식별자이자 사람이 부르는 이름이다. 모든 Site에 걸쳐 전역적으로 유일하며, 설비를 가리키는 키는 이것 하나다. Maker → Model → ChamberType → EquipmentID 설비 분류 계층의 최하위이며, 설비 내부 이벤트에는 이보다 세부적인 Module/Slot 단위가 있다.
+실제 설비 한 대를 가리키는 식별자이자 사람이 부르는 이름이다. 모든 Site에 걸쳐 전역적으로 유일하며, 설비를 가리키는 키는 이것 하나다. Maker → Model → ChamberType → EquipmentID 설비 분류 계층의 최하위이며, 설비 내부 이벤트에는 이보다 세부적인 Module/Slot 단위가 있다. 형식은 플랫폼 전체에서 영문·숫자 1–10자 하나다(`@ap/contracts` `EQUIPMENT_ID_PATTERN`, 소유자 2026-12-01, #3448).
 _Avoid_: 설비명, EquipmentName — EquipmentID와 별개인 설비 이름은 없다.
 
 **유효구간** (`validFrom` / `validTo`):
