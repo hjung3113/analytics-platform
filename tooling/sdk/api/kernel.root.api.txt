@@ -210,10 +210,12 @@ usePreferenceController | function | function usePreferenceController(): @ap/ker
 usePreferenceState | function | function usePreferenceState(controller: @ap/kernel#PreferenceController | null): @ap/kernel#PreferenceState
 useQueryContext | function | function useQueryContext(): @ap/contracts#GlobalContext
 useQueryDraft | function | function useQueryDraft(): @ap/kernel#QueryDraft
+useRecentLinks | function | function useRecentLinks(): readonly { at: number; href: string; menu: @ap/kernel#MenuEntry; }[]
 useRecentVisits | function | function useRecentVisits(): readonly @ap/kernel#Recent[]
 useResolvedSelection | function | function useResolvedSelection(ids: readonly string[], params?: @ap/kernel#ResolvedSelectionParams): @ap/kernel#ResolvedSelectionResult
 useSavedViewPanels | function | function useSavedViewPanels(options: { lifetime?: object; onOpen(outcome: @ap/kernel#SavedViewPanelsOutcome, viewId?: string): void; onViewIdChange?(viewId: null | string): void; saveBlocked?: @ap/contracts#Text | string | undefined; value: @ap/contracts#MenuViewPanels | null; }): void
 useSavedViewSupport | function | function useSavedViewSupport(support: @ap/contracts#SavedViewSupport): void
+useScopeValidationId | function | function useScopeValidationId(): null | number
 useSessionDraft | function | function useSessionDraft<T>(key: string, initial: T, options?: { isEqual?: (value: T, initial: T) => boolean; ready?: boolean; }): [ T, Dispatch<SetStateAction<T>>, { discard: () => void; restored: boolean; } ]
 useTimeNotation | function | function useTimeNotation(): @ap/kernel#TimeNotation
 useUnsavedGuard | function | function useUnsavedGuard(dirty: boolean, options?: @ap/kernel#UnsavedGuardOptions): void
