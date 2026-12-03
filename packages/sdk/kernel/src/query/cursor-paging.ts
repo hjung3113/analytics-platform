@@ -1,4 +1,4 @@
-import { useContext, useId, useReducer } from 'react';
+import { useContext, useId, useState } from 'react';
 import { isAnswered, type ApiResponse, type EndpointSpec } from '@ap/contracts';
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
@@ -17,14 +17,17 @@ type State<S extends string, T> = {
   notice: boolean;
 };
 
-type Event<S extends string, T> = { step: number } & (
-  | ({ type: 'bind' } & Binding<S>)
+type Intent<S extends string> = { step: number } & (
   | { type: 'next'; stack: S; cursor: string }
   | { type: 'prev'; stack: S }
-  | { type: 'denied'; response: ApiResponse<T> }
-  | { type: 'cursorInvalid' }
   | { type: 'retry' }
 );
+
+type Event<S extends string, T> = Intent<S> | ({ step: number } & (
+  | ({ type: 'bind' } & Binding<S>)
+  | { type: 'denied'; response: ApiResponse<T> }
+  | { type: 'cursorInvalid' }
+));
 
 const emptyStacks = <S extends string>(names: readonly S[]) =>
   Object.fromEntries(names.map(name => [name, [] as readonly string[]])) as Stacks<S>;
@@ -67,9 +70,9 @@ export function stepCursorPaging<S extends string, T>(state: State<S, T>, event:
 }
 
 export type ProtectedCursorListOptions<S extends string, P, T> = {
-  /** One name per independently paged list in the response. A fixed declaration. */
+  /** One name per independently paged list in the response. Changing the roster resets the list. */
   stacks: readonly S[];
-  /** Builds the request from the current cursors. Called in render; every other input is the menu's own state. */
+  /** Pure render-time builder. Include every non-cursor condition even when all cursors are undefined. */
   params: (cursor: Readonly<Record<S, string | undefined>>) => P;
   /** The data an `empty` answer without data stands for. */
   empty: T;
@@ -119,18 +122,28 @@ export function useProtectedCursorList<S extends string, P, T>(
   const { gen } = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);
   const instance = useId();
-  const epoch = useEndpointRefreshEpoch([spec.id, ...alsoInvalidatedBy]);
+  const watched = [...new Set([spec.id, ...alsoInvalidatedBy])].sort();
+  const membership = jsonHash(watched);
+  const epoch = useEndpointRefreshEpoch(watched);
+  const [watch, setWatch] = useState({ membership, epoch, revision: 0 });
+  // A sum only increases within a fixed membership. Returning to a previous set
+  // must also get a new key, even if that set's counters have never changed.
+  const watchRevision = watch.membership === membership && watch.epoch === epoch ? watch.revision : watch.revision + 1;
+  if (watchRevision !== watch.revision) setWatch({ membership, epoch, revision: watchRevision });
 
   const projected = projectMenuContext(spec, platform, { lent });
   const access = jsonHash([gen, spec.id, projected, lent?.instanceId ?? null, stacks]);
   const firstCursor = Object.fromEntries(stacks.map(name => [name, undefined])) as Record<S, string | undefined>;
   const firstParams = params(firstCursor);
   const list = jsonHash([access, firstParams]);
-  const [stored, dispatch] = useReducer(stepCursorPaging<S, T>, { access, list, stacks }, initialCursorPaging<S, T>);
+  // Only render updates the paging state. React can replay a skipped intent, but the
+  // intent queue cannot restore an earlier binding, step or denial.
+  const [stored, setStored] = useState(() => initialCursorPaging<S, T>({ access, list, stacks }));
+  const [intents, setIntents] = useState<readonly Intent<S>[]>([]);
   const binding = { type: 'bind', access, list, stacks, step: stored.step } as const;
-  // Build the key and the request from the reset stacks in this render, before React applies the dispatch.
-  const state = stepCursorPaging(stored, binding);
-  if (state !== stored) dispatch(binding);
+  const bound = stepCursorPaging(stored, binding);
+  const state = intents.reduce(stepCursorPaging<S, T>, bound);
+  if (intents.length) setIntents([]);
   const { step, denial, notice } = state;
   const paged = anyPaged(state.stacks);
   const cursor = paged
@@ -138,20 +151,21 @@ export function useProtectedCursorList<S extends string, P, T>(
     : firstCursor;
   const page = Object.fromEntries(stacks.map(name => [name, state.stacks[name].length + 1])) as Record<S, number>;
   const enabled = denial === null;
-  const query = useIsolatedMenuRead(spec, paged ? params(cursor) : firstParams, [instance, step, epoch], enabled);
+  const query = useIsolatedMenuRead(spec, paged ? params(cursor) : firstParams, [instance, step, watchRevision], enabled);
+  const enqueue = (intent: Intent<S>) => setIntents(pending => [...pending, intent]);
   const navigation = {
     cursor, page,
-    next: (stack: S, value: string) => dispatch({ type: 'next', stack, cursor: value, step }),
-    prev: (stack: S) => dispatch({ type: 'prev', stack, step }),
-    retry: () => dispatch({ type: 'retry', step }),
+    next: (stack: S, value: string) => enqueue({ type: 'next', stack, cursor: value, step }),
+    prev: (stack: S) => enqueue({ type: 'prev', stack, step }),
+    retry: () => enqueue({ type: 'retry', step }),
   };
 
-  if (denial && query.requestReady) return { ...navigation, status: 'denied', response: denial };
-  const result = classifyProtectedCursorRead(query, { ready: query.requestReady, paged, notice, empty, invalidCursorMessage });
-  if (result.status === 'denied') dispatch({ type: 'denied', response: result.response, step });
-  if (result.status === 'cursorInvalid') {
-    dispatch({ type: 'cursorInvalid', step });
-    return { ...navigation, status: 'loading' };
-  }
-  return { ...navigation, ...result };
+  const result = denial && query.requestReady
+    ? { status: 'denied', response: denial } as const
+    : classifyProtectedCursorRead(query, { ready: query.requestReady, paged, notice, empty, invalidCursorMessage });
+  let updated = state;
+  if (result.status === 'denied') updated = stepCursorPaging(state, { type: 'denied', response: result.response, step });
+  if (result.status === 'cursorInvalid') updated = stepCursorPaging(state, { type: 'cursorInvalid', step });
+  if (updated !== stored) setStored(updated);
+  return { ...navigation, ...(result.status === 'cursorInvalid' ? { status: 'loading' } as const : result) };
 }

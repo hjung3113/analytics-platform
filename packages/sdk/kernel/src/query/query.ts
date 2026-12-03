@@ -512,7 +512,7 @@ export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number 
  * the same request gate and identity as `useMenuQuery` (projected Context, Scope validation, session generation) and adds
  * the instance and generation, so no other observer or earlier generation can supply its answer. `requestReady` is the gate.
  */
-export function useIsolatedMenuRead<P, T>(spec: EndpointSpec<P, T>, params: P, generation: readonly [instance: string, step: number, epoch: number], enabled: boolean): QueryState<T> & { requestReady: boolean } {
+export function useIsolatedMenuRead<P, T>(spec: EndpointSpec<P, T>, params: P, generation: readonly [instance: string, step: number, watchRevision: number], enabled: boolean): QueryState<T> & { requestReady: boolean } {
   const platform = useHostPlatform();
   const scopeValidationId = useScopeValidationId();
   const queryEngine = useQueryEngine();

@@ -35,6 +35,7 @@ describe('cursor paging reducer', () => {
     { type: 'retry' },
     { type: 'denied', response: forbidden },
     { type: 'cursorInvalid' },
+    { type: 'bind', access: 'scope-b', list: 'filter-b', stacks },
   ] as const)('G3 rejects stale and future $type events', event => {
     for (const step of [1, 3]) {
       expect(reduce(bothPaged, { ...event, step })).toBe(bothPaged);
