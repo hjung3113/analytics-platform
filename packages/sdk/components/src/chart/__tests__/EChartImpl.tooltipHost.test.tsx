@@ -428,4 +428,137 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     expect(setOption).toHaveBeenCalledTimes(2);
     expect((await hover()).parentElement).toBe(plot.nextElementSibling);
   });
+
+  it('T1 moves the tooltip under media without setOption or a datazoom event', async () => {
+    const { rerender, plot } = mount(withMedia, { id: 'tip', appendTo: dest });
+    const chart = echarts.getInstanceByDom(plot)!;
+    const setOption = vi.spyOn(chart, 'setOption');
+    const datazoom = vi.fn();
+    chart.on('datazoom', datazoom);
+    expect((await hover()).parentElement).toBe(dest);
+
+    rerender(panel(withMedia, { id: 'tip' }));
+
+    expect(setOption).not.toHaveBeenCalled();
+    expect(datazoom).not.toHaveBeenCalled();
+    const host = plot.nextElementSibling!;
+    expect((await hover()).parentElement).toBe(host);
+    expect(host.childElementCount).toBe(1);
+    expect(dest.childElementCount).toBe(0);
+    expect(chart.getOption().tooltip).toHaveLength(1);
+  });
+
+  const mixedRangeZoom: Build = () => ({
+    xAxis: { type: 'value', min: 0, max: 100 },
+    series: [{ type: 'bar', data: [[35, 3]] }],
+    dataZoom: [{ type: 'inside', rangeMode: ['value', 'percent'] }],
+  });
+
+  it('T2 keeps an unset value bound and its range mode under media', () => {
+    const withBound: Build = tooltip => ({
+      ...mixedRangeZoom(tooltip),
+      media: [{ query: { minWidth: 1 }, option: { dataZoom: [{ startValue: 20, end: 90 }] } }],
+    });
+    const { rerender, plot } = mount(withBound, { id: 'tip', appendTo: dest });
+    const chart = echarts.getInstanceByDom(plot)!;
+    const liveZoom = () => (chart.getOption().dataZoom as unknown[])[0];
+    const zoomModel = () => (chart as unknown as {
+      getModel: () => {
+        getComponent: (type: string) => { getRangePropMode: () => string[]; settledOption: Record<string, unknown> };
+      };
+    }).getModel().getComponent('dataZoom');
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
+    act(() => chart.dispatchAction({ type: 'dataZoom', end: 50 }));
+    const model = zoomModel();
+    const settled = { ...model.settledOption };
+    expect(liveZoom()).toMatchObject({ start: 0, end: 50 });
+    expect(model.getRangePropMode()).toEqual(['value', 'percent']);
+
+    rerender(panel(withBound, { id: 'tip' }));
+
+    expect(liveZoom()).toMatchObject({ start: 0, end: 50 });
+    expect(zoomModel()).toBe(model);
+    expect(zoomModel().getRangePropMode()).toEqual(['value', 'percent']);
+    expect(zoomModel().settledOption).toEqual(settled);
+  });
+
+  it('T3 keeps the live percent window when rangeMode is configured without media', () => {
+    const { rerender, plot } = mount(mixedRangeZoom, { id: 'tip', appendTo: dest });
+    const chart = echarts.getInstanceByDom(plot)!;
+    const liveZoom = () => (chart.getOption().dataZoom as unknown[])[0];
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
+    expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
+
+    rerender(panel(mixedRangeZoom, { id: 'tip' }));
+
+    expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
+  });
+
+  it('T4 an anonymous media tooltip patch inherits the new root destination', async () => {
+    const withConfine: Build = () => ({
+      media: [{ query: { minWidth: 1 }, option: { tooltip: { confine: true } } }],
+    });
+    const { rerender, plot } = mount(withConfine, { id: 'tip', appendTo: dest });
+    const chart = echarts.getInstanceByDom(plot)!;
+    expect((await hover()).parentElement).toBe(dest);
+
+    rerender(panel(withConfine, { id: 'tip' }));
+
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
+    expect(chart.getOption().tooltip).toMatchObject([{ confine: true }]);
+  });
+
+  it('T5 a later matching media branch without a tooltip keeps the earlier branch destination', async () => {
+    const overlapping: Build = () => ({
+      media: [
+        { query: { minWidth: 1 }, option: { tooltip: { id: 'tip', appendTo: '#tooltip-dest' } } },
+        { query: { minHeight: 1 }, option: {} },
+      ],
+    });
+    const { rerender } = mount(overlapping, { id: 'tip', appendTo: 'body' });
+    expect((await hover()).parentElement).toBe(dest);
+
+    rerender(panel(overlapping, { id: 'tip' }));
+
+    expect((await hover()).parentElement).toBe(dest);
+  });
+
+  it('T6 an explicit false with a stable destination keeps the media chart and live zoom', async () => {
+    const { rerender, plot } = mount(withMedia, { id: 'tip', appendTo: dest });
+    const chart = echarts.getInstanceByDom(plot)!;
+    const liveZoom = () => (chart.getOption().dataZoom as unknown[])[0];
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
+    expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
+    expect((await hover()).parentElement).toBe(dest);
+    const setOption = vi.spyOn(chart, 'setOption');
+    const dispatch = vi.spyOn(chart, 'dispatchAction');
+
+    rerender(panel(withMedia, { id: 'tip', appendTo: dest, appendToBody: false }));
+
+    expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
+    expect(setOption).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect((await hover()).parentElement).toBe(dest);
+  });
+
+  it('T7 returns the tooltip from the body to the sibling host when appendToBody is omitted', async () => {
+    const { rerender, plot } = mount(withMedia, [{ id: 'tip', appendToBody: true }]);
+    expect((await hover()).parentElement).toBe(document.body);
+
+    rerender(panel(withMedia, [{ id: 'tip' }]));
+
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
+  });
+
+  it('T8 installs the new root formatter at the new destination', async () => {
+    const { rerender, plot } = mount(withMedia, { id: 'tip', appendTo: dest });
+    const chart = echarts.getInstanceByDom(plot)!;
+    expect((await hover()).parentElement).toBe(dest);
+
+    rerender(panel(withMedia, { id: 'tip', formatter: () => 'new root tooltip' }));
+    act(() => chart.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 0 }));
+
+    await waitFor(() => expect(plot.nextElementSibling).toHaveTextContent('new root tooltip'));
+    expect(dest.childElementCount).toBe(0);
+  });
 });

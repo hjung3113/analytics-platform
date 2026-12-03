@@ -15,6 +15,16 @@ import { CHART_ECHARTS_GEOMETRY, CHART_HEIGHTS, chartAxisTextStyle, chartMarkFon
 
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
+const MOVE_TOOLTIP = 'moveTooltipDestination';
+echarts.registerAction({ type: MOVE_TOOLTIP, update: 'prepareAndUpdate' }, (payload, ecModel) => {
+  // Like ECharts' changeMagicType, merge directly into the live model to bypass preprocessors and media replay.
+  ecModel.mergeOption({ tooltip: payload.tooltip });
+  ecModel.eachComponent('tooltip', model => {
+    // TooltipView.init chooses the HTML parent, so prepareAndUpdate must replace the view even when the id matches.
+    model.__requireNewView = true;
+  });
+});
+
 /** One option node: a global `animation` flag plus a series array or a single series object. */
 type AnimationOption = { animation?: boolean; series?: unknown };
 
@@ -185,93 +195,26 @@ function withoutTooltipDestinations(option: EChartsCoreOption): EChartsCoreOptio
   return { ...option, tooltip: Array.isArray(tooltip) ? tooltip.map(stripDestination) : stripDestination(tooltip) };
 }
 
-type LiveZoomRange = { start?: unknown; startValue?: unknown; end?: unknown; endValue?: unknown };
-type LiveZoomModel = {
-  componentIndex: number;
-  settledOption?: LiveZoomRange;
-  getRangePropMode?: () => ['percent' | 'value', 'percent' | 'value'];
-  setRawRange?: (opt: LiveZoomRange) => void;
-};
-
-/** Narrow, runtime-checked seam over ECharts' private `getModel().eachComponent('dataZoom')` (ECharts 6.x). */
-function liveDataZoomModels(instance: ECharts): LiveZoomModel[] {
-  const runtime = instance as unknown as {
-    getModel?: () => { eachComponent?: (mainType: string, cb: (model: LiveZoomModel) => void) => void };
-  };
-  const model = runtime.getModel?.();
-  if (typeof model?.eachComponent !== 'function') return [];
-  const models: LiveZoomModel[] = [];
-  model.eachComponent('dataZoom', dz => {
-    if (
-      dz
-      && typeof dz.componentIndex === 'number'
-      && typeof dz.getRangePropMode === 'function'
-      && typeof dz.setRawRange === 'function'
-      && dz.settledOption
-      && typeof dz.settledOption === 'object'
-    ) {
-      models.push(dz);
-    }
-  });
-  return models;
+function rootTooltipIsWhole(option: EChartsCoreOption): boolean {
+  return option.baseOption === undefined
+    && !(Array.isArray(option.media) && option.media.some(entry => entry?.option?.tooltip !== undefined));
 }
 
-function snapshotLiveZooms(instance: ECharts): Map<number, LiveZoomRange> {
-  const snapshot = new Map<number, LiveZoomRange>();
-  for (const dz of liveDataZoomModels(instance)) {
-    const [startMode, endMode] = dz.getRangePropMode!();
-    const settled = dz.settledOption!;
-    snapshot.set(dz.componentIndex, {
-      ...(startMode === 'value' ? { startValue: settled.startValue } : { start: settled.start }),
-      ...(endMode === 'value' ? { endValue: settled.endValue } : { end: settled.end }),
-    });
-  }
-  return snapshot;
-}
-
-function restoreLiveZooms(instance: ECharts, snapshot: Map<number, LiveZoomRange>): void {
-  if (snapshot.size === 0) return;
-  let restored = false;
-  for (const dz of liveDataZoomModels(instance)) {
-    const range = snapshot.get(dz.componentIndex);
-    if (!range) continue;
-    dz.setRawRange!(range);
-    restored = true;
-  }
-  if (restored) instance.dispatchAction({ type: 'dataZoom', batch: [] }, { silent: true });
+function moveTooltip(instance: ECharts, tooltip: unknown): void {
+  // The model merge keeps absent keys, so an omitted appendToBody must switch a previous true back off.
+  const withExplicitBody = (entry: unknown) => (
+    isOptionObject(entry) ? { ...entry, appendToBody: entry.appendToBody === true } : entry
+  );
+  instance.dispatchAction({
+    type: MOVE_TOOLTIP,
+    escapeConnect: true,
+    tooltip: Array.isArray(tooltip) ? tooltip.map(withExplicitBody) : withExplicitBody(tooltip),
+  }, { silent: true });
 }
 
 /** A matching id reuses the tooltip view under replaceMerge. The HTML tooltip selects its parent only on init. */
 function clearTooltip(instance: ECharts): void {
   instance.setOption({ tooltip: [] }, { replaceMerge: ['tooltip'], silent: true, lazyUpdate: true });
-}
-
-/**
- * Installs the caller's new tooltip on the live chart. The HTML tooltip picks its parent when its view is created, and under
- * replaceMerge a matching id merges into the existing model (no new view), so the old tooltip is cleared first. Every `setOption`
- * also re-applies the matching media branches (`OptionManager.mountOption` clears the current indices; `Global._resetOption`
- * merges each branch after the base option under the same replace-merge list). Under `media`, the clear step clears through
- * temporary branches too, and the install carries the root tooltip only through branches that omit `tooltip` while preserving
- * branch-specific tooltip overrides so the effective option reaches `TooltipView.init`. The caller's `media` list is then
- * restored by a plain merge, and live dataZoom models have their settled inputs and per-bound range modes restored directly.
- */
-function replayTooltip(instance: ECharts, next: EChartsCoreOption): void {
-  if (!Array.isArray(next.media)) {
-    clearTooltip(instance);
-    instance.setOption({ tooltip: next.tooltip }, { replaceMerge: ['tooltip'] });
-    return;
-  }
-  const liveZooms = snapshotLiveZooms(instance);
-  const clearedMedia = next.media.map(entry => ({ ...entry, option: { ...entry.option, tooltip: [] } }));
-  instance.setOption({ tooltip: [], media: clearedMedia }, { replaceMerge: ['tooltip'], silent: true, lazyUpdate: true });
-  const installMedia = next.media.map(entry => (
-    entry.option?.tooltip === undefined
-      ? { ...entry, option: { ...entry.option, tooltip: next.tooltip } }
-      : entry
-  ));
-  instance.setOption({ tooltip: next.tooltip, media: installMedia }, { replaceMerge: ['tooltip'] });
-  instance.setOption({ media: next.media }, { silent: true });
-  restoreLiveZooms(instance, liveZooms);
 }
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
@@ -358,14 +301,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       return;
     }
     const destinationChanged = previous !== null && tooltipDestinationChanged(previous.source, option);
-    if (inDeclaredPanel && previous !== null && previous.lang === lang) {
-      const sameChart = destinationChanged
-        ? sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))
-          && sameDrawing(withoutRootTooltip(previous.source), withoutRootTooltip(option), { compareFunctions: true })
-        : sameDrawing(previous.resolved, next);
-      if (sameChart) {
-        // Replay only the tooltip so a new destination cannot reset the live zoom or replace the series.
-        if (destinationChanged) replayTooltip(instance, next);
+    if (
+      inDeclaredPanel && previous !== null && previous.lang === lang
+      && sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))
+    ) {
+      const canMove = destinationChanged && rootTooltipIsWhole(next)
+        && sameDrawing(withoutRootTooltip(previous.source), withoutRootTooltip(option), { compareFunctions: true });
+      if (!destinationChanged || canMove) {
+        if (canMove) moveTooltip(instance, next.tooltip);
         applied.current = { source: option, resolved: next, lang };
         return;
       }
