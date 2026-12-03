@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { VF_DIGEST_PATTERN, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '@ap/feature-shared';
+import { VF_DIGEST_PATTERN, VF_REVIEW_KINDS, VF_REVIEW_STATES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import { UUID_REGEX } from '../../../lib/http-headers.js';
@@ -93,8 +93,8 @@ export const vfArtifactRefField = z.object({
 const reviewItem = z.object({
   itemId: vfItemIdField,
   itemKind: z.enum(['single', 'group']),
-  reviewKind: z.enum(['defect_candidate', 'review_candidate']),
-  reviewState: z.enum(['decidable', 'hold']),
+  reviewKind: z.enum(VF_REVIEW_KINDS),
+  reviewState: z.enum(VF_REVIEW_STATES),
   holdReasonCode: identifier.optional(),
   candidateReasonCode: identifier.optional(),
   checkIds: boundedArray(identifier, CHECK_LIMIT, { min: 1 }),

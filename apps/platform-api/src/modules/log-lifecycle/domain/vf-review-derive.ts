@@ -1,3 +1,5 @@
+import type { VfApplyState, VfReviewException, VfWaitingReason } from '@ap/feature-shared';
+
 import { applicableVfDecision, sameVfReviewBinding, vfDecisionSetDigest, type VfFrozenDecision } from './vf-followup.js';
 import type { VfDecisionInput } from './vf-item-decision.js';
 import type { VfReviewItem } from './vf-review-snapshot.js';
@@ -9,10 +11,8 @@ type ClassifiedItem = Item | (Omit<Item, 'reviewState'> & { reviewState: 'missin
 type Decision = NonNullable<Parameters<typeof applicableVfDecision>[2]> & Pick<VfDecisionInput, 'choice'>;
 type RoundState = 'open' | 'closed';
 type ApplyExclusionReason = 'missing' | 'hold' | 'stale' | 'pending';
-type ApplyState = 'unapplied' | 'applied' | 'changed';
-type WaitingReason = 'undecided' | 'binding_changed';
-export const VF_REVIEW_EXCEPTIONS = ['stale', 'hold', 'missing'] as const;
-export type VfReviewException = typeof VF_REVIEW_EXCEPTIONS[number];
+type ApplyState = VfApplyState;
+type WaitingReason = VfWaitingReason;
 
 type LastApply = { verdictRevision: string; decisionSetDigest: string | null; frozenDecisions: readonly VfFrozenDecision[] | null };
 

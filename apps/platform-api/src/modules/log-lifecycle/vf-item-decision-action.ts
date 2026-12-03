@@ -1,3 +1,5 @@
+import type { VfDecisionConflictCode } from '@ap/feature-shared';
+
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
@@ -60,7 +62,7 @@ export function vfItemDecisionAction({ checkService }: { checkService: CheckServ
         // Use the predecessor from the saved submission, which may no longer be current.
         if (saved.actorId !== actorId || saved.decisionVersion !== expectedVersion + 1 ||
           saved.decisionDigest !== vfDecisionDigest(input, { decisionId, actorId, previousDecisionId: saved.previousDecisionId })) {
-          throw invalid('idempotencyKey', 'decision_id_reused');
+          throw invalid('idempotencyKey', 'decision_id_reused' satisfies VfDecisionConflictCode);
         }
         return { data: saved.receipt, version: null };
       }

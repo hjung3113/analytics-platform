@@ -1,14 +1,19 @@
-import { VF_ITEM_DECISION_CHOICES } from '@ap/feature-shared';
+import {
+  VF_DECISION_CONFLICT_CODES, VF_ITEM_DECISION_CHOICES, VF_REVIEW_EXCEPTIONS,
+  type VfApplyState, type VfDecisionConflictCode, type VfReviewKind, type VfReviewState, type VfWaitingReason,
+} from '@ap/feature-shared';
 
-export const VF_EXCEPTIONS = ['stale', 'hold', 'missing'] as const;
+/** The server's exception chips (`VF_REVIEW_EXCEPTIONS`, shared with its request schema). */
+export const VF_EXCEPTIONS = VF_REVIEW_EXCEPTIONS;
 export type VfException = typeof VF_EXCEPTIONS[number];
 export type VfFilter = 'all' | 'pending';
 export type VfTarget = { roundId: string; requestId: string; attemptId: string };
 /** The server's decision choices (`VF_ITEM_DECISION_CHOICES`, shared with its schema and audit log); never a second list. */
 export const VF_CHOICES = VF_ITEM_DECISION_CHOICES;
 export type VfChoice = typeof VF_CHOICES[number];
-export const VF_CONFLICT_CODES = ['decision_id_reused', 'item_not_decidable', 'binding_stale', 'supersedes_mismatch'] as const;
-export type VfConflictCode = typeof VF_CONFLICT_CODES[number];
+/** The server's item-decision conflict codes (`VF_DECISION_CONFLICT_CODES`). */
+export const VF_CONFLICT_CODES = VF_DECISION_CONFLICT_CODES;
+export type VfConflictCode = VfDecisionConflictCode;
 /** A memory-only draft, held by the Round's VF write controller for one generation (K6). */
 export type VfDraft = { choice: VfChoice | ''; reason: string; baseVersion: number; baseBinding: VfBinding | null; conflict?: VfConflictCode | undefined };
 export type VfDecision = { decisionId: string; choice: VfChoice; actor: { id: string; displayName: string }; recordedAt: string; version: number };
@@ -18,12 +23,12 @@ export type VfBinding = {
 export type VfReference = {
   artifactId: string; sha256: string; mediaType: string; locator: string; contentClass: 'internal' | 'synthetic'; lineRange?: { start: number; end: number };
 };
-type Classification = { itemId: string; itemKind: 'single' | 'group'; reviewKind: 'defect_candidate' | 'review_candidate' };
+type Classification = { itemId: string; itemKind: 'single' | 'group'; reviewKind: VfReviewKind };
 export type VfRow = VfTarget & Classification & {
   projectId: string; modelId: string; modelCode: string; softwareLabel: string | null; roundSeq: number;
-  reviewState: 'decidable' | 'hold' | 'missing'; stale: boolean; pending: boolean; waitingReason: 'undecided' | 'binding_changed' | null;
+  reviewState: VfReviewState | 'missing'; stale: boolean; pending: boolean; waitingReason: VfWaitingReason | null;
   currentDecision: VfDecision | null; previousDecision: VfDecision | null; decisionVersion: number; validationIssueId: string | null;
-  confirmedDefect: boolean; staleReconfirmEligible: boolean; applyState: 'unapplied' | 'applied' | 'changed';
+  confirmedDefect: boolean; staleReconfirmEligible: boolean; applyState: VfApplyState;
 };
 export type VfDetail = VfRow & {
   binding: VfBinding; reason: string | null; holdReasonCode?: string | null; candidateReasonCode?: string | null;
