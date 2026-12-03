@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { movePanel } from '../../dock/commands';
 import type { DockNode } from '../../dock/schema';
+import { isValidDockTree } from '../../dock/schema';
 import { normalizeWorkspaceState, rememberPlacement, updateWorkspacePanels, type WorkspaceSpec, type WorkspaceState } from '../workspaceState';
+import { hasAutomaticRows, measureWorkspaceRows } from '../workspaceState';
 import { readWorkspaceState, writeWorkspaceState } from '../workspaceStorage';
 
 type Branch = Extract<DockNode, { type: 'branch' }>;
@@ -69,5 +71,59 @@ describe.each(readers)('$reader stage placement', ({ read }) => {
       expectTree(back.layout, moved.layout);
       expect(back.rows).toEqual(mode === 'stack' ? [480] : undefined);
     });
+
+    it('R3-1 restores a moved panel at its tiny share after a resize left its recipient under the minimum share', () => {
+      const ids = [PRIMARY, 'd', 'z'];
+      const tiny = 1e-20;
+      const start: WorkspaceState = {
+        ...saved(split('row', [40, tiny, 60], group(PRIMARY), group('d'), group('z')), mode, [480]), movedPanels: { d: PRIMARY },
+      };
+      expect(isValidDockTree(start.layout, ids)).toBe(true);
+      const away = read(start, stage([PRIMARY, 'z']));
+      expectTree(away.layout, split('row', [40, 60], group(PRIMARY), group('z')));
+      // The recipient `trend` now holds less than the 0.01-point minimum, so the whole debit falls to `z`.
+      const resized = { ...away, layout: split('row', [0.005, 99.995], group(PRIMARY), group('z')) };
+      const back = read(resized, stage(ids));
+      expect(isValidDockTree(back.layout, ids)).toBe(true);
+      expectTree(back.layout, split('row', [0.005, tiny, 99.995], group(PRIMARY), group('d'), group('z')));
+      expect((back.layout as Branch).sizes[1]).toBe(tiny);
+      expect(back.rows).toEqual(mode === 'stack' ? [480] : undefined);
+    });
   });
+
+  it('R3-2 a shared row that a same-transition split extends keeps its remembered stack height', () => {
+    const sharedRows = [{ id: 's', panels: ['a', 'b'] }];
+    const remembered = 555;
+    // `b` alone held shared row `s` at 555 px; the next stage declares `a` below instead, where it opens at 360 px.
+    const alone: WorkspaceState = {
+      ...saved(split('column', [46.3768, 53.6232], group(PRIMARY), group('b')), 'stack', [480, remembered]),
+      sharedRowSizes: [{ id: 's', height: remembered }],
+    };
+    const below = read(alone, { ...stage([PRIMARY, 'a']), below: ['a'] });
+    expect(below.rows).toEqual([480, 360]);
+    expect(below.sharedRowSizes).toEqual([{ id: 's', height: remembered }]);
+    const control = read(below, stage([PRIMARY, 'a', 'b'], { sharedRows }));
+    const result = read(below, stage([PRIMARY, 'a', 'b', 'x'], { sharedRows, panelSplits: { x: { before: 'a', share: 30 } } }));
+    const column = control.layout as Branch;
+    expectTree(column, split('column', column.sizes, group(PRIMARY), split('row', [50, 50], group('a'), group('b'))));
+    expect(control.rows).toEqual([480, remembered]);
+    expectTree(result.layout, split('column', column.sizes, group(PRIMARY), split('row', [15, 35, 50], group('x'), group('a'), group('b'))));
+    expect(result.rows).toEqual([480, remembered]);
+  });
+});
+
+it('R3-2 an automatic pair stays automatic when a same-transition split extends its shared row', () => {
+  const sharedRows = [{ id: 's', panels: ['a', 'b'] }];
+  const env = { minimum: () => 200, maximum: 2000, baseline: 700, oneRow: 700 };
+  const unmeasured: WorkspaceState = { v: 1, preset: 'base', hidden: [], layout: split('column', [50, 50], group(PRIMARY), group('a')), mode: 'stack' };
+  // Automatic heights are local to the mount, so only the live reader carries them.
+  const pair = measureWorkspaceRows(unmeasured, env, [], sharedRows);
+  expect(hasAutomaticRows(pair)).toBe(true);
+  const control = updateWorkspacePanels(pair, stage([PRIMARY, 'a', 'b'], { sharedRows }), []);
+  const result = updateWorkspacePanels(pair, stage([PRIMARY, 'a', 'b', 'x'], { sharedRows, panelSplits: { x: { before: 'a', share: 30 } } }), []);
+  expect(hasAutomaticRows(control)).toBe(true);
+  expect(hasAutomaticRows(result)).toBe(true);
+  expect(result.rows).toEqual(pair.rows);
+  expect(result.rows).toEqual(control.rows);
+  expectTree(result.layout, split('column', (control.layout as Branch).sizes, group(PRIMARY), split('row', [15, 35, 50], group('x'), group('a'), group('b'))));
 });

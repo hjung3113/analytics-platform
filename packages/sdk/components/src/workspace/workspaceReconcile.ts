@@ -236,6 +236,7 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
     });
   }
   // A split joins its anchor only after shared membership is settled, so it cannot turn a changing shared row into a mixed one.
+  const beforeSplits = tree;
   tree = emitSplits(tree, arrivals.splits);
   const placed = new Set(panelOrder(tree));
   const tabs = new Set([...incoming].filter(id => !placed.has(id)));
@@ -250,6 +251,8 @@ function reconcileStage({ previousDeclarations, previous, departing, returning, 
     },
     match, tracked: placementChanged, live: previousDeclarations !== undefined, liveRows: context.liveRows,
     maximum: context.maximum, storedMaximum: MAX_STORED_ROW_PX,
+    // A split only widens the row of its anchor, so each row keeps its index and the row a split extended keeps its shared height.
+    settled: topLevelRows(appendPrimaryTabs(beforeSplits, primaryId, tabs)),
   }, declarations, sharedRowSizes, keptHeights, context.unseen);
   return { tree, memory: keepAbsentPlacements(matched.memory, known, tree, tabs), sizing };
 }

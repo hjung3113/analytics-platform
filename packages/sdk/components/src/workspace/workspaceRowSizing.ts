@@ -15,7 +15,11 @@ type RowProjection = { tree: DockNode; nodes: readonly DockNode[]; companion?: C
 // The event describes the sizing inputs common to the finalized rows.
 type SizingEvent =
   | { kind: 'fit' }
-  | { kind: 'stage'; before: RowHistory; match: boolean; tracked: boolean; live: boolean; liveRows?: readonly number[]; maximum: number; storedMaximum: number }
+  | {
+    kind: 'stage'; before: RowHistory; match: boolean; tracked: boolean; live: boolean; liveRows?: readonly number[]; maximum: number; storedMaximum: number;
+    /** The final rows without this transition's split arrivals. They name each row's shared row; the final rows give everything else. */
+    settled: readonly DockNode[];
+  }
   | { kind: 'edit'; before: RowHistory; viewport: Viewport; rows?: readonly number[]; created?: string }
   | { kind: 'measure' | 'enter'; viewport: Viewport; rows?: readonly number[]; automatic: boolean; baseline?: RowProjection }
   | { kind: 'clamp' | 'sash'; heights: readonly number[]; maximum: number };
@@ -43,32 +47,35 @@ export function sameArrangement(a: DockNode, b: DockNode): boolean {
   return a.dir === b.dir && a.children.length === b.children.length && a.children.every((child, index) => sameArrangement(child, b.children[index]!));
 }
 
-function companionOf(nodes: readonly DockNode[], { sharedRows = [], below = [] }: Declarations, sizes: readonly SharedRowSize[] = []): Companion | undefined {
+function companionOf(
+  nodes: readonly DockNode[], { sharedRows = [], below = [] }: Declarations, sizes: readonly SharedRowSize[] = [], settled = nodes,
+): Companion | undefined {
   if (nodes.length !== 2) return;
   const row = nodes[1]!;
-  const shared = sharedRowOf(row, sharedRows);
+  const shared = sharedRowOf(settled[1]!, sharedRows);
   if (shared && !sizes.some(size => size.id === shared.id && size.height !== undefined)) return { kind: 'shared', id: shared.id };
   if (row.type === 'group' && row.panels.length === 1 && below.includes(row.active)) return { kind: 'below', id: row.active };
 }
 
-function projectRows(tree: DockNode, declarations: Declarations, sizes: readonly SharedRowSize[]): RowProjection {
+function projectRows(tree: DockNode, declarations: Declarations, sizes: readonly SharedRowSize[], settled?: readonly DockNode[]): RowProjection {
   const nodes = topLevelRows(tree);
-  return { tree, nodes, companion: companionOf(nodes, declarations, sizes) };
+  return { tree, nodes, companion: companionOf(nodes, declarations, sizes, settled) };
 }
 
 export function rowSizingRequests(
   tree: DockNode, event: SizingEvent, declarations: Declarations = {}, sizes: readonly SharedRowSize[] = [],
   kept: ReadonlyMap<string, number> = new Map(), unseen?: ReadonlySet<string>,
 ): RowSizingRequest[] {
-  const projection = projectRows(tree, declarations, sizes);
+  const settled = event.kind === 'stage' ? event.settled : undefined;
+  const projection = projectRows(tree, declarations, sizes, settled);
   if (event.kind === 'fit') return projection.nodes.map(node => ({ node, projection, event, kept: [], raise: false }));
-  const facts = projection.nodes.map(node => {
+  const facts = projection.nodes.map((node, index) => {
     const ids = panelOrder(node);
     const saved = ids.flatMap(id => {
       const height = kept.get(id);
       return height === undefined ? [] : [[id, height] as const];
     });
-    const declared = sharedRowOf(node, declarations.sharedRows ?? []);
+    const declared = sharedRowOf(settled?.[index] ?? node, declarations.sharedRows ?? []);
     const height = sizes.find(size => size.id === declared?.id)?.height;
     return { node, projection, kept: saved, shared: declared && { id: declared.id, height }, raise: ids.some(id => unseen?.has(id)) };
   });

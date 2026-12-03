@@ -190,7 +190,7 @@ function recipientIndex(node: Branch, index: number, survivors: readonly number[
 }
 
 /**
- * Debit the recipient down to its minimum, then distribute any shortfall by current size.
+ * Debit the recipient down to its minimum, then distribute any shortfall by current size, however small it is.
  * When the other donors reach their minima, the remaining shortfall is returned.
  */
 function takeBackShare(sizes: number[], recipient: number, share: number): number {
@@ -198,7 +198,7 @@ function takeBackShare(sizes: number[], recipient: number, share: number): numbe
   sizes[recipient] = sizes[recipient]! - taken;
   share -= taken;
   let available = sizes.flatMap((size, index) => index !== recipient && size > MIN_REPLAY_SHARE ? [index] : []);
-  while (share > Number.EPSILON && available.length) {
+  while (share > 0 && available.length) {
     const total = sumOf(available.map(index => sizes[index]!));
     const constrained = available.filter(index => sizes[index]! * share / total >= sizes[index]! - MIN_REPLAY_SHARE);
     if (!constrained.length) {
