@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -194,4 +194,40 @@ it('uses a render-time kept page even when its cache entry expires before the lo
     cleanup();
     vi.useRealTimers();
   }
+});
+
+it('replaces the read when a render-time clamp returns to the committed request (#3567 C7)', async () => {
+  // A same-render clamp can leave the committed request identity unchanged while its epoch advanced: the read of the
+  // earlier epoch cannot settle the table, so the effect must replace it (uncontrolled → controlled → uncontrolled).
+  const reads: { page: number; signal: AbortSignal; resolve: (r: ReturnType<typeof ok>) => void; reject: (e: unknown) => void }[] = [];
+  const loadPage: TableLoadPage<Row> = (query, signal) => new Promise((resolve, reject) => { reads.push({ page: query.page, signal, resolve, reject }); });
+  const onChange = vi.fn();
+  type Props = { url: { page: number } | null; cacheKey: string };
+  const adapter = testAdapter({ session: () => session });
+  const fixture = ({ url, cacheKey }: Props) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <PlatformDataTable<Row> title="T" ariaLabel="table a" columns={columns} getRowId={r => r.id} preferenceKey="clamp-epoch" pageSize={10} height={200}
+      loadPage={loadPage} cacheKey={cacheKey} {...(url ? { urlState: { page: url.page, sorting: [], onChange } } : {})} />
+  </PlatformProvider></I18nProvider>;
+  const view = render(fixture({ url: null, cacheKey: 'k0' }));
+  await act(async () => { reads[0]!.resolve(ok('a', 1, 25)); });
+  await waitFor(() => expect(screen.getByRole('button', { name: '다음' })).not.toHaveAttribute('aria-disabled'));
+  fireEvent.click(screen.getByRole('button', { name: '다음' }));
+  expect(reads.at(-1)!.page).toBe(1);
+  // The URL takes over at page 2 under a new key; that answer fits one page and is kept (the owner ignores the clamp).
+  view.rerender(fixture({ url: { page: 2 }, cacheKey: 'k1' }));
+  await act(async () => { reads.at(-1)!.resolve(ok('b', 2, 5)); });
+  // Page 1 under k1 is not kept: read A starts.
+  view.rerender(fixture({ url: { page: 1 }, cacheKey: 'k1' }));
+  const a = reads.at(-1)!;
+  expect(a.page).toBe(0);
+  const before = reads.length;
+  // Uncontrolled again: the first pass adopts the kept page 2 and clamps to page 1 in the same render.
+  view.rerender(fixture({ url: null, cacheKey: 'k1' }));
+  expect(a.signal.aborted).toBe(true);
+  expect(reads).toHaveLength(before + 1);
+  const replacement = reads.at(-1)!;
+  expect(replacement.page).toBe(0);
+  await act(async () => { replacement.reject(new DOMException('signal timed out', 'TimeoutError')); });
+  expect(document.querySelector('section > div[aria-busy]')).toHaveAttribute('aria-busy', 'false');
+  expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
 });

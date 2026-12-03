@@ -136,8 +136,8 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
         setResult({ identity: requestIdentity, epoch, response: pageError(error, clientCorrelationId()), source: 'remote' });
       });
     return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Request identity owns refetches. Capture this render's loader and query without subscribing to their reference identity.
-  }, [requestIdentity, remote]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Request identity and epoch own refetches: a same-render clamp can advance the epoch and return to the committed identity. Capture this render's loader and query without subscribing to their reference identity.
+  }, [requestIdentity, epoch, remote]);
 
   // Same Context (page/sort/retry) keeps the last rows visible while loading; a new Context hides them.
   const shown = current?.response ?? null;
