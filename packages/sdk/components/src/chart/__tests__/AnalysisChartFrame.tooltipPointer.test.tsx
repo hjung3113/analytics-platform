@@ -267,11 +267,30 @@ describe('Frame axis tooltip row form and clipped geometry (#3499)', () => {
     expect(tip.style.maxWidth).toBe('100%');
   });
 
-  it('fits and places the tooltip inside a paint-contained inline fieldset', async () => {
-    const { chart, root } = await mount(ten);
-    // An inline fieldset stays `display: inline` but its box is atomic, so paint containment clips both axes.
+  it('does not count an ordinary inline element whose name is an object key as atomic', async () => {
+    const series = ten.slice(0, 3);
+    const { chart, root } = await mount(series);
     const panel = root.parentElement!.parentElement!;
-    const fieldset = document.createElement('fieldset');
+    const wrapper = document.createElement('constructor');
+    panel.before(wrapper);
+    wrapper.append('Results', panel);
+    wrapper.style.display = 'inline';
+    wrapper.style.contain = 'paint';
+    wrapper.style.overflow = 'visible';
+    const fragment = new DOMRect(0, 0, 64, 18);
+    vi.spyOn(wrapper, 'getClientRects').mockReturnValue(Object.assign([fragment], { item: (index: number) => index === 0 ? fragment : null }));
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(fragment);
+    hover(chart, 0, [toMs(FIRST), 100]);
+    expect(rows(root)).toHaveLength(series.length + 1);
+    expect(tipOf(root).style.maxWidth).toBe('100%');
+  });
+
+  // An inline fieldset or button stays `display: inline` but its box is atomic, so paint containment clips both axes.
+  it.each(['fieldset', 'button'])('fits and places the tooltip inside a paint-contained inline %s', async tag => {
+    const { chart, root } = await mount(ten);
+    const panel = root.parentElement!.parentElement!;
+    const fieldset = document.createElement(tag);
+    if (tag === 'button') fieldset.style.appearance = 'none';
     panel.before(fieldset);
     fieldset.append(panel);
     fieldset.style.display = 'inline';
