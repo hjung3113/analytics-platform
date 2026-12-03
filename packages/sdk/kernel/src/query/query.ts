@@ -508,6 +508,23 @@ export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number 
 }
 
 /**
+ * A watch revision over the listed endpoints (#3549, #3567): it rises by one on every change of the endpoint set and on every
+ * observed refresh bump of a listed endpoint, and never returns to an earlier value within one component instance. The epoch
+ * sum only rises within a fixed set: after A → A+B → (B bump) → A it is back at its first value, so a key built on the sum
+ * would match an answer kept under the first set. A key that must also hold across remounts adds the epoch, because the
+ * revision starts again at 0 in a new instance.
+ */
+export function useEndpointWatchRevision(endpointIds: readonly string[]): number {
+  const watched = [...new Set(endpointIds)].sort();
+  const membership = watched.join('\u0000');
+  const epoch = useEndpointRefreshEpoch(watched);
+  const [watch, setWatch] = useState({ membership, epoch, revision: 0 });
+  const revision = watch.membership === membership && watch.epoch === epoch ? watch.revision : watch.revision + 1;
+  if (revision !== watch.revision) setWatch({ membership, epoch, revision });
+  return revision;
+}
+
+/**
  * Internal (#3549): one screen-bound menu read whose answer belongs to this hook instance and `generation` only. It uses
  * the same request gate and identity as `useMenuQuery` (projected Context, Scope validation, session generation) and adds
  * the instance and generation, so no other observer or earlier generation can supply its answer. `requestReady` is the gate.

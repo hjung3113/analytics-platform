@@ -6,7 +6,7 @@ import { VirtualRows, type VirtualRowsHandle } from './VirtualRows';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Columns3, Copy, Download, FileSpreadsheet, FileText, GripVertical, Loader2, Pin, PinOff } from 'lucide-react';
 import { useEndpointRefreshEpoch, useI18n, useMessages, usePlatform } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useEndpointWatchRevision, useHostPlatform } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
@@ -356,12 +356,14 @@ export function PlatformDataTable<T>({ selectedCell, ...props }: PlatformDataTab
 }
 
 function DataTable<T>(props: PlatformDataTableProps<T>) {
-  const epoch = useEndpointRefreshEpoch((props.refreshOn ?? []).map(e => e.id));
+  const refreshIds = (props.refreshOn ?? []).map(e => e.id);
+  // The kept page key (#3567): the revision never repeats within this table, the epoch keeps a remounted table off a page read before a write.
+  const refreshVersion = [useEndpointRefreshEpoch(refreshIds), useEndpointWatchRevision(refreshIds)] as const;
   const source = useRowsSource<T>({ rows: props.rows, rowsLoading: !!props.rowsLoading, external: !!props.externalPagination, urlSorting: !!props.urlState, columns: props.columns, filterFields: props.filterFields });
   const { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = useColumnPreferences(props.preferenceKey, props.columns.filter(column => column.initialPin === 'left').map(column => column.id));
   const effective = useMemo(() => props.editableColumnGroups ? effectiveColumnGroups(source.columns, props.columnGroups, preferences.groups) : { columns: source.columns, columnGroups: props.columnGroups }, [props.editableColumnGroups, source.columns, props.columnGroups, preferences.groups]);
   const p = { ...props, ...effective, filterFields: source.filterFields };
-  const dataVersion = props.rows ? source.version : epoch;
+  const dataVersion = props.rows ? source.version : refreshVersion;
   const { t, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const highlightedRows = useMemo(() => p.highlightedRowIds?.length ? new Set(p.highlightedRowIds) : undefined, [p.highlightedRowIds]);
