@@ -17,7 +17,7 @@ export const REASON_COPY: Record<CoverageReason, string> = {
   no_catalog: '카탈로그를 아직 받지 못했습니다. Validator 보고가 필요합니다.',
   no_requirement_ids: 'Validator가 요구사항 ID를 주지 않았습니다.',
 };
-export const isUuid = (s: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+export { isUuid } from '@ap/contracts';
 export const isCatalogKey = (s: string): boolean => s.length > 0 && s.length <= 200 && s === s.trim() && !/[\u0000-\u001f\u007f-\u009f]/.test(s);
 export const RULE_SET_SORT_IDS = ['ruleSetKey', 'sourceSystem', 'revisionCount', 'ruleCount', 'reportedAt'] as const;
 export const RULE_SORT_IDS = ['ruleSetKey', 'ruleKey', 'title', 'support', 'revision', 'targetCount', 'requirementIdCount'] as const;

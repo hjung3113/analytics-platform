@@ -20,3 +20,14 @@ export function randomUuidV4(): string {
   const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/** Any-version UUID, case-insensitive, anchored; no `g` flag, so `test` keeps no state between calls. */
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Whether `value` has the UUID shape (any version, either case): the id check menus run on route ids, link targets and mock
+ * inputs. It checks the shape only; the server still decides whether the id exists and is readable.
+ */
+export function isUuid(value: string): boolean {
+  return UUID_SHAPE.test(value);
+}

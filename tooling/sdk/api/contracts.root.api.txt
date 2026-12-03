@@ -369,6 +369,7 @@ isShareSnapshotInput | function | function isShareSnapshotInput(value: unknown):
 isStoredColumnGroupItem | function | function isStoredColumnGroupItem(value: unknown): value is @ap/contracts#StoredColumnGroupItem
 isStoredColumnGroups | function | function isStoredColumnGroups(value: unknown): value is @ap/contracts#StoredColumnGroups
 isTableViewStates | function | function isTableViewStates(value: unknown): value is Record<string, @ap/contracts#TableViewState>
+isUuid | function | function isUuid(value: string): boolean
 isWellFormedText | function | function isWellFormedText(value: string): boolean
 malformedTextPath | function | function malformedTextPath(value: unknown, path?: string): null | string
 mappingSlotProblem | function | function mappingSlotProblem(fields: @ap/contracts#MenuChartFields, draft: @ap/contracts#ChartPanelDraft, slot: @ap/contracts#MappingSlot, chip: @ap/contracts#MappingChip, granted: @ap/contracts#ChartPermissionCheck): @ap/contracts#Text | undefined
