@@ -151,25 +151,27 @@ describe('the tooltip host is contained by the chart box whatever positioning cl
   });
 });
 
+/** Hovers the bar of the mounted chart and returns the shown tooltip once its text is drawn somewhere in the document. */
+const hover = async () => {
+  const chart = state.charts[0]!;
+  await waitFor(() => {
+    const [x, y] = chart.convertToPixel('grid', BAR_POINT);
+    expect(chart.getZr().findHover(x!, y!).target).toBeDefined();
+  });
+  const [x, y] = chart.convertToPixel('grid', BAR_POINT);
+  act(() => { chart.getZr().handler.dispatch('mousemove', { zrX: x, zrY: y, offsetX: x, offsetY: y }); });
+  let shown: HTMLElement | null = null;
+  await waitFor(() => {
+    shown = [...document.body.querySelectorAll<HTMLElement>('div')].find(node => node.childElementCount === 0 && node.textContent === BAR_TEXT) ?? null;
+    expect(shown).not.toBeNull();
+  });
+  return shown!;
+};
+
 describe('a changed tooltip destination redraws inside a declared panel (#3498 review 3, C6)', () => {
   const inPanel = (tooltip: TooltipOption) => (
     <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}><EChartImpl ariaLabel="Chart" option={barOption(tooltip)} /></DeclaredQueryPanelContext.Provider>
   );
-  const hover = async () => {
-    const chart = state.charts[0]!;
-    await waitFor(() => {
-      const [x, y] = chart.convertToPixel('grid', BAR_POINT);
-      expect(chart.getZr().findHover(x!, y!).target).toBeDefined();
-    });
-    const [x, y] = chart.convertToPixel('grid', BAR_POINT);
-    act(() => { chart.getZr().handler.dispatch('mousemove', { zrX: x, zrY: y, offsetX: x, offsetY: y }); });
-    let shown: HTMLElement | null = null;
-    await waitFor(() => {
-      shown = [...document.body.querySelectorAll<HTMLElement>('div')].find(node => node.childElementCount === 0 && node.textContent === BAR_TEXT) ?? null;
-      expect(shown).not.toBeNull();
-    });
-    return shown!;
-  };
 
   it.each([
     { from: 'no destination', first: () => [{}], second: () => [{ appendTo: () => dest }], lands: () => dest },
@@ -228,5 +230,69 @@ describe('a changed tooltip destination redraws inside a declared panel (#3498 r
     rerender(withDestination(document.body));
     expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
     expect((await hover()).parentElement).toBe(document.body);
+  });
+});
+
+describe('a changed tooltip destination with a root media array, or beside a changed callback (#3519)', () => {
+  type Build = (tooltip: TooltipOption) => Record<string, unknown>;
+  const panel = (build: Build, tooltip: TooltipOption) => (
+    <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+      <EChartImpl ariaLabel="Chart" option={{ ...barOption(tooltip), ...build(tooltip) }} />
+    </DeclaredQueryPanelContext.Provider>
+  );
+  const mount = (build: Build, first: TooltipOption) => {
+    const view = render(panel(build, first));
+    return { ...view, plot: screen.getByRole('img', { name: 'Chart' }) };
+  };
+  /** One active branch (the chart is wider than `minWidth`) that declares zoom bounds and no tooltip. */
+  const ZOOM_MEDIA = [{ query: { minWidth: 1 }, option: { dataZoom: [{ start: 10, end: 90 }] } }];
+  const withMedia: Build = () => ({ media: ZOOM_MEDIA });
+
+  it('the tooltip follows the destination although the active media branch omits tooltip (C6)', async () => {
+    const { rerender, plot } = mount(withMedia, [{ id: 'tip', appendTo: () => dest }]);
+    const host = plot.nextElementSibling!;
+    expect((await hover()).parentElement).toBe(dest);
+
+    rerender(panel(withMedia, [{ id: 'tip', appendTo: () => document.body }]));
+    expect((await hover()).parentElement).toBe(document.body);
+    rerender(panel(withMedia, [{ id: 'tip' }]));
+    expect((await hover()).parentElement).toBe(host);
+  });
+
+  it('the live zoom survives the destination change under a media branch that declares zoom bounds (C7)', async () => {
+    const { rerender, plot } = mount(withMedia, [{ id: 'tip', appendTo: () => dest }]);
+    const chart = echarts.getInstanceByDom(plot)!;
+    const liveZoom = () => (chart.getOption().dataZoom as unknown[])[0];
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
+    expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
+
+    rerender(panel(withMedia, [{ id: 'tip', appendTo: () => document.body }]));
+    expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
+    expect((await hover()).parentElement).toBe(document.body);
+  });
+
+  it('a destination changed together with a series label formatter installs both (C8)', async () => {
+    const label = (text: string): Build => () => ({ series: [{ type: 'bar', data: [3], label: { show: true, formatter: () => text } }] });
+    const { rerender, plot } = mount(label('3 ms'), [{ id: 'tip', appendTo: () => dest }]);
+    await waitFor(() => expect(plot.textContent).toContain('3 ms'));
+
+    rerender(panel(label('3 s'), [{ id: 'tip', appendTo: () => document.body }]));
+    await waitFor(() => expect(plot.textContent).toContain('3 s'));
+    expect(plot.textContent).not.toContain('3 ms');
+    expect((await hover()).parentElement).toBe(document.body);
+  });
+
+  it('without any destination, a tooltip entry that appears where there was none clears nothing (C9)', async () => {
+    // With a dataZoom of the same shape the full redraw is a replace-merge, the path that used to clear the tooltip first.
+    const zoom: Build = () => ({ dataZoom: [{ type: 'inside', start: 10, end: 90 }] });
+    const { rerender, plot } = mount(zoom, []);
+    const chart = echarts.getInstanceByDom(plot)!;
+    const setOption = vi.spyOn(chart, 'setOption');
+
+    rerender(panel(zoom, [{ id: 'tip' }]));
+
+    // The full redraw only: emptying the series and the option itself, with no tooltip clear before them.
+    expect(setOption).toHaveBeenCalledTimes(2);
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
   });
 });
