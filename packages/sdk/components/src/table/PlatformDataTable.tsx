@@ -4,9 +4,9 @@ import { flexRender, getCoreRowModel, useReactTable, type Column, type ColumnDef
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { VirtualRows, type VirtualRowsHandle } from './VirtualRows';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Columns3, Copy, Download, FileSpreadsheet, FileText, GripVertical, Loader2, Pin, PinOff } from 'lucide-react';
-import { useEndpointRefreshEpoch, useI18n, useMessages, usePlatform } from '@ap/kernel';
+import { useI18n, useMessages, usePlatform } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useEndpointWatchSnapshot, useHostPlatform } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
@@ -290,7 +290,7 @@ export type PlatformDataTableProps<T> = TableBaseProps<T> & (
   | {
     /** Server-side sort/page. Returns the §19 envelope; the table renders the outcome taxonomy. */
     loadPage: TableLoadPage<T>;
-    /** The endpoints this table's `loadPage` reads (the endpoint declarations a menu already has). After a write whose `invalidates` names one of them succeeds, the table reads the same page again; page and selection stay, the previous rows stay visible while loading. `loadPage` is opaque to the table, so it cannot know. */
+    /** The endpoints this table's `loadPage` reads. A listed write settling as `ok`, `conflict` or `unknown` changes the snapshot of endpoint IDs and write counts. Changing membership also changes the snapshot. Order and repeats have no effect. The table then reads the same page again, keeping selection and the previous rows while loading. */
     refreshOn?: readonly { id: string }[];
     /**
      * Opt-in (#556c, ADR-0104): once the whole page is checked and more results exist, the table offers 「필터 결과 전체 M행 선택」.
@@ -300,8 +300,9 @@ export type PlatformDataTableProps<T> = TableBaseProps<T> & (
     selectAllResults?: boolean;
     /**
      * Opt-in (#2380): keep this table's answered pages in the Kernel query engine under this key (unique in the app: start it with the menu id).
-     * A page kept for the same request (Context, filters, page, page size, sort, group, `refreshOn` epoch) shows at once with no request and no
-     * loading state, so a table remounted by a tab switch comes back as it was. Pages leave after five minutes or with the session; a write
+     * A page kept for the same request (Context, filters, page, page size, sort, group, `refreshOn` snapshot) shows at once with no request and no
+     * loading state, so a table remounted by a tab switch comes back as it was. Each key keeps only pages from its current snapshot of listed
+     * endpoints and write counts. Returning to a key reuses its pages when the snapshot still matches. Pages leave after five minutes or with the session. A write
      * the table cannot see (no `refreshOn` endpoint) needs a new key, e.g. one carrying the screen's own write count; a changed key reads
      * again at once, keeping the current rows while it loads. Pages outlive the screen, so a count that restarts when the screen mounts
      * again needs a per-mount part in the key too, or a reopened screen gets the pages it read before its last write.
@@ -356,12 +357,12 @@ export function PlatformDataTable<T>({ selectedCell, ...props }: PlatformDataTab
 }
 
 function DataTable<T>(props: PlatformDataTableProps<T>) {
-  const epoch = useEndpointRefreshEpoch((props.refreshOn ?? []).map(e => e.id));
+  const watch = useEndpointWatchSnapshot((props.refreshOn ?? []).map(e => e.id));
   const source = useRowsSource<T>({ rows: props.rows, rowsLoading: !!props.rowsLoading, external: !!props.externalPagination, urlSorting: !!props.urlState, columns: props.columns, filterFields: props.filterFields });
   const { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = useColumnPreferences(props.preferenceKey, props.columns.filter(column => column.initialPin === 'left').map(column => column.id));
   const effective = useMemo(() => props.editableColumnGroups ? effectiveColumnGroups(source.columns, props.columnGroups, preferences.groups) : { columns: source.columns, columnGroups: props.columnGroups }, [props.editableColumnGroups, source.columns, props.columnGroups, preferences.groups]);
   const p = { ...props, ...effective, filterFields: source.filterFields };
-  const dataVersion = props.rows ? source.version : epoch;
+  const dataVersion = props.rows ? source.version : watch;
   const { t, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const highlightedRows = useMemo(() => p.highlightedRowIds?.length ? new Set(p.highlightedRowIds) : undefined, [p.highlightedRowIds]);

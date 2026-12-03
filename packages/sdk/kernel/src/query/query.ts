@@ -508,6 +508,18 @@ export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number 
 }
 
 /**
+ * JSON snapshot of the listed endpoint IDs and their refresh counts (#3549, #3567). Order and repeats have no effect.
+ * A read key with this snapshot can only reuse an answer from the same set and counts.
+ */
+export function useEndpointWatchSnapshot(endpointIds: readonly string[]): string {
+  const { refreshEpochs } = useHostPlatform();
+  // The id list as one primitive: an inline array neither resubscribes nor changes the snapshot function.
+  const ids = JSON.stringify([...new Set(endpointIds)].sort());
+  const getSnapshot = useCallback(() => JSON.stringify((JSON.parse(ids) as string[]).map(id => [id, refreshEpochs.get(id)])), [refreshEpochs, ids]);
+  return useSyncExternalStore(refreshEpochs.subscribe, getSnapshot);
+}
+
+/**
  * Internal (#3549): one screen-bound menu read whose answer belongs to this hook instance and `generation` only. It uses
  * the same request gate and identity as `useMenuQuery` (projected Context, Scope validation, session generation) and adds
  * the instance and generation, so no other observer or earlier generation can supply its answer. `requestReady` is the gate.
@@ -529,19 +541,34 @@ export type KeptAnswers = {
   /** The answer kept under `key` in this session generation, or `undefined`. */
   read: <T>(key: readonly unknown[]) => T | undefined;
   keep: <T>(key: readonly unknown[], value: T) => void;
+  /** Removes this session generation's answers under `scope`, preserving those under `except`. Prefixes match by the engine's hashed identity. */
+  drop: (scope: readonly unknown[], except: readonly unknown[]) => void;
 };
 
 /**
  * Answers a component keeps for the reads it drives itself (PlatformDataTable `loadPage`, 06 §15), held in the Kernel query engine
  * (ADR-0086) so a remounted component shows what it already read. Keys live under the session generation: a user, adapter or revision
  * change drops them, and an entry leaves the engine after the engine's gcTime (5 minutes) from when it was first kept. The caller owns the
- * key (it must name everything the answer depends on) and decides what is worth keeping.
+ * key (it must name everything the answer depends on) and decides what is worth keeping. Use `drop` on commit to clear
+ * outdated answers in a scope while preserving a prefix within it.
  */
 export function useKeptAnswers(): KeptAnswers {
   const { client, gen } = useQueryEngine();
   return useMemo(() => ({
     read: <T>(key: readonly unknown[]) => client.getQueryData<T>(['kept', gen, ...key]),
     keep: <T>(key: readonly unknown[], value: T) => { client.setQueryData<T>(['kept', gen, ...key], value); },
+    drop: (scope: readonly unknown[], except: readonly unknown[]) => {
+      const scopeKey = ['kept', gen, ...scope];
+      const exceptKey = ['kept', gen, ...except];
+      const scopeHash = jsonHash(scopeKey);
+      const exceptHash = jsonHash(exceptKey);
+      client.removeQueries({
+        // TanStack's queryKey filter can reject prefixes with the same hash (for example, undefined and null).
+        predicate: query => query.queryKey[0] === 'kept' && query.queryKey[1] === gen
+          && jsonHash(query.queryKey.slice(0, scopeKey.length)) === scopeHash
+          && jsonHash(query.queryKey.slice(0, exceptKey.length)) !== exceptHash,
+      });
+    },
   }), [client, gen]);
 }
 
