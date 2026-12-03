@@ -78,10 +78,17 @@ function tooltipProbe(root: HTMLElement, model: Model, width: number) {
 
 type Hover = { width: number; height: number; pin?: { axis: 0 | 1; extents: (ValueExtent | undefined)[]; index: number | undefined } };
 
-function supportsPaintContainment(display: string): boolean {
-  // CSS Containment §3.4 exempts boxless elements, non-atomic inline boxes and internal table/ruby boxes (except table cells).
+/**
+ * Elements HTML renders as atomic inline boxes while `display` computes to `inline`:
+ * a fieldset whose outer display type is inline behaves as inline-block (HTML §15.3.12).
+ */
+const ATOMIC_INLINE_ELEMENTS: Record<string, true> = { fieldset: true };
+
+/** CSS Containment §3.4 exempts boxless elements, non-atomic inline boxes and internal table/ruby boxes (except table cells). */
+function supportsPaintContainment(element: Element, display: string): boolean {
   if (display === 'none' || display === 'contents') return false;
-  if (/^inline(?: flow)?(?: list-item)?$/.test(display) || display === 'ruby' || display === 'inline ruby') return false;
+  if (/^inline(?: flow)?(?: list-item)?$/.test(display)) return element.localName in ATOMIC_INLINE_ELEMENTS;
+  if (display === 'ruby' || display === 'inline ruby') return false;
   if (/^table-(?:row(?:-group)?|column(?:-group)?|header-group|footer-group)$/.test(display)) return false;
   return !display.startsWith('ruby-');
 }
@@ -108,7 +115,7 @@ function visibleChartBox(instance: ECharts) {
     if (!crossesX && !crossesY) continue;
     const style = view.getComputedStyle(node);
     const clipsPaint = (style.contain === 'strict' || style.contain === 'content' || /\bpaint\b/.test(style.contain))
-      && supportsPaintContainment(style.display);
+      && supportsPaintContainment(node, style.display);
     const overflowX = style.overflowX || style.overflow;
     const overflowY = style.overflowY || style.overflow;
     if (crossesX && (clipsPaint || (overflowX && overflowX !== 'visible'))) {

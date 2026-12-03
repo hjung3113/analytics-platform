@@ -267,6 +267,34 @@ describe('Frame axis tooltip row form and clipped geometry (#3499)', () => {
     expect(tip.style.maxWidth).toBe('100%');
   });
 
+  it('fits and places the tooltip inside a paint-contained inline fieldset', async () => {
+    const { chart, root } = await mount(ten);
+    // An inline fieldset stays `display: inline` but its box is atomic, so paint containment clips both axes.
+    const panel = root.parentElement!.parentElement!;
+    const fieldset = document.createElement('fieldset');
+    panel.before(fieldset);
+    fieldset.append(panel);
+    fieldset.style.display = 'inline';
+    fieldset.style.contain = 'paint';
+    fieldset.style.overflow = 'visible';
+    Object.defineProperty(fieldset, 'clientHeight', { configurable: true, value: 140 });
+    Object.defineProperty(fieldset, 'clientWidth', { configurable: true, value: WIDTH });
+    vi.spyOn(fieldset, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 30, WIDTH, 140));
+    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, WIDTH, HEIGHT));
+    expect(getComputedStyle(fieldset).display).toBe('inline');
+    hover(chart, 0, [toMs(FIRST), 100]);
+    const shown = rows(root);
+    const height = 22 + shown.length * 18;
+    expect(height).toBeLessThanOrEqual(140);
+    expect(shown.at(-1)).toContain('외 6개');
+    const tooltip = chart.getOption().tooltip as { position: (
+      point: [number, number], params: unknown, dom: Element, rect: unknown, sizes: { contentSize: [number, number] }
+    ) => [number, number] }[];
+    const [, top] = tooltip[0]!.position([100, 160], [], tipOf(root), null, { contentSize: [100, height] });
+    expect(top).toBeGreaterThanOrEqual(30);
+    expect(top + height).toBeLessThanOrEqual(170);
+  });
+
   it('keeps the first equally close pixel candidate and skips a null value', async () => {
     const series = ten.map((s, k) => k > 2 ? s : { ...s, points: [[FIRST, k === 0 ? null : 1], [SECOND, 100]] as ChartSeries['points'] });
     const { chart, root } = await mount(series);
