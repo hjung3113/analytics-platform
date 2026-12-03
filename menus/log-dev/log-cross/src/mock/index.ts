@@ -1,5 +1,5 @@
 /** Synthetic mock for @ap/menu-log-cross (`logLifecycle.vfDefects`, #3427). */
-import { defineMockEndpoint, MockRequestError, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
+import { compareFields, defineMockEndpoint, keysetPage, mockDigest, MockRequestError, signedCursor, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import {
   isUuid,
   vfDefects,
@@ -174,59 +174,24 @@ type CursorPayload = {
   after: { time: number; requestId: string; itemId: string };
 };
 
-function mockDigest(value: unknown): string {
-  let hash = 2166136261;
-  for (const char of JSON.stringify(value)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-  return (hash >>> 0).toString(16).padStart(8, '0');
-}
+const cursorCodec = signedCursor('vfDefects-cursor-v1');
+const isCursorPayload = (kind: CursorPayload['kind'], binding: string) => (value: unknown): value is CursorPayload => {
+  const parsed = value as Partial<CursorPayload> | null;
+  return typeof parsed === 'object' && parsed !== null &&
+    parsed.kind === kind &&
+    parsed.binding === binding &&
+    typeof parsed.anchor === 'number' &&
+    Number.isInteger(parsed.anchor) &&
+    !!parsed.after &&
+    typeof parsed.after.time === 'number' &&
+    typeof parsed.after.requestId === 'string' &&
+    typeof parsed.after.itemId === 'string';
+};
+const decodeCursor = (raw: string, kind: CursorPayload['kind'], binding: string) => cursorCodec.decode(raw, isCursorPayload(kind, binding));
 
-function encodeCursor(payload: CursorPayload): string {
-  const body = JSON.stringify(payload);
-  const sig = mockDigest(['vfDefects-cursor-v1', body]);
-  return `${sig}.${encodeURIComponent(body)}`;
-}
-
-function decodeCursor(raw: string, expectedKind: CursorPayload['kind'], expectedBinding: string): CursorPayload | null {
-  const dot = raw.indexOf('.');
-  if (dot <= 0) return null;
-  const sig = raw.slice(0, dot);
-  let body: string;
-  try {
-    body = decodeURIComponent(raw.slice(dot + 1));
-  } catch {
-    return null;
-  }
-  if (sig !== mockDigest(['vfDefects-cursor-v1', body])) return null;
-  try {
-    const parsed = JSON.parse(body) as Partial<CursorPayload>;
-    if (
-      parsed.kind !== expectedKind ||
-      parsed.binding !== expectedBinding ||
-      typeof parsed.anchor !== 'number' ||
-      !Number.isInteger(parsed.anchor) ||
-      !parsed.after ||
-      typeof parsed.after.time !== 'number' ||
-      typeof parsed.after.requestId !== 'string' ||
-      typeof parsed.after.itemId !== 'string'
-    ) {
-      return null;
-    }
-    return parsed as CursorPayload;
-  } catch {
-    return null;
-  }
-}
-
-function compareKey(
-  a: { time: number; requestId: string; itemId: string },
-  b: { time: number; requestId: string; itemId: string },
-  direction: number,
-) {
-  const timeOrder = (a.time - b.time) * direction;
-  if (timeOrder !== 0) return timeOrder;
-  if (a.requestId !== b.requestId) return a.requestId < b.requestId ? -1 : 1;
-  return a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0;
-}
+type CursorKey = CursorPayload['after'];
+const cursorOrder = (direction: 1 | -1) =>
+  compareFields<CursorKey>([{ get: k => k.time, direction }, { get: k => k.requestId }, { get: k => k.itemId }]);
 
 function pageEntries<Row extends { requestId: string; itemId: string }>(
   entries: { time: number; row: Row }[],
@@ -237,19 +202,16 @@ function pageEntries<Row extends { requestId: string; itemId: string }>(
   prior: CursorPayload | null,
   anchor: number,
 ) {
-  const direction = order === 'newest' ? -1 : 1;
-  const key = ({ time, row: { requestId, itemId } }: { time: number; row: Row }) => ({ time, requestId, itemId });
-  const window = entries
-    .filter(entry => prior === null || compareKey(key(entry), prior.after, direction) > 0)
-    .sort((a, b) => compareKey(key(a), key(b), direction))
-    .slice(0, limit + 1);
-  const hasMore = window.length > limit;
-  if (hasMore) window.pop();
-  const last = window.at(-1);
+  const { page, next } = keysetPage(entries, {
+    limit,
+    key: ({ time, row: { requestId, itemId } }): CursorKey => ({ time, requestId, itemId }),
+    compare: cursorOrder(order === 'newest' ? -1 : 1),
+    after: prior?.after ?? null,
+  });
   return {
-    rows: window.map(({ row }) => row),
+    rows: page.map(({ row }) => row),
     total: entries.length,
-    nextCursor: hasMore && last ? encodeCursor({ kind, binding, anchor, after: key(last) }) : null,
+    nextCursor: next ? cursorCodec.encode({ kind, binding, anchor, after: next }) : null,
   };
 }
 
