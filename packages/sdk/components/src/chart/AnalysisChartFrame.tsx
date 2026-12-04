@@ -748,7 +748,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
   const onVisibleSeriesChange = p.onVisibleSeriesChange;
   const resetLocal = useCallback(() => {
-    setHidden(new Set()); onVisibleSeriesChange?.(allSeries.map(s => s.id)); setSelectedPointKey(null); closePointMenu(); setCompare(false); rangeActions.buttonReset(); setRangeEditorOpen(false); writeRange(null); selectSet?.(null); closeEditor(); resetPointSelection();
+    setHidden(new Set()); onVisibleSeriesChange?.(allSeries.map(s => s.id)); setSelectedPointKey(null); closePointMenu(); setCompare(false); rangeActions.buttonReset(); setRangeEditorOpen(false); writeRange(null); selectSet?.(null); closeEditor(); resetPointSelection([]);
   }, [closeEditor, onVisibleSeriesChange, allSeries, setSelectedPointKey, closePointMenu, rangeActions, setRangeEditorOpen, writeRange, selectSet, resetPointSelection]);
   useAnnotationDeleteFocus(editor, { annotateButton, brushToggle });
 
@@ -1160,7 +1160,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     writeRange(null);
     if (p.nextAnalysis) {
       selectSet?.(null);
-      resetPointSelection();
+      resetPointSelection([]);
     }
   }}>{t('clear')}</Button>;
 

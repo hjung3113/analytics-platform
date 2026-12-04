@@ -204,7 +204,8 @@ export function useFramePointSelection(
   const actionsFor = useCallback((point: ChartPoint): readonly ChartPointAction[] => (typeof pointActions === 'function' ? pointActions(point) : pointActions ?? []), [pointActions]);
   const selectedActions = useMemo(() => (selectedPoint ? actionsFor(selectedPoint) : []), [selectedPoint, actionsFor]);
   const noActions = hasPointActions && selectedActions.length === 0;
-  const resetPointSelection = useCallback(() => setSelectedPointKeys([]), [setSelectedPointKeys]);
+  // The same setter reference, narrowed to clearing: callers keep the dependency they had before the move.
+  const resetPointSelection: (empty: readonly []) => void = setSelectedPointKeys;
   return {
     pointKeys, points, canSelectPoint, pointControls, pointToolsInMore, setSelectedPointKey, selectedPointKeys,
     chosenPoints, selectedPoint, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
