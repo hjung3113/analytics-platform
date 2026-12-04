@@ -146,7 +146,8 @@ export const CHART_ECHARTS_GEOMETRY = { ...seriesTheme, ...axisThemes };
  * explicit axis typography still wins and no SDK code has to judge which axes are new (#3590). */
 export function chartEChartsTheme(element?: Element) {
   const axisText = chartAxisTextStyle(element);
-  const axes = Object.fromEntries(CHART_THEME_AXIS_KEYS.map(key => [key, { ...axisThemes[key], axisLabel: { ...axisText }, nameTextStyle: { ...axisText } }]));
+  type WithText = { [K in ChartThemeAxisKey]: (typeof axisThemes)[K] & { axisLabel: typeof axisText; nameTextStyle: typeof axisText } };
+  const axes = Object.fromEntries(CHART_THEME_AXIS_KEYS.map(key => [key, { ...axisThemes[key], axisLabel: { ...axisText }, nameTextStyle: { ...axisText } }])) as WithText;
   return { ...CHART_ECHARTS_GEOMETRY, ...axes };
 }
 

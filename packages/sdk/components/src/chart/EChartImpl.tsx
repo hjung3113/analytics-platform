@@ -350,15 +350,13 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       return;
     }
     const destinationChanged = previous !== null && tooltipDestinationChanged(previous.source, option);
+    // An equal drawing can still meet new tokens: an axis the engine built from the theme (one a media branch adds) holds its own copy of
+    // the old text, so new axis text takes the full redraw below, as a resolved option that carries the defaults does.
     if (
-      inDeclaredPanel && previous !== null && previous.lang === lang
+      inDeclaredPanel && previous !== null && previous.lang === lang && previous.axisText === axisTextKey
       && sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))
     ) {
-      // An equal drawing can still meet new tokens: an axis the engine built from the theme (one a media branch adds) holds its own
-      // copy of the old text, so both exits below take the theme patch first.
-      const themeChanged = previous.axisText !== axisTextKey;
       if (!destinationChanged) {
-        if (themeChanged) redrawTheme(instance, next, axisText);
         applied.current = { ...previous, source: option, resolved: next, axisText: axisTextKey };
         return;
       }
@@ -366,7 +364,6 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         previous.callbacks !== undefined && rootTooltipIsWhole(next)
         && sameDrawing(withOnlyTooltipAxisPointers(previous.callbacks), withOnlyTooltipAxisPointers(option), { compareFunctions: true })
       ) {
-        if (themeChanged) redrawTheme(instance, next, axisText);
         moveTooltip(instance, next.tooltip);
         applied.current = { source: option, resolved: next, callbacks: option, lang, axisText: axisTextKey };
         return;
