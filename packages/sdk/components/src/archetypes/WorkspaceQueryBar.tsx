@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Info, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
@@ -156,17 +156,20 @@ function ContextLine(props: LineProps & {
   const moreContent = useRef<HTMLDivElement>(null);
   const visibleChips = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<{ from: HTMLElement; kind: 'chip' | 'overflow'; index: number; expectedFit: number } | null>(null);
-  // The +n element (trigger or list content) holding focus, and +n's place in the lane. React drops the blur of an element its
-  // commit removes, so after that commit this still names the removed element.
-  const overflowFocus = useRef<{ from: HTMLElement; index: number } | null>(null);
-  const trackOverflowFocus = {
-    onFocus: (event: FocusEvent<HTMLElement>) => {
-      overflowFocus.current = { from: event.target, index: (visibleChips.current?.children.length ?? 1) - 1 };
-    },
-    onBlur: (event: FocusEvent<HTMLElement>) => {
-      if (overflowFocus.current?.from === event.target) overflowFocus.current = null;
-    },
-  };
+  // Where focus was when React detached the +n trigger, and +n's place then (the lane's last child): read while the trigger and
+  // its list are still in the document (React detaches a ref before it removes the node, and the list after the trigger). It
+  // lives for that one commit: the restore effect clears it.
+  const overflowLoss = useRef<{ from: HTMLElement; index: number } | null>(null);
+  const noteOverflowDetach = useCallback((trigger: HTMLElement) => {
+    const active = document.activeElement;
+    if (overflowLoss.current || !(active instanceof HTMLElement)) return;
+    if (active !== trigger && !moreContent.current?.contains(active)) return;
+    overflowLoss.current = { from: active, index: (visibleChips.current?.children.length ?? 1) - 1 };
+  }, []);
+  const setMoreTrigger = useCallback((node: HTMLButtonElement | null) => {
+    if (!node && moreTrigger.current) noteOverflowDetach(moreTrigger.current);
+    moreTrigger.current = node;
+  }, [noteOverflowDetach]);
   const hasPageEditor = Boolean(page.extension);
   const hasNotes = page.notes.length > 0;
   const noticeLabel = t('pageNotesCount', { count: page.notes.length });
@@ -174,7 +177,7 @@ function ContextLine(props: LineProps & {
   const beforeFit = useCallback((expectedFit: number, changed: boolean) => {
     pendingFocus.current = null;
     const active = document.activeElement;
-    const lost = overflowFocus.current;
+    const lost = overflowLoss.current;
     if (lost && !lost.from.isConnected && active === document.body) {
       // A shorter chip list drops +n in the commit that renders it, before any measurement can see the focus there.
       pendingFocus.current = { ...lost, kind: 'overflow', expectedFit };
@@ -190,7 +193,7 @@ function ContextLine(props: LineProps & {
   const { lane, probe, measuredFit } = useChipFit(chips.length, JSON.stringify(chips.map(chipKey)), beforeFit);
   const fit = Math.min(chips.length, measuredFit);
   useLayoutEffect(() => {
-    if (overflowFocus.current && !overflowFocus.current.from.isConnected) overflowFocus.current = null;
+    overflowLoss.current = null;
     const previous = pendingFocus.current;
     // A key change can schedule the new fit during this commit's layout effects.
     if (!previous || previous.expectedFit !== measuredFit) return;
@@ -236,7 +239,8 @@ function ContextLine(props: LineProps & {
   const overflow = remaining > 0 && <Popover open={controlledOverflow ? overflowOpen : undefined} onOpenChange={controlledOverflow ? setOverflowOpen : undefined}>
     <PopoverTrigger asChild>{previewGestures
       // The fieldset disables native buttons, and its capture handler dispatches only registered display gestures.
-      ? <span role="button" tabIndex={0} className={cn(overflowClass, 'cursor-pointer')} aria-label={overflowLabel} {...trackOverflowFocus} ref={node => {
+      ? <span role="button" tabIndex={0} className={cn(overflowClass, 'cursor-pointer')} aria-label={overflowLabel} ref={node => {
+          if (!node && previewMoreTrigger.current) noteOverflowDetach(previewMoreTrigger.current);
           previewMoreTrigger.current = node;
           if (node) previewGestures.set(node, (_target, key) => {
             if (key !== undefined && key !== 'Enter' && key !== ' ') return false;
@@ -244,10 +248,10 @@ function ContextLine(props: LineProps & {
             return true;
           });
         }}>+{remaining}</span>
-      : <button ref={moreTrigger} type="button" className={overflowClass} title={m('more')} {...trackOverflowFocus}
+      : <button ref={setMoreTrigger} type="button" className={overflowClass} title={m('more')}
           aria-label={liveEditor ? overflowLabel : undefined}>+{remaining}</button>}
     </PopoverTrigger>
-    <PopoverContent ref={moreContent} align="start" aria-label={m('more')} {...trackOverflowFocus} onOpenAutoFocus={event => {
+    <PopoverContent ref={moreContent} align="start" aria-label={m('more')} onOpenAutoFocus={event => {
       const content = event.currentTarget;
       overflowFocusReturnOwner.current = content ? new WeakRef(content) : null;
     }} onEscapeKeyDown={event => {
