@@ -44,6 +44,12 @@ const scrollIntoView = vi.fn();
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 async function table() { click('표로 보기'); return screen.findByRole('table', { name: /차트/ }); }
 const summary = () => screen.getByRole('region', { name: '선택 요약' });
+/** Every chart image on screen holds a registered engine: the named image commits before the lazily loaded engine's mount
+ * effect creates and draws it, so a probe read waits for that (#3577, #3585). */
+const firstDraw = () => waitFor(() => {
+  const engines = [...canvas.handlers.keys()];
+  expect(screen.getAllByRole('img').every(plot => engines.some(element => plot.contains(element)))).toBe(true);
+});
 const chartFooter = () => [...document.querySelectorAll('footer')].find(node => node.textContent?.includes('합성 데이터'));
 beforeEach(() => { Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView }); scrollIntoView.mockClear(); vi.stubGlobal('localStorage', memoryStorage()); query.mockClear(); canvas.init.mockClear(); canvas.dispose.mockClear(); canvas.options.length = 0; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -102,6 +108,7 @@ describe('chart catalog route and lifetime', () => {
   it('fills the catalog line sample on request', async () => {
     mount();
     await screen.findByRole('img');
+    await firstDraw();
     fireEvent.click(screen.getByRole('checkbox', { name: '면 채움' }));
     const option = canvas.options.at(-1) as { series: { type: string; areaStyle?: unknown }[] };
     expect(option.series.filter(series => series.type === 'line' && series.areaStyle)).toHaveLength(2);
@@ -313,7 +320,7 @@ describe('chart catalog route and lifetime', () => {
   });
   it.each(['heatmap', 'donut', 'scatter', 'boxPlot', 'pareto'] as const)('%s keeps selection/table/instance through layout changes, Details only on explicit actions, Reset clears', async kind => {
     vi.stubGlobal('innerWidth', 1440);
-    mount(kind); await screen.findByRole('img');
+    mount(kind); await screen.findByRole('img'); await firstDraw();
     const dataTable = await table();
     const checkbox = within(dataTable).getAllByRole('checkbox')[0];
     fireEvent.click(checkbox);
@@ -367,7 +374,7 @@ describe('chart catalog route and lifetime', () => {
     expect(within(currentTable).getAllByRole('checkbox')[0].getAttribute('aria-checked')).toBe('false');
   });
   it('discards Details when a non-applied Context changes and is restored without refetching or remounting', async () => {
-    mount('donut'); await screen.findByRole('img'); click('Carry room');
+    mount('donut'); await screen.findByRole('img'); await firstDraw(); click('Carry room');
     const dataTable = await table();
     fireEvent.click(within(dataTable).getAllByRole('checkbox')[0]);
     fireEvent.click(within(summary()).getByRole('button', { name: '상세' }));
@@ -397,7 +404,7 @@ describe('chart catalog route and lifetime', () => {
   });
   it.each(['line', 'bar'] as const)('%s preserves zoom, legend, table, selection and unaffected focus across layout', async kind => {
     vi.stubGlobal('innerWidth', 1440);
-    mount(kind); await screen.findByRole('img');
+    mount(kind); await screen.findByRole('img'); await firstDraw();
     const brush = screen.getByRole('button', { name: '구간 선택' });
     click('비교'); click('확대');
     fireEvent.click(brush, { detail: 0 });
@@ -422,8 +429,8 @@ describe('chart catalog route and lifetime', () => {
     expect(screen.getByRole('table', { name: /차트/ })).toBe(dataTable);
     expect(previousLegend.checked).toBe(false);
     expect(summary().textContent).toBe(selection);
-    const lastOption = canvas.options.at(-1) as { dataZoom: { start: number; end: number }[] };
-    expect(lastOption.dataZoom[0]).toMatchObject({ start: 25, end: 75 });
+    const lastOption = () => canvas.options.at(-1) as { dataZoom: { start: number; end: number }[] };
+    await waitFor(() => expect(lastOption().dataZoom[0]).toMatchObject({ start: 25, end: 75 }));
     expect(canvas.init.mock.calls.length).toBe(init); expect(query.mock.calls.length).toBe(fetches);
   });
   it('Escape respects an inner handler and otherwise restores focus mode to its toggle', async () => {
