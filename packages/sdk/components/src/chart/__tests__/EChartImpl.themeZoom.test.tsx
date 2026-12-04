@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { BarChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent } from 'echarts/components';
@@ -26,7 +26,7 @@ vi.mock('echarts/core', async importOriginal => {
 
 type LiveZoom = { start?: number; end?: number; startValue?: unknown; endValue?: unknown; rangeMode?: string[] };
 
-/** The test theme moves the axis caption from 12px to 14px, so the redraw is observable on the engine model. */
+/** The test theme moves the axis caption from 12px to 14px, so the redraw is observable on the SVG. */
 const THEME_STYLE = `[aria-label] { --text-caption: 12px; } [data-theme="theme-zoom-test"] [aria-label] { --text-caption: 14px; }`;
 
 const mount = (option: Record<string, unknown>, ariaLabel: string) => {
@@ -35,16 +35,21 @@ const mount = (option: Record<string, unknown>, ariaLabel: string) => {
   return { ...utils, chart };
 };
 
-const axisFontSize = (chart: ECharts) => (chart.getOption().xAxis as { axisLabel: { fontSize: number } }[])[0]!.axisLabel.fontSize;
+const CATEGORIES = ['a', 'b', 'c', 'd'];
+const categoryLabels = (chart: ECharts) =>
+  Array.from(chart.getDom().querySelectorAll<SVGTextElement>('svg text'))
+    .filter(label => CATEGORIES.includes(label.textContent ?? ''));
 
-/** Bumps the theme revision on the mounted chart without changing the option object, and waits for its typography on the engine. */
+/** Bumps the theme revision with the same option and waits for the new SVG typography. */
 const changeTheme = async (chart: ECharts) => {
   const root = document.documentElement;
   const previousTheme = root.getAttribute('data-theme');
-  expect(axisFontSize(chart)).toBe(12);
+  expect(categoryLabels(chart).map(label => label.style.fontSize)).toContain('12px');
   try {
-    root.setAttribute('data-theme', 'theme-zoom-test');
-    await waitFor(() => expect(axisFontSize(chart)).toBe(14));
+    await act(async () => { root.setAttribute('data-theme', 'theme-zoom-test'); });
+    // Wait for the renderer after React's effect, including when the Brush debounce clock is faked.
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect(categoryLabels(chart).map(label => label.style.fontSize)).toContain('14px');
   } finally {
     if (previousTheme === null) root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', previousTheme);
@@ -71,6 +76,7 @@ describe('EChartImpl theme-only redraw keeps the live zoom (#3573)', () => {
     expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
     try {
       await changeTheme(chart);
+      expect(categoryLabels(chart).map(label => label.textContent)).toEqual(['b', 'c']);
       expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
       expect(getByRole('img')).toHaveAttribute('aria-label', 'theme-zoom-media');
     } finally {
@@ -167,6 +173,113 @@ describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-358
       expect(selected).toHaveLength(1);
     } finally {
       unmount();
+    }
+  });
+
+  it('keeps the explicit name style on the axis targeted by an active media branch', async () => {
+    const { chart } = mount({
+      xAxis: { type: 'category', data: CATEGORIES },
+      yAxis: [{ id: 'left', name: 'Left' }, { id: 'right', name: 'Right' }],
+      media: [{ query: { minWidth: 1 }, option: {
+        yAxis: [{ name: 'Right', nameTextStyle: { fontSize: 20 } }],
+      } }],
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    }, 'theme-name-target');
+
+    expect(axes(chart, 'yAxis').map(axis => axis.nameTextStyle.fontSize)).toEqual([12, 20]);
+    await changeTheme(chart);
+    expect(axes(chart, 'yAxis').map(axis => axis.nameTextStyle.fontSize)).toEqual([14, 20]);
+  });
+
+  it('keeps explicit label color on a root axis with a null id', async () => {
+    const { chart } = mount({
+      xAxis: { id: null, type: 'category', data: CATEGORIES, axisLabel: { color: 'red' } },
+      yAxis: {},
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    }, 'theme-null-axis-id');
+
+    expect(axes(chart, 'xAxis')[0].axisLabel.color).toBe('red');
+    await changeTheme(chart);
+    expect(axes(chart, 'xAxis')[0].axisLabel.color).toBe('red');
+  });
+
+  it('applies typography by axis id after a replaceMerge redraw reorders the axes', async () => {
+    const shared = {
+      xAxis: { type: 'category', data: CATEGORIES },
+      dataZoom: [{ type: 'inside' }],
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    };
+    const ariaLabel = 'theme-reordered-axis-ids';
+    const { chart, rerender } = mount({ ...shared, yAxis: [{ id: 'a' }, { id: 'b' }] }, ariaLabel);
+    rerender(<><style>{THEME_STYLE}</style><EChartImpl
+      option={{ ...shared, yAxis: [{ id: 'b', axisLabel: { color: 'red' } }, { id: 'c' }] }}
+      ariaLabel={ariaLabel}
+    /></>);
+
+    expect(axes(chart, 'yAxis').map(axis => axis.id)).toEqual(['c', 'b']);
+    await changeTheme(chart);
+    const [c, b] = axes(chart, 'yAxis');
+    expect(c.axisLabel).toMatchObject({ fontSize: 14, color: 'rgb(55,65,81)' });
+    expect(b.axisLabel).toMatchObject({ fontSize: 14, color: 'red' });
+  });
+
+  it('refreshes typography on a key declared only by an inactive media branch', async () => {
+    const { chart } = mount({
+      xAxis: { type: 'category', data: CATEGORIES }, yAxis: { name: 'Value' },
+      media: [{ query: { maxWidth: 100 }, option: { yAxis: { nameTextStyle: { fontSize: 20 } } } }],
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    }, 'theme-inactive-key');
+
+    expect(axes(chart, 'yAxis')[0].nameTextStyle.fontSize).toBe(12);
+    await changeTheme(chart);
+    expect(axes(chart, 'yAxis')[0].nameTextStyle.fontSize).toBe(14);
+  });
+
+  it('refreshes the backed-up typography for an axis added on a later resize', async () => {
+    const { chart } = mount({
+      xAxis: { type: 'category', data: CATEGORIES }, yAxis: { id: 'left' },
+      media: [{ query: { maxWidth: 100 }, option: {
+        yAxis: [{ id: 'left' }, { id: 'right', position: 'right' }],
+      } }],
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    }, 'theme-backup-axis');
+
+    expect(axes(chart, 'yAxis').map(axis => axis.id)).toEqual(['left']);
+    await changeTheme(chart);
+    act(() => chart.resize({ width: 80 }));
+    expect(axes(chart, 'yAxis').map(axis => [axis.id, axis.axisLabel.fontSize])).toEqual([['left', 14], ['right', 14]]);
+  });
+
+  it('delivers the original pending brushselected batch at its original deadline', async () => {
+    const debounceMs = 120;
+    const elapsedBeforeTheme = 60;
+    const coordRange = [1, 2];
+    const { chart } = mount({
+      xAxis: { type: 'category', data: CATEGORIES }, yAxis: {},
+      brush: { xAxisIndex: 0, brushType: 'lineX', brushMode: 'single', throttleType: 'debounce', throttleDelay: debounceMs },
+      toolbox: { show: false, feature: { brush: { type: ['lineX', 'clear'] } } },
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    }, 'theme-pending-brush');
+    const selected = vi.fn();
+    chart.on('brushselected', selected);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      act(() => chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange }] }));
+      vi.advanceTimersByTime(elapsedBeforeTheme);
+      await changeTheme(chart);
+      vi.advanceTimersByTime(debounceMs - elapsedBeforeTheme - 1);
+      expect(selected).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(selected).toHaveBeenCalledWith(expect.objectContaining({
+        batch: [expect.objectContaining({
+          areas: [expect.objectContaining({ coordRange })],
+          selected: [expect.objectContaining({ dataIndex: [1, 2] })],
+        })],
+      }));
+      vi.advanceTimersByTime(debounceMs);
+      expect(selected).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
