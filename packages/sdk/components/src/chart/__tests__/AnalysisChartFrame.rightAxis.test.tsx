@@ -85,6 +85,29 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     expect(option().series.find(s => s.id === 'rate')!.tooltip!.valueFormatter(0.5)).toBe('50 %');
     expect((plotProps!.option as unknown as { tooltip: { valueFormatter: (v: number) => string } }).tooltip.valueFormatter(10)).toBe('10 s');
   });
+
+  it('keeps the option and reads both current value formats from installed callbacks', async () => {
+    const tree = (suffix: string) => <I18nProvider>
+      <AnalysisChartFrame chartId="live-formats" title="Dual" series={SERIES} unit="s"
+        valueFormat={value => `${value}${suffix}`}
+        vertical={{ rightAxis: { unit: '%', valueFormat: value => `${value * 100}${suffix}` } }}
+      />
+    </I18nProvider>;
+    const view = render(tree(''));
+    await screen.findByRole('img');
+    const installed = plotProps!.option;
+    const left = (installed.tooltip as { valueFormatter: (v: number) => string }).valueFormatter;
+    const right = option().series.find(s => s.id === 'rate')!.tooltip!.valueFormatter;
+    expect(left(10)).toBe('10 s');
+    expect(right(0.5)).toBe('50 %');
+
+    view.rerender(tree('!'));
+
+    expect(plotProps!.option).toBe(installed);
+    expect(left(10)).toBe('10! s');
+    expect(right(0.5)).toBe('50! %');
+  });
+
   it('formats item tooltips on vertical category lines with the right axis format and unit', async () => {
     const categorySeries = SERIES.map(s => ({ ...s, points: s.points.map(([, y], n): ChartSeries['points'][number] => [`C${n}`, y]) }));
     mount({ xType: 'category', series: categorySeries, vertical: { rightAxis }, tooltipMode: 'item' });

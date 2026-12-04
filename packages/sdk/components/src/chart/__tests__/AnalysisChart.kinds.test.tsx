@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react';
 import { mount } from './test-support';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,9 +7,17 @@ import { type ChartSpec } from '../AnalysisChart';
 import { readColorToken } from '@ap/ui/theme';
 import type { EChartProps } from '../EChart';
 
+await vi.hoisted(async () => (await import('../../testing-engines')).mockEchartsCanvas());
+const { default: EChartImpl } = await vi.importActual<typeof import('../EChartImpl')>('../EChartImpl');
 let plot: EChartProps;
-vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" aria-label={props.ariaLabel} />; } }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+let RealPlot: ComponentType<EChartProps> | undefined;
+vi.mock('../EChartImpl', () => ({
+  default: (props: EChartProps) => {
+    plot = props;
+    return RealPlot ? <RealPlot {...props} /> : <div role="img" aria-label={props.ariaLabel} />;
+  },
+}));
+afterEach(() => { cleanup(); RealPlot = undefined; vi.restoreAllMocks(); });
 
 describe('AnalysisChart scatter', () => {
   it('keeps null points in the accessible table but omits them from grouped plots', async () => {
@@ -315,9 +324,14 @@ it.each(['ko', 'en'])('names box tooltip statistics in %s and preserves all data
 });
 
 it('replays a scatter brush activated before the lazy renderer supplies its instance', async () => {
-  mount(scatter); await screen.findByRole('img');
+  const view = mount(scatter); await screen.findByRole('img');
   fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
-  const dispatchAction = vi.fn(); act(() => plot.onReady?.({ dispatchAction } as never));
+  const dispatchAction = vi.fn();
+  RealPlot = props => <EChartImpl {...props} onReady={instance => {
+    instance.dispatchAction = dispatchAction;
+    props.onReady?.(instance);
+  }} />;
+  view.update(scatter);
   expect(dispatchAction).toHaveBeenCalledWith({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'rect', brushMode: 'single' } }, { silent: true });
 });
 

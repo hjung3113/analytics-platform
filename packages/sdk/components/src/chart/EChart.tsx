@@ -111,10 +111,18 @@ export const baseTextStyle = {
   get color(): string { return token('text-muted'); },
 };
 
+export type BrushCursor = {
+  brushType: 'lineX' | 'lineY' | 'rect' | false;
+  brushMode?: 'single';
+  silent?: boolean;
+};
+
 export type EChartProps = {
   option: EChartsCoreOption; height?: number; ariaLabel: string; className?: string;
   onEvents?: Record<string, (params: any, chart: ECharts) => void>;
   onReady?: (chart: ECharts) => void;
+  /** Takes the Brush cursor after each option application and on value changes. Omit to leave the cursor alone. */
+  brushCursor?: BrushCursor;
   /** The plot's width in px after its container resized (not called for the initial size; read it from the instance in onReady). */
   onResize?: (width: number) => void;
 };
@@ -123,7 +131,7 @@ export type EChartProps = {
 // pane) draws in its first commit. A lazy made per mount re-suspended each time and waited out React's fallback throttle (~400 ms a step).
 const chartChunk = lazyChunk(() => import('./EChartImpl'));
 
-export function EChart({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, ariaLabel, className }: EChartProps) {
+export function EChart({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, brushCursor, ariaLabel, className }: EChartProps) {
   const { t } = useI18n();
   const { Component: EChartImpl, failed, attempt, onError, retry } = useLazyChunk(chartChunk);
   if (failed) {
@@ -143,7 +151,7 @@ export function EChart({ option, height = CHART_HEIGHTS.regular, onEvents, onRea
         </div>
       }>
         {/* ECharts is code-split (#48): the echarts-dependent implementation lives in EChartImpl and loads on first chart mount. */}
-        <EChartImpl option={option} height={height} onEvents={onEvents} onReady={onReady} onResize={onResize} ariaLabel={ariaLabel} className={className} />
+        <EChartImpl option={option} height={height} onEvents={onEvents} onReady={onReady} onResize={onResize} brushCursor={brushCursor} ariaLabel={ariaLabel} className={className} />
       </Suspense>
     </ChunkLoadBoundary>
   );
