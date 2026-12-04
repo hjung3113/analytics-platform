@@ -159,23 +159,27 @@ function ContextLine(props: LineProps & {
   // Where focus was when React detached the +n trigger or one live item of its list, and +n's place then (the lane's last
   // child): read while the node is still in the document (React detaches a ref before it removes the node, and the list after
   // the trigger). It lives for that one commit: the restore effect clears it.
-  const overflowLoss = useRef<{ from: HTMLElement; index: number } | null>(null);
+  const overflowLoss = useRef<{ from: HTMLElement; index: number; node: HTMLElement } | null>(null);
   // The trigger takes its list with it, so focus anywhere in the list counts; an item counts only focus inside itself.
   const noteOverflowDetach = useCallback((node: HTMLElement, withList: boolean) => {
     const active = document.activeElement;
     if (overflowLoss.current || !(active instanceof HTMLElement)) return;
     if (!node.contains(active) && !(withList && moreContent.current?.contains(active))) return;
-    overflowLoss.current = { from: active, index: (visibleChips.current?.children.length ?? 1) - 1 };
+    overflowLoss.current = { from: active, index: (visibleChips.current?.children.length ?? 1) - 1, node };
   }, []);
   const setMoreTrigger = useCallback((node: HTMLButtonElement | null) => {
     if (!node && moreTrigger.current) noteOverflowDetach(moreTrigger.current, true);
     moreTrigger.current = node;
   }, [noteOverflowDetach]);
   // A count drop can remove the focused item while +n stays. Removing the whole list detaches `moreContent` first, so only an item
-  // that leaves a still-mounted list is noted (a list closed as a whole keeps no claim on focus). Only focus inside the item counts:
-  // Strict Mode (development) detaches and reattaches a newly inserted item after the commit, while focus is still elsewhere.
-  const overflowItem = useCallback((item: HTMLLIElement) => () => {
-    if (moreContent.current?.contains(item)) noteOverflowDetach(item, false);
+  // that leaves a still-mounted list is noted (a list closed as a whole keeps no claim on focus), and only focus inside the item counts.
+  // Strict Mode (development) detaches and reattaches a newly inserted item after the commit's passive effects; if the item already has
+  // focus then, its reattach withdraws what that detach noted.
+  const overflowItem = useCallback((item: HTMLLIElement) => {
+    if (overflowLoss.current?.node === item) overflowLoss.current = null;
+    return () => {
+      if (moreContent.current?.contains(item)) noteOverflowDetach(item, false);
+    };
   }, [noteOverflowDetach]);
   const hasPageEditor = Boolean(page.extension);
   const hasNotes = page.notes.length > 0;
