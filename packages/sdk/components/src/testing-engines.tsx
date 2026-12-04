@@ -5,17 +5,30 @@
 import type { ComponentType } from 'react';
 import { vi, type Mock } from 'vitest';
 
-export type CanvasProbe = { init: Mock<(...args: unknown[]) => void>; dispose: Mock<() => void>; options: unknown[] };
+/** An engine event handler as the chart registered it with `on(name, handler)`. */
+export type EngineEventHandler = (params: unknown) => void;
+export type CanvasProbe = {
+  init: Mock<(...args: unknown[]) => void>; dispose: Mock<() => void>; options: unknown[];
+  /** Per chart element passed to `init`, the engine event handlers the chart holds now (`off` removes one), so a test can fire `click` or `datazoom`. */
+  handlers: Map<HTMLElement, Map<string, EngineEventHandler>>;
+};
 
-/** Replaces the `echarts/core` canvas with a fake instance. Returns the probe: `init` calls, `dispose` calls and every `setOption` payload. */
+/** Replaces the `echarts/core` canvas with a fake instance. Returns the probe: `init` calls, `dispose` calls, every `setOption` payload and the registered event handlers. */
 export function mockEchartsCanvas(): CanvasProbe {
-  const probe: CanvasProbe = { init: vi.fn(), dispose: vi.fn(), options: [] };
+  const probe: CanvasProbe = { init: vi.fn(), dispose: vi.fn(), options: [], handlers: new Map() };
   vi.doMock('echarts/core', () => ({
     use: vi.fn(),
     registerAction: vi.fn(),
     init: (...args: unknown[]) => {
       probe.init(...args);
-      return { setOption: (option: unknown) => probe.options.push(option), on: vi.fn(), off: vi.fn(), dispose: probe.dispose, resize: vi.fn(), dispatchAction: vi.fn(), getWidth: () => 800, getHeight: () => 300, getModel: () => ({ getComponent: () => null }) };
+      const events = new Map<string, EngineEventHandler>();
+      probe.handlers.set(args[0] as HTMLElement, events);
+      return {
+        setOption: (option: unknown) => probe.options.push(option),
+        on: (name: string, handler: EngineEventHandler) => { events.set(name, handler); },
+        off: (name: string) => { events.delete(name); },
+        dispose: probe.dispose, resize: vi.fn(), dispatchAction: vi.fn(), getWidth: () => 800, getHeight: () => 300, getModel: () => ({ getComponent: () => null }),
+      };
     },
   }));
   return probe;
