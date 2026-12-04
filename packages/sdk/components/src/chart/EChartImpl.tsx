@@ -110,15 +110,15 @@ type LiveAxis = { option: Record<string, unknown> };
 type ModelAccess = {
   getModel?: () => {
     eachComponent: ((key: 'dataZoom', visit: (model: LiveDataZoom) => void) => void) & ((key: AxisKey, visit: (model: LiveAxis) => void) => void);
-    getTheme: () => { option: Record<string, unknown> };
+    getTheme?: () => { option: Record<string, unknown> };
   } | null;
 };
 
 /** Writes the current axis text into the live instance theme (`init` keeps a copy, shared by every model the engine builds later),
- * so an axis a later resize or notMerge draw creates takes the current tokens. An engine without a model (before its first draw, or
- * a test double) has nothing to refresh. */
+ * so an axis a later resize or notMerge draw creates takes the current tokens. An engine without a model (before its first draw) or
+ * a test double whose model has no theme has nothing to refresh. */
 function refreshThemeAxisText(instance: ECharts, axisText: AxisText): void {
-  const theme = (instance as unknown as ModelAccess).getModel?.()?.getTheme().option;
+  const theme = (instance as unknown as ModelAccess).getModel?.()?.getTheme?.().option;
   if (!theme) return;
   for (const key of THEME_AXIS_KEYS) {
     const axis = theme[key];
