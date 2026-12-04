@@ -93,7 +93,7 @@ describe('EChartImpl typography (#2726)', () => {
         expect(next.xAxis[0].axisLabel).toEqual({ fontSize: 9, fontWeight: 600, color: 'rgb(61,71,91)' });
         expect(next.xAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'rgb(61,71,91)' });
         expect(next.yAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'currentColor' });
-        // Only the axis typography is sent, merged: no series, zoom or other declaration is replayed.
+        // Only the axis typography is sent, merged (this option declares no `media`, which would be resent): no series or zoom declaration.
         expect(Object.keys(next).sort()).toEqual(['xAxis', 'yAxis']);
         expect(mode).toEqual({ silent: true, lazyUpdate: true });
       });

@@ -103,6 +103,10 @@ function axisTypography(axis: Record<string, unknown>, axisText: Record<string, 
   };
 }
 
+/** A theme-only redraw sends the base axes' typography (with any formatter), keyed by `id` or position, never by `name`, which a
+ * branch may have renamed. A declared `media` rides along so ECharts itself applies base → active branches by id → name → index
+ * (explicit branch styles win, a branch-added axis gets the new defaults) and its media backup holds the new theme for later
+ * resizes; `redrawTheme` restores the live zoom that this replay resets. */
 function themeTypographyPatch(resolved: EChartsCoreOption): EChartsCoreOption {
   const base = (isOptionObject(resolved.baseOption) ? resolved.baseOption : resolved) as Record<string, unknown>;
   const patch: EChartsCoreOption = {};
