@@ -5,7 +5,7 @@ import { withHiddenState } from '../context/hiddenState';
 import type { AppValue, SavedViewTraversal } from './contexts';
 import { createEntryMemos } from './entry-memos';
 import {
-  isSameWrite, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
+  isCurrentRewrite, isSameWrite, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
   type Acceptance, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
   type OriginProofs, type Plan, type RewriteOperation, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
 } from './main-address-plan';
@@ -79,12 +79,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     else if (defer === 'until-layout') earlyRefusals.push(error);
   }
 
-  function applyMemos(changes: MemoChange[]) {
+  function applyMemos(changes: MemoChange[], owner: OriginProofs) {
     for (const change of changes) {
       switch (change.kind) {
         case 'invalidate': memos.invalidate(change.reason, change.after); break;
         case 'prune-forward-origin': memos.pruneForward(change.index); break;
-        case 'origin': memos.setOrigin(change.seg, change.idx, change.origin); break;
+        case 'origin':
+          if (environment?.originProofs === owner) memos.setOrigin(change.seg, change.idx, change.origin);
+          break;
         case 'selection': memos.setSelection(change.seg, change.idx, change.url); break;
       }
     }
@@ -96,7 +98,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       env.usageNav.current.via = 'history';
       env.guard.dropRequest();
     }
-    applyMemos(plan.memos);
+    applyMemos(plan.memos, env.originProofs);
     entry = plan.entry;
     switch (plan.visit.kind) {
       case 'traversal':
@@ -194,7 +196,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           guard.dropRequest(); // changing the accepted address retires a pending request (F3)
           requestFocus(pageNavigation, plan.focus);
         }
-        applyMemos(plan.memos);
+        applyMemos(plan.memos, env.originProofs);
         for (const call of plan.calls) executeHistory(location, call);
         const written = { url: location.read(), state: location.readState?.() };
         accept(plan.nextEntry(written, {
@@ -290,6 +292,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       }
       case 'rewrite-arrival':
       case 'rewrite-legacy':
+        if (!isCurrentRewrite(entry, operation)) return { kind: 'none' };
         return planRewrite(entry, operation, env.location.readState?.());
     }
   }
@@ -325,6 +328,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       return () => { listeners.delete(listener); };
     },
     bind(env: AddressEnvironment) {
+      if (environment && environment.originProofs !== env.originProofs) {
+        memos.invalidate({ owner: environment.originProofs });
+      }
       environment = env;
     },
     reportWith(next: (error: unknown) => string) {

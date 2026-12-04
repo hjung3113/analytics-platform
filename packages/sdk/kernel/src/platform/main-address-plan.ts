@@ -284,8 +284,12 @@ export function planPop(entry: MainAddressEntry, browser: BrowserPop, env: { blo
   return { kind: 'arrive', idx, report: 'NavGuardUncompensable' };
 }
 
+export function isCurrentRewrite(entry: MainAddressEntry, operation: RewriteOperation): boolean {
+  return entry.arrival === operation.arrival;
+}
+
 export function planRewrite(entry: MainAddressEntry, operation: RewriteOperation, state: unknown): Plan {
-  if (entry.arrival !== operation.arrival) return { kind: 'none' };
+  if (!isCurrentRewrite(entry, operation)) return { kind: 'none' };
   const { url, hidden } = operation.arrival;
   if (operation.kind === 'rewrite-arrival') {
     return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withHiddenState(state, hidden) }, redirect: url };

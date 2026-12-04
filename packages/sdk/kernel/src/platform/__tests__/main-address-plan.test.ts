@@ -1,15 +1,20 @@
+import { act, renderHook } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { groupId, type Pair } from '@ap/contracts';
 import { withHiddenState } from '../../context/hiddenState';
+import type { PlatformLocation } from '../../context/location';
+import { createPageNavigation } from '../../context/pageNavigation';
 import { createRegistry } from '../../registry/registry';
 import { noContext, testSpace } from '../../testing';
+import * as entryMemos from '../entry-memos';
 import {
   planPop, planPopArrival, planRewrite, planWrite, prepareWrite, settlePop,
   type BrowserPop, type Plan, type Traversal, type WriteRequest,
 } from '../main-address-plan';
-import type { MainAddressEntry } from '../main-address';
-import { createOriginProofs, type OriginRecord } from '../return-origin';
+import { useMainAddress, type MainAddressEntry } from '../main-address';
+import { createNavigationGuard } from '../navigationGuard';
+import { createOriginProofs, originPosition, type OriginRecord } from '../return-origin';
 
 const group = groupId('address-plan');
 const source = '/mars/source';
@@ -145,4 +150,79 @@ it('rewrites a legacy arrival without redirecting or replacing its state', () =>
     kind: 'rewrite',
     call: { kind: 'replace', url: start, keepFragment: true, state },
   });
+});
+
+function mountAddress() {
+  let url = start;
+  let historyState: unknown = { apIdx: idx, apSeg: seg };
+  const readState = vi.fn(() => historyState);
+  const push = (next: string, state?: unknown) => { url = next; historyState = state; };
+  const location: PlatformLocation = {
+    read: () => url, readState, push, replace: (next, options) => push(next, options?.state),
+    href: next => next, absoluteUrl: next => new URL(next, 'https://test.invalid').href,
+  };
+  const addressPolicy = { userId: 'user', canStore: () => true, samePath: (a: string, b: string) => a === b, isCurrent: () => true };
+  const { result } = renderHook(() => useMainAddress({
+    location, initialUrl: start, addressState: undefined, addressPolicy, arrive: raw => ({ url: raw, hidden: [], rewrite: false }),
+  }));
+  const [store] = result.current;
+  const binding: Parameters<typeof store.bind>[0] = {
+    ...env, location, addressPolicy, addressState: undefined, addressStateMode: false,
+    hiddenKeysFor: () => [], menuFor: () => undefined, guard: createNavigationGuard(), pageNavigation: createPageNavigation(start),
+    usageNav: { current: { user: 'user', via: null, seen: false, prev: null } },
+    admitsPick: () => true, settlePick: () => {}, dropPick: () => {},
+  };
+  store.bind(binding);
+  return { store, binding, readState };
+}
+
+it('retires only the replaced owner’s origins and skips its in-flight memo write', () => {
+  // Use the real ledger and inspect retention, which the owner-aware origin read already hides.
+  const createMemos = vi.spyOn(entryMemos, 'createEntryMemos');
+  const { store, binding } = mountAddress();
+  const [created] = createMemos.mock.results;
+  createMemos.mockRestore();
+  if (created?.type !== 'return') throw new Error('Expected the mounted store to create a ledger');
+  const memos = created.value;
+  const next = destination + '&returnTo=' + encodeURIComponent(start);
+  const push = (url: string, options: WriteRequest['options'] = {}) => {
+    act(() => { expect(store.dispatch({ kind: 'write', request: { next: url, how: 'push', options } })).toBe(true); });
+  };
+  const oldIndex = idx + 1;
+  const newIndex = idx - 1;
+  const memoAt = (index: number) => memos.entries.get(originPosition(seg, index));
+  const newOwner = createOriginProofs(registry, () => true);
+
+  push(next, { analysisSelection: true });
+  expect(memoAt(oldIndex)).toMatchObject({ url: next, owner: binding.originProofs, selectionUrl: next });
+  push(start);
+  memos.setOrigin(seg, newIndex, { record, url: next, owner: newOwner });
+  push(next, { run: () => {
+    store.bind({ ...binding, originProofs: newOwner });
+    return true;
+  } });
+
+  expect({
+    old: memoAt(oldIndex), current: memoAt(newIndex), inFlight: memoAt(oldIndex + 2), segment: store.get().seg,
+  }).toEqual({
+    old: { index: oldIndex, selectionUrl: next },
+    current: { index: newIndex, record, url: next, owner: newOwner },
+    inFlight: undefined,
+    segment: seg,
+  });
+});
+
+it('skips custom location state reads for stale rewrites', () => {
+  const { store, readState } = mountAddress();
+  const { arrival } = store.get();
+  act(() => {
+    store.dispatch({ kind: 'write', request: { next: destination, how: 'push', options: {} } });
+  });
+  expect(store.get().arrival).not.toBe(arrival);
+  readState.mockClear();
+
+  store.dispatch({ kind: 'rewrite-arrival', arrival });
+  store.dispatch({ kind: 'rewrite-legacy', arrival });
+
+  expect(readState).not.toHaveBeenCalled();
 });

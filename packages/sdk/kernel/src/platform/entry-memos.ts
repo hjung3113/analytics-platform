@@ -25,13 +25,18 @@ export function createEntryMemos() {
       const key = originPosition(seg, idx);
       update(key, { index: idx, ...entries.get(key), selectionUrl: url });
     },
-    invalidate(reason: Invalidation, after?: number) {
+    invalidate(reason: Invalidation | { owner: object }, after?: number) {
+      if (reason === 'scope' || typeof reason === 'object') {
+        for (const [key, memo] of entries) {
+          if (reason === 'scope' || memo.owner === reason.owner) {
+            update(key, { ...memo, record: undefined, url: undefined, owner: undefined });
+          }
+        }
+        return;
+      }
       switch (reason) {
         case 'boundary':
           entries.clear();
-          break;
-        case 'scope':
-          for (const [key, memo] of entries) update(key, { ...memo, record: undefined, url: undefined, owner: undefined });
           break;
         case 'selection':
           for (const [key, memo] of entries) {
