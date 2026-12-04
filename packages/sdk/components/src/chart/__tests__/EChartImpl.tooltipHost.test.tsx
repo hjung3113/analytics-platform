@@ -284,21 +284,16 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     expect((await hover()).parentElement).toBe(document.body);
   });
 
-  it('U6 installs the series formatter skipped by the previous equal drawing', async () => {
+  it('U6 installs a new series formatter before the tooltip destination changes', async () => {
     const label = (formatter: () => string): Build => () => ({
       series: [{ type: 'bar', data: [3], label: { show: true, formatter } }],
     });
     const seconds = label(() => '3 s');
     const { rerender, plot } = mount(label(() => '3 ms'), { id: 'tip', appendTo: dest });
     await waitFor(() => expect(plot).toHaveTextContent('3 ms'));
-    const chart = echarts.getInstanceByDom(plot)!;
-    const setOption = vi.spyOn(chart, 'setOption');
-    const dispatch = vi.spyOn(chart, 'dispatchAction');
-
     rerender(panel(seconds, { id: 'tip', appendTo: dest }));
-    expect(setOption).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(plot).toHaveTextContent('3 ms');
+    expect(plot).toHaveTextContent('3 s');
+    expect((await hover()).parentElement).toBe(dest);
 
     rerender(panel(seconds, { id: 'tip' }));
     expect((await hover()).parentElement).toBe(plot.nextElementSibling);
@@ -428,16 +423,19 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     expect((await hoverText('new-series-tip')).parentElement).toBe(document.body);
   });
 
-  it('skips setOption without throwing on an equal drawing with a stable cyclic opaque payload (C4)', async () => {
+  it('accepts a new drawing with a stable cyclic opaque payload (C4)', async () => {
     const canvas = document.createElement('canvas') as HTMLCanvasElement & { self?: unknown };
     canvas.self = canvas;
-    const withGraphic: Build = () => ({ graphic: [{ type: 'image', style: { image: canvas } }] });
+    vi.spyOn(canvas, 'toDataURL').mockReturnValue('data:,');
+    let text = 'first tooltip';
+    const withGraphic: Build = () => {
+      const label = text;
+      return { graphic: [{ type: 'image', style: { image: canvas } }], tooltip: { formatter: () => label } };
+    };
     const { rerender, plot } = mount(withGraphic, [{}]);
-    const chart = echarts.getInstanceByDom(plot)!;
-    const setOption = vi.spyOn(chart, 'setOption');
-
+    text = BAR_TEXT;
     expect(() => rerender(panel(withGraphic, [{}]))).not.toThrow();
-    expect(setOption).not.toHaveBeenCalled();
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
   });
 
   it('appendToBody: false alone is not a destination override and clears nothing (C5)', async () => {
@@ -553,14 +551,10 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
     expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
     expect((await hover()).parentElement).toBe(dest);
-    const setOption = vi.spyOn(chart, 'setOption');
-    const dispatch = vi.spyOn(chart, 'dispatchAction');
-
     rerender(panel(withMedia, { id: 'tip', appendTo: dest, appendToBody: false }));
 
     expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
-    expect(setOption).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
+    expect(chart.getOption().tooltip).toMatchObject([{ appendTo: dest, appendToBody: false }]);
     expect((await hover()).parentElement).toBe(dest);
   });
 
@@ -685,7 +679,7 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     expect((await hover()).parentElement).toBe(plot.nextElementSibling);
   });
 
-  it('U7 accounts for the axis formatter installed by a theme patch after a skip', async () => {
+  it('U7 installs the axis formatter before a theme change', async () => {
     const axisLabel = (formatter: () => string): Build => () => ({
       xAxis: { type: 'category', data: ['a'], axisLabel: { formatter } },
     });
@@ -695,7 +689,7 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     await waitFor(() => expect(plot).toHaveTextContent('first axis label'));
 
     rerender(panel(second, { id: 'tip', appendTo: dest }));
-    expect(plot).toHaveTextContent('first axis label');
+    expect(plot).toHaveTextContent('second axis label');
     const root = document.documentElement;
     const previousTheme = root.getAttribute('data-theme');
     try {

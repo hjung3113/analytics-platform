@@ -259,8 +259,6 @@ export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment)
 type AppliedOption = {
   source: EChartsCoreOption;
   resolved: EChartsCoreOption;
-  /** The option whose non-tooltip callbacks the engine still holds after a drawing was skipped. */
-  callbacks: EChartsCoreOption;
   lang: string;
   /** A change in theme revision or axis text sends a full option even when the drawing is equal. */
   envKey: string;
@@ -478,19 +476,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     });
     const previous = applied.current;
     const destinationChanged = previous !== null && tooltipDestinationChanged(previous.source, option);
-    if (inDeclaredPanel && previous !== null && previous.source !== option && previous.lang === lang
+    if (destinationChanged && inDeclaredPanel && previous.source !== option && previous.lang === lang
       && previous.envKey === envKey
-      && sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))) {
-      if (!destinationChanged) {
-        applied.current = { ...previous, source: option, resolved: next };
-        return;
-      }
-      if (sameDrawing(withOnlyTooltipAxisPointers(previous.callbacks), withOnlyTooltipAxisPointers(option), { compareFunctions: true })
-        && rootTooltipIsWhole(next)) {
-        moveTooltip(instance, next.tooltip);
-        applied.current = { source: option, resolved: next, callbacks: option, lang, envKey };
-        return;
-      }
+      && sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))
+      && sameDrawing(withOnlyTooltipAxisPointers(previous.source), withOnlyTooltipAxisPointers(option), { compareFunctions: true })
+      && rootTooltipIsWhole(next)) {
+      moveTooltip(instance, next.tooltip);
+      applied.current = { source: option, resolved: next, lang, envKey };
+      return;
     }
     if (!applyOption(instance, previous, next, { destinationChanged })) {
       // Release now: zrender stops its animation loop first, so the half-built layer is never painted on the next frame.
@@ -499,7 +492,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       setUnavailable(true);
       return;
     }
-    applied.current = { source: option, resolved: next, callbacks: option, lang, envKey };
+    applied.current = { source: option, resolved: next, lang, envKey };
   }, [option, themeRevision, inDeclaredPanel, lang]);
 
   // Handlers are read through `events` at call time; only a changed set of event names rebinds.

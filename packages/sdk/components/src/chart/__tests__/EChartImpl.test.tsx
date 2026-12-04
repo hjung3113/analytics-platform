@@ -1,10 +1,8 @@
-import type { ReactNode } from 'react';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as EChartsCore from 'echarts/core';
 import { init } from 'echarts/core';
 import EChartImpl from '../EChartImpl';
-import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
 type EChartsModule = typeof EChartsCore;
 
@@ -317,31 +315,5 @@ describe('re-render keeps the inside dataZoom and brush (#705, #808)', () => {
     rerender(<EChartImpl option={{ ...zoomed, dataZoom: [] }} ariaLabel="plot" height={120} />);
     expect(state.setOption.mock.calls[1][1]).toEqual({ notMerge: true });
     expect(state.setOption).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe('declared panel skips an equal drawing (#3094)', () => {
-  const drawn = { series: [{ id: 'a', type: 'line' as const, data: [[1, 2]] }] };
-  const declared = (child: ReactNode, lang = 'ko') => <DeclaredQueryPanelContext.Provider value={{ trust: null, lang }}>{child}</DeclaredQueryPanelContext.Provider>;
-  it('still setOption when the series data changes', () => {
-    stubReducedMotion(false);
-    const { rerender } = render(declared(<EChartImpl option={drawn} ariaLabel="plot" />));
-    const calls = state.setOption.mock.calls.length;
-    rerender(declared(<EChartImpl option={{ series: [{ id: 'a', type: 'line', data: [[1, 9]] }] }} ariaLabel="plot" />));
-    expect(state.setOption.mock.calls.length).toBeGreaterThan(calls);
-  });
-  it('still setOption for equal inputs after a language change (formatters carry the language)', () => {
-    stubReducedMotion(false);
-    const { rerender } = render(declared(<EChartImpl option={drawn} ariaLabel="plot" />));
-    const calls = state.setOption.mock.calls.length;
-    rerender(declared(<EChartImpl option={{ series: [{ id: 'a', type: 'line', data: [[1, 2]] }] }} ariaLabel="plot" />, 'en'));
-    expect(state.setOption.mock.calls.length).toBeGreaterThan(calls);
-  });
-  it('still setOption for equal inputs outside a declared panel', () => {
-    stubReducedMotion(false);
-    const { rerender } = render(<EChartImpl option={drawn} ariaLabel="plot" />);
-    const calls = state.setOption.mock.calls.length;
-    rerender(<EChartImpl option={{ series: [{ id: 'a', type: 'line', data: [[1, 2]] }] }} ariaLabel="plot" />);
-    expect(state.setOption.mock.calls.length).toBeGreaterThan(calls);
   });
 });

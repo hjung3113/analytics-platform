@@ -27,7 +27,8 @@ import { useElementSize } from '../state/useElementSize';
 import { ChartStatusLegend } from './ChartStatusLegend';
 import { distinctStatuses, heatmapStatusOutlines, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
-import { useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
+import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
+import { useHeldDrawing } from './chartDrawing';
 import type { ChartRowGroups } from './chartRowGroups';
 import { kindItemTooltip } from './kindItemTooltip';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
@@ -194,6 +195,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   // Inside a panel or a board pane the container owns the border and radius, as for AnalysisChartFrame and the table (#1166).
   const embedded = useEmbeddedChrome();
   const panel = useInWorkspacePanel();
+  const declaredPanel = useContext(DeclaredQueryPanelContext);
   const chrome = p.chrome ?? (panel ? 'standard' : 'full');
   const compactChrome = chrome !== 'full';
   const size = resolveAnalysisChartSize(p.size, section);
@@ -324,7 +326,9 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const format = useCallback((v: number) => ('valueFormat' in spec ? spec.valueFormat?.(v) : undefined) ?? String(v), [spec]);
   const unknown = (spec.kind === 'heatmap' ? spec.nullLabel : undefined) ?? unknownLabel(lang);
   const valueText = useCallback((v: number | null) => v === null ? unknown : `${format(v)} ${p.unit}`, [unknown, format, p.unit]);
-  const { option, scale, domain, ramp, validThreshold } = useMemo(() => {
+  // A held option can outlive the render that built its tooltip. Hover uses the latest formatter after commit.
+  const liveTooltip = useRef<((params: unknown) => string) | null>(null);
+  const { builtOption, formatTooltip, scale, domain, ramp, validThreshold } = useMemo(() => {
     void themeRevision;
     const theme = chartTheme();
     const values = cells.flatMap(c => c.value === null ? [] : [c.value]);
@@ -395,10 +399,15 @@ export function AnalysisChart(p: AnalysisChartProps) {
       }),
       series: [{ type: 'pie', radius: ['55%', '80%'], selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: rows.map(row => ({ name: row.label, value: row.value, itemStyle: { color: token(row.color!), borderColor: token(colors.selection), borderWidth: selectionRing(activeSet.has(row.key)) } })) }],
     };
-    return { option, scale, domain, ramp, validThreshold };
+    // Each kind builds this single tooltip through kindItemTooltip.
+    const tooltip = option.tooltip as { formatter: (params: unknown) => string };
+    const builtOption = { ...option, tooltip: { ...tooltip, formatter: (params: unknown) => liveTooltip.current?.(params) ?? '' } };
+    return { builtOption, formatTooltip: tooltip.formatter, scale, domain, ramp, validThreshold };
   // `size`, `height` and `lang` are deliberate re-run triggers: a new option object makes ECharts re-lay out the plot for the new size/language.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
   }, [spec, cells, rows, extended, active, activeSet, controlledCell, controlledKey, plotSize, topNSplit, topN, valueText, size, height, lang, rowFloor, themeRevision]);
+  useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
+  const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
   /** The grid ECharts laid out (its runtime model, not in the public TS surface): `undefined` before the first draw. */
   const gridRect = useCallback((instance: ECharts | null) => {
     const grid = (instance as unknown as { getModel?: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { width: number; height: number } } } | undefined } }).getModel?.().getComponent('grid');
