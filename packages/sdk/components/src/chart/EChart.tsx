@@ -114,7 +114,8 @@ export const baseTextStyle = {
 export type BrushCursor = {
   brushType: 'lineX' | 'lineY' | 'rect' | false;
   brushMode?: 'single';
-  /** Defaults to false. Suppresses the action's `globalcursortaken` and `brushselected` events. A flush may still emit `rendered` and `finished`. */
+  /** Defaults to false. Suppresses the events the cursor action emits synchronously (`globalcursortaken`, `brushselected`). A Brush
+   * `brushselected` the engine schedules later (a debounced `throttleType`) and the flush's `rendered`/`finished` still fire. */
   silent?: boolean;
 };
 

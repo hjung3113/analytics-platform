@@ -366,6 +366,9 @@ function timeAxisTicks(series: readonly ChartSeries[], zoom: readonly [number, n
 
 // Several observations at the same X can share a selection while painting different values.
 export const selectedPointLabelKey = (seriesId: string, index: number) => JSON.stringify([seriesId, index]);
+/** A bar point with a status paints the status glyph in place of its selected value label (the Frame reads the same rule). */
+export const paintsStatusMarker = (series: Pick<ChartSeries, 'kind'>, horizontal: boolean, status: ChartStatus | undefined) =>
+  status !== undefined && (horizontal ? 'bar' : series.kind ?? 'line') === 'bar';
 
 export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const { horizontal, xType, categories, palette, lang } = i;
@@ -382,10 +385,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const categoryLabels = horizontal && (groups || other)
     ? Object.fromEntries(categories.map(key => [key, highlightRowLabel(key, axisLabel(key))]))
     : undefined;
-  const horizontalAxisLabel = groups || active || other ? {
+  const horizontalAxisLabel = groups || active !== null || other ? {
     ...(categoryLabels ? { categoryLabels } : {}),
     formatter: (key: string) => categoryLabels && Object.hasOwn(categoryLabels, key) ? categoryLabels[key] : highlightRowLabel(key, key),
-    ...(groups || active ? { rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : {}),
+    ...(groups || active !== null ? { rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : {}),
   } : {};
   const lanes = horizontal && i.startAlign && i.stacked ? laneLayout(i.displayed, categories) : null;
   const valueAxisDirection = horizontal ? 'x' : 'y';
@@ -622,7 +625,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           const isActive = active !== null && x === active;
           const mark = extreme?.min.x === x ? 'min' : extreme?.max.x === x ? 'max' : null;
           const key = chartPointKey({ seriesId: s.id, x });
-          const status = kind === 'bar' ? statuses.get(key) : undefined;
+          const status = paintsStatusMarker(s, horizontal, statuses.get(key)) ? statuses.get(key) : undefined;
           const marker = status ? statusMarker(status) : undefined;
           const label = y !== null && selectedPoints.has(key)
             ? {

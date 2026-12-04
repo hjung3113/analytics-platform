@@ -29,7 +29,7 @@ import { ChartImageCopyButton, ChartImagePrintButton, type ChartExportActionsPol
 import { echartImageBlob } from './chartImageCopy';
 import { safeFileName } from '../table/download';
 import { assignNoteLevels } from './annotationLayout';
-import { buildChartOption, linePattern, resolveChartPalette, selectedPointLabelKey } from './buildChartOption';
+import { buildChartOption, linePattern, paintsStatusMarker, resolveChartPalette, selectedPointLabelKey } from './buildChartOption';
 import { useHeldDrawing } from './chartDrawing';
 import { useAnnotationDeleteFocus, useAnnotationEditor, useNoAnnotationEditor, type AnnotationEditor } from './useAnnotationEditor';
 import { useChartRange, type ClipResult, type Selection } from './useChartRange';
@@ -1074,10 +1074,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (zoomOnly || !selectedPointKeys.length) return [];
     const selected = new Set(selectedPointKeys);
     return plotSeries.flatMap(series => series.points.flatMap(([x, value], index) => {
-      if (value === null || x === plotOther?.key || !selected.has(chartPointKey({ seriesId: series.id, x }))) return [];
+      const key = chartPointKey({ seriesId: series.id, x });
+      if (value === null || x === plotOther?.key || !selected.has(key) || paintsStatusMarker(series, horizontal, statuses.get(key))) return [];
       return [{ key: selectedPointLabelKey(series.id, index), series, value }];
     }));
-  }, [zoomOnly, selectedPointKeys, plotSeries, plotOther?.key]);
+  }, [zoomOnly, selectedPointKeys, plotSeries, plotOther?.key, horizontal, statuses]);
   // Read this render's formats so the option depends on the painted text.
   const selectedPointTextKey = selectedLabelPoints.length ? JSON.stringify(selectedLabelPoints.map(({ key, series, value }) => {
     const labelFormat = percent ? plotFormat : fmtOf(series);

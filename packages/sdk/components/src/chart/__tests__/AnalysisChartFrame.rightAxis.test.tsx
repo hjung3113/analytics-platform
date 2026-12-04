@@ -147,6 +147,21 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     expect(selectedLabels()).toEqual(['10! s', '50! %']);
   });
 
+  it('keeps the option when only a value hidden behind a selected bar\'s status glyph changes its text', async () => {
+    const bars: ChartSeries[] = [{ ...SERIES[0], kind: 'bar' }];
+    const pointStatus = () => ({ tone: 'danger' as const, label: '초과' });
+    const tree = (suffix: string) => <I18nProvider>
+      <AnalysisChartFrame chartId="selected-status" title="Bars" series={bars} unit="s" valueFormat={value => `${value}${suffix}`}
+        pointStatus={pointStatus} />
+    </I18nProvider>;
+    const view = render(tree(''));
+    await screen.findByRole('img');
+    act(() => { plotProps!.onEvents!.click({ seriesId: 'time', dataIndex: 0 }, {} as never); });
+    const installed = plotProps!.option;
+    view.rerender(tree('!'));
+    expect(plotProps!.option).toBe(installed);
+  });
+
   it('keeps the declared panel option while its installed tooltips read the current series unit', async () => {
     const tree = (unit: string) => <I18nProvider>
       <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
