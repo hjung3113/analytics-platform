@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { BarChart } from 'echarts/charts';
 import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/components';
@@ -7,35 +7,40 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
 import { topNData } from '../topNBar';
+import { fittedSplit, MIN_TICK_PITCH } from '../valueAxisTicks';
 
 echarts.use([BarChart, GridComponent, MarkLineComponent, TooltipComponent, SVGRenderer]);
 
-/** A narrow panel: after the row-name column (160px), the numeric axis area is about 100px. */
+/** A narrow panel whose drawn plot cannot hold five tick labels at the Frame's 64px pitch. */
 const NARROW_WIDTH = 260;
-const WIDE_WIDTH = 900;
+const WIDE = 900;
 const items = [61725, 49380, 45675, 37035, 32100, 24690, 12345].map((value, i) => ({ id: String(i), label: `Step ${i}`, value, colorToken: 'chart-series-1' as const }));
 const spec: TopNBarSpec = { kind: 'topNBar', items, defaultExpanded: true };
 
 type Box = { x: number; y: number; width: number; height: number; clone: () => Box; applyTransform: (m: number[]) => void };
 type TextEl = { type: string; ignore?: boolean; invisible?: boolean; style: { text?: string }; transform?: number[]; getBoundingRect: () => Box };
-type ChartLike = { getWidth: () => number; getModel: () => { getComponent: (name: string) => { axis: { getViewLabels: () => { formattedLabel: string }[] } } }; getZr: () => { storage: { getDisplayList: () => unknown[] } } };
+type ChartLike = { getWidth: () => number; getModel: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { width: number } }; axis: { getViewLabels: () => { formattedLabel: string }[] } } }; getZr: () => { storage: { getDisplayList: () => unknown[] } } };
 /** An element without a `transform` sits at the origin. */
 const IDENTITY = [1, 0, 0, 1, 0, 0];
 type Option = { xAxis: { splitNumber?: number; axisLabel: { hideOverlap?: boolean } } };
 
-const state = vi.hoisted(() => ({ charts: [] as ChartLike[], options: [] as Option[] }));
+/** `width` is what a mocked engine's container measures; `resizes` counts engine resizes, apart from `setOption`. */
+const state = vi.hoisted(() => ({ width: 0, charts: [] as ChartLike[], options: [] as Option[], resizes: 0, observers: [] as (() => void)[] }));
 
 vi.mock('echarts/core', async importOriginal => {
   const actual = await importOriginal<typeof import('echarts/core')>();
   return {
     ...actual,
     init: vi.fn((el: HTMLElement | null, theme?: string | object | null, opts?: { width?: number; height?: number }) => {
-      const instance = actual.init(el, theme, { renderer: 'svg', width: opts?.width ?? NARROW_WIDTH, height: opts?.height ?? 240 });
+      const instance = actual.init(el, theme, { renderer: 'svg', width: opts?.width ?? state.width, height: opts?.height ?? 240 });
       const origSetOption = instance.setOption.bind(instance);
       instance.setOption = ((option: Parameters<typeof origSetOption>[0], setOpts?: Parameters<typeof origSetOption>[1]) => {
         state.options.push(option as unknown as Option);
         return origSetOption(option, setOpts);
       }) as typeof instance.setOption;
+    // A container resize: the engine takes its container's width, as `resize()` without arguments does in a browser.
+    const origResize = instance.resize.bind(instance);
+    instance.resize = (() => { state.resizes += 1; return origResize({ width: state.width, height: 240 }); }) as typeof instance.resize;
       state.charts.push(instance as unknown as ChartLike);
       return instance;
     }),
@@ -43,8 +48,9 @@ vi.mock('echarts/core', async importOriginal => {
 });
 
 // jsdom has no canvas: a null context makes zrender size text with its own per-glyph estimate (as the other raw-engine tests do).
-beforeEach(() => { state.charts = []; state.options = []; vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+beforeEach(() => { vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { state.observers.push(callback); } observe() {} unobserve() {} disconnect() {} });
+  state.charts = []; state.options = []; state.resizes = 0; state.observers = []; state.width = NARROW_WIDTH; vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 /**
  * The x-axis tick labels the engine drew: zrender's display list holds one `tspan` element per laid-out label (ECharts 6), and ECharts' `hideOverlap` hides a
@@ -66,28 +72,118 @@ it('draws no overlapping x-axis tick labels in a narrow panel (#3467)', async ()
   const chart = state.charts.at(-1)!;
   // The first option is laid out before the width is measured; the fitted one follows it.
   await waitFor(() => { expect(state.options.at(-1)?.xAxis.splitNumber).toBeDefined(); });
-  await waitFor(() => { expect(drawnXLabels(chart).length).toBeGreaterThan(0); });
+  // At least two labels: a gap is a property of a pair, and `every` over no gaps would pass unpainted (#3467 review C3).
+  await waitFor(() => { expect(drawnXLabels(chart).length).toBeGreaterThanOrEqual(2); });
   const boxes = drawnXLabels(chart);
   const gaps = boxes.slice(1).map((box, i) => +(box.x - (boxes[i].x + boxes[i].width)).toFixed(1));
   expect(gaps.every(gap => gap >= 0), `label lefts ${boxes.map(box => box.x.toFixed(1))}, rights ${boxes.map(box => (box.x + box.width).toFixed(1))}`).toBe(true);
-  // The measured width reached the projection: the Frame's rule over the 100px left for the axis (260 - 160).
-  expect(state.options.at(-1)?.xAxis.splitNumber).toBe(1);
+  // The drawn plot width reached the projection: the Frame's rule over the grid ECharts laid out.
+  const plotWidth = chart.getModel().getComponent('grid').coordinateSystem!.getRect().width;
+  expect(state.options.at(-1)?.xAxis.splitNumber).toBe(fittedSplit(plotWidth));
   expect(state.options.at(-1)?.xAxis.axisLabel.hideOverlap).toBe(true);
 });
 
 it('keeps ECharts defaults in a wide panel and without a measured width', () => {
-  const wide = topNData(spec, 'en', 's').option([], WIDE_WIDTH).xAxis as Option['xAxis'];
+  const wide = topNData(spec, 'en', 's').option([], null).xAxis as Option['xAxis'];
   expect(wide.splitNumber).toBeUndefined();
   expect(wide.axisLabel.hideOverlap).toBeUndefined();
   expect((topNData(spec, 'en', 's').option([]).xAxis as Option['xAxis']).splitNumber).toBeUndefined();
 });
 
 it('fits the tick count to a narrow width at option level', () => {
-  const narrow = topNData(spec, 'en', 's').option([], NARROW_WIDTH).xAxis as Option['xAxis'];
-  expect(narrow.splitNumber).toBe(Math.max(1, Math.floor((NARROW_WIDTH - 160) / 64)));
+  const narrow = topNData(spec, 'en', 's').option([], fittedSplit(NARROW_WIDTH - 160)).xAxis as Option['xAxis'];
+  expect(narrow.splitNumber).toBe(1);
   expect(narrow.axisLabel.hideOverlap).toBe(true);
   // Overlap hiding joins the theme's label style; it does not replace it.
-  const wide = topNData(spec, 'en', 's').option([], WIDE_WIDTH).xAxis as { axisLabel: Record<string, unknown> };
+  const wide = topNData(spec, 'en', 's').option([], null).xAxis as { axisLabel: Record<string, unknown> };
   expect(narrow.axisLabel).toEqual({ ...wide.axisLabel, hideOverlap: true });
   expect(wide.axisLabel.color).toBeDefined();
+});
+
+/** The drawn plot width of the latest engine. */
+const plotWidthOf = (chart: ChartLike) => chart.getModel().getComponent('grid').coordinateSystem!.getRect().width;
+/** Lets the effects and timers behind the last state change run, so a missing extra draw cannot hide behind a pending one. */
+const settle = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); }); };
+const ranked = (labels: string[]): TopNBarSpec => ({ kind: 'topNBar', defaultExpanded: true, items: labels.map((label, i) => ({ id: String(i), label, value: (i + 1) * 1000, colorToken: 'chart-series-1' as const })) });
+const SHORT_NAMES = ['A', 'B', 'C', 'D'];
+const TRUNCATED_NAMES = ['Operation step with a name longer than the 112px label column', 'Another operation step with a long name', 'Third operation step name', 'Fourth'];
+/** The tick count the last option sets: ECharts' own (`null`) or the fitted one. */
+const splitOf = () => { const { splitNumber } = state.options.at(-1)!.xAxis; return splitNumber ?? null; };
+/** Mounts at `width` and waits until the engine drew its first option and whatever follows it. */
+async function mountAt(width: number, spec: TopNBarSpec) {
+  state.width = width;
+  const view = render(<I18nProvider><AnalysisChart chartId="topn-ticks-engine" title="Ranking" unit="s" spec={spec} /></I18nProvider>);
+  await waitFor(() => { expect(state.options.length).toBeGreaterThan(0); });
+  await settle();
+  return view;
+}
+/** The container changes width: what `EChart`'s `ResizeObserver` callback reports to the chart. */
+async function resizeTo(width: number) {
+  state.width = width;
+  await act(async () => { state.observers.forEach(callback => callback()); });
+  await settle();
+}
+
+it.each([
+  { names: SHORT_NAMES, width: 420, expected: null },
+  { names: TRUNCATED_NAMES, width: 490, expected: 4 },
+] as const)('sets the tick count by the drawn plot, not a fixed column, at $width px to $expected ticks (#3467)', async ({ names, width, expected }) => {
+  await mountAt(width, ranked(names));
+  const last = state.options.at(-1)!;
+  expect((last.xAxis.splitNumber ?? null)).toBe(expected);
+  expect(last.xAxis.axisLabel.hideOverlap === true).toBe(expected !== null);
+  // The grid ECharts drew, under the Frame's rule, is what the option carries; a fixed 160px deduction reads another band.
+  expect(fittedSplit(plotWidthOf(state.charts.at(-1)!))).toBe(expected);
+  expect(Math.max(1, Math.floor((width - 160) / MIN_TICK_PITCH)) !== expected).toBe(true);
+});
+
+it('rebuilds the option only when the tick setting changes (#3467)', async () => {
+  await mountAt(NARROW_WIDTH, spec);
+  const draws = state.options.length;
+  const narrowSplit = splitOf();
+  expect(narrowSplit).toBe(fittedSplit(plotWidthOf(state.charts.at(-1)!)));
+  // Same band: one more tick still does not fit. Nothing re-reads the layout at a width already measured.
+  const readModel = vi.spyOn(state.charts.at(-1)!, 'getModel');
+  await resizeTo(NARROW_WIDTH + 5);
+  expect(state.resizes).toBeGreaterThan(0);
+  // Only the engine's own two model reads on `resize`: none from a new measurement.
+  expect(readModel).toHaveBeenCalledTimes(2);
+  expect(splitOf()).toBe(narrowSplit);
+  expect(state.options.length).toBe(draws);
+  await resizeTo(WIDE);
+  expect(splitOf()).toBeNull();
+  expect(state.options.length).toBe(draws + 1);
+  await resizeTo(NARROW_WIDTH);
+  expect(splitOf()).toBe(narrowSplit);
+  expect(state.options.length).toBe(draws + 2);
+});
+
+it('adds no draw after the first on a wide mount (#3467)', async () => {
+  await mountAt(WIDE, spec);
+  expect(splitOf()).toBeNull();
+  expect(state.options.length).toBe(1);
+});
+
+it('starts a reopened plot from ECharts defaults and fits it to its own measurement (#3467)', async () => {
+  const first = await mountAt(NARROW_WIDTH, spec);
+  expect(splitOf()).not.toBeNull();
+  first.unmount();
+  await mountAt(WIDE, spec);
+  expect(splitOf()).toBeNull();
+  cleanup();
+  const second = await mountAt(WIDE, spec);
+  expect(splitOf()).toBeNull();
+  second.unmount();
+  await mountAt(NARROW_WIDTH, spec);
+  expect(splitOf()).toBe(fittedSplit(plotWidthOf(state.charts.at(-1)!)));
+});
+
+it('measures again for new rows at the same width (#3467)', async () => {
+  // Short row names leave room for ECharts' own ticks; names at the truncation cap (112px) leave four.
+  const view = await mountAt(490, ranked(SHORT_NAMES));
+  expect(splitOf()).toBeNull();
+  state.width = 490;
+  view.rerender(<I18nProvider><AnalysisChart chartId="topn-ticks-engine" title="Ranking" unit="s" spec={ranked(TRUNCATED_NAMES)} /></I18nProvider>);
+  await waitFor(() => { expect(splitOf()).toBe(4); });
+  expect(fittedSplit(plotWidthOf(state.charts.at(-1)!))).toBe(4);
 });

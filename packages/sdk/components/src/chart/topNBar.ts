@@ -10,16 +10,12 @@ import { kindItemTooltip } from './kindItemTooltip';
 import { barRadius, selectionRing } from './chartMarks';
 import { insideLabelStyle, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
-import { fittedValueAxisTicks } from './valueAxisTicks';
+import { ticksForSplit, type FittedSplit } from './valueAxisTicks';
 
 /** Top N grid margins, outside the `containLabel` axis labels. */
 const GRID = { top: 12, bottom: 12, left: 16, right: 24 } as const;
 /** Widest row-name column: labels longer than this are truncated. */
 const ROW_LABEL_WIDTH = 112;
-/** Gap between an axis label and its axis line (ECharts' default `axisLabel.margin`; the chart theme sets none). */
-const AXIS_LABEL_MARGIN = 8;
-/** The width the row-name column takes off the plot before the numeric axis: the label width, the gap to the axis and both grid margins. */
-const ROW_COLUMN = ROW_LABEL_WIDTH + AXIS_LABEL_MARGIN + GRID.left + GRID.right;
 
 /** Caller aggregates; this projection alone owns ordering, limiting, table and export. */
 export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string): KindProjection {
@@ -59,14 +55,14 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
     tableValues,
     csvHeaders: [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), `${formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved)} (${unit})`], csvValues: rows.map(row => [row.groupLabel ?? row.label, row.value]),
     legend, seriesKeys: [rows.map(row => row.key)], labels,
-    option: (active, chartWidth) => {
+    option: (active, fittedSplit) => {
       const theme = chartTheme();
       const insideLabel = (fill: ThemeColorToken) => {
         const style = segmentLabelStyle(fill);
         return insideLabelStyle({ color: token(style.text), chip: style.chip }, token('surface-card'));
       };
-      // The Frame's fitted ticks over what is left of the measured width (#3467); unmeasured or wide, ECharts' defaults.
-      const { axisLabel: fittedLabel, ...fittedTicks } = chartWidth ? fittedValueAxisTicks(chartWidth - ROW_COLUMN) : {};
+      // The tick count fitted to the drawn plot width by `AnalysisChart` (#3467); unmeasured or wide, ECharts' defaults.
+      const { axisLabel: fittedLabel, ...fittedTicks } = fittedSplit === undefined || fittedSplit === null ? {} : ticksForSplit(fittedSplit);
       return {
         grid: { ...GRID, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
