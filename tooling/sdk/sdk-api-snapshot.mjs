@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { checkFragments } from './sdk-changelog.mjs';
 import { SDK_PACKAGES, distTarget, releaseSourceEntries } from './sdk-exports.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -637,45 +638,74 @@ function unifiedDiff(before, after, path) {
   return lines.join('\n');
 }
 
-export function checkSnapshots(snapshots, { directory = snapshotDirectory, report = false, summaryPath = process.env.GITHUB_STEP_SUMMARY, write = (text) => process.stdout.write(text) } = {}) {
-  let output = '';
-  const emit = (text) => { output += text; };
+// The snapshot file `<pkg>.<entry>.api.txt` belongs to `@ap/<pkg>`: the prefix before the first dot.
+export function snapshotPackage(name) {
+  return '@ap/' + name.slice(0, name.indexOf('.'));
+}
+
+// Packages the pending fragments declare (`packages/sdk/changes/<issue>.md`, second cell). The cell is free text in practice
+// (`@ap/kernel`, `@ap/components`; kernel · components · shell; contracts, kernel), so each name-like token counts with or
+// without `@ap/`, as a whole name: `@ap/component` does not declare `@ap/components`. A subpath (`@ap/kernel/host`) declares its
+// package. Other text in the cell declares nothing and is not an error: no PR check reads the cell, so an error here would turn main red.
+export function declaredFragmentPackages(root) {
+  const declared = new Set();
+  for (const { packages } of checkFragments(root)) {
+    for (const token of packages.split(/[^A-Za-z0-9_@/.-]+/)) {
+      const name = /^(?:@ap\/)?([a-z][a-z0-9-]*)(?:\/[A-Za-z0-9_./-]*)?$/.exec(token)?.[1];
+      if (name) declared.add('@ap/' + name);
+    }
+  }
+  return declared;
+}
+
+// `declared` (a Set of `@ap/<pkg>` names) turns a difference into a pass for the packages it names (#3489).
+export function checkSnapshots(snapshots, { directory = snapshotDirectory, report = false, declared, summaryPath = process.env.GITHUB_STEP_SUMMARY, write = (text) => process.stdout.write(text) } = {}) {
+  const output = [];
+  const emit = (text) => { output.push(text); };
   const currentNames = existsSync(directory)
     ? readdirSync(directory).filter((name) => apiFilePattern.test(name))
     : [];
   const expectedNames = new Set(snapshots.keys());
-  let mismatches = 0;
+  const differing = [];
 
   for (const name of [...snapshots.keys()].sort(compareText)) {
     const expected = snapshots.get(name);
     const path = join(directory, name);
     const actual = existsSync(path) ? readFileSync(path, 'utf8') : '';
     if (actual === expected) continue;
-    mismatches += 1;
+    differing.push(name);
     emit(unifiedDiff(actual, expected, 'tooling/sdk/api/' + name) + '\n');
   }
 
   for (const name of currentNames.sort(compareText)) {
     if (expectedNames.has(name)) continue;
-    mismatches += 1;
+    differing.push(name);
     const actual = readFileSync(join(directory, name), 'utf8');
     emit('stale snapshot: ' + name + ' (its export entry no longer exists)\n');
     emit(unifiedDiff(actual, '', 'tooling/sdk/api/' + name) + '\n');
   }
 
-  if (mismatches > 0) {
-    emit(`sdk:api ${report ? 'report' : 'FAILED'}: ${mismatches} snapshot(s) differ from the released baseline\n`);
+  const undeclared = declared ? differing.filter((name) => !declared.has(snapshotPackage(name))) : differing;
+  if (undeclared.length > 0) {
+    emit(`sdk:api ${report ? 'report' : 'FAILED'}: ${undeclared.length} snapshot(s) differ from the released baseline\n`);
+    if (declared) {
+      emit('No pending fragment in packages/sdk/changes/<issue>.md names these package(s). Name the package in a fragment, or restore the baseline:\n');
+      for (const name of undeclared) emit(`- ${snapshotPackage(name)}: ${name}\n`);
+    }
     emit('Record intended changes in packages/sdk/changes/<issue>.md; the release lead refreshes the baseline with pnpm sdk:api --update.\n');
+  } else if (differing.length > 0) {
+    emit(`sdk:api passed: ${differing.length} snapshot(s) differ from the released baseline, each in a package a pending fragment declares. The baseline must match again after the release.\n`);
   } else {
     emit('sdk:api passed: ' + snapshots.size + ' snapshots match\n');
   }
-  write(output);
-  if (report && summaryPath) {
+  const text = output.join('');
+  write(text);
+  if ((report || declared) && summaryPath) {
     // A declaration can contain backticks; use a fence longer than any run in the diff.
-    const fence = '`'.repeat(Math.max(3, ...[...output.matchAll(/`+/g)].map(match => match[0].length + 1)));
-    appendFileSync(summaryPath, `\n### SDK public API diff\n\n${fence}diff\n${output}${fence}\n`);
+    const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(match => match[0].length + 1)));
+    appendFileSync(summaryPath, `\n### SDK public API diff\n\n${fence}diff\n${text}${fence}\n`);
   }
-  return mismatches > 0 && !report ? 1 : 0;
+  return undeclared.length > 0 && !report ? 1 : 0;
 }
 
 function updateSnapshots(snapshots) {
@@ -814,9 +844,11 @@ function runSelfTest(ts) {
 export function parseMode(args) {
   if (args.length === 0) return 'check';
   if (args.length === 1 && args[0] === '--report') return 'report';
+  // #3489: strict comparison, but a difference passes for a package a pending fragment declares.
+  if (args.length === 1 && args[0] === '--declared') return 'declared';
   if (args.length === 1 && args[0] === '--update') return 'update';
   if (args.length === 1 && args[0] === '--self-test') return 'self-test';
-  fail('usage: pnpm sdk:api [--report | --update | --self-test]');
+  fail('usage: pnpm sdk:api [--report | --declared | --update | --self-test]');
 }
 
 function main() {
@@ -828,6 +860,7 @@ function main() {
   }
   const snapshots = collectSnapshots(ts);
   if (mode === 'update') updateSnapshots(snapshots);
+  else if (mode === 'declared') process.exitCode = checkSnapshots(snapshots, { declared: declaredFragmentPackages() });
   else process.exitCode = checkSnapshots(snapshots, { report: mode === 'report' });
 }
 
