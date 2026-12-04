@@ -12,7 +12,7 @@ import { createSavedViewChanges } from '../saved-view/my-menus';
 import { createRefreshEpochs } from '../query/refresh-epochs';
 import { createQueryClient, invalidateEndpoints, removeOtherGenerations, startQueryEngine, type QueryEngine } from '../query/query-engine';
 import { CUSTOM_GROUP_AXIS, menuPermissions, type AddressMode, type AddressStateStore, type EquipmentAxisDescriptor, type JsonValue, type ModuleScopedId, type Permission, type PlatformAdapter, type QueryHistoryStore, type SavedViewStore, type ShareSnapshotStore, type SpaceDef, type SpaceId } from '@ap/contracts';
-import type { PlatformSlots, Recent, Toast, ToastOptions } from './types';
+import type { PlatformSlots, Recent, ToastOptions } from './types';
 import { PreferenceContext, usePreferenceState } from './preferenceContext';
 import { createPreferenceController } from './preferenceController';
 import { sameItems, useStable } from '../stable';
@@ -22,6 +22,7 @@ import { favoritesWithSuccessors, recentWithSuccessors } from './retiredMenus';
 import { AppContext, OverlayContext, RecentContext, ToastsContext, type AppValue, type OverlayState, type UsageNavTrail } from './contexts';
 import { MainScreenProvider } from './MainScreenProvider';
 import { createSessionDraftStore } from './sessionDraft';
+import { createToastStore } from './toast-store';
 import { createNavigationGuard } from './navigationGuard';
 import { createSupportRegistry } from '../saved-view/useSavedViewSupport';
 import { createViewSlotStore } from '../saved-view/table-slots';
@@ -58,11 +59,6 @@ function counterStore(adapter: PlatformAdapter) {
   let n = 0;
   return { state: 'active' as 'active' | 'suspended' | 'released', subscribe: (listener: () => void) => adapter.subscribe(() => { n++; listener(); }), get: () => n };
 }
-const NO_TOASTS: readonly Toast[] = [];
-/** The toast list carries the generation it belongs to; an update issued by another generation is a no-op. */
-type ToastList = { gen: string; list: readonly Toast[] };
-const withoutToast = (id: number) => (held: ToastList): ToastList => held.list.some(t => t.id === id) ? { gen: held.gen, list: held.list.filter(t => t.id !== id) } : held;
-
 /** Fallback tab-session id when sessionStorage is unavailable (privacy mode, tests). One per JS runtime. */
 let fallbackUsageSession: string | null = null;
 export function PlatformProvider({ adapter, registry, location: baseLocation = browserLocation, slots = NO_SLOTS, equipmentAxes = NO_EQUIPMENT_AXES, queryHistory, savedViews, shareSnapshots, addressMode = 'v1', addressStates, spaceIdMigrations, serverPreferences = false, children }: { addressMode?: AddressMode; addressStates?: AddressStateStore; serverPreferences?: boolean; spaceIdMigrations?: Readonly<Record<string, string>>; queryHistory?: QueryHistoryStore; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; equipmentAxes?: readonly EquipmentAxisDescriptor[]; location?: PlatformLocation; adapter: PlatformAdapter; registry: Registry; slots?: PlatformSlots; children: ReactNode }) {
@@ -235,40 +231,16 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       setLastScope(readPreference(`platform:lastScope:${userId}`, decodeScopeId, null));
     }
   }
-  // Toasts belong to one session generation (#2075): a toast can name the previous user's data (a private view name), so a new
-  // generation drops the list (and with it every action) in the same render; their timers are retired in the layout effect below.
-  // The list is tagged with its generation and every update with the generation that issued it: an old screen's layout cleanup runs in
-  // the swap commit after this render, and its update must not land in the new list. Only the current generation's list is exposed.
-  const [toastList, setToastList] = useState<ToastList>(() => ({ gen, list: NO_TOASTS }));
-  if (toastList.gen !== gen) setToastList({ gen, list: NO_TOASTS });
-  const toasts = toastList.gen === gen ? toastList.list : NO_TOASTS;
+  // Select the new generation's empty store during render. A descendant can already raise a toast
+  // in that store during layout setup, before this Provider retires the previous one.
+  const [heldToastStore, setToastStore] = useState(() => createToastStore(gen));
+  const toastStore = heldToastStore.gen === gen ? heldToastStore : createToastStore(gen);
+  if (heldToastStore !== toastStore) setToastStore(toastStore);
+  const toasts = useSyncExternalStore(toastStore.subscribe, toastStore.get);
   const { open: paletteOpen, session: paletteSession, setOpen: setPaletteOpen } = useFocusGate(paletteFocus, session);
   const { open: switcherOpen, session: switcherSession, setOpen: setSwitcherOpen } = useFocusGate(switcherFocus, session);
   const toastId = useRef(1);
 
-  // An auto-dismiss timer can outlive the provider (an unmount, a torn-down test DOM); it must not set state then.
-  // A mounted flag, not clearTimeout in the cleanup: StrictMode's fake unmount would cancel the dismissal of a
-  // toast raised during mount, and that toast would never close.
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
-  const durations = useRef(new Map<number, number>());
-  // The generation each live toast was raised in; a toast of another generation has its timer and duration retired.
-  const toastOwners = useRef(new Map<number, string>());
-  const armToast = useCallback((id: number) => {
-    clearTimeout(timers.current.get(id));
-    // An action toast without an explicit durationMs has no timer (Infinity): it stays until acted on or dismissed (06 Toast).
-    if (!Number.isFinite(durations.current.get(id))) return;
-    timers.current.set(id, setTimeout(() => {
-      timers.current.delete(id);
-      durations.current.delete(id);
-      toastOwners.current.delete(id);
-      if (mounted.current) setToastList(withoutToast(id));
-    }, durations.current.get(id)));
-  }, []);
   useLayoutEffect(() => {
     revisions.state = 'active';
     return () => {
@@ -276,58 +248,27 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       queueMicrotask(() => { if (revisions.state === 'suspended') revisions.state = 'released'; });
     };
   }, [revisions]);
-  // Generations the Provider committed and then replaced. One is retired in the Provider's own layout setup, after the descendants'
-  // (old screens' cleanups, new screens' mount setups), so from then on a closure of it is refused; the new generation's mount toasts are not.
-  // Generation strings never repeat (the adapter epoch and the revision only rise); the set grows by one per session change.
-  const committedGen = useRef(gen);
-  const retiredGens = useRef(new Set<string>());
+  const committedToastStore = useRef(toastStore);
   useLayoutEffect(() => {
-    if (committedGen.current !== gen) retiredGens.current.add(committedGen.current);
-    committedGen.current = gen;
-    for (const [id, owner] of toastOwners.current) {
-      if (owner === gen) continue;
-      clearTimeout(timers.current.get(id));
-      timers.current.delete(id);
-      durations.current.delete(id);
-      toastOwners.current.delete(id);
-    }
-  }, [gen]);
+    if (committedToastStore.current !== toastStore) committedToastStore.current.retire();
+    committedToastStore.current = toastStore;
+    return () => {
+      // Wait for the adapter cleanup above to distinguish unmount from StrictMode replay.
+      queueMicrotask(() => { if (revisions.state === 'released') toastStore.retire(); });
+    };
+  }, [revisions, toastStore]);
   const isCurrentGeneration = useCallback(() => revisions.state === 'active' && revisions.get() === revision
-    && !retiredGens.current.has(gen) && adapter.session() === session, [revisions, revision, gen, adapter, session]);
+    && !toastStore.isRetired() && adapter.session() === session, [revisions, revision, toastStore, adapter, session]);
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
     const { tone = 'info', detail, action, durationMs } = options;
-    // A call from an older generation (a callback that resolved after a session change notice or an adapter swap) shows nothing: the
-    // counter moves at the notice itself, before any re-render, so even a call in the same task as the notice is refused. The id is never live.
-    // A suspended adapter (StrictMode replay) still takes calls of its current generation; inside the swap commit, before the Provider's
-    // setup, an old call is taken but its list update is a no-op on the new list and its timer is retired with the old generation.
-    if (revisions.state === 'released' || revisions.get() !== revision || retiredGens.current.has(gen)) return -1;
+    // A notice advances the counter before render. StrictMode layout replay can still raise a toast
+    // while suspended. Any update from a layout cleanup in the swap commit stays in the old store.
+    if (revisions.state === 'released' || revisions.get() !== revision || toastStore.isRetired()) return -1;
     const id = toastId.current++;
-    toastOwners.current.set(id, gen);
-    // Live ids are the duration keys (set here, deleted on expiry/dismiss); the cap drops all but the newest three.
-    for (const old of [...durations.current.keys()].slice(0, -3)) {
-      clearTimeout(timers.current.get(old));
-      timers.current.delete(old);
-      durations.current.delete(old);
-      toastOwners.current.delete(old);
-    }
-    const entry: Toast = { id, text, tone, ...(detail === undefined ? {} : { detail }), ...(action ? { action } : {}) };
-    setToastList(held => held.gen === gen ? { gen, list: [...held.list.slice(-3), entry] } : held);
-    // An action toast stays by default: the user has to reach and read it first (06 Toast paragraph).
-    durations.current.set(id, durationMs ?? (action ? Infinity : 5000));
-    armToast(id);
+    toastStore.add({ id, text, tone, ...(detail === undefined ? {} : { detail }), ...(action ? { action } : {}) }, durationMs);
     return id;
-  }, [armToast, revisions, revision, gen]);
-  const dismissToast = useCallback((id: number) => {
-    clearTimeout(timers.current.get(id));
-    timers.current.delete(id);
-    durations.current.delete(id);
-    toastOwners.current.delete(id);
-    setToastList(withoutToast(id));
-  }, []);
-  const holdToast = useCallback((id: number, held: boolean) => {
-    if (held) { clearTimeout(timers.current.get(id)); timers.current.delete(id); }
-    else if (durations.current.has(id)) armToast(id);
-  }, [armToast]);
+  }, [revisions, revision, toastStore]);
+  const { dismiss: dismissToast, hold: holdToast } = toastStore;
 
   // A failed read / import / write keeps the local data and the pending intent; the person is told once per failure.
   const failure = preferenceState.failure;
