@@ -564,6 +564,36 @@ it('emits zero timeout notices when a no-write settlement lands just before expi
   }
 });
 
+it('lets the deadline win when the shared default id lands just before expiry and the timer runs before the queued render', async () => {
+  vi.useFakeTimers();
+  try {
+    const held = deferred();
+    const store = createFakeStore([L1], { 'u1:home': 'l1' });
+    const getDefaultId = store.getDefaultId.bind(store);
+    vi.spyOn(store, 'getDefaultId').mockImplementation(async owner => {
+      await held.promise;
+      return getDefaultId(owner);
+    });
+    function WithToasts() { return <><Probe /><ToastProbe /></>; }
+    const replace = mountAutoApply(store, WithToasts);
+    await act(async () => {});
+
+    await act(async () => vi.advanceTimersByTimeAsync(2999));
+    held.release();
+    for (let i = 0; i < 12; i += 1) await Promise.resolve();
+
+    vi.advanceTimersByTime(1);
+    await act(async () => {});
+    expect(screen.getByRole('list', { name: 'toasts' }).children).toHaveLength(1);
+    expect(host.global).toMatchObject({ from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00', lineNames: null });
+    expect(views.selected).toBeNull();
+    expect(store.reads).not.toContain('get');
+    expect(replace.mock.calls.filter(([, , url]) => String(url).includes('from='))).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('emits no notice when the owner tears down while the deadline timer is due', async () => {
   vi.useFakeTimers();
   try {

@@ -451,8 +451,8 @@ function useSavedViewController(
         latest.host.toast(latest.t(latest.host.defaultRangeTo === null ? 'defaultViewTimeoutWithoutPeriod' : 'defaultViewTimeoutWithPeriod'), { tone: 'warning' });
       },
       readDefault: (source, answer) => {
-        // Lookup or list failure falls back to the ordinary period.
-        if (source === 'shared' && shared) void shared.then(([, , id]) => answer(id), () => answer(null));
+        // Lookup or list failure falls back to the ordinary period. A shared id waits for the render that shows its list: sent below.
+        if (source === 'shared' && shared) void shared.then(([, , id]) => { if (id === null) answer(null); }, () => answer(null));
         else void readDefault().then(answer, () => answer(null));
       },
       readView: (_key, id) => { void apply(id, 'default'); },
@@ -462,7 +462,8 @@ function useSavedViewController(
     else if (entry.get().content === 'loading' || resolveSavedViewSupport(menu, registry) !== undefined) readiness = 'waiting';
     else readiness = 'unavailable';
     entry.send({ type: 'prepare', key: entryKey, generation: gen, read: shared ?? readDefault, support: readiness }, io);
-  }, [entry, entryKey, entrySnapshot, enabled, gen, registry, menu, apply, readLists, readDefault]);
+    if (shared && loaded?.tick === tick && loaded.defaultId !== null) entry.send({ type: 'default-id', key: entryKey, read: shared, id: loaded.defaultId }, io);
+  }, [entry, entryKey, entrySnapshot, enabled, gen, registry, menu, apply, readLists, readDefault, loaded, tick]);
 
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
   const traversal = mode !== 'inactive' && pane === null ? use(SavedViewTraversalContext) : null;

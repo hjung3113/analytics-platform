@@ -34,7 +34,7 @@ function deferred() {
   return { promise, release };
 }
 
-type Event = 'id' | 'null' | 'reject' | 'view' | 'deadline' | 'scope-deadline' | 'expand' | 'collapse' | 'arrive' | 'pick' | 'confirm' | 'notice' | 'valid' | 'failed' | 'retry' | 'deadline>arrive' | 'redeclare';
+type Event = 'id' | 'null' | 'reject' | 'view' | 'deadline' | 'scope-deadline' | 'expand' | 'collapse' | 'arrive' | 'pick' | 'confirm' | 'notice' | 'valid' | 'failed' | 'retry' | 'deadline>arrive' | 'redeclare' | 'id>deadline';
 type Arrival = 'bare' | 'explicit' | 'legacy' | 'scoped' | 'bare-legacy' | 'registered';
 type Observation = { replaces: number; pushes: number; toasts: number; selected: string | null; slots: number };
 
@@ -53,6 +53,11 @@ function reference(arrival: Arrival, events: readonly Event[]): Observation {
       case 'failed': scopeFailed = true; pending = false; break;
       case 'retry': break;
       case 'id': idReady = true; break;
+      case 'id>deadline':
+        idReady = true;
+        // The view read has not started when the deadline fires.
+        if (pending) { pending = false; result.replaces += 1; result.toasts += 1; }
+        break;
       case 'view': viewReady = true; break;
       case 'expand':
       case 'collapse': result.replaces += 1; break;
@@ -145,6 +150,8 @@ const scenarios: [Arrival, Event[]][] = [
   ['registered', ['id', 'redeclare', 'view']],
   ['registered', ['redeclare', 'id', 'view']],
   ['registered', ['id', 'redeclare', 'deadline', 'view']],
+  ['bare', ['view', 'id>deadline']],
+  ['bare', ['id>deadline', 'view']],
 ];
 
 afterEach(() => {
@@ -231,6 +238,12 @@ it.each(scenarios)('matches the entry model for %s arrival and %j', async (arriv
     await act(async () => {
       switch (event) {
         case 'id': case 'null': case 'reject': readId = event; id.release(); break;
+        case 'id>deadline':
+          readId = 'id';
+          id.release();
+          for (let i = 0; i < 12; i += 1) await Promise.resolve();
+          vi.advanceTimersByTime(deadline - beforeDeadline);
+          break;
         case 'view': view.release(); break;
         case 'deadline': await vi.advanceTimersByTimeAsync(deadline - beforeDeadline); break;
         case 'scope-deadline': await vi.advanceTimersByTimeAsync(deadline); break;
