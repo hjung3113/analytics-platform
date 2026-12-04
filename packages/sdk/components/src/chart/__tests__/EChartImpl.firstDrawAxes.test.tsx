@@ -76,6 +76,32 @@ describe('EChartImpl first draw gives SDK axis typography only to axes a media b
     expect(axes(chart, 'yAxis').map(axis => axis.axisLabel.fontSize)).toEqual([20, 13]);
   });
 
+  it('keeps the empty base slot the first draw holds, so the branch fills it and patches the next axis', () => {
+    const chart = mount({
+      baseOption: {
+        xAxis: { type: 'category', data: ['a', 'b'] },
+        yAxis: [null, { type: 'value', axisLabel: { fontSize: 20 } }],
+        series: [{ type: 'bar', yAxisIndex: 1, data: [1, 2] }],
+      },
+      media: [{ query: ACTIVE, option: { yAxis: [{ type: 'value' }, {}] } }],
+    }, 'first-draw-base-hole');
+
+    expect(axes(chart, 'yAxis').map(axis => axis.axisLabel.fontSize)).toEqual([13, 20]);
+  });
+
+  it('styles an axis the branch rebuilds by changing its type', () => {
+    const chart = mount({
+      baseOption: {
+        xAxis: { type: 'category', data: ['a', 'b'] },
+        yAxis: { id: 1, type: 'value', axisLabel: { fontSize: 20 } },
+        series: [{ type: 'bar', data: [1, 2] }],
+      },
+      media: [{ query: ACTIVE, option: { yAxis: { id: '1', type: 'log' } } }],
+    }, 'first-draw-subtype');
+
+    expect(axes(chart, 'yAxis').map(axis => [axis.id, axis.axisLabel.fontSize])).toEqual([['1', 13]]);
+  });
+
   it('still draws when an inactive branch repeats an id the engine would reject on applying it', () => {
     const chart = mount(chartOption(
       [{ id: 'left', type: 'value', axisLabel: { fontSize: 20 } }],
