@@ -98,3 +98,75 @@ describe('EChartImpl theme-only redraw keeps the live zoom (#3573)', () => {
     }
   });
 });
+
+describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-3586)', () => {
+  type LiveAxis = { id: string; axisLabel: { fontSize: number; color?: string }; nameTextStyle: { fontSize: number } };
+  const axes = (chart: ECharts, key: 'xAxis' | 'yAxis') => chart.getOption()[key] as LiveAxis[];
+
+  it('keeps a percent move of a zoom declared in value mode (no media branch)', async () => {
+    const option = {
+      xAxis: { type: 'category', data: ['a', 'b', 'c', 'd'] }, yAxis: {},
+      dataZoom: [{ type: 'inside', rangeMode: ['value', 'value'], startValue: 0, endValue: 3 }],
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    };
+    const { chart, unmount } = mount(option, 'theme-zoom-mode-mismatch');
+    // An inside pan sends percent bounds, so the effective mode leaves the declared value mode.
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
+    expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
+    try {
+      await changeTheme(chart);
+      expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
+    } finally {
+      unmount();
+    }
+  });
+
+  it('keeps the active media branch\'s explicit axis typography and gives a branch-added axis the new defaults', async () => {
+    const option = {
+      baseOption: {
+        xAxis: [{ id: 'bottom', type: 'category', data: ['a', 'b'], axisLabel: { color: 'blue' } }],
+        yAxis: [{ id: 'left', type: 'value' }],
+        series: [{ type: 'bar', data: [1, 2] }],
+      },
+      media: [{ query: { minWidth: 1 }, option: {
+        xAxis: [{ id: 'bottom', axisLabel: { color: 'red' }, nameTextStyle: { fontSize: 20 } }],
+        yAxis: [{ id: 'left' }, { id: 'right', type: 'value', position: 'right' }],
+      } }],
+    };
+    const { chart, unmount } = mount(option, 'theme-zoom-media-axes');
+    expect(axes(chart, 'xAxis')[0]).toMatchObject({ axisLabel: { color: 'red' }, nameTextStyle: { fontSize: 20 } });
+    expect(axes(chart, 'yAxis').map(axis => axis.axisLabel.fontSize)).toEqual([12, 12]);
+    try {
+      await changeTheme(chart);
+      expect(axes(chart, 'xAxis')[0]).toMatchObject({ axisLabel: { color: 'red', fontSize: 14 }, nameTextStyle: { fontSize: 20 } });
+      expect(axes(chart, 'yAxis').map(axis => [axis.id, axis.axisLabel.fontSize, axis.nameTextStyle.fontSize])).toEqual([['left', 14, 14], ['right', 14, 14]]);
+    } finally {
+      unmount();
+    }
+  });
+
+  it('repaints a brushed chart without a debounced brushselected, and a brush gesture still reports one', async () => {
+    const BRUSH_DEBOUNCE_MS = 120;
+    const drain = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
+    const option = {
+      xAxis: { type: 'category', data: ['a', 'b', 'c', 'd'] }, yAxis: {},
+      brush: { xAxisIndex: 0, brushType: 'lineX', brushMode: 'single', throttleType: 'debounce', throttleDelay: BRUSH_DEBOUNCE_MS },
+      toolbox: { show: false, feature: { brush: { type: ['lineX', 'clear'] } } },
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    };
+    const { chart, unmount } = mount(option, 'theme-zoom-brush');
+    await drain();
+    const selected: unknown[] = [];
+    chart.on('brushselected', event => { selected.push(event); });
+    try {
+      await changeTheme(chart);
+      await drain();
+      expect(selected).toEqual([]);
+      act(() => chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [1, 2] }] }));
+      await drain();
+      expect(selected).toHaveLength(1);
+    } finally {
+      unmount();
+    }
+  });
+});

@@ -91,7 +91,8 @@ describe('EChartImpl typography (#2726)', () => {
       root.setAttribute('data-theme', 'chart-typography-test');
       await waitFor(() => {
         // #3573: the patch merges into the live model through a registered action; a partial setOption would replay media zoom.
-        const [{ type, patch: next }, mode] = state.dispatchAction.mock.lastCall!;
+        const [{ type, axes }, mode] = state.dispatchAction.mock.lastCall!;
+        const next = axes.base;
         expect(type).toBe('applyThemeTypography');
         expect(next.xAxis[0].axisLabel).toEqual({ fontSize: 9, fontWeight: 600, color: 'rgb(61,71,91)' });
         expect(next.xAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'rgb(61,71,91)' });
@@ -122,7 +123,8 @@ describe('EChartImpl typography on compound options (#2726 review 2)', () => {
       const calls = state.dispatchAction.mock.calls.length;
       root.setAttribute('data-theme', 'compound-zoom-test');
       await waitFor(() => expect(state.dispatchAction.mock.calls.length).toBeGreaterThan(calls));
-      const [{ patch }] = state.dispatchAction.mock.lastCall!;
+      const [{ axes }] = state.dispatchAction.mock.lastCall!;
+      const patch = axes.base;
       expect(JSON.stringify(patch)).not.toContain('dataZoom');
       expect(patch).not.toHaveProperty('baseOption');
       expect(patch).not.toHaveProperty('media');

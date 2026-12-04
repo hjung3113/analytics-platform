@@ -29,10 +29,31 @@ echarts.registerAction({ type: MOVE_TOOLTIP, update: 'none' }, (payload, ecModel
 });
 
 const APPLY_THEME_TYPOGRAPHY = 'applyThemeTypography';
-// A partial `setOption` remounts the active media branch and re-reads every declared dataZoom range over the user's live zoom
-// (#3573). As with changeMagicType, the handler merges into the live model and the `prepareAndUpdate` update repaints with it.
+type LiveAxis = { id: string; mergeOption: (option: object, ecModel: unknown) => void };
+// A partial `setOption` remounts the active media branch and re-reads every declared dataZoom range over the user's live zoom, and
+// even the global model merge visits dataZoom (it depends on the axes) and re-derives its range mode (#3573). So the handler merges
+// the new typography into each live axis model alone; the `prepareAndUpdate` update then lays out and repaints with it.
 echarts.registerAction({ type: APPLY_THEME_TYPOGRAPHY, update: 'prepareAndUpdate' }, (payload, ecModel) => {
-  ecModel.mergeOption(payload.patch);
+  const { base, branches, text } = payload.axes as ThemeAxes;
+  for (const key of AXIS_KEYS) {
+    const live: LiveAxis[] = [];
+    ecModel.eachComponent(key, model => { live.push(model as unknown as LiveAxis); });
+    const declared = matchLiveAxes(live, base[key]);
+    const branchDeclared = branches.map(branch => matchLiveAxes(live, branch[key]));
+    live.forEach((model, index) => {
+      // A base axis carries its resolved typography (the defaults under the consumer's explicit style and formatter); an axis only a
+      // media branch adds takes the defaults.
+      const patch = { axisLabel: { ...(declared[index]?.axisLabel as object ?? text) }, nameTextStyle: { ...(declared[index]?.nameTextStyle as object ?? text) } };
+      // ECharts merges an active branch after the base, so a key any branch declares for this axis is left as the live model has it
+      // (chart §16: explicit styles win). A key only an inactive branch declares keeps its first-draw default.
+      for (const own of branchDeclared.map(matched => matched[index])) {
+        for (const part of ['axisLabel', 'nameTextStyle'] as const) {
+          if (isOptionObject(own?.[part])) for (const name of Object.keys(own[part])) delete (patch[part] as Record<string, unknown>)[name];
+        }
+      }
+      model.mergeOption(patch, ecModel);
+    });
+  }
 });
 
 /** One option node: a global `animation` flag plus a series array or a single series object. */
@@ -110,20 +131,53 @@ function axisTypography(axis: Record<string, unknown>, axisText: Record<string, 
   };
 }
 
-/** A theme-only redraw sends just the base axes' typography, merged by index. Replaying the whole option would reapply
- * declared zoom ranges (root, baseOption or an active media branch) over the range the user settled on. */
-function themeTypographyPatch(resolved: EChartsCoreOption): EChartsCoreOption {
-  const base = (isOptionObject(resolved.baseOption) ? resolved.baseOption : resolved) as Record<string, unknown>;
-  const patch: Record<string, unknown> = {};
-  for (const key of AXIS_KEYS) {
-    if (base[key] === undefined) continue;
-    patch[key] = optionEntries(base[key]).map(axis => (isOptionObject(axis) ? { ...(axis.id !== undefined && { id: axis.id }), axisLabel: axis.axisLabel, nameTextStyle: axis.nameTextStyle } : {}));
-  }
-  return patch;
+type AxisLists = Record<AxisKey, unknown[]>;
+/** A theme-only redraw's input: the resolved base axes, each media branch's axes as the consumer declared them, and the new axis text defaults. */
+type ThemeAxes = { base: AxisLists; branches: AxisLists[]; text: Record<string, unknown> };
+
+function themeAxes(resolved: EChartsCoreOption, source: EChartsCoreOption, element: Element): ThemeAxes {
+  const lists = (node: unknown): AxisLists => {
+    const option = isOptionObject(node) ? node : {};
+    return { xAxis: optionEntries(option.xAxis), yAxis: optionEntries(option.yAxis) };
+  };
+  return {
+    base: lists(isOptionObject(resolved.baseOption) ? resolved.baseOption : resolved),
+    branches: optionEntries(source.media).map(entry => lists(isOptionObject(entry) ? entry.option : undefined)),
+    text: chartAxisTextStyle(element),
+  };
 }
 
-function applyThemeTypography(instance: ECharts, patch: EChartsCoreOption): void {
-  instance.dispatchAction({ type: APPLY_THEME_TYPOGRAPHY, patch }, { silent: true });
+/** Pairs each live axis with a declaration the way ECharts maps a merged list onto its components: an `id` first, then the declarations
+ * without one, in order, over the live axes no id claimed. A declaration whose `id` has no live axis (an inactive branch's) is dropped. */
+function matchLiveAxes(live: readonly { id: string }[], declared: readonly unknown[]): (Record<string, unknown> | undefined)[] {
+  const matched: (Record<string, unknown> | undefined)[] = live.map(() => undefined);
+  const anonymous: Record<string, unknown>[] = [];
+  for (const entry of declared) {
+    if (!isOptionObject(entry)) continue;
+    if (entry.id === undefined) { anonymous.push(entry); continue; }
+    const index = live.findIndex(axis => axis.id === String(entry.id));
+    if (index >= 0) matched[index] = entry;
+  }
+  const open = live.map((_, index) => index).filter(index => matched[index] === undefined);
+  anonymous.forEach((entry, order) => { if (open[order] !== undefined) matched[open[order]!] = entry; });
+  return matched;
+}
+
+/** echarts 6.1 `brush/visualEncoding.js`: while this zrender flag is set, Brush does not schedule its throttled `brushSelect`. */
+const BRUSH_NOTIFYING = '__ecInBrushSelectEvent';
+
+function applyThemeTypography(instance: ECharts, axes: ThemeAxes): void {
+  // Any action payload reaches Brush's visual stage, which then schedules a debounced `brushselected` that outlives `silent` (a
+  // `setOption` passes no payload and never does). A theme repaint selects nothing new: raising the flag Brush holds around its own
+  // notification keeps it from scheduling one, and a notification a real gesture already scheduled keeps its arguments.
+  const zr = instance.getZr?.() as unknown as Record<string, unknown> | undefined;
+  const held = zr?.[BRUSH_NOTIFYING];
+  if (zr) zr[BRUSH_NOTIFYING] = true;
+  try {
+    instance.dispatchAction({ type: APPLY_THEME_TYPOGRAPHY, axes }, { silent: true });
+  } finally {
+    if (zr) zr[BRUSH_NOTIFYING] = held;
+  }
 }
 
 /** Component main types registered above: `replaceMerge` accepts only registered components (a root key such as `textStyle`, or an
@@ -315,7 +369,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const previous = applied.current;
     if (previous !== null && previous.source === option) {
       // A theme redraw sends axis typography, including any axis formatter skipped on an equal drawing.
-      applyThemeTypography(instance, themeTypographyPatch(next));
+      applyThemeTypography(instance, themeAxes(next, option, el.current));
       applied.current = { source: option, resolved: next, callbacks: previous.callbacks === option ? option : undefined, lang };
       return;
     }
