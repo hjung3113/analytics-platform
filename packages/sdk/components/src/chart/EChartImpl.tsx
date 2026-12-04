@@ -5,6 +5,9 @@ import { BrushComponent, DataZoomComponent, GraphicComponent, GridComponent, Mar
 import { LabelLayout } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
+// @ts-expect-error -- echarts ships this module's declaration under types/src (imported below), not beside the file.
+import { mappingToExists as untypedMappingToExists } from 'echarts/lib/util/model.js';
+import type { mappingToExists as MappingToExists } from 'echarts/types/src/util/model.js';
 import { cn, prefersReducedMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { DeclaredQueryPanelContext } from '../workspace/panelContext';
@@ -46,6 +49,24 @@ type AxisKey = 'xAxis' | 'yAxis';
 const AXIS_KEYS: readonly AxisKey[] = ['xAxis', 'yAxis'];
 const optionEntries = (option: unknown): unknown[] => (option === undefined ? [] : Array.isArray(option) ? option : [option]);
 
+const mappingToExists: typeof MappingToExists = untypedMappingToExists;
+type ComponentEntries = Parameters<typeof MappingToExists>[1];
+
+/** The entries of a media branch that ECharts adds as new axes on the first draw: the engine's own id → name → index matcher
+ * run against the base axes as that draw creates them. The active branches are not known before the engine measures, so each
+ * branch is matched against the base alone; an axis that an earlier active branch added and a later one patches takes the
+ * defaults again under that patch. */
+function axesBranchAdds(baseAxes: unknown[], branchAxes: unknown[]): ReadonlySet<unknown> {
+  try {
+    const existing = mappingToExists([], baseAxes as ComponentEntries, 'normalMerge').map(({ keyInfo }) => keyInfo);
+    const mapped = mappingToExists(existing, branchAxes as ComponentEntries, 'normalMerge');
+    return new Set(mapped.filter(item => item.existing === null).map(item => item.newOption));
+  } catch {
+    // The matcher rejects duplicate ids as the engine would when it applies this branch; the engine reports that, not the typography.
+    return new Set();
+  }
+}
+
 /** Mirrors variant A's option walk, leaving point payloads and explicit axis typography in the consumer's hands. */
 function applyChartTypography(option: EChartsCoreOption, element: Element): EChartsCoreOption {
   const markSize = chartMarkFontSize(element);
@@ -80,14 +101,9 @@ function applyChartTypography(option: EChartsCoreOption, element: Element): ECha
       const branch: Record<string, unknown> = { ...entry.option };
       for (const key of AXIS_KEYS) {
         if (branch[key] === undefined) continue;
-        const known = optionEntries(base[key]);
-        const ids = new Set(known.map(axis => (isOptionObject(axis) ? axis.id : undefined)).filter(id => id !== undefined));
-        const styleAdded = (axis: unknown, index: number) => {
-          if (!isOptionObject(axis)) return axis;
-          const added = axis.id !== undefined ? !ids.has(axis.id) : index >= known.length;
-          return added ? styleAxis(axis) : axis;
-        };
-        branch[key] = Array.isArray(branch[key]) ? (branch[key] as unknown[]).map(styleAdded) : styleAdded(branch[key], 0);
+        const added = axesBranchAdds(optionEntries(base[key]), optionEntries(branch[key]));
+        const styleAdded = (axis: unknown) => (added.has(axis) ? styleAxis(axis) : axis);
+        branch[key] = Array.isArray(branch[key]) ? (branch[key] as unknown[]).map(styleAdded) : styleAdded(branch[key]);
       }
       return { ...entry, option: branch };
     });
