@@ -33,12 +33,15 @@ import { buildChartOption, linePattern, paintsStatusMarker, resolveChartPalette,
 import { useHeldDrawing } from './chartDrawing';
 import { useAnnotationDeleteFocus, useAnnotationEditor, useNoAnnotationEditor, type AnnotationEditor } from './useAnnotationEditor';
 import { useChartRange, type ClipResult, type Selection } from './useChartRange';
+import { useContextState } from './useContextState';
+import { useChartPositionTracking } from './useChartPositionTracking';
+import { chartFrameWarnings, FILL_MIN_FLOOR } from './chartFrameWarnings';
 import { sameMenuRect, usePointMenu, type PointMenuAnchor } from './usePointMenu';
 import { ChartDrillBasisMenu, chartBasisAnchor, drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { equalSeriesIds, seriesExtremes } from './chartLanes';
 import type { ValueLabels } from './chartValueLabels';
-import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
-import { clampRowPitch, projectTimeStack, revealScrollTop, rowFocusDiagnostic, rowPitchChartHeight, ROW_PITCH_MIN, SHARE_UNIT } from './analysisChartGeometry';
+import { categoryOtherBlocked, validCategoryTopN, type CategoryTopN } from './categoryTopN';
+import { clampRowPitch, projectTimeStack, revealScrollTop, rowFocusDiagnostic, rowPitchChartHeight, SHARE_UNIT } from './analysisChartGeometry';
 import { CHART_HEIGHTS, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS } from './chartMarks';
 
 import { ChartBoundsLegend } from './ChartBoundsLegend';
@@ -77,7 +80,7 @@ export type ChartSeries = {
 const FILL_PLOT_SCROLL_BASE_CLASS = 'grow basis-0 overflow-x-hidden overflow-y-auto';
 const FILL_PLOT_SCROLL_CLASS = `min-h-80 ${FILL_PLOT_SCROLL_BASE_CLASS}`;
 /** Below this the axes and labels stop being readable, so `fillMin` never goes lower. */
-const FILL_MIN_FLOOR = 160;
+const NO_POINT_KEYS: readonly string[] = [];
 /** Capture-phase on the plot wrapper: without Shift the wheel never reaches zrender, so the browser scrolls the nearest container. No preventDefault. */
 const stopPlainWheel = (event: WheelEvent) => { if (!event.shiftKey) event.stopPropagation(); };
 /** The width assumed before the chart instance exists. */
@@ -389,9 +392,10 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
     },
   } : undefined;
   const canAnnotate = !p.zoomOnly && !!features?.annotate && analyticsAllowed;
-  const editor = useAnnotationEditor({ chartId: p.chartId, scopeId: global.scopeId, canAnnotate, axisKind: p.xType ?? 'time', ...(p.xType !== 'category' ? { from: global.from, to: global.to } : {}) });
+  const contextKey = JSON.stringify([platform.user?.id, platform.revision, analyticsAllowed, global]);
+  const editor = useAnnotationEditor({ contextKey, chartId: p.chartId, scopeId: global.scopeId, canAnnotate, axisKind: p.xType ?? 'time', ...(p.xType !== 'category' ? { from: global.from, to: global.to } : {}) });
   const host: FrameHost = {
-    inPlatform: true, basisDrill, global, contextKey: JSON.stringify([platform.user?.id, platform.revision, analyticsAllowed, global]), url, status: '', notify: (text, tone) => { toast(text, { tone }); },
+    inPlatform: true, basisDrill, global, contextKey, url, status: '', notify: (text, tone) => { toast(text, { tone }); },
     analyticsAllowed,
     features: { compare: !!features?.compare, annotate: !!features?.annotate, export: !!features?.export },
     applyPeriod: analyticsAllowed ? range => setGlobal({ from: range.from, to: range.to }) : null,
@@ -410,15 +414,14 @@ function wallClockOrNull(value: string | null | undefined, field: string): strin
 
 function StandaloneFrame<P, T>(p: AnalysisChartFrameProps<P, T>) {
   const editor = useNoAnnotationEditor();
-  const [status, setStatus] = useState('');
   const rawFrom = p.period?.from; const rawTo = p.period?.to;
   // Checked once per value, so a bad value warns once rather than on every render.
   const from = useMemo(() => wallClockOrNull(rawFrom, 'period.from'), [rawFrom]); const to = useMemo(() => wallClockOrNull(rawTo, 'period.to'), [rawTo]);
   const global = useMemo(() => ({ scopeId: null, from, to }), [from, to]);
-  // A new period resets the local state (as a Context change does), and the old result line with it.
-  useEffect(() => { setStatus(''); }, [from, to]);
+  const contextKey = JSON.stringify(global);
+  const [status, setStatus] = useContextState(contextKey, '');
   const host: FrameHost = {
-    inPlatform: false, global, contextKey: JSON.stringify(global), url: '', status, notify: p.exportActions?.notify ?? (text => setStatus(text)),
+    inPlatform: false, global, contextKey, url: '', status, notify: p.exportActions?.notify ?? (text => setStatus(text)),
     analyticsAllowed: false,
     features: { compare: false, annotate: false, export: p.exportActions?.exportAllowed === true },
     applyPeriod: null,
@@ -444,9 +447,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const docked = Boolean(dockHead?.toolbar);
   const compactTools = docked || compactChrome;
   const dockPaneEngaged = useContext(DockChartPaneEngaged);
-  const [rangeEditorOpen, setRangeEditorOpen] = useState(false);
+  const { contextKey } = host;
+  const [rangeEditorOpen, setRangeEditorOpen] = useContextState(contextKey, false);
   const [panelToolsOpen, setPanelToolsOpen] = useState(false);
-  const [localPointKeys, setSelectedPointKeys] = useState<readonly string[]>([]);
   const toolbarButtonSize = compactTools ? 'icon-xs' : 'toolbar';
   const analysisSection = useContext(AnalysisSectionContext);
   const size = resolveAnalysisChartSize(p.size, analysisSection);
@@ -494,8 +497,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const zoomInButton = useRef<HTMLButtonElement | null>(null);
   const rangeStart = useRef<HTMLButtonElement | null>(null);
   const stickyNextAnalysisRow = useRef<HTMLDivElement | null>(null);
-  // One queued reveal: its target and the Context it waits to settle on (set at the first mismatching commit).
-  const pendingFocusReveal = useRef<{ element: HTMLElement; waitsFor?: string } | null>(null);
+  const pendingFocusReveal = useRef<HTMLElement | null>(null);
   const [, setFocusRevealVersion] = useState(0);
   // Set when the keyboard turns brush mode on in a fill card: the range form appears then and takes focus (ADR-0067 decision 21).
   const focusRangeForm = useRef(false);
@@ -503,7 +505,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const returnFromConfirmation = useRef<(() => boolean) | undefined>(undefined);
   const confirmPeriodButton = useRef<HTMLButtonElement | null>(null);
   const annotateButton = useRef<HTMLButtonElement | null>(null);
-  const menu = usePointMenu(url);
+  const pointOwner = JSON.stringify([contextKey, p.chartId, xType]);
+  const [localPointKeys, setSelectedPointKeys] = useContextState(pointOwner, NO_POINT_KEYS);
+  const menu = usePointMenu(url, pointOwner);
   const pointChart = menu.chartRef;
   const { selectedKey: selectedPointKey, setSelectedKey: setSelectedPointKey, openMenu, movePointAnchor, reset: resetPoint, close: closePointMenu } = menu;
   const openPointMenu = useCallback((point: ChartPoint, opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
@@ -521,7 +525,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, []);
   const rowPitch = horizontal && horizontalOptions?.rowPitch !== undefined ? clampRowPitch(horizontalOptions.rowPitch) : undefined;
   // The category the last pointer click reported: the row is already visible, so that echo must not scroll.
-  const [pointerRequest, setPointerRequest] = useState<string | null>(null);
+  const [pointerRequest, setPointerRequest] = useContextState<string | null>(pointOwner, null);
   const revealedCategory = useRef<string | null | undefined>(undefined);
   const { startAlign: rawStartAlign, minMax: rawMinMax, valueLabels: rawValueLabels } = horizontalOptions ?? {};
   const rawRightAxis = verticalOptions?.rightAxis !== undefined; const rawHasRight = [...p.series, ...(p.compareSeries ?? [])].some(s => s.axis === 'right');
@@ -543,47 +547,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const hideEmptyCategories = horizontal && rawHideEmpty;
   const itemTooltipRequested = p.tooltipMode === 'item';
   const itemTooltipMode = itemTooltipRequested && xType === 'category';
-  // A misuse warns once while it lasts (an unrelated active-row or callback change re-runs this effect), and again if it goes away and comes back.
-  const warned = useRef(new Set<string>());
-  useEffect(() => {
-    const once = (key: string, misuse: boolean, message: string) => {
-      if (!misuse) { warned.current.delete(key); return; }
-      if (!warned.current.has(key)) { warned.current.add(key); rowFocusDiagnostic(message); }
-    };
-    if (xType !== 'category' && (rawRowPitch !== undefined || rawActive !== undefined || onActiveCategoryChange || revealActive)) rowFocusDiagnostic('activeCategory, onActiveCategoryChange, revealActive and rowPitch require a category x axis; ignored.');
-    if (rawStartAlign && !(xType === 'category' && stacked)) rowFocusDiagnostic('startAlign requires a stacked category chart; ignored.');
-    if (rawMinMax && xType !== 'category') rowFocusDiagnostic('minMax requires a category x axis; ignored.');
-    once('categoryTopNUnsupported', unsupportedTopN, 'categoryTopN requires category bars on a common scale for value ranking and no startAlign; ignored.');
-    once('categoryTopNInvalid', invalidTopN, 'categoryTopN.count must be a positive safe integer; ignored.');
-    once('categoryTopNValueRanking', blockedValueRanking, 'categoryTopN value ranking across visible series requires reaggregation="sum"; ignored.');
-    once('categoryTopNOther', blockedOther, categoryOtherWarning);
-    once('rowGroups', rawRowGroups && xType !== 'category', 'rowGroups requires a category x axis; ignored.');
-    once('hideEmptyUnsupported', rawHideEmpty && !horizontal, 'hideEmptyCategories requires horizontal category bars; ignored.');
-    once('hideEmptyLabelConflict', hideEmptyCategories && rawEmptyLabel !== undefined, 'hideEmptyCategories takes precedence over emptyCategoryLabel.');
-    once('tooltipMode', itemTooltipRequested && !itemTooltipMode, 'tooltipMode="item" requires a category x axis; using the axis tooltip.');
-    once('valueLabels', !!rawValueLabels && !(xType === 'category' && stacked), 'valueLabels applies only to stacked category charts; ignored.');
-    once('nonAdditive', stackMode === undefined && !!stacked && rawReaggregation !== undefined && !mayClientSum, `stacked draws a sum of the segments, but reaggregation "${rawReaggregation}" is not additive; draw grouped bars instead.`);
-    once('stackModeNonAdditive', requestsStack && !mayClientSum, `stackMode="${stackMode}" requires additive reaggregation="sum"; drawing unstacked series.`);
-    once('stackTimeMismatch', !!timeStack?.mismatched, `stackMode="${stackMode}" requires matching timestamps within each mark kind; drawing unstacked series.`);
-    once('duplicateTime', !!timeStack?.duplicate, 'duplicate timestamp in a series; using the first observation.');
-    once('noReaggregation', stackMode === undefined && !!rawValueLabels && rawValueLabels !== 'segment' && rawReaggregation === undefined, 'valueLabels="total" or "both" without reaggregation: the Frame treats the measure as not additive and draws only serverTotals.');
-    once('rightAxisUnsupported', (rawHasRight && horizontal) || ((rawRightAxis || rawHasRight) && !!stacked), 'axis: "right" and rightAxis apply only to a vertical, unstacked chart; every series is drawn on the left.');
-    once('rightAxisMissing', rawHasRight && !rawRightAxis && !horizontal && !stacked, 'a series has axis: "right" but rightAxis is not given; it is drawn on the left.');
-    if (horizontal && rawRowPitch !== undefined && !(rawRowPitch >= ROW_PITCH_MIN)) rowFocusDiagnostic(`rowPitch ${rawRowPitch} is below the ${ROW_PITCH_MIN}px target size; using ${ROW_PITCH_MIN}.`);
-  }, [horizontal, xType, rawRowPitch, rawActive, onActiveCategoryChange, revealActive, rawStartAlign, stacked, stackMode, requestsStack, timeStack, mayClientSum, rawMinMax, rawValueLabels, rawReaggregation, rawRightAxis, rawHasRight, rawRowGroups, unsupportedTopN, invalidTopN, blockedValueRanking, blockedOther, itemTooltipRequested, itemTooltipMode, rawHideEmpty, hideEmptyCategories, rawEmptyLabel]);
-  // Bumped from onReady: imperative instance effects below must replay once the lazy EChartImpl
-  // creates the instance (a Brush click during chunk load would otherwise never reach it, #48 P1).
-  const rawFillMin = p.fillMin; const legendProp = p.legend; const controlledVisibility = p.visibleSeriesIds !== undefined;
-  useEffect(() => {
-    if (rawFillMin !== undefined && !(rawFillMin >= FILL_MIN_FLOOR)) rowFocusDiagnostic(`fillMin ${rawFillMin} is below ${FILL_MIN_FLOOR}px, where axes and labels stop being readable; using ${FILL_MIN_FLOOR}.`);
-    if (legendProp === false && !controlledVisibility) rowFocusDiagnostic('legend={false} without visibleSeriesIds leaves the user no way to toggle series; pass visibleSeriesIds or keep the legend.');
-  }, [rawFillMin, legendProp, controlledVisibility]);
+  // Imperative instance effects replay when the lazy EChartImpl is ready, even if Brush was clicked during chunk load (#48 P1).
   const [instanceReady, setInstanceReady] = useState(0);
   const themeRevision = useThemeRevision();
   // The chart instance's width in px: label budgets are cut from it, so a container resize must reach the option (#399 F3).
   const [chartWidth, setChartWidth] = useState(NOTE_FALLBACK_WIDTH);
-  const { state: range, actions: rangeActions } = useChartRange();
+  const { state: range, actions: rangeActions } = useChartRange(contextKey);
   const { analysisSelectionOutput: output, nextAnalysis, nextAnalysisTarget } = p;
+  // Keep the chart's output suspended when its declaration is temporarily absent.
   const [outputChart, setOutputChart] = useState(output ? p.chartId : null);
   if (output && outputChart !== p.chartId) setOutputChart(p.chartId);
   if (host.outputRejected && outputChart === p.chartId) setOutputChart(null);
@@ -672,24 +643,19 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     const index = basisBarIndex(point);
     if (index >= 0) return { seriesId: point.seriesId, index };
   }, [basisPoint, basisTarget, basisValue, pointEntries, basisBarIndex]);
-  useEffect(() => {
-    if (!basisPoint) return;
-    let frame: number;
-    const refresh = () => {
-      const mark = resolveBasisMark();
-      const anchor = mark && measureBasis(mark.seriesId, mark.index, { reveal: revealPendingBasis });
-      setBasisActivation(previous => {
-        if (!previous || previous.point !== basisPoint) return previous;
-        if (!anchor) return null;
-        const old = previous.anchor;
-        if (old && old.left === anchor.left && old.top === anchor.top && old.width === anchor.width && old.height === anchor.height) return previous;
-        return { ...previous, anchor, reveal: false };
-      });
-      if (anchor && !revealPendingBasis) frame = requestAnimationFrame(refresh);
-    };
-    frame = requestAnimationFrame(refresh);
-    return () => cancelAnimationFrame(frame);
+  const refreshBasisPosition = useCallback(() => {
+    const mark = resolveBasisMark();
+    const anchor = mark && measureBasis(mark.seriesId, mark.index, { reveal: revealPendingBasis });
+    setBasisActivation(previous => {
+      if (!previous || previous.point !== basisPoint) return previous;
+      if (!anchor) return null;
+      if (previous.anchor && sameMenuRect(previous.anchor, anchor)) return previous;
+      return { ...previous, anchor, reveal: false };
+    });
+    // After revealing the mark, the new anchor restarts tracking without a reveal.
+    return !!anchor && !revealPendingBasis;
   }, [basisPoint, measureBasis, resolveBasisMark, revealPendingBasis]);
+  useChartPositionTracking(basisPoint ? refreshBasisPosition : null);
   const activatePoint = useCallback((point: ChartPoint, options?: { reveal?: boolean; source?: 'double-click' }) => {
     const skipBasis = options?.source === 'double-click' && pointActivation?.skipBasisOnDoubleClick === true;
     if (basisDrill && !skipBasis) {
@@ -705,9 +671,23 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (pointActivation) pointActivation.onActivate(point);
     else onPointClick?.(point.x, point.seriesId);
   }, [basisDrill, basisOwner, basisBarIndex, measureBasis, isZoomed, rangeActions, pointActivation, onPointClick]);
+  const warned = useRef(new Set<string>());
   useEffect(() => {
-    if (negativeShares) rowFocusDiagnostic('stackMode="percent" cannot normalize negative values; drawing a raw stack.');
-  }, [negativeShares]);
+    if (process.env.NODE_ENV === 'production') return;
+    const warnings = chartFrameWarnings({
+      xType, horizontal, stacked: !!stacked, stackMode, reaggregation: rawReaggregation, mayClientSum,
+      rowFocus: rawRowPitch !== undefined || rawActive !== undefined || !!onActiveCategoryChange || !!revealActive,
+      rowPitch: rawRowPitch, startAlign: rawStartAlign, minMax: rawMinMax, rowGroups: rawRowGroups,
+      hideEmpty: rawHideEmpty, emptyCategoryLabel: rawEmptyLabel, itemTooltip: itemTooltipRequested, valueLabels: rawValueLabels,
+      unsupportedTopN, invalidTopN, blockedValueRanking, blockedOther, timeMismatch: timeStack?.mismatched,
+      duplicateTime: timeStack?.duplicate, negativeShares, rawRightAxis, rawHasRight,
+      fillMin: p.fillMin, legend: p.legend, controlledVisibility: p.visibleSeriesIds !== undefined,
+    });
+    for (const { id, message } of warnings) {
+      if (!warned.current.has(id)) rowFocusDiagnostic(message);
+    }
+    warned.current = new Set(warnings.map(warning => warning.id));
+  });
   const plotPointControls = !zoomOnly && (canDrill || hasPointActions || !!p.pointStatus || host.outputShape === 'set' || (verticalOptions?.bounds !== undefined && !percent));
   const boundsProp = percent ? undefined : verticalOptions?.bounds; const boundLabels = verticalOptions?.boundLabels;
   const bounds = useMemo(() => projectChartBounds({ bounds: boundsProp, boundLabels, lang, displayed, previousIds, xType, horizontal, categories }), [boundsProp, boundLabels, lang, displayed, previousIds, xType, horizontal, categories]);
@@ -765,6 +745,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     hadRowPitch.current = rowPitch !== undefined;
   }, [rowPitch]);
   useEffect(() => {
+    // Consume the request in the same commit that can use it. An ignored click must not suppress a later external reveal.
+    if (pointerRequest !== null) setPointerRequest(null);
     if (rowPitch === undefined || !revealActive || activeCategory == null) { revealedCategory.current = activeCategory; return; }
     if (revealedCategory.current === activeCategory) return;
     revealedCategory.current = activeCategory;
@@ -774,9 +756,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (own || !node || index < 0) return;
     const target = revealScrollTop(index, rowPitch, node.scrollTop, node.clientHeight);
     if (target !== null) node.scrollTop = target;
-  }, [rowPitch, revealActive, activeCategory, realCategories, pointChart, pointerRequest]);
-  // Declared after the reveal effect: the request lives for the render of its own click only, so an ignored one cannot swallow a later outside reveal of the same row.
-  useEffect(() => { if (pointerRequest !== null) setPointerRequest(null); }, [pointerRequest]);
+  }, [rowPitch, revealActive, activeCategory, realCategories, pointChart, pointerRequest, setPointerRequest]);
   // Computed from the displayed (visible) series, so a hidden series has none; the point selector's own rule decides which rows count.
   const showExtremes = !percent && horizontal && !!horizontalOptions?.minMax;
   const extremes = useMemo(() => showExtremes ? seriesExtremes(realSeries, isPointSelectable) : undefined, [showExtremes, realSeries, isPointSelectable]);
@@ -786,17 +766,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const canSelectPoint = !priorResult && points.length > 0;
   const pointControls = !priorResult && (canSelectPoint || plotPointControls);
   const pointToolsInMore = compactChrome || !plotPointControls;
-  const pointIdentity = JSON.stringify([p.chartId, xType]);
-  const [previousPointIdentity, setPreviousPointIdentity] = useState(pointIdentity);
-  if (previousPointIdentity !== pointIdentity) {
-    setPreviousPointIdentity(pointIdentity);
-    resetPoint();
-    setSelectedPointKeys([]);
-  } else {
-    const retained = localPointKeys.filter(key => pointKeys.has(key));
-    if (retained.length !== localPointKeys.length) setSelectedPointKeys(retained);
-    if (selectedPointKey !== null && !pointKeys.has(selectedPointKey)) setSelectedPointKey(null);
-  }
+  const retained = localPointKeys.filter(key => pointKeys.has(key));
+  if (retained.length !== localPointKeys.length) setSelectedPointKeys(retained);
+  if (selectedPointKey !== null && !pointKeys.has(selectedPointKey)) setSelectedPointKey(null);
   const selectedPointKeys = useMemo(() => {
     if (!setOutput) return localPointKeys;
     const values = new Set(urlSet?.values);
@@ -826,7 +798,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       if (add) return previous.includes(key) ? previous : [...previous, key];
       return previous.length === 1 && previous[0] === key ? previous : [key];
     });
-  }, [setSelectedPointKey, selectSet, urlSet]);
+  }, [setSelectedPointKey, setSelectedPointKeys, selectSet, urlSet]);
   const actionsFor = useCallback((point: ChartPoint): readonly ChartPointAction[] => (typeof pointActions === 'function' ? pointActions(point) : pointActions ?? []), [pointActions]);
   const selectedActions = useMemo(() => (selectedPoint ? actionsFor(selectedPoint) : []), [selectedPoint, actionsFor]);
   const noActions = hasPointActions && selectedActions.length === 0;
@@ -841,28 +813,27 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, [menuPoint, selectedPoint, selectedActions, actionsFor]);
   const pointMenuOpen = !brushMode && menuActions.length > 0;
   useEffect(() => {
-    if (menuKey === undefined) return;
-    if (!pointMenuOpen || !menuPoint) { closePointMenu(); return; }
-    if (!menuAnchor) return;
-    const index = menuAnchor.kind === 'point' ? menuPointIndex(menuPoint) : -1;
-    let frame: number;
-    const refresh = () => {
-      if (menuAnchor.kind === 'pointer') {
-        const plot = measureMenuPlot();
-        if (!plot || !sameMenuRect(menuAnchor.plot, plot)) { closePointMenu(); return; }
-      } else {
-        const mark = measureBasis(menuPoint.seriesId, index, { viewport: true });
-        if (!mark) { closePointMenu(); return; }
-        if (!sameMenuRect(menuAnchor, mark)) {
-          movePointAnchor(menuKey, { kind: 'point', ...mark });
-          return;
-        }
-      }
-      frame = requestAnimationFrame(refresh);
-    };
-    frame = requestAnimationFrame(refresh);
-    return () => cancelAnimationFrame(frame);
-  }, [menuKey, menuPoint, pointMenuOpen, menuAnchor, measureMenuPlot, menuPointIndex, measureBasis, movePointAnchor, closePointMenu]);
+    if (menuKey !== undefined && (!pointMenuOpen || !menuPoint)) closePointMenu();
+  }, [menuKey, pointMenuOpen, menuPoint, closePointMenu]);
+  const menuAnchorIndex = menuAnchor?.kind === 'point' && menuPoint ? menuPointIndex(menuPoint) : -1;
+  const refreshPointPosition = useCallback(() => {
+    if (menuKey === undefined || !menuPoint || !menuAnchor) return false;
+    if (menuAnchor.kind === 'pointer') {
+      const plot = measureMenuPlot();
+      if (plot && sameMenuRect(menuAnchor.plot, plot)) return true;
+      closePointMenu();
+      return false;
+    }
+    const mark = measureBasis(menuPoint.seriesId, menuAnchorIndex, { viewport: true });
+    if (!mark) {
+      closePointMenu();
+      return false;
+    }
+    if (sameMenuRect(menuAnchor, mark)) return true;
+    movePointAnchor(menuKey, { kind: 'point', ...mark });
+    return false;
+  }, [menuKey, menuPoint, menuAnchor, measureMenuPlot, menuAnchorIndex, measureBasis, movePointAnchor, closePointMenu]);
+  useChartPositionTracking(pointMenuOpen && menuAnchor ? refreshPointPosition : null);
   const formatNumberValue = (v: number) => formatNumber(v, lang, { maximumFractionDigits: 1 });
   const format = p.valueFormat ?? formatNumberValue;
   const formatMark = (value: number | undefined) => value === undefined ? '—' : format(value);
@@ -945,26 +916,22 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const rows = useMemo(() => showTable ? chartRows() : undefined, [showTable, chartRows]);
 
   const onVisibleSeriesChange = p.onVisibleSeriesChange;
-  const { cancelDelete } = editor;
   const resetLocal = useCallback(() => {
     setHidden(new Set()); onVisibleSeriesChange?.(allSeries.map(s => s.id)); resetPoint(); setCompare(false); rangeActions.buttonReset(); setRangeEditorOpen(false); writeRange(null); selectSet?.(null); closeEditor(); setSelectedPointKeys([]);
-  }, [closeEditor, onVisibleSeriesChange, allSeries, resetPoint, rangeActions, writeRange, selectSet]);
-  // Global Context changes invalidate local selection (it described the previous result).
-  const contextKey = host.contextKey;
-  const appliedActive = useRef<{ identity: string; category: string } | null>(null);
-  useEffect(() => { rangeActions.contextReset(); setRangeEditorOpen(false); closeEditor(); cancelDelete(); resetPoint(); appliedActive.current = null; setSelectedPointKeys([]);
-  }, [contextKey, closeEditor, cancelDelete, resetPoint, rangeActions]);
+  }, [closeEditor, onVisibleSeriesChange, allSeries, resetPoint, rangeActions, setRangeEditorOpen, writeRange, selectSet, setSelectedPointKeys]);
+  const [appliedActive, setAppliedActive] = useContextState<string | null>(pointOwner, null);
   useAnnotationDeleteFocus(editor, { annotateButton, brushToggle });
-  // An outside change of the active row moves the selected point (selector and `지점 동작` target) to that row: the selected series if its point there is selectable, else the row's first selectable point. A change this frame reported already selected that row, so it does not move again. It runs after the Context reset below, so a row set at mount (a URL) or kept across a reset is not cleared by it. `null` leaves the selection; focus never moves.
+  // An outside active-row change moves the picker to that row, keeping its series if selectable. A row
+  // already applied in this Context is skipped. Null leaves the selection and focus stays in place.
   useEffect(() => {
-    if (activeCategory == null) { appliedActive.current = null; return; }
-    if (appliedActive.current?.identity === pointIdentity && appliedActive.current.category === activeCategory) return;
+    if (activeCategory == null) { setAppliedActive(null); return; }
+    if (appliedActive === activeCategory) return;
     const inRow = points.filter(point => point.x === activeCategory);
     if (inRow.length === 0) return;
-    appliedActive.current = { identity: pointIdentity, category: activeCategory };
+    setAppliedActive(activeCategory);
     const target = inRow.find(point => point.seriesId === selectedPoint?.seriesId) ?? inRow[0]!;
     setSelectedPointKey(chartPointKey(target));
-  }, [activeCategory, contextKey, pointIdentity, points, selectedPoint, setSelectedPointKey]);
+  }, [activeCategory, appliedActive, points, selectedPoint, setAppliedActive, setSelectedPointKey]);
 
   const showKeyboard = !zoomOnly && !outputSuspended && xType === 'time' && global.to !== null && timeBounds.length >= 2;
   // A category axis has no query end to wait for: the start/end selects are the non-pointer path to a range (06 §16, #2024). StartAlign turns Brush off, and the selects with it.
@@ -976,10 +943,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const currentPreview = preview;
   const compareClipOn = compare && canCompare;
   const periodFrom = global.from; const periodTo = global.to;
-  // A Context change invalidates the old ranges (the reset effect above ran in this commit): this effect must not fit them back, so the first run after a new key only records it.
-  const fittedContext = useRef(contextKey);
   useEffect(() => {
-    if (fittedContext.current !== contextKey) { fittedContext.current = contextKey; return; }
     if (!currentSelection && !currentPreview) return;
     const fit = (r: Selection | null): ClipResult => {
       if (!r) return { range: null, notice: null };
@@ -998,7 +962,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (same(next.range, currentSelection) && same(nextPreview.range, currentPreview)) return;
     rangeActions.refit(next.range, nextPreview.range, next.notice ?? nextPreview.notice, xType === 'category' && !!rawTopN);
     if (currentSelection && !next.range) closeEditor();
-  }, [contextKey, xType, realCategories, timeBounds, periodFrom, periodTo, compareClipOn, currentSelection, currentPreview, rangeActions, closeEditor, rawTopN]);
+  }, [xType, realCategories, timeBounds, periodFrom, periodTo, compareClipOn, currentSelection, currentPreview, rangeActions, closeEditor, rawTopN]);
   // Label geometry, cached by what it depends on: the spans and rows change with the notes only, the data extent with the series,
   // so zoom, resize, editor typing and busy state redo none of it. Nothing runs while there are no notes.
   const resolvedNotes = useMemo(() => annotations.flatMap(annotation => {
@@ -1154,6 +1118,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       if (!point) return;
       if (zoomOnly) return;
       const modifiers = { add: !!(params.event?.event?.metaKey || params.event?.event?.shiftKey) };
+      // Local selection resolves the clicked series before the controlled row echoes it. Set output writes
+      // after the row replacement, so that replacement cannot erase the new selection's undo step (#2734).
       if (!setOutput) choosePoint(point, modifiers);
       if (horizontal && onActiveCategoryChange) {
         setPointerRequest(point.x);
@@ -1186,7 +1152,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }
     },
-  }), [xType, horizontal, onActiveCategoryChange, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, choosePoint, setOutput, outputSuspended, priorResult]);
+  }), [xType, horizontal, onActiveCategoryChange, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, setPointerRequest, choosePoint, setOutput, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));
@@ -1267,7 +1233,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const canEditRange = rangeKeyboard && draft !== null;
   useEffect(() => {
     if (!canEditRange) setRangeEditorOpen(false);
-  }, [canEditRange]);
+  }, [canEditRange, setRangeEditorOpen]);
   // The controlled value stays as given (the reveal and selection effects read it); only the summary names a row the plot draws.
   const drawnActive = activeCategory != null && realCategories.includes(activeCategory) ? activeCategory : null;
   const annotationAlert = canAnnotate && scopeId !== null && !!editor.query.response && !isAnswered(editor.query.response.outcome);
@@ -1292,7 +1258,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const focusAndQueueReveal = (element: HTMLElement | null) => {
     if (!element) return;
     element.focus({ preventScroll: true });
-    pendingFocusReveal.current = { element };
+    pendingFocusReveal.current = element;
     // Schedule a commit even when applying the existing Context is a no-op.
     setFocusRevealVersion(version => version + 1);
   };
@@ -1300,15 +1266,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     const pending = pendingFocusReveal.current;
     if (!pending) return;
     // Drop a request whose target left or lost focus: it must never scroll later for an old action.
-    if (!pending.element.isConnected || pending.element.ownerDocument.activeElement !== pending.element) { pendingFocusReveal.current = null; return; }
-    // A new Context clears the old chart state in an effect, with its own commit. Wait for that one reset only; a further Context change drops it.
-    if (fittedContext.current !== contextKey) {
-      if (pending.waitsFor !== undefined && pending.waitsFor !== contextKey) pendingFocusReveal.current = null;
-      else pending.waitsFor = contextKey;
-      return;
-    }
     pendingFocusReveal.current = null;
-    revealWithStickyRow(pending.element);
+    if (pending.isConnected && pending.ownerDocument.activeElement === pending) revealWithStickyRow(pending);
   });
   function onRangeEditorFocus(event: Event) {
     event.preventDefault();

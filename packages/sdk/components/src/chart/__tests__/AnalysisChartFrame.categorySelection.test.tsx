@@ -8,6 +8,7 @@ import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testi
 import { groupId, parseDateTime, spaceId } from '@ap/contracts';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
+import { Profiler } from 'react';
 
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" aria-label={props.ariaLabel} />; } }));
@@ -134,6 +135,30 @@ describe('review fix round (#2020 FIX1)', () => {
   const ms = (s: string) => parseDateTime(s, 'x').getTime();
   const day = (d: number) => `2026-10-0${d}T00:00:00`;
   const dailyBars = (n: number): ChartSeries => ({ id: 's', name: 'S', color: 'chart-blue', kind: 'bar', points: Array.from({ length: n }, (_, i) => [day(i + 1), 1] as [string, number]) });
+  it('drops the old range and its open editor in the first commit of the new Context', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&from=2026-10-01T00:00:00&to=2026-10-04T00:00:00');
+    const commits: { selection: boolean; confirm: boolean; editor: string | null }[] = [];
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <ShiftEnd to="2026-10-05T00:00:00" />
+      <Profiler id="frame" onRender={() => commits.push({
+        selection: document.body.textContent!.includes('선택 구간:'),
+        confirm: !!document.querySelector('[aria-label="구간 적용 확인"]'),
+        editor: document.querySelector('[aria-label="구간 선택"]')?.getAttribute('aria-expanded') ?? null,
+      })}>
+        <AnalysisChartFrame chartId="sel" title="Sel" series={[dailyBars(3)]} unit="s" />
+      </Profiler>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    brush([ms('2026-10-02T06:00:00'), ms('2026-10-03T18:00:00')]);
+    fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+    fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+    expect(commits.at(-1)).toEqual({ selection: true, confirm: true, editor: 'true' });
+    commits.length = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'shift-end' }));
+    expect.soft(commits[0]?.selection).toBe(false);
+    expect.soft(commits[0]?.confirm).toBe(false);
+    expect.soft(commits[0]?.editor).toBe('false');
+  });
   it('C1: a Context change clears selection, confirm and editor instead of refitting them back', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&from=2026-10-01T00:00:00&to=2026-10-04T00:00:00');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>

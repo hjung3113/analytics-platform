@@ -169,6 +169,21 @@ describe('rowPitch viewport (#690b)', () => {
 });
 
 describe('reveal after an ignored pointer request (#690b FIX1)', () => {
+  it('reveals the active row when the click switches Context in the same commit', async () => {
+    const tree = (to: string, activeCategory: string) => <I18nProvider>
+      <AnalysisChartFrame chartId="rf" title="Rows" series={rows} xType="category" orientation="horizontal"
+        stacked unit="s" period={{ to }} horizontal={{ rowPitch: 30, revealActive: true, activeCategory, onActiveCategoryChange }} />
+    </I18nProvider>;
+    const onActiveCategoryChange = (category: string | null) => {
+      if (category !== null) view.rerender(tree('2026-10-03T00:00:00', category));
+    };
+    const view = render(tree('2026-10-02T00:00:00', 'R1'));
+    const plot = (await screen.findByRole('img')).parentElement!;
+    Object.defineProperty(plot, 'clientHeight', { configurable: true, value: 40 });
+    fireEvent.click(screen.getByRole('button', { name: 'bar-R3' }));
+    expect(plot.scrollTop).toBe(GRID_TOP + 2 * 30);
+  });
+
   it('still reveals when the parent later sets the category the ignored click asked for', async () => {
     const view = mount({ horizontal: { rowPitch: 30, revealActive: true, activeCategory: 'R1', onActiveCategoryChange: () => {} } });
     const plot = (await screen.findByRole('img')).parentElement!;
@@ -195,6 +210,18 @@ describe('reveal after an ignored pointer request (#690b FIX1)', () => {
 describe('outside active row moves the selected point (#690i UX-2)', () => {
   const picked = () => (screen.getByRole('combobox', { name: '차트 지점 선택' }) as HTMLSelectElement).selectedOptions[0]!.textContent ?? '';
   const activation = { on: 'click' as const, onActivate: () => {} };
+
+  it('reapplies the same controlled row to the fresh picker after a Context change', async () => {
+    const tree = (to: string) => <I18nProvider>
+      <AnalysisChartFrame chartId="rf" title="Rows" series={rows} xType="category" orientation="horizontal"
+        stacked unit="s" pointActivation={activation} period={{ to }} horizontal={{ activeCategory: 'R3' }} />
+    </I18nProvider>;
+    const view = render(tree('2026-10-02T00:00:00'));
+    await screen.findByRole('img');
+    expect(picked()).toContain('R3');
+    view.rerender(tree('2026-10-03T00:00:00'));
+    expect(picked()).toContain('R3');
+  });
 
   it('moves the selection to the row, keeping the selected series, and leaves `null` alone', async () => {
     const view = mount({ pointActivation: activation, horizontal: { activeCategory: null } });

@@ -1,6 +1,6 @@
 import { frameOverrides } from '../__fixtures__/frameOverrides';
 import { type ReactElement } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDateTime, groupId, spaceId, type AnnotationInput, type ApiResponse, type AnnotationRef, type ChartAnnotation, type PlatformAdapter } from '@ap/contracts';
@@ -11,6 +11,7 @@ import { TransientOverlayScope } from '@ap/ui';
 import { InWorkspacePanelProvider, QueryPanelContentContext } from '../../workspace/panelContext';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import { assignNoteLevels } from '../annotationLayout';
+import { useAnnotationEditor } from '../useAnnotationEditor';
 import type { EChartProps } from '../EChart';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 
@@ -898,6 +899,30 @@ describe('keyboard range, bar snap, and compare clip (06 §16, #307)', () => {
 describe('author-only annotation delete (#399, ADR-0041)', () => {
   const note = (id: string, text: string, mine: boolean, over: Partial<ChartAnnotation> = {}): ChartAnnotation =>
     ({ id, chartId: 'chart-1', scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00', text, at: '2026-09-29T09:00', mine, ...over });
+
+  it('reads empty annotation work in the first render of a new Context on the same chart and Scope', async () => {
+    const f = fixture();
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const renders: (string | null)[][] = [];
+    const { result, rerender } = renderHook((contextKey: string) => {
+      const args = { chartId: 'chart-1', scopeId: 'MEM', canAnnotate: true, contextKey };
+      const editor = useAnnotationEditor(args);
+      renders.push([editor.note, editor.pendingDelete]);
+      return editor;
+    }, {
+      initialProps: 'before',
+      wrapper: ({ children }) => <I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}>{children}</PlatformProvider></I18nProvider>,
+    });
+    await act(async () => {
+      result.current.openEditor();
+      result.current.startDelete('x1');
+    });
+    expect(renders.at(-1)).toEqual(['', 'x1']);
+    renders.length = 0;
+    rerender('after');
+    expect(renders[0]).toEqual([null, null]);
+  });
 
   it('focuses the panel Annotate button after deleting the final own note with More closed', async () => {
     const f = fixture();

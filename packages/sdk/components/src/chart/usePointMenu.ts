@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import { drillDestinationOf, paneRootOf } from '../state/pageFocus';
+import { useContextState } from './useContextState';
 
 type MenuRect = Pick<DOMRectReadOnly, 'left' | 'top' | 'width' | 'height'>;
 export type PointMenuAnchor =
@@ -14,26 +15,26 @@ export function sameMenuRect(a: MenuRect, b: MenuRect) {
  * Keep the picker selection independent from the point that opened the menu.
  * The focus session survives closing until Radix releases focus.
  */
-export function usePointMenu(url: string) {
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [target, setTarget] = useState<{ key: string; anchor?: PointMenuAnchor } | null>(null);
+export function usePointMenu(url: string, owner: string) {
+  const [selectedKey, setSelectedKey] = useContextState<string | null>(owner, null);
+  const [target, setTarget] = useContextState<{ key: string; anchor?: PointMenuAnchor } | null>(owner, null);
   const chartRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const session = useRef<{ opener: HTMLElement | null; url: string; stay: boolean } | null>(null);
   const currentUrl = useRef(url);
-  useEffect(() => { currentUrl.current = url; }, [url]);
+  useLayoutEffect(() => { currentUrl.current = url; }, [url]);
   const openMenu = useCallback((key: string, opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
     session.current = { opener, url, stay: false };
     setTarget({ key, anchor });
-  }, [url]);
+  }, [url, setTarget]);
   const movePointAnchor = useCallback((key: string, anchor: Extract<PointMenuAnchor, { kind: 'point' }>) => {
     setTarget(previous => previous?.key === key && previous.anchor?.kind === 'point' ? { key, anchor } : previous);
-  }, []);
+  }, [setTarget]);
   /** The chosen action changes the URL but stays on this chart (06 §16): close focus returns to the opener, not to the drill destination. */
   const stayOnChart = useCallback(() => { if (session.current) session.current.stay = true; }, []);
-  const close = useCallback(() => setTarget(null), []);
-  const reset = useCallback(() => { setSelectedKey(null); setTarget(null); }, []);
+  const close = useCallback(() => setTarget(null), [setTarget]);
+  const reset = useCallback(() => { setSelectedKey(null); setTarget(null); }, [setSelectedKey, setTarget]);
 
   const onCloseAutoFocus = (event: Event) => {
     event.preventDefault();
