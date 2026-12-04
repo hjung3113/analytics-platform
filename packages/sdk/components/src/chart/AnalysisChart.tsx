@@ -33,6 +33,7 @@ import { kindItemTooltip } from './kindItemTooltip';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
 import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMarks';
 import { releaseFocusLater } from '../state/releaseFocusLater';
+import { fittedSplit, type FittedSplit } from './valueAxisTicks';
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
@@ -230,6 +231,10 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const canPreferTableSelection = spec.kind === 'heatmap' && controlledCellSupplied && !!spec.cellActivation;
   const controlledKey = controlledCell ? keyOf(controlledCell.x, controlledCell.y) : null;
   const topN = spec.kind === 'topNBar';
+  // Top N's numeric ticks, fitted to the drawn plot (#3467). The measurement belongs to the engine and the width it was taken at: `width` makes
+  // the next read at that width a no-op (the `finished` of our own fitted option must not measure again), `split` is the only part the option sees.
+  const [topNTicks, setTopNTicks] = useState<{ width: number; split: FittedSplit }>({ width: 0, split: null });
+  const topNSplit = topN ? topNTicks.split : null;
   useEffect(() => {
     if (topN && !p.unit.trim()) warnMissingChartUnit(p.chartId);
   }, [p.chartId, p.unit, topN]);
@@ -369,7 +374,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
         ...(hasInsetStatus && outlined ? { shadowBlur: 6, shadowColor: tone(colors.selection) } : {}),
       };
     };
-    const option: EChartsCoreOption = extended ? extended.option(active) : spec.kind === 'heatmap' ? {
+    const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap' ? {
       tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
         const c = cells[params.dataIndex];
         return c && [`${c.x} · ${c.y}: ${valueText(c.value)}`, categories ? rows[params.dataIndex].categoryLabel : undefined, c.status ? statusText(c.status) : undefined];
@@ -393,14 +398,30 @@ export function AnalysisChart(p: AnalysisChartProps) {
     return { option, scale, domain, ramp, validThreshold };
   // `size`, `height` and `lang` are deliberate re-run triggers: a new option object makes ECharts re-lay out the plot for the new size/language.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [spec, cells, rows, extended, active, activeSet, controlledCell, controlledKey, plotSize, valueText, size, height, lang, rowFloor, themeRevision]);
-  const measureGrid = useCallback((instance: ECharts | null) => {
-    if (spec.kind !== 'heatmap' || !instance || instance.isDisposed?.()) return;
-    // ECharts exposes the laid-out grid through its runtime model (not in its public TS surface).
+  }, [spec, cells, rows, extended, active, activeSet, controlledCell, controlledKey, plotSize, topNSplit, topN, valueText, size, height, lang, rowFloor, themeRevision]);
+  /** The grid ECharts laid out (its runtime model, not in the public TS surface): `undefined` before the first draw. */
+  const gridRect = useCallback((instance: ECharts | null) => {
     const grid = (instance as unknown as { getModel?: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { width: number; height: number } } } | undefined } }).getModel?.().getComponent('grid');
-    const rect = grid?.coordinateSystem?.getRect();
-    if (rect) setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
-  }, [spec.kind]);
+    return grid?.coordinateSystem?.getRect();
+  }, []);
+  /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
+  const measureGrid = useCallback((instance: ECharts | null) => {
+    if (!instance || instance.isDisposed?.()) return;
+    if (topN) {
+      const width = instance.getWidth();
+      if (width <= 0 || width === topNTicks.width) return;
+      const rect = gridRect(instance);
+      setTopNTicks({ width, split: rect ? fittedSplit(rect.width) : null });
+      return;
+    }
+    const rect = spec.kind === 'heatmap' ? gridRect(instance) : undefined;
+    if (!rect) return;
+    setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
+  }, [spec.kind, topN, topNTicks.width, gridRect]);
+  // New rows can change the drawn plot at the same width: the next `finished` must be allowed to measure again (the tick setting stays until it does).
+  useEffect(() => {
+    if (topN) setTopNTicks(old => old.width === 0 ? old : { width: 0, split: old.split });
+  }, [extended, topN]);
   // notMerge replaces the brush model; restore the toolbox cursor after that replacement.
   useEffect(() => {
     if (brushable && chart.current && !chart.current.isDisposed?.()) {

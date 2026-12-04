@@ -19,6 +19,7 @@ import { kindItemTooltip } from './kindItemTooltip';
 import { ChartLegendLabel } from './analysisChartFrameParts';
 import { isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, scatterReferenceMarks, type ChartReferenceMark } from './referenceMarks';
 import { valueAxisLabel } from './valueAxis';
+import type { FittedSplit } from './valueAxisTicks';
 
 export const legendColor = (color: KindProjection['legend'][number]['color']) => typeof color === 'string' ? token(color) : color.resolved;
 
@@ -28,7 +29,8 @@ export type KindProjection = {
   numericColumns?: readonly number[];
   legend: { label: string; color: ThemeColorToken | { resolved: string }; symbol: string; stroke?: ThemeColorToken; unknown?: boolean; dash?: string; opacity?: number; status?: ChartStatus }[];
   seriesKeys: (string | undefined)[][];
-  option: (active: string[]) => EChartsCoreOption;
+  /** `fittedSplit` is the tick count fitted to the drawn plot (undefined or null: ECharts' own count); a kind that fits its axes uses it, the others ignore it. */
+  option: (active: string[], fittedSplit?: FittedSplit) => EChartsCoreOption;
   /** topNBar: every valid, de-duplicated input item's label by id, drawn or not (the outside-top-N selection summary). */
   labels?: ReadonlyMap<string, string>;
 };
