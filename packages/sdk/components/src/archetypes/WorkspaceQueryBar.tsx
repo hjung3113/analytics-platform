@@ -156,19 +156,24 @@ function ContextLine(props: LineProps & {
   const moreContent = useRef<HTMLDivElement>(null);
   const visibleChips = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<{ from: HTMLElement; kind: 'chip' | 'overflow'; index: number; expectedFit: number } | null>(null);
-  // Where focus was when React detached the +n trigger, and +n's place then (the lane's last child): read while the trigger and
-  // its list are still in the document (React detaches a ref before it removes the node, and the list after the trigger). It
-  // lives for that one commit: the restore effect clears it.
+  // Where focus was when React detached the +n trigger or one live item of its list, and +n's place then (the lane's last
+  // child): read while the node is still in the document (React detaches a ref before it removes the node, and the list after
+  // the trigger). It lives for that one commit: the restore effect clears it.
   const overflowLoss = useRef<{ from: HTMLElement; index: number } | null>(null);
-  const noteOverflowDetach = useCallback((trigger: HTMLElement) => {
+  const noteOverflowDetach = useCallback((node: HTMLElement) => {
     const active = document.activeElement;
     if (overflowLoss.current || !(active instanceof HTMLElement)) return;
-    if (active !== trigger && !moreContent.current?.contains(active)) return;
+    if (!node.contains(active) && !moreContent.current?.contains(active)) return;
     overflowLoss.current = { from: active, index: (visibleChips.current?.children.length ?? 1) - 1 };
   }, []);
   const setMoreTrigger = useCallback((node: HTMLButtonElement | null) => {
     if (!node && moreTrigger.current) noteOverflowDetach(moreTrigger.current);
     moreTrigger.current = node;
+  }, [noteOverflowDetach]);
+  // A count drop can remove the focused item while +n stays. Removing the whole list detaches `moreContent` first, so only an item
+  // that leaves a still-mounted list is noted (a list closed as a whole keeps no claim on focus).
+  const overflowItem = useCallback((item: HTMLLIElement) => () => {
+    if (moreContent.current?.contains(item)) noteOverflowDetach(item);
   }, [noteOverflowDetach]);
   const hasPageEditor = Boolean(page.extension);
   const hasNotes = page.notes.length > 0;
@@ -278,7 +283,7 @@ function ContextLine(props: LineProps & {
           const label = `${item.label} ${item.value}`;
           const className = cn(chip[item.tone], 'h-auto min-h-8 whitespace-normal [overflow-wrap:anywhere] py-1');
           const text = <><span className="text-text-secondary">{item.label}</span><span className="min-w-0 font-medium text-text-primary">{item.value}</span></>;
-          return <li key={chipKey(item)}>
+          return <li key={chipKey(item)} ref={overflowItem}>
             {!previewGestures && liveEditor && (item.tone === 'query' || hasPageEditor)
               ? <button type="button" title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={editor.shown} aria-controls={editor.id}
                   className={className} onClick={() => openFromOverflow(editor)}>{text}</button>

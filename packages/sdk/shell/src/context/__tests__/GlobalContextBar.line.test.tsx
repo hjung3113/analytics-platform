@@ -1,7 +1,7 @@
-import { lazy, Suspense } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { lazy, Suspense, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type MenuMeta } from '@ap/contracts';
 import { House } from 'lucide-react';
 import { PlatformPage, useFocusContextEditor } from '@ap/components';
@@ -28,11 +28,22 @@ let laneWidth: number;
 const bar = () => screen.getByRole('region', { name: '전역 Context' });
 const period = () => within(bar()).getByRole('button', { name: /^기간 / });
 
-function mount({ returnTo, condition, savedViews, scopeId }: {
+type SummaryItem = { key: string; label: string; value: string };
+let setPageSummary: (items: SummaryItem[]) => void = () => {};
+function LinePage({ summary }: { summary: SummaryItem[] }) {
+  const [items, update] = useState(summary);
+  setPageSummary = update;
+  return <PlatformPage contextExtension={<input aria-label="집계 단위 입력" />} queryBarExtension={{ appliedPageSummary: items }}>
+    <p>본문</p>
+  </PlatformPage>;
+}
+
+function mount({ returnTo, condition, savedViews, scopeId, pageSummary = [{ key: 'grain', label: '집계 단위', value: '시간' }] }: {
   returnTo?: string;
   condition?: Record<string, string[]>;
   savedViews?: ReturnType<typeof createFakeSavedViewStore>;
   scopeId?: string;
+  pageSummary?: SummaryItem[];
 } = {}) {
   let url = `/?v=1&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&ppid=${longValue}`;
   if (condition) url += `&equipmentGroup=${encodeURIComponent(JSON.stringify(condition))}`;
@@ -45,10 +56,7 @@ function mount({ returnTo, condition, savedViews, scopeId }: {
       { equipmentId: 'E1', room: 'PHOTO', axes: { team: ['T1'] } },
       { equipmentId: 'E2', room: 'PHOTO', axes: { team: ['T2'] } },
     ] }) } : {})}>
-    <PlatformPage contextExtension={<input aria-label="집계 단위 입력" />}
-      queryBarExtension={{ appliedPageSummary: [{ key: 'grain', label: '집계 단위', value: '시간' }] }}>
-      <p>본문</p>
-    </PlatformPage>
+    <LinePage summary={pageSummary} />
   </PlatformProvider></I18nProvider>);
 }
 
@@ -349,6 +357,68 @@ it('keeps overflow closed and retains current focus when chips fold again after 
   fireEvent(window, new Event('resize'));
   expect(within(bar()).getByRole('button', { name: '조건 3개 더 보기' })).toHaveAttribute('aria-expanded', 'false');
   expect(actions).toHaveFocus();
+});
+
+// #3587: where focus goes when fewer live conditions change what +n holds. The three query chips and each page chip are
+// 100px and +n 30px, so a 430px lane shows four chips and +n, and a 500px lane shows all five of five.
+describe('focus when fewer live conditions fold the row', () => {
+  const values = (letters: string) => [...letters].map(value => ({ key: value, label: '설비', value }));
+  const more = () => within(bar()).queryByRole('button', { name: /^조건 \d+개 더 보기$/ });
+  const visible = (name: string) => within(bar()).getByRole('button', { name });
+  it.each([
+    { focus: '+n', lane: 430, from: 'ABC', to: 'A', left: null, target: () => within(bar()).getByRole('button', { name: /^페이지/ }) },
+    { focus: '+n', lane: 500, from: 'ABC', to: 'BC', left: null, target: () => visible('설비 C') },
+    { focus: '+n', lane: 430, from: 'ABC', to: 'AB', left: '+1', target: () => more()! },
+    { focus: 'B', lane: 430, from: 'ABC', to: 'A', left: null, target: () => within(bar()).getByRole('button', { name: /^페이지/ }) },
+    { focus: 'C', lane: 500, from: 'ABC', to: 'BC', left: null, target: () => visible('설비 C') },
+    { focus: 'B', lane: 500, from: 'ABC', to: 'AC', left: null, target: () => visible('설비 C') },
+    { focus: 'B', lane: 430, from: 'ABC', to: 'AC', left: '+1', target: () => more()! },
+    { focus: 'C', lane: 430, from: 'ABCD', to: 'ABC', left: '+2', target: () => screen.getByRole('button', { name: '설비 C' }) },
+  ])('moves focus from $focus when $from becomes $to in a $lane px lane', async ({ focus, lane, from, to, left, target }) => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    laneWidth = lane;
+    mount({ pageSummary: values(from) });
+    const trigger = more()!;
+    if (focus === '+n') trigger.focus();
+    else {
+      await userEvent.click(trigger);
+      const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+      within(list).getByRole('button', { name: `설비 ${focus}` }).focus();
+    }
+
+    act(() => setPageSummary(values(to)));
+
+    expect(more()?.textContent ?? null).toBe(left);
+    expect(target()).toHaveFocus();
+  });
+
+  // The list's exit animation ends in a later commit of Radix Presence alone, after the row's last commit: an item removed
+  // there must leave no claim on focus for a later count drop.
+  it('leaves focus on the page when an animated list closed outside before fewer conditions remove its item', async () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    const getStyles = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const styles = getStyles(element, pseudo);
+      Object.defineProperty(styles, 'animationName', {
+        get: () => element.className.includes('animate-out') ? element.getAttribute('data-state') === 'closed' ? 'exit' : 'enter' : 'none',
+      });
+      return styles;
+    });
+    laneWidth = 430;
+    mount({ pageSummary: values('ABC') });
+    await userEvent.click(more()!);
+    const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+    within(list).getByRole('button', { name: '설비 B' }).focus();
+    fireEvent.pointerDown(screen.getByText('본문'));
+    await waitFor(() => expect(list).toHaveAttribute('data-state', 'closed'));
+    fireEvent.animationEnd(list);
+    expect(list).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+
+    act(() => setPageSummary(values('AC')));
+
+    expect(document.activeElement).toBe(document.body);
+  });
 });
 
 it('preserves carried values and the independent page extension when Context is unsupported', async () => {
