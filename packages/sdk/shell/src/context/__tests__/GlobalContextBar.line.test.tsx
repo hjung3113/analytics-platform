@@ -392,27 +392,17 @@ describe('focus when fewer live conditions fold the row', () => {
     expect(target()).toHaveFocus();
   });
 
-  // The list's exit animation ends in a later commit of Radix Presence alone, after the row's last commit: an item removed
-  // there must leave no claim on focus for a later count drop.
-  it('leaves focus on the page when an animated list closed outside before fewer conditions remove its item', async () => {
+  // Radix Presence unmounts a closed list in a follow-up commit of its own, after the row's last commit: an item removed there must
+  // leave no claim on focus for a later count drop.
+  it('leaves focus on the page when a list closed outside unmounts in its own commit before fewer conditions remove its item', async () => {
     vi.stubGlobal('ResizeObserver', undefined);
-    const getStyles = window.getComputedStyle.bind(window);
-    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
-      const styles = getStyles(element, pseudo);
-      Object.defineProperty(styles, 'animationName', {
-        get: () => element.className.includes('animate-out') ? element.getAttribute('data-state') === 'closed' ? 'exit' : 'enter' : 'none',
-      });
-      return styles;
-    });
     laneWidth = 430;
     mount({ pageSummary: values('ABC') });
     await userEvent.click(more()!);
     const list = await screen.findByRole('dialog', { name: '나머지 조건' });
     within(list).getByRole('button', { name: '설비 B' }).focus();
     fireEvent.pointerDown(screen.getByText('본문'));
-    await waitFor(() => expect(list).toHaveAttribute('data-state', 'closed'));
-    fireEvent.animationEnd(list);
-    expect(list).not.toBeInTheDocument();
+    await waitFor(() => expect(list).not.toBeInTheDocument());
     expect(document.activeElement).toBe(document.body);
 
     act(() => setPageSummary(values('AC')));

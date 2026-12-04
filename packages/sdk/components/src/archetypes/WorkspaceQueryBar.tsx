@@ -160,20 +160,22 @@ function ContextLine(props: LineProps & {
   // child): read while the node is still in the document (React detaches a ref before it removes the node, and the list after
   // the trigger). It lives for that one commit: the restore effect clears it.
   const overflowLoss = useRef<{ from: HTMLElement; index: number } | null>(null);
-  const noteOverflowDetach = useCallback((node: HTMLElement) => {
+  // The trigger takes its list with it, so focus anywhere in the list counts; an item counts only focus inside itself.
+  const noteOverflowDetach = useCallback((node: HTMLElement, withList: boolean) => {
     const active = document.activeElement;
     if (overflowLoss.current || !(active instanceof HTMLElement)) return;
-    if (!node.contains(active) && !moreContent.current?.contains(active)) return;
+    if (!node.contains(active) && !(withList && moreContent.current?.contains(active))) return;
     overflowLoss.current = { from: active, index: (visibleChips.current?.children.length ?? 1) - 1 };
   }, []);
   const setMoreTrigger = useCallback((node: HTMLButtonElement | null) => {
-    if (!node && moreTrigger.current) noteOverflowDetach(moreTrigger.current);
+    if (!node && moreTrigger.current) noteOverflowDetach(moreTrigger.current, true);
     moreTrigger.current = node;
   }, [noteOverflowDetach]);
   // A count drop can remove the focused item while +n stays. Removing the whole list detaches `moreContent` first, so only an item
-  // that leaves a still-mounted list is noted (a list closed as a whole keeps no claim on focus).
+  // that leaves a still-mounted list is noted (a list closed as a whole keeps no claim on focus). Only focus inside the item counts:
+  // Strict Mode (development) detaches and reattaches a newly inserted item after the commit, while focus is still elsewhere.
   const overflowItem = useCallback((item: HTMLLIElement) => () => {
-    if (moreContent.current?.contains(item)) noteOverflowDetach(item);
+    if (moreContent.current?.contains(item)) noteOverflowDetach(item, false);
   }, [noteOverflowDetach]);
   const hasPageEditor = Boolean(page.extension);
   const hasNotes = page.notes.length > 0;
@@ -245,7 +247,7 @@ function ContextLine(props: LineProps & {
     <PopoverTrigger asChild>{previewGestures
       // The fieldset disables native buttons, and its capture handler dispatches only registered display gestures.
       ? <span role="button" tabIndex={0} className={cn(overflowClass, 'cursor-pointer')} aria-label={overflowLabel} ref={node => {
-          if (!node && previewMoreTrigger.current) noteOverflowDetach(previewMoreTrigger.current);
+          if (!node && previewMoreTrigger.current) noteOverflowDetach(previewMoreTrigger.current, true);
           previewMoreTrigger.current = node;
           if (node) previewGestures.set(node, (_target, key) => {
             if (key !== undefined && key !== 'Enter' && key !== ' ') return false;

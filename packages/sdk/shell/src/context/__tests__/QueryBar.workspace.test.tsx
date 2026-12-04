@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { StrictMode, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -31,7 +31,7 @@ function Workspace() {
     ]} />;
 }
 const done = { status: 'done', completedAt: 1_800_000_000_000 } as const;
-function mount({ result = done, expanded = false, pageType = 'analysis', apply = true, scopeGate = false, issues = false, notes = true, metadata = true, page, tools = false }: { result?: PlatformPageProps['queryResult']; expanded?: boolean; pageType?: 'analysis' | 'overview'; apply?: boolean; scopeGate?: boolean; issues?: boolean; notes?: boolean; metadata?: boolean; page?: ReactNode; tools?: boolean } = {}) {
+function mount({ result = done, expanded = false, pageType = 'analysis', apply = true, scopeGate = false, issues = false, notes = true, metadata = true, page, tools = false, strict = false }: { result?: PlatformPageProps['queryResult']; expanded?: boolean; pageType?: 'analysis' | 'overview'; apply?: boolean; scopeGate?: boolean; issues?: boolean; notes?: boolean; metadata?: boolean; page?: ReactNode; tools?: boolean; strict?: boolean } = {}) {
   const menu = { id: 'home', primary: true, path: '/', group: groupId('overview'), label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view' as const, requiresScope: scopeGate, context: { ...noContext, time: 'apply' as const, condition: 'apply' as const }, conditionPresets: [{ id: 'eqp', label: { ko: '설비 기준', en: 'By equipment' }, axes: ['maker'] }, { id: 'org', label: { ko: '조직 기준', en: 'By organization' }, axes: ['team'] }], conditionPreset: { key: 'view', default: 'eqp' }, query: apply ? { mode: 'apply' as const } : { mode: 'live' as const }, pageType, pageKeys: ['grain', 'view'], features: { ...features, savedView: tools }, ...(tools ? { savedViewSupport: { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time' as const], pageKeys: ['grain'] } } : {}) };
   const menus = page ? [menu, { ...menu, id: 'alternate', path: '/alternate', primary: false }] : [menu];
   const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), space: spaceId('mars'), label: { ko: '개요', en: 'Overview' }, icon: House }], menus });
@@ -39,9 +39,10 @@ function mount({ result = done, expanded = false, pageType = 'analysis', apply =
   localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', String(!expanded));
   const session = testSession(['platform:view']);
   const queryHistory = tools ? { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} } : undefined;
-  return render(<I18nProvider><PlatformProvider registry={registry} queryHistory={queryHistory} savedViews={tools ? createFakeSavedViewStore() : undefined} equipmentAxes={[{ id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }, { id: 'team', label: { ko: '팀', en: 'Team' }, membershipHistory: false }]} adapter={testAdapter({ session: () => session })} slots={{ contextBar: <GlobalContextBar /> }}>
+  const app = <I18nProvider><PlatformProvider registry={registry} queryHistory={queryHistory} savedViews={tools ? createFakeSavedViewStore() : undefined} equipmentAxes={[{ id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }, { id: 'team', label: { ko: '팀', en: 'Team' }, membershipHistory: false }]} adapter={testAdapter({ session: () => session })} slots={{ contextBar: <GlobalContextBar /> }}>
     {page ?? <PlatformPage layout="fill" contextExtension={<Parameters />} contextNotes={notes ? ['첫 안내', '둘째 안내'] : []} queryBarExtension={metadata ? { pageSummary: summary, appliedPageSummary: summary, issues: issues ? [{ key: 'grain', label: '집계', reason: '잘못된 집계' }] : [] } : undefined} queryResult={result}><Workspace /></PlatformPage>}
-  </PlatformProvider></I18nProvider>);
+  </PlatformProvider></I18nProvider>;
+  return render(strict ? <StrictMode>{app}</StrictMode> : app);
 }
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
@@ -521,7 +522,7 @@ it('moves focus to overflow when an applied chip exchange folds a surviving focu
 
 const WIDE = '아주 긴 값';
 /** Two query chips plus one page chip per value: 60px each (150px for `WIDE`), +n 30px. A 260px lane fits three of five. */
-function mountAppliedChips(initial: string[], laneWidth = 260) {
+function mountAppliedChips(initial: string[], laneWidth = 260, strict = false) {
   const measure = mockMeasuredLane(laneWidth, text => text.startsWith('+') ? 30 : text.includes(WIDE) ? 150 : 60);
   let setValues: (values: string[]) => void;
   function Page() {
@@ -532,7 +533,7 @@ function mountAppliedChips(initial: string[], laneWidth = 260) {
       <Workspace />
     </PlatformPage>;
   }
-  mount({ page: <Page /> });
+  mount({ page: <Page />, strict });
   return {
     setValues: (values: string[]) => act(() => setValues(values)),
     resize: (width: number) => measure.resize(document.querySelector('[data-context-chip-lane]')!, width),
@@ -591,6 +592,25 @@ it('leaves focus on the page when the list was dismissed outside before fewer ap
   const { setValues } = mountAppliedChips(['A', 'B', 'C']);
   await userEvent.click(screen.getByRole('button', { name: '+2' }));
   const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(list).toHaveFocus();
+  fireEvent.pointerDown(screen.getByRole('heading', { name: '홈' }));
+  await waitFor(() => expect(list).not.toBeInTheDocument());
+  expect(document.activeElement).toBe(document.body);
+
+  setValues(['A']);
+
+  expect(document.activeElement).toBe(document.body);
+});
+
+// Strict Mode replays the ref of an item a commit inserts into the open list (development only). That replay must leave no claim on focus
+// that a later dismissal and count drop could restore (R3-3587 C5).
+it('leaves focus on the page in Strict Mode when an item added to the open list precedes an outside dismissal and fewer chips', async () => {
+  const { setValues } = mountAppliedChips(['A', 'B', 'C'], 260, true);
+  await userEvent.click(screen.getByRole('button', { name: '+2' }));
+  const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(list).toHaveFocus();
+  setValues(['A', 'B', 'C', 'D']);
+  expect(screen.getByRole('button', { name: '+3' })).toBeInTheDocument();
   expect(list).toHaveFocus();
   fireEvent.pointerDown(screen.getByRole('heading', { name: '홈' }));
   await waitFor(() => expect(list).not.toBeInTheDocument());
