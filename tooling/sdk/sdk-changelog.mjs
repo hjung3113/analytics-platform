@@ -24,7 +24,7 @@ export function checkFragments(root = sdkRoot) {
     for (const line of content.split(/\r?\n/).filter(line => line.trim())) {
       const parts = cells(line, file);
       if (parts[0] !== `다음 릴리스 (#${issue})`) throw new Error(`${file}: row issue must match filename`);
-      rows.push({ line: line.trim(), issue, file });
+      rows.push({ line: line.trim(), issue, file, packages: parts[1] });
     }
   }
   return rows;

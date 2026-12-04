@@ -197,10 +197,12 @@ jobs:
       - name: SDK public API snapshots
         if: ${{ env.DOCS_ONLY != 'true' }}
         run: |
-          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.full == true }}" = "true" ]; then
-            pnpm sdk:api
-          else
+          # #3489: PR runs only report drift. Main push and workflow_dispatch compare strictly, but a snapshot passes when a pending
+          # packages/sdk/changes/<issue>.md fragment names its package; the baseline must match again once the release folds them.
+          if [ "${{ github.event_name == 'pull_request' && 'true' || '' }}" = "true" ]; then
             pnpm sdk:api --report
+          else
+            pnpm sdk:api --declared
           fi
           pnpm sdk:api --self-test
           pnpm sdk:test
