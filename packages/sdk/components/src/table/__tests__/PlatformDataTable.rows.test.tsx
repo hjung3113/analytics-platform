@@ -1,13 +1,12 @@
 import userEvent from '@testing-library/user-event';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import { groupId, spaceId, type ColumnFilter, type TableQuery } from '@ap/contracts';
+import { groupId, spaceId, type ColumnFilter } from '@ap/contracts';
 import { stubCompactTableGeometry } from '../../testing';
-import { useRowsSource } from '../useRowsSource';
 import { PlatformDataTable, type PlatformColumn, type TableUrlState } from '../PlatformDataTable';
 
 // #1672: the `rows` input — the table filters, groups, sorts and pages rows the page already holds.
@@ -91,6 +90,21 @@ describe('PlatformDataTable rows', () => {
     expect(await screen.findByText('불러오는 중…')).toBeTruthy();
     view.rerender(<Harness rows={rows} />);
     await waitFor(() => expect(shownIds()).toEqual(['r1', 'r2']));
+  });
+
+  it('replacing a pending rowsLoading request leaves the next request loading with no error or rows', async () => {
+    const rows = make(1, 2);
+    const view = render(<Harness rows={rows} rowsLoading filterKey="first" />);
+    expect(await screen.findByText('불러오는 중…')).toBeInTheDocument();
+    expect(shownIds()).toEqual([]);
+
+    await act(async () => {
+      view.rerender(<Harness rows={rows} rowsLoading filterKey="replacement" />);
+    });
+
+    expect(screen.queryByText('데이터를 불러오지 못했습니다')).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'true');
+    expect(shownIds()).toEqual([]);
   });
 
   it('externalPagination shows every given row in the given order', async () => {
@@ -185,23 +199,6 @@ describe('PlatformDataTable rows', () => {
     await waitFor(() => expect(shownIds()).toEqual(['r2', 'r4']));
     view.rerender(<Harness rows={rows} urlState={controlled({ filters })} pageSize={10} externalPagination={{ summary: '4건', controls: 'ctl' }} />);
     await waitFor(() => expect(shownIds()).toEqual(['r1', 'r2', 'r3', 'r4']));
-  });
-
-  it('a pending rowsLoading read rejects with AbortError when its signal aborts', async () => {
-    let load: ((query: TableQuery, signal: AbortSignal) => Promise<unknown>) | undefined;
-    function Probe() {
-      const source = useRowsSource<Row>({ rows: [], rowsLoading: true, external: true, columns, filterFields: undefined });
-      load = source.loadPage as typeof load;
-      return null;
-    }
-    render(<Probe />);
-    const query = { page: 1, pageSize: 2 } as TableQuery;
-    const controller = new AbortController();
-    const pending = load!(query, controller.signal);
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-    const already = new AbortController(); already.abort();
-    await expect(load!(query, already.signal)).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 

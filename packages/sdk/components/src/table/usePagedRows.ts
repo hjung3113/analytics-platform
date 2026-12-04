@@ -2,12 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { clientCorrelationId, serializeGlobal, type ApiResponse, type ColumnFilter, type GroupedPageResult, type PageGroup, type PageSort, type TableQuery, isAnswered } from '@ap/contracts';
 import { usePlatform, useQueryContext } from '@ap/kernel';
 import { isTransientReadError, useKeptAnswers } from '@ap/kernel/host';
-import type { TableLoadPage, TableUrlState } from './PlatformDataTable';
-import type { LocalPageReader } from './useRowsSource';
+import type { TableUrlState } from './PlatformDataTable';
+import type { LocalPageReader, RowsSource } from './useRowsSource';
 
 type PagedRowsInput<T> = {
-  loadPage: TableLoadPage<T> | undefined;
-  readPage: LocalPageReader<T> | undefined;
+  source: RowsSource<T>;
   filterKey: string;
   urlState: TableUrlState | undefined;
   pageSize: number;
@@ -66,10 +65,13 @@ export function pageView<T>(request: PageRequest<T>, settled: SettledPage<T> | n
 
 /**
  * Resolve a local page during render. Fetch remote pages with their own AbortController.
- * In both modes a pending read retains the last settled page within the same Context.
+ * A pending source waits for the caller's rows. While loading, the last settled page stays visible within the same Context.
  */
 export function usePagedRows<T>(input: PagedRowsInput<T>) {
-  const { filterKey, urlState, pageSize, activeSorting, viewport, columnFilters, groupBy, dataVersion, loadPage, readPage } = input;
+  const { filterKey, urlState, pageSize, activeSorting, viewport, columnFilters, groupBy, dataVersion, source } = input;
+  const local = source.kind === 'local';
+  const remote = source.kind === 'remote';
+  const readPage = local ? source.read : undefined;
   const { user, revision } = usePlatform();
   const global = useQueryContext();
   const [retryCount, setRetry] = useState(0);
@@ -112,14 +114,14 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   let current = settled;
   if (settled !== null && settled.request.context !== request.context) {
     current = null;
-    if (!readPage) setSettled(null);
+    if (!local) setSettled(null);
   }
-  if (request.read && settled?.request !== request) {
+  if (local && settled?.request !== request) {
     const sequence = localRequest.sequence + 1;
     const correlationId = `${localRequest.prefix}-${sequence}`;
     let response: Kept;
     try {
-      response = request.read(request.query, correlationId);
+      response = source.read(request.query, correlationId);
     } catch (error) {
       // A throwing accessor has the same visible error outcome as a rejected remote load.
       response = pageError(error, correlationId);
@@ -130,19 +132,18 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   }
   // A page already kept for this exact request appears in the same commit (#2380).
   const needsAnswer = current?.request !== request;
-  const cached = cacheKey !== undefined && needsAnswer ? kept.read<Kept>(keptKey) : undefined;
+  const cached = remote && cacheKey !== undefined && needsAnswer ? kept.read<Kept>(keptKey) : undefined;
   if (cached) {
     // Keep the exact page displayed now so a subsequent cache miss can retain it during refresh.
     current = { request, response: cached, fromKeptDuringRender: true };
     setSettled(current);
   }
   const { shown, shownPage, loading, data, pageCount, success, outOfRange } = pageView(request, current, pageSize);
-  const remote = loadPage !== undefined;
   useEffect(() => {
     if (cacheKey !== undefined) kept.drop(['table', cacheKey], ['table', cacheKey, dataVersion]);
   }, [kept, cacheKey, dataVersion]);
   useEffect(() => {
-    if (!loadPage) return;
+    if (!remote) return;
     // The committed request already accepted this answer, even if the cache entry has since expired.
     if (current?.request === request && current.fromKeptDuringRender) return;
     const hit = cacheKey !== undefined ? kept.read<Kept>(keptKey) : undefined;
@@ -152,7 +153,8 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
       return;
     }
     const controller = new AbortController();
-    loadPage(request.query, controller.signal)
+    const { load } = source;
+    load(request.query, controller.signal)
       .then(response => {
         if (controller.signal.aborted) return;
         // Only answered pages are kept: a failure is read again.
@@ -174,7 +176,6 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   const localClamp = useRef<{ key: string; pageCount: number } | null>(null);
   const remoteClamp = useRef<SettledPage<T> | null>(null);
   useEffect(() => {
-    const local = current?.request.read !== undefined;
     if (!local || !urlState || loading || !outOfRange) localClamp.current = null;
     if (!urlState || loading || !outOfRange || current === null) return;
     if (local) {
@@ -186,7 +187,7 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
       remoteClamp.current = current;
     }
     urlState.onChange({ sorting: activeSorting, page: pageCount === 1 ? null : pageCount }, 'clamp');
-  }, [loading, outOfRange, current, pageCount, activeSorting, urlState]);
+  }, [loading, outOfRange, current, pageCount, activeSorting, urlState, local]);
 
   return { contextIdentity, setPage, retry, effectivePage, shown, shownPage, loading, data, pageCount, success, outOfRange };
 }

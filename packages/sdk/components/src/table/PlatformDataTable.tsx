@@ -358,7 +358,7 @@ export function PlatformDataTable<T>({ selectedCell, ...props }: PlatformDataTab
 
 function DataTable<T>(props: PlatformDataTableProps<T>) {
   const watch = useEndpointWatchSnapshot((props.refreshOn ?? []).map(e => e.id));
-  const source = useRowsSource<T>({ rows: props.rows, rowsLoading: !!props.rowsLoading, external: !!props.externalPagination, urlSorting: !!props.urlState, columns: props.columns, filterFields: props.filterFields });
+  const source = useRowsSource(props);
   const { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = useColumnPreferences(props.preferenceKey, props.columns.filter(column => column.initialPin === 'left').map(column => column.id));
   const effective = useMemo(() => props.editableColumnGroups ? effectiveColumnGroups(source.columns, props.columnGroups, preferences.groups) : { columns: source.columns, columnGroups: props.columnGroups }, [props.editableColumnGroups, source.columns, props.columnGroups, preferences.groups]);
   const p = { ...props, ...effective, filterFields: source.filterFields };
@@ -468,7 +468,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const hasOutputs = outputColumns.length > 0;
   const grid = !!p.onSelectCell || hasOutputs;
   const { contextIdentity, setPage, retry, effectivePage, shown, shownPage, loading, data, pageCount, success, outOfRange } = usePagedRows<T>({
-    loadPage: p.loadPage ?? source.loadPage, readPage: source.readPage, filterKey: p.filterKey ?? '', urlState: p.urlState, pageSize, activeSorting, viewport, columnFilters: effectiveFilters, groupBy, dataVersion, cacheKey: p.cacheKey,
+    source: source.pageSource, filterKey: p.filterKey ?? '', urlState: p.urlState, pageSize, activeSorting, viewport, columnFilters: effectiveFilters, groupBy, dataVersion, cacheKey: p.cacheKey,
   });
   const showOutcome = shown !== null && shown.outcome !== 'ok';
   const fit = useTableFit(section, grid || !showOutcome);

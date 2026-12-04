@@ -1,21 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { filterRows, groupPage, sortAndPage, validateFilters, type ApiResponse, type GroupedPageResult, type TableQuery } from '@ap/contracts';
 import { columnKind } from './columnPresentation';
-import type { PlatformColumn, TableLoadPage } from './PlatformDataTable';
+import type { PlatformColumn, PlatformDataTableProps, TableLoadPage } from './PlatformDataTable';
 import type { TableFilterField } from './filterFields';
 
-type RowsInput<T> = {
-  /** Undefined = server mode (`loadPage`): nothing here applies. */
-  rows: readonly T[] | undefined;
-  rowsLoading: boolean;
-  /** The menu owns the window (keyset): every given row is shown in the given order. */
-  external: boolean;
-  columns: PlatformColumn<T>[];
-  urlSorting?: boolean;
-  filterFields: TableFilterField[] | undefined;
-};
-
 export type LocalPageReader<T> = (query: TableQuery, correlationId: string) => ApiResponse<GroupedPageResult<T>>;
+
+export type RowsSource<T> =
+  | { kind: 'local'; read: LocalPageReader<T> }
+  | { kind: 'pending' }
+  | { kind: 'remote'; load: TableLoadPage<T> };
 
 function withoutFilterAndGroup<T>(column: PlatformColumn<T>): PlatformColumn<T> {
   const copy = { ...column, cellKind: columnKind(column) };
@@ -30,7 +24,11 @@ function withoutFilterAndGroup<T>(column: PlatformColumn<T>): PlatformColumn<T> 
  * With `external` the menu owns the window, so column filters and row groups (which need the whole set) are removed here, once, before
  * the columns reach the rest of the table; `filtersIgnored` tells the table to drop any (controlled or own) filter state too, so identity, export and descriptions never see it.
  */
-export function useRowsSource<T>({ rows, rowsLoading, external, columns, filterFields, urlSorting = false }: RowsInput<T>) {
+export function useRowsSource<T>(props: PlatformDataTableProps<T>) {
+  const { rows, loadPage, columns, filterFields } = props;
+  const rowsLoading = !!props.rowsLoading;
+  const external = !!props.externalPagination;
+  const urlSorting = !!props.urlState;
   const active = rows !== undefined;
   // State adjusted during render (never a ref): React re-runs this component at once with the new version.
   const [seen, setSeen] = useState({ rows, rowsLoading, version: 0 });
@@ -48,28 +46,21 @@ export function useRowsSource<T>({ rows, rowsLoading, external, columns, filterF
     return sortingIgnored ? filtered.map(column => ({ ...column, sortable: false })) : filtered;
   }, [ignored, sortingIgnored, columns]);
   const shownFields = ignored ? undefined : filterFields;
-  const readPage = useMemo<LocalPageReader<T> | undefined>(() => {
-    if (!rows || rowsLoading) return undefined;
-    return external
+  const pageSource = useMemo<RowsSource<T>>(() => {
+    if (loadPage !== undefined) return { kind: 'remote', load: loadPage };
+    if (rowsLoading) return { kind: 'pending' };
+    const read: LocalPageReader<T> = external
       ? (_query, correlationId) => envelope(correlationId, rows, rows.length)
       : (query, correlationId) => localPage(correlationId, rows, query, shownColumns, shownFields);
-  }, [rows, rowsLoading, external, shownColumns, shownFields]);
+    return { kind: 'local', read };
+  }, [loadPage, rows, rowsLoading, external, shownColumns, shownFields]);
   return {
     columns: active ? shownColumns : columns,
     filterFields: active ? shownFields : filterFields,
-    readPage,
-    loadPage: active && rowsLoading ? awaitRows<T> : undefined,
+    pageSource,
     version: active ? version : 0,
     filtersIgnored: active && external,
   };
-}
-
-// The consumer owns the read behind rowsLoading. This placeholder only observes the table's cancellation.
-function awaitRows<T>(_query: TableQuery, signal: AbortSignal): ReturnType<TableLoadPage<T>> {
-  return new Promise<never>((_, reject) => {
-    const abort = () => reject(new DOMException('aborted', 'AbortError'));
-    if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
-  });
 }
 
 function envelope<T>(correlationId: string, rows: readonly T[], total: number, groups?: GroupedPageResult<T>['groups']): ApiResponse<GroupedPageResult<T>> {
