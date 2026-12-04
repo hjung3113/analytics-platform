@@ -110,7 +110,7 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   const navigation = useMemo(() => createPageNavigation(href), [href]);
   const readAddress = useCallback(() => ({ url: latest.current }), []);
   const commit = useCallback<ScreenSource['commit']>((next, _how, options) => {
-    if (!options?.materialize || next === latest.current) return false;
+    if (options?.kind !== 'materialize' || next === latest.current) return false;
     latest.current = next; setUrl(next);
     return true;
   }, []);

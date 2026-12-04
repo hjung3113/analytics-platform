@@ -94,11 +94,11 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
         navigation.advance(next, options.focus);
         navigation.notify();
       }
-      else if (!options.materialize) navigation.cancel();
+      else if (options.kind !== 'materialize') navigation.cancel();
       return false;
     }
     if (options.run && !options.run({ from: current.renderedUrl, to: next })) return false;
-    if (options.materialize) navigation.materialize(next);
+    if (options.kind === 'materialize') navigation.materialize(next);
     else navigation.advance(next, options.focus);
     current.url = next;
     const q = next.indexOf('?');
