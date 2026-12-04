@@ -28,6 +28,13 @@ echarts.registerAction({ type: MOVE_TOOLTIP, update: 'none' }, (payload, ecModel
   });
 });
 
+const APPLY_THEME_TYPOGRAPHY = 'applyThemeTypography';
+// A partial `setOption` remounts the active media branch and re-reads every declared dataZoom range over the user's live zoom
+// (#3573). As with changeMagicType, the handler merges into the live model and the `prepareAndUpdate` update repaints with it.
+echarts.registerAction({ type: APPLY_THEME_TYPOGRAPHY, update: 'prepareAndUpdate' }, (payload, ecModel) => {
+  ecModel.mergeOption(payload.patch);
+});
+
 /** One option node: a global `animation` flag plus a series array or a single series object. */
 type AnimationOption = { animation?: boolean; series?: unknown };
 
@@ -113,6 +120,10 @@ function themeTypographyPatch(resolved: EChartsCoreOption): EChartsCoreOption {
     patch[key] = optionEntries(base[key]).map(axis => (isOptionObject(axis) ? { ...(axis.id !== undefined && { id: axis.id }), axisLabel: axis.axisLabel, nameTextStyle: axis.nameTextStyle } : {}));
   }
   return patch;
+}
+
+function applyThemeTypography(instance: ECharts, patch: EChartsCoreOption): void {
+  instance.dispatchAction({ type: APPLY_THEME_TYPOGRAPHY, patch }, { silent: true });
 }
 
 /** Component main types registered above: `replaceMerge` accepts only registered components (a root key such as `textStyle`, or an
@@ -304,7 +315,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const previous = applied.current;
     if (previous !== null && previous.source === option) {
       // A theme redraw sends axis typography, including any axis formatter skipped on an equal drawing.
-      instance.setOption(themeTypographyPatch(next), { notMerge: false, silent: true });
+      applyThemeTypography(instance, themeTypographyPatch(next));
       applied.current = { source: option, resolved: next, callbacks: previous.callbacks === option ? option : undefined, lang };
       return;
     }

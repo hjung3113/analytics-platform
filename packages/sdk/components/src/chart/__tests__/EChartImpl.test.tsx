@@ -8,8 +8,8 @@ import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
 type EChartsModule = typeof EChartsCore;
 
-// The real EChartImpl runs, but the echarts instance is fake: init is mocked, setOption calls are recorded.
-const state = vi.hoisted(() => ({ setOption: vi.fn(), width: 640, handlers: new Map<string, (event: unknown) => void>() }));
+// The real EChartImpl runs, but the echarts instance is fake: init is mocked, setOption and dispatchAction calls are recorded.
+const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), width: 640, handlers: new Map<string, (event: unknown) => void>() }));
 
 vi.mock('echarts/core', async importOriginal => {
   const actual = await importOriginal<EChartsModule>();
@@ -18,7 +18,7 @@ vi.mock('echarts/core', async importOriginal => {
     init: vi.fn(() => ({
       setOption: state.setOption,
       on: vi.fn((name: string, handler: (event: unknown) => void) => { state.handlers.set(name, handler); }),
-      off: vi.fn(), resize: vi.fn(), dispose: vi.fn(), dispatchAction: vi.fn(), getWidth: () => state.width,
+      off: vi.fn(), resize: vi.fn(), dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width,
     })),
   };
 });
@@ -87,16 +87,20 @@ describe('EChartImpl typography (#2726)', () => {
         categoryAxis: { axisTick: { show: false }, splitLine: { show: false } },
       }), { renderer: 'canvas' });
       expect(state.setOption.mock.lastCall?.[0].xAxis.nameTextStyle).toEqual({ fontSize: 12, fontWeight: 400, color: 'rgb(55,65,81)' });
+      const drawn = state.setOption.mock.calls.length;
       root.setAttribute('data-theme', 'chart-typography-test');
       await waitFor(() => {
-        const [next, mode] = state.setOption.mock.lastCall!;
+        // #3573: the patch merges into the live model through a registered action; a partial setOption would replay media zoom.
+        const [{ type, patch: next }, mode] = state.dispatchAction.mock.lastCall!;
+        expect(type).toBe('applyThemeTypography');
         expect(next.xAxis[0].axisLabel).toEqual({ fontSize: 9, fontWeight: 600, color: 'rgb(61,71,91)' });
         expect(next.xAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'rgb(61,71,91)' });
         expect(next.yAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'currentColor' });
         // Only the axis typography is sent, merged: no series, zoom or other declaration is replayed.
         expect(Object.keys(next).sort()).toEqual(['xAxis', 'yAxis']);
-        expect(mode).toEqual({ notMerge: false, silent: true });
+        expect(mode).toEqual({ silent: true });
       });
+      expect(state.setOption).toHaveBeenCalledTimes(drawn);
       expect(init).toHaveBeenCalledTimes(1);
     } finally {
       cleanup();
@@ -115,10 +119,10 @@ describe('EChartImpl typography on compound options (#2726 review 2)', () => {
     };
     try {
       const { rerender } = render(<EChartImpl option={input} ariaLabel="zoom-plot" />);
-      const calls = state.setOption.mock.calls.length;
+      const calls = state.dispatchAction.mock.calls.length;
       root.setAttribute('data-theme', 'compound-zoom-test');
-      await waitFor(() => expect(state.setOption.mock.calls.length).toBeGreaterThan(calls));
-      const [patch] = state.setOption.mock.lastCall!;
+      await waitFor(() => expect(state.dispatchAction.mock.calls.length).toBeGreaterThan(calls));
+      const [{ patch }] = state.dispatchAction.mock.lastCall!;
       expect(JSON.stringify(patch)).not.toContain('dataZoom');
       expect(patch).not.toHaveProperty('baseOption');
       expect(patch).not.toHaveProperty('media');
