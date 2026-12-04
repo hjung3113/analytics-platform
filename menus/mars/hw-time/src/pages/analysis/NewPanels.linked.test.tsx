@@ -15,24 +15,14 @@ vi.mock('@ap/components', async original => {
     PanelWorkspace: (props: import('@ap/components').PanelWorkspaceProps) => <div>{props.panels.map(panel => <section key={panel.id}>{panel.render()}</section>)}</div>,
   };
 });
-// The mockEchartsCanvas pattern extended to retain engine event handlers; SDK selection, Details and activation stay real.
-const canvas = await vi.hoisted(async () => {
-  const handlers = new Map<HTMLElement, Map<string, (params: unknown) => void>>();
-  const { createRequire } = await import('node:module');
-  const require = createRequire(createRequire(import.meta.url).resolve('@ap/components/testing/engines'));
-  vi.doMock(require.resolve('echarts/core'), () => ({ use: vi.fn(), registerAction: vi.fn(), init: (element: HTMLElement) => {
-    const events = new Map<string, (params: unknown) => void>(); handlers.set(element, events);
-    return { setOption: vi.fn(), on: (name: string, callback: (params: unknown) => void) => events.set(name, callback),
-      off: (name: string) => events.delete(name), dispose: vi.fn(), resize: vi.fn(), dispatchAction: vi.fn(),
-      getWidth: () => 800, getHeight: () => 300, getModel: () => ({ getComponent: () => null }) };
-  } }));
-  return handlers;
-});
-function chartClick(title: string, dataIndex: number) {
+// The SDK canvas seam keeps each chart's engine event handlers; SDK selection, Details and activation stay real (#3579).
+const canvas = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
+async function chartClick(title: string, dataIndex: number) {
   const region = screen.getAllByRole('region', { name: title })[0]!; // outer panel; a dense heatmap's scroll area shares the name
-  const entry = [...canvas].find(([element]) => region.contains(element));
-  expect(entry).toBeTruthy();
-  act(() => entry![1].get('click')!({ componentType: 'series', seriesIndex: 0, dataIndex }));
+  // The chart registers its click handler in an effect after its named image commits (#3577).
+  const handler = () => [...canvas.handlers].find(([element]) => region.contains(element))?.[1].get('click');
+  await waitFor(() => expect(handler()).toBeDefined());
+  act(() => handler()!({ componentType: 'series', seriesIndex: 0, dataIndex }));
 }
 function ContextControls() {
   const { setGlobal, resetContext } = usePlatform();
@@ -56,7 +46,7 @@ function response(request: MenuQuery): ApiResponse<unknown> {
   if (request.endpoint === 'hwTime.runs') data = { points: [], daily: ['2026-09-20', '2026-09-21'].map(date => ({ id: date, equipmentId: 'PHOTO0103', moduleId: 'PM1', motion: 'Pump', at: `${date}T00:00:00`, seconds: 6, judgement, motions: { Pump: judgement }, module: judgement })), shown: 0, total: 0, bounds: [] };
   return { outcome: 'ok', data, assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }], trust: null, correlationId: 'new-panels-linked' };
 }
-beforeEach(() => { requests.length = 0; canvas.clear(); vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
+beforeEach(() => { requests.length = 0; canvas.handlers.clear(); vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 async function mount(extra = '') {
   const adapter = testAdapter({ session: () => session, menuQuery: async request => { requests.push(request); return response(request); } });
@@ -72,7 +62,7 @@ describe('real chart output and request boundaries', () => {
   it('selects a slice locally; Details writes verdict and refetches scatter only', async () => {
     await mount('&pins=scatter'); await readyScatter();
     const before = requests.length;
-    chartClick('판정 비율 도넛', 1);
+    await chartClick('판정 비율 도넛', 1);
     expect(page().has('verdict')).toBe(false);
     expect(requests).toHaveLength(before);
     fireEvent.click(within(screen.getByRole('region', { name: '판정 비율 도넛' })).getByRole('button', { name: '상세' }));
@@ -85,11 +75,11 @@ describe('real chart output and request boundaries', () => {
     await mount('&pins=scatter'); await readyScatter();
     await screen.findByRole('img', { name: '설비 × 날짜 히트맵' }, { timeout: 5000 });
     const before = requests.length;
-    chartClick('설비 × 날짜 히트맵', 0);
+    await chartClick('설비 × 날짜 히트맵', 0);
     await waitFor(() => expect(page().get('date')).toBe('2026-09-20'));
     await waitFor(() => expect(requests).toHaveLength(before + 1));
     expect(requests.at(-1)).toMatchObject({ endpoint: 'hwTime.runs', params: { date: '2026-09-20' } });
-    chartClick('설비 × 날짜 히트맵', 0);
+    await chartClick('설비 × 날짜 히트맵', 0);
     await waitFor(() => expect(page().has('date')).toBe(false));
     await waitFor(() => expect(requests).toHaveLength(before + 2));
     expect(requests.slice(before).every(request => request.endpoint === 'hwTime.runs')).toBe(true);
@@ -99,7 +89,7 @@ describe('real chart output and request boundaries', () => {
     await mount();
     await screen.findByRole('img', { name: '설비 × 날짜 히트맵' }, { timeout: 5000 });
     const before = requests.length;
-    chartClick('설비 × 날짜 히트맵', 0);
+    await chartClick('설비 × 날짜 히트맵', 0);
     await waitFor(() => expect(page().get('date')).toBe('2026-09-20'));
     expect(requests).toHaveLength(before);
   });

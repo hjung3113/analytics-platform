@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import { createRequire } from 'node:module';
@@ -74,6 +74,8 @@ async function mount(series: ChartSeries[], extra?: Partial<AnalysisChartFramePr
   );
   const view = render(tree(HEIGHT));
   const root = await screen.findByRole('img', { name: /^Fit:/ });
+  // The named image commits before the lazily loaded EChartImpl's mount effect creates the engine; under load the query resolves in between (#3577).
+  await waitFor(() => expect(engines[0]).toBeDefined());
   const chart = engines[0]!;
   return { chart, root, resize: (height: number) => {
     view.rerender(tree(height));
