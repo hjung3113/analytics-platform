@@ -519,6 +519,82 @@ it('moves focus to overflow when an applied chip exchange folds a surviving focu
   expect(screen.getByRole('button', { name: '+2' })).toHaveFocus();
 });
 
+/** Two query chips plus `count` page chips at 60px in a 260px lane: three fit, so five chips fold two behind +2. */
+function mountAppliedChipCount(initialCount: number) {
+  mockMeasuredLane(260, text => text.startsWith('+') ? 30 : 60);
+  let setCount: (count: number) => void;
+  function Page() {
+    const [count, updateCount] = useState(initialCount);
+    setCount = updateCount;
+    const items = ['A', 'B', 'C'].slice(0, count).map(value => ({ key: value, label: '설비', value }));
+    return <PlatformPage layout="fill" contextExtension={<button>Parameters</button>} queryBarExtension={{ appliedPageSummary: items }}>
+      <Workspace />
+    </PlatformPage>;
+  }
+  mount({ page: <Page /> });
+  return (count: number) => act(() => setCount(count));
+}
+
+// #3587: a count drop removes +n in the same commit, before the lane is measured again.
+it('moves focus into the line when fewer applied chips remove a focused +n', () => {
+  const setCount = mountAppliedChipCount(3);
+  const more = screen.getByRole('button', { name: '+2' });
+  more.focus();
+
+  setCount(1);
+
+  expect(more).not.toBeInTheDocument();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.querySelector('[data-workspace-query-row]')).toContainElement(document.activeElement as HTMLElement);
+});
+
+it('moves focus into the line when fewer applied chips remove +n with its list focused', async () => {
+  const setCount = mountAppliedChipCount(3);
+  await userEvent.click(screen.getByRole('button', { name: '+2' }));
+  const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(list).toHaveFocus();
+
+  setCount(1);
+
+  expect(list).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^\+/ })).toBeNull();
+  expect(document.querySelector('[data-workspace-query-row]')).toContainElement(document.activeElement as HTMLElement);
+});
+
+it('leaves focus on the page when +n lost it before fewer applied chips remove +n', () => {
+  const setCount = mountAppliedChipCount(3);
+  const more = screen.getByRole('button', { name: '+2' });
+  more.focus();
+  act(() => more.blur());
+
+  setCount(1);
+
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('leaves focus on the page after a measured +n removal once the restored chip loses it', () => {
+  const setCount = mountAppliedChipCount(3);
+  screen.getByRole('button', { name: '+2' }).focus();
+  setCount(2);
+  const exposed = screen.getByRole('button', { name: '설비 B' });
+  expect(exposed).toHaveFocus();
+  act(() => exposed.blur());
+
+  setCount(1);
+
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('moves focus from +n to the exposed chip when fewer applied chips all fit after measuring', () => {
+  const setCount = mountAppliedChipCount(3);
+  screen.getByRole('button', { name: '+2' }).focus();
+
+  setCount(2);
+
+  expect(screen.queryByRole('button', { name: /^\+/ })).toBeNull();
+  expect(screen.getByRole('button', { name: '설비 B' })).toHaveFocus();
+});
+
 it('keeps focus on an external field across an applied chip exchange', async () => {
   const exchange = mountAppliedChipExchange(true);
   const field = screen.getByRole('textbox', { name: 'Outside field' });

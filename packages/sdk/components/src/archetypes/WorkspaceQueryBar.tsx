@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Info, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
@@ -74,7 +74,7 @@ function ChipText({ item }: { item: PageFilterSummaryItem }) {
 }
 
 /** Read the real chip widths and reserve the correct width for the eventual +n count. */
-function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number | null) => void) {
+function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number, changed: boolean) => void) {
   const lane = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(count);
@@ -96,7 +96,7 @@ function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number
         const more = remaining > 0 ? nodes[count + String(remaining).length - 1]!.getBoundingClientRect().width + gap : 0;
         if (used + more <= width) visible = index + 1;
       }
-      beforeFit(visible === committedFit.current ? null : visible);
+      beforeFit(visible, visible !== committedFit.current);
       setFit(visible);
     };
     update();
@@ -156,14 +156,31 @@ function ContextLine(props: LineProps & {
   const moreContent = useRef<HTMLDivElement>(null);
   const visibleChips = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<{ from: HTMLElement; kind: 'chip' | 'overflow'; index: number; expectedFit: number } | null>(null);
+  // The +n element (trigger or list content) holding focus, and +n's place in the lane. React drops the blur of an element its
+  // commit removes, so after that commit this still names the removed element.
+  const overflowFocus = useRef<{ from: HTMLElement; index: number } | null>(null);
+  const trackOverflowFocus = {
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      overflowFocus.current = { from: event.target, index: (visibleChips.current?.children.length ?? 1) - 1 };
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      if (overflowFocus.current?.from === event.target) overflowFocus.current = null;
+    },
+  };
   const hasPageEditor = Boolean(page.extension);
   const hasNotes = page.notes.length > 0;
   const noticeLabel = t('pageNotesCount', { count: page.notes.length });
   const chips: Chip[] = [...query.map(item => ({ ...item, tone: 'query' as const })), ...page.summary.map(item => ({ ...item, tone: 'page' as const }))];
-  const beforeFit = useCallback((expectedFit: number | null) => {
+  const beforeFit = useCallback((expectedFit: number, changed: boolean) => {
     pendingFocus.current = null;
     const active = document.activeElement;
-    if (expectedFit === null || !(active instanceof HTMLElement)) return;
+    const lost = overflowFocus.current;
+    if (lost && !lost.from.isConnected && active === document.body) {
+      // A shorter chip list drops +n in the commit that renders it, before any measurement can see the focus there.
+      pendingFocus.current = { ...lost, kind: 'overflow', expectedFit };
+      return;
+    }
+    if (!changed || !(active instanceof HTMLElement)) return;
     if (active === moreTrigger.current || active === previewMoreTrigger.current || moreContent.current?.contains(active)) {
       pendingFocus.current = { from: active, kind: 'overflow', index: (visibleChips.current?.children.length ?? 1) - 1, expectedFit };
     } else if (active.hasAttribute('data-context-chip') && visibleChips.current?.contains(active)) {
@@ -173,6 +190,7 @@ function ContextLine(props: LineProps & {
   const { lane, probe, measuredFit } = useChipFit(chips.length, JSON.stringify(chips.map(chipKey)), beforeFit);
   const fit = Math.min(chips.length, measuredFit);
   useLayoutEffect(() => {
+    if (overflowFocus.current && !overflowFocus.current.from.isConnected) overflowFocus.current = null;
     const previous = pendingFocus.current;
     // A key change can schedule the new fit during this commit's layout effects.
     if (!previous || previous.expectedFit !== measuredFit) return;
@@ -218,7 +236,7 @@ function ContextLine(props: LineProps & {
   const overflow = remaining > 0 && <Popover open={controlledOverflow ? overflowOpen : undefined} onOpenChange={controlledOverflow ? setOverflowOpen : undefined}>
     <PopoverTrigger asChild>{previewGestures
       // The fieldset disables native buttons, and its capture handler dispatches only registered display gestures.
-      ? <span role="button" tabIndex={0} className={cn(overflowClass, 'cursor-pointer')} aria-label={overflowLabel} ref={node => {
+      ? <span role="button" tabIndex={0} className={cn(overflowClass, 'cursor-pointer')} aria-label={overflowLabel} {...trackOverflowFocus} ref={node => {
           previewMoreTrigger.current = node;
           if (node) previewGestures.set(node, (_target, key) => {
             if (key !== undefined && key !== 'Enter' && key !== ' ') return false;
@@ -226,10 +244,10 @@ function ContextLine(props: LineProps & {
             return true;
           });
         }}>+{remaining}</span>
-      : <button ref={moreTrigger} type="button" className={overflowClass} title={m('more')}
+      : <button ref={moreTrigger} type="button" className={overflowClass} title={m('more')} {...trackOverflowFocus}
           aria-label={liveEditor ? overflowLabel : undefined}>+{remaining}</button>}
     </PopoverTrigger>
-    <PopoverContent ref={moreContent} align="start" aria-label={m('more')} onOpenAutoFocus={event => {
+    <PopoverContent ref={moreContent} align="start" aria-label={m('more')} {...trackOverflowFocus} onOpenAutoFocus={event => {
       const content = event.currentTarget;
       overflowFocusReturnOwner.current = content ? new WeakRef(content) : null;
     }} onEscapeKeyDown={event => {
