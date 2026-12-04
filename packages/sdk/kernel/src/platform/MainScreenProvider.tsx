@@ -11,7 +11,7 @@ import { ShareArrivalContext } from './useShareArrival';
 import type { Recent } from './types';
 import { MyMenuPickContext, useMyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
 import { ScreenSavedViews } from '../saved-view/useSavedViews';
-import { createOriginHistory } from './return-origin';
+import { createOriginProofs } from './return-origin';
 
 import { useMainAddress, type MainTraversal } from './main-address';
 import { readArrival, type MainCommitOptions, type OriginAddress } from './main-address-plan';
@@ -35,7 +35,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const hiddenKeysFor = useCallback((href: string) => hiddenKeysOf(menuFor(href), { mode: 'main', addressStateMode }), [menuFor, addressStateMode]);
   // An address that still carries hidden keys (share link, load, Back to an old entry) is split; otherwise the entry's own state decides.
   const arrive = useCallback((raw: string) => readArrival(raw, location.readState?.(), hiddenKeysFor(raw)), [hiddenKeysFor, location]);
-  const originHistory = useMemo(() => createOriginHistory(registry, isCurrentGeneration), [registry, isCurrentGeneration]);
+  const originProofs = useMemo(() => createOriginProofs(registry, isCurrentGeneration), [registry, isCurrentGeneration]);
   const traversalFrom = useCallback((href: string, from: OriginAddress): MainTraversal => {
     const resolved = pendingAddressFor(href) === null ? from : undefined;
     return { departureMenuId: resolved?.route.menu.id ?? null, departureScopeId: resolved?.scopeId ?? null, owner: traversalOwner };
@@ -57,22 +57,22 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const { pick, visit: myMenuVisit, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu });
   useInsertionEffect(() => {
     mainAddress.bind({ location, registry, addressState, addressPolicy, addressStateMode, pageNavigation, guard, usageNav,
-      originHistory, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick });
+      originProofs, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick });
   });
 
   useEffect(() => {
-    if (arrival.rewrite) mainAddress.perform({ kind: 'rewrite-arrival', arrival });
+    if (arrival.rewrite) mainAddress.dispatch({ kind: 'rewrite-arrival', arrival });
   }, [arrival, mainAddress]);
 
   const commit = useCallback((next: string, how: 'push' | 'replace', options: MainCommitOptions = {}) =>
-    readAddress() !== null && mainAddress.perform({ kind: 'write', request: { next, how, options } }), [mainAddress, readAddress]);
+    readAddress() !== null && mainAddress.dispatch({ kind: 'write', request: { next, how, options } }), [mainAddress, readAddress]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
   }), [commit]);
 
-  const origin = arrival.origin?.history === originHistory ? arrival.origin.record : undefined;
+  const origin = arrival.origin?.proofs === originProofs ? arrival.origin.record : undefined;
   const mintCarry = useCallback<NonNullable<ScreenSource['mintCarry']>>((href, carried, scopeId) =>
-    originHistory.mintCarry({ href, departure: arrival.url, scopeId, generation: arrival.generation }, carried), [originHistory, arrival]);
+    originProofs.mintCarry({ href, departure: arrival.url, scopeId, generation: arrival.generation }, carried), [originProofs, arrival]);
   const shareNotice = arrival.shareNotice;
   const arrivalNotice = shareNotice?.gen === gen ? shareNotice.value : null;
   const pendingAddress = useMemo(() => pendingAddressFor(url), [pendingAddressFor, url]);
@@ -83,7 +83,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     if (!addressState || !route || route.viaAlias || contractError || mainAddress.get().arrival !== arrival) return;
     const legacy = addressState.legacyHref(url);
     if (legacy === undefined) return;
-    if (legacy === url) mainAddress.perform({ kind: 'rewrite-legacy', arrival });
+    if (legacy === url) mainAddress.dispatch({ kind: 'rewrite-legacy', arrival });
     else commit(legacy, 'replace', { kind: 'materialize' });
   }, [addressState, route, contractError, url, arrival, commit, mainAddress]);
 
@@ -145,8 +145,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   useLayoutEffect(() => { mainAddress.reportWith(screen.reportError); }, [mainAddress, screen.reportError]);
 
   useEffect(() => {
-    const onPop = () => mainAddress.perform({ kind: 'pop' });
-    const onUndo = (event: KeyboardEvent) => mainAddress.perform({ kind: 'undo', event });
+    const onPop = () => mainAddress.dispatch({ kind: 'pop' });
+    const onUndo = (event: KeyboardEvent) => mainAddress.dispatch({ kind: 'undo', event });
     window.addEventListener('popstate', onPop);
     window.addEventListener('keydown', onUndo);
     return () => {

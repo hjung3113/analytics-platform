@@ -1,4 +1,4 @@
-import { StrictMode, useLayoutEffect } from 'react';
+import { Profiler, StrictMode, useLayoutEffect, type ProfilerOnRenderCallback } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -105,6 +105,31 @@ describe('URL writes check only the path (#1875)', () => {
     act(() => { moved = platform.navigate(platform.url); });
     expect(moved).toBe(false);
     expect(reportClientError).not.toHaveBeenCalled();
+  });
+
+  it('renders a successful first child layout write as a nested commit', () => {
+    window.history.replaceState(null, '', `/mars/period?v=1&${PERIOD}`);
+    const twoMenus = createRegistry({
+      spaces: registry.spaces, groups: registry.groups, menus: [...registry.menus, {
+        id: 'other', group: groupId('g'), label: { ko: '다른 화면', en: 'Other' }, description: { ko: '', en: '' }, path: '/mars/other', icon: House,
+        permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'overview', features, pageKeys: [],
+      }],
+    });
+    const phases: Parameters<ProfilerOnRenderCallback>[1][] = [];
+    let moved: boolean | undefined;
+    function Early() {
+      const { navigate, pathname } = useHostPlatform();
+      useLayoutEffect(() => { if (moved === undefined) moved = navigate('/mars/other'); }, [navigate]);
+      return <span>{pathname}</span>;
+    }
+    const view = render(
+      <Profiler id="main address" onRender={(_, phase) => { phases.push(phase); }}>
+        <I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={twoMenus}><Early /></PlatformProvider></I18nProvider>
+      </Profiler>,
+    );
+    expect(moved).toBe(true);
+    expect(view.getByText('/mars/other')).toBeInTheDocument();
+    expect(phases.slice(0, 2)).toEqual(['mount', 'nested-update']);
   });
 
   it('returnTo=//evil is still refused as a way back', () => {

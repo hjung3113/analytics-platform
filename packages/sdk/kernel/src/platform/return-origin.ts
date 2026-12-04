@@ -27,16 +27,11 @@ function isMintedProof(proof: CarryProof | undefined): proof is MintedCarryProof
 
 export const originPosition = (segment: string | null, index: number) => `${segment ?? ''}:${index}`;
 
-export function createOriginHistory(registry: Registry, isCurrentGeneration: () => boolean) {
+export function createOriginProofs(registry: Registry, isCurrentGeneration: () => boolean) {
   const owner = Symbol();
-  const entries = new Map<string, { index: number; url: string; record: OriginRecord }>();
   return {
     isCurrentGeneration,
     address: (url: string) => originAddress(registry, url),
-    entries,
-    pruneForward(writtenIndex: number) {
-      for (const [key, entry] of entries) if (entry.index >= writtenIndex) entries.delete(key);
-    },
     mintCarry(binding: CarryBinding, carried: CarriedSelection): CarryProof {
       const snapshot = Object.freeze(Object.fromEntries(
         Object.entries(carried).map(([key, values]) => [key, Object.freeze([...values])]),

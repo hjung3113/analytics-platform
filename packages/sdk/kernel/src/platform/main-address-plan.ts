@@ -5,12 +5,13 @@ import { stripDetailExpansion } from '../links/detail-expansion';
 import { withPagePreset, type Registry, type RouteMatch } from '../registry/registry';
 import type { MyMenuPick } from '../saved-view/my-menus';
 import type { CommitOptions } from './contexts';
-import type { Arrival, EntryMemo, Invalidation, MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
+import type { EntryMemo, Invalidation } from './entry-memos';
+import type { MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx, type AddressChange } from './navigationGuard';
-import { recordOrigin, type createOriginHistory } from './return-origin';
+import { recordOrigin, type createOriginProofs } from './return-origin';
 
-export type OriginHistory = ReturnType<typeof createOriginHistory>;
-export type OriginAddress = ReturnType<OriginHistory['address']>;
+export type OriginProofs = ReturnType<typeof createOriginProofs>;
+export type OriginAddress = ReturnType<OriginProofs['address']>;
 export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   kind?: CommitOptions['kind'] | 'address-open' | 'confirmed-leave' | 'failed-pop';
   myMenuPick?: MyMenuPick;
@@ -32,16 +33,16 @@ export type MemoChange =
 export type Acceptance = {
   entry: MainAddressEntry;
   memos: MemoChange[];
-  visit: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean } | { kind: 'pop' } | { kind: 'failed-pop' };
+  visit: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean } | { kind: 'traversal'; focus: Focus };
 };
-type WriteTarget = { url: string; hidden: Pair[]; declaresHidden: boolean; focus: Focus; guarded: boolean };
+export type WriteTarget = { url: string; hidden: Pair[]; declaresHidden: boolean; focus: Focus; guarded: boolean };
 export type WriteEnvironment = {
   addressStateMode: boolean;
   hiddenKeysFor: (raw: string) => readonly string[];
   menuFor: (raw: string) => RouteMatch['menu'] | undefined;
 };
 type ArrivalEnvironment = {
-  originHistory: OriginHistory;
+  originProofs: OriginProofs;
   traversalFrom: (href: string, from: OriginAddress) => MainTraversal;
   generation: symbol;
   gen: string;
@@ -81,33 +82,53 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   return { url, hidden, declaresHidden: keys.length > 0, focus, guarded };
 }
 
-type WritePlan =
-  | { kind: 'refused' }
-  | { kind: 'held'; change: AddressChange }
-  | { kind: 'ready'; target: WriteTarget };
-
-export function planWrite(entry: MainAddressEntry, request: WriteRequest, env: {
-  target: WriteTarget;
-  change: AddressChange;
-  blocked: boolean;
-}): WritePlan {
-  const { target, change, blocked } = env;
+export function isSameWrite(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, from: string) {
   // A short-address open publishes even if the decorator resolved it from the cache first.
-  if (request.options.kind !== 'address-open' && target.url === change.from && sameHidden(target.hidden, entry.arrival.hidden)) {
-    return { kind: 'refused' };
-  }
-  return blocked ? { kind: 'held', change } : { kind: 'ready', target };
+  return request.options.kind !== 'address-open' && target.url === from && sameHidden(target.hidden, entry.arrival.hidden);
 }
 
-export function planHistory(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, browser: BrowserEntry, env: {
+type WriteStop =
+  | { kind: 'refused'; effect: 'quiet' | 'cancel-focus' | 'report' }
+  | { kind: 'held'; change: AddressChange; raw: string };
+type WritePosition = { here: number | null; hereSeg: string | null };
+export type WriteAdmission = WriteStop | (WritePosition & {
+  kind: 'admitted';
+  target: WriteTarget;
+  browser: BrowserEntry;
+  stamping: boolean;
+  newSegment: string | null;
+  selectionUrl?: string;
+});
+export type WritePlan = WriteStop | {
+  kind: 'ready';
+  calls: HistoryWrite[];
+  focus?: Focus;
+  memos: MemoChange[];
+  scroll: boolean;
+  nextEntry: (written: BrowserEntry, env: WrittenEnvironment) => Acceptance;
+};
+
+export function planWrite(entry: MainAddressEntry, request: WriteRequest, admission: WriteAdmission): WritePlan {
+  if (admission.kind !== 'admitted') return admission;
+  const { target, browser, stamping } = admission;
+  const history = planHistory(entry, request, target, browser, admission);
+  return {
+    kind: 'ready', calls: history.calls, memos: history.memos,
+    focus: request.options.kind === 'failed-pop' ? undefined : target.focus,
+    scroll: request.how === 'push',
+    // The location adapter may normalize the written URL or state.
+    nextEntry: (written, env) => planWritten(entry, request, target, history, browser.url ?? '', written, { ...env, stamping }),
+  };
+}
+
+function planHistory(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, browser: BrowserEntry, env: WritePosition & {
   stamping: boolean;
   newSegment: string | null;
   selectionUrl?: string;
 }) {
   const { url, hidden, declaresHidden } = target;
   const { options, how } = request;
-  const here = env.stamping ? readHistoryIdx(browser.state) : null;
-  const hereSeg = here === null ? null : readHistorySeg(browser.state);
+  const { here, hereSeg } = env;
   const sameSegment = hereSeg === entry.seg;
   const sameEntry = browser.url === entry.arrival.url && here === entry.idx && sameSegment;
   const keepStep = how === 'replace' && options.preserveSelectionUndo && here !== null && sameSegment && env.selectionUrl === browser.url;
@@ -137,19 +158,21 @@ export function planHistory(entry: MainAddressEntry, request: WriteRequest, targ
   return { calls, memos, idx, seg, here, hereSeg, sameSegment, sameEntry, keepStep };
 }
 
-export function planWritten(
+type WrittenEnvironment = ArrivalEnvironment & { registry: Registry; currentGeneration: boolean };
+
+function planWritten(
   entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, history: ReturnType<typeof planHistory>,
-  departure: string, written: BrowserEntry, env: ArrivalEnvironment & { registry: Registry; currentGeneration: boolean; stamping: boolean },
+  departure: string, written: BrowserEntry, env: WrittenEnvironment & { stamping: boolean },
 ): Acceptance {
   const { options, how } = request;
-  const { originHistory } = env;
+  const { originProofs } = env;
   const { idx, seg, here, hereSeg, sameSegment, sameEntry, keepStep } = history;
   const url = written.url ?? '';
   const index = readHistoryIdx(written.state);
   const segment = readHistorySeg(written.state);
   const { arrival } = entry;
-  const from = originHistory.address(arrival.url);
-  const to = originHistory.address(url);
+  const from = originProofs.address(arrival.url);
+  const to = originProofs.address(url);
   const scopeChanged = (from?.scopeId ?? null) !== (to?.scopeId ?? null);
   const crossedBoundary = here === null || !sameSegment || hereSeg !== segment;
   const wroteEntry = index !== null && segment === seg
@@ -158,17 +181,17 @@ export function planWritten(
   if (crossedBoundary || scopeChanged) memos.push({ kind: 'invalidate', reason: 'scope' });
   if (how === 'push' && wroteEntry) memos.push({ kind: 'prune-forward-origin', index });
 
-  const prior = arrival.origin?.history === originHistory ? arrival.origin.record : undefined;
+  const prior = arrival.origin?.proofs === originProofs ? arrival.origin.record : undefined;
   const carried = to && !scopeChanged
-    ? originHistory.readCarry(options.carryProof, { href: url, departure, scopeId: to.scopeId, generation: arrival.generation })
+    ? originProofs.readCarry(options.carryProof, { href: url, departure, scopeId: to.scopeId, generation: arrival.generation })
     : {};
   const arrivalRewrite = options.kind === 'redirect' || options.kind === 'materialize';
   const mint = how === 'push' && !arrivalRewrite;
   const record = wroteEntry && sameEntry && from && to && options.kind !== 'failed-pop' && env.currentGeneration
     ? recordOrigin(env.registry, departure, from, to, prior, { mint, carried })
     : undefined;
-  const origin = record ? { history: originHistory, record } : undefined;
-  if (wroteEntry) memos.push({ kind: 'patch', idx: index, seg: segment, fields: { origin, originUrl: url } });
+  const origin = record ? { proofs: originProofs, record } : undefined;
+  if (wroteEntry) memos.push({ kind: 'patch', idx: index, seg: segment, fields: { record, url } });
   if (how === 'push' && env.stamping && idx !== null && options.analysisSelection) {
     memos.push({ kind: 'patch', idx, seg, fields: { selectionUrl: target.url } });
   }
@@ -183,17 +206,18 @@ export function planWritten(
     && stripDetailExpansion(departure) === stripDetailExpansion(url);
   const sameVisit = arrivalRewrite || presentationOnly;
   let traversal: MainTraversal | undefined;
-  if (options.kind === 'failed-pop') traversal = env.traversalFrom(arrival.url, from);
-  else if (options.kind === 'address-open' || sameVisit) traversal = arrival.traversal;
+  if (options.kind === 'address-open' || sameVisit) traversal = arrival.traversal;
 
-  return {
+  const next = {
     entry: { idx, seg, arrival: {
       url, hidden: target.hidden, rewrite: false, generation: env.generation, origin, traversal,
       shareNotice: shareNotice?.pathname === pathname(url) ? shareNotice : undefined,
     } },
     memos,
-    visit: options.kind === 'failed-pop' ? { kind: 'failed-pop' } : { kind: 'write', pick: options.myMenuPick, keepsPick: !scopeChanged && sameVisit },
   };
+  return options.kind === 'failed-pop'
+    ? traversalArrival(entry, from, next, target.focus, env)
+    : { ...next, visit: { kind: 'write', pick: options.myMenuPick, keepsPick: !scopeChanged && sameVisit } };
 }
 
 export function popFocus(from: string, to: string): PageFocus | undefined {
@@ -233,16 +257,23 @@ export function planPop(entry: Position, browser: Position, env: {
 
 export function planPopArrival(entry: MainAddressEntry, browser: Position, arrived: ReadArrival, memo: EntryMemo | undefined, env: ArrivalEnvironment): Acceptance {
   const { url } = arrived;
-  const from = env.originHistory.address(entry.arrival.url);
+  const from = env.originProofs.address(entry.arrival.url);
   const memos: MemoChange[] = [];
   if (browser.idx === null || browser.seg !== entry.seg) memos.push({ kind: 'invalidate', reason: 'boundary' });
-  else if ((from?.scopeId ?? null) !== (env.originHistory.address(url)?.scopeId ?? null)) {
+  else if ((from?.scopeId ?? null) !== (env.originProofs.address(url)?.scopeId ?? null)) {
     memos.push({ kind: 'invalidate', reason: 'scope' });
   }
-  const origin = memos.length === 0 && memo?.originUrl === url && memo.origin?.history === env.originHistory ? memo.origin : undefined;
-  return {
-    entry: { ...browser, arrival: { ...arrived, rewrite: false, generation: env.generation, origin, traversal: env.traversalFrom(entry.arrival.url, from) } },
+  const origin = memos.length === 0 && memo?.url === url && memo.record ? { proofs: env.originProofs, record: memo.record } : undefined;
+  return traversalArrival(entry, from, {
+    entry: { ...browser, arrival: { ...arrived, rewrite: false, generation: env.generation, origin } },
     memos,
-    visit: { kind: 'pop' },
+  }, { kind: 'advance', url, focus: popFocus(entry.arrival.url, url) }, env);
+}
+
+function traversalArrival(departure: MainAddressEntry, from: OriginAddress, next: Omit<Acceptance, 'visit'>, focus: Focus, env: ArrivalEnvironment): Acceptance {
+  return {
+    ...next,
+    entry: { ...next.entry, arrival: { ...next.entry.arrival, traversal: env.traversalFrom(departure.arrival.url, from) } },
+    visit: { kind: 'traversal', focus },
   };
 }

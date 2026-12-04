@@ -14,6 +14,8 @@ const detail = '/mars/detail';
 const timed = '/mars/timed';
 const alias = '/old-timed';
 const segment = 'witness';
+const restartRandom = 0.5;
+const restartedSegment = 'si';
 const start = editor + '?v=1';
 const returnAddress = detail + '?v=1&returnTo=' + encodeURIComponent(start);
 const stamp = (apIdx: number) => ({ apIdx, apSeg: segment });
@@ -48,6 +50,7 @@ function browser() {
   const queued: number[] = [];
   let cursor = 0;
   let fail = false;
+  let failPush = false;
   place(stamp(0), '', start);
   function move(delta: number) {
     cursor += delta;
@@ -58,6 +61,10 @@ function browser() {
   vi.spyOn(window.history, 'pushState').mockImplementation((state, _, href) => {
     const next = String(href);
     calls.push(['push', next, state]);
+    if (failPush) {
+      failPush = false;
+      throw new DOMException('rate', 'SecurityError');
+    }
     stack.splice(++cursor, stack.length, { href: next, state });
     place(state, '', next);
   });
@@ -69,14 +76,23 @@ function browser() {
   });
   vi.spyOn(window.history, 'go').mockImplementation(delta => {
     calls.push(['go', delta!]);
-    if (fail) throw new DOMException('rate', 'SecurityError');
+    if (fail) {
+      fail = false;
+      throw new DOMException('rate', 'SecurityError');
+    }
     queued.push(delta!);
   });
   return {
     calls,
     pop: (delta: number) => act(() => move(delta)),
     flush: () => { while (queued.length) act(() => move(queued.shift()!)); },
-    failReplay: () => { fail = true; },
+    failNextGo: () => { fail = true; },
+    failNextPush: () => { failPush = true; },
+    coalesce: () => {
+      const delta = queued.at(-1)!;
+      queued.length = 0;
+      act(() => move(delta));
+    },
     foreign: () => {
       stack.splice(cursor + 1, stack.length, { href: alias + '?v=1#fragment', state: null });
     },
@@ -109,7 +125,7 @@ it.each(orders)('matches history, entry memos and focus for $name', ({ writes, f
     const host = useHostPlatform();
     const request = useLeaveRequest();
     const [dirty, setDirty] = useState(false);
-    useUnsavedGuard(dirty);
+    useUnsavedGuard(dirty, { leaves: 'address' });
     probe = { host, request, dirty: setDirty };
     return host.pathname === editor ? <Writer /> : null;
   }
@@ -128,7 +144,19 @@ it.each(orders)('matches history, entry memos and focus for $name', ({ writes, f
       expect(probe.host.pageNavigation.consume(probe.host.pathname)).toBeNull();
     }
   };
+  const visitForeign = () => {
+    history.foreign();
+    history.pop(1);
+    model.push(['replace', timed + '?v=1#fragment', null], ['replace', materialized, null]);
+    observe({ origin: false, undo: false, focus: 'page' });
+  };
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Probe /></PlatformProvider></I18nProvider>);
+  if (writes[0] === 'selection') {
+    // The alias must redirect before materializing, but the pair can come before the ordinary writes.
+    visitForeign();
+    history.pop(-1);
+    observe({ origin: false, undo: false, focus: 'page' });
+  }
   let index = 0;
   let q = '';
   let picked = '';
@@ -160,7 +188,17 @@ it.each(orders)('matches history, entry memos and focus for $name', ({ writes, f
   history.flush();
   expect(probe.request?.via).toBe('history');
   observe({ origin: false, undo: false, focus: null });
-  if (failReplay) history.failReplay();
+  const stale = probe.request!;
+  act(() => probe.host.setDetailExpanded(true));
+  model.push(['replace', start + '&expand=1', stamp(index)]);
+  expect(probe.request).toBeNull();
+  act(() => stale.confirm());
+  expectCalls();
+  history.pop(-1);
+  model.push(['go', 1]);
+  history.flush();
+  expect(probe.request?.via).toBe('history');
+  if (failReplay) history.failNextGo();
   act(() => probe.request!.confirm());
   model.push(['go', -1]);
   if (failReplay) model.push(['push', target, hiddenStamp(++index)]);
@@ -169,12 +207,82 @@ it.each(orders)('matches history, entry memos and focus for $name', ({ writes, f
   expect(probe.host.pageParam('privateKey')).toBe('hidden');
 
   act(() => probe.dirty(false));
-  history.foreign();
-  history.pop(1);
-  model.push(['replace', timed + '?v=1#fragment', null], ['replace', materialized, null]);
-  observe({ origin: false, undo: false, focus: 'page' });
+  visitForeign();
   history.pop(-1);
   observe({ origin: false, undo: false, focus: 'page' });
   history.pop(failReplay ? -3 : -1);
   observe({ origin: false, undo: false, focus: 'page' });
+
+  history.pop(1);
+  observe({ origin: false, undo: false, focus: 'page' });
+  act(() => { probe.host.navigate(start); });
+  model.push(['push', start, stamp(3)]);
+  observe({ origin: false, undo: false, focus: null });
+  history.pop(-1);
+  observe({ origin: false, undo: false, focus: 'page' });
+  act(() => probe.dirty(true));
+  history.failNextGo();
+  history.pop(1);
+  model.push(['go', -1]);
+  expect(probe.request).toBeNull();
+  observe({ origin: false, undo: false, focus: 'page' });
+
+  history.pop(-1);
+  history.pop(-1);
+  model.push(['go', 1], ['go', 2]);
+  history.coalesce();
+  act(() => probe.request!.confirm());
+  model.push(['go', -2]);
+  history.flush();
+  observe({ origin: false, undo: false, focus: null });
+  history.pop(1);
+  model.push(['go', -1]);
+  history.flush();
+  act(() => probe.request!.confirm());
+  model.push(['go', 1]);
+  history.flush();
+  observe({ origin: false, undo: false, focus: 'page' });
+
+  visitForeign();
+  expect(probe.request).toBeNull();
+  act(() => probe.dirty(false));
+  const random = vi.spyOn(Math, 'random').mockReturnValue(restartRandom);
+  try { act(() => { probe.host.navigate(start); }); } finally { random.mockRestore(); }
+  model.push(['replace', materialized, { apIdx: 0, apSeg: restartedSegment }],
+    ['push', start, { apIdx: 1, apSeg: restartedSegment }]);
+  observe({ origin: false, undo: false, focus: null });
+  act(() => probe.dirty(true));
+  history.pop(-2);
+  expect(probe.request).toBeNull();
+  observe({ origin: false, undo: false, focus: 'page' });
+  history.pop(2);
+  expect(probe.request).toBeNull();
+  observe({ origin: false, undo: false, focus: 'page' });
+
+  act(() => probe.dirty(false));
+  const restartStamp = (apIdx: number) => ({ apIdx, apSeg: restartedSegment });
+  const selected = start + '&picked=E1';
+  const displayAddress = selected + '&q=display';
+  act(() => { output.select({ shape: 'set', values: ['E1'] }); });
+  model.push(['push', selected, restartStamp(2)]);
+  act(() => probe.host.setPage({ q: 'display' }, { replace: true, preserveSelectionUndo: true }));
+  model.push(['replace', displayAddress, restartStamp(2)]);
+  observe({ origin: false, undo: true, focus: null });
+  const returning = detail + '?v=1&returnTo=' + encodeURIComponent(displayAddress);
+  const restoredStamp = { ...hiddenStamp(3), ...restartStamp(3) };
+  act(() => { probe.host.navigate(returning + '&privateKey=hidden'); });
+  model.push(['push', returning, restoredStamp]);
+  observe({ origin: true, undo: false, focus: null });
+  history.pop(-1);
+  observe({ origin: false, undo: false, focus: 'page' });
+  history.failNextPush();
+  expect(() => act(() => { probe.host.navigate(start); })).toThrow('rate');
+  model.push(['push', start, restartStamp(3)]);
+  history.pop(1);
+  observe({ origin: true, undo: false, focus: 'page' });
+  history.pop(-1);
+  observe({ origin: false, undo: false, focus: 'page' });
+  act(() => { probe.host.navigate(start); });
+  model.push(['push', start, restartStamp(3)]);
+  observe({ origin: false, undo: false, focus: null });
 });

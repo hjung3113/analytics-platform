@@ -1,15 +1,16 @@
-import { useCallback, useInsertionEffect, useState, useSyncExternalStore } from 'react';
+import { useInsertionEffect, useLayoutEffect, useReducer, useState, useSyncExternalStore } from 'react';
 import type { Pair } from '@ap/contracts';
 import { isAppPath, type PlatformLocation } from '../context/location';
 import { withHiddenState } from '../context/hiddenState';
 import type { AppValue, SavedViewTraversal } from './contexts';
+import { createEntryMemos } from './entry-memos';
 import {
-  planHistory, planPop, planPopArrival, planWrite, planWritten, popFocus, prepareWrite, readArrival, trackTraversal, writeHref,
+  isSameWrite, planPop, planPopArrival, planWrite, popFocus, prepareWrite, readArrival, trackTraversal, writeHref,
   type Acceptance, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
-  type OriginHistory, type Traversal, type WriteEnvironment, type WriteRequest,
+  type OriginProofs, type Traversal, type WriteAdmission, type WriteEnvironment, type WritePlan, type WriteRequest,
 } from './main-address-plan';
 import { readHistoryIdx, readHistorySeg } from './navigationGuard';
-import { originPosition, type createOriginHistory, type OriginRecord } from './return-origin';
+import type { OriginRecord } from './return-origin';
 import type { HostPlatform } from './types';
 
 export type ShareNotice = { value: NonNullable<HostPlatform['arrivalNotice']>; pathname: string; gen: string };
@@ -17,57 +18,11 @@ export type MainTraversal = SavedViewTraversal & { owner: object };
 export type ReadArrival = { url: string; hidden: Pair[]; rewrite: boolean };
 export type Arrival = ReadArrival & {
   generation: symbol;
-  origin?: { history: ReturnType<typeof createOriginHistory>; record: OriginRecord };
+  origin?: { proofs: OriginProofs; record: OriginRecord };
   traversal?: MainTraversal;
   shareNotice?: ShareNotice;
 };
 export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null };
-
-export type EntryMemo = { index: number; origin?: Arrival['origin']; originUrl?: string; selectionUrl?: string };
-export type Invalidation = 'boundary' | 'scope' | 'session' | 'selection';
-
-function createEntryMemos() {
-  const entries = new Map<string, EntryMemo>();
-  let owner: ReturnType<typeof createOriginHistory> | undefined;
-  function update(key: string, memo: EntryMemo) {
-    if (memo.origin === undefined && memo.selectionUrl === undefined) entries.delete(key);
-    else entries.set(key, memo);
-  }
-  const ledger = {
-    bind(nextOwner: typeof owner) {
-      if (owner !== undefined && owner !== nextOwner) ledger.invalidate('session');
-      owner = nextOwner;
-    },
-    read: (seg: string | null, idx: number) => entries.get(originPosition(seg, idx)),
-    patch(seg: string | null, idx: number, fields: Partial<Omit<EntryMemo, 'index'>>) {
-      const key = originPosition(seg, idx);
-      update(key, { index: idx, ...entries.get(key), ...fields });
-    },
-    invalidate(reason: Invalidation, after?: number) {
-      switch (reason) {
-        case 'boundary':
-        case 'session':
-          entries.clear();
-          break;
-        case 'scope':
-          for (const [key, memo] of entries) update(key, { ...memo, origin: undefined, originUrl: undefined });
-          break;
-        case 'selection':
-          for (const [key, memo] of entries) {
-            if (after === undefined || memo.index > after) update(key, { ...memo, selectionUrl: undefined });
-          }
-          break;
-      }
-    },
-    pruneForwardOrigin(index: number) {
-      // A rejected push leaves the browser's forward entries and their origin proof reachable.
-      for (const [key, memo] of entries) {
-        if (memo.index >= index) update(key, { ...memo, origin: undefined, originUrl: undefined });
-      }
-    },
-  };
-  return ledger;
-}
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
 const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not([data-state="closed"]), [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
@@ -94,7 +49,7 @@ type AddressEnvironment = WriteEnvironment & {
   pageNavigation: AppValue['internal']['mainNavigation'];
   guard: AppValue['internal']['guard'];
   usageNav: AppValue['internal']['usageNav'];
-  originHistory: OriginHistory;
+  originProofs: OriginProofs;
   gen: string;
   traversalFrom: (href: string, from: OriginAddress) => MainTraversal;
   admitsPick: (pick: MainCommitOptions['myMenuPick']) => boolean;
@@ -106,8 +61,10 @@ type Operation = { kind: 'write'; request: WriteRequest } | { kind: 'pop' }
   | { kind: 'undo'; event: KeyboardEvent }
   | { kind: 'rewrite-arrival' | 'rewrite-legacy'; arrival: Arrival };
 
-function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()) {
+function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOptions, 'addressState' | 'addressPolicy'>) {
   let entry = initial;
+  let { addressState: decorator, addressPolicy: adoptedPolicy } = policy;
+  const memos = createEntryMemos();
   let environment: AddressEnvironment | undefined;
   let traversal: Traversal = { kind: 'idle' };
   let reporter: ((error: unknown) => string) | undefined;
@@ -126,34 +83,47 @@ function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()
     for (const change of changes) {
       switch (change.kind) {
         case 'invalidate': memos.invalidate(change.reason, change.after); break;
-        case 'prune-forward-origin': memos.pruneForwardOrigin(change.index); break;
+        case 'prune-forward-origin': memos.pruneForward(change.index); break;
         case 'patch': memos.patch(change.seg, change.idx, change.fields); break;
       }
     }
   }
 
-  function accept(plan: Acceptance, env: AddressEnvironment) {
+  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false } = {}) {
+    if (plan.visit.kind === 'traversal') {
+      requestFocus(env.pageNavigation, plan.visit.focus);
+      env.usageNav.current.via = 'history';
+      env.guard.dropRequest();
+    }
     applyMemos(plan.memos);
     entry = plan.entry;
     switch (plan.visit.kind) {
-      case 'pop':
+      case 'traversal':
         env.dropPick();
+        if (scroll) scrollMain();
         env.guard.traversed();
         break;
       case 'write':
         env.settlePick(plan.visit.pick, plan.visit.keepsPick);
         break;
-      case 'failed-pop':
-        env.settlePick(undefined, false);
-        break;
     }
     for (const listener of listeners) listener();
+    if (scroll && plan.visit.kind === 'write') scrollMain();
   }
 
-  function historyWrite(location: PlatformLocation, call: HistoryWrite) {
-    if (call.kind === 'replace') location.replace(call.url, { keepFragment: call.keepFragment, state: call.state });
-    else if (call.state !== undefined) location.push(call.url, call.state);
-    else location.push(call.url);
+  function scrollMain() {
+    document.getElementById('platform-main')?.scrollTo({ top: 0 });
+  }
+
+  function executeHistory(location: PlatformLocation, call: HistoryWrite | { kind: 'go'; delta: number }) {
+    switch (call.kind) {
+      case 'replace': location.replace(call.url, { keepFragment: call.keepFragment, state: call.state }); break;
+      case 'push':
+        if (call.state !== undefined) location.push(call.url, call.state);
+        else location.push(call.url);
+        break;
+      case 'go': location.go?.(call.delta); break;
+    }
   }
 
   function requestFocus(navigation: AddressEnvironment['pageNavigation'], focus: Focus) {
@@ -164,47 +134,26 @@ function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()
     }
   }
 
-  function write(request: WriteRequest, env: AddressEnvironment) {
-    const { addressState, addressPolicy, location, pageNavigation, guard, usageNav } = env;
+  function admitWrite(request: WriteRequest, env: AddressEnvironment): WriteAdmission {
+    const { addressState, addressPolicy, location, guard } = env;
     const { options, how } = request;
-    if (addressState && !addressState.isCurrent(addressPolicy)) return false;
+    if (addressState && !addressState.isCurrent(addressPolicy)) return { kind: 'refused', effect: 'quiet' };
     const raw = writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
-    if (!isAppPath(raw)) {
-      if (options.kind !== 'materialize') pageNavigation.cancel();
-      report('NavTargetRefused', 'until-layout');
-      return false;
+    if (!isAppPath(raw)) return { kind: 'refused', effect: 'report' };
+    if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return { kind: 'refused', effect: 'quiet' };
+    const target = prepareWrite(entry, request, raw, env);
+    const change = { from: location.read() ?? '', to: target.url };
+    if (isSameWrite(entry, request, target, change.from)) {
+      return { kind: 'refused', effect: options.kind === 'materialize' ? 'quiet' : 'cancel-focus' };
     }
-    if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return false;
-    const prepared = prepareWrite(entry, request, raw, env);
-    const change = { from: location.read() ?? '', to: prepared.url };
-    const plan = planWrite(entry, request, { target: prepared, change, blocked: prepared.guarded && guard.shouldBlock(change) });
-    if (plan.kind === 'refused') {
-      if (options.kind !== 'materialize') pageNavigation.cancel();
-      return false;
-    }
+    if (target.guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
 
-    if (plan.kind === 'held') {
-      if (!guard.pending()) {
-        const { via } = usageNav.current;
-        guard.request({ change: plan.change, destination: env.menuFor(raw)?.label ?? null, via, proceed: () => {
-          usageNav.current.via = via;
-          perform({ kind: 'write', request: { ...request, next: raw, options: { ...options, kind: 'confirmed-leave' } } });
-        } });
-      }
-      pageNavigation.cancel();
-      return false;
-    }
-
-    const { target } = plan;
     // The host runs only after a confirmed leave. It can cancel or move the live history (#2061).
     if (!env.admitsPick(options.myMenuPick) || (options.run && !options.run({ ...change, from: location.read() ?? '' }))) {
-      pageNavigation.cancel();
-      return false;
+      return { kind: 'refused', effect: 'cancel-focus' };
     }
-    if (addressState && !addressState.allowsWrite(addressPolicy, target.url)) return false;
-    guard.dropRequest(); // changing the accepted address retires a pending request (F3)
-    requestFocus(pageNavigation, target.focus);
+    if (addressState && !addressState.allowsWrite(addressPolicy, target.url)) return { kind: 'refused', effect: 'quiet' };
     const stamping = location.readState !== undefined;
     const state = location.readState?.();
     const departure = location.read();
@@ -214,33 +163,55 @@ function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()
     const newSegment = stamping && here === null && how === 'push'
       ? 's' + Math.random().toString(36).slice(segmentFractionOffset, segmentFractionOffset + segmentSuffixLength)
       : null;
-    const before = entry;
-    const history = planHistory(before, request, target, { url: departure, state },
-      { stamping, newSegment, selectionUrl: here === null ? undefined : memos.read(hereSeg, here)?.selectionUrl });
-    applyMemos(history.memos);
-    for (const call of history.calls) historyWrite(location, call);
-    const written = { url: location.read(), state: location.readState?.() };
-    accept(planWritten(before, request, target, history, departure ?? '', written, {
-      ...env, stamping, currentGeneration: env.originHistory.isCurrentGeneration(), generation: Symbol(),
-    }), env);
-    if (how === 'push') document.getElementById('platform-main')?.scrollTo({ top: 0 });
-    if (options.kind === 'failed-pop') guard.traversed();
-    return true;
+    return {
+      kind: 'admitted', target, browser: { url: departure, state }, here, hereSeg, stamping, newSegment,
+      selectionUrl: here === null ? undefined : memos.read(hereSeg, here)?.selectionUrl,
+    };
+  }
+
+  function perform(plan: WritePlan, request: WriteRequest, env: AddressEnvironment) {
+    const { guard, usageNav, pageNavigation, location } = env;
+    switch (plan.kind) {
+      case 'refused':
+        if (plan.effect === 'cancel-focus' || (plan.effect === 'report' && request.options.kind !== 'materialize')) pageNavigation.cancel();
+        if (plan.effect === 'report') report('NavTargetRefused', 'until-layout');
+        return false;
+      case 'held':
+        if (!guard.pending()) {
+          const { via } = usageNav.current;
+          guard.request({ change: plan.change, destination: env.menuFor(plan.raw)?.label ?? null, via, proceed: () => {
+            usageNav.current.via = via;
+            dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave' } } });
+          } });
+        }
+        pageNavigation.cancel();
+        return false;
+      case 'ready': {
+        if (plan.focus) {
+          guard.dropRequest(); // changing the accepted address retires a pending request (F3)
+          requestFocus(pageNavigation, plan.focus);
+        }
+        applyMemos(plan.memos);
+        for (const call of plan.calls) executeHistory(location, call);
+        const written = { url: location.read(), state: location.readState?.() };
+        accept(plan.nextEntry(written, {
+          ...env, currentGeneration: env.originProofs.isCurrentGeneration(), generation: Symbol(),
+        }), env, { scroll: plan.scroll });
+        return true;
+      }
+    }
   }
 
   function arrivePop(idx: number | null, env: AddressEnvironment) {
-    const { addressState, location, guard, usageNav, pageNavigation } = env;
+    const { addressState, location } = env;
     addressState?.observe();
     const raw = location.read() ?? '';
     const state = location.readState?.();
     const arrived = readArrival(raw, state, env.hiddenKeysFor(raw));
-    if (arrived.rewrite) historyWrite(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withHiddenState(state, arrived.hidden) });
-    pageNavigation.advance(arrived.url, popFocus(entry.arrival.url, arrived.url));
-    usageNav.current.via = 'history';
+    if (arrived.rewrite) executeHistory(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withHiddenState(state, arrived.hidden) });
     const seg = idx === null ? null : readHistorySeg(location.readState?.());
     const memo = idx === null ? undefined : memos.read(seg, idx);
     const plan = planPopArrival(entry, { idx, seg }, arrived, memo, { ...env, generation: Symbol() });
-    guard.dropRequest();
     accept(plan, env);
   }
 
@@ -273,7 +244,7 @@ function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()
       const restoreHidden = readArrival(raw, state, keys).hidden;
       const focus = popFocus(change.from, change.to);
       traversal = trackTraversal(traversal, { compensating: originIndex });
-      try { location.go?.(-delta); } catch {
+      try { executeHistory(location, { kind: 'go', delta: -delta }); } catch {
         traversal = trackTraversal(traversal, { compensating: undefined });
         report('NavGuardHistoryError');
         arrivePop(idx, env);
@@ -281,12 +252,11 @@ function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()
       }
       guard.request({ change, destination: env.menuFor(raw)?.label ?? null, via: 'history', proceed: () => {
         traversal = trackTraversal(traversal, { replaying: destinationIndex });
-        try { location.go?.(delta); } catch {
+        try { executeHistory(location, { kind: 'go', delta }); } catch {
           traversal = trackTraversal(traversal, { replaying: undefined });
           report('NavGuardHistoryError');
-          env.usageNav.current.via = 'history';
           // The edit was discarded before replay. Push the destination with its hidden state and accept it as a traversal.
-          perform({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, kind: 'failed-pop' } } });
+          dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, kind: 'failed-pop' } } });
         }
       } });
       return;
@@ -303,14 +273,17 @@ function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()
     if (memos.read(seg, idx)?.selectionUrl !== location.read() || readHistoryIdx(state) !== idx || readHistorySeg(state) !== seg || !isAnalysisUndo(event)) return;
     event.preventDefault();
     traversal = { kind: 'undo' };
-    try { location.go(-1); } catch { traversal = { kind: 'idle' }; report('AnalysisSelectionUndoHistoryError'); }
+    try { executeHistory(location, { kind: 'go', delta: -1 }); } catch { traversal = { kind: 'idle' }; report('AnalysisSelectionUndoHistoryError'); }
   }
 
-  function perform(operation: Operation) {
+  function dispatch(operation: Operation) {
     const env = environment;
     if (!env) return false;
     switch (operation.kind) {
-      case 'write': return write(operation.request, env);
+      case 'write': {
+        const admission = admitWrite(operation.request, env);
+        return perform(planWrite(entry, operation.request, admission), operation.request, env);
+      }
       case 'pop': pop(env); return false;
       case 'undo': undo(operation.event, env); return false;
       case 'rewrite-arrival':
@@ -320,8 +293,8 @@ function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()
         const state = env.location.readState?.();
         if (operation.kind === 'rewrite-arrival') {
           env.pageNavigation.redirect(url);
-          historyWrite(env.location, { kind: 'replace', url, keepFragment: true, state: withHiddenState(state, hidden) });
-        } else historyWrite(env.location, { kind: 'replace', url, keepFragment: true, state });
+          executeHistory(env.location, { kind: 'replace', url, keepFragment: true, state: withHiddenState(state, hidden) });
+        } else executeHistory(env.location, { kind: 'replace', url, keepFragment: true, state });
         return false;
       }
     }
@@ -330,15 +303,30 @@ function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()
   return {
     get,
     getSnapshot: get,
-    adoptPolicy(base: MainAddressEntry, admitted: MainAddressEntry) {
-      if (entry === base) entry = admitted;
+    preparePolicyRead({ location, addressState, addressPolicy, arrive }: Omit<AddressOptions, 'initialUrl'>) {
+      if (decorator === addressState && (!addressState || adoptedPolicy === addressPolicy)) return null;
+      const raw = (addressState ? addressState.read(addressPolicy) : location.read()) ?? '';
+      let read: { base: MainAddressEntry; admitted: MainAddressEntry } | undefined;
+      if (decorator !== addressState || raw !== entry.arrival.url) {
+        read = { base: entry, admitted: { ...entry, arrival: { ...arrive(raw), generation: Symbol() } } };
+      }
+      return {
+        getSnapshot: () => read?.base === entry ? read.admitted : entry,
+        adopt() {
+          if (read?.base === entry) entry = read.admitted;
+          decorator = addressState;
+          adoptedPolicy = addressPolicy;
+          // React can retain the snapshot reader until its next subscription check.
+          read = undefined;
+        },
+      };
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
     bind(env: AddressEnvironment) {
-      memos.bind(env.originHistory);
+      if (environment && environment.originProofs !== env.originProofs) memos.invalidate('session');
       environment = env;
     },
     reportWith(next: (error: unknown) => string) {
@@ -349,7 +337,7 @@ function createMainAddress(initial: MainAddressEntry, memos = createEntryMemos()
       memos.invalidate('selection');
       if (traversal.kind === 'undo') traversal = { kind: 'idle' };
     },
-    perform,
+    dispatch,
   };
 }
 
@@ -367,27 +355,17 @@ export function useMainAddress({ location, initialUrl, addressState, addressPoli
     const state = location.readState?.();
     const idx = readHistoryIdx(state);
     const seg = idx === null ? null : readHistorySeg(state);
-    return createMainAddress({ arrival: { ...arrive(raw), generation: Symbol() }, idx, seg });
+    return createMainAddress({ arrival: { ...arrive(raw), generation: Symbol() }, idx, seg }, { addressState, addressPolicy });
   });
-  const [binding, setBinding] = useState<{
-    addressState: AddressOptions['addressState'];
-    addressPolicy: AddressOptions['addressPolicy'];
-    read?: { base: MainAddressEntry; admitted: MainAddressEntry };
-  }>({ addressState, addressPolicy });
-  if (binding.addressState !== addressState || (addressState && binding.addressPolicy !== addressPolicy)) {
-    const raw = (addressState ? addressState.read(addressPolicy) : location.read()) ?? '';
-    const base = store.get();
-    const admitted = binding.addressState === addressState && raw === base.arrival.url
-      ? base : { ...base, arrival: { ...arrive(raw), generation: Symbol() } };
-    setBinding({ addressState, addressPolicy, read: base === admitted ? undefined : { base, admitted } });
-  }
-  const getSnapshot = useCallback(() => {
-    const current = store.getSnapshot();
-    return binding.read?.base === current ? binding.read.admitted : current;
-  }, [store, binding]);
-  // Commit the policy's read before any child layout write. A newer accepted write supersedes it.
-  useInsertionEffect(() => {
-    if (binding.read) store.adoptPolicy(binding.read.base, binding.read.admitted);
-  }, [store, binding]);
-  return [store, useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot)] as const;
+  const policyRead = store.preparePolicyRead({ location, addressState, addressPolicy, arrive });
+  const getSnapshot = policyRead?.getSnapshot ?? store.getSnapshot;
+  const snapshot = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
+  const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+  // Adopt the policy's read before descendants can write in layout.
+  useInsertionEffect(() => { policyRead?.adopt(); }, [policyRead]);
+  useLayoutEffect(() => {
+    // A child's first layout write can publish before React has subscribed to the store.
+    if (snapshot !== store.getSnapshot()) refresh();
+  });
+  return [store, snapshot] as const;
 }

@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
-import { createOriginHistory, originPosition, type OriginRecord } from '../return-origin';
-import { createRegistry } from '../../registry/registry';
+import { createEntryMemos } from '../entry-memos';
+import { originPosition, type OriginRecord } from '../return-origin';
 
 it('discards all forward records when a successful push branches from history', () => {
-  const history = createOriginHistory(createRegistry({ spaces: [], groups: [], menus: [] }), () => true);
+  const history = createEntryMemos();
   const segment = 'active';
   const record: OriginRecord = {
     returnTo: '/source', sourceMenuId: 'source', scopeId: null, carried: {},
