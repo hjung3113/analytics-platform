@@ -64,6 +64,67 @@ const liveZoom = (chart: ECharts): LiveZoom => {
 
 afterEach(cleanup);
 
+describe('EChartImpl restores unchanged zoom declarations on a full draw (#3604)', () => {
+  it.each([
+    { mode: 'replaceMerge', replayMedia: false },
+    { mode: 'notMerge with a recreated media zoom', replayMedia: true },
+  ])('keeps the moved range on the current model under $mode', async ({ replayMedia }) => {
+    const makeOption = (start = 0, end = 100) => ({
+      xAxis: { type: 'category', data: CATEGORIES }, yAxis: {},
+      dataZoom: [{ id: 'zoom', type: 'inside', start, end }],
+      ...(replayMedia && { media: [
+        { query: { minWidth: 1 }, option: { dataZoom: [{ id: 'zoom', type: 'slider' }] } },
+        { query: { minWidth: 1 }, option: { dataZoom: [{ id: 'zoom', type: 'inside', start, end }] } },
+      ] }),
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    });
+    const ariaLabel = 'full-draw-zoom';
+    const tree = (option: ReturnType<typeof makeOption>) => (
+      <><style>{THEME_STYLE}</style><EChartImpl option={option} ariaLabel={ariaLabel} /></>
+    );
+    const { chart, rerender, unmount } = mount(makeOption(), ariaLabel);
+    act(() => chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'zoom', start: 30, end: 60 }));
+    expect(liveZoom(chart)).toMatchObject({ type: 'inside', start: 30, end: 60 });
+
+    const root = document.documentElement;
+    const previousTheme = root.getAttribute('data-theme');
+    try {
+      await act(async () => {
+        root.setAttribute('data-theme', 'theme-zoom-test');
+        rerender(tree(makeOption()));
+      });
+      await act(async () => { await new Promise(requestAnimationFrame); });
+      expect(categoryLabels(chart).map(label => label.style.fontSize)).toContain('14px');
+      expect(liveZoom(chart)).toMatchObject({ type: 'inside', start: 30, end: 60 });
+
+      rerender(tree(makeOption(20, 70)));
+      expect(liveZoom(chart)).toMatchObject({ type: 'inside', start: 20, end: 70 });
+    } finally {
+      unmount();
+      if (previousTheme === null) root.removeAttribute('data-theme');
+      else root.setAttribute('data-theme', previousTheme);
+    }
+  });
+  it('lets a changed declaration win over a restore on the same zoomed axis', () => {
+    const makeOption = (start: number, end: number) => ({
+      xAxis: { type: 'category', data: CATEGORIES }, yAxis: {},
+      dataZoom: [
+        { id: 'declared', type: 'inside', xAxisIndex: 0, start, end },
+        { id: 'linked', type: 'slider', xAxisIndex: 0, start: 0, end: 100 },
+      ],
+      series: [{ type: 'bar', data: [1, 2, 3, 4] }],
+    });
+    const ariaLabel = 'linked-zoom-declarations';
+    const { chart, rerender } = mount(makeOption(0, 100), ariaLabel);
+    act(() => chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'linked', start: 30, end: 60 }));
+    expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
+
+    rerender(<><style>{THEME_STYLE}</style><EChartImpl option={makeOption(20, 70)} ariaLabel={ariaLabel} /></>);
+    expect(liveZoom(chart)).toMatchObject({ start: 20, end: 70 });
+  });
+
+});
+
 describe('EChartImpl theme-only redraw keeps the live zoom (#3573)', () => {
   it('keeps a live zoom over the declared range of an active media branch', async () => {
     const option = {

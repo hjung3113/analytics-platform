@@ -47,8 +47,7 @@ const AXIS_KEYS: readonly AxisKey[] = ['xAxis', 'yAxis'];
 const optionEntries = (option: unknown): unknown[] => (option === undefined ? [] : Array.isArray(option) ? option : [option]);
 
 /** Mirrors variant A's option walk, leaving point payloads and explicit axis typography in the consumer's hands. */
-function applyChartTypography(option: EChartsCoreOption, element: Element, axisText: AxisText): EChartsCoreOption {
-  const markSize = chartMarkFontSize(element);
+function applyChartTypography(option: EChartsCoreOption, { markSize, axisText }: OptionEnvironment): EChartsCoreOption {
   function floorLabels(value: unknown, insideMark: boolean): unknown {
     if (Array.isArray(value)) return value.map(entry => floorLabels(entry, insideMark));
     if (!isOptionObject(value)) return value;
@@ -87,28 +86,18 @@ function axisTypography(axis: Record<string, unknown>, axisText: Record<string, 
   };
 }
 
-/** A theme-only redraw sends the base axes' typography (with any formatter), keyed by `id` or position, never by `name`, which a
- * branch may have renamed. A declared `media` rides along so ECharts itself applies base → active branches by id → name → index
- * (explicit branch styles win). The media backup keeps the branch declarations; the instance theme, refreshed in place, gives the new
- * defaults to every axis the engine builds later. `redrawTheme` restores the live zoom that this replay resets. */
-function themeTypographyPatch(resolved: EChartsCoreOption): EChartsCoreOption {
-  const base = (isOptionObject(resolved.baseOption) ? resolved.baseOption : resolved) as Record<string, unknown>;
-  const patch: EChartsCoreOption = {};
-  for (const key of AXIS_KEYS) {
-    if (base[key] === undefined) continue;
-    patch[key] = optionEntries(base[key]).map(axis => (isOptionObject(axis) ? { ...(axis.id !== undefined && { id: axis.id }), axisLabel: axis.axisLabel, nameTextStyle: axis.nameTextStyle } : {}));
-  }
-  if (resolved.media !== undefined) patch.media = resolved.media;
-  return patch;
-}
-
 type ZoomRange = { start?: unknown; end?: unknown; startValue?: unknown; endValue?: unknown };
 type ZoomRangeMode = 'percent' | 'value';
-type LiveDataZoom = { id: string; option: ZoomRange; settledOption: ZoomRange; _rangePropMode: [ZoomRangeMode, ZoomRangeMode] };
-type LiveAxis = { option: Record<string, unknown> };
+type LiveDataZoom = {
+  id: string;
+  componentIndex: number;
+  option: ZoomRange;
+  getRangePropMode: () => readonly [ZoomRangeMode, ZoomRangeMode];
+  eachTargetAxis: (visit: (dimension: string, index: number) => void) => void;
+};
 type ModelAccess = {
   getModel?: () => {
-    eachComponent: ((key: 'dataZoom', visit: (model: LiveDataZoom) => void) => void) & ((key: AxisKey, visit: (model: LiveAxis) => void) => void);
+    eachComponent?: (key: 'dataZoom', visit: (model: LiveDataZoom) => void) => void;
     getTheme?: () => { option: Record<string, unknown> };
   } | null;
 };
@@ -124,34 +113,6 @@ function refreshThemeAxisText(instance: ECharts, axisText: AxisText): void {
     if (!isOptionObject(axis)) continue;
     for (const part of AXIS_PARTS) axis[part] = { ...(isOptionObject(axis[part]) ? axis[part] : {}), ...axisText };
   }
-}
-
-const zoomRange = ({ start, end, startValue, endValue }: ZoomRange): ZoomRange => ({ start, end, startValue, endValue });
-
-function redrawTheme(instance: ECharts, next: EChartsCoreOption, axisText: AxisText): void {
-  const zooms = new Map<string, { option: ZoomRange; settled: ZoomRange; mode: LiveDataZoom['_rangePropMode'] }>();
-  const model = (instance as unknown as ModelAccess).getModel?.();
-  model?.eachComponent('dataZoom', zoom => {
-    zooms.set(zoom.id, { option: zoomRange(zoom.option), settled: zoomRange(zoom.settledOption), mode: [...zoom._rangePropMode] });
-  });
-  // Every live axis takes the new text first, an axis a branch built included; the patch below then replays the base's and the
-  // active branches' explicit typography over it in the engine's own order.
-  for (const key of AXIS_KEYS) {
-    model?.eachComponent(key, axis => {
-      for (const part of AXIS_PARTS) if (isOptionObject(axis.option[part])) Object.assign(axis.option[part], axisText);
-    });
-  }
-  // ECharts merges active media and re-derives the zoom mode synchronously. Restore the public bounds
-  // for immediate reads and the settled bounds and mode for the dataZoom processor on the next frame, by model id: two active branches
-  // that give one zoom different types make the replay build a new model for it.
-  instance.setOption(themeTypographyPatch(next), { silent: true, lazyUpdate: true });
-  model?.eachComponent('dataZoom', zoom => {
-    const kept = zooms.get(zoom.id);
-    if (!kept) return;
-    Object.assign(zoom.option, kept.option);
-    Object.assign(zoom.settledOption, kept.settled);
-    zoom._rangePropMode = kept.mode;
-  });
 }
 
 /** Component main types registered above: `replaceMerge` accepts only registered components (a root key such as `textStyle`, or an
@@ -256,15 +217,143 @@ function clearTooltip(instance: ECharts): void {
   instance.setOption({ tooltip: [] }, { replaceMerge: ['tooltip'], silent: true, lazyUpdate: true });
 }
 
+type OptionEnvironment = {
+  axisText: AxisText;
+  markSize: number;
+  tooltipHost: () => HTMLElement | null;
+  reducedMotion: boolean;
+};
+
+function resolveOption(option: EChartsCoreOption, env: OptionEnvironment): EChartsCoreOption {
+  const merged = applyChartTypography({ textStyle: baseTextStyle, animationDuration: 120, useUTC: true, ...option }, env);
+  // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
+  // callback) stands, in the one tooltip object or in each entry of a tooltip array; only an entry without one moves to the host.
+  if (merged.tooltip !== undefined) {
+    const toHost = (entry: unknown) => (isOptionObject(entry) && entry.appendTo === undefined ? { ...entry, appendTo: env.tooltipHost } : entry);
+    merged.tooltip = Array.isArray(merged.tooltip) ? merged.tooltip.map(toHost) : toHost(merged.tooltip);
+  }
+  // Canvas never sees the CSS reduced-motion rules (06 §26), so the OS preference is enforced here, re-read on
+  // every setOption and applied after the consumer merge: a series-level `animation` beats the global flag
+  // (echarts 6.1 Series.js), so both are forced off in every shape echarts accepts — the top level, baseOption
+  // (OptionManager makes it the effective option) and each media[].option override (Global.js merges it last).
+  // Copies only: the consumer's option object is never mutated. With motion allowed nothing is overridden.
+  let next = merged;
+  if (env.reducedMotion) {
+    const forced = animationOff(merged);
+    if (forced.baseOption !== undefined) forced.baseOption = animationOff(forced.baseOption);
+    if (forced.media !== undefined) forced.media = forced.media.map(entry => (entry.option ? { ...entry, option: animationOff(entry.option) } : entry));
+    next = forced;
+  }
+  return next;
+}
+
 type AppliedOption = {
   source: EChartsCoreOption;
   resolved: EChartsCoreOption;
-  /** The option whose callbacks the engine holds. Absent after a patch mixes callbacks from two options. */
-  callbacks?: EChartsCoreOption;
+  /** The option whose non-tooltip callbacks the engine still holds after a drawing was skipped. */
+  callbacks: EChartsCoreOption;
   lang: string;
-  /** The axis text (serialized) the instance theme and its axis models last took. */
-  axisText: string;
+  /** A change in theme revision or axis text sends a full option even when the drawing is equal. */
+  envKey: string;
 };
+
+type ZoomTarget = { dataZoomId: string } | { dataZoomIndex: number };
+type KeptZoom = { target: ZoomTarget; range: ZoomRange };
+
+function zoomDeclarations(option: EChartsCoreOption, { id, componentIndex }: LiveDataZoom) {
+  const inNode = (node: unknown) => {
+    if (!isOptionObject(node)) return undefined;
+    const entries = optionEntries(node.dataZoom);
+    const named = entries.find(entry => isOptionObject(entry) && entry.id != null && String(entry.id) === id);
+    if (named) return named;
+    const indexed = entries[componentIndex];
+    return isOptionObject(indexed) && indexed.id == null ? indexed : undefined;
+  };
+  const base = inNode(option.baseOption ?? option);
+  const media = Array.isArray(option.media) ? option.media.flatMap(entry => {
+    const zoom = inNode(entry.option);
+    return zoom === undefined ? [] : [{ query: entry.query, zoom }];
+  }) : [];
+  return { base, media };
+}
+
+function liveZoomRange(zoom: LiveDataZoom): ZoomRange {
+  const [startMode, endMode] = zoom.getRangePropMode();
+  const { start, end, startValue, endValue } = zoom.option;
+  return {
+    ...(startMode === 'percent' ? { start } : { startValue }),
+    ...(endMode === 'percent' ? { end } : { endValue }),
+  };
+}
+
+function captureZooms(instance: ECharts, previous: EChartsCoreOption, next: EChartsCoreOption): KeptZoom[] {
+  const kept: KeptZoom[] = [];
+  (instance as unknown as ModelAccess).getModel?.()?.eachComponent?.('dataZoom', zoom => {
+    const declaration = zoomDeclarations(previous, zoom);
+    if (declaration.base === undefined && declaration.media.length === 0) return;
+    if (!sameDrawing(declaration, zoomDeclarations(next, zoom), { compareFunctions: true })) return;
+    const explicitId = [declaration.base, ...declaration.media.map(entry => entry.zoom)]
+      .some(entry => isOptionObject(entry) && entry.id != null);
+    const target = explicitId ? { dataZoomId: zoom.id } : { dataZoomIndex: zoom.componentIndex };
+    kept.push({ target, range: liveZoomRange(zoom) });
+  });
+  return kept;
+}
+
+function restoreZooms(instance: ECharts, kept: KeptZoom[]): void {
+  if (kept.length === 0) return;
+  const declaredAxes = new Set<string>();
+  const candidates: Array<{ axes: string[]; update?: ZoomTarget & ZoomRange }> = [];
+  (instance as unknown as ModelAccess).getModel?.()?.eachComponent?.('dataZoom', zoom => {
+    const saved = kept.find(({ target }) => 'dataZoomId' in target
+      ? target.dataZoomId === zoom.id
+      : target.dataZoomIndex === zoom.componentIndex);
+    const axes: string[] = [];
+    zoom.eachTargetAxis((dimension, index) => axes.push(dimension + index));
+    if (saved) {
+      const update = sameDrawing(saved.range, liveZoomRange(zoom)) ? undefined : { ...saved.target, ...saved.range };
+      candidates.push({ axes, update });
+    } else {
+      axes.forEach(axis => declaredAxes.add(axis));
+    }
+  });
+  // A dataZoom action also moves zooms linked through a shared axis. Leave that whole group to the new declaration.
+  let previousSize: number;
+  do {
+    previousSize = declaredAxes.size;
+    for (const { axes } of candidates) {
+      if (axes.some(axis => declaredAxes.has(axis))) axes.forEach(axis => declaredAxes.add(axis));
+    }
+  } while (previousSize !== declaredAxes.size);
+  const batch = candidates.flatMap(({ axes, update }) => update && !axes.some(axis => declaredAxes.has(axis)) ? [update] : []);
+  if (batch.length > 0) instance.dispatchAction({ type: 'dataZoom', batch, escapeConnect: true }, { silent: true });
+}
+
+function applyOption(
+  instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
+  { destinationChanged }: { destinationChanged: boolean },
+): boolean {
+  const kept = previous ? captureZooms(instance, previous.resolved, next) : [];
+  const mode = setOptionMode(previous?.resolved ?? null, next);
+  // A matching series id still merges under replaceMerge. Empty the series before applying the new drawing.
+  if ('replaceMerge' in mode) {
+    if (destinationChanged) clearTooltip(instance);
+    instance.setOption({ series: [] }, { replaceMerge: ['series'], silent: true, lazyUpdate: true });
+  }
+  if (previous) {
+    instance.setOption(next, mode);
+    restoreZooms(instance, kept);
+  } else {
+    // zrender acquires its canvas context during the first draw. Later render errors propagate.
+    try {
+      instance.setOption(next, mode);
+    } catch (cause) {
+      reportChartUnavailable(cause);
+      return false;
+    }
+  }
+  return true;
+}
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
 export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, ariaLabel, className }: EChartProps) {
@@ -324,83 +413,38 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const instance = chart.current;
     if (!instance || !el.current) return;
     const axisText = chartAxisTextStyle(el.current);
-    const axisTextKey = JSON.stringify(axisText);
+    const envKey = JSON.stringify([themeRevision, axisText]);
     refreshThemeAxisText(instance, axisText);
-    const merged = applyChartTypography({ textStyle: baseTextStyle, animationDuration: 120, useUTC: true, ...option }, el.current, axisText);
-    // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
-    // callback) stands, in the one tooltip object or in each entry of a tooltip array; only an entry without one moves to the host.
-    if (merged.tooltip !== undefined) {
-      const toHost = (entry: unknown) => (isOptionObject(entry) && entry.appendTo === undefined ? { ...entry, appendTo: () => tooltipHost.current } : entry);
-      merged.tooltip = Array.isArray(merged.tooltip) ? merged.tooltip.map(toHost) : toHost(merged.tooltip);
-    }
-    // Canvas never sees the CSS reduced-motion rules (06 §26), so the OS preference is enforced here, re-read on
-    // every setOption and applied after the consumer merge: a series-level `animation` beats the global flag
-    // (echarts 6.1 Series.js), so both are forced off in every shape echarts accepts — the top level, baseOption
-    // (OptionManager makes it the effective option) and each media[].option override (Global.js merges it last).
-    // Copies only: the consumer's option object is never mutated. With motion allowed nothing is overridden.
-    let next = merged;
-    if (prefersReducedMotion()) {
-      const forced = animationOff(merged);
-      if (forced.baseOption !== undefined) forced.baseOption = animationOff(forced.baseOption);
-      if (forced.media !== undefined) forced.media = forced.media.map(entry => (entry.option ? { ...entry, option: animationOff(entry.option) } : entry));
-      next = forced;
-    }
+    const next = resolveOption(option, {
+      axisText,
+      markSize: chartMarkFontSize(el.current),
+      tooltipHost: () => tooltipHost.current,
+      reducedMotion: prefersReducedMotion(),
+    });
     const previous = applied.current;
-    if (previous !== null && previous.source === option) {
-      // A theme redraw sends axis typography, including any axis formatter skipped on an equal drawing.
-      redrawTheme(instance, next, axisText);
-      applied.current = { source: option, resolved: next, callbacks: previous.callbacks === option ? option : undefined, lang, axisText: axisTextKey };
+    const destinationChanged = previous !== null && tooltipDestinationChanged(previous.source, option);
+    if (inDeclaredPanel && previous !== null && previous.source !== option && previous.lang === lang
+      && previous.envKey === envKey
+      && sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))) {
+      if (!destinationChanged) {
+        applied.current = { ...previous, source: option, resolved: next };
+        return;
+      }
+      if (sameDrawing(withOnlyTooltipAxisPointers(previous.callbacks), withOnlyTooltipAxisPointers(option), { compareFunctions: true })
+        && rootTooltipIsWhole(next)) {
+        moveTooltip(instance, next.tooltip);
+        applied.current = { source: option, resolved: next, callbacks: option, lang, envKey };
+        return;
+      }
+    }
+    if (!applyOption(instance, previous, next, { destinationChanged })) {
+      // Release now: zrender stops its animation loop first, so the half-built layer is never painted on the next frame.
+      chart.current = null;
+      releaseFailed.current?.();
+      setUnavailable(true);
       return;
     }
-    const destinationChanged = previous !== null && tooltipDestinationChanged(previous.source, option);
-    if (
-      inDeclaredPanel && previous !== null && previous.lang === lang
-      && sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))
-    ) {
-      // An equal drawing can still meet new tokens: an axis the engine built from the theme (one a media branch adds) holds its own
-      // copy of the old text, so both exits take the theme patch first. The patch sends this option's axis callbacks (formatters).
-      const themeChanged = previous.axisText !== axisTextKey;
-      // Every callback outside the root tooltip (and its axis pointers) is the recorded option's own.
-      const sameCallbacks = previous.callbacks !== undefined
-        && sameDrawing(withOnlyTooltipAxisPointers(previous.callbacks), withOnlyTooltipAxisPointers(option), { compareFunctions: true });
-      if (!destinationChanged) {
-        if (themeChanged) redrawTheme(instance, next, axisText);
-        // The patch sends this option's axis callbacks and leaves the root tooltip as it was: the record still holds when those callbacks
-        // are the recorded ones; otherwise the engine holds two options' callbacks and none is recorded (a later tooltip move redraws).
-        const callbacks = !themeChanged || sameCallbacks ? previous.callbacks : undefined;
-        applied.current = { ...previous, source: option, resolved: next, axisText: axisTextKey, callbacks };
-        return;
-      }
-      if (sameCallbacks && rootTooltipIsWhole(next)) {
-        // Every callback here equals the recorded one, so the patch keeps a single option's callbacks.
-        if (themeChanged) redrawTheme(instance, next, axisText);
-        moveTooltip(instance, next.tooltip);
-        applied.current = { source: option, resolved: next, callbacks: option, lang, axisText: axisTextKey };
-        return;
-      }
-    }
-    const mode = setOptionMode(previous?.resolved ?? null, next);
-    // replaceMerge still merges a component whose id matches (every series has one), so a key the next option leaves out would
-    // survive (a value label turned off kept drawing). Empty the series first; axes, brush and toolbox carry no id and are rebuilt.
-    if ('replaceMerge' in mode) {
-      if (destinationChanged) clearTooltip(instance);
-      instance.setOption({ series: [] }, { replaceMerge: ['series'], silent: true, lazyUpdate: true });
-    }
-    if (applied.current === null) {
-      // The first draw is where zrender acquires the canvas 2d context (init alone does not touch it): a null context throws here.
-      // Only this first draw is caught; a later render error propagates as before.
-      try {
-        instance.setOption(next, mode);
-      } catch (cause) {
-        reportChartUnavailable(cause);
-        // Release now: zrender stops its animation loop first, so the half-built layer is never painted on the next frame.
-        chart.current = null;
-        releaseFailed.current?.();
-        setUnavailable(true);
-        return;
-      }
-    } else instance.setOption(next, mode);
-    applied.current = { source: option, resolved: next, callbacks: option, lang, axisText: axisTextKey };
+    applied.current = { source: option, resolved: next, callbacks: option, lang, envKey };
   }, [option, themeRevision, inDeclaredPanel, lang]);
 
   // Handlers are read through `events` at call time; only a changed set of event names rebinds.

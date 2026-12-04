@@ -92,12 +92,12 @@ describe('EChartImpl typography (#2726)', () => {
       root.setAttribute('data-theme', 'chart-typography-test');
       await waitFor(() => {
         const [next, mode] = state.setOption.mock.lastCall!;
-        expect(next.xAxis[0].axisLabel).toEqual({ fontSize: 9, fontWeight: 600, color: 'rgb(61,71,91)' });
-        expect(next.xAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'rgb(61,71,91)' });
+        expect(next.xAxis.axisLabel).toEqual({ fontSize: 9, fontWeight: 600, color: 'rgb(61,71,91)' });
+        expect(next.xAxis.nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'rgb(61,71,91)' });
         expect(next.yAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'currentColor' });
-        // Only the axis typography is sent, merged (this option declares no `media`, which would be resent): no series or zoom declaration.
-        expect(Object.keys(next).sort()).toEqual(['xAxis', 'yAxis']);
-        expect(mode).toEqual({ silent: true, lazyUpdate: true });
+        expect(next.series).toEqual(input.series);
+        expect(next.dataZoom).toEqual(input.dataZoom);
+        expect(mode).toEqual({ replaceMerge: ['xAxis', 'yAxis', 'series'] });
       });
       expect(init).toHaveBeenCalledTimes(1);
     } finally {
@@ -108,7 +108,7 @@ describe('EChartImpl typography (#2726)', () => {
 });
 
 describe('EChartImpl typography on compound options (#2726 review 2)', () => {
-  it('omits base-level zoom and baseOption from the theme patch, and a new option still sets the range', async () => {
+  it('redraws the full compound option on a theme change, and a new declaration still sets the range', async () => {
     const root = document.documentElement;
     const previousTheme = root.getAttribute('data-theme');
     const input = {
@@ -120,9 +120,11 @@ describe('EChartImpl typography on compound options (#2726 review 2)', () => {
       const calls = state.setOption.mock.calls.length;
       root.setAttribute('data-theme', 'compound-zoom-test');
       await waitFor(() => expect(state.setOption.mock.calls.length).toBeGreaterThan(calls));
-      const [patch] = state.setOption.mock.lastCall!;
-      expect(patch).not.toHaveProperty('dataZoom');
-      expect(patch).not.toHaveProperty('baseOption');
+      const [next, mode] = state.setOption.mock.lastCall!;
+      expect(next.baseOption.dataZoom).toEqual(input.baseOption.dataZoom);
+      expect(next.baseOption.series).toEqual(input.baseOption.series);
+      expect(next.media).toEqual(input.media);
+      expect(mode).toEqual({ notMerge: true });
       const changed = { ...input, baseOption: { ...input.baseOption, dataZoom: [{ type: 'inside', start: 20, end: 60 }] } };
       rerender(<EChartImpl option={changed} ariaLabel="zoom-plot" />);
       expect(state.setOption.mock.lastCall![0].baseOption.dataZoom).toEqual([{ type: 'inside', start: 20, end: 60 }]);
