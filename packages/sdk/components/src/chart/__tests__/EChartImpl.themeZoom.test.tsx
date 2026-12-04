@@ -255,6 +255,13 @@ describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-358
       expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
       expect(axes(chart, 'yAxis').map(axis => [axis.id, axis.axisLabel.fontSize, axis.nameTextStyle.fontSize])).toEqual([['left', 11, 11], ['right', 11, 11]]);
       expect((chart.getOption().tooltip as { appendTo?: unknown }[])[0]!.appendTo).toBe(hosts[move ? 1 : 0]);
+      if (!move) {
+        // The patch kept every callback (this option declares none), so a later tooltip-only move still moves just the tooltip (R6-3590 C13).
+        act(() => chart.dispatchAction({ type: 'dataZoom', start: 20, end: 70 }));
+        act(() => rerender(tree(makeOption(hosts[1]!))));
+        expect((chart.getOption().tooltip as { appendTo?: unknown }[])[0]!.appendTo).toBe(hosts[1]);
+        expect(liveZoom(chart)).toMatchObject({ start: 20, end: 70 });
+      }
     } finally {
       root.removeAttribute('data-theme');
       unmount();

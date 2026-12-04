@@ -360,16 +360,18 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       // An equal drawing can still meet new tokens: an axis the engine built from the theme (one a media branch adds) holds its own
       // copy of the old text, so both exits take the theme patch first. The patch sends this option's axis callbacks (formatters).
       const themeChanged = previous.axisText !== axisTextKey;
+      // Every callback outside the root tooltip (and its axis pointers) is the recorded option's own.
+      const sameCallbacks = previous.callbacks !== undefined
+        && sameDrawing(withOnlyTooltipAxisPointers(previous.callbacks), withOnlyTooltipAxisPointers(option), { compareFunctions: true });
       if (!destinationChanged) {
         if (themeChanged) redrawTheme(instance, next, axisText);
-        // After a patch the engine holds callbacks of two options, so none is recorded and a later tooltip move redraws in full.
-        applied.current = { ...previous, source: option, resolved: next, axisText: axisTextKey, callbacks: themeChanged ? undefined : previous.callbacks };
+        // The patch sends this option's axis callbacks and leaves the root tooltip as it was: the record still holds when those callbacks
+        // are the recorded ones; otherwise the engine holds two options' callbacks and none is recorded (a later tooltip move redraws).
+        const callbacks = !themeChanged || sameCallbacks ? previous.callbacks : undefined;
+        applied.current = { ...previous, source: option, resolved: next, axisText: axisTextKey, callbacks };
         return;
       }
-      if (
-        previous.callbacks !== undefined && rootTooltipIsWhole(next)
-        && sameDrawing(withOnlyTooltipAxisPointers(previous.callbacks), withOnlyTooltipAxisPointers(option), { compareFunctions: true })
-      ) {
+      if (sameCallbacks && rootTooltipIsWhole(next)) {
         // Every callback here equals the recorded one, so the patch keeps a single option's callbacks.
         if (themeChanged) redrawTheme(instance, next, axisText);
         moveTooltip(instance, next.tooltip);
