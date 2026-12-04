@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { startTransition, StrictMode, Suspense, use, useEffect, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, type PlatformAdapter, type Session } from '@ap/contracts';
@@ -133,6 +134,43 @@ describe('toasts per session generation (#2075)', () => {
     expect(new URLSearchParams(window.location.search).has('filter')).toBe(false);
     expect(listed()).toBe('Saved');
     expect(commits).toEqual([true]);
+  });
+
+  it.each([
+    { operation: 'dismiss', urgent: (older: number) => { host.dismissToast(older); }, expected: 'Saved' },
+    { operation: 'toast', urgent: () => { host.toast('Other'); }, expected: 'OlderSavedOther' },
+  ])('keeps the save toast pending during an urgent $operation', ({ urgent, expected }) => {
+    const { adapter } = sessionAdapter(testSession(['platform:view']));
+    const commits: boolean[] = [];
+    let completeSave = () => {};
+    function Save() {
+      const { toast } = useHostPlatform();
+      const toasts = useToastList();
+      const [saved, setSaved] = useState(false);
+      useLayoutEffect(() => {
+        completeSave = () => startTransition(() => {
+          toast('Saved');
+          setSaved(true);
+        });
+      }, [toast]);
+      useLayoutEffect(() => {
+        if (toasts.some(entry => entry.text === 'Saved')) commits.push(saved);
+      }, [saved, toasts]);
+      return null;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <Probe /><Save /><ToastProbe />
+    </PlatformProvider></I18nProvider>);
+    let older = 0;
+    act(() => { older = host.toast('Older'); });
+
+    act(() => {
+      completeSave();
+      flushSync(() => urgent(older));
+    });
+
+    expect(commits).toEqual([true]);
+    expect(listed()).toBe(expected);
   });
 
   // C3: StrictMode's replay releases the Provider's effects for a moment; a descendant's layout setup runs again before the Provider's.
