@@ -26,14 +26,14 @@ const EMPTY_DELETION: Deletion = { pending: null, deleting: false, settled: null
 
 /**
  * The annotation editor: the persisted notes (server-owned, keyed by chartId + Scope), the draft text, save, and the
- * inline delete confirm. Their shared owner includes the Context and the editor's annotation target.
+ * inline delete confirm. The editor's local state belongs to the Context while editing is available.
  */
 export function useAnnotationEditor({ contextKey, chartId, scopeId, canAnnotate, axisKind, from, to }: EditorArgs) {
   const { adapter, toast } = usePlatform();
   const target = canAnnotate && scopeId !== null ? { chartId, scopeId } : null;
   // A row belongs to one site: the Scope is part of the query identity, so a site switch hides the previous site's notes.
   const query = usePlatformQuery(signal => adapter.listAnnotations({ chartId, scopeId, axisKind, from, to }, signal), { pageInputs: [chartId, scopeId, axisKind, from, to], enabled: target !== null, identity: 'session' });
-  return useEditorState(JSON.stringify([contextKey, target, axisKind]), target, { query, adapter, toast });
+  return useEditorState(JSON.stringify([contextKey, target !== null]), target, { query, adapter, toast });
 }
 
 const NO_ANNOTATIONS: AnnotationIo = { query: { response: null, refetch: () => {} }, adapter: null, toast: () => {} };
@@ -55,7 +55,11 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
   const deleteGen = useRef(0);
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusOnConfirm = useRef(false);
-  useLayoutEffect(() => () => {
+  const committedOwner = useRef(owner);
+  useLayoutEffect(() => {
+    // Suspense can disconnect layout effects while keeping the same editor and its pending operations.
+    if (committedOwner.current === owner) return;
+    committedOwner.current = owner;
     draftGen.current++;
     deleteGen.current++;
     focusOnConfirm.current = false;

@@ -12,11 +12,9 @@ export function sameMenuRect(a: MenuRect, b: MenuRect) {
 }
 
 /**
- * Keep the picker selection independent from the point that opened the menu.
- * The focus session survives closing until Radix releases focus.
+ * The menu owns its opening point. Its focus session survives closing until Radix releases focus.
  */
 export function usePointMenu(url: string, owner: string) {
-  const [selectedKey, setSelectedKey] = useContextState<string | null>(owner, null);
   const [target, setTarget] = useContextState<{ key: string; anchor?: PointMenuAnchor } | null>(owner, null);
   const chartRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -34,7 +32,6 @@ export function usePointMenu(url: string, owner: string) {
   /** The chosen action changes the URL but stays on this chart (06 §16): close focus returns to the opener, not to the drill destination. */
   const stayOnChart = useCallback(() => { if (session.current) session.current.stay = true; }, []);
   const close = useCallback(() => setTarget(null), [setTarget]);
-  const reset = useCallback(() => { setSelectedKey(null); setTarget(null); }, [setSelectedKey, setTarget]);
 
   const onCloseAutoFocus = (event: Event) => {
     event.preventDefault();
@@ -58,5 +55,5 @@ export function usePointMenu(url: string, owner: string) {
     closed.opener.focus({ preventScroll: true });
   };
 
-  return { selectedKey, setSelectedKey, target, openMenu, movePointAnchor, stayOnChart, close, reset, chartRef, triggerRef, contentRef, onCloseAutoFocus };
+  return { target, openMenu, movePointAnchor, stayOnChart, close, chartRef, triggerRef, contentRef, onCloseAutoFocus };
 }

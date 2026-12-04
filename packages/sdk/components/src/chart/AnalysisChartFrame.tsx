@@ -79,7 +79,6 @@ export type ChartSeries = {
 /** FILL_PLOT_CLASS with its overflow-hidden split, so the row-pitch window scrolls vertically only. */
 const FILL_PLOT_SCROLL_BASE_CLASS = 'grow basis-0 overflow-x-hidden overflow-y-auto';
 const FILL_PLOT_SCROLL_CLASS = `min-h-80 ${FILL_PLOT_SCROLL_BASE_CLASS}`;
-/** Below this the axes and labels stop being readable, so `fillMin` never goes lower. */
 const NO_POINT_KEYS: readonly string[] = [];
 /** Capture-phase on the plot wrapper: without Shift the wheel never reaches zrender, so the browser scrolls the nearest container. No preventDefault. */
 const stopPlainWheel = (event: WheelEvent) => { if (!event.shiftKey) event.stopPropagation(); };
@@ -419,9 +418,16 @@ function StandaloneFrame<P, T>(p: AnalysisChartFrameProps<P, T>) {
   const from = useMemo(() => wallClockOrNull(rawFrom, 'period.from'), [rawFrom]); const to = useMemo(() => wallClockOrNull(rawTo, 'period.to'), [rawTo]);
   const global = useMemo(() => ({ scopeId: null, from, to }), [from, to]);
   const contextKey = JSON.stringify(global);
-  const [status, setStatus] = useContextState(contextKey, '');
+  const [announcement, setAnnouncement] = useState({ contextKey, text: '' });
+  const samePeriod = announcement.contextKey === contextKey;
+  const status = samePeriod ? announcement.text : '';
+  if (!samePeriod) setAnnouncement({ contextKey, text: '' });
+  // A pending export reports its outcome to the status line for the period shown when it completes.
+  const notify = p.exportActions?.notify ?? ((text: string) => {
+    setAnnouncement(current => current.text === text ? current : { ...current, text });
+  });
   const host: FrameHost = {
-    inPlatform: false, global, contextKey, url: '', status, notify: p.exportActions?.notify ?? (text => setStatus(text)),
+    inPlatform: false, global, contextKey, url: '', status, notify,
     analyticsAllowed: false,
     features: { compare: false, annotate: false, export: p.exportActions?.exportAllowed === true },
     applyPeriod: null,
@@ -506,10 +512,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const confirmPeriodButton = useRef<HTMLButtonElement | null>(null);
   const annotateButton = useRef<HTMLButtonElement | null>(null);
   const pointOwner = JSON.stringify([contextKey, p.chartId, xType]);
+  const pointIdentity = JSON.stringify([p.chartId, xType]);
   const [localPointKeys, setSelectedPointKeys] = useContextState(pointOwner, NO_POINT_KEYS);
   const menu = usePointMenu(url, pointOwner);
   const pointChart = menu.chartRef;
-  const { selectedKey: selectedPointKey, setSelectedKey: setSelectedPointKey, openMenu, movePointAnchor, reset: resetPoint, close: closePointMenu } = menu;
+  const { openMenu, movePointAnchor, close: closePointMenu } = menu;
   const openPointMenu = useCallback((point: ChartPoint, opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
     if (compactChrome && !anchor) setPanelToolsOpen(true);
     openMenu(chartPointKey(point), opener, anchor);
@@ -524,8 +531,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     node?.addEventListener('wheel', stopPlainWheel, { capture: true, passive: true });
   }, []);
   const rowPitch = horizontal && horizontalOptions?.rowPitch !== undefined ? clampRowPitch(horizontalOptions.rowPitch) : undefined;
-  // The category the last pointer click reported: the row is already visible, so that echo must not scroll.
-  const [pointerRequest, setPointerRequest] = useContextState<string | null>(pointOwner, null);
+  // The Frame's own click stays recognizable when the parent echoes the row and changes Context together.
+  const [pointerRequest, setPointerRequest] = useState<string | null>(null);
   const revealedCategory = useRef<string | null | undefined>(undefined);
   const { startAlign: rawStartAlign, minMax: rawMinMax, valueLabels: rawValueLabels } = horizontalOptions ?? {};
   const rawRightAxis = verticalOptions?.rightAxis !== undefined; const rawHasRight = [...p.series, ...(p.compareSeries ?? [])].some(s => s.axis === 'right');
@@ -756,7 +763,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (own || !node || index < 0) return;
     const target = revealScrollTop(index, rowPitch, node.scrollTop, node.clientHeight);
     if (target !== null) node.scrollTop = target;
-  }, [rowPitch, revealActive, activeCategory, realCategories, pointChart, pointerRequest, setPointerRequest]);
+  }, [rowPitch, revealActive, activeCategory, realCategories, pointChart, pointerRequest]);
   // Computed from the displayed (visible) series, so a hidden series has none; the point selector's own rule decides which rows count.
   const showExtremes = !percent && horizontal && !!horizontalOptions?.minMax;
   const extremes = useMemo(() => showExtremes ? seriesExtremes(realSeries, isPointSelectable) : undefined, [showExtremes, realSeries, isPointSelectable]);
@@ -768,7 +775,34 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const pointToolsInMore = compactChrome || !plotPointControls;
   const retained = localPointKeys.filter(key => pointKeys.has(key));
   if (retained.length !== localPointKeys.length) setSelectedPointKeys(retained);
-  if (selectedPointKey !== null && !pointKeys.has(selectedPointKey)) setSelectedPointKey(null);
+  const [picker, setPicker] = useState<{ owner: string; identity: string; key: string | null; appliedRow: string | null }>({
+    owner: pointOwner, identity: pointIdentity, key: null, appliedRow: null,
+  });
+  const samePickerOwner = picker.owner === pointOwner;
+  const previousPoint = picker.key !== null && picker.identity === pointIdentity
+    ? pointEntries.find(entry => entry.key === picker.key)
+    : undefined;
+  const appliedRow = samePickerOwner ? picker.appliedRow : null;
+  const activeRow = activeCategory ?? null;
+  let pickedPoint = samePickerOwner ? previousPoint : undefined;
+  let pickedRow = activeRow === null ? null : appliedRow;
+  // Reapplying a controlled row can reuse the previous point's series if the point is still selectable.
+  if (activeRow !== null && activeRow !== appliedRow) {
+    const inRow = pointEntries.filter(({ point }) => point.x === activeRow);
+    const seriesId = previousPoint?.point.seriesId ?? points[0]?.seriesId;
+    const target = inRow.find(({ point }) => point.seriesId === seriesId) ?? inRow[0];
+    if (target) {
+      pickedPoint = target;
+      pickedRow = activeRow;
+    }
+  }
+  const pickedKey = pickedPoint?.key ?? null;
+  if (!samePickerOwner || pickedKey !== picker.key || pickedRow !== picker.appliedRow) {
+    setPicker({ owner: pointOwner, identity: pointIdentity, key: pickedKey, appliedRow: pickedRow });
+  }
+  const setSelectedPointKey = useCallback((key: string | null) => {
+    setPicker(previous => key === previous.key ? previous : { ...previous, key });
+  }, []);
   const selectedPointKeys = useMemo(() => {
     if (!setOutput) return localPointKeys;
     const values = new Set(urlSet?.values);
@@ -779,7 +813,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     const chosen = new Set(selectedPointKeys);
     return pointEntries.filter(entry => chosen.has(entry.key));
   }, [pointEntries, selectedPointKeys, setOutput]);
-  const selectedPoint = points.find(point => chartPointKey(point) === selectedPointKey) ?? points[0];
+  const selectedPoint = pickedPoint?.point ?? points[0];
   const choosePoint = useCallback((point: ChartPoint, { add }: { add: boolean }) => {
     const key = chartPointKey(point);
     setSelectedPointKey(key);
@@ -917,21 +951,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
   const onVisibleSeriesChange = p.onVisibleSeriesChange;
   const resetLocal = useCallback(() => {
-    setHidden(new Set()); onVisibleSeriesChange?.(allSeries.map(s => s.id)); resetPoint(); setCompare(false); rangeActions.buttonReset(); setRangeEditorOpen(false); writeRange(null); selectSet?.(null); closeEditor(); setSelectedPointKeys([]);
-  }, [closeEditor, onVisibleSeriesChange, allSeries, resetPoint, rangeActions, setRangeEditorOpen, writeRange, selectSet, setSelectedPointKeys]);
-  const [appliedActive, setAppliedActive] = useContextState<string | null>(pointOwner, null);
+    setHidden(new Set()); onVisibleSeriesChange?.(allSeries.map(s => s.id)); setSelectedPointKey(null); closePointMenu(); setCompare(false); rangeActions.buttonReset(); setRangeEditorOpen(false); writeRange(null); selectSet?.(null); closeEditor(); setSelectedPointKeys([]);
+  }, [closeEditor, onVisibleSeriesChange, allSeries, setSelectedPointKey, closePointMenu, rangeActions, setRangeEditorOpen, writeRange, selectSet, setSelectedPointKeys]);
   useAnnotationDeleteFocus(editor, { annotateButton, brushToggle });
-  // An outside active-row change moves the picker to that row, keeping its series if selectable. A row
-  // already applied in this Context is skipped. Null leaves the selection and focus stays in place.
-  useEffect(() => {
-    if (activeCategory == null) { setAppliedActive(null); return; }
-    if (appliedActive === activeCategory) return;
-    const inRow = points.filter(point => point.x === activeCategory);
-    if (inRow.length === 0) return;
-    setAppliedActive(activeCategory);
-    const target = inRow.find(point => point.seriesId === selectedPoint?.seriesId) ?? inRow[0]!;
-    setSelectedPointKey(chartPointKey(target));
-  }, [activeCategory, appliedActive, points, selectedPoint, setAppliedActive, setSelectedPointKey]);
 
   const showKeyboard = !zoomOnly && !outputSuspended && xType === 'time' && global.to !== null && timeBounds.length >= 2;
   // A category axis has no query end to wait for: the start/end selects are the non-pointer path to a range (06 §16, #2024). StartAlign turns Brush off, and the selects with it.
@@ -1152,7 +1174,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }
     },
-  }), [xType, horizontal, onActiveCategoryChange, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, setPointerRequest, choosePoint, setOutput, outputSuspended, priorResult]);
+  }), [xType, horizontal, onActiveCategoryChange, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, choosePoint, setOutput, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));

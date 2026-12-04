@@ -3,6 +3,7 @@ import { ROW_PITCH_MIN } from './analysisChartGeometry';
 import { categoryOtherWarning } from './categoryTopN';
 import type { ValueLabels } from './chartValueLabels';
 
+/** Below this the axes and labels stop being readable, so `fillMin` never goes lower. */
 export const FILL_MIN_FLOOR = 160;
 
 type WarningInputs = {

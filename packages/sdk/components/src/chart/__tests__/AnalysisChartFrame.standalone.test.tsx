@@ -6,6 +6,7 @@ import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
+import * as imageActions from '../chartImageCopy';
 import { exportRegistry } from './test-support';
 
 type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation?: 'vertical' }>>;
@@ -130,6 +131,33 @@ describe('AnalysisChartFrame without a PlatformProvider (#1953 C)', () => {
     commits.length = 0;
     view.rerender(tree('2026-09-01T07:00:00'));
     expect(commits[0]).toBe('');
+  });
+
+  it.each([
+    ['이미지 복사', '이미지를 복사하거나 내려받지 못했습니다', () => {
+      let finish!: () => void;
+      const action = vi.spyOn(imageActions, 'copyChartImage').mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve('failed'); }));
+      return { action, finish: () => finish() };
+    }],
+    ['인쇄', '인쇄를 준비하지 못했습니다', () => {
+      let finish!: () => void;
+      const action = vi.spyOn(imageActions, 'printChartImage').mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(false); }));
+      return { action, finish: () => finish() };
+    }],
+  ] as const)('reports a pending %s failure after the period changes (#3609)', async (name, message, deferAction) => {
+    const { action, finish } = deferAction();
+    const tree = (to: string) => <I18nProvider>
+      {frame({ period: { to }, exportActions: { exportAllowed: true }, imageCopy: true, imagePrint: true })}
+    </I18nProvider>;
+    const view = render(tree('2026-09-01T06:00:00'));
+    await screen.findByRole('img');
+    fireEvent.click(button('내보내기')!);
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(action).toHaveBeenCalledTimes(1);
+    view.rerender(tree('2026-09-01T07:00:00'));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    await act(async () => { finish(); });
+    expect(screen.getByRole('status')).toHaveTextContent(message);
   });
 
   it('closes the range picker in the first commit of a new period', () => {
