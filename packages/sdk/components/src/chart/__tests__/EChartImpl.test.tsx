@@ -93,9 +93,9 @@ describe('EChartImpl typography (#2726)', () => {
         expect(next.xAxis[0].axisLabel).toEqual({ fontSize: 9, fontWeight: 600, color: 'rgb(61,71,91)' });
         expect(next.xAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'rgb(61,71,91)' });
         expect(next.yAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'currentColor' });
-        // Only the axis typography is sent, merged: no series, zoom or other declaration is replayed.
+        // Only the axis typography is sent, merged (this option declares no `media`, which would be resent): no series or zoom declaration.
         expect(Object.keys(next).sort()).toEqual(['xAxis', 'yAxis']);
-        expect(mode).toEqual({ notMerge: false, silent: true });
+        expect(mode).toEqual({ silent: true, lazyUpdate: true });
       });
       expect(init).toHaveBeenCalledTimes(1);
     } finally {
@@ -106,7 +106,7 @@ describe('EChartImpl typography (#2726)', () => {
 });
 
 describe('EChartImpl typography on compound options (#2726 review 2)', () => {
-  it('keeps baseOption and media zoom out of a theme-only redraw, and a new option still sets the range', async () => {
+  it('omits base-level zoom and baseOption from the theme patch, and a new option still sets the range', async () => {
     const root = document.documentElement;
     const previousTheme = root.getAttribute('data-theme');
     const input = {
@@ -119,9 +119,8 @@ describe('EChartImpl typography on compound options (#2726 review 2)', () => {
       root.setAttribute('data-theme', 'compound-zoom-test');
       await waitFor(() => expect(state.setOption.mock.calls.length).toBeGreaterThan(calls));
       const [patch] = state.setOption.mock.lastCall!;
-      expect(JSON.stringify(patch)).not.toContain('dataZoom');
+      expect(patch).not.toHaveProperty('dataZoom');
       expect(patch).not.toHaveProperty('baseOption');
-      expect(patch).not.toHaveProperty('media');
       const changed = { ...input, baseOption: { ...input.baseOption, dataZoom: [{ type: 'inside', start: 20, end: 60 }] } };
       rerender(<EChartImpl option={changed} ariaLabel="zoom-plot" />);
       expect(state.setOption.mock.lastCall![0].baseOption.dataZoom).toEqual([{ type: 'inside', start: 20, end: 60 }]);

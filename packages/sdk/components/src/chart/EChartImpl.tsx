@@ -103,16 +103,41 @@ function axisTypography(axis: Record<string, unknown>, axisText: Record<string, 
   };
 }
 
-/** A theme-only redraw sends just the base axes' typography, merged by index. Replaying the whole option would reapply
- * declared zoom ranges (root, baseOption or an active media branch) over the range the user settled on. */
+/** A theme-only redraw sends the base axes' typography (with any formatter), keyed by `id` or position, never by `name`, which a
+ * branch may have renamed. A declared `media` rides along so ECharts itself applies base → active branches by id → name → index
+ * (explicit branch styles win, a branch-added axis gets the new defaults) and its media backup holds the new theme for later
+ * resizes; `redrawTheme` restores the live zoom that this replay resets. */
 function themeTypographyPatch(resolved: EChartsCoreOption): EChartsCoreOption {
   const base = (isOptionObject(resolved.baseOption) ? resolved.baseOption : resolved) as Record<string, unknown>;
-  const patch: Record<string, unknown> = {};
+  const patch: EChartsCoreOption = {};
   for (const key of AXIS_KEYS) {
     if (base[key] === undefined) continue;
     patch[key] = optionEntries(base[key]).map(axis => (isOptionObject(axis) ? { ...(axis.id !== undefined && { id: axis.id }), axisLabel: axis.axisLabel, nameTextStyle: axis.nameTextStyle } : {}));
   }
+  if (resolved.media !== undefined) patch.media = resolved.media;
   return patch;
+}
+
+type ZoomRange = { start?: unknown; end?: unknown; startValue?: unknown; endValue?: unknown };
+type ZoomRangeMode = 'percent' | 'value';
+type LiveDataZoom = { option: ZoomRange; settledOption: ZoomRange; _rangePropMode: [ZoomRangeMode, ZoomRangeMode] };
+type ModelAccess = { getModel?: () => { eachComponent: (key: 'dataZoom', visit: (model: LiveDataZoom) => void) => void } };
+
+const zoomRange = ({ start, end, startValue, endValue }: ZoomRange): ZoomRange => ({ start, end, startValue, endValue });
+
+function redrawTheme(instance: ECharts, next: EChartsCoreOption): void {
+  const zooms: { model: LiveDataZoom; option: ZoomRange; settled: ZoomRange; mode: LiveDataZoom['_rangePropMode'] }[] = [];
+  (instance as unknown as ModelAccess).getModel?.().eachComponent('dataZoom', model => {
+    zooms.push({ model, option: zoomRange(model.option), settled: zoomRange(model.settledOption), mode: [...model._rangePropMode] });
+  });
+  // ECharts merges active media and re-derives the zoom mode synchronously. Restore the public bounds
+  // for immediate reads and the settled bounds and mode for the dataZoom processor on the next frame.
+  instance.setOption(themeTypographyPatch(next), { silent: true, lazyUpdate: true });
+  for (const { model, option, settled, mode } of zooms) {
+    Object.assign(model.option, option);
+    Object.assign(model.settledOption, settled);
+    model._rangePropMode = mode;
+  }
 }
 
 /** Component main types registered above: `replaceMerge` accepts only registered components (a root key such as `textStyle`, or an
@@ -304,7 +329,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const previous = applied.current;
     if (previous !== null && previous.source === option) {
       // A theme redraw sends axis typography, including any axis formatter skipped on an equal drawing.
-      instance.setOption(themeTypographyPatch(next), { notMerge: false, silent: true });
+      redrawTheme(instance, next);
       applied.current = { source: option, resolved: next, callbacks: previous.callbacks === option ? option : undefined, lang };
       return;
     }
