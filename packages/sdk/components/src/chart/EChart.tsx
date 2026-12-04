@@ -114,6 +114,7 @@ export const baseTextStyle = {
 export type BrushCursor = {
   brushType: 'lineX' | 'lineY' | 'rect' | false;
   brushMode?: 'single';
+  /** Defaults to false. Suppresses the action's `globalcursortaken` and `brushselected` events. A flush may still emit `rendered` and `finished`. */
   silent?: boolean;
 };
 

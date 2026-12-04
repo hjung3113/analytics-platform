@@ -68,6 +68,27 @@ describe('a grouped horizontal bar is laid out from its measured width (#3470)',
 });
 
 describe('a declared panel keeps up with what the group labels say (#3470)', () => {
+  it('redraws the category tick when a row is renamed to an equally wide label', async () => {
+    const withRowLabel = (label: string) => {
+      const groups = rowGroupsOf('Equipment');
+      groups.byCategory.set('R1', { group: EQUIPMENT, label });
+      return groups;
+    };
+    const tick = () => (plotProps!.option.yAxis as { axisLabel: { formatter: (key: string) => string } }).axisLabel.formatter('R1');
+    const panel = await mountDeclared(withRowLabel('AA'));
+    const before = option();
+    const installedTooltip = (plotProps!.option.tooltip as { formatter: (points: { seriesId: string; dataIndex: number }[]) => string }).formatter;
+    const hovered = [{ seriesId: 'a', dataIndex: 0 }];
+    expect(tick()).toBe('AA');
+    expect(installedTooltip(hovered)).toContain(`${EQUIPMENT} · AA`);
+
+    await panel.rerenderWith(withRowLabel('BB'));
+
+    expect(option()).not.toBe(before);
+    expect(tick()).toBe('BB');
+    expect(installedTooltip(hovered)).toContain(`${EQUIPMENT} · BB`);
+  });
+
   it('a header-only rename reaches the plot and the tooltip: the held option is dropped for one whose label data carries the new header', async () => {
     const panel = await mountDeclared(rowGroupsOf('Equipment'));
     const tip = () => { const formatter = groupSeries().tooltip?.formatter; return formatter ? formatter({ data: groupSeries().data![0]! }) : ''; };
