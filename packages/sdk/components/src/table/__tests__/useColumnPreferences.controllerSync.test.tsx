@@ -78,6 +78,29 @@ describe('late controller values are shown by a mounted table', () => {
 describe('a raw key change is an ownership boundary', () => {
   const seed = async () => ({ [await hashKey('A')]: table({ sizing: { a: 100 }, visibility: { x: false } }), [await hashKey('B')]: table({ sizing: { b: 300 }, visibility: { y: false } }) });
 
+  it('keeps B at its defaults while B’s hash is pending after A was loaded', async () => {
+    const f = fixture(await seed());
+    const view = render(tree(f, 'A'));
+    await waitFor(() => expect(api.preferences.sizing).toEqual({ a: 100 }));
+
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const hash = vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+      await hold;
+      return digest(...args);
+    });
+    try {
+      view.rerender(tree(f, 'B'));
+      expect(hash).toHaveBeenCalledOnce();
+      expect(api.preferences.sizing).toEqual({});
+      expect(api.groupsReady).toBe(false);
+    } finally {
+      await act(async () => { release(); });
+    }
+    await waitFor(() => expect(api.preferences.sizing).toEqual({ b: 300 }));
+  });
+
   it('A edit → B without edit → A shows A, and the next edit does not copy B into A', async () => {
     const f = fixture(await seed());
     const view = render(tree(f, 'A'));
