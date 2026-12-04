@@ -1,6 +1,7 @@
 import { House } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
-import { groupId, spaceId } from '@ap/contracts';
+import { groupId, spaceId, type GlobalContext } from '@ap/contracts';
+import { buildShareLink } from '../../context/shareLink';
 import { createRegistry, pathFor, type MenuEntry, type PlatformMenuEntry } from '../registry';
 
 // #3510: a route parameter may be named `__proto__` or `constructor`; its record is made of own keys only.
@@ -44,5 +45,10 @@ describe('route params named after Object.prototype members (#3510)', () => {
     // An ordinary route.params record inherits `constructor`; it is still a missing param.
     const unrelated = registry.matchRoute('/x/abc')!.params;
     expect(() => pathFor(ctorMenu, unrelated)).toThrow('Missing route param :constructor');
+  });
+
+  it.each([['ctor', '/y/:constructor'], ['proto', '/x/:__proto__']] as const)('a share link for %s without its own param is missing-param, not a serialize failure', (_, path) => {
+    const route = { menu: path === '/x/:__proto__' ? protoMenu : ctorMenu, params: {} };
+    expect(buildShareLink({ kind: 'menu', route, global: {} as GlobalContext, page: [], absoluteUrl: url => url })).toEqual({ ok: false, reason: 'missing-param' });
   });
 });

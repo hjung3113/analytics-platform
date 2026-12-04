@@ -27,7 +27,8 @@ export function buildShareLink({ kind, route, global, page, pageOverride, absolu
   maxLength?: number;
 }): ShareLinkResult {
   if (route === null) return { ok: false, reason: 'no-route' };
-  if (routeParamNames(route.menu.path).some(name => !route.params[name])) return { ok: false, reason: 'missing-param' };
+  // Own keys only (#3510): an inherited member (`constructor`) is not a param value.
+  if (routeParamNames(route.menu.path).some(name => !Object.hasOwn(route.params, name) || !route.params[name])) return { ok: false, reason: 'missing-param' };
   let href: string;
   let appHref: string;
   try {

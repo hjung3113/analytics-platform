@@ -64,8 +64,11 @@ describe('board panes of a retired menu id (#2330)', () => {
 // #3510: a stored param named after an Object.prototype member survives the move to the successor.
 const ownKeyRegistry = createRegistry({
   ...declarations,
-  menus: [...declarations.menus, entry('thing', '/thing/:__proto__'), entry('kind', '/kind/:constructor')],
-  retiredMenus: [{ id: 'old-thing', successor: 'thing', paths: ['/old-thing/:__proto__'] }, { id: 'old-kind', successor: 'kind', paths: ['/old-kind/:constructor'] }],
+  menus: [...declarations.menus, entry('thing', '/thing/:__proto__'), entry('kind', '/kind/:constructor'), entry('named', '/named/:id')],
+  retiredMenus: [
+    { id: 'old-thing', successor: 'thing', paths: ['/old-thing/:__proto__'] }, { id: 'old-kind', successor: 'kind', paths: ['/old-kind/:constructor'] },
+    { id: 'old-named', successor: 'named', paths: ['/old-named/:__proto__'] }, { id: 'old-renamed', successor: 'thing', paths: ['/old-renamed/:id'] },
+  ],
 });
 
 describe('board panes whose route param is named after an Object.prototype member (#3510)', () => {
@@ -82,5 +85,16 @@ describe('board panes whose route param is named after an Object.prototype membe
     // A successor screen already named by the stored keys needs no old address.
     const direct = successorScreen(ownKeyRegistry, { menuId, params: Object.fromEntries([[key, value]]) as Record<string, string>, query: '' });
     expect(Object.getOwnPropertyDescriptor(direct!.params, key)?.value).toBe(value);
+  });
+
+  it.each([
+    ['old-named', '__proto__', 'named', 'id'],
+    ['old-renamed', 'id', 'thing', '__proto__'],
+  ] as const)('successorScreen renames the own %s key %s through the old address', (menuId, from, successor, to) => {
+    const moved = successorScreen(ownKeyRegistry, { menuId, params: JSON.parse(`{"${from}":"abc"}`) as Record<string, string>, query: '' })!;
+    expect(moved.menuId).toBe(successor);
+    expect(Object.keys(moved.params)).toEqual([to]);
+    expect(Object.getOwnPropertyDescriptor(moved.params, to)?.value).toBe('abc');
+    expect(admitPaneScreen(ownKeyRegistry, moved)).toBe(true);
   });
 });
