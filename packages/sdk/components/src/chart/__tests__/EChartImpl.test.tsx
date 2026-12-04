@@ -84,7 +84,10 @@ describe('EChartImpl typography (#2726)', () => {
         <EChartImpl option={input} ariaLabel="axis-plot" />
       </>);
       expect(init).toHaveBeenCalledWith(expect.any(HTMLElement), expect.objectContaining({
-        categoryAxis: { axisTick: { show: false }, splitLine: { show: false } },
+        categoryAxis: {
+          axisTick: { show: false }, splitLine: { show: false },
+          axisLabel: { fontSize: 12, fontWeight: 400, color: 'rgb(55,65,81)' }, nameTextStyle: { fontSize: 12, fontWeight: 400, color: 'rgb(55,65,81)' },
+        },
       }), { renderer: 'canvas' });
       expect(state.setOption.mock.lastCall?.[0].xAxis.nameTextStyle).toEqual({ fontSize: 12, fontWeight: 400, color: 'rgb(55,65,81)' });
       root.setAttribute('data-theme', 'chart-typography-test');
@@ -147,8 +150,7 @@ describe('EChartImpl typography on compound options (#2726 review 2)', () => {
     render(<EChartImpl option={input} ariaLabel="media-plot" />);
     const [left, right] = state.setOption.mock.calls[0][0].media[0].option.yAxis;
     expect(left).toEqual({ id: 'left', axisLabel: { color: 'red' } });
-    expect(right.axisLabel).toEqual(expect.objectContaining({ fontWeight: 400 }));
-    expect(right.nameTextStyle).toEqual(expect.objectContaining({ fontWeight: 400 }));
+    expect(right).toEqual({ id: 'right', type: 'value' });
     expect(input.media[0].option.yAxis[1]).toEqual({ id: 'right', type: 'value' });
   });
 });

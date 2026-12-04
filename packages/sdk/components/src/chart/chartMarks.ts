@@ -140,14 +140,23 @@ export const CHART_ECHARTS_GEOMETRY = {
   logAxis: valueAxis,
 };
 
+/** The ECharts theme of a chart drawn on `element`: the geometry plus the axis text its CSS tokens give. ECharts merges a theme axis
+ * entry under every axis model it builds (a base axis, one a media branch adds or rebuilds by changing its type), so the consumer's
+ * explicit axis typography still wins and no SDK code has to judge which axes are new (#3590). */
+export function chartEChartsTheme(element?: Element) {
+  const axisText = chartAxisTextStyle(element);
+  const withText = (axis: object) => ({ ...axis, axisLabel: { ...axisText }, nameTextStyle: { ...axisText } });
+  return {
+    ...CHART_ECHARTS_GEOMETRY,
+    categoryAxis: withText(baseAxis),
+    timeAxis: withText(baseAxis),
+    valueAxis: withText(valueAxis),
+    logAxis: withText(valueAxis),
+  };
+}
+
 // Default theme for the server-side SVG renderer and chart geometry tests.
-const defaultAxisText = chartAxisTextStyle();
-const defaultAxis = { axisLabel: defaultAxisText, nameTextStyle: defaultAxisText };
 export const CHART_ECHARTS_THEME = {
-  ...CHART_ECHARTS_GEOMETRY,
-  textStyle: { fontSize: defaultAxisText.fontSize },
-  categoryAxis: { ...baseAxis, ...defaultAxis },
-  timeAxis: { ...baseAxis, ...defaultAxis },
-  valueAxis: { ...valueAxis, ...defaultAxis },
-  logAxis: { ...valueAxis, ...defaultAxis },
+  ...chartEChartsTheme(),
+  textStyle: { fontSize: chartAxisTextStyle().fontSize },
 };

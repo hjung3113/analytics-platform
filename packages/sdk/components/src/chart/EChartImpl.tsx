@@ -5,19 +5,13 @@ import { BrushComponent, DataZoomComponent, GraphicComponent, GridComponent, Mar
 import { LabelLayout } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
-// @ts-expect-error -- echarts ships these modules' declarations under types/src (imported below), not beside the files.
-import { mappingToExists as untypedMappingToExists, setComponentTypeToKeyInfo as untypedSetComponentTypeToKeyInfo } from 'echarts/lib/util/model.js';
-// @ts-expect-error -- as above.
-import UntypedComponentModel from 'echarts/lib/model/Component.js';
-import type { ComponentModelConstructor } from 'echarts/types/src/model/Component.js';
-import type { mappingToExists as MappingToExists, setComponentTypeToKeyInfo as SetComponentTypeToKeyInfo } from 'echarts/types/src/util/model.js';
 import { cn, prefersReducedMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { DeclaredQueryPanelContext } from '../workspace/panelContext';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type EChartProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
-import { CHART_ECHARTS_GEOMETRY, CHART_HEIGHTS, chartAxisTextStyle, chartMarkFontSize } from './chartMarks';
+import { CHART_HEIGHTS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
@@ -52,38 +46,9 @@ type AxisKey = 'xAxis' | 'yAxis';
 const AXIS_KEYS: readonly AxisKey[] = ['xAxis', 'yAxis'];
 const optionEntries = (option: unknown): unknown[] => (option === undefined ? [] : Array.isArray(option) ? option : [option]);
 
-const mappingToExists: typeof MappingToExists = untypedMappingToExists;
-const setComponentTypeToKeyInfo: typeof SetComponentTypeToKeyInfo = untypedSetComponentTypeToKeyInfo;
-const componentModels = UntypedComponentModel as ComponentModelConstructor;
-type ComponentEntries = Parameters<typeof MappingToExists>[1];
-type AxisModelStandIn = { id: string; name: string; subType?: string };
-
-/** The entries of a media branch that ECharts builds as new axis models on the first draw, by the engine's own steps: the base
- * axes as that draw creates them (`replaceAll`, which keeps an empty slot for each non-object entry), the branch matched by
- * id → name → index, and each match resolved to a model class. A branch entry gets a fresh model, so no base typography, when it
- * fills an empty slot, lands past the base, or changes the axis type. Each branch is matched against the base alone: which
- * branches apply, and in which order earlier ones renamed or added axes, depends on the viewport at each resize, while the
- * styled branches are prepared once and kept for every resize. */
-function axesBranchAdds(key: AxisKey, baseAxes: unknown[], branchAxes: unknown[]): ReadonlySet<unknown> {
-  try {
-    const base = mappingToExists([], Array.from(baseAxes) as ComponentEntries, 'replaceAll');
-    setComponentTypeToKeyInfo(base, key, componentModels);
-    const existing = base.map(({ newOption, keyInfo }) => (newOption ? { id: keyInfo.id, name: keyInfo.name, subType: keyInfo.subType } : null));
-    const mapped = mappingToExists(existing as AxisModelStandIn[], Array.from(branchAxes) as ComponentEntries, 'normalMerge');
-    setComponentTypeToKeyInfo(mapped, key, componentModels);
-    const fresh = mapped.filter(({ existing: model, newOption, keyInfo }) => newOption
-      && (!model || componentModels.getClass(key, model.subType) !== componentModels.getClass(key, keyInfo.subType)));
-    return new Set(fresh.map(item => item.newOption));
-  } catch {
-    // The matcher rejects duplicate ids as the engine would when it applies this branch; the engine reports that, not the typography.
-    return new Set();
-  }
-}
-
 /** Mirrors variant A's option walk, leaving point payloads and explicit axis typography in the consumer's hands. */
-function applyChartTypography(option: EChartsCoreOption, element: Element): EChartsCoreOption {
+function applyChartTypography(option: EChartsCoreOption, element: Element, axisText: AxisText): EChartsCoreOption {
   const markSize = chartMarkFontSize(element);
-  const axisText = chartAxisTextStyle(element);
   function floorLabels(value: unknown, insideMark: boolean): unknown {
     if (Array.isArray(value)) return value.map(entry => floorLabels(entry, insideMark));
     if (!isOptionObject(value)) return value;
@@ -106,23 +71,14 @@ function applyChartTypography(option: EChartsCoreOption, element: Element): ECha
     const axis = base[key];
     if (axis !== undefined) base[key] = Array.isArray(axis) ? axis.map(styleAxis) : styleAxis(axis);
   }
-  // An axis a media branch adds has no base entry to inherit from, so it takes the defaults itself. Branch patches
-  // to existing axes stay sparse, so they keep inheriting the base's explicit styles.
-  if (Array.isArray(next.media)) {
-    next.media = next.media.map(entry => {
-      if (!isOptionObject(entry) || !isOptionObject(entry.option)) return entry;
-      const branch: Record<string, unknown> = { ...entry.option };
-      for (const key of AXIS_KEYS) {
-        if (branch[key] === undefined) continue;
-        const added = axesBranchAdds(key, optionEntries(base[key]), optionEntries(branch[key]));
-        const styleAdded = (axis: unknown) => (added.has(axis) ? styleAxis(axis) : axis);
-        branch[key] = Array.isArray(branch[key]) ? (branch[key] as unknown[]).map(styleAdded) : styleAdded(branch[key]);
-      }
-      return { ...entry, option: branch };
-    });
-  }
+  // Media branches stay as declared: the instance theme (`chartEChartsTheme`) gives every axis the engine builds the defaults,
+  // so a branch's explicit styles win and an axis it adds or rebuilds still gets the SDK text (#3590).
   return next;
 }
+
+type AxisText = ReturnType<typeof chartAxisTextStyle>;
+const AXIS_PARTS = ['axisLabel', 'nameTextStyle'] as const;
+const THEME_AXIS_KEYS = ['categoryAxis', 'timeAxis', 'valueAxis', 'logAxis'] as const;
 
 /** The axis text defaults with the consumer's explicit values over them. */
 function axisTypography(axis: Record<string, unknown>, axisText: Record<string, unknown>) {
@@ -150,15 +106,42 @@ function themeTypographyPatch(resolved: EChartsCoreOption): EChartsCoreOption {
 type ZoomRange = { start?: unknown; end?: unknown; startValue?: unknown; endValue?: unknown };
 type ZoomRangeMode = 'percent' | 'value';
 type LiveDataZoom = { option: ZoomRange; settledOption: ZoomRange; _rangePropMode: [ZoomRangeMode, ZoomRangeMode] };
-type ModelAccess = { getModel?: () => { eachComponent: (key: 'dataZoom', visit: (model: LiveDataZoom) => void) => void } };
+type LiveAxis = { option: Record<string, unknown> };
+type ModelAccess = {
+  getModel?: () => {
+    eachComponent: ((key: 'dataZoom', visit: (model: LiveDataZoom) => void) => void) & ((key: AxisKey, visit: (model: LiveAxis) => void) => void);
+    getTheme: () => { option: Record<string, unknown> };
+  } | null;
+};
+
+/** Writes the current axis text into the live instance theme (`init` keeps a copy, shared by every model the engine builds later),
+ * so an axis a later resize or notMerge draw creates takes the current tokens. An engine without a model (before its first draw, or
+ * a test double) has nothing to refresh. */
+function refreshThemeAxisText(instance: ECharts, axisText: AxisText): void {
+  const theme = (instance as unknown as ModelAccess).getModel?.()?.getTheme().option;
+  if (!theme) return;
+  for (const key of THEME_AXIS_KEYS) {
+    const axis = theme[key];
+    if (!isOptionObject(axis)) continue;
+    for (const part of AXIS_PARTS) axis[part] = { ...(isOptionObject(axis[part]) ? axis[part] : {}), ...axisText };
+  }
+}
 
 const zoomRange = ({ start, end, startValue, endValue }: ZoomRange): ZoomRange => ({ start, end, startValue, endValue });
 
-function redrawTheme(instance: ECharts, next: EChartsCoreOption): void {
+function redrawTheme(instance: ECharts, next: EChartsCoreOption, axisText: AxisText): void {
   const zooms: { model: LiveDataZoom; option: ZoomRange; settled: ZoomRange; mode: LiveDataZoom['_rangePropMode'] }[] = [];
-  (instance as unknown as ModelAccess).getModel?.().eachComponent('dataZoom', model => {
-    zooms.push({ model, option: zoomRange(model.option), settled: zoomRange(model.settledOption), mode: [...model._rangePropMode] });
+  const model = (instance as unknown as ModelAccess).getModel?.();
+  model?.eachComponent('dataZoom', zoom => {
+    zooms.push({ model: zoom, option: zoomRange(zoom.option), settled: zoomRange(zoom.settledOption), mode: [...zoom._rangePropMode] });
   });
+  // Every live axis takes the new text first, an axis a branch built included; the patch below then replays the base's and the
+  // active branches' explicit typography over it in the engine's own order.
+  for (const key of AXIS_KEYS) {
+    model?.eachComponent(key, axis => {
+      for (const part of AXIS_PARTS) if (isOptionObject(axis.option[part])) Object.assign(axis.option[part], axisText);
+    });
+  }
   // ECharts merges active media and re-derives the zoom mode synchronously. Restore the public bounds
   // for immediate reads and the settled bounds and mode for the dataZoom processor on the next frame.
   instance.setOption(themeTypographyPatch(next), { silent: true, lazyUpdate: true });
@@ -303,7 +286,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!el.current) return;
     let instance: ECharts;
     try {
-      instance = echarts.init(el.current, CHART_ECHARTS_GEOMETRY, { renderer: 'canvas' });
+      instance = echarts.init(el.current, chartEChartsTheme(el.current), { renderer: 'canvas' });
     } catch (cause) {
       reportChartUnavailable(cause);
       setUnavailable(true);
@@ -336,7 +319,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   useEffect(() => {
     const instance = chart.current;
     if (!instance || !el.current) return;
-    const merged = applyChartTypography({ textStyle: baseTextStyle, animationDuration: 120, useUTC: true, ...option }, el.current);
+    const axisText = chartAxisTextStyle(el.current);
+    refreshThemeAxisText(instance, axisText);
+    const merged = applyChartTypography({ textStyle: baseTextStyle, animationDuration: 120, useUTC: true, ...option }, el.current, axisText);
     // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
     // callback) stands, in the one tooltip object or in each entry of a tooltip array; only an entry without one moves to the host.
     if (merged.tooltip !== undefined) {
@@ -358,7 +343,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const previous = applied.current;
     if (previous !== null && previous.source === option) {
       // A theme redraw sends axis typography, including any axis formatter skipped on an equal drawing.
-      redrawTheme(instance, next);
+      redrawTheme(instance, next, axisText);
       applied.current = { source: option, resolved: next, callbacks: previous.callbacks === option ? option : undefined, lang };
       return;
     }

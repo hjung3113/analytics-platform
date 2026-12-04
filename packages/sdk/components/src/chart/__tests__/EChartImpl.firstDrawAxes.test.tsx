@@ -1,4 +1,4 @@
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { BarChart } from 'echarts/charts';
 import { GridComponent } from 'echarts/components';
@@ -100,6 +100,56 @@ describe('EChartImpl first draw gives SDK axis typography only to axes a media b
     }, 'first-draw-subtype');
 
     expect(axes(chart, 'yAxis').map(axis => [axis.id, axis.axisLabel.fontSize])).toEqual([['1', 13]]);
+  });
+
+  it('keeps an earlier active branch\'s explicit font on the axis it rebuilt when a later branch repeats the type', () => {
+    const chart = mount({
+      baseOption: { xAxis: { type: 'category', data: ['a', 'b'] }, yAxis: { id: 'v', type: 'value' }, series: [{ type: 'bar', data: [1, 2] }] },
+      media: [
+        { query: { minWidth: 1 }, option: { yAxis: { id: 'v', type: 'log', axisLabel: { fontSize: 20 } } } },
+        { query: { maxWidth: 400 }, option: { yAxis: { id: 'v', type: 'log' } } },
+      ],
+    }, 'first-draw-repeated-type');
+
+    expect(axes(chart, 'yAxis').map(axis => axis.axisLabel.fontSize)).toEqual([20]);
+  });
+
+  it('keeps an explicit font on a rebuilt axis when a resize applies a later branch that repeats the type', () => {
+    const chart = mount({
+      baseOption: { xAxis: { type: 'category', data: ['a', 'b'] }, yAxis: { id: 'v', type: 'value' }, series: [{ type: 'bar', data: [1, 2] }] },
+      media: [
+        { query: { maxWidth: 320 }, option: { yAxis: { id: 'v', type: 'log', axisLabel: { fontSize: 20 } } } },
+        { query: { minWidth: 321 }, option: { yAxis: { id: 'v', type: 'log' } } },
+      ],
+    }, 'first-draw-resize-repeated-type');
+    act(() => chart.resize({ width: 400 }));
+
+    expect(axes(chart, 'yAxis').map(axis => axis.axisLabel.fontSize)).toEqual([20]);
+  });
+
+  it('keeps an earlier branch\'s explicit font on an axis it added when a later branch patches that axis', () => {
+    // Both branches are active; the second, declared later, patches the axis the first one added.
+    const chart = mount({
+      ...chartOption([{ id: 'left', type: 'value' }], []),
+      media: [
+        { query: ACTIVE, option: { yAxis: [{ id: 'right', type: 'value', axisLabel: { fontSize: 20 } }] } },
+        { query: ACTIVE, option: { yAxis: [{ id: 'right', position: 'right' }] } },
+      ],
+    }, 'first-draw-later-patch');
+
+    expect(axes(chart, 'yAxis').map(axis => [axis.id, axis.axisLabel.fontSize])).toEqual([['left', 13], ['right', 20]]);
+  });
+
+  it('gives the SDK font to the axis a later branch adds after an earlier branch renamed the axis it names', () => {
+    const chart = mount({
+      ...chartOption([{ name: 'Left', type: 'value' }, { id: 'r', name: 'Right', type: 'value', axisLabel: { fontSize: 20 } }], []),
+      media: [
+        { query: ACTIVE, option: { yAxis: [{ id: 'r', name: 'Renamed' }] } },
+        { query: ACTIVE, option: { yAxis: [{}, {}, { name: 'Right', type: 'value' }] } },
+      ],
+    }, 'first-draw-renamed');
+
+    expect(axes(chart, 'yAxis').map(axis => [axis.name, axis.axisLabel.fontSize])).toEqual([['Left', 13], ['Renamed', 20], ['Right', 13]]);
   });
 
   it('still draws when an inactive branch repeats an id the engine would reject on applying it', () => {
