@@ -1,11 +1,11 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type PlatformAdapter, type SavedViewSupport } from '@ap/contracts';
 import { useHostPlatform, useLeaveRequest, useSavedViews } from '../../host';
 import { readHistoryIdx } from '../../platform/navigationGuard';
-import { createRegistry, I18nProvider, PlatformProvider, useUnsavedGuard } from '../../index';
+import { createRegistry, I18nProvider, PlatformProvider, useSavedViewSupport, useUnsavedGuard } from '../../index';
 import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView, testSession, testSpace, ToastProbe, useTestSavedViewTableSlots } from '../../testing';
 
 const deadline = 3000;
@@ -13,13 +13,13 @@ const beforeDeadline = 2900;
 const period = { from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' };
 const label = { ko: '조회', en: 'Query' };
 const support: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys: ['filter'] };
-const registry = (legacy: boolean) => createRegistry({
+const registry = ({ legacy, registered }: { legacy: boolean; registered: boolean }) => createRegistry({
   spaces: [testSpace()],
   groups: [{ id: groupId('overview'), space: spaceId('mars'), label, icon: House }],
   menus: [{
     id: 'home', path: '/', group: groupId('overview'), primary: true, label, description: label, icon: House,
     permission: 'platform:view', requiresScope: false, context: { ...noContext, time: 'apply' },
-    pageType: 'analysis', pageKeys: ['filter'], savedViewSupport: support,
+    pageType: 'analysis', pageKeys: ['filter'], savedViews: registered ? 'screen' : undefined, savedViewSupport: registered ? undefined : support,
     features: { export: false, savedView: true, annotate: false, compare: false, board: false },
     query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: legacy },
   }],
@@ -34,18 +34,19 @@ function deferred() {
   return { promise, release };
 }
 
-type Event = 'id' | 'null' | 'reject' | 'view' | 'deadline' | 'scope-deadline' | 'expand' | 'collapse' | 'arrive' | 'pick' | 'confirm' | 'notice' | 'valid' | 'failed' | 'retry';
-type Arrival = 'bare' | 'explicit' | 'legacy' | 'scoped';
+type Event = 'id' | 'null' | 'reject' | 'view' | 'deadline' | 'scope-deadline' | 'expand' | 'collapse' | 'arrive' | 'pick' | 'confirm' | 'notice' | 'valid' | 'failed' | 'retry' | 'deadline>arrive' | 'redeclare';
+type Arrival = 'bare' | 'explicit' | 'legacy' | 'scoped' | 'bare-legacy' | 'registered';
 type Observation = { replaces: number; pushes: number; toasts: number; selected: string | null; slots: number };
 
 function reference(arrival: Arrival, events: readonly Event[]): Observation {
   const result: Observation = { replaces: Number(arrival === 'legacy'), pushes: 0, toasts: 0, selected: null, slots: 0 };
-  let pending = arrival === 'bare';
+  let pending = arrival === 'bare' || arrival === 'bare-legacy' || arrival === 'registered';
   let scopeFailed = false;
   let idReady = false;
   let viewReady = false;
   let held = false;
-  let originalDeadlineApplies = arrival === 'bare';
+  let originalDeadlineApplies = pending;
+  let declaration = 1;
   for (const event of events) {
     switch (event) {
       case 'valid': pending = arrival === 'scoped' && !scopeFailed; break;
@@ -55,7 +56,19 @@ function reference(arrival: Arrival, events: readonly Event[]): Observation {
       case 'view': viewReady = true; break;
       case 'expand':
       case 'collapse': result.replaces += 1; break;
-      case 'arrive': result.pushes += 1; pending = false; break;
+      case 'deadline>arrive':
+        if (pending) result.toasts += 1;
+        // Both actions occur before the next render.
+        result.pushes += 1;
+        if (pending && arrival === 'bare-legacy') result.replaces += 1;
+        pending = false;
+        break;
+      case 'arrive':
+        result.pushes += 1;
+        if (pending && arrival === 'bare-legacy') result.replaces += 1;
+        pending = false;
+        break;
+      case 'redeclare': declaration = 2; break;
       case 'pick': held = true; break;
       case 'confirm':
         if (held) { result.pushes += 1; result.selected = 'picked'; result.slots += 1; pending = false; }
@@ -82,8 +95,10 @@ function reference(arrival: Arrival, events: readonly Event[]): Observation {
     if (pending && !held && idReady && viewReady) {
       pending = false;
       result.replaces += 1;
-      result.selected = 'personal';
-      result.slots += 1;
+      if (declaration === 1) {
+        result.selected = 'personal';
+        result.slots += 1;
+      }
     }
   }
   return result;
@@ -122,6 +137,14 @@ const scenarios: [Arrival, Event[]][] = [
   ['bare', ['id', 'pick', 'view', 'confirm', 'deadline']],
   ['bare', ['id', 'pick', 'deadline', 'confirm', 'view']],
   ['scoped', ['valid', 'id', 'deadline', 'scope-deadline', 'view']],
+  ['bare-legacy', ['deadline>arrive']],
+  ['bare-legacy', ['id', 'deadline>arrive', 'view']],
+  ['bare-legacy', ['deadline', 'arrive']],
+  ['bare-legacy', ['arrive', 'deadline']],
+  ['bare-legacy', ['null', 'arrive']],
+  ['registered', ['id', 'redeclare', 'view']],
+  ['registered', ['redeclare', 'id', 'view']],
+  ['registered', ['id', 'redeclare', 'deadline', 'view']],
 ];
 
 afterEach(() => {
@@ -133,8 +156,8 @@ afterEach(() => {
 it.each(scenarios)('matches the entry model for %s arrival and %j', async (arrival, events) => {
   vi.useFakeTimers();
   window.sessionStorage.clear();
-  const chosen = registry(arrival === 'legacy');
-  const search = chosen.canonicalHref({ bare: '/?v=1', explicit: '/?v=1&filter=linked', legacy: '/?v=1&filter=linked', scoped: '/?v=1&scopeId=MEM' }[arrival]);
+  const chosen = registry({ legacy: arrival === 'legacy' || arrival === 'bare-legacy', registered: arrival === 'registered' });
+  const search = chosen.canonicalHref({ bare: '/?v=1', 'bare-legacy': '/?v=1', registered: '/?v=1', explicit: '/?v=1&filter=linked', legacy: '/?v=1&filter=linked', scoped: '/?v=1&scopeId=MEM' }[arrival]);
   window.history.replaceState(null, '', search);
   // The canonical starting address is installed before the spies. During a push,
   // the Kernel can stamp position zero on the current entry without changing its address.
@@ -187,7 +210,21 @@ it.each(scenarios)('matches the entry model for %s arrival and %j', async (arriv
     return null;
   }
 
-  render(<I18nProvider><PlatformProvider registry={chosen} adapter={adapter} savedViews={store}><Probe /><ToastProbe /></PlatformProvider></I18nProvider>);
+  let redeclare = () => {};
+  function RegisterSupport({ declaration }: { declaration: SavedViewSupport }) {
+    useSavedViewSupport(declaration);
+    return null;
+  }
+  const replacement = { ...support, menuSchemaVersion: 2 };
+  function Registration() {
+    const [replaced, setReplaced] = useState(false);
+    useLayoutEffect(() => {
+      redeclare = () => setReplaced(true);
+    }, []);
+    return <><RegisterSupport declaration={support} />{replaced ? <RegisterSupport declaration={replacement} /> : null}</>;
+  }
+
+  render(<I18nProvider><PlatformProvider registry={chosen} adapter={adapter} savedViews={store}><Probe />{arrival === 'registered' ? <Registration /> : null}<ToastProbe /></PlatformProvider></I18nProvider>);
   await act(async () => {});
   await act(async () => vi.advanceTimersByTimeAsync(beforeDeadline));
   for (const [index, event] of events.entries()) {
@@ -199,6 +236,11 @@ it.each(scenarios)('matches the entry model for %s arrival and %j', async (arriv
         case 'scope-deadline': await vi.advanceTimersByTimeAsync(deadline); break;
         case 'expand': host.setDetailExpanded(true); break;
         case 'collapse': host.setDetailExpanded(false); break;
+        case 'deadline>arrive':
+          vi.advanceTimersByTime(deadline - beforeDeadline);
+          host.setPage({ filter: 'linked' });
+          break;
+        case 'redeclare': redeclare(); break;
         case 'arrive': host.setPage({ filter: 'linked' }); break;
         case 'pick': await views.select(picked.id); break;
         case 'confirm': leave?.confirm(); break;

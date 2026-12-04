@@ -261,7 +261,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const arrivalNotice = shareNotice?.gen === gen ? shareNotice.value : null;
   const pendingAddress = useMemo(() => pendingAddressFor(url), [pendingAddressFor, url]);
   const source: ScreenSource = { pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
-  const { screen, sidebarSpace, resolveEntryLink, entry, materializeDefault } = useScreenState(app, source);
+  const { screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault } = useScreenState(app, source);
   const { pathname, route, contractError, navigate, currentSpace } = screen;
   useEffect(() => {
     if (!addressState || !route || route.viaAlias || contractError || latestArrival.current !== arrival) return;
@@ -481,7 +481,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   return <MainBoundContext.Provider value={mainBound}><ScreenContext.Provider value={screen}>
     <ShareArrivalContext.Provider value={shareArrival}>
       <SavedViewTraversalContext.Provider value={traversal}>
-        <MyMenuPickContext.Provider value={myMenus}><ScreenSavedViews entry={entry} materialize={materializeDefault}>{children}</ScreenSavedViews></MyMenuPickContext.Provider>
+        <MyMenuPickContext.Provider value={myMenus}><ScreenSavedViews entry={entry} entryKey={entryKey} materialize={materializeDefault}>{children}</ScreenSavedViews></MyMenuPickContext.Provider>
       </SavedViewTraversalContext.Provider>
     </ShareArrivalContext.Provider>
   </ScreenContext.Provider></MainBoundContext.Provider>;

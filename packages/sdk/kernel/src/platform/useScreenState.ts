@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createAnalysisSelectionAvailability, subscribeToEmptyAvailability } from '../context/analysisSelectionAvailability';
 import { analysisSelectionParam, parseAnalysisSelection } from '../context/analysisSelectionCodec';
 import { NAVIGATION_URL_MAX_LENGTH } from '../context/shareLink';
@@ -18,8 +18,8 @@ import { drillValueLabel } from '../context/drillValueLabel';
 import { appliedQueryPolicy, defaultQueryPeriod, queryMissingRequired, useScreenDraft } from '../query/draft-state';
 import { SITE_BOUND_FIELDS } from '../context/siteBound';
 import { hasExplicitContext } from '../saved-view/restore';
-import { createEntryRunner, type EntryRunner } from '../saved-view/useSavedViews';
-import { canMaterializeEntryPeriod, decideEntry, waitsForSavedView, type EntryArrival, type EntryKey } from '../saved-view/entry-decision';
+import { createEntryRunner, type EntryRunner } from '../saved-view/entry-runner';
+import { classifyArrival, entryKeyForStage, sameArrivalState, type ArrivalInput, type ArrivalState, type EntryCandidate, type EntryKey } from '../saved-view/entry-decision';
 import { ADDRESS_STATE_KEY, buildQuery, carriesReturnTo, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, menuPermissions, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef, type UsageEvent } from '@ap/contracts';
 import type { DroppedSelection, HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
 import { makeStayId, takeNavigation, takePaneNavigation, type PaneUsageTrail, type AppValue, type CommitOptions, type PageWriteOptions, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
@@ -120,7 +120,7 @@ function registered(link: SelectionLinkResolution, menuId: string): RegisteredLi
  * usage stay. The main screen feeds it the browser URL; a board pane feeds it its own `PaneScreen` (ADR-0049), so
  * the same rules run per screen.
  */
-export function useScreenState(app: AppValue, source: ScreenSource): { screen: ScreenState; sidebarSpace: SpaceDef | null; resolveEntryLink: (menuId: string, options?: LinkOptions) => RegisteredLink; entry: EntryRunner; materializeDefault: (href: string) => boolean } {
+export function useScreenState(app: AppValue, source: ScreenSource): { screen: ScreenState; sidebarSpace: SpaceDef | null; resolveEntryLink: (menuId: string, options?: LinkOptions) => RegisteredLink; entry: EntryRunner; entryKey: EntryKey | null; materializeDefault: (href: string) => boolean } {
   const { registry, location, adapter, session, user, can, canOpen, toast, accessibleSpaces, defaultRangeTo, equipmentAxes, isCurrentGeneration, addressStateMode } = app.pub;
   const { enters, usageSessionId, userIdRef, usageNav } = app.internal;
   const { matchRoute, menuById, safeReturnTo } = registry;
@@ -511,36 +511,41 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   const autoApplyRoute = query?.mode === 'apply' && query.autoApplyDefault === true ? route : null;
   // Recovery keeps the original entry explicit even when its corrected address has no page keys.
   const explicitSavedViewEntry = settledNotice !== null || hasExplicitContext({ global, page: rawPage }, { includeReturnTo: autoApplyRoute !== null });
-  let candidate: EntryArrival['candidate'] = 'explicit';
+  let candidate: EntryCandidate = 'explicit';
   if (autoApplyRoute !== null && routeContractError === null && global.from === null && global.to === null) {
     if (!explicitSavedViewEntry) candidate = 'bare';
     else if (query?.mode === 'apply' && query.applyPeriodOnLegacyEntry === true) candidate = 'legacy';
   }
-  const [entry] = useState(createEntryRunner);
-  const snapshot = useSyncExternalStore(entry.subscribe, entry.get);
-  useEffect(() => (mode === 'main' ? app.internal.guard.onTraversal(() => entry.send({ type: 'traversal' })) : undefined), [app.internal.guard, mode, entry]);
-  useLayoutEffect(() => () => { entry.send({ type: 'activate', key: null }); }, [entry]);
+  const [traversal, setTraversal] = useState(0);
+  useEffect(() => (mode === 'main' ? app.internal.guard.onTraversal(() => setTraversal(n => n + 1)) : undefined), [app.internal.guard, mode]);
+  const [entry] = useState(() => createEntryRunner(app.internal.currentRevision));
+  const arrival = useMemo(() => ({ autoApplyRoute, appliedUrl, session }), [autoApplyRoute, appliedUrl, session]);
   const savedViewStore = app.pub.savedViewStore;
   const key = useMemo<EntryKey>(() => ({ path: pathname, route: autoApplyRoute, pane: paneId, address: appliedUrl, session, revision, scope: scopeView, store: savedViewStore }),
     [pathname, autoApplyRoute, paneId, appliedUrl, session, revision, scopeView, savedViewStore]);
   const admission = autoApplyRoute !== null && canOpen(autoApplyRoute.menu.id) ? 'allowed' : 'denied';
   const scopeFailed = scopeView.status !== 'valid' && scopeView.status !== 'validating' && scopeView.status !== 'none';
-  let verdict: EntryArrival['scope'] = 'checking';
+  let verdict: ArrivalInput['scope'] = 'checking';
   if (scopeFailed) verdict = 'failed';
   else if (scopeReady && scopeView.status !== 'validating') verdict = 'ready';
   const savedViews = routeMenu?.features.savedView === true && savedViewStore !== undefined && !source.myMenuArrival ? 'requested' : 'bypassed';
   const pathStatus = route?.viaAlias ? 'alias' : 'canonical';
-  const arrival = useMemo<EntryArrival>(() => ({ key, candidate, mode, admission, scope: verdict, savedViews, pathStatus }),
-    [key, candidate, mode, admission, verdict, savedViews, pathStatus]);
-  const arrivalEvent = { type: 'arrival', arrival } as const;
-  const decision = decideEntry(snapshot, arrivalEvent).state;
-  const currentRevision = app.internal.currentRevision;
-  // Make the committed input available to child layouts before publishing the transition.
-  useInsertionEffect(() => entry.stageArrival(arrival, () => {
-    const current = readAddress();
-    return current !== null && currentRevision() === key.revision && stripDetailExpansion(fullAddress(current)) === key.address;
-  }), [entry, arrival, readAddress, currentRevision, key]);
-  useLayoutEffect(() => { entry.publishArrival(); }, [entry, arrival]);
+  const settledKey = useSyncExternalStore(entry.subscribe, entry.settled);
+  const input: ArrivalInput = {
+    route: autoApplyRoute, pane: paneId, arrival, candidate, mode, admission, scope: verdict,
+    savedViews, pathStatus, traversal, settled: settledKey === key,
+  };
+  const [arrived, setArrived] = useState<ArrivalState>(() => ({
+    route: autoApplyRoute, pane: paneId, kind: candidate, waited: false, traversal, failed: null,
+  }));
+  const { state: arrivalState, stage } = classifyArrival(arrived, input);
+  if (!sameArrivalState(arrived, arrivalState)) setArrived(arrivalState);
+
+  const waitingForSavedView = stage === 'held' || stage === 'deciding';
+  const defaultPeriod = defaultQueryPeriod(route?.menu ?? null, defaultRangeTo);
+  const autoApplyingDefault = stage !== 'closed' && stage !== 'pane' && (defaultPeriod !== null || waitingForSavedView);
+  const canAutoApply = stage === 'pane' || stage === 'settled' || stage === 'period';
+  const entryKey = entryKeyForStage(stage, key);
   // Chart selections are applied immediately. Keep them out of the editable Apply draft and its history.
   const applyMode = routeMenu?.query?.mode === 'apply';
   const draftPage = useMemo(() => applyMode && chartChannels ? page.filter(([key]) => !chartChannels.has(key)) : page, [applyMode, page, chartChannels]);
@@ -550,11 +555,6 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     global, page: draftPage, extras: draftExtras, extraContextReset: chartKeys, defaultRangeTo, scope: scopeView, adapter, axes: equipmentAxes, can, invalid: routeContractError !== null || rejectedLevel >= 0, badDrillFormat,
     commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) });
   const materializeDefault = useCallback((href: string) => commitState(href, 'replace', { materialize: true }), [commitState]);
-  const first = decision.arrival;
-  const waitingForSavedView = waitsForSavedView(decision);
-  const defaultPeriod = defaultQueryPeriod(route?.menu ?? null, defaultRangeTo);
-  const autoApplyingDefault = (first?.eligibility === 'main-ready' || first?.eligibility === 'main-checking') && (defaultPeriod !== null || waitingForSavedView);
-  const canApplyEntryPeriod = canMaterializeEntryPeriod(decision);
 
   // Materialize the default period for time-applying menus (§6.3/§6.4: absolute from/to written into the address)
   // and the server-confirmed metric version in ONE replace computed from the same parsed snapshot. A pane's `onChange` is a
@@ -569,25 +569,21 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     if (!route || routeContractError) return;
     let next = global;
     const period = defaultQueryPeriod(route.menu, defaultRangeTo);
-    const mainEntryPeriod = mode === 'main' && route.menu.query?.mode === 'apply' && canApplyEntryPeriod;
-    const periodToApply = (route.menu.query?.mode !== 'apply' || first?.eligibility === 'pane' || mainEntryPeriod) && global.from === null ? period : null;
-    if (periodToApply) next = { ...next, ...periodToApply };
+    if ((route.menu.query?.mode !== 'apply' || canAutoApply) && global.from === null && period) next = { ...next, ...period };
     if (metricInit.phase === 'confirm') next = { ...next, metricVersion: metricInit.metricVersion };
     if (next === global && rejectedLevelKey === undefined) { proposed.current = null; return; }
     const target = pathname + buildQuery(next, page, extras);
-    const proposalKey = `${paneId}\0${url}\0${target}`;
-    if (proposed.current === proposalKey) return;
+    const key = `${paneId}\0${url}\0${target}`;
+    if (proposed.current === key) return;
     if (rejectedLevelKey !== undefined) {
       const current = readSameScreen();
       if (!current || fullAddress(current) !== url) return;
     }
-    proposed.current = proposalKey;
-    const committed = mainEntryPeriod && periodToApply
-      ? entry.send({ type: 'period-ready', key, href: target }, undefined, { materialize: materializeDefault })
-      : materializeDefault(target);
+    proposed.current = key;
+    const committed = materializeDefault(target);
     const landed = committed && rejectedLevelKey !== undefined ? readSameScreen() : null;
     if (landed && rejectedBasis) setBasisNotice({ revision, url: fullAddress(landed), paneId, notice: rejectedBasis });
-  }, [mode, paneId, search, route, routeContractError, global, metricInit, page, extras, pathname, url, commit, defaultRangeTo, canApplyEntryPeriod, first?.eligibility, materializeDefault, rejectedLevelKey, rejectedBasis, readSameScreen, revision, entry, key]);
+  }, [mode, paneId, search, route, routeContractError, global, metricInit, page, extras, pathname, url, commit, defaultRangeTo, canAutoApply, materializeDefault, rejectedLevelKey, rejectedBasis, readSameScreen, revision]);
 
   useLayoutEffect(() => {
     // A platform screen owns its arrival; an alias keeps the same request until its canonical screen mounts (ADR-0093).
@@ -735,5 +731,5 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     detailExpanded, setDetailExpanded, url: visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, contractError: routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin,
     currentSpace, scope: scopeView, scopeGeneration, scopeValidationId, retryScope, screenMode: mode, paneId, paneLabel, analysisSelectionAvailability, returnCarry: origin?.carried,
   }), [queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry, detailExpanded, setDetailExpanded, visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin, currentSpace, scopeView, scopeGeneration, scopeValidationId, retryScope, mode, paneId, paneLabel, analysisSelectionAvailability, origin]);
-  return { screen, sidebarSpace, resolveEntryLink, entry, materializeDefault };
+  return { screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault };
 }
