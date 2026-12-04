@@ -25,7 +25,9 @@ export function chartMarkFontSize(element?: Element) {
 /**
  * Chart mark, axis and grid defaults (#2725): the one home of their numbers. `CHART_ECHARTS_GEOMETRY` is the ECharts theme every
  * `EChart` starts from, so `AnalysisChart`, `AnalysisChartFrame`, `topNBar` and a consumer's own option get the same defaults; an
- * option value still wins. Colours stay in the option (`chartTheme()`), resolved per build, so a theme switch needs no re-init.
+ * option value still wins. Colours stay in the option (`chartTheme()`), resolved per build, so a theme switch needs no re-init. The one
+ * exception is axis label and axis name text (size, weight and `text-secondary` colour): `chartEChartsTheme` reads it from the element's
+ * tokens into the instance theme, `EChartImpl` rewrites it in place on a theme change, and an option value still wins per key (#3590).
  */
 export const CHART_MARKS = {
   barMaxWidth: 40,
@@ -132,27 +134,20 @@ const seriesTheme = {
   boxplot: { blur },
 };
 
-export const CHART_ECHARTS_GEOMETRY = {
-  ...seriesTheme,
-  categoryAxis: baseAxis,
-  timeAxis: baseAxis,
-  valueAxis,
-  logAxis: valueAxis,
-};
+/** One theme entry per axis type; ECharts picks the entry by the type of the axis model it builds. */
+const axisThemes = { categoryAxis: baseAxis, timeAxis: baseAxis, valueAxis, logAxis: valueAxis };
+export type ChartThemeAxisKey = keyof typeof axisThemes;
+export const CHART_THEME_AXIS_KEYS = Object.keys(axisThemes) as ChartThemeAxisKey[];
+
+export const CHART_ECHARTS_GEOMETRY = { ...seriesTheme, ...axisThemes };
 
 /** The ECharts theme of a chart drawn on `element`: the geometry plus the axis text its CSS tokens give. ECharts merges a theme axis
  * entry under every axis model it builds (a base axis, one a media branch adds or rebuilds by changing its type), so the consumer's
  * explicit axis typography still wins and no SDK code has to judge which axes are new (#3590). */
 export function chartEChartsTheme(element?: Element) {
   const axisText = chartAxisTextStyle(element);
-  const withText = (axis: object) => ({ ...axis, axisLabel: { ...axisText }, nameTextStyle: { ...axisText } });
-  return {
-    ...CHART_ECHARTS_GEOMETRY,
-    categoryAxis: withText(baseAxis),
-    timeAxis: withText(baseAxis),
-    valueAxis: withText(valueAxis),
-    logAxis: withText(valueAxis),
-  };
+  const axes = Object.fromEntries(CHART_THEME_AXIS_KEYS.map(key => [key, { ...axisThemes[key], axisLabel: { ...axisText }, nameTextStyle: { ...axisText } }]));
+  return { ...CHART_ECHARTS_GEOMETRY, ...axes };
 }
 
 // Default theme for the server-side SVG renderer and chart geometry tests.

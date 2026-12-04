@@ -11,7 +11,7 @@ import { DeclaredQueryPanelContext } from '../workspace/panelContext';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type EChartProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
-import { CHART_HEIGHTS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
+import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
@@ -78,7 +78,6 @@ function applyChartTypography(option: EChartsCoreOption, element: Element, axisT
 
 type AxisText = ReturnType<typeof chartAxisTextStyle>;
 const AXIS_PARTS = ['axisLabel', 'nameTextStyle'] as const;
-const THEME_AXIS_KEYS = ['categoryAxis', 'timeAxis', 'valueAxis', 'logAxis'] as const;
 
 /** The axis text defaults with the consumer's explicit values over them. */
 function axisTypography(axis: Record<string, unknown>, axisText: Record<string, unknown>) {
@@ -90,8 +89,8 @@ function axisTypography(axis: Record<string, unknown>, axisText: Record<string, 
 
 /** A theme-only redraw sends the base axes' typography (with any formatter), keyed by `id` or position, never by `name`, which a
  * branch may have renamed. A declared `media` rides along so ECharts itself applies base → active branches by id → name → index
- * (explicit branch styles win, a branch-added axis gets the new defaults) and its media backup holds the new theme for later
- * resizes; `redrawTheme` restores the live zoom that this replay resets. */
+ * (explicit branch styles win). The media backup keeps the branch declarations; the instance theme, refreshed in place, gives the new
+ * defaults to every axis the engine builds later. `redrawTheme` restores the live zoom that this replay resets. */
 function themeTypographyPatch(resolved: EChartsCoreOption): EChartsCoreOption {
   const base = (isOptionObject(resolved.baseOption) ? resolved.baseOption : resolved) as Record<string, unknown>;
   const patch: EChartsCoreOption = {};
@@ -120,7 +119,7 @@ type ModelAccess = {
 function refreshThemeAxisText(instance: ECharts, axisText: AxisText): void {
   const theme = (instance as unknown as ModelAccess).getModel?.()?.getTheme?.().option;
   if (!theme) return;
-  for (const key of THEME_AXIS_KEYS) {
+  for (const key of CHART_THEME_AXIS_KEYS) {
     const axis = theme[key];
     if (!isOptionObject(axis)) continue;
     for (const part of AXIS_PARTS) axis[part] = { ...(isOptionObject(axis[part]) ? axis[part] : {}), ...axisText };
@@ -260,6 +259,8 @@ type AppliedOption = {
   /** The option whose callbacks the engine holds. Absent after a patch mixes callbacks from two options. */
   callbacks?: EChartsCoreOption;
   lang: string;
+  /** The axis text (serialized) the instance theme and its axis models last took. */
+  axisText: string;
 };
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
@@ -320,6 +321,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const instance = chart.current;
     if (!instance || !el.current) return;
     const axisText = chartAxisTextStyle(el.current);
+    const axisTextKey = JSON.stringify(axisText);
     refreshThemeAxisText(instance, axisText);
     const merged = applyChartTypography({ textStyle: baseTextStyle, animationDuration: 120, useUTC: true, ...option }, el.current, axisText);
     // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
@@ -344,7 +346,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (previous !== null && previous.source === option) {
       // A theme redraw sends axis typography, including any axis formatter skipped on an equal drawing.
       redrawTheme(instance, next, axisText);
-      applied.current = { source: option, resolved: next, callbacks: previous.callbacks === option ? option : undefined, lang };
+      applied.current = { source: option, resolved: next, callbacks: previous.callbacks === option ? option : undefined, lang, axisText: axisTextKey };
       return;
     }
     const destinationChanged = previous !== null && tooltipDestinationChanged(previous.source, option);
@@ -352,16 +354,21 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       inDeclaredPanel && previous !== null && previous.lang === lang
       && sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))
     ) {
+      // An equal drawing can still meet new tokens: an axis the engine built from the theme (one a media branch adds) holds its own
+      // copy of the old text, so both exits below take the theme patch first.
+      const themeChanged = previous.axisText !== axisTextKey;
       if (!destinationChanged) {
-        applied.current = { ...previous, source: option, resolved: next };
+        if (themeChanged) redrawTheme(instance, next, axisText);
+        applied.current = { ...previous, source: option, resolved: next, axisText: axisTextKey };
         return;
       }
       if (
         previous.callbacks !== undefined && rootTooltipIsWhole(next)
         && sameDrawing(withOnlyTooltipAxisPointers(previous.callbacks), withOnlyTooltipAxisPointers(option), { compareFunctions: true })
       ) {
+        if (themeChanged) redrawTheme(instance, next, axisText);
         moveTooltip(instance, next.tooltip);
-        applied.current = { source: option, resolved: next, callbacks: option, lang };
+        applied.current = { source: option, resolved: next, callbacks: option, lang, axisText: axisTextKey };
         return;
       }
     }
@@ -386,7 +393,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         return;
       }
     } else instance.setOption(next, mode);
-    applied.current = { source: option, resolved: next, callbacks: option, lang };
+    applied.current = { source: option, resolved: next, callbacks: option, lang, axisText: axisTextKey };
   }, [option, themeRevision, inDeclaredPanel, lang]);
 
   // Handlers are read through `events` at call time; only a changed set of event names rebinds.

@@ -173,7 +173,7 @@ Source · Updated · Coverage
 
 ### 마크·축·격자 기본값 (Decided, #2725)
 
-`EChart`는 모든 차트를 SDK의 ECharts 테마(`chartMarks.ts`의 `CHART_MARKS`·`CHART_ECHARTS_THEME`) 위에 그린다. 그래서 `AnalysisChart`·`AnalysisChartFrame`·`topNBar`와 소비자가 직접 만든 옵션이 같은 기본값을 받고, 옵션에 적은 값이 이긴다. 색은 테마가 아니라 옵션(`chartTheme()`)이 토큰에서 읽는다.
+`EChart`는 모든 차트를 SDK의 ECharts 테마(`chartMarks.ts`의 `CHART_MARKS`·`CHART_ECHARTS_THEME`) 위에 그린다. 그래서 `AnalysisChart`·`AnalysisChartFrame`·`topNBar`와 소비자가 직접 만든 옵션이 같은 기본값을 받고, 옵션에 적은 값이 이긴다. 색은 테마가 아니라 옵션(`chartTheme()`)이 토큰에서 읽는다. 예외는 축 라벨·축 이름 글자(크기·굵기·`text-secondary` 색)다: 차트 요소의 토큰에서 읽어 인스턴스 테마에 넣고 테마가 바뀌면 그 자리에서 고쳐 써서, media 분기가 더하거나 다시 만든 축도 받는다. 옵션에 적은 값이 키마다 이긴다(#3590).
 
 - 글자: 차트 기본·축 라벨·축 이름 12px. 마크 안 값 라벨만 더 작다.
 - 격자: 값 축에만 1px 실선(`chart-grid`). 범주·시간 축에는 없다(히트맵 칸 경계는 예외). 산점도는 두 값 축 모두 격자. 오른쪽 값 축은 격자를 그리지 않는다.

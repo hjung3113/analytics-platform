@@ -6,6 +6,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import type { ECharts } from 'echarts/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import EChartImpl from '../EChartImpl';
+import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
 echarts.use([BarChart, DataZoomComponent, GridComponent, SVGRenderer]);
 
@@ -148,6 +149,48 @@ describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-358
       expect(axes(chart, 'yAxis').map(axis => [axis.id, axis.axisLabel.fontSize, axis.nameTextStyle.fontSize])).toEqual([['left', 14, 14], ['right', 14, 14]]);
     } finally {
       unmount();
+    }
+  });
+
+  // #3590: in a declared panel an equal new option takes one of the equal-drawing exits (nothing else, or only the tooltip moves). An axis
+  // the engine built from the theme keeps its own copy of the old text, so a theme change must still reach it when the parent hands over
+  // a fresh, equal option in the same render.
+  it.each([
+    { exit: 'the equal drawing', move: false },
+    { exit: 'the tooltip move', move: true },
+  ])('gives a branch-added axis the new defaults when an equal new option takes $exit exit at the theme change', async ({ move }) => {
+    const text = { fontSize: 11, fontWeight: 400, color: 'blue' };
+    const hosts = [document.createElement('div'), document.createElement('div')];
+    hosts.forEach(host => document.body.append(host));
+    const makeOption = (host: HTMLElement) => ({
+      xAxis: [{ id: 'bottom', type: 'category', data: ['a', 'b'], axisLabel: { ...text }, nameTextStyle: { ...text } }],
+      yAxis: [{ id: 'left', type: 'value', axisLabel: { ...text }, nameTextStyle: { ...text } }],
+      dataZoom: [{ type: 'inside', start: 0, end: 100 }],
+      tooltip: { trigger: 'axis', appendTo: host },
+      series: [{ type: 'bar', data: [1, 2] }],
+      media: [{ query: { minWidth: 1 }, option: { yAxis: [{ id: 'left' }, { id: 'right', type: 'value', position: 'right' }] } }],
+    });
+    const tree = (option: Record<string, unknown>) => <><style>{THEME_STYLE}</style>
+      <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}><EChartImpl option={option} ariaLabel="theme-zoom-equal-option" /></DeclaredQueryPanelContext.Provider>
+    </>;
+    const { rerender, getByRole, unmount } = render(tree(makeOption(hosts[0]!)));
+    const chart = echarts.getInstanceByDom(getByRole('img'))!;
+    expect(axes(chart, 'yAxis').map(axis => [axis.id, axis.axisLabel.fontSize])).toEqual([['left', 11], ['right', 12]]);
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
+    const root = document.documentElement;
+    try {
+      await act(async () => {
+        root.setAttribute('data-theme', 'theme-zoom-test');
+        rerender(tree(makeOption(hosts[move ? 1 : 0]!)));
+      });
+      await act(async () => { await new Promise(requestAnimationFrame); });
+      expect(axes(chart, 'yAxis').map(axis => [axis.id, axis.axisLabel.fontSize, axis.nameTextStyle.fontSize])).toEqual([['left', 11, 11], ['right', 14, 14]]);
+      expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
+      expect((chart.getOption().tooltip as { appendTo?: unknown }[])[0]!.appendTo).toBe(hosts[move ? 1 : 0]);
+    } finally {
+      root.removeAttribute('data-theme');
+      unmount();
+      hosts.forEach(host => host.remove());
     }
   });
 
