@@ -1,0 +1,118 @@
+import type { ReactNode } from 'react';
+import { wallClockEpochMs } from '@ap/contracts';
+import type { useI18n, useMessages } from '@ap/kernel';
+import { Button, cn } from '@ap/ui';
+import type { COMPONENTS_MESSAGES } from '../messages';
+import { releaseFocusLater } from '../state/releaseFocusLater';
+import type { AnalysisChartFrameProps, ChartPoint, ChartSeries } from './AnalysisChartFrame';
+import { boundText, type BoundProjection } from './chartBounds';
+import type { SeriesExtremes } from './chartLanes';
+import type { ChartRowGroups } from './chartRowGroups';
+import { statusText, type ChartStatus } from './chartStatus';
+import type { AnnotationEditor } from './useAnnotationEditor';
+import type { Selection, useChartRange } from './useChartRange';
+
+export function FrameSummary({
+  summaryFocusable, quietSummary, compactChrome, quietRest, preview, drawnActive, labelOf, rowGroups,
+  statusEnabled, selectedPoint, allSeries, resolvedStatus, bounds, previousIds, format, selectedSeries,
+  equalIds, allEqualText, selectedExtremes, fmtOf, unitOf, selection, xType, fmt, selectionCounts, nextAnalysis,
+  rangeEditorOpen, quickRanges, annotateRange, applyRange, extraSelectionActions, clearSelection, clipNotice,
+  confirmPeriod, canAnnotate, editor, annotationAlert, omittedAnnotations, priorResult, t, m,
+}: {
+  summaryFocusable: boolean;
+  quietSummary: boolean;
+  compactChrome: boolean;
+  quietRest: boolean;
+  preview: Selection | null;
+  drawnActive: string | null;
+  labelOf: (x: string) => string;
+  rowGroups: ChartRowGroups | undefined;
+  statusEnabled: boolean;
+  selectedPoint: ChartPoint | undefined;
+  allSeries: ChartSeries[];
+  resolvedStatus: (point: ChartPoint) => ChartStatus | undefined;
+  bounds: BoundProjection | undefined;
+  previousIds: Set<string>;
+  format: (value: number) => string;
+  selectedSeries: ChartSeries | undefined;
+  equalIds: Set<string> | undefined;
+  allEqualText: string;
+  selectedExtremes: SeriesExtremes | undefined;
+  fmtOf: (series: ChartSeries) => (value: number) => string;
+  unitOf: (series: ChartSeries) => string;
+  selection: Selection | null;
+  fmt: (value: string) => string;
+  xType: NonNullable<AnalysisChartFrameProps['xType']>;
+  selectionCounts: readonly { s: ChartSeries; n: number; avg: number | null; max: number | null }[];
+  nextAnalysis: boolean | undefined;
+  rangeEditorOpen: boolean;
+  quickRanges: ReactNode;
+  annotateRange: ReactNode;
+  applyRange: ReactNode;
+  extraSelectionActions: ReactNode;
+  clearSelection: ReactNode;
+  clipNotice: ReturnType<typeof useChartRange>['state']['clipNotice'];
+  confirmPeriod: ReactNode;
+  canAnnotate: boolean;
+  editor: AnnotationEditor;
+  annotationAlert: boolean;
+  omittedAnnotations: number;
+  priorResult: boolean;
+  t: ReturnType<typeof useI18n>['t'];
+  m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
+}) {
+  const { note, closeEditor, annotations } = editor;
+  return <section tabIndex={summaryFocusable ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} aria-live="polite" className={cn(
+    !quietSummary && (compactChrome ? 'shrink-0 overflow-y-auto px-2 text-xs' : 'mx-4 mb-3 shrink-0 rounded-md bg-surface-sunken px-3 text-xs'),
+    quietSummary && (quietRest ? 'sr-only' : 'mx-2 mb-1 shrink-0 overflow-y-auto px-2 text-xs'),
+    compactChrome && note === null && !preview && 'max-h-16',
+    'break-keep',
+  )}>
+    {drawnActive !== null && <p className={quietSummary ? 'sr-only' : 'mb-1 font-semibold'}>{m('chartActiveRow')}: {labelOf(drawnActive)}</p>}
+    {(rowGroups || statusEnabled) && selectedPoint && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{labelOf(selectedPoint.x)} · {allSeries.find(s => s.id === selectedPoint.seriesId)?.name}{resolvedStatus(selectedPoint) ? `: ${statusText(resolvedStatus(selectedPoint))}` : ''}</p>}
+    {bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) && boundText(bounds, selectedPoint.x, format) && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{m('chartCurrentBounds', { bounds: boundText(bounds, selectedPoint.x, format) })}</p>}
+    {selectedSeries && equalIds?.has(selectedSeries.id) && <p className="mb-1 tabular">{selectedSeries.name}: {allEqualText}</p>}
+    {selectedSeries && selectedExtremes && <p className="mb-1 tabular">
+      {selectedSeries.name}: {m('chartMin')} {selectedExtremes.min.x} {fmtOf(selectedSeries)(selectedExtremes.min.value)} · {m('chartMax')} {selectedExtremes.max.x} {fmtOf(selectedSeries)(selectedExtremes.max.value)} {unitOf(selectedSeries)}
+    </p>}
+    {selection && <div data-reveal-x className="flex items-start gap-2 py-0.5">
+      {/* Range and per-series stats wrap inside this column (stats move to a second line) so the actions keep their place and the row never scrolls sideways. */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-1">
+        <span className="whitespace-nowrap font-semibold tabular">{t('selectedRange')}: {xType === 'time' ? `${fmt(selection.from)} – ${fmt(selection.to)}` : `${labelOf(selection.from)} – ${labelOf(selection.to)}`}</span>
+        {selectionCounts.map(c => <span key={c.s.id} className="whitespace-nowrap tabular text-text-secondary">{c.s.name}: n={c.n}{c.avg !== null && ` · avg ${fmtOf(c.s)(c.avg)} · max ${fmtOf(c.s)(c.max!)}`} {unitOf(c.s)}</span>)}
+        {selectionCounts.length > 0 && selectionCounts.every(c => c.n === 0) && <span className="text-text-secondary">{m('chartNoValuesInRange')}</span>}
+      </div>
+      {!nextAnalysis && <div className="ms-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
+        {!rangeEditorOpen && quickRanges}{annotateRange}{applyRange}{extraSelectionActions}{clearSelection}
+      </div>}
+    </div>}
+    {clipNotice && <p className="mt-1 text-text-secondary">{m(clipNotice === 'partial' ? 'chartCutPreviousPeriod' : 'chartOnlyPreviousPeriod')}</p>}
+    {!nextAnalysis && confirmPeriod}
+    {canAnnotate && note !== null && selection && <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); void editor.saveNote(selection); }}>
+      <input autoFocus aria-label={m('chartAnnotationLabel')} value={note} onChange={e => editor.setNote(e.target.value)} placeholder={m('chartAnnotationPlaceholder')} className="h-7 min-w-64 flex-1 rounded-md border border-border-control bg-surface-card px-2" />
+      <Button size="toolbar" type="submit" disabled={editor.saving}>{m('chartSave')}</Button>
+      <Button size="toolbar" type="button" variant="ghost" onClick={closeEditor}>{t('cancel')}</Button>
+    </form>}
+    {annotationAlert && <p role="alert" className="mt-2 flex items-center gap-2 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary">
+      {m('chartAnnotationsLoadError')}
+      <Button size="toolbar" variant="ghost" onClick={editor.refetch}>{t('retry')}</Button>
+    </p>}
+    {omittedAnnotations > 0 && <p className="mt-2 text-tiny text-text-secondary">{m('chartAnnotationsOmitted', { count: omittedAnnotations })}</p>}
+    {annotations.length > 0 && <ul className="mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary">
+      {annotations.map(a => <li key={a.id} className="tabular flex flex-wrap items-center gap-x-1"><span className="mr-1 inline-block size-2 rounded-xs bg-chart-series-3/60 align-middle" aria-hidden />{xType === 'time' && wallClockEpochMs(a.from) !== null && wallClockEpochMs(a.to) !== null ? `${a.from.replace('T', ' ').slice(0, 16)}–${a.to.replace('T', ' ').slice(0, 16)}` : `${a.from}–${a.to}`}: {a.text}
+        {!priorResult && a.mine && (editor.pendingDelete === a.id
+          ? <div role="group" aria-label={m('chartAnnotationDeleteConfirmGroup', { text: a.text })} className="ml-2 inline-flex items-center gap-1" onFocus={() => { editor.focusOnConfirm.current = true; }} onBlur={e => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            // Removing the focused button also fires focusout (relatedTarget null, activeElement body) while the row is still attached; judge after the commit: a row that is gone keeps ownership.
+            const group = e.currentTarget;
+            releaseFocusLater(group, () => { editor.focusOnConfirm.current = false; });
+          }}>
+            <span>{m('chartAnnotationDeletePrompt')}</span>
+            <Button size="toolbar" variant="destructive" autoFocus aria-disabled={editor.deleting} onClick={() => void editor.deleteNote(a.id)}>{m('chartAnnotationDeleteConfirm')}</Button>
+            <Button size="toolbar" variant="ghost" aria-disabled={editor.deleting} onClick={() => editor.cancelConfirm(a.id)}>{t('cancel')}</Button>
+          </div>
+          : <Button ref={el => { if (el) editor.deleteButtons.current.set(a.id, el); else editor.deleteButtons.current.delete(a.id); }} size="toolbar" variant="ghost" className="ml-2" aria-label={m('chartAnnotationDeleteLabel', { text: a.text })} onClick={() => editor.startDelete(a.id)}>{m('chartDelete')}</Button>)}
+      </li>)}
+    </ul>}
+  </section>;
+}
