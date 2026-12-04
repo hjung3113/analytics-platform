@@ -35,6 +35,7 @@ type PageRequest<T> = {
 type SettledPage<T> = {
   request: PageRequest<T>;
   response: ApiResponse<GroupedPageResult<T>>;
+  fromKeptDuringRender?: true;
 };
 
 function pageError(error: unknown, correlationId: string): ApiResponse<never> {
@@ -132,7 +133,7 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   const cached = cacheKey !== undefined && needsAnswer ? kept.read<Kept>(keptKey) : undefined;
   if (cached) {
     // Keep the exact page displayed now so a subsequent cache miss can retain it during refresh.
-    current = { request, response: cached };
+    current = { request, response: cached, fromKeptDuringRender: true };
     setSettled(current);
   }
   const { shown, shownPage, loading, data, pageCount, success, outOfRange } = pageView(request, current, pageSize);
@@ -141,12 +142,13 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
     if (cacheKey !== undefined) kept.drop(['table', cacheKey], ['table', cacheKey, dataVersion]);
   }, [kept, cacheKey, dataVersion]);
   useEffect(() => {
+    if (!loadPage) return;
     // The committed request already accepted this answer, even if the cache entry has since expired.
-    if (!loadPage || !loading) return;
+    if (current?.request === request && current.fromKeptDuringRender) return;
     const hit = cacheKey !== undefined ? kept.read<Kept>(keptKey) : undefined;
     if (hit) {
       // A different table can publish an answer between this render and the load effect.
-      setSettled({ request, response: hit });
+      if (loading) setSettled({ request, response: hit });
       return;
     }
     const controller = new AbortController();
@@ -168,18 +170,23 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
   }, [request, remote]);
 
   if (!urlState && !loading && outOfRange) setPage(pageCount - 1);
-  // A replacement local reader can settle under the same key. Notify once while that key
-  // and target stay out of range, and let a later visit start a new episode.
-  const clampNotice = useRef<{ key: string; pageCount: number } | null>(null);
+  // A replacement local reader belongs to the same clamp episode. Each remote answer can notify.
+  const localClamp = useRef<{ key: string; pageCount: number } | null>(null);
+  const remoteClamp = useRef<SettledPage<T> | null>(null);
   useEffect(() => {
-    if (!urlState || loading || !outOfRange) {
-      clampNotice.current = null;
-      return;
+    const local = current?.request.read !== undefined;
+    if (!local || !urlState || loading || !outOfRange) localClamp.current = null;
+    if (!urlState || loading || !outOfRange || current === null) return;
+    if (local) {
+      const { key } = current.request;
+      if (localClamp.current?.key === key && localClamp.current.pageCount === pageCount) return;
+      localClamp.current = { key, pageCount };
+    } else {
+      if (remoteClamp.current === current) return;
+      remoteClamp.current = current;
     }
-    if (clampNotice.current?.key === request.key && clampNotice.current.pageCount === pageCount) return;
-    clampNotice.current = { key: request.key, pageCount };
     urlState.onChange({ sorting: activeSorting, page: pageCount === 1 ? null : pageCount }, 'clamp');
-  }, [loading, outOfRange, request.key, pageCount, activeSorting, urlState]);
+  }, [loading, outOfRange, current, pageCount, activeSorting, urlState]);
 
   return { contextIdentity, setPage, retry, effectivePage, shown, shownPage, loading, data, pageCount, success, outOfRange };
 }

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useLayoutEffect, useState } from 'react';
+import { Activity, useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
@@ -158,6 +158,54 @@ describe('PlatformDataTable cacheKey (#2380)', () => {
     expect(loads).toHaveLength(3);
     vi.restoreAllMocks();
   });
+});
+
+it('clamps for both a kept answer and its own in-flight answer for the same page', async () => {
+  const answers: Partial<Record<Tab, (response: ReturnType<typeof ok>) => void>> = {};
+  const loader = (tab: Tab): TableLoadPage<Row> => () => new Promise(resolve => { answers[tab] = resolve; });
+  const loadA = loader('a');
+  const loadB = loader('b');
+  const onChange = vi.fn();
+  const urlA = { page: 9, sorting: [], onChange };
+  const urlB = { page: 9, sorting: [], onChange: vi.fn() };
+  const props = { columns, getRowId: (row: Row) => row.id, pageSize: 20, height: 200, cacheKey: 'shared-clamp' };
+  const adapter = testAdapter({ session: () => session });
+  const fixture = (titleA: string) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <PlatformDataTable {...props} title={titleA} ariaLabel="table a" preferenceKey="clamp-a" loadPage={loadA} urlState={urlA} />
+    <PlatformDataTable {...props} title="B" ariaLabel="table b" preferenceKey="clamp-b" loadPage={loadB} urlState={urlB} />
+  </PlatformProvider></I18nProvider>;
+
+  const view = render(fixture('A'));
+  await act(async () => { answers.b!(ok('b', 1, 54)); });
+  expect(onChange).not.toHaveBeenCalled();
+  view.rerender(fixture('A renamed'));
+  const clamp = [{ sorting: [], page: 3 }, 'clamp'];
+  expect(onChange.mock.calls).toEqual([clamp]);
+
+  await act(async () => { answers.a!(ok('a', 1, 54)); });
+  expect(onChange.mock.calls).toEqual([clamp, clamp]);
+});
+
+it('refetches an uncached page when Activity reconnects the load effect', async () => {
+  const loadPage = vi.fn<TableLoadPage<Row>>()
+    .mockResolvedValueOnce(ok('a', 1))
+    .mockResolvedValueOnce(ok('a', 2));
+  const adapter = testAdapter({ session: () => session });
+  const fixture = (mode: 'visible' | 'hidden') => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <Activity mode={mode}>
+      <PlatformDataTable title="T" ariaLabel="table a" columns={columns} getRowId={row => row.id}
+        preferenceKey="activity-read" height={200} loadPage={loadPage} />
+    </Activity>
+  </PlatformProvider></I18nProvider>;
+
+  const view = render(fixture('visible'));
+  expect(await screen.findByText('a1')).toBeInTheDocument();
+  expect(loadPage).toHaveBeenCalledTimes(1);
+  view.rerender(fixture('hidden'));
+  view.rerender(fixture('visible'));
+  expect(loadPage).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText('a2')).toBeInTheDocument();
+  expect(screen.queryByText('a1')).not.toBeInTheDocument();
 });
 
 it('uses a render-time kept page even when its cache entry expires before the load effect', async () => {
