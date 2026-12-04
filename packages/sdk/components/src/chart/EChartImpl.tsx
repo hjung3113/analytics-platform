@@ -104,7 +104,7 @@ function themeTypographyPatch(resolved: EChartsCoreOption): EChartsCoreOption {
 
 type ZoomRange = { start?: unknown; end?: unknown; startValue?: unknown; endValue?: unknown };
 type ZoomRangeMode = 'percent' | 'value';
-type LiveDataZoom = { option: ZoomRange; settledOption: ZoomRange; _rangePropMode: [ZoomRangeMode, ZoomRangeMode] };
+type LiveDataZoom = { id: string; option: ZoomRange; settledOption: ZoomRange; _rangePropMode: [ZoomRangeMode, ZoomRangeMode] };
 type LiveAxis = { option: Record<string, unknown> };
 type ModelAccess = {
   getModel?: () => {
@@ -129,10 +129,10 @@ function refreshThemeAxisText(instance: ECharts, axisText: AxisText): void {
 const zoomRange = ({ start, end, startValue, endValue }: ZoomRange): ZoomRange => ({ start, end, startValue, endValue });
 
 function redrawTheme(instance: ECharts, next: EChartsCoreOption, axisText: AxisText): void {
-  const zooms: { model: LiveDataZoom; option: ZoomRange; settled: ZoomRange; mode: LiveDataZoom['_rangePropMode'] }[] = [];
+  const zooms = new Map<string, { option: ZoomRange; settled: ZoomRange; mode: LiveDataZoom['_rangePropMode'] }>();
   const model = (instance as unknown as ModelAccess).getModel?.();
   model?.eachComponent('dataZoom', zoom => {
-    zooms.push({ model: zoom, option: zoomRange(zoom.option), settled: zoomRange(zoom.settledOption), mode: [...zoom._rangePropMode] });
+    zooms.set(zoom.id, { option: zoomRange(zoom.option), settled: zoomRange(zoom.settledOption), mode: [...zoom._rangePropMode] });
   });
   // Every live axis takes the new text first, an axis a branch built included; the patch below then replays the base's and the
   // active branches' explicit typography over it in the engine's own order.
@@ -142,13 +142,16 @@ function redrawTheme(instance: ECharts, next: EChartsCoreOption, axisText: AxisT
     });
   }
   // ECharts merges active media and re-derives the zoom mode synchronously. Restore the public bounds
-  // for immediate reads and the settled bounds and mode for the dataZoom processor on the next frame.
+  // for immediate reads and the settled bounds and mode for the dataZoom processor on the next frame, by model id: two active branches
+  // that give one zoom different types make the replay build a new model for it.
   instance.setOption(themeTypographyPatch(next), { silent: true, lazyUpdate: true });
-  for (const { model, option, settled, mode } of zooms) {
-    Object.assign(model.option, option);
-    Object.assign(model.settledOption, settled);
-    model._rangePropMode = mode;
-  }
+  model?.eachComponent('dataZoom', zoom => {
+    const kept = zooms.get(zoom.id);
+    if (!kept) return;
+    Object.assign(zoom.option, kept.option);
+    Object.assign(zoom.settledOption, kept.settled);
+    zoom._rangePropMode = kept.mode;
+  });
 }
 
 /** Component main types registered above: `replaceMerge` accepts only registered components (a root key such as `textStyle`, or an
@@ -350,20 +353,25 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       return;
     }
     const destinationChanged = previous !== null && tooltipDestinationChanged(previous.source, option);
-    // An equal drawing can still meet new tokens: an axis the engine built from the theme (one a media branch adds) holds its own copy of
-    // the old text, so new axis text takes the full redraw below, as a resolved option that carries the defaults does.
     if (
-      inDeclaredPanel && previous !== null && previous.lang === lang && previous.axisText === axisTextKey
+      inDeclaredPanel && previous !== null && previous.lang === lang
       && sameDrawing(withoutTooltipDestinations(previous.resolved), withoutTooltipDestinations(next))
     ) {
+      // An equal drawing can still meet new tokens: an axis the engine built from the theme (one a media branch adds) holds its own
+      // copy of the old text, so both exits take the theme patch first. The patch sends this option's axis callbacks (formatters).
+      const themeChanged = previous.axisText !== axisTextKey;
       if (!destinationChanged) {
-        applied.current = { ...previous, source: option, resolved: next, axisText: axisTextKey };
+        if (themeChanged) redrawTheme(instance, next, axisText);
+        // After a patch the engine holds callbacks of two options, so none is recorded and a later tooltip move redraws in full.
+        applied.current = { ...previous, source: option, resolved: next, axisText: axisTextKey, callbacks: themeChanged ? undefined : previous.callbacks };
         return;
       }
       if (
         previous.callbacks !== undefined && rootTooltipIsWhole(next)
         && sameDrawing(withOnlyTooltipAxisPointers(previous.callbacks), withOnlyTooltipAxisPointers(option), { compareFunctions: true })
       ) {
+        // Every callback here equals the recorded one, so the patch keeps a single option's callbacks.
+        if (themeChanged) redrawTheme(instance, next, axisText);
         moveTooltip(instance, next.tooltip);
         applied.current = { source: option, resolved: next, callbacks: option, lang, axisText: axisTextKey };
         return;
