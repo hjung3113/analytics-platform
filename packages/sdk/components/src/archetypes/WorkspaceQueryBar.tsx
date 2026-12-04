@@ -194,7 +194,7 @@ function ContextLine(props: LineProps & {
   const pageLabel = m('page');
   const pageState = [page.pending, page.issues].filter(Boolean).join(' · ');
   const [overflowOpen, setOverflowOpen] = useState(false);
-  const overflowHandedOffFocus = useRef(false);
+  const overflowFocusReturnOwner = useRef<EventTarget | null>(null);
   const dismissPreviewDisclosure = useCallback((target: Node) => {
     if (!previewMoreTrigger.current?.contains(target) && !moreContent.current?.contains(target)) setOverflowOpen(false);
   }, []);
@@ -202,11 +202,15 @@ function ContextLine(props: LineProps & {
   useLayoutEffect(() => {
     if (remaining > 0) return;
     setOverflowOpen(false);
-    overflowHandedOffFocus.current = false;
+    overflowFocusReturnOwner.current = null;
   }, [remaining]);
   const openFromOverflow = (editor: ReturnType<typeof useLineEditor>) => {
-    overflowHandedOffFocus.current = editor.toggle(moreTrigger.current);
+    if (editor.toggle(moreTrigger.current)) overflowFocusReturnOwner.current = null;
     setOverflowOpen(false);
+  };
+  const focusPreviewTrigger = (trigger: HTMLElement) => {
+    overflowFocusReturnOwner.current = null;
+    trigger.focus({ preventScroll: true });
   };
   const pageName = pageState ? `${pageLabel} · ${pageState}` : pageLabel;
   const controlledOverflow = Boolean(liveEditor || previewGestures);
@@ -225,18 +229,25 @@ function ContextLine(props: LineProps & {
       : <button ref={moreTrigger} type="button" className={overflowClass} title={m('more')}
           aria-label={liveEditor ? overflowLabel : undefined}>+{remaining}</button>}
     </PopoverTrigger>
-    <PopoverContent ref={moreContent} align="start" aria-label={m('more')} onKeyDownCapture={event => {
+    <PopoverContent ref={moreContent} align="start" aria-label={m('more')} onOpenAutoFocus={event => {
+      overflowFocusReturnOwner.current = event.currentTarget;
+    }} onEscapeKeyDown={event => {
+      // Return focus before Radix dismisses the layer and queues its close autofocus.
+      const trigger = previewMoreTrigger.current;
+      if (trigger && !event.defaultPrevented) focusPreviewTrigger(trigger);
+    }} onKeyDownCapture={event => {
       const trigger = previewMoreTrigger.current;
       if (!trigger || event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
       // Bypass the popover's focus loop and let Tab advance from the trigger in either direction.
       event.stopPropagation();
-      overflowHandedOffFocus.current = true;
-      trigger.focus({ preventScroll: true });
+      focusPreviewTrigger(trigger);
       setOverflowOpen(false);
     }} onCloseAutoFocus={event => {
       const trigger = previewMoreTrigger.current ?? moreTrigger.current;
-      if (!trigger?.isConnected || overflowHandedOffFocus.current) event.preventDefault();
-      overflowHandedOffFocus.current = false;
+      // The deferred callback can only return focus for the latest mount that still owns it.
+      const ownsFocusReturn = overflowFocusReturnOwner.current === event.currentTarget;
+      if (ownsFocusReturn) overflowFocusReturnOwner.current = null;
+      if (!trigger?.isConnected || !ownsFocusReturn) event.preventDefault();
     }} className="max-h-[var(--radix-popover-content-available-height)] max-w-[var(--radix-popover-content-available-width)] overflow-y-auto">
       <ul className="grid gap-1">
         {chips.slice(fit).map(item => {

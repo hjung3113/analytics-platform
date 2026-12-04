@@ -3,9 +3,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
-import { groupId, spaceId } from '@ap/contracts';
+import { groupId, spaceId, type MenuView } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, useQueryDraft } from '@ap/kernel';
-import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { SavedViewPreview } from '@ap/kernel/host';
+import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '@ap/kernel/testing';
 import { PanelAddMenu, PanelWorkspace, PageFilterBar, PlatformPage, StatCard, type PlatformPageProps } from '@ap/components';
 import { GlobalContextBar } from '../GlobalContextBar';
 
@@ -376,6 +377,88 @@ it('moves focus from a folded chip to +n and back into the line when the list di
   measure.resize(lane, 250);
   expect(list).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '조건 묶음 설비 기준' })).toHaveFocus();
+});
+
+function mountReadOnlyDisclosure() {
+  mockMeasuredLane(100, text => text.startsWith('+') ? 30 : 60);
+  const view = testSavedView({ id: 'review', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1 }) as MenuView;
+  mount({ page: <>
+    <button type="button">Before preview</button>
+    <SavedViewPreview view={view} href={`/${period}`} readOnly>
+      <PlatformPage layout="fill" queryBarExtension={{ appliedPageSummary: summary }}><Workspace /></PlatformPage>
+    </SavedViewPreview>
+    <button type="button">After preview</button>
+  </> });
+  const trigger = screen.getByRole('button', { name: /조건 \d+개 더 보기/ });
+  const disclosure = () => screen.getByRole('dialog', { name: '나머지 조건' });
+  return {
+    trigger,
+    disclosure,
+    open() {
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: 'Enter' });
+      expect(disclosure()).toHaveFocus();
+    },
+    dismissWithPointer() {
+      fireEvent.pointerDown(screen.getByRole('heading', { name: '홈' }));
+      expect(screen.queryByRole('dialog', { name: '나머지 조건' })).toBeNull();
+    },
+  };
+}
+
+it('returns focus on Escape while an earlier read-only disclosure close is still pending', () => {
+  vi.useFakeTimers();
+  try {
+    const { trigger, disclosure, open, dismissWithPointer } = mountReadOnlyDisclosure();
+    open();
+    act(() => vi.runOnlyPendingTimers());
+    dismissWithPointer();
+    open();
+    fireEvent.keyDown(disclosure(), { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '나머지 조건' })).toBeNull();
+    expect(trigger).toHaveFocus();
+    act(() => vi.runOnlyPendingTimers());
+    expect(trigger).toHaveFocus();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps read-only disclosure focus and Tab order through deferred close autofocus', () => {
+  vi.useFakeTimers();
+  try {
+    const { trigger, disclosure, open, dismissWithPointer } = mountReadOnlyDisclosure();
+    for (const shiftKey of [false, true]) {
+      const destination = screen.getByRole('button', { name: shiftKey ? 'Before preview' : 'After preview' });
+      open();
+      act(() => vi.runOnlyPendingTimers());
+      dismissWithPointer();
+      open();
+      act(() => vi.runOnlyPendingTimers());
+      expect(disclosure()).toHaveFocus();
+
+      // Radix waits for click after an outside press and ignores focus-out in the meantime.
+      fireEvent(destination, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      const tabFromDisclosure = () => {
+        expect(fireEvent.keyDown(disclosure(), { key: 'Tab', shiftKey })).toBe(true);
+        expect(screen.queryByRole('dialog', { name: '나머지 조건' })).toBeNull();
+        // jsdom has no default Tab action. The browser advances from this focus position.
+        expect(trigger).toHaveFocus();
+        destination.focus();
+        act(() => vi.runOnlyPendingTimers());
+        expect(destination).toHaveFocus();
+      };
+      tabFromDisclosure();
+
+      // Also hand off focus before either of two successive close callbacks runs.
+      open();
+      dismissWithPointer();
+      open();
+      tabFromDisclosure();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 function mountAppliedChipExchange(initialWide: boolean) {
