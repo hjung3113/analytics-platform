@@ -5,7 +5,6 @@ import { hiddenKeysOf } from '../context/hiddenState';
 import { useI18n, type Text } from '../i18n';
 import { useHostPlatform } from '../platform/hooks';
 import { AppContext, LentPanelPlatformContext, PaneScreenContext, SavedViewTraversalContext, ScreenContext, type SavedViewTraversal } from '../platform/contexts';
-import type { LeaveRequest } from '../platform/navigationGuard';
 import { pathFor } from '../registry/registry';
 import { MyMenuPickContext, type MyMenuPick } from './my-menus';
 import { captureApplied, viewState, type ViewState } from './capture';
@@ -13,6 +12,8 @@ import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, ove
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome } from './useSavedViewPanels';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks } from './table-slots';
+import { emptyEntryDecision, type EntryKey } from './entry-decision';
+import type { EntryIO, EntryRunner } from './entry-runner';
 
 /** `held` awaits the leave decision; `cancelled` was superseded. Both are silent and preserve the current selection. */
 export type SelectOutcome = { ok: true; unsupported: readonly Unsupported[]; /** Context keys, and held-set panel input keys (#2862), a view saved in another Scope did not apply here (#2175); each key once. */ excludedByScope: readonly string[] } | { ok: false; reason: RestoreFailure | 'unavailable' | 'denied' | 'held' | 'cancelled' };
@@ -86,7 +87,6 @@ export type SavedViews = {
 };
 
 const MAX_DEFAULT_RETRIES = 3;
-const AUTO_APPLY_DEFAULT_WAIT_MS = 3000;
 const NO_ITEMS: readonly SavedViewListItem[] = [];
 type RestorableEntry = SavedViewEntry & { view: Exclude<SavedViewEntry['view'], { kind: 'custom-group' }> };
 /** The panels a view hands to the screen in `scopeId`: in another Scope its held sets follow instead (#2862). */
@@ -120,13 +120,7 @@ function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global'
   return from.pathname + buildQuery(next.global, [...pairs.filter(([key]) => !hidden.includes(key)), ...pairs.filter(([key]) => hidden.includes(key))], from.extras);
 }
 
-/** A new object for each eligible first-address decision. Only the owning screen can release its fallback. */
-export type InitialSavedView = { settle: () => void; materialize: (href: string) => boolean };
-type InitialWork = { initial: InitialSavedView; gen: object; mine: number } & (
-  { phase: 'reading' | 'accepted' | 'settled' } | { phase: 'held'; request: LeaveRequest }
-);
-const isDecisionResolved = (work: InitialWork | null, target: InitialSavedView, at?: object) =>
-  work !== null && work.initial === target && (at === undefined || work.gen === at) && (work.phase === 'accepted' || work.phase === 'settled');
+const noEntryDecision = () => emptyEntryDecision;
 const ScreenSavedViewsContext = createContext<{ views: SavedViews; requestLists: () => () => void } | null>(null);
 const ScreenLoadingContext = createContext<((loading: boolean) => void) | null>(null);
 
@@ -142,7 +136,7 @@ export function ScreenContentLoading() {
   return null;
 }
 
-export function ScreenSavedViews({ initial, children }: { initial: InitialSavedView | null; children: ReactNode }) {
+export function ScreenSavedViews({ entry, entryKey, materialize, children }: { entry: EntryRunner; entryKey: EntryKey | null; materialize: (href: string) => boolean; children: ReactNode }) {
   const host = useHostPlatform();
   const ownsViews = host.route?.menu.query?.mode === 'apply' && host.route.menu.query.autoApplyDefault === true && host.route.menu.features.savedView && host.savedViewStore !== undefined
     && host.canOpen(host.route.menu.id);
@@ -152,15 +146,8 @@ export function ScreenSavedViews({ initial, children }: { initial: InitialSavedV
     setControls(count => count + 1);
     return () => setControls(count => count - 1);
   }, []);
-  const [waitingForContent, setWaitingForContent] = useState(false);
-  const loadingNow = useRef(false);
-  const setLoading = useCallback((loading: boolean) => {
-    loadingNow.current = loading;
-    setWaitingForContent(loading);
-  }, []);
-  const views = useSavedViewController(host, ownsViews ? 'owner' : 'inactive', initial, {
-    readLists: controls > 0, waitingForContent, loadingNow, pick,
-  });
+  const setLoading = useCallback((loading: boolean) => entry.send({ type: 'content', content: loading ? 'loading' : 'ready' }), [entry]);
+  const views = useSavedViewController(host, ownsViews ? 'owner' : 'inactive', { entry, entryKey, materialize, readLists: controls > 0, pick });
   const value = useMemo(() => ownsViews ? { views, requestLists } : null, [ownsViews, views, requestLists]);
   return <ScreenLoadingContext.Provider value={ownsViews ? setLoading : null}>
     <ScreenSavedViewsContext.Provider value={value}>{children}</ScreenSavedViewsContext.Provider>
@@ -180,16 +167,15 @@ export function useSavedViews(): SavedViews {
   const requestLists = owned?.requestLists;
   useLayoutEffect(() => requestLists?.(), [requestLists]);
   const paneWithoutPicker = host.screenMode === 'pane' && host.route?.menu.query?.mode === 'apply' && host.route.menu.query.autoApplyDefault === true;
-  const views = useSavedViewController(host, lent || owned || paneWithoutPicker ? 'inactive' : 'legacy', null, { pick });
+  const views = useSavedViewController(host, lent || owned || paneWithoutPicker ? 'inactive' : 'legacy', { pick });
   return owned?.views ?? views;
 }
 
 function useSavedViewController(
   host: ReturnType<typeof useHostPlatform>,
   mode: 'owner' | 'legacy' | 'inactive',
-  initial: InitialSavedView | null,
-  { readLists = mode === 'legacy', waitingForContent = false, loadingNow, pick }: {
-    readLists?: boolean; waitingForContent?: boolean; loadingNow?: { readonly current: boolean }; pick?: MyMenuPick;
+  { readLists = mode === 'legacy', entry, entryKey = null, materialize, pick }: {
+    readLists?: boolean; entry?: EntryRunner; entryKey?: EntryKey | null; materialize?: (href: string) => boolean; pick?: MyMenuPick;
   } = {},
 ): SavedViews {
   const { t } = useI18n();
@@ -297,78 +283,30 @@ function useSavedViewController(
   }, [selected, currentScope]);
 
   // Latest values for async callbacks. `intent` numbers the user's latest restore/pick/save: a result that arrives after a newer one, a changed address or generation, or the screen's unmount is dropped.
-  const live = useRef({ gen, host, initial, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null });
-  const initialWork = useRef<InitialWork | null>(null);
-  const expiredInitial = useRef<InitialSavedView | null>(null);
-  const deadlineTimer = useRef<{ initial: InitialSavedView; id: ReturnType<typeof setTimeout> } | null>(null);
+  const live = useRef({ gen, host, entryKey, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null });
   const intent = useRef(0);
-  const clearDeadlineTimer = useCallback((target?: InitialSavedView) => {
-    const active = deadlineTimer.current;
-    if (!active || (target !== undefined && active.initial !== target)) return;
-    clearTimeout(active.id);
-    deadlineTimer.current = null;
-  }, []);
-  const acceptDecision = useCallback((decision: InitialSavedView, at: object, mine: number) => {
-    initialWork.current = { initial: decision, gen: at, mine, phase: 'accepted' };
-    clearDeadlineTimer(decision);
-  }, [clearDeadlineTimer]);
-  const settleDecision = useCallback((decision: InitialSavedView, at: object, mine: number) => {
-    initialWork.current = { initial: decision, gen: at, mine, phase: 'settled' };
-    clearDeadlineTimer(decision);
-    decision.settle();
-  }, [clearDeadlineTimer]);
-  const retireNoWrite = useCallback((resolvedDefaultId: string | null) => {
-    if (mode !== 'owner' || resolvedDefaultId !== null || !alive.current) return;
-    const currentInitial = live.current.initial;
-    if (!currentInitial || live.current.gen !== gen || expiredInitial.current === currentInitial) return;
-    if (initialWork.current?.initial === currentInitial && initialWork.current.gen === gen) return;
-    settleDecision(currentInitial, gen, intent.current);
-  }, [mode, gen, settleDecision]);
+  const entrySnapshot = useSyncExternalStore(entry?.subscribe ?? NOOP_SUBSCRIBE, entry?.get ?? noEntryDecision);
+  const sharedList = useRef<Promise<[readonly SavedViewListItem[], readonly SavedViewListItem[], string | null]> | null>(null);
   useEffect(() => {
     if (!enabled || !readLists) return;
     let cancelled = false;
-    Promise.all([store.list({ userId, menuId }), store.list({ userId, menuId: null }), readDefault()])
-      .then(([menuViews, conditionSets, resolvedDefaultId]) => {
-        if (cancelled) return;
-        retireNoWrite(resolvedDefaultId);
-        setData({ gen, tick, status: 'ready', menuViews: menuViews.filter(item => item.denied || item.view.kind === 'menu-view'), conditionSets: conditionSets.filter(item => item.denied || item.view.kind === 'condition-set'), defaultId: resolvedDefaultId });
-        setFresh(null);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        retireNoWrite(null);
-        setData({ gen, tick, status: 'unavailable', menuViews: NO_ITEMS, conditionSets: NO_ITEMS, defaultId: null });
-      });
-    return () => { cancelled = true; };
-  }, [enabled, readLists, store, userId, menuId, gen, tick, readDefault, retireNoWrite]);
-  useEffect(() => {
-    if (!initial || !enabled || expiredInitial.current === initial || isDecisionResolved(initialWork.current, initial)) return;
-    const timeout = setTimeout(() => {
-      if (deadlineTimer.current?.id === timeout) deadlineTimer.current = null;
-      const unresolved = () => {
-        if (!alive.current) return false;
-        const current = live.current;
-        return current.initial === initial && expiredInitial.current !== initial && !isDecisionResolved(initialWork.current, initial);
-      };
-      if (!unresolved()) return;
-      expiredInitial.current = initial;
-      initialWork.current = { initial, gen: live.current.gen, mine: intent.current, phase: 'settled' };
-      initial.settle();
-      if (!alive.current) return;
-      const latest = live.current;
-      if (latest.initial !== initial || initialWork.current?.initial !== initial || initialWork.current.phase !== 'settled') return;
-      latest.host.toast(latest.t(latest.host.defaultRangeTo === null ? 'defaultViewTimeoutWithoutPeriod' : 'defaultViewTimeoutWithPeriod'), { tone: 'warning' });
-    }, AUTO_APPLY_DEFAULT_WAIT_MS);
-    deadlineTimer.current = { initial, id: timeout };
-    return () => {
-      clearTimeout(timeout);
-      if (deadlineTimer.current?.id === timeout) deadlineTimer.current = null;
-    };
-  }, [initial, enabled]);
+    const result = Promise.all([store.list({ userId, menuId }), store.list({ userId, menuId: null }), readDefault()]);
+    sharedList.current = result;
+    result.then(([menuViews, conditionSets, resolvedDefaultId]) => {
+      if (cancelled) return;
+      setData({ gen, tick, status: 'ready', menuViews: menuViews.filter(item => item.denied || item.view.kind === 'menu-view'), conditionSets: conditionSets.filter(item => item.denied || item.view.kind === 'condition-set'), defaultId: resolvedDefaultId });
+      setFresh(null);
+    }).catch(() => {
+      if (cancelled) return;
+      setData({ gen, tick, status: 'unavailable', menuViews: NO_ITEMS, conditionSets: NO_ITEMS, defaultId: null });
+    });
+    return () => { cancelled = true; sharedList.current = null; };
+  }, [enabled, readLists, store, userId, menuId, gen, tick, readDefault]);
   useLayoutEffect(() => {
-    live.current = { gen, host, initial, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null };
-    const work = initialWork.current;
-    if (work && (work.initial !== initial || (work.gen !== gen && work.phase !== 'accepted' && work.phase !== 'settled'))) initialWork.current = null;
+    live.current = { gen, host, entryKey, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null };
+    // A replacement adapter supplies a different revision counter.
+    if (entry && app) entry.setRevisionReader(app.internal.currentRevision);
+    entry?.send({ type: 'activate', key: entryKey, generation: gen });
   });
   // A default whose read was overtaken by a newer generation or a moved address (scope check done, the Kernel completing the address) was never judged: the entry is armed again.
   // Capped per entry: every retry needs a new discard, and the cap ends a generation or address that keeps changing.
@@ -378,15 +316,17 @@ function useSavedViewController(
   const heldRequest = useRef<ReturnType<NonNullable<typeof guard>['getRequest']>>(null);
   const pendingLeave = useSyncExternalStore(mode === 'owner' && guard ? guard.subscribe : NOOP_SUBSCRIBE, guard?.getRequest ?? NO_LEAVE_REQUEST);
   useEffect(() => {
-    const work = initialWork.current;
-    if (work?.phase === 'held' && work.request !== pendingLeave) {
-      initialWork.current = null;
-      if (work.initial === initial && work.gen === gen) setRearmed(n => n + 1);
-    }
-  }, [initial, gen, pendingLeave]);
+    if (entryKey) entry?.send({ type: 'guard-changed', key: entryKey, request: pendingLeave });
+  }, [entry, entryKey, gen, pendingLeave]);
   const [arrivingSelection, setArrivingSelection] = useState<{ gen: object; mine: number; href: string; entry: SavedViewEntry; accept?: () => void } | null>(null);
   const alive = useRef(true);
-  useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; initialWork.current = null; clearDeadlineTimer(); }; }, [clearDeadlineTimer]);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      entry?.send({ type: 'suspend' });
+    };
+  }, [entry]);
   const stale = (at: object) => !alive.current || live.current.gen !== at;
   const clearSelection = useCallback(() => {
     intent.current += 1;
@@ -412,27 +352,29 @@ function useSavedViewController(
     if (!enabled || !support || blocked || stale(gen)) return { ok: false, reason: 'unavailable' };
     const at = gen;
     const mine = ++intent.current;
-    const decision = live.current.initial;
-    const work = initialWork.current;
-    const ownsDecision = decision !== null && expiredInitial.current !== decision && !isDecisionResolved(work, decision, at);
-    if (ownsDecision) initialWork.current = { initial: decision, gen: at, mine, phase: 'reading' };
+    const decision = live.current.entryKey;
+    const ownsDecision = entry !== undefined && decision !== null && entry.claim(decision, at, mine);
     if (heldRequest.current && guard?.getRequest() === heldRequest.current) guard.dropRequest();
     heldRequest.current = null;
     const startUrl = live.current.host.appliedUrl;
-    const currentAddress = () => (fromSidebar?.isCurrent() ?? true) && !stale(at) && (fromSidebar !== undefined || live.current.host.appliedUrl === startUrl) && (mode !== 'owner' || currentRevision?.() === revision);
-    const currentDecision = () => live.current.initial === decision && expiredInitial.current !== decision && initialWork.current?.mine === mine;
-    const stillCurrent = () => currentAddress() && (!ownsDecision || currentDecision()) && ((ownsDecision && source === 'default') || intent.current === mine);
+    const ordinaryAddressIsCurrent = () => (fromSidebar?.isCurrent() ?? true) && !stale(at) && (fromSidebar !== undefined || live.current.host.appliedUrl === startUrl) && (mode !== 'owner' || currentRevision?.() === revision);
+    const restoresEntry = () => ownsDecision && entry.owns(decision, mine);
+    const stillCurrent = () => ownsDecision && source === 'default' ? restoresEntry()
+      : ordinaryAddressIsCurrent() && (!ownsDecision || restoresEntry()) && intent.current === mine;
+    const settle = () => {
+      if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'none' });
+    };
     const unchanged = () => {
       if (!ownsDecision) return;
-      if (source === 'default') settleDecision(decision, at, mine);
-      else { initialWork.current = null; setRearmed(n => n + 1); }
+      if (source === 'default') settle();
+      else entry.send({ type: 'restore-released', key: decision, intent: mine });
     };
     // Always asks the store: a restore is judged on the view's current capabilities, never on an earlier list answer or the cached copy.
     let found: SavedViewListItem | null;
     try { found = await store.get(id); } catch { found = null; }
     if (!stillCurrent()) {
       // A pick superseded by a selection-only action can still leave this entry bare.
-      if (source === 'selected' && ownsDecision && currentAddress() && currentDecision()) unchanged();
+      if (source === 'selected' && ordinaryAddressIsCurrent() && restoresEntry()) unchanged();
       // Only a default that nobody replaced (no newer intent) and that is still on screen is retried; the restore rule refuses it if the address now carries explicit Context.
       if (mode === 'legacy' && source === 'default' && alive.current && intent.current === mine) {
         if (retries.current.entry !== entryGen) retries.current = { entry: entryGen, n: 0 };
@@ -465,17 +407,15 @@ function useSavedViewController(
     };
     if (sameAddress) applySlots();
     if (!sameAddress && ownsDecision && source === 'default') {
-      if (!stillCurrent()) return { ok: false, reason: 'unavailable' };
-      if (!decision.materialize(result.href)) return fail('unavailable');
-      applySlots();
-      acceptDecision(decision, at, mine);
+      const writer = live.current.materialize;
+      if (!writer || !entry.send({ type: 'view-ready', key: decision, intent: mine, href: result.href }, undefined, { materialize: writer, deliver: applySlots })) return fail('unavailable');
     } else if (!sameAddress) {
       const before = guard?.getRequest();
       let held = false;
       const moved = current.navigate(result.href, { replace: source === 'default', run: () => {
         if (!stillCurrent()) return false;
         applySlots();
-        if (ownsDecision) acceptDecision(decision, at, mine);
+        if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'view' });
         // The arrived address is rebuilt as the visible pairs, then the hidden ones (ADR-0105); the expected one must be in that order too.
         if (held) setArrivingSelection({ gen: at, mine, href: arrivalHref(result.next, current), entry: found, accept: fromSidebar?.accept });
         return true;
@@ -485,7 +425,7 @@ function useSavedViewController(
         if (request) {
           held = true;
           if (request !== before) heldRequest.current = request;
-          if (ownsDecision) initialWork.current = { initial: decision, gen: at, mine, phase: 'held', request };
+          if (ownsDecision) entry.send({ type: 'guard-held', key: decision, intent: mine, request });
           return { ok: false, reason: 'held' };
         }
         return fail('unavailable');
@@ -494,41 +434,36 @@ function useSavedViewController(
     setFresh({ gen: at, entry: found });
     setSelected(id);
     fromSidebar?.accept?.();
-    if (sameAddress) { if (fromSidebar && ownsDecision) settleDecision(decision, at, mine); else unchanged(); }
+    if (sameAddress) { if (fromSidebar && ownsDecision) settle(); else unchanged(); }
     return { ok: true, unsupported: result.unsupported, excludedByScope: result.excludedByScope };
-  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, setSelected, guard, mode, currentRevision, revision, slots, panelSlots, acceptDecision, settleDecision]);
+  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, setSelected, guard, mode, currentRevision, revision, slots, panelSlots, entry]);
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
     if (id != null) void apply(id, 'selected', sidebarPick).then(sidebarPick?.onOutcome);
   }, [enabled, blocked, host.scope.status, host.scope.scopeId, sidebarPick, apply]);
   useEffect(() => {
-    if (!initial) return;
-    const alreadyDeciding = () => initialWork.current?.initial === initial && initialWork.current.gen === gen;
-    if (alreadyDeciding()) return;
-    if (!enabled) {
-      // Read the committed fallback and support: their layout effects may have run since this render.
-      if (waitingForContent || loadingNow?.current || resolveSavedViewSupport(menu, registry) !== undefined) return;
-      settleDecision(initial, gen, intent.current);
-      return;
-    }
-    const finish = (id: string | null) => {
-      if (!alive.current || expiredInitial.current === initial || live.current.initial !== initial || live.current.gen !== gen || alreadyDeciding()) return;
-      if (id === null) settleDecision(initial, gen, intent.current);
-      else void apply(id, 'default');
+    if (!entry || !entryKey) return;
+    const shared = sharedList.current;
+    const io: EntryIO = {
+      toast: () => {
+        const latest = live.current;
+        latest.host.toast(latest.t(latest.host.defaultRangeTo === null ? 'defaultViewTimeoutWithoutPeriod' : 'defaultViewTimeoutWithPeriod'), { tone: 'warning' });
+      },
+      readDefault: (source, answer) => {
+        // Lookup or list failure falls back to the ordinary period. A shared id waits for the render that shows its list: sent below.
+        if (source === 'shared' && shared) void shared.then(([, , id]) => { if (id === null) answer(null); }, () => answer(null));
+        else void readDefault().then(answer, () => answer(null));
+      },
+      readView: (_key, id) => { void apply(id, 'default'); },
     };
-    if (readLists) {
-      if (loaded?.tick === tick) finish(loaded.defaultId);
-      return;
-    }
-    let cancelled = false;
-    void readDefault().then(
-      id => { if (!cancelled) finish(id); },
-      // If the background lookup is unavailable, continue with the ordinary period fallback.
-      () => { if (!cancelled) finish(null); },
-    );
-    return () => { cancelled = true; };
-  }, [initial, gen, enabled, waitingForContent, loadingNow, loaded, tick, registry, menu, apply, rearmed, readLists, readDefault, settleDecision]);
+    let readiness: 'waiting' | 'unavailable' | 'shared' | 'read';
+    if (enabled) readiness = shared ? 'shared' : 'read';
+    else if (entry.get().content === 'loading' || resolveSavedViewSupport(menu, registry) !== undefined) readiness = 'waiting';
+    else readiness = 'unavailable';
+    entry.send({ type: 'prepare', key: entryKey, generation: gen, read: shared ?? readDefault, support: readiness }, io);
+    if (shared && loaded?.tick === tick && loaded.defaultId !== null) entry.send({ type: 'default-id', key: entryKey, read: shared, id: loaded.defaultId }, io);
+  }, [entry, entryKey, entrySnapshot, enabled, gen, registry, menu, apply, readLists, readDefault, loaded, tick]);
 
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
   const traversal = mode !== 'inactive' && pane === null ? use(SavedViewTraversalContext) : null;

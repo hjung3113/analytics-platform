@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressStateId, buildQuery, emptyGlobal, groupId, spaceId, type AddressStateStore, type MenuView, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, usePlatform, useUnsavedGuard, type MenuPlatform, type SavedViewPanelsOutcome } from '../../index';
 import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useLeaveRequest, useMyMenus, useSavedViews, useShareArrival, type SavedViews } from '../../host';
-import { ScreenSavedViews, type InitialSavedView } from '../useSavedViews';
+import type { EntryKey } from '../entry-decision';
+import { createEntryRunner } from '../entry-runner';
+import { ScreenSavedViews } from '../useSavedViews';
 import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities, ToastProbe, type FakeSavedViewStore as FakeStore } from '../../testing';
 import { at } from '../../test-support';
 
@@ -75,6 +77,200 @@ it('stays inactive for a menu that does not declare features.savedView', async (
   expect(views.status).toBe('disabled');
   expect(store.calls).toEqual([]);
   expect(store.reads).toEqual([]);
+});
+
+function mountDeclarativeEntry(store: FakeStore, content: ReactNode) {
+  const chosen = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [{
+    ...menu('home', '/', true, true), savedViews: undefined, savedViewSupport: support, query: { mode: 'apply', autoApplyDefault: true },
+  }] });
+  const bare = chosen.canonicalHref('/');
+  window.history.replaceState(null, '', bare);
+  const app = <I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}>{content}</PlatformProvider></I18nProvider>;
+  render(app);
+  return bare;
+}
+
+it.each(['ordinary'] as const)('lets the first child layout pick claim a declarative entry in %s', async () => {
+  const pick = deferred();
+  const defaultId = deferred();
+  const defaultView = deferred();
+  const store = createFakeStore([L1, L2], { 'u1:home': 'l1' });
+  const readDefault = store.getDefaultId.bind(store);
+  vi.spyOn(store, 'getDefaultId').mockImplementation(async owner => {
+    await defaultId.promise;
+    return readDefault(owner);
+  });
+  store.getHold.set('l1', defaultView.promise);
+  store.getHold.set('l2', pick.promise);
+  const push = vi.spyOn(window.history, 'pushState');
+  const applied = vi.fn();
+  function LayoutPick() {
+    const { select } = useSavedViews();
+    const [selectAtMount] = useState(() => select);
+    useLayoutEffect(() => {
+      void selectAtMount('l2').then(result => { if (result.ok) applied(); });
+    }, [selectAtMount]);
+    return null;
+  }
+  const content = <><LayoutPick /><NoSupportProbe /></>;
+  const bare = mountDeclarativeEntry(store, content);
+  await act(async () => { defaultId.release(); defaultView.release(); });
+  expect(window.location.pathname + window.location.search).toBe(bare);
+  await act(async () => pick.release());
+  expect(window.location.search).toBe(query(['L2']));
+  expect(views.selected?.view.id).toBe('l2');
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(applied).toHaveBeenCalledTimes(1);
+});
+
+it('drops the old answer and deadline after a same-path child layout write', async () => {
+  vi.useFakeTimers();
+  const held = deferred();
+  const store = createFakeStore([L1], { 'u1:home': 'l1' });
+  store.getHold.set('l1', held.promise);
+  let write: (value: boolean) => void = () => {};
+  function LayoutWrite() {
+    const { setPage } = useHostPlatform();
+    const [ready, setReady] = useState(false);
+    write = setReady;
+    useLayoutEffect(() => {
+      if (!ready) return;
+      setPage({ filter: 'child' });
+    }, [ready, setPage]);
+    return null;
+  }
+  try {
+    mountDeclarativeEntry(store, <><LayoutWrite /><NoSupportProbe /><ToastProbe /></>);
+    await act(async () => {});
+    expect(store.reads).toContain('get');
+    await act(async () => vi.advanceTimersByTimeAsync(2999));
+    await act(async () => write(true));
+    await act(async () => held.release());
+    expect(host.pageParam('filter')).toBe('child');
+    expect(host.global.from).toBeNull();
+    expect(views.selected).toBeNull();
+    expect(screen.getByRole('list', { name: 'toasts' })).toBeEmptyDOMElement();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+const M1 = viewOf({ id: 'm1', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, context: { ...period, lineNames: ['L1'] }, page: [], chartOptions: {}, layout: null, panels: null } as never);
+const replacementSupport = { ...support, menuSchemaVersion: 3 };
+function Redeclared() { useSavedViewSupport(replacementSupport); return null; }
+function mountRedeclarable(store: FakeStore) {
+  const chosen = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [{ ...menu('home', '/', true, true), query: { mode: 'apply', autoApplyDefault: true } }] });
+  window.history.replaceState(null, '', at(chosen.menus, 0).path);
+  const adapter = testAdapter({ session: () => session });
+  const tree = ({ extra }: { extra: boolean }) => <I18nProvider><PlatformProvider registry={chosen} adapter={adapter} savedViews={store}><Probe />{extra ? <Redeclared /> : null}<ToastProbe /></PlatformProvider></I18nProvider>;
+  const ui = render(tree({ extra: false }));
+  return () => ui.rerender(tree({ extra: true }));
+}
+
+it('restarts the personal default under a replaced declaration and drops the old view answer', async () => {
+  const held = deferred();
+  const store = createFakeStore([M1], { 'u1:home': 'm1' });
+  store.getHold.set('m1', held.promise);
+  const replace = vi.spyOn(window.history, 'replaceState');
+  const redeclare = mountRedeclarable(store);
+  await waitFor(() => expect(store.reads.filter(read => read === 'get')).toHaveLength(1));
+  redeclare();
+  await waitFor(() => expect(views.support?.menuSchemaVersion).toBe(3));
+  await act(async () => held.release());
+  await waitFor(() => expect(host.global.from).not.toBeNull());
+  expect(host.global.lineNames).toBeNull();
+  expect(views.selected).toBeNull();
+  expect(replace.mock.calls.filter(([, , url]) => String(url).includes('lineNames'))).toHaveLength(0);
+  expect(replace.mock.calls.filter(([, , url]) => String(url).includes('from='))).toHaveLength(1);
+  expect(screen.getByRole('list', { name: 'toasts' })).toBeEmptyDOMElement();
+});
+
+it('keeps the original deadline when the declaration is replaced during the view read', async () => {
+  vi.useFakeTimers();
+  try {
+    const held = deferred();
+    const store = createFakeStore([M1], { 'u1:home': 'm1' });
+    store.getHold.set('m1', held.promise);
+    const redeclare = mountRedeclarable(store);
+    await act(async () => {});
+    expect(store.reads.filter(read => read === 'get')).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(2900));
+    redeclare();
+    await act(async () => {});
+    expect(views.support?.menuSchemaVersion).toBe(3);
+    expect(screen.getByRole('list', { name: 'toasts' })).toBeEmptyDOMElement();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(screen.getByRole('list', { name: 'toasts' }).children).toHaveLength(1);
+    expect(host.global.from).not.toBeNull();
+    await act(async () => held.release());
+    expect(host.global.lineNames).toBeNull();
+    expect(views.selected).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+it('fills the legacy period when the deadline and a same-path edit land in one batch', async () => {
+  vi.useFakeTimers();
+  try {
+    const chosen = createRegistry({
+      spaces: registry.spaces,
+      groups: registry.groups,
+      menus: [{
+        ...menu('home', '/', true, true),
+        savedViews: undefined,
+        context: { ...noContext, time: 'apply' as const, line: 'apply' as const },
+        query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true },
+        savedViewSupport: support,
+      }],
+    });
+    const held = deferred();
+    const store = createFakeStore([L1], { 'u1:home': 'l1' });
+    store.getHold.set('l1', held.promise);
+    window.history.replaceState(null, '', at(chosen.menus, 0).path);
+    const replace = vi.spyOn(window.history, 'replaceState');
+    render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><NoSupportProbe /><ToastProbe /></PlatformProvider></I18nProvider>);
+    await act(async () => {});
+    expect(store.reads).toContain('get');
+    await act(async () => { vi.advanceTimersByTime(3000); host.setPage({ filter: 'linked' }); });
+    await act(async () => {});
+    expect(host.pageParam('filter')).toBe('linked');
+    expect(host.global).toMatchObject({ from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00' });
+    expect(replace.mock.calls.filter(([, , url]) => String(url).includes('from='))).toHaveLength(1);
+    expect(screen.getByRole('list', { name: 'toasts' }).children).toHaveLength(1);
+    await act(async () => held.release());
+    expect(views.selected).toBeNull();
+    expect(host.global.lineNames).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+it('settles a missing default immediately after an adapter replacement', async () => {
+  const listeners = new Set<() => void>();
+  const original = testAdapter({
+    session: () => session,
+    subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  });
+  const replacement = testAdapter({ session: () => session });
+  const chosen = createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: [
+      { ...menu('home', '/', true, true), savedViews: undefined, savedViewSupport: support, query: { mode: 'apply', autoApplyDefault: true } },
+      menu('plain', '/plain', false),
+    ],
+  });
+  const hold = deferred();
+  const store = createFakeStore([], { 'u1:home': 'missing' });
+  vi.spyOn(store, 'get').mockImplementation(async () => { await hold.promise; return null; });
+  const tree = (adapter: ReturnType<typeof testAdapter>) => <I18nProvider><PlatformProvider registry={chosen} adapter={adapter} savedViews={store}><NoSupportProbe /><ToastProbe /></PlatformProvider></I18nProvider>;
+  window.history.replaceState(null, '', at(chosen.menus, 1).path);
+  const ui = render(tree(original));
+  await act(async () => { listeners.forEach(listener => listener()); });
+  expect(host.revision).toBe(1);
+  ui.rerender(tree(replacement));
+  expect(host.revision).toBe(0);
+  await act(async () => { expect(host.navigate(at(chosen.menus, 0).path)).toBe(true); });
+  expect(store.get).toHaveBeenCalledWith('missing');
+  await act(async () => hold.release());
+  expect(host.global.from).not.toBeNull();
+  expect(screen.getByRole('list', { name: 'toasts' })).toBeEmptyDOMElement();
 });
 
 it('applies the personal default to a bare route with one replace that Back cannot return to', async () => {
@@ -368,6 +564,36 @@ it('emits zero timeout notices when a no-write settlement lands just before expi
   }
 });
 
+it('lets the deadline win when the shared default id lands just before expiry and the timer runs before the queued render', async () => {
+  vi.useFakeTimers();
+  try {
+    const held = deferred();
+    const store = createFakeStore([L1], { 'u1:home': 'l1' });
+    const getDefaultId = store.getDefaultId.bind(store);
+    vi.spyOn(store, 'getDefaultId').mockImplementation(async owner => {
+      await held.promise;
+      return getDefaultId(owner);
+    });
+    function WithToasts() { return <><Probe /><ToastProbe /></>; }
+    const replace = mountAutoApply(store, WithToasts);
+    await act(async () => {});
+
+    await act(async () => vi.advanceTimersByTimeAsync(2999));
+    held.release();
+    for (let i = 0; i < 12; i += 1) await Promise.resolve();
+
+    vi.advanceTimersByTime(1);
+    await act(async () => {});
+    expect(screen.getByRole('list', { name: 'toasts' }).children).toHaveLength(1);
+    expect(host.global).toMatchObject({ from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00', lineNames: null });
+    expect(views.selected).toBeNull();
+    expect(store.reads).not.toContain('get');
+    expect(replace.mock.calls.filter(([, , url]) => String(url).includes('from='))).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('emits no notice when the owner tears down while the deadline timer is due', async () => {
   vi.useFakeTimers();
   try {
@@ -381,7 +607,13 @@ it('emits no notice when the owner tears down while the deadline timer is due', 
     // Use an explicit query so the outer MainScreenProvider does not arm its own initial timer.
     window.history.replaceState(null, '', `${at(chosen.menus, 0).path}?lineNames=L2`);
     const settle = vi.fn();
-    const initial: InitialSavedView = { settle, materialize: () => true };
+    const revision = 1;
+    const entry = createEntryRunner(() => revision);
+    const key: EntryKey = {
+      path: '/', route: {}, pane: null, address: '/', session, revision,
+      scope: { scopeId: null, status: 'none', validatedFor: session, grantedRooms: [] }, store,
+    };
+    entry.subscribe(() => { if (entry.get().phase.kind === 'done') settle(); });
     let setMounted: (value: boolean) => void = () => {};
     function AfterOwner() {
       // Fires in the layout-cleanup phase while the owner is torn down and before passive useEffect cleanup runs.
@@ -391,7 +623,7 @@ it('emits no notice when the owner tears down while the deadline timer is due', 
     function OwnerGate() {
       const [mounted, update] = useState(true);
       setMounted = update;
-      return mounted ? <><ScreenSavedViews initial={initial}><Probe /></ScreenSavedViews><AfterOwner /></> : null;
+      return mounted ? <><ScreenSavedViews entry={entry} entryKey={key} materialize={() => true}><Probe /></ScreenSavedViews><AfterOwner /></> : null;
     }
     render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><OwnerGate /><ToastProbe /></PlatformProvider></I18nProvider>);
     await act(async () => {});
