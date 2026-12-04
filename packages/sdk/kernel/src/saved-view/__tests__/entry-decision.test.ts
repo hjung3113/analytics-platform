@@ -80,3 +80,16 @@ it('replaces a restored view before delivering slots and retires the deadline', 
   expect(written.state.phase).toEqual({ kind: 'done', outcome: 'view' });
   expect(written.commands.map(command => command.type)).toEqual(['clear-deadline', 'deliver-slots']);
 });
+
+it('emits the combined period proposal only after the entry settles', () => {
+  const waiting = send(emptyEntryDecision,
+    { type: 'arrival', arrival },
+    { type: 'prepare', key, generation, support: 'read' },
+  ).state;
+  const proposal = { type: 'period-ready', key, href: '/home?v=1&from=start&to=end&metricVersion=2' } as const;
+  expect(decideEntry(waiting, proposal).commands).toEqual([]);
+  const settled = decideEntry(waiting, { type: 'default-id', key, generation, source: 'standalone', id: null }).state;
+  expect(decideEntry(settled, proposal).commands).toEqual([{ type: 'replace-period', key, href: proposal.href }]);
+  const written = decideEntry(settled, { type: 'period-written', key }).state;
+  expect(decideEntry(written, proposal).commands).toEqual([]);
+});

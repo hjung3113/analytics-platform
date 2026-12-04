@@ -12,7 +12,7 @@ import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, ove
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome } from './useSavedViewPanels';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks } from './table-slots';
-import { decideEntry, emptyEntryDecision, type EntryEvent } from './entry-decision';
+import { decideEntry, emptyEntryDecision, ownsEntryRestore, type EntryArrival, type EntryKey, type EntryEvent } from './entry-decision';
 
 /** `held` awaits the leave decision; `cancelled` was superseded. Both are silent and preserve the current selection. */
 export type SelectOutcome = { ok: true; unsupported: readonly Unsupported[]; /** Context keys, and held-set panel input keys (#2862), a view saved in another Scope did not apply here (#2175); each key once. */ excludedByScope: readonly string[] } | { ok: false; reason: RestoreFailure | 'unavailable' | 'denied' | 'held' | 'cancelled' };
@@ -122,17 +122,25 @@ function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global'
 
 type EntryIO = {
   toast: () => void;
-  readDefault: () => Promise<string | null>;
-  readView: (id: string) => void;
+  readDefault: (source: 'shared' | 'standalone', answer: (id: string | null) => void) => void;
+  readView: (key: EntryKey, id: string) => void;
 };
 const noEntryDecision = () => emptyEntryDecision;
-type EntryWrite = { materialize: (href: string) => boolean; deliver: () => void };
+type EntryWrite = { materialize: (href: string) => boolean; deliver?: () => void };
 
 export function createEntryRunner() {
   let state = emptyEntryDecision;
+  let committed: { arrival: EntryArrival; isCurrent: () => boolean } | null = null;
+  let publish: (() => boolean) | null = null;
+  const isCurrent = (key: EntryKey) => committed?.arrival.key === key && committed.isCurrent();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
   function send(event: EntryEvent, io?: EntryIO, write?: EntryWrite): boolean {
+    if ('key' in event && event.type !== 'activate' && !isCurrent(event.key)) return false;
+    return dispatch(event, io, write);
+  }
+
+  function dispatch(event: EntryEvent, io?: EntryIO, write?: EntryWrite): boolean {
     const next = decideEntry(state, event);
     const changed = next.state !== state;
     state = next.state;
@@ -148,18 +156,18 @@ export function createEntryRunner() {
           timer = undefined;
           break;
         case 'read-default':
-          void io?.readDefault().then(
-            id => send({ type: 'default-id', key, id, generation: command.generation, source: 'standalone' }, io),
-            // A failed lookup falls back to the ordinary period.
-            () => send({ type: 'default-id', key, id: null, generation: command.generation, source: 'standalone' }, io),
-          );
+          io?.readDefault(command.source, id => send({ type: 'default-id', key, id, generation: command.generation, source: command.source }, io));
           break;
-        case 'read-view': io?.readView(command.id); break;
+        case 'read-view': io?.readView(key, command.id); break;
         case 'replace-address':
           written = write?.materialize(command.href) === true;
-          if (written) send({ type: 'write', key, intent: command.intent, outcome: 'view', delivery: 'slots' }, io, write);
+          if (written) dispatch({ type: 'write', key, intent: command.intent, outcome: 'view', delivery: 'slots' }, io, write);
           break;
-        case 'deliver-slots': write?.deliver(); break;
+        case 'replace-period':
+          written = write?.materialize(command.href) === true;
+          if (written) dispatch({ type: 'period-written', key });
+          break;
+        case 'deliver-slots': write?.deliver?.(); break;
         case 'toast': io?.toast(); break;
       }
     }
@@ -168,6 +176,18 @@ export function createEntryRunner() {
   }
   return {
     get: () => state,
+    stageArrival: (arrival: EntryArrival, isCurrent: () => boolean) => {
+      committed = { arrival, isCurrent };
+      publish = () => {
+        if (!isCurrent()) return false;
+        send({ type: 'arrival', arrival });
+        return true;
+      };
+      return () => { publish = null; };
+    },
+    publishArrival: () => { publish?.(); },
+    waitingKey: () => publish?.() && state.phase.kind === 'waiting' ? state.key : null,
+    isRestoring: (key: EntryKey, intent: number) => isCurrent(key) && ownsEntryRestore(state, key, intent),
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     send,
   };
@@ -339,29 +359,22 @@ function useSavedViewController(
   const live = useRef({ gen, host, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null });
   const intent = useRef(0);
   const entrySnapshot = useSyncExternalStore(entry?.subscribe ?? NOOP_SUBSCRIBE, entry?.get ?? noEntryDecision);
-  const retireNoWrite = useCallback((resolvedDefaultId: string | null) => {
-    if (mode !== 'owner' || resolvedDefaultId !== null || !alive.current) return;
-    const key = entry?.get().key;
-    if (!entry || !key) return;
-    entry.send({ type: 'default-id', key, id: null, generation: gen, source: 'shared' });
-  }, [mode, gen, entry]);
+  const sharedList = useRef<Promise<[readonly SavedViewListItem[], readonly SavedViewListItem[], string | null]> | null>(null);
   useEffect(() => {
     if (!enabled || !readLists) return;
     let cancelled = false;
-    Promise.all([store.list({ userId, menuId }), store.list({ userId, menuId: null }), readDefault()])
-      .then(([menuViews, conditionSets, resolvedDefaultId]) => {
-        if (cancelled) return;
-        retireNoWrite(resolvedDefaultId);
-        setData({ gen, tick, status: 'ready', menuViews: menuViews.filter(item => item.denied || item.view.kind === 'menu-view'), conditionSets: conditionSets.filter(item => item.denied || item.view.kind === 'condition-set'), defaultId: resolvedDefaultId });
-        setFresh(null);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        retireNoWrite(null);
-        setData({ gen, tick, status: 'unavailable', menuViews: NO_ITEMS, conditionSets: NO_ITEMS, defaultId: null });
-      });
-    return () => { cancelled = true; };
-  }, [enabled, readLists, store, userId, menuId, gen, tick, readDefault, retireNoWrite]);
+    const result = Promise.all([store.list({ userId, menuId }), store.list({ userId, menuId: null }), readDefault()]);
+    sharedList.current = result;
+    result.then(([menuViews, conditionSets, resolvedDefaultId]) => {
+      if (cancelled) return;
+      setData({ gen, tick, status: 'ready', menuViews: menuViews.filter(item => item.denied || item.view.kind === 'menu-view'), conditionSets: conditionSets.filter(item => item.denied || item.view.kind === 'condition-set'), defaultId: resolvedDefaultId });
+      setFresh(null);
+    }).catch(() => {
+      if (cancelled) return;
+      setData({ gen, tick, status: 'unavailable', menuViews: NO_ITEMS, conditionSets: NO_ITEMS, defaultId: null });
+    });
+    return () => { cancelled = true; sharedList.current = null; };
+  }, [enabled, readLists, store, userId, menuId, gen, tick, readDefault]);
   useLayoutEffect(() => {
     live.current = { gen, host, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null };
   });
@@ -400,24 +413,23 @@ function useSavedViewController(
   }, [arrivingSelection, gen, host.pathname, host.global, host.page, host.extras, setSelected]);
 
   const currentRevision = app?.internal.currentRevision;
-  const apply = useCallback(async (id: string, source: 'selected' | 'default', fromSidebar?: MyMenuPick): Promise<SelectOutcome> => {
-    if (!enabled || !support || blocked || stale(gen)) return { ok: false, reason: 'unavailable' };
+  const apply = useCallback(async (id: string, source: 'selected' | 'default', fromSidebar?: MyMenuPick, automaticKey?: EntryKey): Promise<SelectOutcome> => {
+    if (!enabled || !support || blocked) return { ok: false, reason: 'unavailable' };
+    // A child layout effect can pick before the screen's layout effect, including on StrictMode replay.
+    const pickedArrival = source === 'selected' && live.current.gen === gen ? entry?.waitingKey() : null;
+    const decision = automaticKey ?? pickedArrival ?? null;
+    const ownsDecision = entry !== undefined && decision !== null;
+    if (!ownsDecision && stale(gen)) return { ok: false, reason: 'unavailable' };
     const at = gen;
     const mine = ++intent.current;
-    const decision = entry?.get().key ?? null;
-    const ownsDecision = decision !== null && entry?.get().phase.kind === 'waiting';
     if (ownsDecision) entry.send({ type: 'restore-started', key: decision, intent: mine });
     if (heldRequest.current && guard?.getRequest() === heldRequest.current) guard.dropRequest();
     heldRequest.current = null;
-    const startUrl = live.current.host.appliedUrl;
-    const currentAddress = () => (fromSidebar?.isCurrent() ?? true) && !stale(at) && (fromSidebar !== undefined || live.current.host.appliedUrl === startUrl) && (mode !== 'owner' || currentRevision?.() === revision);
-    const currentDecision = () => {
-      const current = entry?.get();
-      return current !== undefined && current.key === decision && current.phase.kind === 'waiting'
-        && (current.phase.work.kind === 'view' || current.phase.work.kind === 'guard')
-        && current.phase.work.intent === mine;
-    };
-    const stillCurrent = () => currentAddress() && (!ownsDecision || currentDecision()) && ((ownsDecision && source === 'default') || intent.current === mine);
+    const startUrl = decision?.address ?? live.current.host.appliedUrl;
+    const ordinaryAddressIsCurrent = () => (fromSidebar?.isCurrent() ?? true) && !stale(at) && (fromSidebar !== undefined || live.current.host.appliedUrl === startUrl) && (mode !== 'owner' || currentRevision?.() === revision);
+    const restoresEntry = () => ownsDecision && entry.isRestoring(decision, mine);
+    const stillCurrent = () => automaticKey !== undefined ? restoresEntry()
+      : ordinaryAddressIsCurrent() && (!ownsDecision || restoresEntry()) && intent.current === mine;
     const settle = () => {
       if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'none' });
     };
@@ -431,7 +443,7 @@ function useSavedViewController(
     try { found = await store.get(id); } catch { found = null; }
     if (!stillCurrent()) {
       // A pick superseded by a selection-only action can still leave this entry bare.
-      if (source === 'selected' && ownsDecision && currentAddress() && currentDecision()) unchanged();
+      if (source === 'selected' && ordinaryAddressIsCurrent() && restoresEntry()) unchanged();
       // Only a default that nobody replaced (no newer intent) and that is still on screen is retried; the restore rule refuses it if the address now carries explicit Context.
       if (mode === 'legacy' && source === 'default' && alive.current && intent.current === mine) {
         if (retries.current.entry !== entryGen) retries.current = { entry: entryGen, n: 0 };
@@ -464,7 +476,6 @@ function useSavedViewController(
     };
     if (sameAddress) applySlots();
     if (!sameAddress && ownsDecision && source === 'default') {
-      if (!stillCurrent()) return { ok: false, reason: 'unavailable' };
       const writer = live.current.materialize;
       if (!writer || !entry.send({ type: 'view-ready', key: decision, intent: mine, href: result.href }, undefined, { materialize: writer, deliver: applySlots })) return fail('unavailable');
     } else if (!sameAddress) {
@@ -503,22 +514,25 @@ function useSavedViewController(
   useEffect(() => {
     const key = entrySnapshot.key;
     if (!entry || !key) return;
+    const shared = sharedList.current;
     const io: EntryIO = {
       toast: () => {
         const latest = live.current;
         latest.host.toast(latest.t(latest.host.defaultRangeTo === null ? 'defaultViewTimeoutWithoutPeriod' : 'defaultViewTimeoutWithPeriod'), { tone: 'warning' });
       },
-      readDefault,
-      readView: id => { void apply(id, 'default'); },
+      readDefault: (source, answer) => {
+        // Lookup or list failure falls back to the ordinary period.
+        if (source === 'shared' && shared) void shared.then(([, , id]) => answer(id), () => answer(null));
+        else void readDefault().then(answer, () => answer(null));
+      },
+      readView: (key, id) => { void apply(id, 'default', undefined, key); },
     };
     let readiness: 'waiting' | 'unavailable' | 'shared' | 'read';
-    if (enabled) readiness = readLists ? 'shared' : 'read';
+    if (enabled) readiness = shared ? 'shared' : 'read';
     else if (entry.get().content === 'loading' || resolveSavedViewSupport(menu, registry) !== undefined) readiness = 'waiting';
     else readiness = 'unavailable';
-    entry.send({ type: 'prepare', key, generation: gen, support: readiness }, io);
-    const loadedDefault = loaded?.tick === tick ? loaded.defaultId : undefined;
-    if (enabled && readLists && loadedDefault !== undefined) entry.send({ type: 'default-id', key, id: loadedDefault, generation: gen, source: 'shared' }, io);
-  }, [entry, entrySnapshot, gen, enabled, loaded, tick, registry, menu, apply, readLists, readDefault]);
+    entry.send({ type: 'prepare', key, generation: shared ?? readDefault, support: readiness }, io);
+  }, [entry, entrySnapshot, enabled, registry, menu, apply, readLists, readDefault]);
 
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
   const traversal = mode !== 'inactive' && pane === null ? use(SavedViewTraversalContext) : null;

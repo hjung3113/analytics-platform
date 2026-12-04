@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createAnalysisSelectionAvailability, subscribeToEmptyAvailability } from '../context/analysisSelectionAvailability';
 import { analysisSelectionParam, parseAnalysisSelection } from '../context/analysisSelectionCodec';
 import { NAVIGATION_URL_MAX_LENGTH } from '../context/shareLink';
@@ -19,7 +19,7 @@ import { appliedQueryPolicy, defaultQueryPeriod, queryMissingRequired, useScreen
 import { SITE_BOUND_FIELDS } from '../context/siteBound';
 import { hasExplicitContext } from '../saved-view/restore';
 import { createEntryRunner, type EntryRunner } from '../saved-view/useSavedViews';
-import { decideEntry, type EntryArrival, type EntryKey } from '../saved-view/entry-decision';
+import { canMaterializeEntryPeriod, decideEntry, waitsForSavedView, type EntryArrival, type EntryKey } from '../saved-view/entry-decision';
 import { ADDRESS_STATE_KEY, buildQuery, carriesReturnTo, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, menuPermissions, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef, type UsageEvent } from '@ap/contracts';
 import type { DroppedSelection, HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
 import { makeStayId, takeNavigation, takePaneNavigation, type PaneUsageTrail, type AppValue, type CommitOptions, type PageWriteOptions, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
@@ -534,7 +534,13 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     [key, candidate, mode, admission, verdict, savedViews, pathStatus]);
   const arrivalEvent = { type: 'arrival', arrival } as const;
   const decision = decideEntry(snapshot, arrivalEvent).state;
-  useLayoutEffect(() => { entry.send({ type: 'arrival', arrival }); }, [entry, arrival, decision]);
+  const currentRevision = app.internal.currentRevision;
+  // Make the committed input available to child layouts before publishing the transition.
+  useInsertionEffect(() => entry.stageArrival(arrival, () => {
+    const current = readAddress();
+    return current !== null && currentRevision() === key.revision && stripDetailExpansion(fullAddress(current)) === key.address;
+  }), [entry, arrival, readAddress, currentRevision, key]);
+  useLayoutEffect(() => { entry.publishArrival(); }, [entry, arrival]);
   // Chart selections are applied immediately. Keep them out of the editable Apply draft and its history.
   const applyMode = routeMenu?.query?.mode === 'apply';
   const draftPage = useMemo(() => applyMode && chartChannels ? page.filter(([key]) => !chartChannels.has(key)) : page, [applyMode, page, chartChannels]);
@@ -545,10 +551,10 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) });
   const materializeDefault = useCallback((href: string) => commitState(href, 'replace', { materialize: true }), [commitState]);
   const first = decision.arrival;
-  const waitingForSavedView = first?.view === 'waiting';
+  const waitingForSavedView = waitsForSavedView(decision);
   const defaultPeriod = defaultQueryPeriod(route?.menu ?? null, defaultRangeTo);
   const autoApplyingDefault = (first?.eligibility === 'main-ready' || first?.eligibility === 'main-checking') && (defaultPeriod !== null || waitingForSavedView);
-  const canAutoApply = first?.eligibility === 'pane' || (first?.eligibility === 'main-ready' && !waitingForSavedView);
+  const canApplyEntryPeriod = canMaterializeEntryPeriod(decision);
 
   // Materialize the default period for time-applying menus (§6.3/§6.4: absolute from/to written into the address)
   // and the server-confirmed metric version in ONE replace computed from the same parsed snapshot. A pane's `onChange` is a
@@ -563,7 +569,8 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     if (!route || routeContractError) return;
     let next = global;
     const period = defaultQueryPeriod(route.menu, defaultRangeTo);
-    const periodToApply = (route.menu.query?.mode !== 'apply' || canAutoApply) && global.from === null ? period : null;
+    const mainEntryPeriod = mode === 'main' && route.menu.query?.mode === 'apply' && canApplyEntryPeriod;
+    const periodToApply = (route.menu.query?.mode !== 'apply' || first?.eligibility === 'pane' || mainEntryPeriod) && global.from === null ? period : null;
     if (periodToApply) next = { ...next, ...periodToApply };
     if (metricInit.phase === 'confirm') next = { ...next, metricVersion: metricInit.metricVersion };
     if (next === global && rejectedLevelKey === undefined) { proposed.current = null; return; }
@@ -575,11 +582,12 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
       if (!current || fullAddress(current) !== url) return;
     }
     proposed.current = proposalKey;
-    const committed = materializeDefault(target);
-    if (mode === 'main' && committed && periodToApply && canAutoApply) entry.send({ type: 'period-written', key });
+    const committed = mainEntryPeriod && periodToApply
+      ? entry.send({ type: 'period-ready', key, href: target }, undefined, { materialize: materializeDefault })
+      : materializeDefault(target);
     const landed = committed && rejectedLevelKey !== undefined ? readSameScreen() : null;
     if (landed && rejectedBasis) setBasisNotice({ revision, url: fullAddress(landed), paneId, notice: rejectedBasis });
-  }, [mode, paneId, search, route, routeContractError, global, metricInit, page, extras, pathname, url, commit, defaultRangeTo, canAutoApply, materializeDefault, rejectedLevelKey, rejectedBasis, readSameScreen, revision, entry, key]);
+  }, [mode, paneId, search, route, routeContractError, global, metricInit, page, extras, pathname, url, commit, defaultRangeTo, canApplyEntryPeriod, first?.eligibility, materializeDefault, rejectedLevelKey, rejectedBasis, readSameScreen, revision, entry, key]);
 
   useLayoutEffect(() => {
     // A platform screen owns its arrival; an alias keeps the same request until its canonical screen mounts (ADR-0093).

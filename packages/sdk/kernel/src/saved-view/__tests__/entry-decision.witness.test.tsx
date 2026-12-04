@@ -4,6 +4,7 @@ import { useLayoutEffect } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type PlatformAdapter, type SavedViewSupport } from '@ap/contracts';
 import { useHostPlatform, useLeaveRequest, useSavedViews } from '../../host';
+import { readHistoryIdx } from '../../platform/navigationGuard';
 import { createRegistry, I18nProvider, PlatformProvider, useUnsavedGuard } from '../../index';
 import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView, testSession, testSpace, ToastProbe, useTestSavedViewTableSlots } from '../../testing';
 
@@ -33,7 +34,7 @@ function deferred() {
   return { promise, release };
 }
 
-type Event = 'id' | 'null' | 'reject' | 'view' | 'deadline' | 'expand' | 'pick' | 'confirm' | 'notice' | 'valid' | 'failed' | 'retry';
+type Event = 'id' | 'null' | 'reject' | 'view' | 'deadline' | 'scope-deadline' | 'expand' | 'collapse' | 'arrive' | 'pick' | 'confirm' | 'notice' | 'valid' | 'failed' | 'retry';
 type Arrival = 'bare' | 'explicit' | 'legacy' | 'scoped';
 type Observation = { replaces: number; pushes: number; toasts: number; selected: string | null; slots: number };
 
@@ -44,6 +45,7 @@ function reference(arrival: Arrival, events: readonly Event[]): Observation {
   let idReady = false;
   let viewReady = false;
   let held = false;
+  let originalDeadlineApplies = arrival === 'bare';
   for (const event of events) {
     switch (event) {
       case 'valid': pending = arrival === 'scoped' && !scopeFailed; break;
@@ -51,17 +53,31 @@ function reference(arrival: Arrival, events: readonly Event[]): Observation {
       case 'retry': break;
       case 'id': idReady = true; break;
       case 'view': viewReady = true; break;
-      case 'expand': result.replaces += 1; break;
+      case 'expand':
+      case 'collapse': result.replaces += 1; break;
+      case 'arrive': result.pushes += 1; pending = false; break;
       case 'pick': held = true; break;
       case 'confirm':
         if (held) { result.pushes += 1; result.selected = 'picked'; result.slots += 1; pending = false; }
         break;
-      case 'notice': held = false; break;
-      case 'deadline':
-      case 'null':
-      case 'reject':
-        if (pending) { pending = false; result.replaces += 1; result.toasts += Number(event === 'deadline'); }
+      case 'notice':
+        held = false;
+        originalDeadlineApplies = false;
+        result.toasts = 0;
         break;
+      case 'deadline':
+      case 'scope-deadline':
+      case 'null':
+      case 'reject': {
+        const timeout = event === 'deadline' || event === 'scope-deadline';
+        if (pending && (event !== 'deadline' || originalDeadlineApplies)) {
+          pending = false;
+          if (timeout) held = false;
+          result.replaces += 1;
+          result.toasts += Number(timeout);
+        }
+        break;
+      }
     }
     if (pending && !held && idReady && viewReady) {
       pending = false;
@@ -78,6 +94,17 @@ function permutations<T>(items: readonly T[]): T[][] {
   return items.flatMap((item, index) => permutations(items.filter((_, i) => i !== index)).map(tail => [item, ...tail]));
 }
 
+// Place each interruption on both sides of each answer while keeping the other read controlled.
+const interrupted: [Arrival, Event[]][] = [];
+for (const interruption of ['arrive', 'notice'] as const) {
+  for (const order of [
+    [interruption, 'id', 'view'], ['id', interruption, 'view'], ['id', 'view', interruption],
+    [interruption, 'null'], ['null', interruption], [interruption, 'reject'], ['reject', interruption],
+  ] satisfies Event[][]) {
+    interrupted.push(['bare', [...order, 'deadline']]);
+  }
+}
+
 const scenarios: [Arrival, Event[]][] = [
   ...permutations<Event>(['id', 'view', 'deadline', 'expand']).map((order): [Arrival, Event[]] => ['bare', order]),
   ...permutations<Event>(['null', 'deadline']).map((order): [Arrival, Event[]] => ['bare', order]),
@@ -88,6 +115,13 @@ const scenarios: [Arrival, Event[]][] = [
   ['legacy', ['deadline', 'view', 'id']],
   ['scoped', ['id', 'valid', 'view', 'deadline']],
   ['scoped', ['failed', 'retry', 'valid', 'id', 'view', 'deadline']],
+  ...interrupted,
+  ['bare', ['expand', 'collapse', 'id', 'view']],
+  ['bare', ['id', 'notice', 'deadline', 'view']],
+  ['bare', ['pick', 'id', 'confirm', 'deadline', 'view']],
+  ['bare', ['id', 'pick', 'view', 'confirm', 'deadline']],
+  ['bare', ['id', 'pick', 'deadline', 'confirm', 'view']],
+  ['scoped', ['valid', 'id', 'deadline', 'scope-deadline', 'view']],
 ];
 
 afterEach(() => {
@@ -102,7 +136,16 @@ it.each(scenarios)('matches the entry model for %s arrival and %j', async (arriv
   const chosen = registry(arrival === 'legacy');
   const search = chosen.canonicalHref({ bare: '/?v=1', explicit: '/?v=1&filter=linked', legacy: '/?v=1&filter=linked', scoped: '/?v=1&scopeId=MEM' }[arrival]);
   window.history.replaceState(null, '', search);
-  const replace = vi.spyOn(window.history, 'replaceState');
+  // The canonical starting address is installed before the spies. During a push,
+  // the Kernel can stamp position zero on the current entry without changing its address.
+  const replaceState = window.history.replaceState.bind(window.history);
+  let replaces = 0;
+  const replace = vi.spyOn(window.history, 'replaceState').mockImplementation((state, unused, url) => {
+    const current = window.location.pathname + window.location.search;
+    const numbering = String(url) === current && readHistoryIdx(window.history.state) === null && readHistoryIdx(state) === 0;
+    if (!numbering) replaces += 1;
+    replaceState(state, unused, url);
+  });
   const push = vi.spyOn(window.history, 'pushState');
   const id = deferred();
   const view = deferred();
@@ -147,13 +190,16 @@ it.each(scenarios)('matches the entry model for %s arrival and %j', async (arriv
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={adapter} savedViews={store}><Probe /><ToastProbe /></PlatformProvider></I18nProvider>);
   await act(async () => {});
   await act(async () => vi.advanceTimersByTimeAsync(beforeDeadline));
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
     await act(async () => {
       switch (event) {
         case 'id': case 'null': case 'reject': readId = event; id.release(); break;
         case 'view': view.release(); break;
         case 'deadline': await vi.advanceTimersByTimeAsync(deadline - beforeDeadline); break;
+        case 'scope-deadline': await vi.advanceTimersByTimeAsync(deadline); break;
         case 'expand': host.setDetailExpanded(true); break;
+        case 'collapse': host.setDetailExpanded(false); break;
+        case 'arrive': host.setPage({ filter: 'linked' }); break;
         case 'pick': await views.select(picked.id); break;
         case 'confirm': leave?.confirm(); break;
         case 'notice': listeners.forEach(listener => listener()); break;
@@ -162,11 +208,10 @@ it.each(scenarios)('matches the entry model for %s arrival and %j', async (arriv
         case 'retry': host.retryScope(); break;
       }
     });
-    const addressWrites = (calls: typeof replace.mock.calls) => calls.filter(([, , url]) => url != null && String(url) !== search).length;
     expect({
-      replaces: addressWrites(replace.mock.calls), pushes: addressWrites(push.mock.calls),
+      replaces, pushes: push.mock.calls.length,
       toasts: screen.getByRole('list', { name: 'toasts' }).children.length,
       selected: views.selected?.view.id ?? null, slots: delivery.mock.calls.length,
-    }, event + JSON.stringify(replace.mock.calls)).toEqual(reference(arrival, events.slice(0, events.indexOf(event) + 1)));
+    }, event + JSON.stringify(replace.mock.calls)).toEqual(reference(arrival, events.slice(0, index + 1)));
   }
 });

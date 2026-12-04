@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { lazy, Suspense, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
+import { lazy, StrictMode, Suspense, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressStateId, buildQuery, emptyGlobal, groupId, spaceId, type AddressStateStore, type MenuView, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, usePlatform, useUnsavedGuard, type MenuPlatform, type SavedViewPanelsOutcome } from '../../index';
@@ -10,6 +10,7 @@ import { AppContext } from '../../platform/contexts';
 import { MainScreenProvider } from '../../platform/MainScreenProvider';
 import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities, ToastProbe, type FakeSavedViewStore as FakeStore } from '../../testing';
 import { at } from '../../test-support';
+import * as savedViewsModule from '../useSavedViews';
 
 /** A promise the test resolves by hand, to finish a store call out of order. */
 function deferred(): { promise: Promise<void>; release: () => void } {
@@ -77,6 +78,83 @@ it('stays inactive for a menu that does not declare features.savedView', async (
   expect(views.status).toBe('disabled');
   expect(store.calls).toEqual([]);
   expect(store.reads).toEqual([]);
+});
+
+function mountDeclarativeEntry(store: FakeStore, content: ReactNode, mode: 'ordinary' | 'StrictMode' = 'ordinary') {
+  const chosen = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [{
+    ...menu('home', '/', true, true), savedViews: undefined, savedViewSupport: support, query: { mode: 'apply', autoApplyDefault: true },
+  }] });
+  const bare = chosen.canonicalHref('/');
+  window.history.replaceState(null, '', bare);
+  const app = <I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}>{content}</PlatformProvider></I18nProvider>;
+  render(mode === 'StrictMode' ? <StrictMode>{app}</StrictMode> : app);
+  return bare;
+}
+
+it.each(['ordinary', 'StrictMode'] as const)('lets the first child layout pick claim a declarative entry in %s', async mode => {
+  const pick = deferred();
+  const defaultId = deferred();
+  const defaultView = deferred();
+  const store = createFakeStore([L1, L2], { 'u1:home': 'l1' });
+  const readDefault = store.getDefaultId.bind(store);
+  vi.spyOn(store, 'getDefaultId').mockImplementation(async owner => {
+    await defaultId.promise;
+    return readDefault(owner);
+  });
+  store.getHold.set('l1', defaultView.promise);
+  store.getHold.set('l2', pick.promise);
+  const push = vi.spyOn(window.history, 'pushState');
+  const applied = vi.fn();
+  function LayoutPick() {
+    const { select } = useSavedViews();
+    const [selectAtMount] = useState(() => select);
+    useLayoutEffect(() => {
+      void selectAtMount('l2').then(result => { if (result.ok) applied(); });
+    }, [selectAtMount]);
+    return null;
+  }
+  const content = <><LayoutPick /><NoSupportProbe /></>;
+  const bare = mountDeclarativeEntry(store, content, mode);
+  await act(async () => { defaultId.release(); defaultView.release(); });
+  expect(window.location.pathname + window.location.search).toBe(bare);
+  await act(async () => pick.release());
+  expect(window.location.search).toBe(query(['L2']));
+  expect(views.selected?.view.id).toBe('l2');
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(applied).toHaveBeenCalledTimes(1);
+});
+
+it('drops the old answer and deadline after a same-path child layout write', async () => {
+  vi.useFakeTimers();
+  const held = deferred();
+  const store = createFakeStore([L1], { 'u1:home': 'l1' });
+  store.getHold.set('l1', held.promise);
+  let write: (value: boolean) => void = () => {};
+  function LayoutWrite() {
+    const { setPage } = useHostPlatform();
+    const [ready, setReady] = useState(false);
+    write = setReady;
+    useLayoutEffect(() => {
+      if (!ready) return;
+      setPage({ filter: 'child' });
+      vi.advanceTimersByTime(1);
+    }, [ready, setPage]);
+    return null;
+  }
+  try {
+    mountDeclarativeEntry(store, <><LayoutWrite /><NoSupportProbe /><ToastProbe /></>);
+    await act(async () => {});
+    expect(store.reads).toContain('get');
+    await act(async () => vi.advanceTimersByTimeAsync(2999));
+    await act(async () => write(true));
+    await act(async () => held.release());
+    expect(host.pageParam('filter')).toBe('child');
+    expect(host.global.from).toBeNull();
+    expect(views.selected).toBeNull();
+    expect(screen.getByRole('list', { name: 'toasts' })).toBeEmptyDOMElement();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('applies the personal default to a bare route with one replace that Back cannot return to', async () => {
@@ -383,6 +461,16 @@ it('emits no notice when the owner tears down while the deadline timer is due', 
     // Use an explicit query so the outer MainScreenProvider does not arm its own initial timer.
     window.history.replaceState(null, '', `${at(chosen.menus, 0).path}?lineNames=L2`);
     const settle = vi.fn();
+    const expired = vi.fn();
+    const createEntryRunner = savedViewsModule.createEntryRunner;
+    vi.spyOn(savedViewsModule, 'createEntryRunner').mockImplementation(() => {
+      const owner = createEntryRunner();
+      owner.subscribe(() => {
+        const { phase } = owner.get();
+        if (phase.kind === 'done' && phase.outcome === 'expired') expired();
+      });
+      return owner;
+    });
     const bare = chosen.canonicalHref('/');
     const location = { ...createBrowserLocation(), read: () => bare, replace: settle };
     let setMounted: (value: boolean) => void = () => {};
@@ -407,6 +495,7 @@ it('emits no notice when the owner tears down while the deadline timer is due', 
     await act(async () => vi.advanceTimersByTimeAsync(2999));
     await act(async () => setMounted(false));
     expect(settle).not.toHaveBeenCalled();
+    expect(expired).not.toHaveBeenCalled();
     expect(screen.getByRole('list', { name: 'toasts' })).toBeEmptyDOMElement();
   } finally {
     vi.useRealTimers();
