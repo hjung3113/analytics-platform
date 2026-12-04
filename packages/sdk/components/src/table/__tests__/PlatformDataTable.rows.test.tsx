@@ -94,12 +94,12 @@ describe('PlatformDataTable rows', () => {
 
   it('replacing a pending rowsLoading request leaves the next request loading with no error or rows', async () => {
     const rows = make(1, 2);
-    const view = render(<Harness rows={rows} rowsLoading filterKey="first" />);
+    const view = render(<Harness rows={rows} rowsLoading filterKey="same-context" />);
     expect(await screen.findByText('불러오는 중…')).toBeInTheDocument();
     expect(shownIds()).toEqual([]);
 
     await act(async () => {
-      view.rerender(<Harness rows={rows} rowsLoading filterKey="replacement" />);
+      view.rerender(<Harness rows={[...rows]} rowsLoading filterKey="same-context" />);
     });
 
     expect(screen.queryByText('데이터를 불러오지 못했습니다')).not.toBeInTheDocument();
