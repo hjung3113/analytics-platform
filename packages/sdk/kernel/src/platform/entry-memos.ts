@@ -1,7 +1,8 @@
 import { originPosition, type OriginRecord } from './return-origin';
 
-export type EntryMemo = { index: number; record?: OriginRecord; url?: string; selectionUrl?: string };
-export type Invalidation = 'boundary' | 'scope' | 'session' | 'selection';
+export type OriginMemo = { record: OriginRecord; url: string; owner: object };
+export type EntryMemo = { index: number; record?: OriginRecord; url?: string; owner?: object; selectionUrl?: string };
+export type Invalidation = 'boundary' | 'scope' | 'selection';
 
 export function createEntryMemos() {
   const entries = new Map<string, EntryMemo>();
@@ -11,19 +12,26 @@ export function createEntryMemos() {
   }
   return {
     entries,
-    read: (seg: string | null, idx: number) => entries.get(originPosition(seg, idx)),
-    patch(seg: string | null, idx: number, fields: Partial<Omit<EntryMemo, 'index'>>) {
+    origin(seg: string | null, idx: number, at: { url: string; owner: object }): OriginRecord | undefined {
+      const memo = entries.get(originPosition(seg, idx));
+      return memo?.url === at.url && memo.owner === at.owner ? memo.record : undefined;
+    },
+    setOrigin(seg: string | null, idx: number, origin: OriginMemo | undefined) {
       const key = originPosition(seg, idx);
-      update(key, { index: idx, ...entries.get(key), ...fields });
+      update(key, { index: idx, ...entries.get(key), ...(origin ?? { record: undefined, url: undefined, owner: undefined }) });
+    },
+    selection: (seg: string | null, idx: number) => entries.get(originPosition(seg, idx))?.selectionUrl,
+    setSelection(seg: string | null, idx: number, url: string) {
+      const key = originPosition(seg, idx);
+      update(key, { index: idx, ...entries.get(key), selectionUrl: url });
     },
     invalidate(reason: Invalidation, after?: number) {
       switch (reason) {
         case 'boundary':
-        case 'session':
           entries.clear();
           break;
         case 'scope':
-          for (const [key, memo] of entries) update(key, { ...memo, record: undefined, url: undefined });
+          for (const [key, memo] of entries) update(key, { ...memo, record: undefined, url: undefined, owner: undefined });
           break;
         case 'selection':
           for (const [key, memo] of entries) {
@@ -35,7 +43,7 @@ export function createEntryMemos() {
     pruneForward(writtenIndex: number) {
       // A rejected push leaves the browser's forward entries and their origin proof reachable.
       for (const [key, memo] of entries) {
-        if (memo.index >= writtenIndex) update(key, { ...memo, record: undefined, url: undefined });
+        if (memo.index >= writtenIndex) update(key, { ...memo, record: undefined, url: undefined, owner: undefined });
       }
     },
   };

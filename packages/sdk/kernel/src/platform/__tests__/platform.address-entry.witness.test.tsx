@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -99,6 +100,23 @@ function browser() {
   };
 }
 
+function observeEntry(history: ReturnType<typeof browser>, model: Call[], getHost: () => ReturnType<typeof useHostPlatform>, expected: Observation) {
+  const host = getHost();
+  const focus = host.pageNavigation.consume(host.pathname);
+  const event = new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true });
+  fireEvent(document.body, event);
+  if (expected.undo) model.push(['go', -1]);
+  expect({ origin: getHost().returnOrigin().recorded === true, undo: event.defaultPrevented, focus }).toEqual(expected);
+  expect(history.calls).toEqual(model);
+  // Return to the selected entry after probing its undo step.
+  if (expected.undo) {
+    history.flush();
+    history.pop(1);
+    const returned = getHost();
+    expect(returned.pageNavigation.consume(returned.pathname)).toBeNull();
+  }
+}
+
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 const orders = [
@@ -130,20 +148,7 @@ it.each(orders)('matches history, entry memos and focus for $name', ({ writes, f
     return host.pathname === editor ? <Writer /> : null;
   }
   const expectCalls = () => expect(history.calls).toEqual(model);
-  const observe = (expected: Observation) => {
-    const focus = probe.host.pageNavigation.consume(probe.host.pathname);
-    const event = new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true });
-    fireEvent(document.body, event);
-    if (expected.undo) model.push(['go', -1]);
-    expect({ origin: probe.host.returnOrigin().recorded === true, undo: event.defaultPrevented, focus }).toEqual(expected);
-    expectCalls();
-    // Return to the selected entry after probing its undo step.
-    if (expected.undo) {
-      history.flush();
-      history.pop(1);
-      expect(probe.host.pageNavigation.consume(probe.host.pathname)).toBeNull();
-    }
-  };
+  const observe = (expected: Observation) => observeEntry(history, model, () => probe.host, expected);
   const visitForeign = () => {
     history.foreign();
     history.pop(1);
@@ -285,4 +290,66 @@ it.each(orders)('matches history, entry memos and focus for $name', ({ writes, f
   act(() => { probe.host.navigate(start); });
   model.push(['push', start, restartStamp(3)]);
   observe({ origin: false, undo: false, focus: null });
+});
+
+const ownerChanges = [
+  ['W-C6 Registry swap inside run, then Back', 'registry'],
+  ['W-C7 adapter swap after a selection push, then undo', 'adapter'],
+] as const;
+
+it.each(ownerChanges)('owner changes: %s', (_name, change) => {
+  const history = browser();
+  const model: Call[] = [];
+  let host!: ReturnType<typeof useHostPlatform>;
+  let output!: ReturnType<typeof useAnalysisSelectionOutput>;
+  type Owners = { adapter: typeof adapter; registry: typeof registry };
+  let swap!: (owners: Partial<Owners>) => void;
+  function Writer() {
+    output = useAnalysisSelectionOutput('chart', 'picked');
+    return null;
+  }
+  function Probe() {
+    host = useHostPlatform();
+    return host.pathname === editor ? <Writer /> : null;
+  }
+  function Host() {
+    const [owners, setOwners] = useState({ adapter, registry });
+    swap = patch => setOwners(current => ({ ...current, ...patch }));
+    return <PlatformProvider {...owners}><Probe /></PlatformProvider>;
+  }
+  render(<I18nProvider><Host /></I18nProvider>);
+  const observe = (origin: boolean, focus: Observation['focus']) => observeEntry(history, model, () => host, { origin, focus, undo: false });
+  const navigate = (url: string, options?: Parameters<typeof host.navigate>[1]) => {
+    act(() => { expect(host.navigate(url, options)).toBe(true); });
+  };
+
+  if (change === 'registry') {
+    navigate(returnAddress, { run: () => {
+      flushSync(() => swap({ registry: { ...registry } }));
+      return true;
+    } });
+    model.push(['push', returnAddress, stamp(1)]);
+    observe(false, null);
+    navigate(start);
+    model.push(['push', start, stamp(2)]);
+    observe(false, null);
+    history.pop(-1);
+    observe(false, 'page');
+
+    navigate(start);
+    model.push(['push', start, stamp(2)]);
+    navigate(returnAddress);
+    model.push(['push', returnAddress, stamp(3)]);
+    observe(true, null);
+    navigate(start);
+    model.push(['push', start, stamp(4)]);
+    history.pop(-1);
+    observe(true, 'page');
+  } else {
+    act(() => { output.select({ shape: 'set', values: ['E1'] }); });
+    model.push(['push', start + '&picked=E1', stamp(1)]);
+    expect(history.calls).toEqual(model);
+    act(() => swap({ adapter: testAdapter({ session: () => session }) }));
+    observeEntry(history, model, () => host, { origin: false, undo: true, focus: null });
+  }
 });

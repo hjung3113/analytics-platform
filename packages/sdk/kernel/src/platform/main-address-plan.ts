@@ -5,10 +5,10 @@ import { stripDetailExpansion } from '../links/detail-expansion';
 import { withPagePreset, type Registry, type RouteMatch } from '../registry/registry';
 import type { MyMenuPick } from '../saved-view/my-menus';
 import type { CommitOptions } from './contexts';
-import type { EntryMemo, Invalidation } from './entry-memos';
-import type { MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
+import type { Invalidation, OriginMemo } from './entry-memos';
+import type { Arrival, MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx, type AddressChange } from './navigationGuard';
-import { recordOrigin, type createOriginProofs } from './return-origin';
+import { recordOrigin, type createOriginProofs, type OriginRecord } from './return-origin';
 
 export type OriginProofs = ReturnType<typeof createOriginProofs>;
 export type OriginAddress = ReturnType<OriginProofs['address']>;
@@ -29,7 +29,8 @@ export type Focus =
 export type MemoChange =
   | { kind: 'invalidate'; reason: Invalidation; after?: number }
   | { kind: 'prune-forward-origin'; index: number }
-  | { kind: 'patch'; idx: number; seg: string | null; fields: Partial<Omit<EntryMemo, 'index'>> };
+  | { kind: 'origin'; idx: number; seg: string | null; origin: OriginMemo | undefined }
+  | { kind: 'selection'; idx: number; seg: string | null; url: string };
 export type Acceptance = {
   entry: MainAddressEntry;
   memos: MemoChange[];
@@ -87,11 +88,10 @@ export function isSameWrite(entry: MainAddressEntry, request: WriteRequest, targ
   return request.options.kind !== 'address-open' && target.url === from && sameHidden(target.hidden, entry.arrival.hidden);
 }
 
-type WriteStop =
-  | { kind: 'refused'; effect: 'quiet' | 'cancel-focus' | 'report' }
-  | { kind: 'held'; change: AddressChange; raw: string };
+type Refused = { kind: 'refused'; cancelFocus: boolean; report: boolean };
+type Held = { kind: 'held'; change: AddressChange; raw: string };
 type WritePosition = { here: number | null; hereSeg: string | null };
-export type WriteAdmission = WriteStop | (WritePosition & {
+export type WriteAdmission = Refused | Held | (WritePosition & {
   kind: 'admitted';
   target: WriteTarget;
   browser: BrowserEntry;
@@ -99,17 +99,35 @@ export type WriteAdmission = WriteStop | (WritePosition & {
   newSegment: string | null;
   selectionUrl?: string;
 });
-export type WritePlan = WriteStop | {
-  kind: 'ready';
-  calls: HistoryWrite[];
-  focus?: Focus;
-  memos: MemoChange[];
-  scroll: boolean;
-  nextEntry: (written: BrowserEntry, env: WrittenEnvironment) => Acceptance;
-};
+export type Plan =
+  | { kind: 'none' }
+  | Refused
+  | (Held & { request: WriteRequest })
+  | {
+    kind: 'ready';
+    calls: HistoryWrite[];
+    focus?: Focus;
+    memos: MemoChange[];
+    scroll: boolean;
+    nextEntry: (written: BrowserEntry, env: WrittenEnvironment) => Acceptance;
+  }
+  | { kind: 'arrive'; idx: number | null; report?: 'NavGuardUncompensable' }
+  | {
+    kind: 'compensate';
+    delta: number;
+    originIndex: number;
+    destinationIndex: number;
+    change: AddressChange;
+    raw: string;
+    restoreHidden: Pair[];
+    focus: PageFocus | undefined;
+  }
+  | { kind: 'undo'; event: KeyboardEvent }
+  | { kind: 'rewrite'; call: HistoryWrite; redirect?: string };
 
-export function planWrite(entry: MainAddressEntry, request: WriteRequest, admission: WriteAdmission): WritePlan {
-  if (admission.kind !== 'admitted') return admission;
+export function planWrite(entry: MainAddressEntry, request: WriteRequest, admission: WriteAdmission): Plan {
+  if (admission.kind === 'refused') return admission;
+  if (admission.kind === 'held') return { ...admission, request };
   const { target, browser, stamping } = admission;
   const history = planHistory(entry, request, target, browser, admission);
   return {
@@ -191,11 +209,13 @@ function planWritten(
     ? recordOrigin(env.registry, departure, from, to, prior, { mint, carried })
     : undefined;
   const origin = record ? { proofs: originProofs, record } : undefined;
-  if (wroteEntry) memos.push({ kind: 'patch', idx: index, seg: segment, fields: { record, url } });
+  if (wroteEntry) memos.push({
+    kind: 'origin', idx: index, seg: segment, origin: record ? { record, url, owner: originProofs } : undefined,
+  });
   if (how === 'push' && env.stamping && idx !== null && options.analysisSelection) {
-    memos.push({ kind: 'patch', idx, seg, fields: { selectionUrl: target.url } });
+    memos.push({ kind: 'selection', idx, seg, url: target.url });
   }
-  if (keepStep && here !== null) memos.push({ kind: 'patch', idx: here, seg: hereSeg, fields: { selectionUrl: url } });
+  if (keepStep && here !== null) memos.push({ kind: 'selection', idx: here, seg: hereSeg, url });
 
   let shareNotice = options.shareNotice;
   const previous = arrival.shareNotice;
@@ -220,14 +240,14 @@ function planWritten(
     : { ...next, visit: { kind: 'write', pick: options.myMenuPick, keepsPick: !scopeChanged && sameVisit } };
 }
 
-export function popFocus(from: string, to: string): PageFocus | undefined {
+function popFocus(from: string, to: string): PageFocus | undefined {
   return pathname(from) !== pathname(to) ? 'page' : undefined;
 }
 
 type Position = Pick<MainAddressEntry, 'idx' | 'seg'>;
 export type Traversal = { kind: 'idle' | 'undo' } | { kind: 'guarded'; compensating?: number; replaying?: number };
-type PopPlan = { kind: 'compensated' | 'replayed' | 'arrive' | 'uncompensable' }
-  | { kind: 'compensate'; delta: number; originIndex: number; destinationIndex: number };
+export type BrowserPop = Position & { url: string; state: unknown; hiddenKeys: readonly string[] };
+export type RewriteOperation = { kind: 'rewrite-arrival' | 'rewrite-legacy'; arrival: Arrival };
 
 export function trackTraversal(traversal: Traversal, patch: { compensating?: number; replaying?: number }): Traversal {
   const previous = traversal.kind === 'guarded' ? traversal : undefined;
@@ -236,26 +256,44 @@ export function trackTraversal(traversal: Traversal, patch: { compensating?: num
   return { ...next, kind: 'guarded' };
 }
 
-export function planPop(entry: Position, browser: Position, env: {
-  traversal: Traversal;
-  blocked: boolean;
-  hasGo: boolean;
-}): PopPlan {
-  const sameSegment = browser.idx !== null && browser.seg === entry.seg;
-  const { traversal } = env;
+export function settlePop(entry: Position, position: Position, traversal: Traversal): 'compensated' | 'replayed' | 'fresh' {
   if (traversal.kind === 'guarded') {
     // Coalesced corrections still complete when they reach the origin (R2-1).
-    if (sameSegment && browser.idx === traversal.compensating) return { kind: 'compensated' };
-    if (browser.idx === traversal.replaying) return { kind: 'replayed' };
+    if (position.idx !== null && position.seg === entry.seg && position.idx === traversal.compensating) return 'compensated';
+    if (position.idx === traversal.replaying) return 'replayed';
   }
-  if (!env.blocked) return { kind: 'arrive' };
-  if (sameSegment && browser.idx !== null && entry.idx !== null && browser.idx !== entry.idx && env.hasGo) {
-    return { kind: 'compensate', delta: browser.idx - entry.idx, originIndex: entry.idx, destinationIndex: browser.idx };
-  }
-  return { kind: 'uncompensable' };
+  return 'fresh';
 }
 
-export function planPopArrival(entry: MainAddressEntry, browser: Position, arrived: ReadArrival, memo: EntryMemo | undefined, env: ArrivalEnvironment): Acceptance {
+export function popChange(entry: MainAddressEntry, browser: BrowserPop): AddressChange {
+  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys };
+}
+
+export function planPop(entry: MainAddressEntry, browser: BrowserPop, env: { blocked: boolean; hasGo: boolean }): Plan {
+  const { idx, seg, url, state, hiddenKeys } = browser;
+  if (!env.blocked) return { kind: 'arrive', idx };
+  if (idx !== null && seg === entry.seg && entry.idx !== null && idx !== entry.idx && env.hasGo) {
+    const change = popChange(entry, browser);
+    return {
+      kind: 'compensate', delta: idx - entry.idx, originIndex: entry.idx, destinationIndex: idx, change, raw: url,
+      // Destination state must be captured before traversing away (R2-2).
+      restoreHidden: readArrival(url, state, hiddenKeys).hidden,
+      focus: popFocus(change.from, change.to),
+    };
+  }
+  return { kind: 'arrive', idx, report: 'NavGuardUncompensable' };
+}
+
+export function planRewrite(entry: MainAddressEntry, operation: RewriteOperation, state: unknown): Plan {
+  if (entry.arrival !== operation.arrival) return { kind: 'none' };
+  const { url, hidden } = operation.arrival;
+  if (operation.kind === 'rewrite-arrival') {
+    return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withHiddenState(state, hidden) }, redirect: url };
+  }
+  return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state } };
+}
+
+export function planPopArrival(entry: MainAddressEntry, browser: Position, arrived: ReadArrival, record: OriginRecord | undefined, env: ArrivalEnvironment): Acceptance {
   const { url } = arrived;
   const from = env.originProofs.address(entry.arrival.url);
   const memos: MemoChange[] = [];
@@ -263,7 +301,7 @@ export function planPopArrival(entry: MainAddressEntry, browser: Position, arriv
   else if ((from?.scopeId ?? null) !== (env.originProofs.address(url)?.scopeId ?? null)) {
     memos.push({ kind: 'invalidate', reason: 'scope' });
   }
-  const origin = memos.length === 0 && memo?.url === url && memo.record ? { proofs: env.originProofs, record: memo.record } : undefined;
+  const origin = memos.length === 0 && record ? { proofs: env.originProofs, record } : undefined;
   return traversalArrival(entry, from, {
     entry: { ...browser, arrival: { ...arrived, rewrite: false, generation: env.generation, origin } },
     memos,
