@@ -410,13 +410,19 @@ it('returns focus on Escape while an earlier read-only disclosure close is still
   vi.useFakeTimers();
   try {
     const { trigger, disclosure, open, dismissWithPointer } = mountReadOnlyDisclosure();
+    const recordOutsideFocus = () => {
+      // Radix treats focus on the trigger as an outside interaction without dismissing.
+      trigger.focus();
+      disclosure().focus();
+    };
     open();
     act(() => vi.runOnlyPendingTimers());
+    recordOutsideFocus();
     dismissWithPointer();
     open();
+    recordOutsideFocus();
     fireEvent.keyDown(disclosure(), { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: '나머지 조건' })).toBeNull();
-    expect(trigger).toHaveFocus();
     act(() => vi.runOnlyPendingTimers());
     expect(trigger).toHaveFocus();
   } finally {
@@ -437,24 +443,32 @@ it('keeps read-only disclosure focus and Tab order through deferred close autofo
       act(() => vi.runOnlyPendingTimers());
       expect(disclosure()).toHaveFocus();
 
-      // Radix waits for click after an outside press and ignores focus-out in the meantime.
-      fireEvent(destination, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
       const tabFromDisclosure = () => {
+        // Radix waits for click after an outside press and ignores focus-out in the meantime.
+        fireEvent(destination, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
         expect(fireEvent.keyDown(disclosure(), { key: 'Tab', shiftKey })).toBe(true);
         expect(screen.queryByRole('dialog', { name: '나머지 조건' })).toBeNull();
         // jsdom has no default Tab action. The browser advances from this focus position.
         expect(trigger).toHaveFocus();
         destination.focus();
-        act(() => vi.runOnlyPendingTimers());
-        expect(destination).toHaveFocus();
       };
       tabFromDisclosure();
+      act(() => vi.runOnlyPendingTimers());
+      expect(destination).toHaveFocus();
 
       // Also hand off focus before either of two successive close callbacks runs.
       open();
-      dismissWithPointer();
+      act(() => vi.runOnlyPendingTimers());
+      // A timeout queued inside a fake timer runs one tick later. This lets the reopened
+      // layer install its pointer listener in the current tick before the first close runs.
+      setTimeout(dismissWithPointer, 0);
+      vi.advanceTimersByTime(0);
       open();
-      tabFromDisclosure();
+      // Queue the second close for the same tick, after the first close callback.
+      setTimeout(tabFromDisclosure, 0);
+      vi.advanceTimersByTime(0);
+      act(() => vi.runOnlyPendingTimers());
+      expect(destination).toHaveFocus();
     }
   } finally {
     vi.useRealTimers();

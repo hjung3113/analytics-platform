@@ -194,7 +194,7 @@ function ContextLine(props: LineProps & {
   const pageLabel = m('page');
   const pageState = [page.pending, page.issues].filter(Boolean).join(' · ');
   const [overflowOpen, setOverflowOpen] = useState(false);
-  const overflowFocusReturnOwner = useRef<EventTarget | null>(null);
+  const overflowFocusReturnOwner = useRef<WeakRef<EventTarget> | null>(null);
   const dismissPreviewDisclosure = useCallback((target: Node) => {
     if (!previewMoreTrigger.current?.contains(target) && !moreContent.current?.contains(target)) setOverflowOpen(false);
   }, []);
@@ -230,7 +230,8 @@ function ContextLine(props: LineProps & {
           aria-label={liveEditor ? overflowLabel : undefined}>+{remaining}</button>}
     </PopoverTrigger>
     <PopoverContent ref={moreContent} align="start" aria-label={m('more')} onOpenAutoFocus={event => {
-      overflowFocusReturnOwner.current = event.currentTarget;
+      const content = event.currentTarget;
+      overflowFocusReturnOwner.current = content ? new WeakRef(content) : null;
     }} onEscapeKeyDown={event => {
       // Return focus before Radix dismisses the layer and queues its close autofocus.
       const trigger = previewMoreTrigger.current;
@@ -245,7 +246,7 @@ function ContextLine(props: LineProps & {
     }} onCloseAutoFocus={event => {
       const trigger = previewMoreTrigger.current ?? moreTrigger.current;
       // The deferred callback can only return focus for the latest mount that still owns it.
-      const ownsFocusReturn = overflowFocusReturnOwner.current === event.currentTarget;
+      const ownsFocusReturn = overflowFocusReturnOwner.current?.deref() === event.currentTarget;
       if (ownsFocusReturn) overflowFocusReturnOwner.current = null;
       if (!trigger?.isConnected || !ownsFocusReturn) event.preventDefault();
     }} className="max-h-[var(--radix-popover-content-available-height)] max-w-[var(--radix-popover-content-available-width)] overflow-y-auto">
