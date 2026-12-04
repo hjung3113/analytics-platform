@@ -462,3 +462,184 @@ describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-358
     }
   });
 });
+
+describe('EChartImpl applies live zoom through the option (#3607)', () => {
+  const numericPlot = {
+    animation: false,
+    xAxis: { type: 'value', min: 0, max: 100 },
+    yAxis: { type: 'value', min: 0, max: 100 },
+    series: [{ type: 'scatter', data: [[0, 0], [30, 30], [60, 60], [100, 100]] }],
+  };
+  const moveZoom = (chart: ECharts, dataZoomId: string) =>
+    act(() => chart.dispatchAction({ type: 'dataZoom', dataZoomId, start: 30, end: 60 }));
+  const draw = (option: Record<string, unknown>, ariaLabel: string) =>
+    <><style>{THEME_STYLE}</style><EChartImpl option={option} ariaLabel={ariaLabel} /></>;
+  const zooms = (chart: ECharts) => chart.getOption().dataZoom as (LiveZoom & { id: string })[];
+
+  it.each([false, true])('preserves the brush debounce on equal zoom redraw (pending: %s)', pending => {
+    const delay = 120;
+    const option = {
+      animation: false,
+      xAxis: { type: 'category', data: CATEGORIES }, yAxis: {},
+      dataZoom: [{ id: 'z', type: 'inside', start: 0, end: 100 }],
+      brush: { xAxisIndex: 0, brushType: 'lineX', throttleType: 'debounce', throttleDelay: delay },
+      toolbox: { show: false, feature: { brush: { type: ['lineX', 'clear'] } } },
+      series: [{ id: 'before', type: 'bar', data: [1, 2, 3, 4] }],
+    };
+    const label = 'zoom-brush-debounce';
+    const selected = vi.fn();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const { chart, rerender } = mount(option, label);
+      chart.on('brushselected', selected);
+      moveZoom(chart, 'z');
+      vi.advanceTimersByTime(delay);
+      selected.mockClear();
+      const coordRange = [1, 2];
+      if (pending) {
+        act(() => chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange }] }));
+      }
+      vi.advanceTimersByTime(delay / 2);
+      const setOption = vi.spyOn(chart, 'setOption');
+      const dispatch = vi.spyOn(chart, 'dispatchAction');
+      rerender(draw({ ...option, series: [{ id: 'after', type: 'bar', data: [4, 3, 2, 1] }] }, label));
+      const calls = [setOption.mock.calls.length, dispatch.mock.calls.filter(([action]) => action.type === 'dataZoom').length];
+      expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
+      vi.advanceTimersByTime(delay / 2 - 1);
+      expect(selected).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      if (pending) {
+        expect(selected).toHaveBeenCalledWith(expect.objectContaining({
+          batch: [expect.objectContaining({
+            areas: [expect.objectContaining({ coordRange })],
+            selected: [expect.objectContaining({ seriesId: 'before', dataIndex: [1, 2] })],
+          })],
+        }));
+      }
+      vi.advanceTimersByTime(delay);
+      expect(selected).toHaveBeenCalledTimes(pending ? 1 : 0);
+      expect(calls).toEqual([2, 0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])('draws a changed linked zoom group like a fresh chart (transitive: %s)', transitive => {
+    const makeOption = (lastStart: number) => ({
+      ...numericPlot,
+      dataZoom: [
+        { id: 'a', type: 'inside', xAxisIndex: 0 },
+        ...(transitive ? [{ id: 'b', type: 'slider', xAxisIndex: 0, yAxisIndex: 0, start: 0, end: 100 }] : []),
+        { id: 'c', type: 'slider', ...(transitive ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), start: lastStart, end: 100 },
+      ],
+    });
+    const label = 'linked-zoom';
+    const { chart, rerender, unmount } = mount(makeOption(0), label);
+    moveZoom(chart, 'a');
+
+    const next = makeOption(20);
+    rerender(draw(next, label));
+    const ranges = (instance: ECharts) => zooms(instance).map(({ id, start, end }) => [id, start, end]);
+    const redrawn = ranges(chart);
+    unmount();
+    const fresh = mount(next, 'fresh-linked-zoom').chart;
+    expect(redrawn).toEqual(ranges(fresh));
+  });
+
+  it('draws all zooms like a fresh chart when a slider joins the existing x axis', () => {
+    const inside = { id: 'a', type: 'inside', xAxisIndex: 0, start: 0, end: 100 };
+    const label = 'added-linked-zoom';
+    const { chart, rerender, unmount } = mount({ ...numericPlot, dataZoom: [inside] }, label);
+    const ranges = (instance: ECharts) => zooms(instance).map(({ id, start, end }) => [id, start, end]);
+    moveZoom(chart, 'a');
+    expect(ranges(chart)).toEqual([['a', 30, 60]]);
+
+    const next = {
+      ...numericPlot,
+      dataZoom: [inside, { id: 'b', type: 'slider', xAxisIndex: 0, start: 0, end: 100 }],
+    };
+    rerender(draw(next, label));
+    const redrawn = ranges(chart);
+    unmount();
+    const fresh = mount(next, 'fresh-added-linked-zoom').chart;
+    expect(redrawn).toEqual(ranges(fresh));
+  });
+
+  it('lets an active media entry without an id supply its changed range', () => {
+    const makeOption = (start: number, end: number) => ({
+      baseOption: { ...numericPlot, dataZoom: [{ id: 'z', type: 'inside', xAxisIndex: 0, start: 0, end: 100 }] },
+      media: [{ query: { minWidth: 1 }, option: {
+        dataZoom: [{ id: 'other', type: 'inside', yAxisIndex: 0 }, { start, end }],
+      } }],
+    });
+    const label = 'idless-media';
+    const { chart, rerender } = mount(makeOption(10, 90), label);
+    moveZoom(chart, 'z');
+    rerender(draw(makeOption(20, 70), label));
+    expect(zooms(chart).find(zoom => zoom.id === 'z')).toMatchObject({ start: 20, end: 70 });
+  });
+
+  it('resets a zoom when only an inactive declaration of its id changes', () => {
+    const makeOption = (start: number) => ({
+      ...numericPlot,
+      dataZoom: [{ id: 'z', type: 'inside', xAxisIndex: 0, start: 0, end: 100 }],
+      media: [{ query: { maxWidth: 100 }, option: { dataZoom: [{ id: 'z', start, end: 90 }] } }],
+    });
+    const label = 'inactive-zoom-declaration';
+    const { chart, rerender } = mount(makeOption(10), label);
+    moveZoom(chart, 'z');
+    rerender(draw(makeOption(20), label));
+    expect(liveZoom(chart)).toMatchObject({ start: 0, end: 100 });
+    act(() => chart.resize({ width: 80 }));
+    expect(liveZoom(chart)).toMatchObject({ start: 20, end: 90 });
+  });
+
+  it('replaces a zoom when its id changes but its type and axes stay the same', () => {
+    const makeOption = (id: string) => ({
+      ...numericPlot, dataZoom: [{ id, type: 'inside', xAxisIndex: 0, start: 10, end: 90 }],
+    });
+    const label = 'zoom-id-replaced';
+    const { chart, rerender } = mount(makeOption('before'), label);
+    moveZoom(chart, 'before');
+    rerender(draw(makeOption('after'), label));
+    expect(zooms(chart)).toMatchObject([{ id: 'after', start: 10, end: 90 }]);
+  });
+
+  it('keeps raw value bounds through a theme redraw before the axis grows', async () => {
+    const makeOption = (max: number) => ({
+      ...numericPlot,
+      xAxis: { ...numericPlot.xAxis, max },
+      dataZoom: [{ id: 'z', type: 'inside', xAxisIndex: 0, startValue: 0, endValue: 100 }],
+    });
+    const label = 'raw-value-zoom';
+    const { chart, rerender } = mount(makeOption(100), label);
+    act(() => chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'z', startValue: 20, endValue: 140 }));
+    const root = document.documentElement;
+    const previousTheme = root.getAttribute('data-theme');
+    try {
+      const applied = vi.spyOn(chart, 'setOption');
+      await act(async () => { root.setAttribute('data-theme', 'theme-zoom-test'); });
+      await act(async () => { await new Promise(requestAnimationFrame); });
+      expect(applied).toHaveBeenCalled();
+      rerender(draw(makeOption(200), label));
+      expect(liveZoom(chart)).toMatchObject({ startValue: 20, endValue: 140 });
+    } finally {
+      if (previousTheme === null) root.removeAttribute('data-theme');
+      else root.setAttribute('data-theme', previousTheme);
+    }
+  });
+
+  it('keeps an unset value end of a mixed zoom when the axis grows', () => {
+    const makeOption = (min: number) => ({
+      ...numericPlot,
+      xAxis: { ...numericPlot.xAxis, min },
+      dataZoom: [{ id: 'z', type: 'inside', xAxisIndex: 0, rangeMode: ['value', 'percent'], end: 100 }],
+    });
+    const label = 'unset-value-zoom';
+    const { chart, rerender } = mount(makeOption(0), label);
+    act(() => chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'z', end: 70 }));
+    rerender(draw(makeOption(0), label));
+    rerender(draw(makeOption(-100), label));
+    expect(liveZoom(chart)).toMatchObject({ rangeMode: ['value', 'percent'], startValue: -100, end: 70 });
+  });
+});

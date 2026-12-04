@@ -88,10 +88,18 @@ function axisTypography(axis: Record<string, unknown>, axisText: Record<string, 
 
 type ZoomRange = { start?: unknown; end?: unknown; startValue?: unknown; endValue?: unknown };
 type ZoomRangeMode = 'percent' | 'value';
+type ZoomState = {
+  id: string;
+  componentIndex: number;
+  axes: string[];
+  range: ZoomRange & { rangeMode: readonly [ZoomRangeMode, ZoomRangeMode] };
+};
+const ZOOM_ENDS = [['start', 'startValue'], ['end', 'endValue']] as const;
 type LiveDataZoom = {
   id: string;
   componentIndex: number;
-  option: ZoomRange;
+  // ECharts exposes calculated bounds through its getters. settledOption keeps the raw, possibly unset inputs.
+  settledOption: ZoomRange;
   getRangePropMode: () => readonly [ZoomRangeMode, ZoomRangeMode];
   eachTargetAxis: (visit: (dimension: string, index: number) => void) => void;
 };
@@ -126,10 +134,10 @@ const KEPT = new Set(['dataZoom', 'grid', 'brush']);
 /** Entries and their keys: a merge cannot remove a key, so only the same keys may merge (orientation adds `containLabel` to the grid
  * and swaps `xAxisIndex`/`yAxisIndex` on the brush). */
 const keyShape = (component: unknown): string => JSON.stringify((Array.isArray(component) ? component : component ? [component] : []).map(entry => Object.keys(entry as object).sort()));
-type ZoomShape = { type?: unknown; xAxisIndex?: unknown; yAxisIndex?: unknown };
+type ZoomShape = { id?: unknown; type?: unknown; xAxisIndex?: unknown; yAxisIndex?: unknown };
 const zoomShape = (zoom: unknown): string | null => {
   if (!Array.isArray(zoom) || zoom.length === 0) return null;
-  return JSON.stringify(zoom.map((z: ZoomShape) => [z.type, z.xAxisIndex, z.yAxisIndex]));
+  return JSON.stringify(zoom.map((z: ZoomShape) => [z.id, z.type, z.xAxisIndex, z.yAxisIndex]));
 };
 
 /**
@@ -219,13 +227,14 @@ function clearTooltip(instance: ECharts): void {
 
 type OptionEnvironment = {
   axisText: AxisText;
+  baseText: { fontFamily: string; fontSize: number; color: string };
   markSize: number;
   tooltipHost: () => HTMLElement | null;
   reducedMotion: boolean;
 };
 
-function resolveOption(option: EChartsCoreOption, env: OptionEnvironment): EChartsCoreOption {
-  const merged = applyChartTypography({ textStyle: baseTextStyle, animationDuration: 120, useUTC: true, ...option }, env);
+export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment): EChartsCoreOption {
+  const merged = applyChartTypography({ textStyle: env.baseText, animationDuration: 120, useUTC: true, ...option }, env);
   // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
   // callback) stands, in the one tooltip object or in each entry of a tooltip array; only an entry without one moves to the host.
   if (merged.tooltip !== undefined) {
@@ -257,67 +266,77 @@ type AppliedOption = {
   envKey: string;
 };
 
-type ZoomTarget = { dataZoomId: string } | { dataZoomIndex: number };
-type KeptZoom = { target: ZoomTarget; range: ZoomRange };
+const ZOOM_TARGET_KEYS = [
+  'xAxisIndex', 'yAxisIndex', 'xAxisId', 'yAxisId',
+  'radiusAxisIndex', 'angleAxisIndex', 'singleAxisIndex', 'orient',
+] as const;
+const zoomEntries = (node: unknown) => isOptionObject(node) ? optionEntries(node.dataZoom) : [];
 
-function zoomDeclarations(option: EChartsCoreOption, { id, componentIndex }: LiveDataZoom) {
-  const inNode = (node: unknown) => {
-    if (!isOptionObject(node)) return undefined;
-    const entries = optionEntries(node.dataZoom);
-    const named = entries.find(entry => isOptionObject(entry) && entry.id != null && String(entry.id) === id);
-    if (named) return named;
-    const indexed = entries[componentIndex];
-    return isOptionObject(indexed) && indexed.id == null ? indexed : undefined;
-  };
-  const base = inNode(option.baseOption ?? option);
-  const media = Array.isArray(option.media) ? option.media.flatMap(entry => {
-    const zoom = inNode(entry.option);
-    return zoom === undefined ? [] : [{ query: entry.query, zoom }];
-  }) : [];
-  return { base, media };
-}
-
-function liveZoomRange(zoom: LiveDataZoom): ZoomRange {
-  const [startMode, endMode] = zoom.getRangePropMode();
-  const { start, end, startValue, endValue } = zoom.option;
+/** Compare the declared topology of the base and zoom-bearing media branches before ECharts merges them. */
+function zoomTopology(option: EChartsCoreOption) {
+  const read = (node: unknown) => Object.fromEntries(zoomEntries(node).flatMap((entry, index) => {
+    if (!isOptionObject(entry)) return [];
+    const identity = entry.id == null ? `index:${index}` : `id:${String(entry.id)}`;
+    const targets = Object.fromEntries(ZOOM_TARGET_KEYS
+      .filter(key => Object.hasOwn(entry, key))
+      .map(key => [key, entry[key]]));
+    return [[identity, targets]];
+  }));
   return {
-    ...(startMode === 'percent' ? { start } : { startValue }),
-    ...(endMode === 'percent' ? { end } : { endValue }),
+    base: read(option.baseOption ?? option),
+    media: Array.isArray(option.media) ? option.media.flatMap(entry => {
+      const topology = read(entry.option);
+      return Object.keys(topology).length > 0 ? [topology] : [];
+    }) : [],
   };
 }
 
-function captureZooms(instance: ECharts, previous: EChartsCoreOption, next: EChartsCoreOption): KeptZoom[] {
-  const kept: KeptZoom[] = [];
-  (instance as unknown as ModelAccess).getModel?.()?.eachComponent?.('dataZoom', zoom => {
-    const declaration = zoomDeclarations(previous, zoom);
-    if (declaration.base === undefined && declaration.media.length === 0) return;
-    if (!sameDrawing(declaration, zoomDeclarations(next, zoom), { compareFunctions: true })) return;
-    const explicitId = [declaration.base, ...declaration.media.map(entry => entry.zoom)]
-      .some(entry => isOptionObject(entry) && entry.id != null);
-    const target = explicitId ? { dataZoomId: zoom.id } : { dataZoomIndex: zoom.componentIndex };
-    kept.push({ target, range: liveZoomRange(zoom) });
-  });
-  return kept;
+function zoomDeclarations(option: EChartsCoreOption, { id, componentIndex }: ZoomState) {
+  const read = (node: unknown, query?: unknown) => {
+    const entries = zoomEntries(node);
+    const named = entries.find((entry): entry is Record<string, unknown> =>
+      isOptionObject(entry) && entry.id != null && String(entry.id) === id);
+    const indexed = entries[componentIndex];
+    const anonymous = isOptionObject(indexed) && indexed.id == null ? indexed : undefined;
+    return { named, anonymous, query };
+  };
+  const base = read(option.baseOption ?? option);
+  const media = Array.isArray(option.media) ? option.media.map(entry => read(entry.option, entry.query)) : [];
+  // Existing media zooms without an id still use their positional declarations. An explicit id only matches that id.
+  const key = base.named || media.some(entry => entry.named) ? 'named' : 'anonymous';
+  return { base: base[key], media: media.flatMap(({ query, [key]: zoom }) => zoom ? [{ query, zoom }] : []) };
 }
 
-function restoreZooms(instance: ECharts, kept: KeptZoom[]): void {
-  if (kept.length === 0) return;
-  const declaredAxes = new Set<string>();
-  const candidates: Array<{ axes: string[]; update?: ZoomTarget & ZoomRange }> = [];
+function readLiveZooms(instance: ECharts): ZoomState[] {
+  const live: ZoomState[] = [];
   (instance as unknown as ModelAccess).getModel?.()?.eachComponent?.('dataZoom', zoom => {
-    const saved = kept.find(({ target }) => 'dataZoomId' in target
-      ? target.dataZoomId === zoom.id
-      : target.dataZoomIndex === zoom.componentIndex);
+    const { id, componentIndex, settledOption } = zoom;
+    const rangeMode = zoom.getRangePropMode();
+    const range: ZoomRange = {};
+    ZOOM_ENDS.forEach(([percent, value], index) => {
+      const inPercent = rangeMode[index] === 'percent';
+      // Null clears an earlier bound on merge and represents an unset end.
+      range[percent] = inPercent ? settledOption[percent] ?? null : null;
+      range[value] = inPercent ? null : settledOption[value] ?? null;
+    });
     const axes: string[] = [];
     zoom.eachTargetAxis((dimension, index) => axes.push(dimension + index));
-    if (saved) {
-      const update = sameDrawing(saved.range, liveZoomRange(zoom)) ? undefined : { ...saved.target, ...saved.range };
-      candidates.push({ axes, update });
-    } else {
-      axes.forEach(axis => declaredAxes.add(axis));
-    }
+    live.push({ id, componentIndex, axes, range: { ...range, rangeMode } });
   });
-  // A dataZoom action also moves zooms linked through a shared axis. Leave that whole group to the new declaration.
+  return live;
+}
+
+function withLiveZooms(previous: EChartsCoreOption, next: EChartsCoreOption, live: ZoomState[]) {
+  const declaredAxes = new Set<string>();
+  const candidates = live.map(zoom => {
+    const before = zoomDeclarations(previous, zoom);
+    const after = zoomDeclarations(next, zoom);
+    const equal = (after.base !== undefined || after.media.length > 0) && sameDrawing(before, after);
+    if (!equal) zoom.axes.forEach(axis => declaredAxes.add(axis));
+    return { before, after, equal, ...zoom };
+  });
+
+  // One changed declaration resets every live zoom connected to it, including through an intermediate zoom.
   let previousSize: number;
   do {
     previousSize = declaredAxes.size;
@@ -325,28 +344,63 @@ function restoreZooms(instance: ECharts, kept: KeptZoom[]): void {
       if (axes.some(axis => declaredAxes.has(axis))) axes.forEach(axis => declaredAxes.add(axis));
     }
   } while (previousSize !== declaredAxes.size);
-  const batch = candidates.flatMap(({ axes, update }) => update && !axes.some(axis => declaredAxes.has(axis)) ? [update] : []);
-  if (batch.length > 0) instance.dispatchAction({ type: 'dataZoom', batch, escapeConnect: true }, { silent: true });
+
+  const patches = new Map<Record<string, unknown>, ZoomState['range']>();
+  let needsRebuild = false;
+  for (const { before, after, axes, equal, range } of candidates) {
+    if (equal && !axes.some(axis => declaredAxes.has(axis))) {
+      if (after.base) patches.set(after.base, range);
+      for (const { zoom } of after.media) patches.set(zoom, range);
+    } else if (after.base) {
+      const declared = after.base;
+      // A normal merge retains old raw bounds for omitted ends. A rebuild lets the declaration supply its defaults.
+      needsRebuild ||= Object.keys(before.base ?? {}).some(key => !(key in declared))
+        || ZOOM_ENDS.some(([percent, value], index) => declared[percent] == null && declared[value] == null
+          && (range[percent] != null || range[value] != null || range.rangeMode[index] !== 'percent'));
+    }
+  }
+  if (patches.size === 0) return { option: next, needsRebuild };
+
+  const writeNode = <T extends Record<string, unknown>>(node: T): T => {
+    const writeEntry = (entry: unknown) => {
+      if (!isOptionObject(entry)) return entry;
+      const patch = patches.get(entry);
+      return patch ? { ...entry, ...patch } : entry;
+    };
+    if (node.dataZoom === undefined) return node;
+    return { ...node, dataZoom: Array.isArray(node.dataZoom) ? node.dataZoom.map(writeEntry) : writeEntry(node.dataZoom) };
+  };
+  const option = next.baseOption === undefined ? writeNode(next) : { ...next, baseOption: writeNode(next.baseOption) };
+  return {
+    option: Array.isArray(option.media)
+      ? { ...option, media: option.media.map(entry => entry.option ? { ...entry, option: writeNode(entry.option) } : entry) }
+      : option,
+    needsRebuild,
+  };
 }
 
 function applyOption(
   instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
   { destinationChanged }: { destinationChanged: boolean },
 ): boolean {
-  const kept = previous ? captureZooms(instance, previous.resolved, next) : [];
-  const mode = setOptionMode(previous?.resolved ?? null, next);
+  const topologyChanged = previous !== null && !sameDrawing(zoomTopology(previous.resolved), zoomTopology(next));
+  const live = previous && !topologyChanged ? readLiveZooms(instance) : [];
+  const { option, needsRebuild } = previous && live.length > 0
+    ? withLiveZooms(previous.resolved, next, live)
+    : { option: next, needsRebuild: false };
+  // Rebuild so the next declarations also clear any merged bounds or target keys they omit.
+  const mode = setOptionMode(topologyChanged || needsRebuild ? null : previous?.resolved ?? null, next);
   // A matching series id still merges under replaceMerge. Empty the series before applying the new drawing.
   if ('replaceMerge' in mode) {
     if (destinationChanged) clearTooltip(instance);
     instance.setOption({ series: [] }, { replaceMerge: ['series'], silent: true, lazyUpdate: true });
   }
   if (previous) {
-    instance.setOption(next, mode);
-    restoreZooms(instance, kept);
+    instance.setOption(option, mode);
   } else {
     // zrender acquires its canvas context during the first draw. Later render errors propagate.
     try {
-      instance.setOption(next, mode);
+      instance.setOption(option, mode);
     } catch (cause) {
       reportChartUnavailable(cause);
       return false;
@@ -417,6 +471,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     refreshThemeAxisText(instance, axisText);
     const next = resolveOption(option, {
       axisText,
+      baseText: { ...baseTextStyle },
       markSize: chartMarkFontSize(el.current),
       tooltipHost: () => tooltipHost.current,
       reducedMotion: prefersReducedMotion(),
