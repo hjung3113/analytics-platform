@@ -1,11 +1,13 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressStateId, buildQuery, emptyGlobal, groupId, spaceId, type AddressStateStore, type MenuView, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, usePlatform, useUnsavedGuard, type MenuPlatform, type SavedViewPanelsOutcome } from '../../index';
 import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useLeaveRequest, useMyMenus, useSavedViews, useShareArrival, type SavedViews } from '../../host';
-import { ScreenSavedViews, type InitialSavedView } from '../useSavedViews';
+import { createBrowserLocation } from '../../context/location';
+import { AppContext } from '../../platform/contexts';
+import { MainScreenProvider } from '../../platform/MainScreenProvider';
 import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities, ToastProbe, type FakeSavedViewStore as FakeStore } from '../../testing';
 import { at } from '../../test-support';
 
@@ -381,7 +383,8 @@ it('emits no notice when the owner tears down while the deadline timer is due', 
     // Use an explicit query so the outer MainScreenProvider does not arm its own initial timer.
     window.history.replaceState(null, '', `${at(chosen.menus, 0).path}?lineNames=L2`);
     const settle = vi.fn();
-    const initial: InitialSavedView = { settle, materialize: () => true };
+    const bare = chosen.canonicalHref('/');
+    const location = { ...createBrowserLocation(), read: () => bare, replace: settle };
     let setMounted: (value: boolean) => void = () => {};
     function AfterOwner() {
       // Fires in the layout-cleanup phase while the owner is torn down and before passive useEffect cleanup runs.
@@ -391,11 +394,15 @@ it('emits no notice when the owner tears down while the deadline timer is due', 
     function OwnerGate() {
       const [mounted, update] = useState(true);
       setMounted = update;
-      return mounted ? <><ScreenSavedViews initial={initial}><Probe /></ScreenSavedViews><AfterOwner /></> : null;
+      const app = useContext(AppContext);
+      if (!mounted || !app) return null;
+      // A real main-screen owner with its own address. The outer app keeps its toast list mounted.
+      return <><MainScreenProvider app={{ pub: { ...app.pub, location }, internal: { ...app.internal, initialUrl: bare } }}><Probe /></MainScreenProvider><AfterOwner /></>;
     }
     render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><OwnerGate /><ToastProbe /></PlatformProvider></I18nProvider>);
     await act(async () => {});
     expect(store.reads).toContain('get');
+    settle.mockClear();
 
     await act(async () => vi.advanceTimersByTimeAsync(2999));
     await act(async () => setMounted(false));
