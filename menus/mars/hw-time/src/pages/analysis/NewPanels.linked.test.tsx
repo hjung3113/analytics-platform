@@ -17,11 +17,12 @@ vi.mock('@ap/components', async original => {
 });
 // The SDK canvas seam keeps each chart's engine event handlers; SDK selection, Details and activation stay real (#3579).
 const canvas = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
-function chartClick(title: string, dataIndex: number) {
+async function chartClick(title: string, dataIndex: number) {
   const region = screen.getAllByRole('region', { name: title })[0]!; // outer panel; a dense heatmap's scroll area shares the name
-  const entry = [...canvas.handlers].find(([element]) => region.contains(element));
-  expect(entry).toBeTruthy();
-  act(() => entry![1].get('click')!({ componentType: 'series', seriesIndex: 0, dataIndex }));
+  // The chart registers its click handler in an effect after its named image commits (#3577).
+  const handler = () => [...canvas.handlers].find(([element]) => region.contains(element))?.[1].get('click');
+  await waitFor(() => expect(handler()).toBeDefined());
+  act(() => handler()!({ componentType: 'series', seriesIndex: 0, dataIndex }));
 }
 function ContextControls() {
   const { setGlobal, resetContext } = usePlatform();
@@ -61,7 +62,7 @@ describe('real chart output and request boundaries', () => {
   it('selects a slice locally; Details writes verdict and refetches scatter only', async () => {
     await mount('&pins=scatter'); await readyScatter();
     const before = requests.length;
-    chartClick('판정 비율 도넛', 1);
+    await chartClick('판정 비율 도넛', 1);
     expect(page().has('verdict')).toBe(false);
     expect(requests).toHaveLength(before);
     fireEvent.click(within(screen.getByRole('region', { name: '판정 비율 도넛' })).getByRole('button', { name: '상세' }));
@@ -74,11 +75,11 @@ describe('real chart output and request boundaries', () => {
     await mount('&pins=scatter'); await readyScatter();
     await screen.findByRole('img', { name: '설비 × 날짜 히트맵' }, { timeout: 5000 });
     const before = requests.length;
-    chartClick('설비 × 날짜 히트맵', 0);
+    await chartClick('설비 × 날짜 히트맵', 0);
     await waitFor(() => expect(page().get('date')).toBe('2026-09-20'));
     await waitFor(() => expect(requests).toHaveLength(before + 1));
     expect(requests.at(-1)).toMatchObject({ endpoint: 'hwTime.runs', params: { date: '2026-09-20' } });
-    chartClick('설비 × 날짜 히트맵', 0);
+    await chartClick('설비 × 날짜 히트맵', 0);
     await waitFor(() => expect(page().has('date')).toBe(false));
     await waitFor(() => expect(requests).toHaveLength(before + 2));
     expect(requests.slice(before).every(request => request.endpoint === 'hwTime.runs')).toBe(true);
@@ -88,7 +89,7 @@ describe('real chart output and request boundaries', () => {
     await mount();
     await screen.findByRole('img', { name: '설비 × 날짜 히트맵' }, { timeout: 5000 });
     const before = requests.length;
-    chartClick('설비 × 날짜 히트맵', 0);
+    await chartClick('설비 × 날짜 히트맵', 0);
     await waitFor(() => expect(page().get('date')).toBe('2026-09-20'));
     expect(requests).toHaveLength(before);
   });

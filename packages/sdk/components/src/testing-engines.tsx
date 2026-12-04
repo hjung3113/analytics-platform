@@ -5,29 +5,55 @@
 import type { ComponentType } from 'react';
 import { vi, type Mock } from 'vitest';
 
+export type CanvasProbe = { init: Mock<(...args: unknown[]) => void>; dispose: Mock<() => void>; options: unknown[] };
 /** An engine event handler as the chart registered it with `on(name, handler)`. */
 export type EngineEventHandler = (params: unknown) => void;
-export type CanvasProbe = {
-  init: Mock<(...args: unknown[]) => void>; dispose: Mock<() => void>; options: unknown[];
-  /** Per chart element passed to `init`, the engine event handlers the chart holds now (`off` removes one), so a test can fire `click` or `datazoom`. */
-  handlers: Map<HTMLElement, Map<string, EngineEventHandler>>;
-};
 
-/** Replaces the `echarts/core` canvas with a fake instance. Returns the probe: `init` calls, `dispose` calls, every `setOption` payload and the registered event handlers. */
-export function mockEchartsCanvas(): CanvasProbe {
-  const probe: CanvasProbe = { init: vi.fn(), dispose: vi.fn(), options: [], handlers: new Map() };
+type ZoomRange = { start?: unknown; end?: unknown };
+/** The range a `datazoom` event carries: `{ start, end }` from a slider, `{ batch: [{ start, end }] }` from an inside zoom. */
+function eventRange(params: unknown): { start: number; end: number } | null {
+  const event = params as (ZoomRange & { batch?: ZoomRange[] }) | null;
+  const range = event?.batch?.[0] ?? event;
+  return typeof range?.start === 'number' && typeof range.end === 'number' ? { start: range.start, end: range.end } : null;
+}
+
+/**
+ * Replaces the `echarts/core` canvas with a fake instance. Returns the probe: `init` calls, `dispose` calls, every `setOption` payload,
+ * and `handlers`: per chart element passed to `init`, the engine event handlers that chart holds now (`off` removes one, `dispose`
+ * drops the element). Calling a `datazoom` handler with an event range first moves that instance's zoom, as the engine does before it
+ * emits the event, so a chart reading `getOption().dataZoom` in its handler sees the new range.
+ */
+export function mockEchartsCanvas(): CanvasProbe & { handlers: Map<HTMLElement, Map<string, EngineEventHandler>> } {
+  const probe = { init: vi.fn(), dispose: vi.fn(), options: [] as unknown[], handlers: new Map<HTMLElement, Map<string, EngineEventHandler>>() };
   vi.doMock('echarts/core', () => ({
     use: vi.fn(),
     registerAction: vi.fn(),
     init: (...args: unknown[]) => {
       probe.init(...args);
+      const element = args[0] as HTMLElement;
       const events = new Map<string, EngineEventHandler>();
-      probe.handlers.set(args[0] as HTMLElement, events);
+      probe.handlers.set(element, events);
+      // Top-level keys of every setOption payload, merged as the engine's default merge mode keeps them.
+      let state: Record<string, unknown> = {};
+      const zoomTo = (params: unknown) => {
+        const range = eventRange(params);
+        const zooms = state.dataZoom;
+        if (range && Array.isArray(zooms)) state = { ...state, dataZoom: zooms.map(zoom => ({ ...(zoom as object), ...range })) };
+      };
       return {
-        setOption: (option: unknown) => probe.options.push(option),
-        on: (name: string, handler: EngineEventHandler) => { events.set(name, handler); },
+        setOption: (option: unknown) => { probe.options.push(option); state = { ...state, ...(option as object) }; },
+        getOption: () => state,
+        on: (name: string, handler: EngineEventHandler) => {
+          events.set(name, name === 'datazoom' ? params => { zoomTo(params); handler(params); } : handler);
+        },
         off: (name: string) => { events.delete(name); },
-        dispose: probe.dispose, resize: vi.fn(), dispatchAction: vi.fn(), getWidth: () => 800, getHeight: () => 300, getModel: () => ({ getComponent: () => null }),
+        dispose: () => {
+          probe.dispose();
+          events.clear();
+          // A newer chart on the same element keeps its own entry.
+          if (probe.handlers.get(element) === events) probe.handlers.delete(element);
+        },
+        resize: vi.fn(), dispatchAction: vi.fn(), getWidth: () => 800, getHeight: () => 300, getModel: () => ({ getComponent: () => null }),
       };
     },
   }));
