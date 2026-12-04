@@ -60,3 +60,27 @@ describe('board panes of a retired menu id (#2330)', () => {
     expect(boardWithSuccessors(createRegistry(declarations), board)).toBe(board);
   });
 });
+
+// #3510: a stored param named after an Object.prototype member survives the move to the successor.
+const ownKeyRegistry = createRegistry({
+  ...declarations,
+  menus: [...declarations.menus, entry('thing', '/thing/:__proto__'), entry('kind', '/kind/:constructor')],
+  retiredMenus: [{ id: 'old-thing', successor: 'thing', paths: ['/old-thing/:__proto__'] }, { id: 'old-kind', successor: 'kind', paths: ['/old-kind/:constructor'] }],
+});
+
+describe('board panes whose route param is named after an Object.prototype member (#3510)', () => {
+  it.each([
+    ['old-thing', 'thing', '/old-thing/:__proto__', '__proto__', 'abc'],
+    ['old-kind', 'kind', '/old-kind/:constructor', 'constructor', 'abc'],
+  ] as const)('successorScreen keeps the own %s value through %s', (menuId, successor, template, key, value) => {
+    const stored = JSON.parse(`{"${key}":"${value}"}`) as Record<string, string>;
+    const moved = successorScreen(ownKeyRegistry, { menuId, params: stored, query: '' })!;
+    expect(moved.menuId).toBe(successor);
+    expect(Object.getOwnPropertyDescriptor(moved.params, key)?.value).toBe(value);
+    expect(admitPaneScreen(ownKeyRegistry, moved)).toBe(true);
+    expect(template).toMatch(/^\/old-/);
+    // A successor screen already named by the stored keys needs no old address.
+    const direct = successorScreen(ownKeyRegistry, { menuId, params: Object.fromEntries([[key, value]]) as Record<string, string>, query: '' });
+    expect(Object.getOwnPropertyDescriptor(direct!.params, key)?.value).toBe(value);
+  });
+});

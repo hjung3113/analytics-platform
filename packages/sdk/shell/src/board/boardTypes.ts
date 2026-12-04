@@ -91,10 +91,8 @@ export function parsePane(value: unknown): PaneScreen | null | undefined {
   if (value === null) return null;
   if (!isRecord(value) || typeof value.menuId !== 'string' || typeof value.query !== 'string' || !isRecord(value.params)) return undefined;
   if (value.query !== '' && !value.query.startsWith('?')) return undefined;
-  const params: Record<string, string> = {};
-  for (const [key, v] of Object.entries(value.params)) {
-    if (typeof v !== 'string') return undefined;
-    params[key] = v;
-  }
-  return { menuId: value.menuId, params, query: value.query };
+  const entries = Object.entries(value.params);
+  if (!entries.every((entry): entry is [string, string] => typeof entry[1] === 'string')) return undefined;
+  // fromEntries defines own keys (#3510): assigning a stored param named `__proto__` would hit the inherited setter.
+  return { menuId: value.menuId, params: Object.fromEntries(entries), query: value.query };
 }

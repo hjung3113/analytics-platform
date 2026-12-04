@@ -706,7 +706,8 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
     const parts = segments(pathname.replace(/\/+$/, ''));
     for (const { menu, pattern, canonical, viaAlias, aliasPage } of compiled) {
       if (pattern.length !== parts.length) continue;
-      const params: Record<string, string> = {};
+      // Collected as entries (#3510): assigning a param named `__proto__` would hit the inherited setter; fromEntries defines own keys.
+      const entries: [string, string][] = [];
       let ok = true;
       let paramIndex = 0;
       for (let i = 0; i < pattern.length; i++) {
@@ -716,10 +717,12 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
         if (isParam(token)) {
           const name = canonical.filter(isParam)[paramIndex++];
           if (name === undefined) { ok = false; break; }
-          try { params[name.slice(1)] = decodeURIComponent(part); } catch { ok = false; break; }
+          try { entries.push([name.slice(1), decodeURIComponent(part)]); } catch { ok = false; break; }
         } else if (token !== part) { ok = false; break; }
       }
-      if (ok) return aliasPage === undefined ? { menu, params, viaAlias } : { menu, params, viaAlias, aliasPage };
+      if (!ok) continue;
+      const params: Record<string, string> = Object.fromEntries(entries);
+      return aliasPage === undefined ? { menu, params, viaAlias } : { menu, params, viaAlias, aliasPage };
     }
     return null;
   };
@@ -752,7 +755,9 @@ export function routeParamNames(path: string): string[] {
 }
 
 export function pathFor(menu: MenuEntry, params: Record<string, string> = {}): string {
-  return '/' + segments(menu.path).map(seg => (isParam(seg) ? encodeURIComponent(params[seg.slice(1)] ?? missing(seg)) : seg)).join('/');
+  // Own keys only (#3510): an inherited member (`constructor`, `__proto__`) of a plain record is a missing param.
+  const own = (name: string): string | undefined => (Object.hasOwn(params, name) ? params[name] : undefined);
+  return '/' + segments(menu.path).map(seg => (isParam(seg) ? encodeURIComponent(own(seg.slice(1)) ?? missing(seg)) : seg)).join('/');
 }
 function missing(seg: string): never { throw new Error(`Missing route param ${seg}`); }
 
