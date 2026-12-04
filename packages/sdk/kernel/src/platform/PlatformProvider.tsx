@@ -236,7 +236,9 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   const [heldToastStore, setToastStore] = useState(() => createToastStore(gen));
   const toastStore = heldToastStore.gen === gen ? heldToastStore : createToastStore(gen);
   if (heldToastStore !== toastStore) setToastStore(toastStore);
-  const toasts = useSyncExternalStore(toastStore.subscribe, toastStore.get);
+  const [toastList, setToastList] = useState(() => ({ store: toastStore, list: toastStore.get() }));
+  const toasts = toastList.store === toastStore ? toastList.list : toastStore.get();
+  if (toastList.store !== toastStore) setToastList({ store: toastStore, list: toasts });
   const { open: paletteOpen, session: paletteSession, setOpen: setPaletteOpen } = useFocusGate(paletteFocus, session);
   const { open: switcherOpen, session: switcherSession, setOpen: setSwitcherOpen } = useFocusGate(switcherFocus, session);
   const toastId = useRef(1);
@@ -252,6 +254,15 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   useLayoutEffect(() => {
     if (committedToastStore.current !== toastStore) committedToastStore.current.retire();
     committedToastStore.current = toastStore;
+    // React state keeps toast publication at the priority of the caller's other updates.
+    const publish = () => {
+      const list = toastStore.get();
+      setToastList(held => held.store === toastStore && held.list !== list ? { store: toastStore, list } : held);
+    };
+    const unsubscribe = toastStore.subscribe(publish);
+    // A descendant's layout effect can publish before this subscription (mount, swap or reveal).
+    publish();
+    return unsubscribe;
   }, [toastStore]);
   const passiveToastStore = useRef<typeof toastStore | null>(null);
   useEffect(() => {
