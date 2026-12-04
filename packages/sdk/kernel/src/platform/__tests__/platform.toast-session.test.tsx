@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { StrictMode, useLayoutEffect } from 'react';
+import { StrictMode, Suspense, use, useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, type PlatformAdapter, type Session } from '@ap/contracts';
@@ -57,6 +57,37 @@ describe('toasts per session generation (#2075)', () => {
     expect(listed()).toBe('first mountu1 private');
     rerender(tree(sessionAdapter(testSession(['platform:view'])).adapter, 'second mount'));
     expect(listed()).toBe('second mount');
+  });
+
+  it('can raise a toast in the same generation after a parent Suspense boundary reveals the Provider', async () => {
+    const { adapter } = sessionAdapter(testSession(['platform:view']));
+    let reveal = () => {};
+    const promise = new Promise<void>(resolve => { reveal = resolve; });
+    function Suspend({ waiting }: { waiting: boolean }) {
+      if (waiting) use(promise);
+      return null;
+    }
+    const view = (waiting: boolean) => <Suspense fallback={<div>Loading</div>}>
+      <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+        <Probe /><ToastProbe /><Suspend waiting={waiting} />
+      </PlatformProvider></I18nProvider>
+    </Suspense>;
+    const { rerender } = render(view(false));
+    const { isCurrentGeneration, toast } = host;
+    expect(isCurrentGeneration()).toBe(true);
+
+    await act(async () => { rerender(view(true)); });
+    expect(screen.getByText('Loading')).toBeVisible();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText('Loading')).toBeVisible();
+
+    await act(async () => { reveal(); });
+    expect(screen.queryByText('Loading')).toBeNull();
+    expect.soft(isCurrentGeneration()).toBe(true);
+    let id = 0;
+    act(() => { id = toast('after reveal'); });
+    expect.soft(id).toBeGreaterThan(0);
+    expect(listed()).toBe('after reveal');
   });
 
   // C3: StrictMode's replay releases the Provider's effects for a moment; a descendant's layout setup runs again before the Provider's.

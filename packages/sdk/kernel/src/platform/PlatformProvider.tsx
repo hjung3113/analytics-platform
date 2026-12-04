@@ -252,11 +252,16 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   useLayoutEffect(() => {
     if (committedToastStore.current !== toastStore) committedToastStore.current.retire();
     committedToastStore.current = toastStore;
+  }, [toastStore]);
+  const passiveToastStore = useRef<typeof toastStore | null>(null);
+  useEffect(() => {
+    passiveToastStore.current = toastStore;
     return () => {
-      // Wait for the adapter cleanup above to distinguish unmount from StrictMode replay.
-      queueMicrotask(() => { if (revisions.state === 'released') toastStore.retire(); });
+      passiveToastStore.current = null;
+      // Suspense can clean up layout effects while hiding the tree. Passive effect replay can reclaim the store before retirement.
+      queueMicrotask(() => { if (passiveToastStore.current !== toastStore) toastStore.retire(); });
     };
-  }, [revisions, toastStore]);
+  }, [toastStore]);
   const isCurrentGeneration = useCallback(() => revisions.state === 'active' && revisions.get() === revision
     && !toastStore.isRetired() && adapter.session() === session, [revisions, revision, toastStore, adapter, session]);
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
