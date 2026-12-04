@@ -85,4 +85,25 @@ describe('column preferences with the server seam', () => {
     expect(result.current.preferences.visibility).toEqual({ a: false });
     expect(f.written.at(-1)?.raw).toBe('t');
   });
+
+  it('keeps the edit and the completed hash when both are queued in the same batch', async () => {
+    const f = fakeController({ 'columns:h1_t': { visibility: { a: true } } });
+    controller = f.c;
+    let resolveHash!: (value: string) => void;
+    const hash = new Promise<string>(resolve => { resolveHash = resolve; });
+    vi.spyOn(f.c, 'tableKey').mockReturnValueOnce(hash);
+    const { result } = renderHook(() => useColumnPreferences('t'));
+
+    await act(async () => {
+      resolveHash('columns:h1_t');
+      // The hook's registered hash callback queues its update before this await resumes.
+      await hash;
+      expect(result.current.groupsReady).toBe(false);
+      result.current.onColumnVisibilityChange({ a: false });
+    });
+
+    expect(result.current.preferences.visibility).toEqual({ a: false });
+    expect(result.current.groupsReady).toBe(true);
+    expect(f.written).toEqual([{ raw: 't', value: result.current.preferences }]);
+  });
 });

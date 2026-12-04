@@ -37,14 +37,15 @@ type SlotOwner = {
 
 type PreferenceSlot = {
   owner: SlotOwner;
-  tableKey: string | null;
+  tableKey: { controller: PreferenceController; rawKey: string; hash: string | null } | null;
   baseline: string | null;
   touched: boolean;
   value: Preferences;
 };
 
-export function openSlot(owner: SlotOwner, value: Preferences): PreferenceSlot {
-  return { owner, tableKey: null, baseline: null, touched: false, value };
+export function openSlot(owner: SlotOwner, value: Preferences, lastTableKey: PreferenceSlot['tableKey'] = null): PreferenceSlot {
+  const tableKey = lastTableKey?.controller === owner.controller ? lastTableKey : null;
+  return { owner, tableKey, baseline: null, touched: false, value };
 }
 
 export function adoptStored(slot: PreferenceSlot, stored: JsonValue | undefined, fallback: Preferences): PreferenceSlot {
@@ -71,24 +72,26 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
   const localKey = browserPreferenceKey('columns', usePlatformOptional()?.session.user.id, preferenceKey);
   const controller = usePreferenceController();
   const controllerState = usePreferenceState(controller);
-  const readSlot = () => openSlot(
+  const readSlot = (lastTableKey?: PreferenceSlot['tableKey']) => openSlot(
     { controller, rawKey: preferenceKey, localKey },
     controller ? fallback : readPreferences(localKey, preferenceKey, fallback),
+    lastTableKey,
   );
   const [slot, setSlot] = useState(readSlot);
   if (slot.owner.controller !== controller || slot.owner.localKey !== localKey || slot.owner.rawKey !== preferenceKey) {
-    setSlot(readSlot());
-  } else if (controller && controllerState.status === 'ready' && slot.tableKey !== null) {
-    const adopted = adoptStored(slot, controller.get(slot.tableKey), fallback);
+    setSlot(readSlot(slot.tableKey));
+  } else if (controller && controllerState.status === 'ready' && slot.tableKey?.rawKey === preferenceKey && slot.tableKey.hash !== null) {
+    const adopted = adoptStored(slot, controller.get(slot.tableKey.hash), fallback);
     if (adopted !== slot) setSlot(adopted);
   }
   const { owner, value: preferences } = slot;
   // The hash is computed outside render; WebCrypto answers asynchronously.
   useEffect(() => {
-    if (!owner.controller) return;
+    const { controller, rawKey } = owner;
+    if (!controller) return;
     let live = true;
-    void owner.controller.tableKey(owner.rawKey).then(tableKey => {
-      if (live) setSlot(current => current.owner === owner ? { ...current, tableKey } : current);
+    void controller.tableKey(rawKey).then(hash => {
+      if (live) setSlot(current => current.owner === owner ? { ...current, tableKey: { controller, rawKey, hash } } : current);
     });
     return () => { live = false; };
   }, [owner]);

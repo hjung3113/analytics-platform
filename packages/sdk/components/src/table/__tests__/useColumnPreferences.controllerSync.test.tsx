@@ -1,6 +1,7 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
+import { useLayoutEffect } from 'react';
 import { groupId, spaceId, type JsonValue, type PlatformAdapter, type Session } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePreferenceController } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
@@ -27,12 +28,16 @@ function fixture(seed: Record<string, JsonValue> = {}) {
 }
 
 let api: ReturnType<typeof useColumnPreferences> & { controller: ReturnType<typeof usePreferenceController> };
-function Table({ k }: { k: string }) {
+type ColumnCommit = Pick<ReturnType<typeof useColumnPreferences>, 'preferences' | 'groupsReady'>;
+function Table({ k, onCommit }: { k: string; onCommit?: (commit: ColumnCommit) => void }) {
   const hook = useColumnPreferences(k);
   api = { ...hook, controller: usePreferenceController() };
+  useLayoutEffect(() => {
+    onCommit?.({ preferences: hook.preferences, groupsReady: hook.groupsReady });
+  });
   return null;
 }
-const tree = (f: ReturnType<typeof fixture>, k: string) => <I18nProvider><PlatformProvider serverPreferences registry={registry} adapter={f.adapter}><Table k={k} /></PlatformProvider></I18nProvider>;
+const tree = (f: ReturnType<typeof fixture>, k: string, onCommit?: (commit: ColumnCommit) => void) => <I18nProvider><PlatformProvider serverPreferences registry={registry} adapter={f.adapter}><Table k={k} onCommit={onCommit} /></PlatformProvider></I18nProvider>;
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
@@ -99,6 +104,35 @@ describe('a raw key change is an ownership boundary', () => {
       await act(async () => { release(); });
     }
     await waitFor(() => expect(api.preferences.sizing).toEqual({ b: 300 }));
+  });
+
+  it('restores A in the first commit when returning before B’s hash completes', async () => {
+    const stored = await seed();
+    const f = fixture(stored);
+    const preferences = stored[await hashKey('A')];
+    const onCommit = vi.fn<(commit: ColumnCommit) => void>();
+    const view = render(tree(f, 'A', onCommit));
+    await waitFor(() => expect(api.groupsReady).toBe(true));
+
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const hash = vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+      await hold;
+      return digest(...args);
+    });
+    view.rerender(tree(f, 'B', onCommit));
+    const pendingB = api.controller!.tableKey('B');
+    try {
+      expect(hash).toHaveBeenCalledOnce();
+      onCommit.mockClear();
+      view.rerender(tree(f, 'A', onCommit));
+      expect(onCommit.mock.calls[0]?.[0]).toEqual({ preferences, groupsReady: true });
+    } finally {
+      await act(async () => { release(); await pendingB; });
+    }
+    expect(api.preferences).toEqual(preferences);
+    expect(api.groupsReady).toBe(true);
   });
 
   it('A edit → B without edit → A shows A, and the next edit does not copy B into A', async () => {
