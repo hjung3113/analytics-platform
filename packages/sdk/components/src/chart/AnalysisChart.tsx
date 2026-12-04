@@ -230,6 +230,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const canPreferTableSelection = spec.kind === 'heatmap' && controlledCellSupplied && !!spec.cellActivation;
   const controlledKey = controlledCell ? keyOf(controlledCell.x, controlledCell.y) : null;
   const topN = spec.kind === 'topNBar';
+  // Top N fits its numeric ticks to the measured plot width (#3467); 0 until the engine reports it.
+  const [chartWidth, setChartWidth] = useState(0);
   useEffect(() => {
     if (topN && !p.unit.trim()) warnMissingChartUnit(p.chartId);
   }, [p.chartId, p.unit, topN]);
@@ -369,7 +371,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
         ...(hasInsetStatus && outlined ? { shadowBlur: 6, shadowColor: tone(colors.selection) } : {}),
       };
     };
-    const option: EChartsCoreOption = extended ? extended.option(active) : spec.kind === 'heatmap' ? {
+    const option: EChartsCoreOption = extended ? extended.option(active, topN ? chartWidth || undefined : undefined) : spec.kind === 'heatmap' ? {
       tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
         const c = cells[params.dataIndex];
         return c && [`${c.x} · ${c.y}: ${valueText(c.value)}`, categories ? rows[params.dataIndex].categoryLabel : undefined, c.status ? statusText(c.status) : undefined];
@@ -393,14 +395,21 @@ export function AnalysisChart(p: AnalysisChartProps) {
     return { option, scale, domain, ramp, validThreshold };
   // `size`, `height` and `lang` are deliberate re-run triggers: a new option object makes ECharts re-lay out the plot for the new size/language.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [spec, cells, rows, extended, active, activeSet, controlledCell, controlledKey, plotSize, valueText, size, height, lang, rowFloor, themeRevision]);
-  const measureGrid = useCallback((instance: ECharts | null) => {
-    if (spec.kind !== 'heatmap' || !instance || instance.isDisposed?.()) return;
+  }, [spec, cells, rows, extended, active, activeSet, controlledCell, controlledKey, plotSize, chartWidth, topN, valueText, size, height, lang, rowFloor, themeRevision]);
+  /** Reads the layout Top N and the heatmap fit to: the plot width (Top N; `resizedWidth` is what `EChart.onResize` reports), else the heatmap grid rect. */
+  const measureGrid = useCallback((instance: ECharts | null, resizedWidth?: number) => {
+    if (!instance || instance.isDisposed?.()) return;
+    if (topN) {
+      const width = resizedWidth ?? instance.getWidth();
+      if (width > 0) setChartWidth(old => old === width ? old : width);
+      return;
+    }
+    if (spec.kind !== 'heatmap') return;
     // ECharts exposes the laid-out grid through its runtime model (not in its public TS surface).
     const grid = (instance as unknown as { getModel?: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { width: number; height: number } } } | undefined } }).getModel?.().getComponent('grid');
     const rect = grid?.coordinateSystem?.getRect();
     if (rect) setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
-  }, [spec.kind]);
+  }, [spec.kind, topN]);
   // notMerge replaces the brush model; restore the toolbox cursor after that replacement.
   useEffect(() => {
     if (brushable && chart.current && !chart.current.isDisposed?.()) {
@@ -597,7 +606,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
             lastSelected.drill();
           }
         } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', fittedDonut && 'min-h-28')}>
-        <EChart key={spec.kind} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId} onEvents={{
+        <EChart key={spec.kind} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={width => measureGrid(chart.current, width)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId} onEvents={{
           click: params => {
             if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
             activateCell('click', params);

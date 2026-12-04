@@ -28,6 +28,7 @@ import { axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHAR
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { valueAxisLabel } from './valueAxis';
+import { DEFAULT_TICKS, fittedValueAxisTicks, MIN_TICK_PITCH } from './valueAxisTicks';
 
 /** The plot's horizontal margin (grid left 52 + right 20). */
 export const PLOT_MARGIN = 72;
@@ -37,9 +38,6 @@ const NOTE_LABEL_GAP = 2;
 const MIN_LANE_LABEL_PX = 40;
 /** Gap between a bar end (or the lane column) and its total label; the partial marker adds its own width. */
 const TOTAL_GAP = 4;
-/** Minimum spacing between time-axis and horizontal value-axis labels, in px. */
-const MIN_TICK_PITCH = 64;
-const DEFAULT_TICKS = 5;
 const PARTIAL_MARKER = 8;
 /** Upper bound of the category-label allowance in a `containLabel` horizontal grid. */
 const MAX_CATEGORY_ROOM = 160;
@@ -412,8 +410,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   // Without rowPitch the grid is `containLabel`, so the category labels also eat plot width; their real width is unknown here, so the longest category is estimated (capped) and taken off.
   const categoryRoom = groupLayout?.gutter ?? (i.rowPitch !== undefined ? rowGutter : 52 + Math.min(MAX_CATEGORY_ROOM, Math.max(0, ...categories.map(text => labelWidth(text)))));
   const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - categoryRoom - gridRight;
-  const tickCount = Math.floor(gridPlotWidth / MIN_TICK_PITCH);
-  const valueAxisTicks = tickCount < DEFAULT_TICKS ? { splitNumber: Math.max(1, tickCount), axisLabel: { hideOverlap: true } } : {};
+  const valueAxisTicks = fittedValueAxisTicks(gridPlotWidth);
   const noteWidths = noteLabelWidths(i.noteSpans, pxPerUnit, plotWidth);
   const areas = [
     // Notes keep the default top label; the selection labels its bottom so a note saved over it never collides (#320).

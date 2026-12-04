@@ -10,6 +10,16 @@ import { kindItemTooltip } from './kindItemTooltip';
 import { barRadius, selectionRing } from './chartMarks';
 import { insideLabelStyle, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
+import { fittedValueAxisTicks } from './valueAxisTicks';
+
+/** Top N grid margins, outside the `containLabel` axis labels. */
+const GRID = { top: 12, bottom: 12, left: 16, right: 24 } as const;
+/** Widest row-name column: labels longer than this are truncated. */
+const ROW_LABEL_WIDTH = 112;
+/** Gap between an axis label and its axis line (ECharts' default `axisLabel.margin`; the chart theme sets none). */
+const AXIS_LABEL_MARGIN = 8;
+/** The width the row-name column takes off the plot before the numeric axis: the label width, the gap to the axis and both grid margins. */
+const ROW_COLUMN = ROW_LABEL_WIDTH + AXIS_LABEL_MARGIN + GRID.left + GRID.right;
 
 /** Caller aggregates; this projection alone owns ordering, limiting, table and export. */
 export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string): KindProjection {
@@ -49,19 +59,21 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
     tableValues,
     csvHeaders: [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), `${formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved)} (${unit})`], csvValues: rows.map(row => [row.groupLabel ?? row.label, row.value]),
     legend, seriesKeys: [rows.map(row => row.key)], labels,
-    option: active => {
+    option: (active, chartWidth) => {
       const theme = chartTheme();
       const insideLabel = (fill: ThemeColorToken) => {
         const style = segmentLabelStyle(fill);
         return insideLabelStyle({ color: token(style.text), chip: style.chip }, token('surface-card'));
       };
+      // The Frame's fitted ticks over what is left of the measured width (#3467); unmeasured or wide, ECharts' defaults.
+      const { axisLabel: fittedLabel, ...fittedTicks } = chartWidth ? fittedValueAxisTicks(chartWidth - ROW_COLUMN) : {};
       return {
-        grid: { top: 12, bottom: 12, left: 16, right: 24, containLabel: true },
+        grid: { ...GRID, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
         xAxis: { type: 'value', min: Math.min(0, ...xReferences),
           ...(xReferences.length ? { max: (extent: { max: number }) => Math.max(extent.max, ...xReferences) } : {}),
-          axisLine: theme.axisLine, axisLabel: theme.axisLabel, splitLine: theme.splitLine },
-        yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, width: 112, overflow: 'truncate', interval: 0 } },
+          axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, ...fittedLabel }, splitLine: theme.splitLine, ...fittedTicks },
+        yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, width: ROW_LABEL_WIDTH, overflow: 'truncate', interval: 0 } },
         series: [{ type: 'bar', itemStyle: { borderRadius: barRadius(true) }, ...referenceMarkOptions(theme, spec.referenceMarks),
           label: { show: true, position: 'insideRight', formatter: (p: { dataIndex: number }) => tableValues[p.dataIndex]?.[1] ?? '' },
           data: rows.map(row => ({ value: row.value, label: insideLabel(row.color), itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(active.includes(row.key)) } })) }],

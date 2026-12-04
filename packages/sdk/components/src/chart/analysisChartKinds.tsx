@@ -28,7 +28,8 @@ export type KindProjection = {
   numericColumns?: readonly number[];
   legend: { label: string; color: ThemeColorToken | { resolved: string }; symbol: string; stroke?: ThemeColorToken; unknown?: boolean; dash?: string; opacity?: number; status?: ChartStatus }[];
   seriesKeys: (string | undefined)[][];
-  option: (active: string[]) => EChartsCoreOption;
+  /** `chartWidth` is the measured plot width in px (undefined until measured); a kind that fits its axes to it uses it, the others ignore it. */
+  option: (active: string[], chartWidth?: number) => EChartsCoreOption;
   /** topNBar: every valid, de-duplicated input item's label by id, drawn or not (the outside-top-N selection summary). */
   labels?: ReadonlyMap<string, string>;
 };
