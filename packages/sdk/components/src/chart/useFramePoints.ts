@@ -1,19 +1,18 @@
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import type { ECharts } from 'echarts/core';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ANALYSIS_SELECTION_MAX_VALUES } from '@ap/kernel';
 import type { AnalysisSelection } from '@ap/contracts';
 import type { AnalysisChartFrameProps, ChartPoint, ChartPointAction, ChartSeries } from './AnalysisChartFrame';
 import { isNotApplicable } from './chartApplicability';
 import { chartPointKey } from './chartStatus';
-import { chartBasisAnchor, type drillBasisChoices } from './ChartDrillBasisMenu';
+import type { chartBasisAnchor, drillBasisChoices } from './ChartDrillBasisMenu';
 import { useChartPositionTracking } from './useChartPositionTracking';
 import { useContextState } from './useContextState';
-import { sameMenuRect, usePointMenu, type PointMenuAnchor } from './usePointMenu';
+import { sameMenuRect, type usePointMenu, type PointMenuAnchor } from './usePointMenu';
 import type { useChartRange } from './useChartRange';
 import type { useFrameSelectionOutput } from './useFrameSelectionOutput';
 
-type PointKeysSetter = Dispatch<SetStateAction<readonly string[]>>;
 type Axis = NonNullable<AnalysisChartFrameProps['xType']>;
+type MeasureBasis = (seriesId: string, index: number, options?: { reveal?: boolean; viewport?: boolean }) => ReturnType<typeof chartBasisAnchor>;
 
 const NO_POINT_KEYS: readonly string[] = [];
 
@@ -23,31 +22,6 @@ export type ChartBasisDrill = {
   value: (point: ChartPoint) => string;
   enter: (value: string, basis: string | undefined) => void;
 };
-
-export function useFramePointMenu(
-  { contextKey, chartId, xType, url, compactChrome, setPanelToolsOpen, chart }: {
-    contextKey: string;
-    chartId: string;
-    xType: Axis;
-    url: string;
-    compactChrome: boolean;
-    setPanelToolsOpen: Dispatch<SetStateAction<boolean>>;
-    chart: RefObject<ECharts | null>;
-  },
-) {
-  const pointOwner = JSON.stringify([contextKey, chartId, xType]);
-  const pointIdentity = JSON.stringify([chartId, xType]);
-  const [localPointKeys, setSelectedPointKeys] = useContextState(pointOwner, NO_POINT_KEYS);
-  const menu = usePointMenu(url, pointOwner);
-  const pointChart = menu.chartRef;
-  const { openMenu, close: closePointMenu } = menu;
-  const openPointMenu = useCallback((point: ChartPoint, opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
-    if (compactChrome && !anchor) setPanelToolsOpen(true);
-    openMenu(chartPointKey(point), opener, anchor);
-  }, [compactChrome, openMenu, setPanelToolsOpen]);
-  const measureMenuPlot = useCallback(() => (chart.current?.getDom?.() ?? pointChart.current)?.getBoundingClientRect(), [pointChart, chart]);
-  return { pointOwner, pointIdentity, localPointKeys, setSelectedPointKeys, menu, pointChart, closePointMenu, openPointMenu, measureMenuPlot };
-}
 
 export function useFramePointEntries(
   { realSeries, visible, xType, zoomOnly, isPointSelectable, itemPercentSeries }: {
@@ -79,17 +53,14 @@ export function useFramePointEntries(
 export type FramePointEntry = ReturnType<typeof useFramePointEntries>[number];
 
 export function useFramePointActivation(
-  { contextKey, url, chartId, basisDrill, plotSeries, horizontal, chart, pointChart, rowPitch,
+  { contextKey, url, chartId, basisDrill, basisBarIndex, measureBasis,
     pointEntries, isZoomed, rangeActions, pointActivation, onPointClick }: {
     contextKey: string;
     url: string;
     chartId: string;
     basisDrill: ChartBasisDrill | undefined;
-    plotSeries: ChartSeries[];
-    horizontal: boolean;
-    chart: RefObject<ECharts | null>;
-    pointChart: RefObject<HTMLDivElement | null>;
-    rowPitch: number | undefined;
+    basisBarIndex: (point: ChartPoint) => number;
+    measureBasis: MeasureBasis;
     pointEntries: FramePointEntry[];
     isZoomed: boolean;
     rangeActions: ReturnType<typeof useChartRange>['actions'];
@@ -102,19 +73,6 @@ export function useFramePointActivation(
     owner: string; value: string; point: ChartPoint; reveal: boolean; anchor: ReturnType<typeof chartBasisAnchor>;
   } | null>(null);
   if (basisActivation && (basisActivation.owner !== basisOwner || !basisDrill)) setBasisActivation(null);
-  const basisBarIndex = useCallback((point: ChartPoint) => {
-    const series = plotSeries.find(series => series.id === point.seriesId);
-    if (!series || (!horizontal && series.kind !== 'bar')) return -1;
-    return series.points.findIndex(([x, y]) => x === point.x && Number.isFinite(y));
-  }, [plotSeries, horizontal]);
-  const measureBasis = useCallback((seriesId: string, index: number, options?: { reveal?: boolean; viewport?: boolean }) => {
-    const reveal = options?.reveal === true;
-    return chartBasisAnchor(chart.current, pointChart.current, seriesId, index, { reveal, revealRow: reveal && rowPitch !== undefined, viewport: options?.viewport });
-  }, [pointChart, rowPitch, chart]);
-  const menuPointIndex = useCallback((point: ChartPoint) => {
-    const series = plotSeries.find(series => series.id === point.seriesId);
-    return series?.points.findIndex(([x, value]) => x === point.x && Number.isFinite(value)) ?? -1;
-  }, [plotSeries]);
   const basisTarget = basisDrill?.value;
   const basisPoint = basisActivation?.point;
   const basisValue = basisActivation?.value;
@@ -155,36 +113,29 @@ export function useFramePointActivation(
     if (pointActivation) pointActivation.onActivate(point);
     else onPointClick?.(point.x, point.seriesId);
   }, [basisDrill, basisOwner, basisBarIndex, measureBasis, isZoomed, rangeActions, pointActivation, onPointClick]);
-  return { basisActivation, setBasisActivation, resolveBasisMark, measureBasis, menuPointIndex, activatePoint };
+  return { basisActivation, setBasisActivation, resolveBasisMark, activatePoint };
 }
 
 export function useFramePointSelection(
-  { pointEntries, priorResult, plotPointControls, compactChrome, pointOwner, pointIdentity, localPointKeys,
-    setSelectedPointKeys, activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions, menu,
-    brushMode, measureMenuPlot, menuPointIndex, measureBasis, closePointMenu }: {
+  { pointEntries, priorResult, plotPointControls, compactChrome, pointOwner, chartId, xType,
+    activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions }: {
     pointEntries: FramePointEntry[];
     priorResult: boolean;
     plotPointControls: boolean;
     compactChrome: boolean;
     pointOwner: string;
-    pointIdentity: string;
-    localPointKeys: readonly string[];
-    setSelectedPointKeys: PointKeysSetter;
+    chartId: string;
+    xType: Axis;
     activeCategory: string | null | undefined;
     setOutput: boolean;
     urlSet: Extract<AnalysisSelection, { shape: 'set' }> | null;
     selectSet: ReturnType<typeof useFrameSelectionOutput>['selectSet'];
     pointActions: AnalysisChartFrameProps['pointActions'];
     hasPointActions: boolean;
-    menu: ReturnType<typeof usePointMenu>;
-    brushMode: boolean;
-    measureMenuPlot: ReturnType<typeof useFramePointMenu>['measureMenuPlot'];
-    menuPointIndex: ReturnType<typeof useFramePointActivation>['menuPointIndex'];
-    measureBasis: ReturnType<typeof useFramePointActivation>['measureBasis'];
-    closePointMenu: ReturnType<typeof usePointMenu>['close'];
   },
 ) {
-  const { movePointAnchor } = menu;
+  const pointIdentity = JSON.stringify([chartId, xType]);
+  const [localPointKeys, setSelectedPointKeys] = useContextState(pointOwner, NO_POINT_KEYS);
   const pointKeys = useMemo(() => new Set(pointEntries.map(entry => entry.key)), [pointEntries]);
   const points = useMemo(() => pointEntries.map(entry => entry.point), [pointEntries]);
   const canSelectPoint = !priorResult && points.length > 0;
@@ -253,6 +204,29 @@ export function useFramePointSelection(
   const actionsFor = useCallback((point: ChartPoint): readonly ChartPointAction[] => (typeof pointActions === 'function' ? pointActions(point) : pointActions ?? []), [pointActions]);
   const selectedActions = useMemo(() => (selectedPoint ? actionsFor(selectedPoint) : []), [selectedPoint, actionsFor]);
   const noActions = hasPointActions && selectedActions.length === 0;
+  const resetPointSelection = useCallback(() => setSelectedPointKeys([]), [setSelectedPointKeys]);
+  return {
+    pointKeys, points, canSelectPoint, pointControls, pointToolsInMore, setSelectedPointKey, selectedPointKeys,
+    chosenPoints, selectedPoint, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
+  };
+}
+
+export function useFramePointMenu(
+  { menu, pointEntries, selectedPoint, selectedActions, actionsFor, brushMode, openPointMenu,
+    measureMenuPlot, menuPointIndex, measureBasis }: {
+    menu: ReturnType<typeof usePointMenu>;
+    pointEntries: FramePointEntry[];
+    selectedPoint: ChartPoint | undefined;
+    selectedActions: readonly ChartPointAction[];
+    actionsFor: (point: ChartPoint) => readonly ChartPointAction[];
+    brushMode: boolean;
+    openPointMenu: (point: ChartPoint, opener: HTMLElement | null, anchor?: PointMenuAnchor) => void;
+    measureMenuPlot: () => DOMRect | undefined;
+    menuPointIndex: (point: ChartPoint) => number;
+    measureBasis: MeasureBasis;
+  },
+) {
+  const { close: closePointMenu, movePointAnchor } = menu;
   const menuAnchor = menu.target?.anchor;
   const menuKey = menu.target?.key;
   const menuPoint = useMemo(() => {
@@ -285,8 +259,9 @@ export function useFramePointSelection(
     return false;
   }, [menuKey, menuPoint, menuAnchor, measureMenuPlot, menuAnchorIndex, measureBasis, movePointAnchor, closePointMenu]);
   useChartPositionTracking(pointMenuOpen && menuAnchor ? refreshPointPosition : null);
-  return {
-    pointKeys, points, canSelectPoint, pointControls, pointToolsInMore, setSelectedPointKey, selectedPointKeys,
-    chosenPoints, selectedPoint, choosePoint, actionsFor, noActions, menuAnchor, menuPoint, menuActions, pointMenuOpen,
+  const openPointMenuAtMark = (point: ChartPoint) => {
+    const anchor = measureBasis(point.seriesId, menuPointIndex(point), { viewport: true });
+    openPointMenu(point, menu.chartRef.current, anchor && { kind: 'point', ...anchor });
   };
+  return { menuAnchor, menuPoint, menuActions, pointMenuOpen, openPointMenuAtMark };
 }

@@ -6,7 +6,7 @@ import type { COMPONENTS_MESSAGES } from '../messages';
 import type { AnalysisChartHorizontalOptions, ChartPoint, ChartPointAction, ChartSeries } from './AnalysisChartFrame';
 import { unknownLabel } from './analysisChartShared';
 import { chartPointKey, statusText, type ChartStatus } from './chartStatus';
-import type { FramePointEntry, useFramePointActivation, useFramePointMenu, useFramePointSelection } from './useFramePoints';
+import type { FramePointEntry, useFramePointActivation, useFramePointSelection } from './useFramePoints';
 import type { useFrameSelectionOutput } from './useFrameSelectionOutput';
 import type { PointMenuAnchor, usePointMenu } from './usePointMenu';
 
@@ -78,7 +78,7 @@ export function FramePointTools({
   canDrill: boolean;
   activatePoint: ReturnType<typeof useFramePointActivation>['activatePoint'];
   hasPointActions: boolean;
-  openPointMenu: ReturnType<typeof useFramePointMenu>['openPointMenu'];
+  openPointMenu: (point: ChartPoint, opener: HTMLElement | null) => void;
   closePointMenu: ReturnType<typeof usePointMenu>['close'];
   m: Messages;
 }) {

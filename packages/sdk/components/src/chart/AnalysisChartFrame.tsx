@@ -33,12 +33,13 @@ import { useHeldDrawing } from './chartDrawing';
 import { useAnnotationDeleteFocus, useAnnotationEditor, useNoAnnotationEditor, type AnnotationEditor } from './useAnnotationEditor';
 import { useChartRange, type ClipResult, type Selection } from './useChartRange';
 import { useContextState } from './useContextState';
+import { usePointMenu, type PointMenuAnchor } from './usePointMenu';
 import { chartFrameWarnings, FILL_MIN_FLOOR } from './chartFrameWarnings';
-import { ChartDrillBasisMenu, drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
+import { chartBasisAnchor, ChartDrillBasisMenu, drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { equalSeriesIds, seriesExtremes } from './chartLanes';
 import type { ValueLabels } from './chartValueLabels';
 import { categoryOtherBlocked, validCategoryTopN, type CategoryTopN } from './categoryTopN';
-import { clampRowPitch, projectTimeStack, rowFocusDiagnostic, rowPitchChartHeight, SHARE_UNIT } from './analysisChartGeometry';
+import { clampRowPitch, projectTimeStack, revealScrollTop, rowFocusDiagnostic, rowPitchChartHeight, SHARE_UNIT } from './analysisChartGeometry';
 import { CHART_HEIGHTS } from './chartMarks';
 
 import { boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
@@ -54,7 +55,7 @@ import { FrameLegend } from './FrameLegend';
 import { FrameAnchoredPointMenu, FramePointTools } from './FramePointTools';
 import { FrameSummary } from './FrameSummary';
 import { FrameTable } from './FrameTable';
-import { useFrameFocusAnchors, useFrameFocusReveal, useFrameRowReveal, useFrameShowAllFocus } from './useFrameFocus';
+import { useFrameFocusAnchors, useFrameFocusReveal, useFrameShowAllFocus } from './useFrameFocus';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
 import { compareRangeTimes, useFrameOutputSuspended, useFrameSelectionOutput } from './useFrameSelectionOutput';
 
@@ -484,13 +485,19 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const rightUnit = verticalOptions?.rightAxis?.unit;
   const isRight = (s: ChartSeries) => rightActive && s.axis === 'right';
   const chart = useRef<ECharts | null>(null);
-  const focusAnchors = useFrameFocusAnchors();
-  const { brushToggle, zoomInButton, rangeStart, stickyNextAnalysisRow, focusRangeForm, applyRangeButton,
-    annotateButton } = focusAnchors;
+  const { brushToggle, zoomInButton, rangeStart, focusRangeForm, applyRangeButton,
+    annotateButton } = useFrameFocusAnchors();
   const returnFromConfirmation = useRef<(() => boolean) | undefined>(undefined);
   const confirmPeriodButton = useRef<HTMLButtonElement | null>(null);
-  const { pointOwner, pointIdentity, localPointKeys, setSelectedPointKeys, menu, pointChart, closePointMenu,
-    openPointMenu, measureMenuPlot } = useFramePointMenu({ contextKey, chartId: p.chartId, xType, url, compactChrome, setPanelToolsOpen, chart });
+  const pointOwner = JSON.stringify([contextKey, p.chartId, xType]);
+  const menu = usePointMenu(url, pointOwner);
+  const pointChart = menu.chartRef;
+  const { openMenu, close: closePointMenu } = menu;
+  const openPointMenu = useCallback((point: ChartPoint, opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
+    if (compactChrome && !anchor) setPanelToolsOpen(true);
+    openMenu(chartPointKey(point), opener, anchor);
+  }, [compactChrome, openMenu]);
+  const measureMenuPlot = useCallback(() => (chart.current?.getDom?.() ?? pointChart.current)?.getBoundingClientRect(), [pointChart]);
   // Plain wheel over the plot scrolls the page: zrender's local listener never sees it. Shift+wheel passes through to ECharts zoom (§16).
   const wheelNode = useRef<HTMLDivElement | null>(null);
   const wheelPassThrough = useCallback((node: HTMLDivElement | null) => {
@@ -500,6 +507,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     node?.addEventListener('wheel', stopPlainWheel, { capture: true, passive: true });
   }, []);
   const rowPitch = horizontal && horizontalOptions?.rowPitch !== undefined ? clampRowPitch(horizontalOptions.rowPitch) : undefined;
+  // The Frame's own click stays recognizable when the parent echoes the row and changes Context together.
+  const [pointerRequest, setPointerRequest] = useState<string | null>(null);
   const { startAlign: rawStartAlign, minMax: rawMinMax, valueLabels: rawValueLabels } = horizontalOptions ?? {};
   const rawRightAxis = verticalOptions?.rightAxis !== undefined; const rawHasRight = [...p.series, ...(p.compareSeries ?? [])].some(s => s.axis === 'right');
   const { categoryTopN: rawTopN } = p;
@@ -567,8 +576,22 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const height = rowPitch !== undefined ? rowPitchChartHeight(categories.length, rowPitch) : viewportHeight;
   const itemPercentSeries = itemTooltipMode && percent ? plotSeries : undefined;
   const pointEntries = useFramePointEntries({ realSeries, visible, xType, zoomOnly, isPointSelectable, itemPercentSeries });
-  const { basisActivation, setBasisActivation, resolveBasisMark, measureBasis, menuPointIndex, activatePoint } = useFramePointActivation({
-    contextKey, url, chartId: p.chartId, basisDrill, plotSeries, horizontal, chart, pointChart, rowPitch,
+  // Both actions measure the same chart. Keep the geometry callbacks in order before basis tracking.
+  const basisBarIndex = useCallback((point: ChartPoint) => {
+    const series = plotSeries.find(series => series.id === point.seriesId);
+    if (!series || (!horizontal && series.kind !== 'bar')) return -1;
+    return series.points.findIndex(([x, y]) => x === point.x && Number.isFinite(y));
+  }, [plotSeries, horizontal]);
+  const measureBasis = useCallback((seriesId: string, index: number, options?: { reveal?: boolean; viewport?: boolean }) => {
+    const reveal = options?.reveal === true;
+    return chartBasisAnchor(chart.current, pointChart.current, seriesId, index, { reveal, revealRow: reveal && rowPitch !== undefined, viewport: options?.viewport });
+  }, [pointChart, rowPitch]);
+  const menuPointIndex = useCallback((point: ChartPoint) => {
+    const series = plotSeries.find(series => series.id === point.seriesId);
+    return series?.points.findIndex(([x, value]) => x === point.x && Number.isFinite(value)) ?? -1;
+  }, [plotSeries]);
+  const { basisActivation, setBasisActivation, resolveBasisMark, activatePoint } = useFramePointActivation({
+    contextKey, url, chartId: p.chartId, basisDrill, basisBarIndex, measureBasis,
     pointEntries, isZoomed, rangeActions, pointActivation, onPointClick,
   });
   const warned = useRef(new Set<string>());
@@ -606,18 +629,41 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const statusParts = (x: string) => displayed.flatMap(s => { const status = statuses.get(chartPointKey({ seriesId: s.id, x })); return status ? [{ id: s.id, name: s.name, status, csvLabel: frameStatusCsvLabel(s, horizontal, status) }] : []; });
   // StartAlign turns Brush off: x is no longer one value scale, so a dragged range would not mean seconds.
   const brushMode = !priorResult && range.brushMode && !startAlign && !outputSuspended;
-  const setPointerRequest = useFrameRowReveal({ rowPitch, revealActive, activeCategory, realCategories, pointChart });
+  const revealedCategory = useRef<string | null | undefined>(undefined);
+  // revealActive: an outside change of the active row scrolls it into the plot window (grid top + index × pitch). Focus never moves.
+  // A row pitch that appears while a row is active (the rows stop fitting the panel) reveals that row again: the new scroll box starts at the top.
+  const hadRowPitch = useRef(rowPitch !== undefined);
+  useEffect(() => {
+    if (rowPitch !== undefined && !hadRowPitch.current) revealedCategory.current = undefined;
+    hadRowPitch.current = rowPitch !== undefined;
+  }, [rowPitch]);
+  useEffect(() => {
+    // Consume the request in the same commit that can use it. An ignored click must not suppress a later external reveal.
+    if (pointerRequest !== null) setPointerRequest(null);
+    if (rowPitch === undefined || !revealActive || activeCategory == null) { revealedCategory.current = activeCategory; return; }
+    if (revealedCategory.current === activeCategory) return;
+    revealedCategory.current = activeCategory;
+    const own = pointerRequest === activeCategory;
+    const node = pointChart.current;
+    const index = realCategories.indexOf(activeCategory);
+    if (own || !node || index < 0) return;
+    const target = revealScrollTop(index, rowPitch, node.scrollTop, node.clientHeight);
+    if (target !== null) node.scrollTop = target;
+  }, [rowPitch, revealActive, activeCategory, realCategories, pointChart, pointerRequest]);
   // Computed from the displayed (visible) series, so a hidden series has none; the point selector's own rule decides which rows count.
   const showExtremes = !percent && horizontal && !!horizontalOptions?.minMax;
   const extremes = useMemo(() => showExtremes ? seriesExtremes(realSeries, isPointSelectable) : undefined, [showExtremes, realSeries, isPointSelectable]);
   const equalIds = useMemo(() => showExtremes ? equalSeriesIds(realSeries, isPointSelectable) : undefined, [showExtremes, realSeries, isPointSelectable]);
   const {
     pointKeys, points, canSelectPoint, pointControls, pointToolsInMore, setSelectedPointKey, selectedPointKeys,
-    chosenPoints, selectedPoint, choosePoint, actionsFor, noActions, menuAnchor, menuPoint, menuActions, pointMenuOpen,
+    chosenPoints, selectedPoint, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
   } = useFramePointSelection({
-    pointEntries, priorResult, plotPointControls, compactChrome, pointOwner, pointIdentity, localPointKeys,
-    setSelectedPointKeys, activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions, menu,
-    brushMode, measureMenuPlot, menuPointIndex, measureBasis, closePointMenu,
+    pointEntries, priorResult, plotPointControls, compactChrome, pointOwner, chartId: p.chartId, xType,
+    activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions,
+  });
+  const { menuAnchor, menuPoint, menuActions, pointMenuOpen, openPointMenuAtMark } = useFramePointMenu({
+    menu, pointEntries, selectedPoint, selectedActions, actionsFor, brushMode, openPointMenu,
+    measureMenuPlot, menuPointIndex, measureBasis,
   });
   const formatNumberValue = (v: number) => formatNumber(v, lang, { maximumFractionDigits: 1 });
   const format = p.valueFormat ?? formatNumberValue;
@@ -702,8 +748,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
   const onVisibleSeriesChange = p.onVisibleSeriesChange;
   const resetLocal = useCallback(() => {
-    setHidden(new Set()); onVisibleSeriesChange?.(allSeries.map(s => s.id)); setSelectedPointKey(null); closePointMenu(); setCompare(false); rangeActions.buttonReset(); setRangeEditorOpen(false); writeRange(null); selectSet?.(null); closeEditor(); setSelectedPointKeys([]);
-  }, [closeEditor, onVisibleSeriesChange, allSeries, setSelectedPointKey, closePointMenu, rangeActions, setRangeEditorOpen, writeRange, selectSet, setSelectedPointKeys]);
+    setHidden(new Set()); onVisibleSeriesChange?.(allSeries.map(s => s.id)); setSelectedPointKey(null); closePointMenu(); setCompare(false); rangeActions.buttonReset(); setRangeEditorOpen(false); writeRange(null); selectSet?.(null); closeEditor(); resetPointSelection();
+  }, [closeEditor, onVisibleSeriesChange, allSeries, setSelectedPointKey, closePointMenu, rangeActions, setRangeEditorOpen, writeRange, selectSet, resetPointSelection]);
   useAnnotationDeleteFocus(editor, { annotateButton, brushToggle });
 
   const showKeyboard = !zoomOnly && !outputSuspended && xType === 'time' && global.to !== null && timeBounds.length >= 2;
@@ -912,7 +958,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }
     },
-  }), [xType, horizontal, onActiveCategoryChange, setPointerRequest, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, choosePoint, setOutput, outputSuspended, priorResult]);
+  }), [xType, horizontal, onActiveCategoryChange, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, choosePoint, setOutput, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));
@@ -972,7 +1018,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     selectedPoint: !!selectedPoint, pointDetail: !!(rowGroups || statusEnabled || bounds),
     pointExtremes: !!selectedPoint && (!!extremes?.has(selectedPoint.seriesId) || !!equalIds?.has(selectedPoint.seriesId)),
   });
-  const { revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus } = useFrameFocusReveal(focusAnchors);
+  const { stickyNextAnalysisRow, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus } = useFrameFocusReveal({ rangeStart, focusRangeForm });
   function commitRange(next: Selection) {
     const snapped = snapOutward(toMs(next.from), toMs(next.to), timeBounds);
     if (!snapped) { rangeActions.snapSelect(null); return; }
@@ -1114,7 +1160,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     writeRange(null);
     if (p.nextAnalysis) {
       selectSet?.(null);
-      setSelectedPointKeys([]);
+      resetPointSelection();
     }
   }}>{t('clear')}</Button>;
 
@@ -1323,8 +1369,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && hasPointActions) {
           event.preventDefault();
           if (!brushMode && selectedPoint && !noActions) {
-            const anchor = measureBasis(selectedPoint.seriesId, menuPointIndex(selectedPoint), { viewport: true });
-            openPointMenu(selectedPoint, pointChart.current, anchor && { kind: 'point', ...anchor });
+            openPointMenuAtMark(selectedPoint);
           }
         }
         if (event.key === 'Enter' && canDrill && selectedPoint && !brushMode) {
