@@ -37,15 +37,13 @@ type SlotOwner = {
 
 type PreferenceSlot = {
   owner: SlotOwner;
-  tableKey: { controller: PreferenceController; rawKey: string; hash: string | null } | null;
   baseline: string | null;
   touched: boolean;
   value: Preferences;
 };
 
-export function openSlot(owner: SlotOwner, value: Preferences, lastTableKey: PreferenceSlot['tableKey'] = null): PreferenceSlot {
-  const tableKey = lastTableKey?.controller === owner.controller ? lastTableKey : null;
-  return { owner, tableKey, baseline: null, touched: false, value };
+export function openSlot(owner: SlotOwner, value: Preferences): PreferenceSlot {
+  return { owner, baseline: null, touched: false, value };
 }
 
 export function adoptStored(slot: PreferenceSlot, stored: JsonValue | undefined, fallback: Preferences): PreferenceSlot {
@@ -72,29 +70,29 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
   const localKey = browserPreferenceKey('columns', usePlatformOptional()?.session.user.id, preferenceKey);
   const controller = usePreferenceController();
   const controllerState = usePreferenceState(controller);
-  const readSlot = (lastTableKey?: PreferenceSlot['tableKey']) => openSlot(
+  const readSlot = () => openSlot(
     { controller, rawKey: preferenceKey, localKey },
     controller ? fallback : readPreferences(localKey, preferenceKey, fallback),
-    lastTableKey,
   );
+  // Render and edits replace the slot, and the hash effect replaces the hash record. Neither uses functional updates.
   const [slot, setSlot] = useState(readSlot);
+  const [tableKey, setTableKey] = useState<{ controller: PreferenceController; rawKey: string; hash: string | null } | null>(null);
   if (slot.owner.controller !== controller || slot.owner.localKey !== localKey || slot.owner.rawKey !== preferenceKey) {
-    setSlot(readSlot(slot.tableKey));
-  } else if (controller && controllerState.status === 'ready' && slot.tableKey?.rawKey === preferenceKey && slot.tableKey.hash !== null) {
-    const adopted = adoptStored(slot, controller.get(slot.tableKey.hash), fallback);
+    setSlot(readSlot());
+  } else if (controller && controllerState.status === 'ready' && tableKey?.controller === controller && tableKey.rawKey === preferenceKey && tableKey.hash !== null) {
+    const adopted = adoptStored(slot, controller.get(tableKey.hash), fallback);
     if (adopted !== slot) setSlot(adopted);
   }
-  const { owner, value: preferences } = slot;
+  const preferences = slot.value;
   // The hash is computed outside render; WebCrypto answers asynchronously.
   useEffect(() => {
-    const { controller, rawKey } = owner;
     if (!controller) return;
     let live = true;
-    void controller.tableKey(rawKey).then(hash => {
-      if (live) setSlot(current => current.owner === owner ? { ...current, tableKey: { controller, rawKey, hash } } : current);
+    void controller.tableKey(preferenceKey).then(hash => {
+      if (live) setTableKey({ controller, rawKey: preferenceKey, hash });
     });
     return () => { live = false; };
-  }, [owner]);
+  }, [controller, preferenceKey]);
   // Writes follow user changes only (#823): nothing on mount; a width drag (`columnResizeMode: 'onChange'` reports every move) is written
   // 300 ms after its last change, or on pagehide/unmount; visibility, pin and reset are written at once. Memory-only when storage refuses.
   // The pending write remembers the controller (account generation) it was made under; a later generation never receives it.
@@ -127,13 +125,11 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
     const previous = pending.current;
     const sameOwner = previous?.key === key && previous.controller === controller;
     if (previous && !sameOwner) flush();
-    const base = sameOwner ? { ...slot, value: previous.value } : slot;
-    const edited = editSlot(base, update);
-    if (edited === base) return;
-    const value = edited.value;
+    const value = update(sameOwner ? previous.value : preferences);
+    if (value === (sameOwner ? previous.value : preferences)) return;
     pending.current = { key, value, controller, mode };
-    // The hash can resolve in the same batch as this edit.
-    setSlot(current => current.owner === owner ? editSlot(current, () => value) : current);
+    const edited = editSlot(sameOwner ? { ...slot, value: previous.value } : slot, () => value);
+    setSlot(edited);
   };
   const onColumnSizingChange: OnChangeFn<ColumnSizingState> = u => updatePreferences(pr => ({ ...pr, sizing: typeof u === 'function' ? u(pr.sizing) : u }), 'later');
   const onColumnVisibilityChange: OnChangeFn<VisibilityState> = u => updatePreferences(pr => ({ ...pr, visibility: typeof u === 'function' ? u(pr.visibility) : u }), 'now');

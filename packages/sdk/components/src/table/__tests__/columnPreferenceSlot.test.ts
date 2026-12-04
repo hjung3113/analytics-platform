@@ -9,7 +9,7 @@ const storedPreferences = { ...declared, sizing: { a: 146 }, visibility: { a: fa
 describe('column preference slot transitions', () => {
   it('opens an untouched slot from the new owner’s browser value or defaults', () => {
     expect(openSlot(owner, storedPreferences)).toEqual({
-      owner, tableKey: null, baseline: null, touched: false, value: storedPreferences,
+      owner, baseline: null, touched: false, value: storedPreferences,
     });
   });
 

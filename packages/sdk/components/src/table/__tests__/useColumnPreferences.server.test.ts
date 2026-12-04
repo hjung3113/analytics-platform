@@ -1,4 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
+import { startTransition, useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PreferenceController, PreferenceState } from '@ap/kernel';
 
@@ -105,5 +107,82 @@ describe('column preferences with the server seam', () => {
     expect(result.current.preferences.visibility).toEqual({ a: false });
     expect(result.current.groupsReady).toBe(true);
     expect(f.written).toEqual([{ raw: 't', value: result.current.preferences }]);
+  });
+
+  it('keeps A ready in every commit when a skipped B hash update is replayed', async () => {
+    const f = fakeController({
+      'columns:h1_A': { sizing: { x: 120 } },
+      'columns:h1_B': { sizing: { y: 240 } },
+    });
+    controller = f.c;
+    const commits: { k: string; sizing: Record<string, number>; groupsReady: boolean }[] = [];
+    const { result, rerender } = renderHook(({ k }) => {
+      const preferences = useColumnPreferences(k);
+      useLayoutEffect(() => {
+        commits.push({ k, sizing: preferences.preferences.sizing, groupsReady: preferences.groupsReady });
+      });
+      return preferences;
+    }, { initialProps: { k: 'A' } });
+    await flushPromises();
+
+    let resolveB!: (hash: string | null) => void;
+    // The thenable lets the test invoke the hash callback inside a transition. React processes sync and default
+    // priority together, so a normal Promise callback cannot create the skipped update this test needs.
+    vi.spyOn(f.c, 'tableKey').mockReturnValueOnce({
+      then: (callback: typeof resolveB) => { resolveB = callback; },
+    } as unknown as Promise<string | null>);
+    rerender({ k: 'B' });
+    commits.length = 0;
+
+    await act(async () => {
+      startTransition(() => resolveB('columns:h1_B'));
+      flushSync(() => rerender({ k: 'A' }));
+    });
+
+    expect(commits.length).toBeGreaterThanOrEqual(2);
+    for (const commit of commits) {
+      expect(commit).toEqual({ k: 'A', sizing: { x: 120 }, groupsReady: true });
+    }
+    expect(result.current.preferences.sizing).toEqual({ x: 120 });
+    expect(result.current.groupsReady).toBe(true);
+  });
+
+  it('keeps the returning key’s edit when the previous key’s edit is still queued', async () => {
+    const f = fakeController({
+      'columns:h1_A': { visibility: { x: true } },
+      'columns:h1_B': { visibility: { y: true } },
+    });
+    controller = f.c;
+    const commits: { k: string; visibility: Record<string, boolean>; groupsReady: boolean }[] = [];
+    const { result, rerender } = renderHook(({ k }) => {
+      const preferences = useColumnPreferences(k);
+      useLayoutEffect(() => {
+        commits.push({ k, visibility: preferences.preferences.visibility, groupsReady: preferences.groupsReady });
+      });
+      return preferences;
+    }, { initialProps: { k: 'A' } });
+    await flushPromises();
+    rerender({ k: 'B' });
+    await flushPromises();
+
+    await act(async () => {
+      // Transition priority leaves B's edit queued across the synchronous return to A.
+      startTransition(() => result.current.onColumnVisibilityChange({ y: false }));
+      flushSync(() => rerender({ k: 'A' }));
+      commits.length = 0;
+      flushSync(() => result.current.onColumnVisibilityChange({ x: false }));
+    });
+
+    expect(commits.length).toBeGreaterThan(0);
+    for (const commit of commits) {
+      expect(commit.k).toBe('A');
+      expect(commit.visibility).toEqual({ x: false });
+    }
+    expect(result.current.preferences.visibility).toEqual({ x: false });
+    expect(result.current.groupsReady).toBe(true);
+    expect(f.written.map(({ raw, value }) => ({ raw, visibility: (value as { visibility: unknown }).visibility }))).toEqual([
+      { raw: 'B', visibility: { y: false } },
+      { raw: 'A', visibility: { x: false } },
+    ]);
   });
 });
