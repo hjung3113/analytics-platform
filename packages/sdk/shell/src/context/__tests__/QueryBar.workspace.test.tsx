@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { StrictMode, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -31,7 +31,7 @@ function Workspace() {
     ]} />;
 }
 const done = { status: 'done', completedAt: 1_800_000_000_000 } as const;
-function mount({ result = done, expanded = false, pageType = 'analysis', apply = true, scopeGate = false, issues = false, notes = true, metadata = true, page, tools = false }: { result?: PlatformPageProps['queryResult']; expanded?: boolean; pageType?: 'analysis' | 'overview'; apply?: boolean; scopeGate?: boolean; issues?: boolean; notes?: boolean; metadata?: boolean; page?: ReactNode; tools?: boolean } = {}) {
+function mount({ result = done, expanded = false, pageType = 'analysis', apply = true, scopeGate = false, issues = false, notes = true, metadata = true, page, tools = false, strict = false }: { result?: PlatformPageProps['queryResult']; expanded?: boolean; pageType?: 'analysis' | 'overview'; apply?: boolean; scopeGate?: boolean; issues?: boolean; notes?: boolean; metadata?: boolean; page?: ReactNode; tools?: boolean; strict?: boolean } = {}) {
   const menu = { id: 'home', primary: true, path: '/', group: groupId('overview'), label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view' as const, requiresScope: scopeGate, context: { ...noContext, time: 'apply' as const, condition: 'apply' as const }, conditionPresets: [{ id: 'eqp', label: { ko: '설비 기준', en: 'By equipment' }, axes: ['maker'] }, { id: 'org', label: { ko: '조직 기준', en: 'By organization' }, axes: ['team'] }], conditionPreset: { key: 'view', default: 'eqp' }, query: apply ? { mode: 'apply' as const } : { mode: 'live' as const }, pageType, pageKeys: ['grain', 'view'], features: { ...features, savedView: tools }, ...(tools ? { savedViewSupport: { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time' as const], pageKeys: ['grain'] } } : {}) };
   const menus = page ? [menu, { ...menu, id: 'alternate', path: '/alternate', primary: false }] : [menu];
   const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), space: spaceId('mars'), label: { ko: '개요', en: 'Overview' }, icon: House }], menus });
@@ -39,9 +39,10 @@ function mount({ result = done, expanded = false, pageType = 'analysis', apply =
   localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', String(!expanded));
   const session = testSession(['platform:view']);
   const queryHistory = tools ? { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} } : undefined;
-  return render(<I18nProvider><PlatformProvider registry={registry} queryHistory={queryHistory} savedViews={tools ? createFakeSavedViewStore() : undefined} equipmentAxes={[{ id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }, { id: 'team', label: { ko: '팀', en: 'Team' }, membershipHistory: false }]} adapter={testAdapter({ session: () => session })} slots={{ contextBar: <GlobalContextBar /> }}>
+  const app = <I18nProvider><PlatformProvider registry={registry} queryHistory={queryHistory} savedViews={tools ? createFakeSavedViewStore() : undefined} equipmentAxes={[{ id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }, { id: 'team', label: { ko: '팀', en: 'Team' }, membershipHistory: false }]} adapter={testAdapter({ session: () => session })} slots={{ contextBar: <GlobalContextBar /> }}>
     {page ?? <PlatformPage layout="fill" contextExtension={<Parameters />} contextNotes={notes ? ['첫 안내', '둘째 안내'] : []} queryBarExtension={metadata ? { pageSummary: summary, appliedPageSummary: summary, issues: issues ? [{ key: 'grain', label: '집계', reason: '잘못된 집계' }] : [] } : undefined} queryResult={result}><Workspace /></PlatformPage>}
-  </PlatformProvider></I18nProvider>);
+  </PlatformProvider></I18nProvider>;
+  return render(strict ? <StrictMode>{app}</StrictMode> : app);
 }
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
@@ -517,6 +518,141 @@ it('moves focus to overflow when an applied chip exchange folds a surviving focu
 
   expect(chip).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '+2' })).toHaveFocus();
+});
+
+const WIDE = '아주 긴 값';
+/** Two query chips plus one page chip per value: 60px each (150px for `WIDE`), +n 30px. A 260px lane fits three of five. */
+function mountAppliedChips(initial: string[], laneWidth = 260, strict = false) {
+  const measure = mockMeasuredLane(laneWidth, text => text.startsWith('+') ? 30 : text.includes(WIDE) ? 150 : 60);
+  let setValues: (values: string[]) => void;
+  function Page() {
+    const [values, updateValues] = useState(initial);
+    setValues = updateValues;
+    const items = values.map(value => ({ key: value, label: '설비', value }));
+    return <PlatformPage layout="fill" contextExtension={<button>Parameters</button>} queryBarExtension={{ appliedPageSummary: items }}>
+      <Workspace />
+    </PlatformPage>;
+  }
+  mount({ page: <Page />, strict });
+  return {
+    setValues: (values: string[]) => act(() => setValues(values)),
+    resize: (width: number) => measure.resize(document.querySelector('[data-context-chip-lane]')!, width),
+  };
+}
+const pageConditions = () => screen.getByRole('button', { name: /^페이지 조건/ });
+
+// #3587: a count drop removes +n in the commit that renders it, before the lane is measured again. With nothing exposed at
+// +n's place the width path's fallback takes focus: the page conditions trigger.
+it('moves focus to the page conditions when fewer applied chips remove a focused +n', () => {
+  const { setValues } = mountAppliedChips(['A', 'B', 'C']);
+  const more = screen.getByRole('button', { name: '+2' });
+  more.focus();
+
+  setValues(['A']);
+
+  expect(more).not.toBeInTheDocument();
+  expect(pageConditions()).toHaveFocus();
+});
+
+it('moves focus to the page conditions when fewer applied chips remove +n with its list focused', async () => {
+  const { setValues } = mountAppliedChips(['A', 'B', 'C']);
+  await userEvent.click(screen.getByRole('button', { name: '+2' }));
+  const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(list).toHaveFocus();
+
+  setValues(['A']);
+
+  expect(list).not.toBeInTheDocument();
+  expect(pageConditions()).toHaveFocus();
+});
+
+it('moves focus to the new +n when fewer applied chips remove +n and then fold again after measuring', () => {
+  const { setValues } = mountAppliedChips(['A', 'B', 'C']);
+  screen.getByRole('button', { name: '+2' }).focus();
+
+  setValues([WIDE]);
+
+  expect(screen.getByRole('button', { name: '+1' })).toHaveFocus();
+});
+
+it('uses +n\'s place at removal after a resize kept +n focused', () => {
+  const { setValues, resize } = mountAppliedChips(['A', 'B', 'C'], 100);
+  const more = screen.getByRole('button', { name: '+4' });
+  more.focus();
+  resize(260);
+  expect(more).toHaveTextContent('+2');
+  expect(more).toHaveFocus();
+
+  setValues(['A']);
+
+  expect(pageConditions()).toHaveFocus();
+});
+
+it('leaves focus on the page when the list was dismissed outside before fewer applied chips remove +n', async () => {
+  const { setValues } = mountAppliedChips(['A', 'B', 'C']);
+  await userEvent.click(screen.getByRole('button', { name: '+2' }));
+  const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(list).toHaveFocus();
+  fireEvent.pointerDown(screen.getByRole('heading', { name: '홈' }));
+  await waitFor(() => expect(list).not.toBeInTheDocument());
+  expect(document.activeElement).toBe(document.body);
+
+  setValues(['A']);
+
+  expect(document.activeElement).toBe(document.body);
+});
+
+// Strict Mode replays the ref of an item a commit inserts into the open list (development only). That replay must leave no claim on focus
+// that a later dismissal and count drop could restore (R3-3587 C5).
+it('leaves focus on the page in Strict Mode when an item added to the open list precedes an outside dismissal and fewer chips', async () => {
+  const { setValues } = mountAppliedChips(['A', 'B', 'C'], 260, true);
+  await userEvent.click(screen.getByRole('button', { name: '+2' }));
+  const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(list).toHaveFocus();
+  setValues(['A', 'B', 'C', 'D']);
+  expect(screen.getByRole('button', { name: '+3' })).toBeInTheDocument();
+  expect(list).toHaveFocus();
+  fireEvent.pointerDown(screen.getByRole('heading', { name: '홈' }));
+  await waitFor(() => expect(list).not.toBeInTheDocument());
+  expect(document.activeElement).toBe(document.body);
+
+  setValues(['A']);
+
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('leaves focus on the page when +n lost it before fewer applied chips remove +n', () => {
+  const { setValues } = mountAppliedChips(['A', 'B', 'C']);
+  const more = screen.getByRole('button', { name: '+2' });
+  more.focus();
+  act(() => more.blur());
+
+  setValues(['A']);
+
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('leaves focus on the page after a measured +n removal once the restored chip loses it', () => {
+  const { setValues } = mountAppliedChips(['A', 'B', 'C']);
+  screen.getByRole('button', { name: '+2' }).focus();
+  setValues(['A', 'B']);
+  const exposed = screen.getByRole('button', { name: '설비 B' });
+  expect(exposed).toHaveFocus();
+  act(() => exposed.blur());
+
+  setValues(['A']);
+
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('moves focus from +n to the exposed chip when fewer applied chips all fit after measuring', () => {
+  const { setValues } = mountAppliedChips(['A', 'B', 'C']);
+  screen.getByRole('button', { name: '+2' }).focus();
+
+  setValues(['A', 'B']);
+
+  expect(screen.queryByRole('button', { name: /^\+/ })).toBeNull();
+  expect(screen.getByRole('button', { name: '설비 B' })).toHaveFocus();
 });
 
 it('keeps focus on an external field across an applied chip exchange', async () => {
