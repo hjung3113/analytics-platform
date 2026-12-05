@@ -25,9 +25,9 @@ describe('contractErrorSentence (ADR-0034, #397)', () => {
   });
 
   it.each([
-    ['invalid_time', 'from', 'garbage', '시작 시각 “garbage”은 이 화면에서 쓸 수 없습니다.', 'Start time “garbage” cannot be used on this page.'],
-    ['invalid_id', 'scopeId', ' ', 'Scope “ ”는 이 화면에서 쓸 수 없습니다.', 'Scope “ ” cannot be used on this page.'],
-    ['unsupported_version', 'v', '2', '주소 버전 “2”은 이 화면에서 쓸 수 없습니다.', 'Address version “2” cannot be used on this page.'],
+    ['invalid_time', 'from', 'garbage', '시작 시각 값 “garbage”: 이 화면에서 쓸 수 없습니다.', 'Start time “garbage” cannot be used on this page.'],
+    ['invalid_id', 'scopeId', ' ', 'Scope 값 “ ”: 이 화면에서 쓸 수 없습니다.', 'Scope “ ” cannot be used on this page.'],
+    ['unsupported_version', 'v', '2', '주소 버전 값 “2”: 이 화면에서 쓸 수 없습니다.', 'Address version “2” cannot be used on this page.'],
   ])('%s / %s quotes the raw value and never key=value', (code, field, raw, ko, en) => {
     expect(contractErrorSentence('ko', { code, field, raw })).toBe(`${ko} ${ACTION.ko}`);
     expect(contractErrorSentence('en', { code, field, raw })).toBe(`${en} ${ACTION.en}`);

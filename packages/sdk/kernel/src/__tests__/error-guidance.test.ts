@@ -31,6 +31,7 @@ describe('contract error copy (#304)', () => {
     ['time_domain_mismatch', 'sharedOutcomeCannotAggregate'],
     ['customGroup blocked', 'sharedOutcomeBlocked'],
     ['customGroup expansion blocked', 'sharedOutcomeError'],
+    ['contract_violation', 'sharedOutcomeError'],
     [undefined, 'sharedOutcomeError'],
     ['toString', 'sharedOutcomeError'],
   ] as const)('maps guidance code %s to compact outcome label %s', (code, label) => {
@@ -64,5 +65,28 @@ describe('contract error copy (#304)', () => {
     expect(action?.ko).toContain('추적 번호');
     expect(action?.en).toContain('system administrator');
     expect(action?.en).toContain('Trace ID');
+  });
+
+  it.each([
+    'contract_violation: assessments [] ≠ declared [collection]',
+    'invalid_response',
+    'invalid_envelope',
+  ])('gives the unverified-reply cause to %s and keeps it the general error (#3640 U04)', message => {
+    expect(errorGuidance(message)).toEqual({ code: null, cause: 'contractViolationCause', action: 'contractViolationAction', label: 'sharedOutcomeError', blocked: false });
+  });
+
+  it('says a malformed response could not be read, not that the server sent nothing, and names the next step (#3640 U04)', () => {
+    const entry = (key: string) => userFacingEntries().find(item => item.key === key);
+    const guide = errorGuidance('contract_violation: assessments [] ≠ declared [collection]');
+    // Still the general error: a grouped banner keeps its shared summary, only the sentences change.
+    expect(guide).toEqual({ code: null, cause: 'contractViolationCause', action: 'contractViolationAction', label: 'sharedOutcomeError', blocked: false });
+    expect(entry(guide.cause)?.ko).toContain('형식');
+    expect(entry(guide.cause)?.ko).not.toContain('보내지 못했습니다');
+    expect(entry(guide.action)?.ko).toContain('조회 조건');
+    expect(entry(guide.action)?.ko).toContain('추적 번호');
+    expect(entry(guide.action)?.en).toContain('Trace ID');
+    // A grouped banner has no trace number below it: the action names no place (review C2).
+    expect(entry(guide.action)?.ko).not.toContain('아래');
+    expect(entry(guide.action)?.en).not.toContain('below');
   });
 });

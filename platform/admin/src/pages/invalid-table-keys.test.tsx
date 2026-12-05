@@ -28,8 +28,8 @@ describe.each([
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Page /></PlatformProvider></I18nProvider>);
     const alert = (await screen.findAllByRole('alert')).find(el => el.textContent?.includes('bogus'))!;
     expect([...alert.querySelectorAll('p')].map(p => p.textContent)).toEqual([
-      '정렬 “bogus”은 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
-      '페이지 “0”는 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '정렬 값 “bogus”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '페이지 값 “0”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
     ]);
     fireEvent.click(within(alert).getByRole('button', { name: '초기화' }));
     const params = new URLSearchParams(window.location.search);

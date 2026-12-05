@@ -189,6 +189,8 @@ const dict = {
   stateQueryBlocked: { ko: '조회 조건 때문에 조회하지 않았습니다', en: 'Not queried because of the query conditions' },
   stateErrorCause: { ko: '서버가 데이터를 보내지 못했습니다.', en: 'The server could not return the data.' },
   stateErrorAction: { ko: '다시 시도하세요. 문제가 계속되면 관리자에게 아래 추적 번호를 전달하세요.', en: 'Retry. If the problem persists, share the Trace ID below with your system administrator.' },
+  contractViolationCause: { ko: '받은 데이터의 형식을 확인할 수 없습니다.', en: 'The format of the received data could not be verified.' },
+  contractViolationAction: { ko: '조회 조건이 있으면 확인하세요. 문제가 계속되면 관리자에게 추적 번호를 전달하세요.', en: 'If this query has conditions, check them. If the problem persists, share the Trace ID with your system administrator.' },
   timeDomainUnverifiedCause: { ko: '시간 기준이 확인되지 않아 함께 집계할 수 없습니다.', en: 'The time reference is unconfirmed, so these cannot be aggregated together.' },
   timeDomainUnverifiedAction: { ko: '설비를 좁히거나 기간을 줄이세요.', en: 'Narrow the equipment or shorten the period.' },
   timeDomainMismatchCause: { ko: '시간 기준이 서로 달라 함께 집계할 수 없습니다.', en: 'The time references differ, so these cannot be aggregated together.' },
@@ -265,10 +267,10 @@ const dict = {
   capability: { ko: 'Context 지원 방식', en: 'Context capability' },
   pageType: { ko: '페이지 유형', en: 'Page type' },
   selectedRange: { ko: '선택 구간', en: 'Selected range' },
-  invalidUrlValue: { ko: '{field} “{raw}”{particle} 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.', en: '{field} “{raw}” is not a value this page can use. Reset the conditions.' },
-  invalidUrlFilter: { ko: '{field} “{raw}”{particle} 이 화면에서 쓸 수 없는 필터입니다. 조건을 초기화하세요.', en: '{field} “{raw}” is not available on this screen. Reset the filters.' },
-  invalidUrlDrillGap: { ko: '{field} “{raw}”{particle} 앞 단계 없이 쓸 수 없습니다.', en: '{field} “{raw}” cannot be used without the earlier steps.' },
-  invalidUrlPlain: { ko: '{field} “{raw}”{particle} 이 화면에서 쓸 수 없습니다.', en: '{field} “{raw}” cannot be used on this page.' },
+  invalidUrlValue: { ko: '{field} 값 “{raw}”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.', en: '{field} “{raw}” is not a value this page can use. Reset the conditions.' },
+  invalidUrlFilter: { ko: '{field} 조건 “{raw}”: 이 화면에서 쓸 수 없는 필터입니다. 조건을 초기화하세요.', en: '{field} “{raw}” is not available on this screen. Reset the filters.' },
+  invalidUrlDrillGap: { ko: '{field} 값 “{raw}”: 앞 단계 없이 쓸 수 없습니다.', en: '{field} “{raw}” cannot be used without the earlier steps.' },
+  invalidUrlPlain: { ko: '{field} 값 “{raw}”: 이 화면에서 쓸 수 없습니다.', en: '{field} “{raw}” cannot be used on this page.' },
   invalidTableTitle: { ko: '정렬·페이지 값이 올바르지 않습니다', en: 'The sort or page value cannot be used' },
   invalidFilterTitle: { ko: '필터 값이 올바르지 않습니다', en: 'A filter value cannot be used' },
   invalidTableFilterTitle: { ko: '정렬·페이지·필터 값이 올바르지 않습니다', en: 'The sort, page or filter value cannot be used' },
@@ -376,6 +378,21 @@ const ERROR_GUIDANCE = {
   'customGroup expansion blocked': { cause: 'customGroupExpansionCause', action: 'customGroupExpansionAction', label: 'sharedOutcomeError', blocked: false },
 } as const satisfies Record<string, { cause: Key; action: Key; label: Key; blocked: boolean }>;
 
+/**
+ * General failures whose cause is still known. They stay the general error (`code` null, so a grouped banner keeps its shared summary
+ * and nothing else about the presentation moves); only the cause and the action say what happened (#3640).
+ * A reply whose shape could not be verified: the server answered, so «the server could not return the data» would be wrong.
+ * `contract_violation` (the Kernel's assessment check in `query.ts`, a menu's response guard), and the HTTP adapter's `invalid_response`
+ * (a body that is not JSON) and `invalid_envelope` (JSON that is not a response envelope), `docs/integration/http-adapter-contract.md`.
+ * The action names no place for the trace number: a widget shows it in its details and a grouped banner in each widget.
+ */
+const UNVERIFIED_REPLY = { cause: 'contractViolationCause', action: 'contractViolationAction' } as const;
+const GENERAL_ERROR_CAUSES = {
+  contract_violation: UNVERIFIED_REPLY,
+  invalid_response: UNVERIFIED_REPLY,
+  invalid_envelope: UNVERIFIED_REPLY,
+} as const satisfies Record<string, { cause: Key; action: Key }>;
+
 function guidanceByCode(code: string) {
   return Object.hasOwn(ERROR_GUIDANCE, code) ? ERROR_GUIDANCE[code as keyof typeof ERROR_GUIDANCE] : undefined;
 }
@@ -393,7 +410,8 @@ export function errorGuidance(message: string | undefined): ErrorGuidance {
   if (guide) {
     return { code, cause: guide.cause, action: guide.action, label: guide.label, blocked: guide.blocked };
   }
-  return { code: null, cause: 'stateErrorCause', action: 'stateErrorAction', label: 'sharedOutcomeError', blocked: false };
+  const general = Object.hasOwn(GENERAL_ERROR_CAUSES, code) ? GENERAL_ERROR_CAUSES[code as keyof typeof GENERAL_ERROR_CAUSES] : undefined;
+  return { code: null, cause: general?.cause ?? 'stateErrorCause', action: general?.action ?? 'stateErrorAction', label: 'sharedOutcomeError', blocked: false };
 }
 
 /** Read the fixed-equipment overage from a standalone code or a time-domain refusal. */
@@ -437,11 +455,14 @@ export function queryMissingSentence(lang: Lang, label: Text): string {
   });
 }
 
-/** ADR-0034 sentence for an invalid URL value: the field's user name + the raw value as entered (quoted, untruncated) + cause/action. Placeholders fill in one pass, so the raw value is never re-read. */
+/**
+ * ADR-0034 sentence for an invalid URL value: the field's user name + the raw value as entered (quoted, untruncated) + cause/action.
+ * The Korean form names the value with `값`/`조건` and a colon, so no particle follows a raw value whose last character decides nothing (#3640).
+ * Placeholders fill in one pass, so the raw value is never re-read.
+ */
 export function invalidValueSentence(lang: Lang, kind: 'value' | 'filter' | 'plain' | 'drillGap', field: Text, raw: string): string {
-  // eslint-disable-next-line ap/no-lang-copy-ternary -- grammar, not copy: only Korean takes a particle after the field
-  const fill: Record<string, string> = { field: field[lang], raw, particle: lang === 'ko' ? topicParticle(field.ko) : '' };
-  return dict[INVALID_URL_KEY[kind]][lang].replace(/\{(field|raw|particle)\}/g, (_token, name: string) => fill[name] ?? '');
+  const fill: Record<string, string> = { field: field[lang], raw };
+  return dict[INVALID_URL_KEY[kind]][lang].replace(/\{(field|raw)\}/g, (_token, name: string) => fill[name] ?? '');
 }
 
 const IDENTIFIER_NAMES = {

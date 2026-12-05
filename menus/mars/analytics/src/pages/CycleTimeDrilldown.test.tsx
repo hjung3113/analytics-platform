@@ -323,10 +323,10 @@ describe('CycleTimeDrilldown invalid page key warnings (#304 FIX1)', () => {
     renderPage('/analytics/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-26T00:00:00&to=2026-09-26T09:00:00&granularity=zzz&percentile=q&bin=bogus&page=0');
     const alert = await screen.findByRole('alert');
     expect([...alert.querySelectorAll('p')].map(p => p.textContent)).toEqual([
-      '집계 “zzz”는 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
-      '느린 실행 기준 “q”은 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
-      '분포 구간 “bogus”은 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
-      '페이지 “0”는 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '집계 값 “zzz”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '느린 실행 기준 값 “q”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '분포 구간 값 “bogus”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '페이지 값 “0”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
     ]);
   });
 

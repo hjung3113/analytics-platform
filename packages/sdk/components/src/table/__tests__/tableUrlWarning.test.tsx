@@ -37,8 +37,8 @@ function mount(search: string) {
   return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}><Probe /></PlatformProvider></I18nProvider>);
 }
 
-const SORT = '정렬 “nope”은 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.';
-const PAGE = '페이지 “0”는 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.';
+const SORT = '정렬 값 “nope”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.';
+const PAGE = '페이지 값 “0”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.';
 
 describe('useTableUrlWarning + TableUrlWarning (06 §15, ADR-0034)', () => {
   it('renders nothing for valid or absent sort/page', () => {
@@ -49,7 +49,7 @@ describe('useTableUrlWarning + TableUrlWarning (06 §15, ADR-0034)', () => {
 
   it.each([
     ['bad sort', '?v=1&sort=nope', 'sort-bad|page-ok', [SORT]],
-    ['unlisted sort column', '?v=1&sort=other:asc', 'sort-bad|page-ok', ['정렬 “other:asc”은 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.']],
+    ['unlisted sort column', '?v=1&sort=other:asc', 'sort-bad|page-ok', ['정렬 값 “other:asc”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.']],
     ['bad page', '?v=1&page=0', 'sort-ok|page-bad', [PAGE]],
     ['both', '?v=1&sort=nope&page=0', 'sort-bad|page-bad', [SORT, PAGE]],
   ])('%s: one danger message with one sentence per bad field', (_name, search, state, sentences) => {
@@ -134,8 +134,8 @@ describe('usePageKeyRules + PageKeyWarning (rejected page keys, #852)', () => {
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('필터 값이 올바르지 않습니다');
     expect([...alert.querySelectorAll('p')].map(p => p.textContent)).toEqual([
-      '보기 “zz”는 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
-      '개수 “0”는 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '보기 값 “zz”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '개수 값 “0”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
     ]);
     expect(new URLSearchParams(window.location.search).get('mode')).toBe('zz');
   });

@@ -144,7 +144,7 @@ describe('metric catalog invalid URL values (ADR-0034 sentences)', () => {
     const alert = await screen.findByRole('alert');
     // #304 FIX1: the field's user name and the raw condition as entered, then the page check's own reason.
     expect(alertParagraphs(alert)).toEqual([
-      '상태 “status:in:bogus”는 이 화면에서 쓸 수 없는 필터입니다. 조건을 초기화하세요. 등록되지 않은 발행 상태입니다.',
+      '상태 조건 “status:in:bogus”: 이 화면에서 쓸 수 없는 필터입니다. 조건을 초기화하세요. 등록되지 않은 발행 상태입니다.',
     ]);
     fireEvent.click(within(alert).getByRole('button', { name: '초기화' }));
     const params = new URLSearchParams(window.location.search);
@@ -169,8 +169,8 @@ describe('metric catalog invalid URL values (ADR-0034 sentences)', () => {
     renderAt('/metrics?sort=bogus&page=0&q=abc');
     const alert = await screen.findByRole('alert');
     expect(alertParagraphs(alert)).toEqual([
-      '정렬 “bogus”은 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
-      '페이지 “0”는 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '정렬 값 “bogus”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '페이지 값 “0”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
     ]);
     fireEvent.click(within(alert).getByRole('button', { name: '초기화' }));
     const params = new URLSearchParams(window.location.search);

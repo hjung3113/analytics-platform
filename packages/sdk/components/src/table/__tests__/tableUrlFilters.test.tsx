@@ -100,11 +100,11 @@ describe('useTableUrlState filters option (ADR-0105)', () => {
   describe('invalid state', () => {
     it.each([
       ['malformed condition', '?v=1', [['filter', 'name']], ['“name”']],
-      ['undeclared field', '?v=1', [['filter', 'ghost:contains:x']], ['ghost “ghost:contains:x”']],
-      ['op not allowed for the kind', '?v=1', [['filter', 'name:gt:3']], ['이름 “name:gt:3”']],
-      ['two conditions on one field', '?v=1', [['filter', 'name:contains:a'], ['filter', 'name:equals:b']], ['이름 “name:equals:b”']],
-      ['unconvertible legacy value', '?v=1&status=nope', [], ['상태 “nope”']],
-      ['legacy key against a condition on the same field', '?v=1&maker=x', [['filter', 'maker:contains:y']], ['제조사 “x”']],
+      ['undeclared field', '?v=1', [['filter', 'ghost:contains:x']], ['ghost 조건 “ghost:contains:x”']],
+      ['op not allowed for the kind', '?v=1', [['filter', 'name:gt:3']], ['이름 조건 “name:gt:3”']],
+      ['two conditions on one field', '?v=1', [['filter', 'name:contains:a'], ['filter', 'name:equals:b']], ['이름 조건 “name:equals:b”']],
+      ['unconvertible legacy value', '?v=1&status=nope', [], ['상태 조건 “nope”']],
+      ['legacy key against a condition on the same field', '?v=1&maker=x', [['filter', 'maker:contains:y']], ['제조사 조건 “x”']],
     ])('%s: urlState undefined, one ADR-0034 sentence, no key=value', (_name, search, pairs, fragments) => {
       mount(search, true, pairs.length ? { apHidden: { v: 1, pairs } } : null);
       expect(latest!.urlState).toBeUndefined();
@@ -119,7 +119,7 @@ describe('useTableUrlState filters option (ADR-0105)', () => {
     it('names the generic field for a cap', () => {
       const pairs = Array.from({ length: 21 }, (_, i) => ['filter', `name${i}:contains:x`]);
       mount('?v=1', true, { apHidden: { v: 1, pairs } });
-      expect(latest!.sentences).toEqual([expect.stringMatching(/^필터 “name20:contains:x”/)]);
+      expect(latest!.sentences).toEqual([expect.stringMatching(/^필터 조건 “name20:contains:x”/)]);
     });
 
     it('Reset clears only the filter key and the legacy keys: sort, page and q stay', () => {
