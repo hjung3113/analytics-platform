@@ -227,8 +227,8 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   // exactly (06 §6.4). History traversal (popstate, navigate) and no-op setGlobal calls never drop anything.
   // Writers commit this screen's own address; they are not cross-menu navigation (a pane keeps writing to itself
   // even after its menu lost permission or board support).
-  const write = useCallback((next: string, options?: PageWriteOptions & Pick<CommitOptions, 'bypassGuard' | 'analysisSelection'>) => {
-    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, bypassGuard: options?.bypassGuard, run: options?.run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo });
+  const write = useCallback((next: string, options?: PageWriteOptions & Pick<CommitOptions, 'kind' | 'analysisSelection'>) => {
+    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, kind: options?.kind, run: options?.run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo });
   }, [commitState]);
 
   const previousCharts = useRef({ chartChannels, analysisSelectionAvailability, appliedUrl });
@@ -258,7 +258,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
       if (had && !options?.silent) toast(kept ? `${t('scopeChangedSiteReset')}${t('scopeChangedSiteKept')}` : t('scopeChangedSiteReset'), { tone: 'warning' });
     }
     // A Scope change is never held by the unsaved-edit guard, even for a guard that leaves on address change (ADR-0115 decision 4).
-    write(pathname + buildQuery(next, dropResetKeys(chartKeys ?? routeMenu, page, global, next), extras), 'scopeId' in patch && patch.scopeId !== global.scopeId ? { ...options, bypassGuard: true } : options);
+    write(pathname + buildQuery(next, dropResetKeys(chartKeys ?? routeMenu, page, global, next), extras), 'scopeId' in patch && patch.scopeId !== global.scopeId ? { ...options, kind: 'scope-change' } : options);
   }, [readWriteBase, pathname, write, toast, t, routeMenu, chartKeys]);
 
   const selectionChannels = useMemo(() => menuAnalysisSelections(route?.menu ?? noSelectionChannels), [route?.menu]);
@@ -447,7 +447,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   const { queryDraft, queryHistory } = useScreenDraft({ hiddenKeys, store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
     global, page: draftPage, extras: draftExtras, extraContextReset: chartKeys, defaultRangeTo, scope: scopeView, adapter, axes: equipmentAxes, can, invalid: routeContractError !== null || rejectedLevel >= 0, badDrillFormat,
     commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) });
-  const materializeDefault = useCallback((href: string) => commitState(href, 'replace', { materialize: true }), [commitState]);
+  const materializeDefault = useCallback((href: string) => commitState(href, 'replace', { kind: 'materialize' }), [commitState]);
 
   // Materialize the default period for time-applying menus (§6.3/§6.4: absolute from/to written into the address)
   // and the server-confirmed metric version in ONE replace computed from the same parsed snapshot. A pane's `onChange` is a
@@ -458,7 +458,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     // Alias entry (ADR-0093): one replace of the path — the search is the current address's, byte for byte, plus a retired menu's page
     // preset for the keys it does not hold (#2330). A default period or metric version is materialized afterwards on the canonical
     // address, as for any visit, so no query runs on the alias.
-    if (mode === 'main' && route?.viaAlias) { commit(pathFor(route.menu, route.params) + search, 'replace', { redirect: true, redirectPage: route.aliasPage }); return; }
+    if (mode === 'main' && route?.viaAlias) { commit(pathFor(route.menu, route.params) + search, 'replace', { kind: 'redirect', redirectPage: route.aliasPage }); return; }
     if (!route || routeContractError) return;
     let next = global;
     const period = defaultQueryPeriod(route.menu, defaultRangeTo);
