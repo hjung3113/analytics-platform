@@ -585,7 +585,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     return accepted;
   }
   const setGroupWidth = (id: string, width: number | undefined) => editGroups(snapshot => setColumnGroupWidth(snapshot, id, width), 'later');
-  const groupResize = useColumnGroupResize(p.preferenceKey, editorIdentity, widthScale, setGroupWidth);
+  const groupResize = useColumnGroupResize(p.preferenceKey, editorIdentity, widthScale, setGroupWidth, columnLayout.pan.ref);
   // No `ok` result yet (new Context loading, refused page): the count is unknown, so the group label says “필터 결과 전체” with no number.
   const filteredCount = shown?.outcome === 'ok' ? data.total : null;
   const descriptionId = `${columnPrefsId}-description`;
@@ -668,7 +668,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       <span className="text-text-secondary">{m('tableSelectionPolicy')}</span>
     </div>}
 
-    <TableBody p={p} table={table} columnGroups={columnGroups} columnLayout={columnLayout} tableSize={tableSize} widthScale={widthScale}
+    <TableBody p={p} table={table} onColumnSizingChange={onColumnSizingChange} columnGroups={columnGroups} columnLayout={columnLayout} tableSize={tableSize} widthScale={widthScale}
       rowHeight={rowHeight} viewport={viewport} viewportRef={viewportRef} rowsHandle={rowsHandle} chainWheel={chainWheel} fitCap={fit.cap}
       fade={fade} updateFade={updateFade} columnPrefsId={columnPrefsId} declarations={declarations} actionCompact={actionCompact}
       selectable={selectable} grid={grid} hasOutputs={hasOutputs} cellNavigation={cellNavigation} tabStopsFor={tabStopsFor}

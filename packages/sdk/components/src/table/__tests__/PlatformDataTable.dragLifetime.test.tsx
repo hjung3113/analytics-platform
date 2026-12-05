@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
-import { useLayoutEffect } from 'react';
+import { startTransition, Suspense, useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type JsonValue, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, usePreferenceController } from '@ap/kernel';
@@ -250,5 +250,243 @@ describe('table drag lifetime (#3650)', () => {
     fireEvent.pointerUp(document, pointer(70));
     expect(clip()).toHaveAttribute('data-pan-left', 'false');
     expect(f.patch).not.toHaveBeenCalled();
+  });
+});
+
+const dragPointerId = 17;
+const otherPointerId = 29;
+const touchInput = (clientX: number, pointerId = dragPointerId) => ({
+  ...pointer(clientX), pointerId, pointerType: 'touch', isPrimary: true,
+});
+
+class TestPointerEvent extends MouseEvent {
+  readonly pointerId: number | undefined;
+  readonly pointerType: string;
+  readonly isPrimary: boolean;
+
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerId = init.pointerId;
+    this.pointerType = init.pointerType ?? '';
+    this.isPrimary = init.isPrimary ?? false;
+  }
+}
+
+function observePointerCapture() {
+  vi.stubGlobal('PointerEvent', TestPointerEvent);
+  const owners = new Map<number, HTMLElement>();
+  const install = (node: HTMLElement) => {
+    node.setPointerCapture = id => { owners.set(id, node); };
+    node.hasPointerCapture = id => owners.get(id) === node;
+    node.releasePointerCapture = vi.fn((id: number) => {
+      if (node.hasPointerCapture(id)) owners.delete(id);
+    });
+  };
+  return { install };
+}
+
+function WidthlessGroup({ hide = false }: { hide?: boolean }) {
+  return <I18nProvider><PlatformProvider adapter={widthlessAdapter} registry={registry}>
+    <PlatformDataTable title="T" ariaLabel="table" columns={columns} columnGroups={{ G: 'Group' }}
+      editableColumnGroups rows={firstRow} getRowId={row => row.id} preferenceKey="drag" height={300}
+      pageOwnedToolbar={hide ? { columnVisibility: { b: false, c: false } } : undefined}
+      rowAction={() => <button>ready</button>} />
+  </PlatformProvider></I18nProvider>;
+}
+const widthlessAdapter = testAdapter({ session: () => session });
+
+function startTouchGroupResize(capture: ReturnType<typeof observePointerCapture>) {
+  const handle = groupHandle();
+  const child = handle.firstElementChild as HTMLElement;
+  const table = screen.getByRole('table');
+  capture.install(child);
+  capture.install(table);
+  child.setPointerCapture(dragPointerId);
+  const initialWidth = groupWidth();
+  fireEvent.pointerDown(child, touchInput(250));
+  fireEvent.pointerMove(table, touchInput(270));
+  expect(handle.isConnected).toBe(false);
+  expect(groupWidth()).toBe(initialWidth + 20);
+  return { child, table, initialWidth };
+}
+
+describe('table drag input ownership (#3650 review)', () => {
+  it('writes a leaf move to the committed key while the next key suspends', async () => {
+    const f = fixture();
+    const blocked = new Promise<never>(() => {});
+    const attempted = vi.fn();
+    function CommitGate({ hold }: { hold: boolean }) {
+      if (hold) {
+        attempted();
+        throw blocked;
+      }
+      return null;
+    }
+    const tree = (key: string, hold = false) => <Suspense fallback={<p>Waiting</p>}>
+      {f.tree({ preferenceKey: key })}
+      <CommitGate hold={hold} />
+    </Suspense>;
+    const view = render(tree('drag'));
+    await ready(f);
+    const handle = columnHandle();
+    const width = colWidth() + 20;
+    const nextKey = 'platform:columns:v1:drag-user:next-drag';
+    fireEvent.mouseDown(handle, { button: 0, clientX: 250 });
+
+    await act(async () => {
+      startTransition(() => view.rerender(tree('next-drag', true)));
+    });
+    expect(attempted).toHaveBeenCalled();
+    expect(handle).toBeVisible();
+    expect(columnHandle()).toBe(handle);
+    fireEvent.mouseMove(document, { clientX: 270, buttons: 1 });
+    flush();
+    expect(localStorage.getItem(nextKey)).toBeNull();
+    expect(read()?.sizing).toEqual({ a: width });
+
+    view.rerender(tree('next-drag'));
+    fireEvent.mouseMove(document, { clientX: 350, buttons: 1 });
+    fireEvent.mouseUp(document, { clientX: 350 });
+    flush();
+    expect(localStorage.getItem(nextKey)).toBeNull();
+    expect(read()?.sizing).toEqual({ a: width });
+  });
+
+  it('continues group resize across first-width remount and releases capture on up', async () => {
+    const capture = observePointerCapture();
+    render(<WidthlessGroup />);
+    await screen.findByRole('button', { name: 'ready' });
+    const { child, table, initialWidth } = startTouchGroupResize(capture);
+    child.releasePointerCapture(dragPointerId);
+    // A disconnected capture target's loss is delivered to its document.
+    fireEvent.lostPointerCapture(child.ownerDocument, touchInput(270));
+    fireEvent.pointerMove(table, touchInput(290));
+    expect(groupWidth()).toBe(initialWidth + 40);
+    expect(table.hasPointerCapture(dragPointerId)).toBe(true);
+    fireEvent.pointerUp(table, touchInput(290));
+    expect(table.hasPointerCapture(dragPointerId)).toBe(false);
+  });
+
+  it('ends group resize and releases capture when the replacement separator disappears', async () => {
+    const capture = observePointerCapture();
+    const view = render(<WidthlessGroup />);
+    await screen.findByRole('button', { name: 'ready' });
+    const { table, initialWidth } = startTouchGroupResize(capture);
+    const replacement = groupHandle();
+    view.rerender(<WidthlessGroup hide />);
+    expect(replacement.isConnected).toBe(false);
+    expect(screen.queryByRole('separator')).toBeNull();
+    fireEvent.pointerMove(table, touchInput(310));
+    flush();
+    expect(read().groups.items).toEqual([expect.objectContaining({ id: 'G', width: initialWidth + 20 })]);
+    expect(table.hasPointerCapture(dragPointerId)).toBe(false);
+    // The stable table must have owned capture before removal.
+    expect(table.releasePointerCapture).toHaveBeenCalledWith(dragPointerId);
+  });
+
+  it('ends group resize on loss from the stable capture owner', async () => {
+    const capture = observePointerCapture();
+    render(<WidthlessGroup />);
+    await screen.findByRole('button', { name: 'ready' });
+    const { table, initialWidth } = startTouchGroupResize(capture);
+    expect(table.hasPointerCapture(dragPointerId)).toBe(true);
+    table.releasePointerCapture(dragPointerId);
+    fireEvent.lostPointerCapture(table, touchInput(270));
+    fireEvent.pointerMove(table, touchInput(310));
+    expect(groupWidth()).toBe(initialWidth + 20);
+  });
+
+  it('continues group pan through the child-to-table capture handoff and snaps on up', async () => {
+    const capture = observePointerCapture();
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const target = clip().querySelector<HTMLElement>('[data-column=b]')!;
+    const table = screen.getByRole('table');
+    capture.install(target);
+    capture.install(table);
+    target.setPointerCapture(dragPointerId);
+    fireEvent.pointerDown(target, touchInput(250));
+    fireEvent.pointerMove(target, touchInput(230));
+    expect(table.hasPointerCapture(dragPointerId)).toBe(true);
+    expect(target.hasPointerCapture(dragPointerId)).toBe(false);
+    fireEvent.lostPointerCapture(target, touchInput(230));
+    expect(table).toHaveAttribute('data-column-group-panning', 'true');
+    fireEvent.pointerMove(table, touchInput(70));
+    fireEvent.pointerUp(table, touchInput(70));
+    expect(table).not.toHaveAttribute('data-column-group-panning');
+    expect(table.hasPointerCapture(dragPointerId)).toBe(false);
+    expect(clip()).toHaveAttribute('data-pan-left', 'true');
+    expect(clip()).toHaveAttribute('data-pan-right', 'false');
+  });
+
+  it('releases implicit child capture when an armed group pan blurs', async () => {
+    const capture = observePointerCapture();
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const target = clip().querySelector<HTMLElement>('[data-column=b]')!;
+    capture.install(target);
+    target.setPointerCapture(dragPointerId);
+    fireEvent.pointerDown(target, touchInput(250));
+    fireEvent.blur(window);
+    expect(target.hasPointerCapture(dragPointerId)).toBe(false);
+    fireEvent.pointerMove(document, touchInput(70));
+    expect(screen.getByRole('table')).not.toHaveAttribute('data-column-group-panning');
+  });
+
+  it('keeps leaf resize through a foreign pointer cancel and ends on its own pointer cancel', async () => {
+    observePointerCapture();
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const handle = columnHandle();
+    const width = colWidth() + 20;
+    const mouseInput = { ...pointer(250), pointerId: dragPointerId, pointerType: 'mouse', isPrimary: true };
+    fireEvent.pointerDown(handle, mouseInput);
+    fireEvent.mouseDown(handle, mouseInput);
+    fireEvent.pointerCancel(document, touchInput(250, otherPointerId));
+    fireEvent.mouseMove(document, { clientX: 270, buttons: 1 });
+    expect(colWidth()).toBe(width);
+    fireEvent.pointerCancel(handle, mouseInput);
+    fireEvent.mouseMove(document, { clientX: 350, buttons: 1 });
+    expect(colWidth()).toBe(width);
+  });
+
+  it('keeps leaf resize through a foreign touch cancel and ends on the starting touch cancel', async () => {
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const handle = columnHandle();
+    const width = colWidth() + 20;
+    const touch = { identifier: 7, target: handle, clientX: 250 };
+    const other = { identifier: 9, target: handle, clientX: 350 };
+    fireEvent.touchStart(handle, { touches: [touch], changedTouches: [touch] });
+    fireEvent.touchCancel(document, { touches: [touch], changedTouches: [other] });
+    fireEvent.touchMove(document, { touches: [other, { ...touch, clientX: 270 }] });
+    expect(colWidth()).toBe(width);
+    fireEvent.touchCancel(document, { touches: [other], changedTouches: [touch] });
+    fireEvent.touchMove(document, { touches: [{ ...touch, clientX: 350 }] });
+    expect(colWidth()).toBe(width);
+  });
+
+  it('releases implicit leaf touch capture on blur and ignores later moves', async () => {
+    const capture = observePointerCapture();
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const child = columnHandle().firstElementChild as HTMLElement;
+    const width = colWidth() + 20;
+    const touch = { identifier: 7, target: child, clientX: 250 };
+    capture.install(child);
+    child.setPointerCapture(dragPointerId);
+    fireEvent.pointerDown(child, touchInput(250));
+    fireEvent.touchStart(child, { touches: [touch], changedTouches: [touch] });
+    fireEvent.touchMove(document, { touches: [{ ...touch, clientX: 270 }] });
+    expect(colWidth()).toBe(width);
+    fireEvent.blur(window);
+    expect(child.hasPointerCapture(dragPointerId)).toBe(false);
+    fireEvent.touchMove(document, { touches: [{ ...touch, clientX: 350 }] });
+    expect(colWidth()).toBe(width);
   });
 });

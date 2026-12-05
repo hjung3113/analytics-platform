@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import type { Column, ColumnSizingState, Header, OnChangeFn } from '@tanstack/react-table';
 import { usePlatform, useQueryContext } from '@ap/kernel';
 import { renderedWidth } from './columnSizing';
@@ -18,12 +18,28 @@ export function useColumnResize<T>(
   const drag = useTableHandleDrag(preferenceKey);
   const { stop } = drag;
   useLayoutEffect(() => stop, [session, scopeId, tablePresent, stop]);
+  const writeSizing = useRef(onSizingChange);
+  useLayoutEffect(() => {
+    // Owner-change cleanup runs before this commit publishes the new writer.
+    writeSizing.current = onSizingChange;
+  }, [onSizingChange]);
+
+  const startingPointer = useRef<{ handle: HTMLElement; target: Element; id: number } | null>(null);
+  function recordPointer(event: ReactPointerEvent<HTMLElement>) {
+    if (event.button !== 0 || event.isPrimary === false || !(event.target instanceof Element)) return;
+    // Pointerdown precedes the mouse/touch start that supplies the resize coordinates.
+    startingPointer.current = { handle: event.currentTarget, target: event.target, id: event.pointerId };
+  }
 
   function start(header: Header<T, unknown>, event: ReactMouseEvent<HTMLElement> | ReactTouchEvent<HTMLElement>) {
+    const pointer = startingPointer.current;
+    startingPointer.current = null;
     const touch = 'touches' in event;
     if (touch && event.touches.length !== 1) return;
 
     const handle = event.currentTarget;
+    const target = event.target instanceof Element ? event.target : handle;
+    const pointerId = pointer?.handle === handle && pointer.target === target ? pointer.id : undefined;
     const startX = touch ? Math.round(event.touches[0].clientX) : event.clientX;
     const rendered = Object.fromEntries(header.getLeafHeaders().map(leaf => [leaf.column.id, widthOf(leaf.column)]));
     const total = Object.values(rendered).reduce((sum, width) => sum + width, 0);
@@ -32,36 +48,46 @@ export function useColumnResize<T>(
       const ratio = Math.max((x - startX) / total, MIN_RESIZE_RATIO);
       const widths = Object.fromEntries(Object.entries(rendered).map(([id, width]) =>
         [id, renderedWidth(Math.round(width * (1 + ratio) * 100) / 100)]));
-      onSizingChange(previous => ({ ...previous, ...widths }));
+      writeSizing.current(previous => ({ ...previous, ...widths }));
     };
+    const cancelPointer = (e: PointerEvent) => { if (drag.ownsPointer(e)) stop(); };
+    const loseCapture = (e: PointerEvent) => { if (drag.ownsCaptureLoss(e)) stop(); };
     const listenForCancellation = (removeMoves: () => void) => {
       drag.start(handle, () => {
         removeMoves();
-        owner.removeEventListener('pointercancel', stop);
-        handle.removeEventListener('lostpointercapture', stop);
+        owner.removeEventListener('pointercancel', cancelPointer);
+        handle.removeEventListener('lostpointercapture', loseCapture);
         setActiveColumn(null);
-      });
-      owner.addEventListener('pointercancel', stop);
-      handle.addEventListener('lostpointercapture', stop);
+      }, { id: pointerId, target });
+      owner.addEventListener('pointercancel', cancelPointer);
+      handle.addEventListener('lostpointercapture', loseCapture);
       setActiveColumn(header.column.id);
     };
 
     if (touch) {
+      const identifier = event.touches[0].identifier;
+      const isStartingTouch = (point: Touch) => point.identifier === identifier;
       const handleTouch = (e: TouchEvent) => {
+        const point = Array.from(e.touches).find(isStartingTouch);
+        if (!point) return;
         if (e.cancelable) { e.preventDefault(); e.stopPropagation(); }
-        const x = e.touches[0]?.clientX;
-        if (x !== undefined) resize(Math.round(x));
+        resize(Math.round(point.clientX));
       };
-      // The last touchmove owns the final width when touchend has no remaining touches.
-      const end = (e: TouchEvent) => { handleTouch(e); stop(); };
+      // Keep the last width applied by the ending touch's move.
+      const end = (e: TouchEvent) => {
+        if (!Array.from(e.changedTouches).some(isStartingTouch)) return;
+        if (e.cancelable) { e.preventDefault(); e.stopPropagation(); }
+        stop();
+      };
+      const cancelTouch = (e: TouchEvent) => { if (Array.from(e.changedTouches).some(isStartingTouch)) stop(); };
       listenForCancellation(() => {
         owner.removeEventListener('touchmove', handleTouch);
         owner.removeEventListener('touchend', end);
-        owner.removeEventListener('touchcancel', stop);
+        owner.removeEventListener('touchcancel', cancelTouch);
       });
       owner.addEventListener('touchmove', handleTouch, { passive: false });
       owner.addEventListener('touchend', end, { passive: false });
-      owner.addEventListener('touchcancel', stop);
+      owner.addEventListener('touchcancel', cancelTouch);
     } else {
       const move = (e: MouseEvent) => resize(e.clientX);
       const end = (e: MouseEvent) => { move(e); stop(); };
@@ -74,5 +100,5 @@ export function useColumnResize<T>(
     }
   }
 
-  return { activeColumn, start, handleRef: drag.handleRef };
+  return { activeColumn, start, recordPointer, handleRef: drag.handleRef };
 }

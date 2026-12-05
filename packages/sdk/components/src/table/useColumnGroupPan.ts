@@ -6,7 +6,7 @@ export type PanGroup = { id: string; width: number; widths: number[] };
 type Geometry = PanGroup & { content: number; max: number; variable: string };
 type Edges = { left: boolean; right: boolean };
 type Gesture = { kind: 'idle' } | {
-  kind: 'armed' | 'panning'; id: string; pointerId: number; startX: number; startY: number; startOffset: number; offset: number;
+  kind: 'armed' | 'panning'; id: string; startX: number; startY: number; startOffset: number; offset: number;
 };
 const DRAG_THRESHOLD = 4;
 const CLIP = '[data-column-group-clip]';
@@ -16,7 +16,7 @@ const edgesAt = (offset: number, max: number): Edges => ({ left: offset > 0, rig
 /** One table listener set; pointer frames mutate only a table CSS variable, with state committed at release. */
 export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, preferenceKey: string) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const { start, stop, handleRef } = useTableHandleDrag(preferenceKey);
+  const { start, stop, handleRef, capture, ownsPointer, ownsCaptureLoss } = useTableHandleDrag(preferenceKey);
   // Value identity prevents listener teardown during edge-only renders and data reloads.
   const signature = JSON.stringify(input);
   const groups = useMemo(() => new Map((JSON.parse(signature) as PanGroup[]).map(group => {
@@ -91,24 +91,22 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, pref
         if (frame !== null) { ownerWindow.cancelAnimationFrame(frame); frame = null; }
         node.classList.remove('select-none', 'cursor-grabbing');
         delete node.dataset.columnGroupPanning;
-        if (ended.kind === 'idle') return;
-        if (node.hasPointerCapture?.(ended.pointerId)) node.releasePointerCapture(ended.pointerId);
         if (ended.kind === 'panning') commit(hit.group, live.current[ended.id] ?? ended.startOffset);
-      });
-      gesture = { kind: 'armed', id: hit.group.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startOffset: live.current[hit.group.id] ?? 0, offset: live.current[hit.group.id] ?? 0 };
+      }, { id: event.pointerId, target: event.target });
+      gesture = { kind: 'armed', id: hit.group.id, startX: event.clientX, startY: event.clientY, startOffset: live.current[hit.group.id] ?? 0, offset: live.current[hit.group.id] ?? 0 };
       ownerWindow.addEventListener('pointermove', move, { passive: false });
       ownerWindow.addEventListener('pointerup', finish);
       ownerWindow.addEventListener('pointercancel', finish);
       node.addEventListener('lostpointercapture', finish);
     };
     const move = (event: PointerEvent) => {
-      if (gesture.kind === 'idle' || event.pointerId !== gesture.pointerId) return;
+      if (gesture.kind === 'idle' || !ownsPointer(event)) return;
       const dx = event.clientX - gesture.startX;
       const dy = event.clientY - gesture.startY;
       if (gesture.kind === 'armed') {
         if (Math.abs(dx) <= DRAG_THRESHOLD || Math.abs(dx) <= Math.abs(dy)) return;
         gesture = { ...gesture, kind: 'panning' };
-        node.setPointerCapture?.(event.pointerId);
+        capture(node);
         node.classList.add('select-none', 'cursor-grabbing');
         node.dataset.columnGroupPanning = 'true';
       }
@@ -122,7 +120,8 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, pref
       });
     };
     const finish = (event: PointerEvent) => {
-      if (gesture.kind === 'idle' || event.pointerId !== gesture.pointerId) return;
+      if (gesture.kind === 'idle' || !ownsPointer(event)) return;
+      if (event.type === 'lostpointercapture' && !ownsCaptureLoss(event)) return;
       const ended = gesture;
       if (ended.kind === 'panning') {
         const group = groups.get(ended.id)!;
@@ -181,6 +180,6 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, pref
       node.removeEventListener('keydown', key);
       node.removeEventListener('focusin', focus);
     };
-  }, [tablePresent, groups, start, stop]);
+  }, [tablePresent, groups, start, stop, capture, ownsPointer, ownsCaptureLoss]);
   return { ref, handleRef, groups, edges };
 }

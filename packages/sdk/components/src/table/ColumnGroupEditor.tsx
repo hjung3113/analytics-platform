@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { ArrowLeft, MoreHorizontal } from 'lucide-react';
 import { useMessages, usePlatform, useQueryContext } from '@ap/kernel';
 import { Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, useImeEnterGuard } from '@ap/ui';
@@ -96,7 +96,7 @@ export function ColumnGroupRowMenu({ triggerId, name, onRename, onMembers, onUng
 
 const RESIZE_KEY_STEP = 20;
 /** Lives with the table, outside clip boxes which may remount when the first width is set. */
-export function useColumnGroupResize(preferenceKey: string, identity: string, widthScale: number, onWidth: (id: string, width: number | undefined) => void) {
+export function useColumnGroupResize(preferenceKey: string, identity: string, widthScale: number, onWidth: (id: string, width: number | undefined) => void, tableRef: RefObject<HTMLDivElement | null>) {
   const { session } = usePlatform();
   const { scopeId } = useQueryContext();
   const drag = useTableHandleDrag(preferenceKey);
@@ -116,24 +116,27 @@ export function useColumnGroupResize(preferenceKey: string, identity: string, wi
     event.preventDefault(); event.stopPropagation();
     const handle = event.currentTarget;
     const ownerWindow = handle.ownerDocument.defaultView;
-    if (!ownerWindow) return;
+    const tableNode = tableRef.current;
+    if (!ownerWindow || !tableNode) return;
     const startX = event.clientX;
-    const pointerId = event.pointerId;
     const move = (next: PointerEvent) => {
-      if (next.pointerId !== pointerId) return;
+      if (!drag.ownsPointer(next)) return;
       onWidth(id, Math.max(MIN_GROUP_WIDTH, (initialWidth + next.clientX - startX) / widthScale));
     };
-    const end = (next: PointerEvent) => { if (next.pointerId === pointerId) stop(); };
+    const end = (next: PointerEvent) => { if (drag.ownsPointer(next)) stop(); };
+    const loseCapture = (next: PointerEvent) => { if (drag.ownsCaptureLoss(next)) stop(); };
     drag.start(handle, () => {
       ownerWindow.removeEventListener('pointermove', move);
       ownerWindow.removeEventListener('pointerup', end);
       ownerWindow.removeEventListener('pointercancel', end);
-      ownerWindow.removeEventListener('lostpointercapture', end);
-    });
+      ownerWindow.removeEventListener('lostpointercapture', loseCapture);
+    }, { id: event.pointerId, target: event.target instanceof Element ? event.target : handle });
+    // Direct manipulation captures the starting node, which the first width can replace.
+    if (event.pointerType === 'touch' || event.pointerType === 'pen') drag.capture(tableNode);
     ownerWindow.addEventListener('pointermove', move);
     ownerWindow.addEventListener('pointerup', end);
     ownerWindow.addEventListener('pointercancel', end);
-    ownerWindow.addEventListener('lostpointercapture', end);
+    ownerWindow.addEventListener('lostpointercapture', loseCapture);
   };
   return { start, setFromKeyboard: (id: string, width: number | undefined, controlId: string) => { focus.current = controlId; onWidth(id, width); } };
 }
