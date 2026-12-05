@@ -59,7 +59,7 @@ export type SavedViews = {
   readSaveBlocks: () => SavedViews['saveBlocked'];
   select: (id: string, options?: { via?: 'my-menus' }) => Promise<SelectOutcome>;
   clearSelection: () => void;
-  /** 새 뷰로 저장: stores the APPLIED conditions (never the draft) as a new view and selects it. */
+  /** 새 뷰로 저장: stores the APPLIED conditions (never the draft) as a new view and selects it, unless `input.isCurrent` returns false when the save completes (the view is still stored and listed). */
   saveAs: (input: SaveInput) => Promise<SaveResult>;
   /** 현재 뷰에 저장: overwrites the selected view with the applied conditions at its version, keeping what this menu does not support and an unchanged relative period (`overwritePatch`); a conflict keeps the selection and the applied conditions and rereads the view list, so the next call goes at the store's current version. */
   saveToSelected: () => Promise<SaveResult>;
