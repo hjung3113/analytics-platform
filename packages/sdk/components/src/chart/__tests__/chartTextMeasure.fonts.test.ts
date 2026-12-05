@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { measureChartText, useChartFontGeneration } from '../chartTextMeasure';
+import { getChartFontGeneration, measureChartText, useChartFontGeneration } from '../chartTextMeasure';
 
 const font = { fontFamily: 'sans-serif', fontSize: 12, fontWeight: 400 };
 const originalFonts = Object.getOwnPropertyDescriptor(document, 'fonts');
@@ -70,4 +70,68 @@ it('invalidates loaded widths on loadingdone and removes the shared listener on 
   expect(measure()).toBe(30);
   unmount();
   expect(remove.mock.calls.some(([event], index) => event === 'loadingdone' && remove.mock.contexts[index] === fonts)).toBe(true);
+});
+
+function installListedFonts(status: FontFaceSetLoadStatus) {
+  const face = { status };
+  const faces = [face];
+  const fonts = Object.assign(new EventTarget(), {
+    status,
+    forEach: (visit: (face: { status: FontFaceLoadStatus }) => void) => faces.forEach(visit),
+    ready: Promise.resolve(),
+  });
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+  return {
+    faces,
+    settle: () => { face.status = fonts.status = 'loaded'; },
+    loadingDone: () => act(() => fonts.dispatchEvent(new Event('loadingdone'))),
+    subscribe: () => renderHook(() => useChartFontGeneration({ enabled: true })),
+  };
+}
+
+it('counts a font that settled before the last unsubscribe and signalled after it', () => {
+  const fonts = installListedFonts('loading');
+  const { unmount } = fonts.subscribe();
+  const before = getChartFontGeneration();
+  fonts.settle();
+  unmount();
+  fonts.loadingDone();
+
+  fonts.subscribe();
+  expect(getChartFontGeneration() - before).toBe(1);
+});
+
+it('counts a missed arrival only once when loadingdone follows resubscription', () => {
+  const fonts = installListedFonts('loading');
+  const { unmount } = fonts.subscribe();
+  const before = getChartFontGeneration();
+  unmount();
+  fonts.settle();
+
+  fonts.subscribe();
+  expect(getChartFontGeneration() - before).toBe(1);
+  fonts.loadingDone();
+  expect(getChartFontGeneration() - before).toBe(1);
+});
+
+it('counts first-watch readiness only once when loadingdone follows ready', async () => {
+  const fonts = installListedFonts('loaded');
+  const before = getChartFontGeneration();
+  fonts.subscribe();
+  await act(async () => { await document.fonts.ready; });
+  expect(getChartFontGeneration() - before).toBe(1);
+
+  fonts.loadingDone();
+  expect(getChartFontGeneration() - before).toBe(1);
+});
+
+it('counts a newly loaded face on loadingdone even if the set stays loaded', async () => {
+  const fonts = installListedFonts('loaded');
+  fonts.subscribe();
+  await act(async () => { await document.fonts.ready; });
+  const before = getChartFontGeneration();
+  fonts.faces.push({ status: 'loaded' });
+
+  fonts.loadingDone();
+  expect(getChartFontGeneration() - before).toBe(1);
 });

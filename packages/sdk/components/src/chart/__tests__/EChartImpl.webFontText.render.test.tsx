@@ -4,7 +4,7 @@ import { BarChart, LineChart } from 'echarts/charts';
 import { BrushComponent, GridComponent, LegendComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import type { ECharts } from 'echarts/core';
+import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import EChartImpl from '../EChartImpl';
 import { getChartFontGeneration, useChartFontGeneration } from '../chartTextMeasure';
 
@@ -116,6 +116,44 @@ describe('chart text after a web font arrives (#3658)', () => {
       else Reflect.deleteProperty(document, 'fonts');
     }
   });
+
+  it('sends the new font generation in the first engine call after a missed loadingdone', () => {
+    const original = Object.getOwnPropertyDescriptor(document, 'fonts');
+    const face = { status: 'loading' };
+    const fonts = Object.assign(new EventTarget(), {
+      status: 'loading',
+      ready: Promise.resolve(),
+      forEach: (visit: (face: { status: string }) => void) => visit(face),
+    });
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(document, 'fonts', original);
+      else Reflect.deleteProperty(document, 'fonts');
+    });
+    const draw = option(['First-001', 'First-002']);
+    const first = render(<EChartImpl option={draw} ariaLabel="first" />);
+    const expectedGeneration = getChartFontGeneration() + 1;
+    face.status = fonts.status = 'loaded';
+    first.unmount();
+    fonts.dispatchEvent(new Event('loadingdone'));
+
+    const init = vi.mocked(echarts.init);
+    const create = init.getMockImplementation()!;
+    const calls: EChartsCoreOption[] = [];
+    init.mockImplementationOnce((...args) => {
+      const chart = create(...args);
+      const setOption = chart.setOption.bind(chart);
+      vi.spyOn(chart, 'setOption').mockImplementation((next, mode) => {
+        calls.push(next);
+        setOption(next, mode);
+      });
+      return chart;
+    });
+    render(<EChartImpl option={draw} ariaLabel="next" />);
+
+    expect(calls[0]?.textStyle?.fontFamily).toContain(`'font-generation-${expectedGeneration}'`);
+    expect(getChartFontGeneration()).toBe(expectedGeneration);
+  });
 });
 
 describe('interaction state across a web font arrival (#3658)', () => {
@@ -166,5 +204,47 @@ describe('interaction state across a web font arrival (#3658)', () => {
 
     await loadFont();
     expect(series().isSelected(1), 'still selected after the redraw').toBe(true);
+  });
+
+  it('keeps a user zoom when a font merge reapplies the active media range', async () => {
+    const loadFont = simulateWebFont();
+    const draw = {
+      ...option(['Zoom A', 'Zoom B']),
+      dataZoom: [{ id: 'z', type: 'inside', start: 0, end: 100 }],
+      media: [{ query: { minWidth: 1 }, option: { dataZoom: [{ id: 'z', start: 10, end: 90 }] } }],
+    };
+    const { getByRole } = render(<EChartImpl option={draw} ariaLabel="zoom" />);
+    const chart = echarts.getInstanceByDom(getByRole('img'))!;
+    expect(chart.getOption().dataZoom).toMatchObject([{ start: 10, end: 90 }]);
+    act(() => chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'z', start: 30, end: 60 }));
+
+    await loadFont();
+
+    expect(chart.getOption().dataZoom).toMatchObject([{ start: 30, end: 60 }]);
+    expect(chart.getOption().textStyle?.fontFamily).toContain(`'font-generation-${getChartFontGeneration()}'`);
+  });
+
+  it('removes the reduced-motion override on the next full apply after a font merge', async () => {
+    const loadFont = simulateWebFont();
+    let reduced = true;
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: reduced && query === '(prefers-reduced-motion: reduce)',
+    })));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const draw = () => ({
+      xAxis: { type: 'value' },
+      yAxis: { type: 'value' },
+      series: [{ type: 'line', data: [[20, 30], [40, 60]] }],
+      dataZoom: [{ id: 'z', type: 'inside', start: 0, end: 100 }],
+    });
+    const { getByRole, rerender } = render(<EChartImpl option={draw()} ariaLabel="motion" />);
+    const chart = echarts.getInstanceByDom(getByRole('img'))!;
+    expect(chart.getOption().animation).toBe(false);
+    reduced = false;
+
+    await loadFont();
+    rerender(<EChartImpl option={draw()} ariaLabel="motion" />);
+
+    expect(chart.getOption().animation).not.toBe(false);
   });
 });

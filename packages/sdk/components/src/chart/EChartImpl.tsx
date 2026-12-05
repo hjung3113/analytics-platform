@@ -271,6 +271,19 @@ function readLiveZooms(instance: ECharts): ZoomState[] {
   });
 }
 
+// A merge re-applies the active media branch (OptionManager.mountOption), so hand the live ranges to the processor.
+function withZoomHandoff(instance: ECharts, live: ZoomState[], apply: () => void): boolean {
+  const dom = live.length > 0 ? instance.getDom() : null;
+  const pending = { zooms: live, restored: false };
+  if (dom) pendingZoom.set(dom, pending);
+  try {
+    apply();
+  } finally {
+    if (dom) pendingZoom.delete(dom);
+  }
+  return pending.restored;
+}
+
 function applyOption(
   instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
   { zoomed, defaultHost }: { zoomed: { current: boolean }; defaultHost: () => HTMLElement | null },
@@ -289,15 +302,8 @@ function applyOption(
   // Consume the snapshot before setOption so a zoom from an updated listener is kept for the next apply.
   zoomed.current = false;
   if (previous) {
-    const dom = live.length > 0 ? instance.getDom() : null;
-    const pending = { zooms: live, restored: false };
-    if (dom) pendingZoom.set(dom, pending);
-    try {
-      instance.setOption(next, mode);
-    } finally {
-      if (dom) pendingZoom.delete(dom);
-    }
-    zoomed.current = pending.restored || zoomed.current;
+    const restored = withZoomHandoff(instance, live, () => instance.setOption(next, mode));
+    zoomed.current = restored || zoomed.current;
   } else {
     // zrender acquires its canvas context during the first draw. Later render errors propagate.
     try {
@@ -403,11 +409,17 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   useEffect(() => {
     const instance = chart.current;
     const previous = applied.current;
-    if (!instance || !el.current || !previous || previous.fontGeneration === fontGeneration) return;
+    if (!instance || !el.current || !previous || previous.fontGeneration >= fontGeneration) return;
     const next = resolveOption(option, environment(el.current));
     const textStyle = (next.baseOption ?? next).textStyle;
-    if (!sameDrawing(textStyle, (previous.resolved.baseOption ?? previous.resolved).textStyle)) instance.setOption({ textStyle });
-    applied.current = { ...previous, resolved: next, fontGeneration };
+    let resolved = previous.resolved;
+    const base = resolved.baseOption;
+    if (!sameDrawing(textStyle, (base ?? resolved).textStyle)) {
+      const live = zoomed.current ? readLiveZooms(instance) : [];
+      withZoomHandoff(instance, live, () => instance.setOption({ textStyle }));
+      resolved = base ? { ...resolved, baseOption: { ...base, textStyle } } : { ...resolved, textStyle };
+    }
+    applied.current = { ...previous, resolved, fontGeneration };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on a font generation only; an option change takes the effect above
   }, [fontGeneration]);
 

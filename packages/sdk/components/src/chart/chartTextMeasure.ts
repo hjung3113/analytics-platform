@@ -19,8 +19,8 @@ let context: CanvasRenderingContext2D | null | undefined;
 let generation = 0;
 const listeners = new Set<() => void>();
 let stopWatching: (() => void) | undefined;
-/** The font set as the last subscriber left it: a load that settles while no chart is mounted sends its event to nobody. */
-let unwatched: { fonts: FontFaceSet; status: FontFaceSetLoadStatus; faces: number } | undefined;
+type FontState = { fonts: FontFaceSet; status: FontFaceSetLoadStatus; faces: Set<FontFace> | undefined };
+let counted: FontState | undefined;
 
 function fontsChanged() {
   cache.clear();
@@ -28,10 +28,21 @@ function fontsChanged() {
   for (const listener of listeners) listener();
 }
 
-function loadedFaces(fonts: FontFaceSet) {
-  let count = 0;
-  fonts.forEach?.(face => { if (face.status === 'loaded') count += 1; });
-  return count;
+function readFontState(fonts: FontFaceSet): FontState {
+  const faces = typeof fonts.forEach === 'function' ? new Set<FontFace>() : undefined;
+  if (faces) fonts.forEach(face => { if (face.status === 'loaded') faces.add(face); });
+  return { fonts, status: fonts.status, faces };
+}
+
+function countArrival(fonts: FontFaceSet, signal: 'subscribe' | 'loadingdone') {
+  const previous = counted;
+  if (previous?.fonts !== fonts) return;
+  const next = readFontState(fonts);
+  const arrived = next.faces
+    ? Array.from(next.faces).some(face => !previous.faces?.has(face))
+    : signal === 'loadingdone' || (next.status === 'loaded' && previous.status !== 'loaded');
+  counted = next;
+  if (arrived) fontsChanged();
 }
 
 function subscribe(listener: () => void) {
@@ -39,24 +50,24 @@ function subscribe(listener: () => void) {
   if (listeners.size === 1) {
     const fonts = typeof document === 'undefined' ? undefined : document.fonts;
     if (fonts) {
-      const before = unwatched?.fonts === fonts ? unwatched : undefined;
-      unwatched = undefined;
       let disposed = false;
-      fonts.addEventListener?.('loadingdone', fontsChanged);
-      if (before) {
-        // Fonts that arrived while no chart was mounted: bump now, before the subscribing chart's first draw (#3658).
-        if (fonts.status !== before.status || loadedFaces(fonts) !== before.faces) fontsChanged();
-      } else if (fonts.status === 'loaded') {
-        // Fonts may have settled between the first measurement and this subscription. A load still running ends with its
-        // `loadingdone` after `ready`, so only an already settled set bumps here: one bump per load.
-        const initialGeneration = generation;
-        void fonts.ready?.then(() => { if (!disposed && initialGeneration === generation) fontsChanged(); });
+      const loadingDone = () => countArrival(fonts, 'loadingdone');
+      fonts.addEventListener?.('loadingdone', loadingDone);
+      if (counted?.fonts === fonts) {
+        // Catch an uncounted arrival before the subscribing chart's first draw (#3658).
+        countArrival(fonts, 'subscribe');
+      } else {
+        counted = readFontState(fonts);
+        if (fonts.status === 'loaded') {
+          // Fonts may have settled between the first measurement and this subscription.
+          const initialGeneration = generation;
+          void fonts.ready?.then(() => { if (!disposed && initialGeneration === generation) fontsChanged(); });
+        }
       }
       stopWatching = () => {
         disposed = true;
-        fonts.removeEventListener?.('loadingdone', fontsChanged);
+        fonts.removeEventListener?.('loadingdone', loadingDone);
         cache.clear();
-        unwatched = { fonts, status: fonts.status, faces: loadedFaces(fonts) };
       };
     }
   }
