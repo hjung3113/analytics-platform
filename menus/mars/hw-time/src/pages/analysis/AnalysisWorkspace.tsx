@@ -290,6 +290,9 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
   const { setPage } = usePlatform();
   const checks = filter.selectionFor(typeId);
   const exclusion = filterExclusion(filter, typeId, null, motionId);
+  // «상세» of a cell (#3639): the bars highlight its equipment–Module row, and the raw table opens that equipment's drawer, whose
+  // stack shows its value per Module. The linked table holds root-grain rows only (ADR-0078), so the equipment is the detail it has.
+  const openCell = (module: string, equipment: string) => setPage({ row: rowLabel(equipment, module), focus: equipment }, { replace: true });
   return <QueryView fill query={query}>{data => {
     const exclusions = hiddenMatrixPopulation({ [typeId]: data }, filter, motionId);
     if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
@@ -297,7 +300,7 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
     const cells = heatmapValues(data, checks, motionId, verdict, lang);
     return <AnalysisChart chartId="hw-overview-matrix" emptyContent={<EmptyPanelNotice />} title={m('heatmap')} unit={HW_TIME_UNIT[lang]} size="fill" legendPlacement="top" toolsReveal="always"
       spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => motionId ? checks.motionsByModule.get(id)?.includes(motionId) : checks.motionsByModule.has(id)), yLabels: data.equipment, cells,
-        valueFormat: value => formatSeconds(value, lang), onCellClick: (module, equipment) => setPage({ row: rowLabel(equipment, module) }, { replace: true }),
+        valueFormat: value => formatSeconds(value, lang), onCellClick: openCell,
       }} />;
   }}</QueryView>;
 }
