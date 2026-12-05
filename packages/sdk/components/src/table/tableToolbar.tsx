@@ -3,14 +3,14 @@
  * menu (replaces the native select), the `⋯` overflow menu and the width rule that decides what moves into it.
  * Internal module: not exported from `index.ts`.
  */
-import { type ReactNode, type Ref } from 'react';
-import { ChevronDown, MoreHorizontal } from 'lucide-react';
+import { useState, type ReactNode, type Ref } from 'react';
+import { ChevronDown, Copy, Loader2, MoreHorizontal } from 'lucide-react';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { TABLE_SIZES, parseTableSize, type TableSize } from './tableSize';
 import {
   Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
-  DropdownMenuTrigger, InfoTip,
+  DropdownMenuTrigger, InfoTip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from '@ap/ui';
 /** The toolbar controls that can move into `⋯`, in the order they leave the bar as the toolbar narrows (the menu lists them in toolbar order). 표 크기 (1217d) leaves right after 그룹: both change what the rows show and sit side by side. */
 export const COLLAPSE_ORDER = ['copy', 'group', 'size', 'columns', 'export'] as const;
@@ -114,4 +114,30 @@ export function MoreMenu({ children, onCloseAutoFocus, triggerRef }: { lang: Lan
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="min-w-48" onCloseAutoFocus={onCloseAutoFocus}>{children}</DropdownMenuContent>
   </DropdownMenu>;
+}
+
+export function TableCopyButton({ hasSelection, copying, copyLabel, copyHelp, runCopy }: {
+  hasSelection: boolean;
+  copying: boolean;
+  copyLabel: string;
+  copyHelp: string;
+  runCopy: () => void;
+}) {
+  const [copyTip, setCopyTip] = useState(false);
+  return <TooltipProvider delayDuration={200}>
+    {/* No selection: aria-disabled (focusable, not native disabled) so the tooltip says why on hover and keyboard focus. */}
+    {/* Enabled: the tooltip and aria-keyshortcuts name the shortcut and where it works (UX P3-1). */}
+    <Tooltip open={copyTip} onOpenChange={setCopyTip}>
+      <TooltipTrigger asChild>
+        <Button variant="secondary" size="toolbar" className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          aria-disabled={!hasSelection || copying || undefined} aria-busy={copying || undefined}
+          aria-keyshortcuts={hasSelection ? 'Control+C Meta+C' : undefined}
+          onClick={runCopy}>
+          {copying ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+          {copyLabel}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent portal size="sm">{copyHelp}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>;
 }

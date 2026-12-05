@@ -3,20 +3,21 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import { flexRender, getCoreRowModel, useReactTable, type Column, type ColumnDef, type ColumnPinningState, type Header, type Row } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { VirtualRows, type VirtualRowsHandle } from './VirtualRows';
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Columns3, Copy, Download, FileSpreadsheet, FileText, GripVertical, Loader2, Pin, PinOff } from 'lucide-react';
+import { ColumnsPopover } from './ColumnsPopover';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Columns3, Copy, Download, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { useI18n, useMessages, usePlatform } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useEndpointWatchSnapshot, useHostPlatform } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
-import { Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, shortcutLabel, Skeleton, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, shortcutLabel, Skeleton } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
-import { toColumnDef, toGroupedColumnDefs } from './columnDef';
+import { columnName, toColumnDef, toGroupedColumnDefs } from './columnDef';
 import { badgeText, columnKind, columnMinWidth, TruncatedTableText, uniformBadgeColumns } from './columnPresentation';
-import { columnGroupBasis, columnGroupErrors, columnGroupGrowthShares, columnGroupLabel, displayedUnits, displayedWidth, effectiveColumnGroups, validGroupName, type StoredColumnGroups } from './columnGroups';
-import { createColumnGroup, materializeColumnGroups, renameColumnGroup, setColumnGroupMembers, setColumnGroupWidth, ungroupColumns } from './columnGroupEdits';
-import { ColumnGroupChooseView, ColumnGroupRename, ColumnGroupResizer, ColumnGroupRowMenu, useColumnGroupEditor, useColumnGroupResize } from './ColumnGroupEditor';
+import { columnGroupBasis, columnGroupErrors, columnGroupGrowthShares, columnGroupLabel, displayedUnits, displayedWidth, effectiveColumnGroups, type StoredColumnGroups } from './columnGroups';
+import { materializeColumnGroups, setColumnGroupWidth } from './columnGroupEdits';
+import { ColumnGroupResizer, useColumnGroupEditor, useColumnGroupResize } from './ColumnGroupEditor';
 import { columnGroupModel, FADE_BASE, useColumnGroupLayout } from './useColumnGroupLayout';
 import { DataTrustIndicator } from '../state/DataTrustIndicator';
 import { useCommittedElementSize, useElementSize } from '../state/useElementSize';
@@ -26,7 +27,7 @@ import { SCROLLPORT_LABEL } from '../scrollportLabel';
 import { useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
 import { ACTION_PIN_MIN_SCROLL, ROW_AREA_FALLBACK, useTableFit } from './tableFit';
 import { exportItemName, exportTarget, FORMAT_LABEL, type ExportScopeKind } from './tableMessages';
-import { groupedOrder, groupedPins, moveWithinGroup } from './columnOrder';
+import { groupedOrder, groupedPins } from './columnOrder';
 import { useColumnPreferences } from './useColumnPreferences';
 import { usePagedRows } from './usePagedRows';
 import { useTableSortAndFilters, useTableView } from './useTableView';
@@ -40,7 +41,7 @@ import { useTableTransfer } from './useTableTransfer';
 import { useTableSelection, type TableExportRequest, type TableSelection } from './useTableSelection';
 import { SelectAllBar } from './selectAllBar';
 import { buildGroupedItems, GroupHeaderCells, groupHeaderLayout, groupKeyOf } from './rowGroups';
-import { collapsedControls, GroupMenu, GroupSubmenu, MoreMenu, TableSizeMenu, TableSizeSubmenu, ToolbarDescription, ToolbarTitle } from './tableToolbar';
+import { collapsedControls, GroupMenu, GroupSubmenu, MoreMenu, TableCopyButton, TableSizeMenu, TableSizeSubmenu, ToolbarDescription, ToolbarTitle } from './tableToolbar';
 import { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS, useTableSize, type TableSize } from './tableSize';
 import { useRegisterPageBound } from '../pageFlow';
 import { MATRIX_TONE_CLASS, type MatrixCellTone } from '../matrix/tones';
@@ -395,7 +396,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   // Selection exists only for features that read it (export/copy, bulk actions); ADR-0037.
   const selectable = canExport || !!p.bulkActions || !!p.bulkSelectionActions;
   const pageSize = p.pageSize ?? 100;
-  const [copyTip, setCopyTip] = useState(false);
   /** Column popover / export menu open: the Ctrl/⌘+C shortcut stays native while either is open. */
   const [overlayOpen, setOverlayOpen] = useState({ columns: false, export: false });
   const editorIdentity = JSON.stringify([props.preferenceKey, !!props.editableColumnGroups, columnGroupBasis(source.columns, props.columnGroups)]);
@@ -771,7 +771,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const fadeClass = (side: 'left' | 'right' | false | null, body: boolean, active = false) => !side || !(side === 'right' ? fade.right : fade.left) ? undefined
     : cn(FADE_BASE, 'overflow-visible', side === 'right' ? 'before:right-[calc(100%+1px)] before:bg-linear-to-r' : 'before:left-full before:bg-linear-to-l',
       body ? cn(active ? 'before:to-surface-row-selected' : 'before:to-surface-card', 'group-hover:before:to-surface-row-hover group-aria-selected:before:to-surface-row-selected') : 'before:to-surface-sunken');
-  const nameOf = (c: Column<T>) => (c.columnDef.meta as ColumnMeta | undefined)?.label ?? (typeof c.columnDef.header === 'string' ? c.columnDef.header : c.id);
   function editGroups(edit: (snapshot: StoredColumnGroups) => StoredColumnGroups, mode: 'now' | 'later', { gather = false }: { gather?: boolean } = {}) {
     if (!p.editableColumnGroups) return false;
     let accepted = true;
@@ -788,156 +787,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     }, mode);
     return accepted;
   }
-  // Every editor exit removes the focused control (rename input, choose view, ungrouped row); hand focus to the group's
-  // menu, or to 묶음 만들기 when that group is new or gone.
-  const groupNewId = `${columnPrefsId}-group-new`;
-  const groupMenuId = (id: string) => `${columnPrefsId}-${id}-group-menu`;
-  const refocusGroup = useRef<string | null>(null);
-  useEffect(() => {
-    const id = refocusGroup.current;
-    if (id === null) return;
-    refocusGroup.current = null;
-    (document.getElementById(id) ?? document.getElementById(groupNewId))?.focus();
-  });
-  function closeGroupEditor(focus = true) {
-    const draft = groupEditor.draft;
-    if (focus && draft.kind !== 'idle') refocusGroup.current = draft.kind === 'rename' || draft.id ? groupMenuId(draft.id!) : groupNewId;
-    groupEditor.cancel();
-  }
-  function announceGroup(message: 'tableGroupCreated' | 'tableGroupChanged' | 'tableGroupRemoved', name: string) {
-    const note = m(message, { name });
-    groupEditor.setNote(note); toast(note);
-  }
-  function saveGroupName(byKey: boolean) {
-    const draft = groupEditor.draft;
-    if (draft.kind !== 'rename' || !validGroupName(draft.name)) return;
-    if (!editGroups(snapshot => renameColumnGroup(snapshot, draft.id, draft.name), 'now')) return;
-    announceGroup('tableGroupChanged', draft.name.trim()); closeGroupEditor(byKey);
-  }
-  function saveGroupMembers() {
-    const draft = groupEditor.draft;
-    if (draft.kind !== 'choose' || !validGroupName(draft.name) || draft.members.length < (draft.id ? 1 : 2)) return;
-    const members = dataColumns.map(c => c.id).filter(id => draft.members.includes(id));
-    if (draft.id) {
-      const id = draft.id;
-      if (!editGroups(snapshot => {
-        const changed = setColumnGroupMembers(snapshot, id, members);
-        return draft.name.trim() === columnGroupLabel(p.columnGroups, id) ? changed : renameColumnGroup(changed, id, draft.name);
-      }, 'now', { gather: true })) return;
-      announceGroup('tableGroupChanged', draft.name.trim());
-    } else {
-      if (!editGroups(snapshot => createColumnGroup(snapshot, draft.name, members, [...source.columns.map(c => c.id), ...source.columns.flatMap(c => c.columnGroup ?? []), ...Object.keys(props.columnGroups ?? {})]), 'now', { gather: true })) return;
-      announceGroup('tableGroupCreated', draft.name.trim());
-    }
-    closeGroupEditor();
-  }
   const setGroupWidth = (id: string, width: number | undefined) => editGroups(snapshot => setColumnGroupWidth(snapshot, id, width), 'later');
   const groupResize = useColumnGroupResize(editorIdentity, widthScale, setGroupWidth);
-  // #239 (ADR-0024): the Columns popover lists each hideable column with a visibility checkbox and a pin toggle at the
-  // row end; pinned columns sit in their own group on top. Width is set by dragging the header edge only.
-  // #556a: every data column can be ordered (a non-hideable one shows no checkbox); moves stay inside the pinned / other group.
-  const engineColumns = new Map(table.getAllFlatColumns().map(column => [column.id, column]));
-  const dataColumns = table.getAllLeafColumns().filter(c => c.id !== '_select' && c.id !== '_action');
-  // A pin toggle moves its row between the groups, which remounts the button; give focus back to the same column's toggle.
-  const refocusPin = useRef<string | null>(null);
-  useEffect(() => {
-    if (refocusPin.current === null) return;
-    document.getElementById(`${columnPrefsId}-${refocusPin.current}-pin`)?.focus();
-    refocusPin.current = null;
-  });
-  const pinnedPrefs = pinnedIds.flatMap(id => dataColumns.filter(c => c.id === id));
-  const otherPrefs = dataColumns.filter(c => !pinnedIds.includes(c.id));
-  const [orderNote, setOrderNote] = useState('');
-  const [dragOver, setDragOver] = useState<{ id: string; index: number } | null>(null);
-  // A move re-keys nothing but the browser drops focus from a moved node; give it back to the same button (the other one when this one is now at the edge).
-  const refocusMove = useRef<{ id: string; dir: 'up' | 'down'; fallback: 'up' | 'down' } | null>(null);
-  useEffect(() => {
-    const target = refocusMove.current;
-    if (!target) return;
-    refocusMove.current = null;
-    const button = (dir: 'up' | 'down') => document.getElementById(`${columnPrefsId}-${target.id}-${dir}`) as HTMLButtonElement | null;
-    const first = button(target.dir);
-    (first && !first.disabled ? first : button(target.fallback))?.focus();
-  });
-  function moveColumn(c: Column<T>, group: Column<T>[], toIndex: number, dir?: 'up' | 'down') {
-    const sequence = group.map(g => g.id);
-    const to = Math.max(0, Math.min(sequence.length - 1, toIndex));
-    if (to === sequence.indexOf(c.id)) return;
-    if (dir) refocusMove.current = { id: c.id, dir, fallback: dir === 'up' ? 'down' : 'up' };
-    // No saved order yet: start from what is shown (pins in their pin order, then the rest), so the untouched group keeps its sequence.
-    const base = groupedOrder(p.columns, preferences.order.length > 0 ? orderedIds : [...pinnedIds, ...orderedIds.filter(id => !pinnedIds.includes(id))]);
-    const leafIds = (column: Column<T>) => column.columns.length ? column.getLeafColumns().map(leaf => leaf.id) : [column.id];
-    const moved = moveWithinGroup(sequence, sequence, c.id, to).flatMap(id => leafIds(group.find(column => column.id === id)!));
-    const slots = new Set(group.flatMap(leafIds));
-    let index = 0;
-    onColumnOrderChange(base.map(id => slots.has(id) ? moved[index++] : id));
-    setOrderNote(m('tableColumnMoved', { name: nameOf(c), position: to + 1 }));
-  }
-  /** Pointer drag on the handle: the row under the pointer (same group only) is the drop target; the move is committed on release. */
-  function startDrag(e: React.PointerEvent<HTMLElement>, c: Column<T>, group: Column<T>[]) {
-    if (e.button > 0) return;
-    const row = e.currentTarget.closest('[data-column-pref-row]');
-    const block = row?.parentElement?.parentElement;
-    const list = block?.hasAttribute('data-column-pref-block') ? block.parentElement : row?.parentElement;
-    if (!list) return;
-    e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture?.(e.pointerId);
-    const overIndex = (clientY: number) => {
-      const rows = [...list.children] as HTMLElement[];
-      const hit = rows.findIndex(row => clientY <= row.getBoundingClientRect().bottom);
-      return hit < 0 ? rows.length - 1 : hit;
-    };
-    let index = group.indexOf(c);
-    setDragOver({ id: c.id, index });
-    const move = (ev: PointerEvent) => { index = overIndex(ev.clientY); setDragOver({ id: c.id, index }); };
-    const end = (ev: PointerEvent) => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', end);
-      handle.removeEventListener('pointercancel', end);
-      setDragOver(null);
-      if (ev.type === 'pointerup') moveColumn(c, group, index);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
-  }
-  function columnPrefRow(c: Column<T>, at: number, group: Column<T>[]) {
-    const pinned = c.getIsPinned() === 'left';
-    const isGroup = c.columns.length > 0;
-    const editable = !!p.editableColumnGroups && isGroup && !c.parent;
-    const canPin = !c.parent;
-    const name = nameOf(c);
-    return <li key={c.id} data-column-pref-row className={cn('flex items-center gap-2', dragOver?.id === c.id && 'opacity-60', dragOver && dragOver.id !== c.id && dragOver.index === at && group.some(g => g.id === dragOver.id) && 'border-t border-t-border-control')}>
-      <span role="presentation" aria-hidden className="shrink-0 cursor-grab touch-none text-text-muted" onPointerDown={e => startDrag(e, c, group)}><GripVertical className="size-3.5" /></span>
-      {!isGroup && c.getCanHide() ? <Checkbox id={`${columnPrefsId}-${c.id}-visible`} checked={c.getIsVisible()} onCheckedChange={v => c.toggleVisibility(v === true)} className="size-3.5" /> : <span className="size-3.5 shrink-0" aria-hidden />}
-      <div className="min-w-0 flex-1">{editable && groupEditor.draft.kind === 'rename' && groupEditor.draft.id === c.id
-        ? <ColumnGroupRename name={groupEditor.draft.name} onName={groupEditor.setName} onSave={saveGroupName} onCancel={() => closeGroupEditor()} />
-        : !isGroup && c.getCanHide() ? <Label htmlFor={`${columnPrefsId}-${c.id}-visible`}>{name}</Label> : <span className="block truncate text-sm" title={name}>{name}</span>}</div>
-      <Button id={`${columnPrefsId}-${c.id}-up`} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('tableColumnMoveUp', { name })} disabled={at === 0} onClick={() => moveColumn(c, group, at - 1, 'up')}><ArrowUp className="size-3.5" aria-hidden /></Button>
-      <Button id={`${columnPrefsId}-${c.id}-down`} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('tableColumnMoveDown', { name })} disabled={at === group.length - 1} onClick={() => moveColumn(c, group, at + 1, 'down')}><ArrowDown className="size-3.5" aria-hidden /></Button>
-      {canPin && <Button id={`${columnPrefsId}-${c.id}-pin`} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-pressed={pinned} aria-label={m('tableColumnPinLeft', { name })} disabled={!c.getCanPin()} onClick={() => { refocusPin.current = c.id; c.pin(pinned ? false : 'left'); }}>
-        {pinned ? <PinOff className="size-3.5" aria-hidden /> : <Pin className="size-3.5" aria-hidden />}
-      </Button>}
-      {editable && <ColumnGroupRowMenu triggerId={groupMenuId(c.id)} name={name} onRename={() => groupEditor.rename(c.id, name)} onMembers={() => groupEditor.edit(c.id, name, c.getLeafColumns().map(leaf => leaf.id))}
-        onUngroup={() => { refocusGroup.current = groupNewId; editGroups(snapshot => ungroupColumns(snapshot, c.id), 'now'); announceGroup('tableGroupRemoved', name); }} />}
-    </li>;
-  }
-  function columnPrefList(members: Column<T>[], depth = 0): ReactNode {
-    const units: { column: Column<T>; members: Column<T>[] }[] = [];
-    for (const member of members) {
-      const id = paths.get(member.id)?.[depth];
-      const previous = units.at(-1);
-      if (id && previous?.column.id === id) previous.members.push(member);
-      else units.push({ column: (id ? engineColumns.get(id) : undefined) ?? member, members: [member] });
-    }
-    const siblings = units.map(unit => unit.column);
-    return <ul className="space-y-2">{units.map((unit, index) => unit.column.columns.length ?
-      <li key={unit.column.id} data-column-pref-block>
-        <ul>{columnPrefRow(unit.column, index, siblings)}</ul>
-        <div className="ml-3 mt-2">{columnPrefList(unit.members, depth + 1)}</div>
-      </li> : columnPrefRow(unit.column, index, siblings))}</ul>;
-  }
   const exportItems = (kind: ExportScopeKind, count: number | null) => (['xlsx', 'csv'] as const).map(format =>
     <DropdownMenuItem key={format} className={exportItemClass} disabled={exporting} aria-label={exportItemName(kind, count, format, lang)} onSelect={() => { void runExport(format, kind); }}>
       {format === 'xlsx' ? <FileSpreadsheet className="mr-2 size-3.5" aria-hidden /> : <FileText className="mr-2 size-3.5" aria-hidden />}{FORMAT_LABEL[format]}
@@ -989,56 +840,13 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       <DropdownMenuSubContent className="min-w-56">{exportBody}</DropdownMenuSubContent>
     </DropdownMenuSub> }
   </MoreMenu> : null;
-  const columnsButton = <Button variant="secondary" size="toolbar"><Columns3 className="size-3.5" aria-hidden />{m('tableColumns')}</Button>;
-  // With 「컬럼」 in `⋯`, the popover anchors to the `⋯` button and is rendered last, so `⋯` ends the row.
-  const columnsPopover = <Popover open={overlayOpen.columns} onOpenChange={open => { if (!open) groupEditor.cancel(); setOverlayOpen(o => ({ ...o, columns: open })); }}>
-    {columnsIn ? <PopoverAnchor asChild><span className="inline-flex">{moreMenu}</span></PopoverAnchor> : <PopoverTrigger asChild>{columnsButton}</PopoverTrigger>}
-    <PopoverContent align="end" aria-labelledby={p.editableColumnGroups && groupEditor.draft.kind === 'choose' ? `${columnPrefsId}-choose-title` : `${columnPrefsId}-title`} className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto break-keep" onEscapeKeyDown={event => { if (groupEditor.draft.kind !== 'idle') { event.preventDefault(); closeGroupEditor(); } }} onInteractOutside={() => { columnsOutside.current = true; }} onCloseAutoFocus={columnsIn ? event => {
-      event.preventDefault();
-      if (!columnsOutside.current) moreButton.current?.focus();
-      columnsOutside.current = false;
-    } : undefined}>
-      {p.editableColumnGroups && groupEditor.draft.kind === 'choose' ? <ColumnGroupChooseView editor={groupEditor} idPrefix={columnPrefsId} onSave={saveGroupMembers} onCancel={() => closeGroupEditor()}
-        columns={dataColumns.map(c => ({ id: c.id, label: nameOf(c), hidden: !c.getIsVisible(), group: paths.get(c.id)?.[0] ? columnGroupLabel(p.columnGroups, paths.get(c.id)![0]) : undefined }))} /> : <>
-      <p id={`${columnPrefsId}-title`} className="t-card-title mb-2">{m('tableColumnPrefsTitle')}</p>
-      <div className="space-y-3">
-        {pinnedPrefs.length > 0 && <div>
-          <p className="mb-1 text-xs text-text-secondary">{m('tableColumnPinned')}</p>
-          {columnPrefList(pinnedPrefs)}
-        </div>}
-        {otherPrefs.length > 0 && <div>
-          {pinnedPrefs.length > 0 && <p className="mb-1 text-xs text-text-secondary">{m('tableColumnOther')}</p>}
-          {columnPrefList(otherPrefs)}
-        </div>}
-      </div>
-      <p className="sr-only" aria-live="polite">{orderNote}</p>
-      {/* Visibility, width, pin and order back to the column defaults; sort, page and selection stay. */}
-      <div className="mt-3 flex items-center gap-2">{p.editableColumnGroups && <Button id={groupNewId} type="button" variant="secondary" size="toolbar" onClick={groupEditor.start}>{m('tableGroupNew')}</Button>}<Button type="button" variant="secondary" size="toolbar" onClick={() => { groupEditor.cancel(); resetPreferences(); }}>{m('tableResetPrefs')}</Button></div>
-      </>}
-      {p.editableColumnGroups && <p className="sr-only" aria-live="polite">{groupEditor.note}</p>}
-    </PopoverContent>
-  </Popover>;
-  const toolbarActions = <>
+  const toolbarActions = (columnsPopover: ReactNode) => <>
         {groupColumns.length > 0 && !groupIn && <GroupMenu lang={lang} value={groupBy ?? ''} options={groupColumns} onChange={changeGroup} />}
         {!sizeIn && <TableSizeMenu lang={lang} value={tableSize} onChange={setTableSize} />}
         {!columnsIn && columnsPopover}
         {/* Toolbar D (#172): fixed order [컬럼] [복사] [내보내기 ▾]; the opt-in 「그룹」 menu (#556d) sits before 「컬럼」 — both change what the rows show, and a table without a groupable column keeps the order above. */}
-        {canExport && !copyIn && <TooltipProvider delayDuration={200}>
-          {/* No selection: aria-disabled (focusable, not native disabled) so the tooltip says why on hover and keyboard focus. */}
-          {/* Enabled: the tooltip and aria-keyshortcuts name the shortcut and where it works (UX P3-1). */}
-          <Tooltip open={copyTip} onOpenChange={setCopyTip}>
-            <TooltipTrigger asChild>
-              <Button variant="secondary" size="toolbar" className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-                aria-disabled={selectedIds.length === 0 || copying || undefined} aria-busy={copying || undefined}
-                aria-keyshortcuts={selectedIds.length > 0 ? 'Control+C Meta+C' : undefined}
-                onClick={runCopy}>
-                {copying ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-                {copyLabel}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent portal size="sm">{copyHelp}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>}
+        {canExport && !copyIn && <TableCopyButton hasSelection={selectedIds.length > 0} copying={copying}
+          copyLabel={copyLabel} copyHelp={copyHelp} runCopy={runCopy} />}
         {canExport && !exportIn && <DropdownMenu onOpenChange={open => setOverlayOpen(o => ({ ...o, export: open }))}>
           <DropdownMenuTrigger asChild>
             {/* aria-disabled, not native disabled (#173 UX P2-2): the trigger stays focusable so Radix can return
@@ -1162,12 +970,12 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     const editableGroup = !!p.editableColumnGroups && isGroup && !h.column.parent;
     if (isGroup || h.isPlaceholder) {
       // eslint-disable-next-line shadcn/no-inline-styles -- group span and pin offsets sum the rendered leaf widths
-      return <div role="columnheader" key={h.id} data-column={h.column.id} aria-label={editableGroup ? nameOf(h.column) : undefined} aria-colspan={isGroup ? h.colSpan : undefined} tabIndex={panGroup && panGroup.max > 0 ? 0 : undefined} aria-description={panGroup && panGroup.max > 0 ? m('tableColumnGroupPanHint') : undefined} style={isGroup ? groupSpanStyle(h, side) : cellStyle(h.column)}
+      return <div role="columnheader" key={h.id} data-column={h.column.id} aria-label={editableGroup ? columnName(h.column) : undefined} aria-colspan={isGroup ? h.colSpan : undefined} tabIndex={panGroup && panGroup.max > 0 ? 0 : undefined} aria-description={panGroup && panGroup.max > 0 ? m('tableColumnGroupPanHint') : undefined} style={isGroup ? groupSpanStyle(h, side) : cellStyle(h.column)}
         className={cn(headerBase, 't-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary', isGroup && 'overflow-visible', lineClass(h.column.getLeafColumns()[0]?.id ?? h.column.id, false), panGroup && panGroup.max > 0 && 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', side === 'right' && pinEdge, fadeClass(h.column.getLeafColumns().some(c => inWidthGroup(c.id)) ? false : side, false))}>
         {/* eslint-disable-next-line shadcn/no-inline-styles -- keep the top-level label in its declared clip span as member columns pan underneath */}
-        {isGroup && <span className={cn('sticky left-0 min-w-0', editableGroup ? 'flex h-full w-full items-center break-keep' : 'truncate')} style={panGroup ? { transform: `translateX(var(${panGroup.variable}, 0px))`, maxWidth: panGroup.width - CELL_INLINE_PADDING } : undefined} title={nameOf(h.column)}>
-          <span className="min-w-0 truncate">{nameOf(h.column)}</span>
-          {editableGroup && <ColumnGroupResizer id={h.column.id} controlId={`${columnPrefsId}-${h.column.id}-resize`} name={nameOf(h.column)} width={panGroup?.width ?? displayedSize(h.column.getLeafColumns())} widthScale={widthScale} resize={groupResize} onWidth={setGroupWidth} />}
+        {isGroup && <span className={cn('sticky left-0 min-w-0', editableGroup ? 'flex h-full w-full items-center break-keep' : 'truncate')} style={panGroup ? { transform: `translateX(var(${panGroup.variable}, 0px))`, maxWidth: panGroup.width - CELL_INLINE_PADDING } : undefined} title={columnName(h.column)}>
+          <span className="min-w-0 truncate">{columnName(h.column)}</span>
+          {editableGroup && <ColumnGroupResizer id={h.column.id} controlId={`${columnPrefsId}-${h.column.id}-resize`} name={columnName(h.column)} width={panGroup?.width ?? displayedSize(h.column.getLeafColumns())} widthScale={widthScale} resize={groupResize} onWidth={setGroupWidth} />}
         </span>}
       </div>;
     }
@@ -1196,7 +1004,13 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
     {p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
     {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels retain two bands. */}
-    {!p.pageOwnedToolbar && <div ref={toolbar.ref} data-table-toolbar className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', embedded ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}>
+    <ColumnsPopover table={table} columns={p.columns} sourceColumns={source.columns} columnGroups={p.columnGroups} declaredGroups={props.columnGroups}
+      editableColumnGroups={p.editableColumnGroups} editGroups={editGroups} groupEditor={groupEditor} paths={paths}
+      pinnedIds={pinnedIds} orderedIds={orderedIds} hasSavedOrder={preferences.order.length > 0} onColumnOrderChange={onColumnOrderChange}
+      resetPreferences={resetPreferences} columnPrefsId={columnPrefsId} open={overlayOpen.columns}
+      onOpenChange={open => setOverlayOpen(o => ({ ...o, columns: open }))} columnsIn={columnsIn} moreMenu={moreMenu} moreButton={moreButton}
+      columnsOutside={columnsOutside} renderToolbar={columnsPopover => !p.pageOwnedToolbar && (
+      <div ref={toolbar.ref} data-table-toolbar className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', embedded ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}>
       {/* With page controls the merged left group wraps: the filters (basis 320) drop under the controls instead of shrinking to nothing. */}
       <div className={cn('flex min-w-0 flex-1 items-center gap-2', mergeToolbar && (p.pageControls || hasLead) && 'flex-wrap', mergeToolbar && (leftBasis ? 'basis-(--ap-table-left-basis)' : filterFields.length > 0 ? 'basis-80' : !p.pageControls && !hasLead && 'sr-only'))}
         style={mergeToolbar ? leftBasis : undefined}>
@@ -1213,9 +1027,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       </div>
       <div className={cn('flex items-center gap-2', mergeToolbar ? 'ml-auto min-w-0 max-w-full flex-wrap justify-end' : 'shrink-0')}>
         {mergeToolbar && resultLine}
-        {canMerge ? <div ref={toolbarControls.ref} data-table-controls className="flex shrink-0 items-center gap-2">{toolbarActions}</div> : toolbarActions}
+        {canMerge ? <div ref={toolbarControls.ref} data-table-controls className="flex shrink-0 items-center gap-2">{toolbarActions(columnsPopover)}</div> : toolbarActions(columnsPopover)}
       </div>
-    </div>}
+    </div>
+      )} />
 
     {!p.pageOwnedToolbar && !mergeToolbar && resultLine}
 
