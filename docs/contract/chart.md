@@ -173,7 +173,7 @@ Source · Updated · Coverage
 
 ### 마크·축·격자 기본값 (Decided, #2725)
 
-`EChart`는 모든 차트를 SDK의 ECharts 테마(`chartMarks.ts`의 `CHART_MARKS`·`CHART_ECHARTS_THEME`) 위에 그린다. 그래서 `AnalysisChart`·`AnalysisChartFrame`·`topNBar`와 소비자가 직접 만든 옵션이 같은 기본값을 받고, 옵션에 적은 값이 이긴다. 색은 테마가 아니라 옵션(`chartTheme()`)이 토큰에서 읽는다. 예외는 축 라벨·축 이름 글자(크기·굵기·`text-secondary` 색)다: 차트 요소의 토큰에서 읽어 인스턴스 테마에 넣고 테마가 바뀌면 그 자리에서 고쳐 써서, media 분기가 더하거나 다시 만든 축도 받는다. 옵션에 적은 값이 키마다 이긴다(#3590).
+`EChart`는 모든 차트를 SDK의 ECharts 테마(`chartMarks.ts`의 `CHART_MARKS`·`CHART_ECHARTS_THEME`) 위에 그린다. 그래서 `AnalysisChart`·`AnalysisChartFrame`·`topNBar`와 소비자가 직접 만든 옵션이 같은 기본값을 받고, 옵션에 적은 값이 이긴다. 색은 테마가 아니라 옵션(`chartTheme()`)이 토큰에서 읽는다. 예외는 축 라벨·축 이름 글자(크기·굵기·`text-secondary` 색)다: 차트 요소의 토큰에서 읽어 인스턴스 테마에 넣고 테마가 바뀌면 그 자리에서 고쳐 써서, media 분기가 더하거나 다시 만든 축도 받는다. 옵션에 적은 값이 키마다 이긴다(#3590). 차트 글자의 기본 글꼴(루트 `textStyle`)은 웹 글꼴이 도착하면 쓰지 않는 글꼴 이름 하나를 끝에 더해 바뀐다: 렌더러가 대체 글꼴로 잰 글자 폭을 탭이 닫힐 때까지 기억하므로, 새 글꼴 문자열로 폭을 다시 재게 하고 그려진 차트도 다시 그린다. 그래서 축 눈금·범례·값 라벨의 잘림과 축 여백이 도착한 글꼴의 폭을 따른다(#3658). 옵션에 `fontFamily`를 직접 적은 글자는 이 처리를 받지 않는다.
 
 **엔진 옵션 적용 (#3607).** 옵션은 전체를 적용하고 `baseOption`과 활성 `media` 분기의 병합은 ECharts가 맡는다. 테마나 툴팁 목적지가 바뀌어도 같은 적용 경로를 탄다. 같은 그림인지는 옵션을 만드는 쪽에서만 판정한다. 선언 패널의 `AnalysisChart`와 `AnalysisChartFrame`은 같은 그림에 직전 옵션 객체를 넘기고, `EChart`에 새 객체를 넘기면 다시 적용한다.
 

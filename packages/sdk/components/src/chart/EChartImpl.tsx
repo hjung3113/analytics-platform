@@ -11,6 +11,7 @@ import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type BrushCursor, type EChartProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
+import { useChartFontGeneration } from './chartTextMeasure';
 
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
@@ -319,6 +320,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const getTooltipHost = useCallback(() => tooltipHost.current, []);
   const appliedBrushCursor = useRef<BrushCursor>(undefined);
   const themeRevision = useThemeRevision();
+  // The root text family names the font generation, so a web font that arrives redraws every text with widths measured again (#3658).
+  const fontGeneration = useChartFontGeneration({ enabled: true });
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
   const releaseFailed = useRef<(() => void) | null>(null);
   const events = useRef(onEvents);
@@ -366,7 +369,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const instance = chart.current;
     if (!instance || !el.current) return;
     const axisText = chartAxisTextStyle(el.current);
-    const envKey = JSON.stringify([themeRevision, axisText]);
+    const envKey = JSON.stringify([themeRevision, fontGeneration, axisText]);
     refreshThemeAxisText(instance, axisText);
     const next = resolveOption(option, {
       axisText,
@@ -388,7 +391,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     applied.current = { resolved: next, envKey };
     // An option application can replace the Brush model.
     appliedBrushCursor.current = undefined;
-  }, [option, themeRevision, getTooltipHost]);
+  }, [option, themeRevision, fontGeneration, getTooltipHost]);
 
   // Handlers are read through `events` at call time; only a changed set of event names rebinds.
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
