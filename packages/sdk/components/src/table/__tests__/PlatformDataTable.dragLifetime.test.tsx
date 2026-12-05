@@ -446,11 +446,42 @@ describe('table drag input ownership (#3650 review)', () => {
     fireEvent.pointerDown(handle, mouseInput);
     fireEvent.mouseDown(handle, mouseInput);
     fireEvent.pointerCancel(document, touchInput(250, otherPointerId));
-    fireEvent.mouseMove(document, { clientX: 270, buttons: 1 });
+    fireEvent.pointerMove(document, { clientX: 270, buttons: 1, pointerId: mouseInput.pointerId });
     expect(colWidth()).toBe(width);
     fireEvent.pointerCancel(handle, mouseInput);
-    fireEvent.mouseMove(document, { clientX: 350, buttons: 1 });
+    fireEvent.pointerMove(document, { clientX: 350, buttons: 1, pointerId: mouseInput.pointerId });
     expect(colWidth()).toBe(width);
+  });
+
+  it('ignores foreign pen and compatibility mouse events during leaf resize', async () => {
+    vi.stubGlobal('PointerEvent', TestPointerEvent);
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const handle = columnHandle();
+    const divider = handle.firstElementChild;
+    const width = colWidth();
+    const mouseInput = { ...pointer(250), pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    const penInput = { ...pointer(290), pointerId: 2, pointerType: 'pen', isPrimary: true };
+    fireEvent.pointerDown(handle, { ...mouseInput, buttons: 1 });
+    fireEvent.mouseDown(handle, { ...mouseInput, buttons: 1 });
+    expect(divider).toHaveClass('bg-accent-primary');
+
+    fireEvent.pointerMove(document, { ...penInput, buttons: 1 });
+    fireEvent.mouseMove(document, { clientX: 290, buttons: 1 });
+    expect(colWidth()).toBe(width);
+    fireEvent.pointerUp(document, { ...penInput, clientX: 300 });
+    fireEvent.mouseUp(document, { clientX: 300 });
+    expect(colWidth()).toBe(width);
+    expect(divider).toHaveClass('bg-accent-primary');
+
+    fireEvent.pointerMove(document, { ...mouseInput, clientX: 270, buttons: 1 });
+    expect(colWidth()).toBe(width + 20);
+    fireEvent.pointerUp(document, { ...mouseInput, clientX: 280 });
+    expect(colWidth()).toBe(width + 30);
+    expect(divider).not.toHaveClass('bg-accent-primary');
+    fireEvent.pointerMove(document, { ...mouseInput, clientX: 350 });
+    expect(colWidth()).toBe(width + 30);
   });
 
   it('keeps leaf resize through a foreign touch cancel and ends on the starting touch cancel', async () => {

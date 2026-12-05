@@ -88,6 +88,19 @@ export function useColumnResize<T>(
       owner.addEventListener('touchmove', handleTouch, { passive: false });
       owner.addEventListener('touchend', end, { passive: false });
       owner.addEventListener('touchcancel', cancelTouch);
+    } else if (pointerId !== undefined) {
+      const move = (e: PointerEvent) => { if (drag.ownsPointer(e)) resize(e.clientX); };
+      const end = (e: PointerEvent) => {
+        if (!drag.ownsPointer(e)) return;
+        resize(e.clientX);
+        stop();
+      };
+      listenForCancellation(() => {
+        owner.removeEventListener('pointermove', move);
+        owner.removeEventListener('pointerup', end);
+      });
+      owner.addEventListener('pointermove', move);
+      owner.addEventListener('pointerup', end);
     } else {
       const move = (e: MouseEvent) => resize(e.clientX);
       const end = (e: MouseEvent) => { move(e); stop(); };
