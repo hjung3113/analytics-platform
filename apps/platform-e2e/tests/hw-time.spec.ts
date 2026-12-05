@@ -695,6 +695,7 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
   const MAX_LINE_HEIGHT_PX = 24;
   const FIRST_ROWS = 3;
   const SAME_LINE_PX = 4;
+  const NARROW_PANEL_PX = 320;
   const centre = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
   type Box = { left: number; right: number; top: number; bottom: number };
   type RowBoxes = { texts: Box[]; controls: Box[] };
@@ -717,15 +718,18 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
     await workspace(page).getByRole('tab', { name: /^설비 × Module 히트맵/ }).click();
     await heat.getByRole('button', { name: '표로 보기', exact: true }).click();
     await expect(table.locator('tbody tr').nth(FIRST_ROWS - 1)).toBeAttached();
-    // Reproduction conditions first: the detail drawer is open and the table's scroll container really overflows sideways.
+    // Reproduction conditions first: the detail drawer is open and the table sits in a narrow panel (~270px).
+    const scroller = table.locator('..');
     await expect(page.getByRole('complementary', { name: '상세 패널' }).getByRole('dialog')).toBeVisible();
-    await expect.poll(() => table.locator('..').evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+    await expect.poll(() => scroller.evaluate(el => el.clientWidth)).toBeLessThanOrEqual(NARROW_PANEL_PX);
 
-    const problems = await measure(table.locator(`tbody tr:lt(${FIRST_ROWS})`)).then((rows: RowBoxes[]) => rows.flatMap(({ texts }, index) => [
+    const problems = await measure(table.locator(`tbody tr:nth-child(-n+${FIRST_ROWS})`)).then((rows: RowBoxes[]) => rows.flatMap(({ texts }, index) => [
       ...texts.slice(1).flatMap((text, i) => text.left - texts[i].right < MIN_CELL_GAP_PX ? [`row ${index}: cells ${i} and ${i + 1} touch`] : []),
       ...texts.filter(box => box.bottom - box.top > MAX_LINE_HEIGHT_PX).map(() => `row ${index}: a cell wraps`),
     ]));
     expect(problems).toEqual([]);
+    // Instead of wrapping, the table scrolls sideways in the narrow panel.
+    expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
 
     // The alignment is judged on a row that has both controls (an observed cell); none found fails the test instead of skipping.
     const both = table.getByRole('row').filter({ has: page.getByRole('checkbox') }).filter({ has: page.getByRole('button', { name: '상세', exact: true }) }).first();
