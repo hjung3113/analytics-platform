@@ -145,7 +145,7 @@ const COMPONENT_TYPES = new Set(['series', 'xAxis', 'yAxis', 'tooltip', 'axisPoi
 const ROOT_OBJECTS = new Set(['textStyle', 'color']);
 /** Merged, never replaced: each owns a drag in progress. The inside dataZoom's roam controller lives on the grid's coordinate
  * system (#705), and the brush component holds the brush being drawn (#808); replacing any of them drops the drag. */
-const KEPT = new Set(['dataZoom', 'grid', 'brush']);
+const KEPT = ['dataZoom', 'grid', 'brush'];
 /** Entries and their keys: a merge cannot remove a key, so only the same keys may merge (orientation adds `containLabel` to the grid
  * and swaps `xAxisIndex`/`yAxisIndex` on the brush). */
 const keyShape = (component: unknown): string => JSON.stringify((Array.isArray(component) ? component : component ? [component] : []).map(entry => Object.keys(entry as object).sort()));
@@ -155,22 +155,33 @@ const zoomShape = (zoom: unknown): string | null => {
   return JSON.stringify(zoom.map((z: ZoomShape) => [z.id, z.type, z.xAxisIndex, z.yAxisIndex]));
 };
 
+/** A dataZoom merge keeps the live bound at an omitted end. Rebuild to take the declaration's default there. */
+function zoomOmitsEnd(option: EChartsCoreOption): boolean {
+  return optionEntries(option.dataZoom).some(zoom => isOptionObject(zoom)
+    && ((zoom.start == null && zoom.startValue == null) || (zoom.end == null && zoom.endValue == null)));
+}
+
 /**
  * How the next option replaces the last one. A notMerge rebuilds every component, including the inside dataZoom whose roam
  * controller owns a drag in progress: a re-render while the user drags the zoomed plot (press, or the zoom echo through
  * `datazoom`) dropped the pan (#705), and one while brushing (a width-dependent note layout on resize) dropped the brush (#808).
- * When the root keys, the dataZoom shape and the grid and brush shapes are unchanged, every other component is replaced
+ * When the root keys, the dataZoom shape and the keys of the merged components are unchanged, every other component is replaced
  * (`replaceMerge`; EChartImpl empties the series first, since a matching id would merge) and only dataZoom, grid and brush
  * merge, so the drag survives; root settings (`textStyle`, `animation`…)
  * merge, and the same key set means none is left behind. A key that is neither a known component nor a plain root setting
  * (an object or array outside the list) rebuilds, so a component type added later cannot linger. Any other change rebuilds as before.
  */
-export function setOptionMode(previous: EChartsCoreOption | null, next: EChartsCoreOption): { notMerge: true } | { replaceMerge: string[] } {
+export function setOptionMode(
+  previous: EChartsCoreOption | null, next: EChartsCoreOption, { wasZoomed = false } = {},
+): { notMerge: true } | { replaceMerge: string[] } {
   if (!previous) return { notMerge: true };
   const keys = Object.keys(next);
   const shape = zoomShape(next.dataZoom);
-  if (shape === null || shape !== zoomShape(previous.dataZoom) || keyShape(next.grid) !== keyShape(previous.grid) || keyShape(next.brush) !== keyShape(previous.brush) || keys.length !== Object.keys(previous).length || keys.some(key => !(key in previous))) return { notMerge: true };
-  if (keys.some(key => !KEPT.has(key) && !COMPONENT_TYPES.has(key) && !ROOT_OBJECTS.has(key) && typeof next[key] === 'object' && next[key] !== null)) return { notMerge: true };
+  if (shape === null || shape !== zoomShape(previous.dataZoom)) return { notMerge: true };
+  if (KEPT.some(key => keyShape(next[key]) !== keyShape(previous[key]))) return { notMerge: true };
+  if (wasZoomed && zoomOmitsEnd(next)) return { notMerge: true };
+  if (keys.length !== Object.keys(previous).length || keys.some(key => !(key in previous))) return { notMerge: true };
+  if (keys.some(key => !KEPT.includes(key) && !COMPONENT_TYPES.has(key) && !ROOT_OBJECTS.has(key) && typeof next[key] === 'object' && next[key] !== null)) return { notMerge: true };
   return { replaceMerge: keys.filter(key => COMPONENT_TYPES.has(key)) };
 }
 
@@ -262,25 +273,22 @@ function readLiveZooms(instance: ECharts): ZoomState[] {
   });
 }
 
-/** A dataZoom merge keeps the live bound at an omitted end. Rebuild to take the declaration's default there. */
-function zoomOmitsEnd(option: EChartsCoreOption): boolean {
-  return optionEntries(option.dataZoom).some(zoom => isOptionObject(zoom)
-    && ((zoom.start == null && zoom.startValue == null) || (zoom.end == null && zoom.endValue == null)));
-}
-
 function applyOption(
   instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
   { zoomed, defaultHost }: { zoomed: { current: boolean }; defaultHost: () => HTMLElement | null },
 ): boolean {
-  const sameZoom = previous !== null && zoomed.current
+  const wasZoomed = zoomed.current;
+  const sameZoom = previous !== null && wasZoomed
     && sameDrawing(zoomDeclaration(previous.resolved), zoomDeclaration(next), { compareFunctions: true });
   const live = sameZoom ? readLiveZooms(instance) : [];
-  const mode = setOptionMode(zoomed.current && !sameZoom && zoomOmitsEnd(next) ? null : previous?.resolved ?? null, next);
+  const mode = setOptionMode(previous?.resolved ?? null, next, { wasZoomed });
   // A matching series id still merges under replaceMerge. Empty the series before applying the new drawing.
   if ('replaceMerge' in mode) {
     if (previous && tooltipDestinationChanged(previous.resolved, next, defaultHost)) clearTooltip(instance);
     instance.setOption({ series: [] }, { replaceMerge: ['series'], silent: true, lazyUpdate: true });
   }
+  // Consume the snapshot before setOption so a zoom from an updated listener is kept for the next apply.
+  zoomed.current = false;
   if (previous) {
     const dom = live.length > 0 ? instance.getDom() : null;
     const pending = { zooms: live, restored: false };
@@ -290,7 +298,7 @@ function applyOption(
     } finally {
       if (dom) pendingZoom.delete(dom);
     }
-    zoomed.current = pending.restored;
+    zoomed.current = pending.restored || zoomed.current;
   } else {
     // zrender acquires its canvas context during the first draw. Later render errors propagate.
     try {

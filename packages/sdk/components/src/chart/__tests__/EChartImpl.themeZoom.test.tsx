@@ -617,6 +617,85 @@ describe('EChartImpl applies whole options and keeps live zoom (#3607)', () => {
     id, start, end, startValue, endValue,
   }));
 
+  it.each([
+    { removed: 'start', before: { start: 20, end: 90 }, after: { end: 70 }, moved: false },
+    { removed: 'start after a user zoom', before: { start: 20, end: 90 }, after: { end: 70 }, moved: true },
+    {
+      removed: 'rangeMode',
+      before: { start: 20, end: 70, startValue: 5, endValue: 90, rangeMode: ['value', 'value'] },
+      after: { start: 20, end: 70, startValue: 5, endValue: 90 },
+      moved: false,
+    },
+    {
+      removed: 'xAxisId',
+      before: { start: 0, end: 100, xAxisId: 'x2' },
+      after: { start: 0, end: 100 },
+      moved: false,
+    },
+  ])('draws a root zoom like a fresh chart after removing $removed', ({ before, after, moved }) => {
+    const makeOption = (zoom: Record<string, unknown>) => ({
+      ...numericPlot,
+      xAxis: [{ ...numericPlot.xAxis, id: 'x1' }, { ...numericPlot.xAxis, id: 'x2', max: 200 }],
+      dataZoom: [{ id: 'z', type: 'inside', ...zoom }],
+    });
+    const label = 'zoom-removed-key';
+    const { chart, rerender } = mount(makeOption(before), label);
+    if (moved) moveZoom(chart, 'z');
+    const next = makeOption(after);
+
+    rerender(draw(next, label));
+
+    expect(ranges(chart)).toEqual(ranges(freshChart(next, 'fresh-zoom-removed-key')));
+  });
+
+  it('draws omitted zoom ends like a fresh chart when an axis move changes the targets', () => {
+    const makeOption = (gridIndex: number) => ({
+      animation: false,
+      grid: [{ top: 0, height: 60 }, { top: 100, height: 60 }],
+      xAxis: [0, gridIndex, 1].map(grid => ({ type: 'category', data: CATEGORIES, gridIndex: grid })),
+      yAxis: [{ type: 'value', gridIndex: 0 }, { type: 'value', gridIndex: 1 }],
+      series: [
+        { id: 's0', type: 'bar', data: [1, 2, 3], xAxisIndex: 0, yAxisIndex: 0 },
+        { id: 's1', type: 'bar', data: [1, 2, 3], xAxisIndex: 2, yAxisIndex: 1 },
+      ],
+      dataZoom: [
+        { id: 'a', type: 'inside' },
+        { id: 'b', type: 'slider', xAxisIndex: 1, start: 0, end: 100 },
+      ],
+    });
+    const label = 'zoom-axis-move-omitted-ends';
+    const { chart, rerender } = mount(makeOption(1), label);
+    moveZoom(chart, 'a');
+    const next = makeOption(0);
+
+    rerender(draw(next, label));
+
+    expect(ranges(chart)).toEqual(ranges(freshChart(next, 'fresh-zoom-axis-move-omitted-ends')));
+  });
+
+  it('keeps a zoom dispatched from updated on the next equal-declaration apply', () => {
+    const makeOption = (start: number, end: number) => ({
+      ...numericPlot,
+      dataZoom: [{ id: 'z', type: 'inside', start, end }],
+    });
+    const label = 'zoom-during-updated';
+    const { chart, rerender } = mount(makeOption(0, 100), label);
+    const zoomOnUpdated = () => {
+      chart.off('updated', zoomOnUpdated);
+      chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'z', start: 30, end: 60 });
+    };
+    chart.on('updated', zoomOnUpdated);
+    rerender(draw(makeOption(5, 95), label));
+    expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
+
+    const next = makeOption(5, 95);
+    rerender(draw(next, label));
+
+    const fresh = freshChart(next, 'fresh-zoom-during-updated');
+    moveZoom(fresh, 'z');
+    expect(ranges(chart)).toEqual(ranges(fresh));
+  });
+
   it('lets a changed slider formatter reset all linked zooms like a fresh chart', () => {
     const makeOption = (labelFormatter: () => string) => ({
       ...numericPlot,
