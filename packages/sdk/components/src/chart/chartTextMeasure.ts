@@ -53,17 +53,23 @@ function subscribe(listener: () => void) {
       let disposed = false;
       const loadingDone = () => countArrival(fonts, 'loadingdone');
       fonts.addEventListener?.('loadingdone', loadingDone);
-      if (counted?.fonts === fonts) {
-        // Catch an uncounted arrival before the subscribing chart's first draw (#3658).
-        countArrival(fonts, 'subscribe');
-      } else {
-        counted = readFontState(fonts);
-        if (fonts.status === 'loaded') {
-          // Fonts may have settled between the first measurement and this subscription.
-          const initialGeneration = generation;
-          void fonts.ready?.then(() => { if (!disposed && initialGeneration === generation) fontsChanged(); });
+      if (counted?.fonts !== fonts) {
+        if (typeof fonts.forEach === 'function') {
+          // A set that lists its faces starts from none counted: faces already loaded count once, below, before this chart's
+          // first draw. One comparison (`countArrival`) decides every later signal, so each arrival counts once in any order.
+          counted = { fonts, status: fonts.status, faces: new Set() };
+        } else {
+          // A set that lists no faces (test doubles) keeps the readiness signal: fonts may have settled between the first
+          // measurement and this subscription. It cannot tell a replayed subscription from a new one.
+          counted = readFontState(fonts);
+          if (fonts.status === 'loaded') {
+            const initialGeneration = generation;
+            void fonts.ready?.then(() => { if (!disposed && initialGeneration === generation) fontsChanged(); });
+          }
         }
       }
+      // Catch an uncounted arrival before the subscribing chart's first draw (#3658).
+      countArrival(fonts, 'subscribe');
       stopWatching = () => {
         disposed = true;
         fonts.removeEventListener?.('loadingdone', loadingDone);

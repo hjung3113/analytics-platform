@@ -114,10 +114,11 @@ it('counts a missed arrival only once when loadingdone follows resubscription', 
   expect(getChartFontGeneration() - before).toBe(1);
 });
 
-it('counts first-watch readiness only once when loadingdone follows ready', async () => {
+it('counts a set already loaded at its first watch once, at the subscription, whatever signals follow', async () => {
   const fonts = installListedFonts('loaded');
   const before = getChartFontGeneration();
   fonts.subscribe();
+  expect(getChartFontGeneration() - before).toBe(1);
   await act(async () => { await document.fonts.ready; });
   expect(getChartFontGeneration() - before).toBe(1);
 
@@ -134,4 +135,27 @@ it('counts a newly loaded face on loadingdone even if the set stays loaded', asy
 
   fonts.loadingDone();
   expect(getChartFontGeneration() - before).toBe(1);
+});
+
+it('counts a loaded set once when its first subscription is replayed before ready and loadingdone (StrictMode)', async () => {
+  const fonts = installListedFonts('loaded');
+  const before = getChartFontGeneration();
+  const first = fonts.subscribe();
+  expect(getChartFontGeneration() - before).toBe(1);
+  first.unmount();
+  fonts.subscribe();
+  expect(getChartFontGeneration() - before).toBe(1);
+
+  await act(async () => { await document.fonts.ready; });
+  fonts.loadingDone();
+  expect(getChartFontGeneration() - before).toBe(1);
+});
+
+it('counts nothing for a listing set without a loaded face, also after ready', async () => {
+  const fonts = installListedFonts('loaded');
+  fonts.faces.splice(0);
+  const before = getChartFontGeneration();
+  fonts.subscribe();
+  await act(async () => { await document.fonts.ready; });
+  expect(getChartFontGeneration() - before).toBe(0);
 });
