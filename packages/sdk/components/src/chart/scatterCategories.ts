@@ -195,6 +195,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   });
   return {
     ...base, rows, headers, csvHeaders, tableValues, csvValues, legend,
+    wrapColumns: statuses.length ? [headers.length - 1] : undefined,
     // Per-point detail lives in rows (keyboard table, point selector, selection summary); the visible summary stays an aggregate.
     summary: [summary, ...statuses.map(status => `${statusGlyph(status)} ${status.label}: ${points.filter(point => point.status && statusKey(point.status) === statusKey(status)).length}`)].join(' · '),
     seriesKeys: [...base.seriesKeys, ...statusOutlines.map(() => []), ...(groups ? [[]] : []), ...(separateBoundLines ? [[]] : [])],

@@ -1,4 +1,4 @@
-import { type Page } from '@playwright/test';
+import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, query, queryBar, signInAs } from './support';
 
@@ -686,4 +686,57 @@ test.describe('HW Time workspace layout — stack track gaps (#3531)', () => {
       await evidence(page, testInfo, `workspace-stack-track-gaps-${count}-rows`);
     });
   }
+});
+
+// #3655: «표로 보기» follows the SDK table primitives' narrow-width rule (cell spacing, one line per cell, sideways
+// scroll), so cell texts do not touch in a ~270px panel with the detail drawer open.
+test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
+  const MIN_CELL_GAP_PX = 8;
+  const MAX_LINE_HEIGHT_PX = 24;
+  const FIRST_ROWS = 3;
+  const SAME_LINE_PX = 4;
+  const NARROW_PANEL_PX = 320;
+  const centre = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
+  type Box = { left: number; right: number; top: number; bottom: number };
+  type RowBoxes = { texts: Box[]; controls: Box[] };
+  // Per data row: the text box of each cell, and the boxes of the selection controls in the last cell.
+  const measure = (rows: Locator) => rows.evaluateAll((trs): RowBoxes[] => trs.map(tr => {
+    const box = (node: Node) => { const range = document.createRange(); range.selectNodeContents(node); const rect = range.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; };
+    const cells = Array.from(tr.querySelectorAll('td'));
+    // Controls differ in height (checkbox vs. toolbar button), so they are compared by their element boxes' centres.
+    const controls = Array.from(cells.at(-1)!.querySelectorAll('button, [role="checkbox"]')).filter((el, _, all) => !all.some(other => other !== el && other.contains(el))).map(el => { const rect = el.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; });
+    return { texts: cells.slice(0, -1).map(box), controls };
+  }));
+
+  test('keeps neighbouring cell texts apart and the selection controls on one line', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'engineer');
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=heatmap&pins=table&focus=PHOTO0103`);
+    const heat = panel(page, 'heatmap');
+    const table = heat.getByRole('table');
+    // The heatmap shares a dock group with other panels; its tab is not the selected one on entry.
+    await workspace(page).getByRole('tab', { name: /^설비 × Module 히트맵/ }).click();
+    await heat.getByRole('button', { name: '표로 보기', exact: true }).click();
+    await expect(table.locator('tbody tr').nth(FIRST_ROWS - 1)).toBeAttached();
+    // Reproduction conditions first: the detail drawer is open and the table sits in a narrow panel (~270px).
+    const scroller = table.locator('..');
+    await expect(page.getByRole('complementary', { name: '상세 패널' }).getByRole('dialog')).toBeVisible();
+    await expect.poll(() => scroller.evaluate(el => el.clientWidth)).toBeLessThanOrEqual(NARROW_PANEL_PX);
+
+    const problems = await measure(table.locator(`tbody tr:nth-child(-n+${FIRST_ROWS})`)).then((rows: RowBoxes[]) => rows.flatMap(({ texts }, index) => [
+      ...texts.slice(1).flatMap((text, i) => text.left - texts[i].right < MIN_CELL_GAP_PX ? [`row ${index}: cells ${i} and ${i + 1} touch`] : []),
+      ...texts.filter(box => box.bottom - box.top > MAX_LINE_HEIGHT_PX).map(() => `row ${index}: a cell wraps`),
+    ]));
+    expect(problems).toEqual([]);
+    // Instead of wrapping, the table scrolls sideways in the narrow panel.
+    expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+
+    // The alignment is judged on a row that has both controls (an observed cell); none found fails the test instead of skipping.
+    const both = table.getByRole('row').filter({ has: page.getByRole('checkbox') }).filter({ has: page.getByRole('button', { name: '상세', exact: true }) }).first();
+    await expect(both).toBeVisible();
+    const [{ controls }] = await measure(both);
+    expect(controls).toHaveLength(2);
+    expect(Math.abs(centre(controls[0]!) - centre(controls[1]!))).toBeLessThanOrEqual(SAME_LINE_PX);
+    await evidence(page, testInfo, 'narrow-heatmap-table-spacing');
+  });
 });
