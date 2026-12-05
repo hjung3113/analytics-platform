@@ -189,8 +189,9 @@ it('keeps heatmap detail when its catalog panel is removed', async () => {
   fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '설비 × Module 히트맵' }));
   await openHeatmapDetail();
   await drawer('PHOTO0103');
+  expect(screen.getByRole('region', { name: 'panel heatmap' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'remove heatmap' }));
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'remove heatmap' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'panel heatmap' })).toBeNull());
   expect(screen.getByRole('dialog', { name: /PHOTO0103/ })).toBeTruthy();
   expect(page().get('focus')).toBe('PHOTO0103');
   expect(page().get('row')).toBe('PHOTO0103 · PM1');
