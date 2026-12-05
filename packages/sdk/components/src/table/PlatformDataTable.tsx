@@ -1,5 +1,5 @@
 import { useCompactPageDensity } from '../pageDensity';
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type ReactNode } from 'react';
 import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState, type Header } from '@tanstack/react-table';
 import type { VirtualRowsHandle } from './VirtualRows';
 import { CellSelection, TableBody, type CellTabStops } from './TableBody';
@@ -15,8 +15,9 @@ import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKe
 import { Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, shortcutLabel } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { toColumnDef, toGroupedColumnDefs } from './columnDef';
-import { columnMinWidth, uniformBadgeColumns } from './columnPresentation';
-import { columnGroupBasis, columnGroupErrors, columnGroupGrowthShares, displayedUnits, displayedWidth, effectiveColumnGroups, type StoredColumnGroups } from './columnGroups';
+import { uniformBadgeColumns } from './columnPresentation';
+import { DEFAULT_COLUMN_WIDTH, MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH, renderedWidth, defaultColumnWidth } from './columnSizing';
+import { columnGroupBasis, columnGroupErrors, displayedUnits, displayedWidth, effectiveColumnGroups, type StoredColumnGroups } from './columnGroups';
 import { materializeColumnGroups, setColumnGroupWidth } from './columnGroupEdits';
 import { useColumnGroupEditor, useColumnGroupResize } from './ColumnGroupEditor';
 import { columnGroupModel, useColumnGroupLayout } from './useColumnGroupLayout';
@@ -25,7 +26,9 @@ import { useCommittedElementSize, useElementSize } from '../state/useElementSize
 import { OutcomeContent } from '../StateView';
 import { useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
-import { ACTION_PIN_MIN_SCROLL, useTableFit } from './tableFit';
+import { useTableFit } from './tableFit';
+import { ACTION_COLUMN_WIDTH, SCROLL_EDGE_TOLERANCE, actionColumnMode } from './actionColumnMode';
+import { useToolbarBand } from './toolbarBand';
 import { exportItemName, exportTarget, FORMAT_LABEL, type ExportScopeKind } from './tableMessages';
 import { groupedOrder, groupedPins } from './columnOrder';
 import { useColumnPreferences } from './useColumnPreferences';
@@ -137,37 +140,7 @@ export type PlatformColumn<T> = {
    */
   subtotal?: boolean;
 };
-/** The trust button's own inline padding (px-2 × 2) and the status line's flex gap (gap-x-2): the probe measures content only. */
-const TRUST_BUTTON_PADDING = 16;
-const STATUS_GAP = 8;
-/** The filter block's flex-basis on the result line (`basis-80` = 20rem); it shares the row with count and trust until the row wraps. */
-const FILTER_BASIS = 320;
-/** #2310: with a lead (title, search) in the band the filter line reserves the pinned buttons' room; more chips wrap inside the band. */
-const FILTER_BASIS_LEAD = 160;
-/** #2310: the one-band fit reserves fixed room for the result count (「1,234건 · 12/62 페이지」 is about 115px; a longer count wraps inside the band) and
- * the collapsed trust summary (dot, short status, 자세히; about 150px in Korean) instead of measuring them, so loading and paging never
- * switch the band and remount an open filter editor. */
-const COUNT_RESERVE = 120;
-const TRUST_SUMMARY_RESERVE = 160;
-const ACTION_COLUMN_WIDTH = 128;
-/** Icon-only action column: two 32px icon buttons and a 4px gap fit with `px-0`. */
-const COMPACT_ACTION_WIDTH = 72;
-/** A table narrower than this (a detail drawer beside it) takes the compact action column when columns are scrolled off anyway, so the freed 56px shows more data. */
-const NARROW_TABLE_WIDTH = 800;
-const PIN_EDGE_FADE_WIDTH = 20; // FADE_BASE uses w-5.
-const SCROLL_EDGE_TOLERANCE = 1;
-const DEFAULT_COLUMN_WIDTH = 150;
-const MIN_COLUMN_WIDTH = 60;
-const MAX_COLUMN_WIDTH = 600;
 const SELECT_COLUMN_SIZE = 40;
-/** The width the engine renders for a declared size: `defaultColumn` min/max apply to every column, `_select` included (40 → 60). */
-const renderedWidth = (size: number) => Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, size));
-
-function defaultColumnWidth<T>(column: PlatformColumn<T>, tableSize: TableSize) {
-  const widthScale = TABLE_SIZE_STEPS[tableSize].widthScale;
-  return renderedWidth(Math.max(columnMinWidth(column, tableSize) ?? MIN_COLUMN_WIDTH,
-    Math.round((column.size ?? DEFAULT_COLUMN_WIDTH) * widthScale)));
-}
 /** Keyboard focus ring only (ADR-0023): the feature-ui item focus tint is not distinguishable on the popover surface, so the menu keeps an inset ring — never clipped by the content's `overflow-hidden`, and it stays on top of the shared focus background. */
 const exportItemClass = 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring';
 export type TableUrlState = {
@@ -394,16 +367,16 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const probe = useCommittedElementSize();
   // Right-pinned column fade: only while the row area overflows horizontally and is not scrolled to its end.
   const [fade, setFade] = useState({ left: false, right: false });
-  const lastFade = useRef(fade);
-  const updateFade = useCallback(() => {
+  const updateFade = useCallback((committed?: typeof fade) => {
     const node = viewport.current;
     if (!node) return;
     const next = { left: node.scrollLeft > SCROLL_EDGE_TOLERANCE, right: node.scrollWidth - node.clientWidth - node.scrollLeft > SCROLL_EDGE_TOLERANCE };
-    if (lastFade.current.left === next.left && lastFade.current.right === next.right) return;
-    lastFade.current = next;
-    setFade(next);
+    const matches = (value: typeof fade) => value.left === next.left && value.right === next.right;
+    // A layout effect already sees the committed value. Avoid scheduling an empty nested update.
+    if (committed && matches(committed)) return;
+    setFade(previous => matches(previous) ? previous : next);
   }, []);
-  useLayoutEffect(updateFade);
+  useLayoutEffect(() => { updateFade(fade); });
   const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
   const hasOutputs = outputColumns.length > 0;
   const grid = !!p.onSelectCell || hasOutputs;
@@ -416,16 +389,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const declaredFilterFields = useMemo(() => resolveFilterFields(p.columns, p.filterFields, lang), [p.columns, p.filterFields, lang]);
   const columnFilters = useColumnFilters(view, declaredFilterFields);
   const droppedNote = useDroppedNote(declaredFilterFields, columnFilters.filters, columnFilters.apply);
-  // Merged fit must not depend on the shown summary's intrinsic width: measure the whole band and the controls separately.
-  // Reserve the existing 320px filter basis when count + description fit beside it; otherwise the right-hand group wraps.
-  const descriptionWidth = p.subtitle && alwaysMerge ? 24 + STATUS_GAP : 0;
-  // Page controls share the left of the merged band with the filters: their measured width leaves the band before the filter basis is reserved.
-  const pageControlsWidth = !p.pageControls ? 0 : pageControls.width === null ? null : pageControls.width + STATUS_GAP;
-  // The lead (title ⓘ + quick search) is measured at its own width the same way (#2310).
-  const leadWidth = !hasLead ? 0 : lead.width === null ? null : lead.width + STATUS_GAP;
-  const beforeFilters = pageControlsWidth === null || leadWidth === null ? null : pageControlsWidth + leadWidth;
-  const mergedWidth = toolbar.width === null || toolbarControls.width === null || beforeFilters === null ? null : toolbar.width - toolbarControls.width - STATUS_GAP - beforeFilters;
-  // The merged band's left group (lead + page controls + filters) reserves its measured lead plus the filter basis beside the controls.
   // #556d: one group column (a groupable column of this table), collapse state keyed by group key. A group change returns to page 1 and
   // expands every group; the selection is kept (it is by row id, and sorting/grouping do not change the result set).
   const groupColumns = useMemo(() => p.columns.filter(c => c.groupable), [p.columns]);
@@ -457,26 +420,14 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     const choices = p.columns.find(column => column.id === field.id)?.filterChoices;
     return choices ? { ...field, choices: choices(data.rows) } : field;
   }), [declaredFilterFields, p.columns, data.rows]);
-  const filterBasis = hasLead ? FILTER_BASIS_LEAD : FILTER_BASIS;
-  const mergedShared = mergedWidth === null ? null : mergedWidth - filterBasis - STATUS_GAP;
-  // Only widths that hold while rows load or pages turn decide the band (toolbar, controls, lead, page controls); the count and trust get fixed room.
-  const fitsOneBand = mergedWidth === null || (filterFields.length > 0 ? mergedShared! : mergedWidth) >= COUNT_RESERVE + descriptionWidth + STATUS_GAP + TRUST_SUMMARY_RESERVE;
-  // Switching bands moves the filter and result lines to another parent, which remounts them: while a popover anchored there is open
-  // (a filter editor with its draft, + 필터, the trust details) the band holds, and the measured choice applies when it closes.
-  const anchoredOpen = useAnchoredOverlayOpen(section, canMerge && !alwaysMerge);
-  const heldBand = useRef<boolean | null>(null);
-  const measuredMerge = alwaysMerge || (canMerge && fitsOneBand);
-  const mergeToolbar = anchoredOpen && heldBand.current !== null ? heldBand.current : measuredMerge;
-  useEffect(() => { heldBand.current = mergeToolbar; });
-  const leftBasis = mergeToolbar && beforeFilters !== null && beforeFilters > 0 ? { '--ap-table-left-basis': `${(filterFields.length > 0 ? filterBasis : -STATUS_GAP) + beforeFilters}px` } as CSSProperties : undefined;
-  const mergedRoom = filterFields.length > 0 && mergedShared !== null && mergedShared >= (countSpan.width ?? 0) + descriptionWidth ? mergedShared : mergedWidth;
-  // With separate filters the right-hand blocks get what the filter block (basis 320) leaves; when even the count does not fit beside it, the row wraps and they have the whole line.
-  const sharedWidth = statusLine.width === null ? null : statusLine.width - FILTER_BASIS - STATUS_GAP;
-  const trustRoom = mergeToolbar ? (mergedRoom === null ? null : mergedRoom - descriptionWidth) : statusLine.width === null || filterFields.length === 0 || sharedWidth === null || sharedWidth < (countSpan.width ?? 0) ? statusLine.width : sharedWidth;
   const refreshing = loading && shown !== null;
-  const probeWidth = shown?.trust ? probe.width : null;
-  const statusNarrow = trustRoom !== null && trustRoom > 0 && probeWidth !== null && probeWidth > 0
-    && probeWidth + TRUST_BUTTON_PADDING + (countSpan.width ? countSpan.width + STATUS_GAP : 0) + (refreshing && refreshSpan.width ? refreshSpan.width + STATUS_GAP : 0) > trustRoom;
+  const { mergeToolbar, leftBasis, statusNarrow } = useToolbarBand(section, {
+    toolbar: toolbar.width, controls: toolbarControls.width, pageControls: pageControls.width, lead: lead.width,
+    count: countSpan.width, status: statusLine.width, probe: shown?.trust ? probe.width : null, refresh: refreshSpan.width,
+  }, {
+    canMerge, alwaysMerge, hasLead, hasPageControls: !!p.pageControls, hasSubtitle: !!p.subtitle,
+    hasFilters: filterFields.length > 0, refreshing,
+  });
   // The table's result joins the page's OutcomeScope like a QueryView does; the toolbar <h2> already names it, so the grouped state hides the name line (§306).
   const { grouped: groupedOutcome, bannerId: outcomeBannerId } = useSharedOutcomeNotice(shown, retry, p.ariaLabel, loading ? (shown ? 'refreshing' : 'loading') : 'done');
   const selectionState = useTableSelection<T>({ enabled: selectable, selectAllResults: !!p.selectAllResults, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok' }, tableContext.selection);
@@ -502,9 +453,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     for (const error of columnGroupErrors(props.columns, props.columnGroups)) console.error(`[PlatformDataTable] ${error}`);
   }, [props.columns, props.columnGroups]);
   const columnPrefsId = useId();
-  // ADR-0037: the action column is pinned right whenever the scrollport keeps room beside the user's left pins; narrower
-  // it scrolls with the rest so pinned regions never overlap. Never user-pinnable, never stored (`_action` stays out of preferences).
-  // One width model for the fit estimates: the stored or declared size, clamped to what the table renders.
+  // Compute the action mode from declared widths before creating the engine's action column.
   const columnWidth = (column: PlatformColumn<T>) => {
     const saved = inWidthGroup(column.id) ? undefined : preferences.sizing[column.id];
     return saved === undefined ? defaultColumnWidth(column, tableSize) : renderedWidth(saved);
@@ -513,38 +462,19 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     const column = declarations.get(id);
     return column && visibility[id] !== false ? [column] : [];
   });
-  const leftPinnedWidth = displayedWidth(pinnedIds.flatMap(id => visibleDataColumns.filter(c => c.id === id)), c => c.columnGroup, columnWidth, groupWidth);
-  // When only the compact (72px, icon-only) form fits beside the left pins it stays pinned; narrower still it unpins in the normal form.
-  const fitsFull = fit.width === null || fit.width === 0 || fit.width >= leftPinnedWidth + ACTION_COLUMN_WIDTH + ACTION_PIN_MIN_SCROLL;
-  // Narrow table with columns scrolled off by more than a whole action column: the 56px saved by the compact form is worth more as data.
+  const pinnedColumns = pinnedIds.flatMap(id => visibleDataColumns.filter(c => c.id === id));
   const selectionWidth = selectable ? renderedWidth(SELECT_COLUMN_SIZE) : 0;
-  const dataColumnsWidth = selectionWidth + displayedWidth(visibleDataColumns, c => c.columnGroup, columnWidth, groupWidth);
-  const narrowScrolling = fit.width !== null && fit.width > 0 && fit.width < NARROW_TABLE_WIDTH && dataColumnsWidth > fit.width + ACTION_COLUMN_WIDTH;
-  // Keep a whole column clear of the pinned edge and fade at the initial scroll position when compacting makes it fit.
-  const viewportWidth = fit.width ?? 0;
-  const clearEdge = (actionWidth: number) => {
-    const pinStart = viewportWidth - actionWidth;
-    return dataColumnsWidth - pinStart > SCROLL_EDGE_TOLERANCE ? pinStart - PIN_EDGE_FADE_WIDTH : pinStart;
-  };
-  const fullEdge = clearEdge(ACTION_COLUMN_WIDTH);
-  const compactEdge = clearEdge(COMPACT_ACTION_WIDTH);
-  let unitStart = selectionWidth + leftPinnedWidth;
-  const revealsColumn = !!p.rowAction && fitsFull && viewportWidth > NARROW_TABLE_WIDTH && dataColumnsWidth > fullEdge &&
-    displayedUnits(visibleDataColumns.filter(c => !pinnedIds.includes(c.id)), c => inWidthGroup(c.id) ? c.columnGroup : undefined).some(unit => {
-      const clipWidth = unit.kind === 'group' ? groupWidth(unit.id) : undefined;
-      const leafWidths = unit.leaves.map(columnWidth);
-      const growth = clipWidth === undefined ? [] : columnGroupGrowthShares(clipWidth, leafWidths);
-      const unitEnd = unitStart + (clipWidth ?? leafWidths.reduce((sum, width) => sum + width, 0));
-      let leafEnd = unitStart;
-      unitStart = unitEnd;
-      return leafWidths.some((width, index) => {
-        leafEnd += width + (growth[index] ?? 0);
-        return leafEnd <= unitEnd && leafEnd > fullEdge && leafEnd <= compactEdge;
-      });
-    });
-  const actionCompact = !!p.rowAction && (fitsFull ? narrowScrolling || revealsColumn : fit.width !== null && fit.width >= leftPinnedWidth + COMPACT_ACTION_WIDTH + ACTION_PIN_MIN_SCROLL);
-  const actionPinned = !!p.rowAction && (fitsFull || actionCompact);
-  const actionWidth = actionCompact ? COMPACT_ACTION_WIDTH : ACTION_COLUMN_WIDTH;
+  const actionMode = p.rowAction ? actionColumnMode({
+    viewport: fit.width,
+    selection: selectionWidth,
+    leftPinned: displayedWidth(pinnedColumns, c => c.columnGroup, columnWidth, groupWidth),
+    data: selectionWidth + displayedWidth(visibleDataColumns, c => c.columnGroup, columnWidth, groupWidth),
+    center: () => displayedUnits(visibleDataColumns.filter(c => !pinnedIds.includes(c.id)), c => inWidthGroup(c.id) ? c.columnGroup : undefined)
+      .map(unit => ({ clipWidth: unit.kind === 'group' ? groupWidth(unit.id) : undefined, leafWidths: unit.leaves.map(columnWidth) })),
+  }) : undefined;
+  const actionCompact = actionMode?.compact ?? false;
+  const actionPinned = actionMode?.pinned ?? false;
+  const actionWidth = actionMode?.width ?? ACTION_COLUMN_WIDTH;
   // #556a: `order` is the single order source; the pins only say which columns are pinned and are laid out by it.
   const pinningState: ColumnPinningState = { left: pinnedIds, right: actionPinned ? ['_action'] : [] };
   // The data and selection definitions do not depend on the action width: a band crossing must keep their cell functions (and the DOM they render).
@@ -818,8 +748,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       columnsOutside={columnsOutside} renderToolbar={columnsPopover => !p.pageOwnedToolbar && (
       <div ref={toolbar.ref} data-table-toolbar className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', embedded ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}>
       {/* With page controls the merged left group wraps: the filters (basis 320) drop under the controls instead of shrinking to nothing. */}
-      <div className={cn('flex min-w-0 flex-1 items-center gap-2', mergeToolbar && (p.pageControls || hasLead) && 'flex-wrap', mergeToolbar && (leftBasis ? 'basis-(--ap-table-left-basis)' : filterFields.length > 0 ? 'basis-80' : !p.pageControls && !hasLead && 'sr-only'))}
-        style={mergeToolbar ? leftBasis : undefined}>
+      <div className={cn('flex min-w-0 flex-1 items-center gap-2', mergeToolbar && (p.pageControls || hasLead) && 'flex-wrap', mergeToolbar && (leftBasis !== null ? 'basis-(--ap-table-left-basis)' : filterFields.length > 0 ? 'basis-80' : !p.pageControls && !hasLead && 'sr-only'))}
+        style={leftBasis === null ? undefined : { '--ap-table-left-basis': `${leftBasis}px` } as CSSProperties}>
         {/* The lead keeps one shape (title ⓘ, fixed-width search) in both layouts so its measured width does not depend on the band choice. */}
         {hasLead
           ? <div ref={lead.ref} data-table-lead className="flex min-w-0 max-w-full shrink-0 items-center gap-2">
@@ -898,21 +828,4 @@ export function parseTableSort(raw: string | null, allowed: readonly string[]): 
 export function encodeTableSort(sorting: PageSort[]): string | null {
   const s = sorting[0];
   return s ? `${s.id}:${s.desc ? 'desc' : 'asc'}` : null;
-}
-
-const ANCHORED_OVERLAY = '[data-table-toolbar] [aria-expanded="true"], [data-table-status-line] [aria-expanded="true"]';
-
-/** #2310: whether a popover or menu anchored in the toolbar or result line is open (its trigger has `aria-expanded="true"`). */
-function useAnchoredOverlayOpen(section: RefObject<HTMLElement | null>, enabled: boolean) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const root = section.current;
-    if (!enabled || !root) { setOpen(false); return; }
-    const read = () => setOpen(root.querySelector(ANCHORED_OVERLAY) !== null);
-    const observer = new MutationObserver(read);
-    observer.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-expanded'] });
-    read();
-    return () => observer.disconnect();
-  }, [section, enabled]);
-  return open;
 }

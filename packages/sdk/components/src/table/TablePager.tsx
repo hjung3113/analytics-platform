@@ -58,7 +58,7 @@ export function useTablePager({ viewport, section, loading, success, shown, effe
     const target = opposite && !opposite.disabled ? opposite : retryButton ?? section.current;
     target?.focus();
     // groupedOutcome: joining or leaving a group swaps the state message (and its retry button) without any other change here (#1175).
-  }, [loading, previousDisabled, nextDisabled, shown, success, groupedOutcome, outcomeBannerId]);
+  }, [loading, previousDisabled, nextDisabled, shown, success, groupedOutcome, outcomeBannerId, section, viewport]);
 
   return {
     previousButton, nextButton, previousDisabled, nextDisabled,
