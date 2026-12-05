@@ -93,7 +93,7 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
     });
     return () => { live = false; };
   }, [controller, preferenceKey]);
-  // Writes follow user changes only (#823): nothing on mount; a width drag (`columnResizeMode: 'onChange'` reports every move) is written
+  // Writes follow user changes only (#823): nothing on mount; a column width drag reports every move and is written
   // 300 ms after its last change, or on pagehide/unmount; visibility, pin and reset are written at once. Memory-only when storage refuses.
   // The pending write remembers the controller (account generation) it was made under; a later generation never receives it.
   const pending = useRef<{ key: string; value: Preferences; controller: PreferenceController | null; mode: 'now' | 'later' } | null>(null);

@@ -1,3 +1,4 @@
+import type { Column } from '@tanstack/react-table';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { PlatformColumn } from './PlatformDataTable';
 import { columnKind, columnValue } from './columnPresentation';
@@ -37,4 +38,9 @@ export function toGroupedColumnDefs<T>(columns: PlatformColumn<T>[], labels: Col
     });
   };
   return build(columns, 0);
+}
+
+export function columnName<T>(column: Column<T>) {
+  return (column.columnDef.meta as { label?: string } | undefined)?.label
+    ?? (typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id);
 }

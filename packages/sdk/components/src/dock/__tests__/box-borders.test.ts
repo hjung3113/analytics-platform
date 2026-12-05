@@ -18,7 +18,7 @@ it('uses thin scrollbars on the rounded dock panel body', () => {
 
 it.each([
   '../../drawer/DetailDrawer.tsx',
-  '../../table/PlatformDataTable.tsx',
+  '../../table/TableBody.tsx',
   '../../inspector/Inspector.tsx',
   '../../saved-view/ViewSelector.tsx',
   '../../saved-view/ViewManagement.tsx',

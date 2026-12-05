@@ -99,17 +99,20 @@ export function useTableFit(section: { current: HTMLElement | null }, viewportPr
 } {
   const viewport = useRef<HTMLDivElement | null>(null);
   const [fit, setFit] = useState<Fit | null>(null);
-  const lastFit = useRef(fit);
   const viewportRef = useCallback((next: HTMLDivElement | null) => { viewport.current = next; }, []);
   useLayoutEffect(() => {
     const node = viewport.current;
     if (!viewportPresent || !node) return;
     // Measure here (effect/observer), never inside the state updater: React may run updaters during render.
+    // Resize and mutation observers can deliver the same geometry in separate callbacks.
+    // Drop duplicates here, since scheduling a no-op after another update can still run a commit.
+    let observed: Fit | null = null;
     const update = () => {
       const next = measure(node);
-      if (lastFit.current?.cap === next.cap && lastFit.current.width === next.width) return;
-      lastFit.current = next;
-      setFit(next);
+      const matches = (value: Fit | null) => value?.cap === next.cap && value.width === next.width;
+      if (matches(observed)) return;
+      observed = next;
+      setFit(previous => matches(previous) ? previous : next);
     };
     const boundary = node.closest('[data-platform-page-content]') ?? scrollContainerOf(node) ?? document.body;
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
