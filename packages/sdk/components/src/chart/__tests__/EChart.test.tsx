@@ -1,7 +1,6 @@
-import { useEffect, type ReactElement } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ECharts } from 'echarts/core';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { AnalysisChartFrame, type ChartSeries } from '../AnalysisChartFrame';
@@ -10,31 +9,18 @@ import { chartAxisTextStyle, chartMarkFontSize } from '../chartMarks';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
 
-// Regression test for the #48 P1 finding: the echarts-dependent implementation is code-split,
-// so the chart instance can appear after the parent already handled a Brush click. This mocks
-// the '../EChartImpl' chunk import with a delayed resolution.
-type FakeInstance = { dispatchAction: Mock; setOption: Mock; on: Mock; off: Mock; resize: Mock; dispose: Mock; getWidth: Mock };
-const implState = vi.hoisted(() => ({
-  delayMs: 0,
-  instances: [] as FakeInstance[],
-}));
+// Delay the actual chunk so the Brush click happens before ECharts initializes (#48).
+await vi.hoisted(async () => (await import('../../testing-engines')).mockEchartsCanvas());
+const { default: EChartImpl } = await vi.importActual<typeof import('../EChartImpl')>('../EChartImpl');
+const implState = { delayMs: 0, instances: [] as ECharts[] };
 
-vi.mock('../EChartImpl', () => {
-  // new Promise form: @ap/tsconfig base lib is ES2022, so Promise.withResolvers is unavailable.
-  return new Promise<{ default: (props: EChartProps) => ReactElement }>(resolve => setTimeout(() => resolve({ default: MockImpl }), implState.delayMs));
+vi.mock('../EChartImpl', async () => {
+  await new Promise<void>(resolve => setTimeout(resolve, implState.delayMs));
+  const Chart = (props: EChartProps) => <div data-testid="chart-plot">
+    <EChartImpl {...props} onReady={instance => { implState.instances.push(instance); props.onReady?.(instance); }} />
+  </div>;
+  return { default: Chart };
 });
-
-/** Stand-in for the real EChartImpl: creates a fake echarts instance and reports it via onReady. */
-function MockImpl(props: EChartProps) {
-  useEffect(() => {
-    const instance: FakeInstance = { dispatchAction: vi.fn(), setOption: vi.fn(), on: vi.fn(), off: vi.fn(), resize: vi.fn(), dispose: vi.fn(), getWidth: vi.fn(() => 640) };
-    implState.instances.push(instance);
-    props.onReady?.(instance as unknown as ECharts);
-    return () => { instance.dispose(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the mock creates one instance on mount, like the real chart
-  }, []);
-  return <div data-testid="chart-plot" role="img" aria-label={props.ariaLabel} style={{ height: props.height, width: '100%' }} />;
-}
 
 afterEach(() => {
   cleanup();

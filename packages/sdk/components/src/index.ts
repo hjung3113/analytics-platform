@@ -32,7 +32,7 @@ export { EChart } from './chart/EChart';
 /** @deprecated use '@ap/components/host'; removed next SDK minor */
 export { token } from './chart/EChart';
 /** @deprecated use '@ap/components/host'; removed next SDK minor */
-export { type EChartProps } from './chart/EChart';
+export { type BrushCursor, type EChartProps } from './chart/EChart';
 export * from './filters/PageFilterBar';
 export { FilterLine, type FilterLineProps } from './filters/FilterLine';
 export { AnalysisSelectionChipZone, type AnalysisSelectionChipZoneFit } from './filters/AnalysisSelectionChipZone';

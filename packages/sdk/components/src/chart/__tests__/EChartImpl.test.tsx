@@ -7,7 +7,7 @@ import EChartImpl from '../EChartImpl';
 type EChartsModule = typeof EChartsCore;
 
 // The real EChartImpl runs, but the echarts instance is fake: init is mocked, setOption calls are recorded.
-const state = vi.hoisted(() => ({ setOption: vi.fn(), width: 640 }));
+const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), width: 640 }));
 
 vi.mock('echarts/core', async importOriginal => {
   const actual = await importOriginal<EChartsModule>();
@@ -15,7 +15,7 @@ vi.mock('echarts/core', async importOriginal => {
     ...actual,
     init: vi.fn(() => ({
       setOption: state.setOption,
-      on: vi.fn(), off: vi.fn(), resize: vi.fn(), dispose: vi.fn(), dispatchAction: vi.fn(), getWidth: () => state.width,
+      on: vi.fn(), off: vi.fn(), resize: vi.fn(), dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width,
     })),
   };
 });
@@ -36,8 +36,50 @@ const option: EChartsCore.EChartsCoreOption = {
   ],
 };
 
-beforeEach(() => { state.setOption.mockClear(); });
+beforeEach(() => { state.setOption.mockClear(); state.dispatchAction.mockClear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe('EChartImpl brush cursor', () => {
+  const cursor = { brushType: 'lineX', brushMode: 'single' } as const;
+  const action = { type: 'takeGlobalCursor', key: 'brush', brushOption: cursor };
+
+  it('takes the cursor after the first draw', () => {
+    render(<EChartImpl option={option} ariaLabel="plot" brushCursor={cursor} />);
+    expect(state.setOption).toHaveBeenCalledWith(expect.any(Object), { notMerge: true });
+    expect(state.dispatchAction).toHaveBeenCalledExactlyOnceWith(action);
+    expect(state.setOption).toHaveBeenCalledBefore(state.dispatchAction);
+  });
+
+  it('re-arms the cursor after a notMerge replacement with the same cursor', () => {
+    const { rerender } = render(<EChartImpl option={option} ariaLabel="plot" brushCursor={cursor} />);
+    state.setOption.mockClear();
+    state.dispatchAction.mockClear();
+
+    rerender(<EChartImpl option={{ ...option, series: [] }} ariaLabel="plot" brushCursor={cursor} />);
+    expect(state.setOption).toHaveBeenCalledWith(expect.any(Object), { notMerge: true });
+    expect(state.dispatchAction).toHaveBeenCalledExactlyOnceWith(action);
+    expect(state.setOption).toHaveBeenCalledBefore(state.dispatchAction);
+  });
+
+  it('takes a changed cursor without reapplying the option', () => {
+    const { rerender } = render(<EChartImpl option={option} ariaLabel="plot" />);
+    expect(state.dispatchAction).not.toHaveBeenCalled();
+    rerender(<EChartImpl option={option} ariaLabel="plot" brushCursor={{ ...cursor, silent: true }} />);
+    expect(state.dispatchAction).toHaveBeenCalledExactlyOnceWith(action, { silent: true });
+    rerender(<EChartImpl option={option} ariaLabel="plot" brushCursor={{ brushType: false, silent: true }} />);
+    expect(state.dispatchAction).toHaveBeenLastCalledWith({
+      type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: false },
+    }, { silent: true });
+    expect(state.setOption).toHaveBeenCalledOnce();
+  });
+
+  it('ignores a replacement object with an equal cursor value', () => {
+    const { rerender } = render(<EChartImpl option={option} ariaLabel="plot" brushCursor={cursor} />);
+    expect(state.dispatchAction).toHaveBeenCalledOnce();
+    rerender(<EChartImpl option={option} ariaLabel="plot" brushCursor={{ ...cursor }} />);
+    expect(state.dispatchAction).toHaveBeenCalledOnce();
+  });
+});
 
 describe('EChartImpl typography (#2726)', () => {
   it('floors positive label sizes across option shapes and preserves series data and consumer options', () => {

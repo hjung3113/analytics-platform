@@ -8,7 +8,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, prefersReducedMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { isOptionObject, sameDrawing } from './chartDrawing';
-import { baseTextStyle, type EChartProps } from './EChart';
+import { baseTextStyle, type BrushCursor, type EChartProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 
@@ -310,13 +310,14 @@ function applyOption(
 }
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
-export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, ariaLabel, className }: EChartProps) {
+export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, brushCursor, ariaLabel, className }: EChartProps) {
   const el = useRef<HTMLDivElement>(null);
   const tooltipHost = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
   const applied = useRef<AppliedOption | null>(null);
   const zoomed = useRef(false);
   const getTooltipHost = useCallback(() => tooltipHost.current, []);
+  const appliedBrushCursor = useRef<BrushCursor>(undefined);
   const themeRevision = useThemeRevision();
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
   const releaseFailed = useRef<(() => void) | null>(null);
@@ -385,6 +386,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     // Listen only once the first draw succeeded: a chart that failed it keeps nothing registered (#1862).
     if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
     applied.current = { resolved: next, envKey };
+    // An option application can replace the Brush model.
+    appliedBrushCursor.current = undefined;
   }, [option, themeRevision, getTooltipHost]);
 
   // Handlers are read through `events` at call time; only a changed set of event names rebinds.
@@ -398,6 +401,19 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     for (const { name, handle } of handlers) instance.on(name, handle);
     return () => { for (const { name, handle } of handlers) instance.off(name, handle); };
   }, [eventNames]);
+
+  useEffect(() => {
+    const instance = chart.current;
+    if (!instance || sameDrawing(appliedBrushCursor.current, brushCursor)) return;
+    appliedBrushCursor.current = brushCursor;
+    if (!brushCursor) return;
+    const { silent, ...brushOption } = brushCursor;
+    const action = { type: 'takeGlobalCursor', key: 'brush', brushOption };
+    if (silent) instance.dispatchAction(action, { silent: true });
+    else instance.dispatchAction(action);
+    // The cursor action redraws the chart. Update the display list before the next pointer hit test.
+    instance.getZr?.().flush();
+  });
 
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and

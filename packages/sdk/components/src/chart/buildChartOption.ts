@@ -200,6 +200,9 @@ export type ChartOptionInput = {
   palette: ChartPalette;
   /** Stable and live: the tooltip calls it when it opens, so a consumer's new `valueFormat` never rebuilds the option. */
   valueFormat: (v: number) => string;
+  /** Read hover-only metadata from the current Frame by series ID or category key. */
+  tooltipSeriesUnit?: (seriesId: string) => string | undefined;
+  tooltipRowName?: (category: string) => string | undefined;
   /** Item mode resolves the installed option's raw index to a point before reading its live metadata. */
   itemTooltipText?: (seriesId: string, x: string, value: number) => { category: string; detail: string } | undefined;
   /** Axis mode reads membership from the current projection even when the installed drawing is retained. */
@@ -217,6 +220,8 @@ export type ChartOptionInput = {
   /** Horizontal stacked only; absent = no value labels and the option is unchanged. */
   valueLabels?: ValueLabels;
   selectedPointKeys?: readonly string[];
+  /** Rendered text for selected plot data, keyed by series and datum index. */
+  selectedPointText?: ReadonlyMap<string, string>;
   highlightedValues?: readonly string[];
   /** Per category total to draw (`resolveRowTotals`); only read when `valueLabels` includes `total`. */
   totals?: ReadonlyMap<string, RowTotal>;
@@ -359,6 +364,12 @@ function timeAxisTicks(series: readonly ChartSeries[], zoom: readonly [number, n
   };
 }
 
+// Several observations at the same X can share a selection while painting different values.
+export const selectedPointLabelKey = (seriesId: string, index: number) => JSON.stringify([seriesId, index]);
+/** A bar point with a status paints the status glyph in place of its selected value label (the Frame reads the same rule). */
+export const paintsStatusMarker = (series: Pick<ChartSeries, 'kind'>, horizontal: boolean, status: ChartStatus | undefined) =>
+  status !== undefined && (horizontal ? 'bar' : series.kind ?? 'line') === 'bar';
+
 export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const { horizontal, xType, categories, palette, lang } = i;
   const markFontSize = chartMarkFontSize();
@@ -369,6 +380,16 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const axisLabel = (x: string) => x === other?.key ? other.label : rowLabel(groups, x);
   const remainderFill = other ? token(REMAINDER_COLOR) : undefined;
   const active = horizontal && i.activeCategory !== other?.key ? i.activeCategory ?? null : null;
+  const highlightRowLabel = (key: string, label: string) => key === active ? `{active|${label}}` : label;
+  // ECharts passes the category key to the formatter. Keep the rendered text in the option as well so drawing equality sees renames.
+  const categoryLabels = horizontal && (groups || other)
+    ? Object.fromEntries(categories.map(key => [key, highlightRowLabel(key, axisLabel(key))]))
+    : undefined;
+  const horizontalAxisLabel = groups || active !== null || other ? {
+    ...(categoryLabels ? { categoryLabels } : {}),
+    formatter: (key: string) => categoryLabels && Object.hasOwn(categoryLabels, key) ? categoryLabels[key] : highlightRowLabel(key, key),
+    ...(groups || active !== null ? { rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : {}),
+  } : {};
   const lanes = horizontal && i.startAlign && i.stacked ? laneLayout(i.displayed, categories) : null;
   const valueAxisDirection = horizontal ? 'x' : 'y';
   const marks = lanes || i.percent ? undefined : i.referenceMarks ?? frameReferenceLines(i.markLines ?? [], valueAxisDirection);
@@ -463,19 +484,20 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     return `${escapeHtml(text.category)} · ${p.marker ?? ''}${escapeHtml(text.detail)}`;
   }
   const hasNotApplicable = i.displayed.some(series => series.notApplicable?.size);
-  function tooltipRowName(x: string) {
+  const tooltipRowName = i.tooltipRowName ?? ((x: string) => {
     if (x === other?.key) return other.groupLabel;
-    const group = groups ? `${groups.header}: ${groups.byCategory.get(x)?.group ?? ''} · ` : '';
-    return `${group}${rowLabel(groups, x)}`;
-  }
+    return groups ? groupedRowText(groups, x) : undefined;
+  });
   const notApplicableText = formatText(COMPONENTS_MESSAGES.chartNotApplicable, lang);
   /** The line that names the series lines an axis tooltip left out (#3499), in the axis-label colour (secondary text, as captions read). */
   const tooltipMore = (rest: number) => `<span style="color:${escapeHtml(theme.axisLabel.color)}">${escapeHtml(formatText(COMPONENTS_MESSAGES.chartTooltipMore, lang, { count: rest }))}</span>`;
   /** A value as the axis tooltip reads it: on the series' own axis and unit (a right-axis series, or one with its own unit); the unknown label without one. */
   function seriesTooltipValue(s: ChartSeries, v: number | null | undefined) {
+    if (v === null || v === undefined) return unknownLabel(lang);
     const right = i.rightAxis && s.axis === 'right' ? i.rightAxis : null;
     const axis = right ?? i;
-    return v === null || v === undefined ? unknownLabel(lang) : `${axis.valueFormat(v)} ${s.unit?.trim() || axis.unit}`;
+    const unit = i.tooltipSeriesUnit ? i.tooltipSeriesUnit(s.id) : s.unit?.trim();
+    return `${axis.valueFormat(v)} ${unit || axis.unit}`;
   }
   function seriesTooltipRow(index: number, name: string, value: string, extra = '', marker?: string) {
     const dot = marker || format.getTooltipMarker(palette.series[index].fill);
@@ -530,7 +552,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     const axisLabel = items.find(p => p.axisValueLabel !== undefined)?.axisValueLabel;
     let header: string | undefined;
     if (category !== undefined) {
-      const label = groups || category === other?.key ? tooltipRowName(category) : axisLabel ?? category;
+      const label = tooltipRowName(category) ?? axisLabel ?? category;
       header = escapeHtml(label);
     }
     const layout = i.axisTooltip?.();
@@ -576,7 +598,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         ...shareAxis, name: i.unit, splitLine: theme.splitLine, ...valueAxisTicks } : xType === 'time'
       ? { type: 'time', axisLine: theme.axisLine, splitLine: { show: false }, ...timeAxisTicks(i.displayed, i.zoom, plotWidth) }
       : { type: 'category', data: categories, axisLine: theme.axisLine, axisTick: { alignWithLabel: true }, ...(other ? { axisLabel: { formatter: axisLabel } } : {}) },
-    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowGutter - 12, overflow: 'truncate', ellipsis: '…' } : {}), ...(groups ? { formatter: (v: string) => (v === active ? `{active|${axisLabel(v)}}` : axisLabel(v)), width: Math.max(0, groupLayout!.rowWidth - 12), overflow: 'truncate', rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : active ? { formatter: (v: string) => (v === active ? `{active|${axisLabel(v)}}` : axisLabel(v)), rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : other ? { formatter: axisLabel } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(i.rightAxis)] : valueAxis,
+    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowGutter - 12, overflow: 'truncate', ellipsis: '…' } : {}), ...horizontalAxisLabel, ...(groupLayout ? { width: Math.max(0, groupLayout.rowWidth - 12), overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(i.rightAxis)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
     dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: !i.brushMode }],
     // Selection and annotation fills keep echarts-native opacity.
@@ -591,11 +613,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         const extreme = horizontal ? i.extremes?.get(s.id) : undefined;
         const right = i.rightAxis && s.axis === 'right' ? i.rightAxis : null;
         const axis = right ?? i;
-        const unit = s.unit?.trim() || axis.unit;
         const itemLine = i.itemTooltipText && kind === 'line';
         const showSymbols = itemLine || i.selectedPointKeys !== undefined && (lineSymbolShown(s.points.length)
           || s.points.some(([x]) => selectedPoints.has(chartPointKey({ seriesId: s.id, x }))));
-        const datum = (x: string, y: number | null) => {
+        const datum = (x: string, y: number | null, index: number) => {
           if (isNotApplicable(s, x, y)) return null;
           if (x === other?.key) {
             const itemStyle = { color: remainderFill };
@@ -604,10 +625,14 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           const isActive = active !== null && x === active;
           const mark = extreme?.min.x === x ? 'min' : extreme?.max.x === x ? 'max' : null;
           const key = chartPointKey({ seriesId: s.id, x });
-          const status = kind === 'bar' ? statuses.get(key) : undefined;
+          const status = paintsStatusMarker(s, horizontal, statuses.get(key)) ? statuses.get(key) : undefined;
           const marker = status ? statusMarker(status) : undefined;
           const label = y !== null && selectedPoints.has(key)
-            ? { show: true, position: horizontal ? 'insideRight' : 'top', ...(horizontal ? insideLabel(n) : {}), formatter: () => `${axis.valueFormat(y)} ${unit}`.trim() }
+            ? {
+              show: true, position: horizontal ? 'insideRight' : 'top', ...(horizontal ? insideLabel(n) : {}),
+              text: i.selectedPointText?.get(selectedPointLabelKey(s.id, index)) ?? `${axis.valueFormat(y)} ${s.unit?.trim() || axis.unit}`.trim(),
+              formatter: (p: { data: { label: { text: string } } }) => p.data.label.text,
+            }
             : undefined;
           // A selected point keeps its fill and gets the selection ring (#2736).
           // A datum with its own border keeps it on hover (`keep`), so the hover edge never hides a selection, focus, Min/Max or status cue.
@@ -661,7 +686,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             // The rich glyph identifies the rendered status even when category zoom filters and renumbers the rows.
             labelLayout: (p: { text: string; labelRect: LabelRect; rect: LabelRect }) => p.text.startsWith('{status|') ? {} : segmentLayout(p),
           } : {}),
-          data: xType === 'time' ? s.points.map(([x, y]) => { const point = datum(x, y); return typeof point === 'object' && point !== null ? { ...point, value: [toMs(x), y] } : [toMs(x), y]; }) : s.points.map(([x, y]) => datum(x, y)),
+          data: xType === 'time' ? s.points.map(([x, y], index) => { const point = datum(x, y, index); return typeof point === 'object' && point !== null ? { ...point, value: [toMs(x), y] } : [toMs(x), y]; }) : s.points.map(([x, y], index) => datum(x, y, index)),
         };
         // Transparent, silent, no emphasis and out of the axis tooltip (`tooltip.show === false`, ECharts 6): it only pushes the next piece to its lane start.
         const spacer = lanes && n > 0 ? [{

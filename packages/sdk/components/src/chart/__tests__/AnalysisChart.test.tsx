@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react';
 import { House } from 'lucide-react';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { mount, ChangeContext } from './test-support';
@@ -11,10 +12,18 @@ import { readColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import type { EChartProps } from '../EChart';
 import { groupId, spaceId } from '@ap/contracts';
 
+await vi.hoisted(async () => (await import('../../testing-engines')).mockEchartsCanvas());
+const { default: EChartImpl } = await vi.importActual<typeof import('../EChartImpl')>('../EChartImpl');
 let plot: EChartProps;
-vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" aria-label={props.ariaLabel} />; } }));
+let RealPlot: ComponentType<EChartProps> | undefined;
+vi.mock('../EChartImpl', () => ({
+  default: (props: EChartProps) => {
+    plot = props;
+    return RealPlot ? <RealPlot {...props} /> : <div role="img" aria-label={props.ariaLabel} />;
+  },
+}));
 const heat: ChartSpec = { kind: 'heatmap', xLabels: ['09', '10'], yLabels: ['A', 'B'], cells: [{ x: '09', y: 'A', value: 0 }, { x: '10', y: 'A', value: null }] };
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); RealPlot = undefined; vi.restoreAllMocks(); });
 
 it.each([
   { spec: { kind: 'donut', slices: [{ id: 'a', label: 'Alpha', value: 5 }] }, numericColumns: 2 },
@@ -326,8 +335,12 @@ it.each(['full', 'standard'] as const)('uses the shared reset and brush controls
 
 it('puts keyboard-operable rectangle selection in the header instead of over the grid', async () => {
   const user = userEvent.setup();
+  const dispatchAction = vi.fn();
+  RealPlot = props => <EChartImpl {...props} onReady={instance => {
+    instance.dispatchAction = dispatchAction;
+    props.onReady?.(instance);
+  }} />;
   mount(heat); await screen.findByRole('img');
-  const dispatchAction = vi.fn(); act(() => plot.onReady?.({ dispatchAction } as never));
   expect((plot.option as { brush: { toolbox: string[] } }).brush.toolbox).toEqual([]);
   const toolbar = screen.getByRole('toolbar', { name: '차트 동작' });
   const button = within(toolbar).getByRole('button', { name: '구간 선택' });

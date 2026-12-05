@@ -1,9 +1,10 @@
 import { frameOverrides } from '../__fixtures__/frameOverrides';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
+import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import type { EChartProps } from '../EChart';
 import { exportRegistry } from './test-support';
 
@@ -85,6 +86,29 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     expect(option().series.find(s => s.id === 'rate')!.tooltip!.valueFormatter(0.5)).toBe('50 %');
     expect((plotProps!.option as unknown as { tooltip: { valueFormatter: (v: number) => string } }).tooltip.valueFormatter(10)).toBe('10 s');
   });
+
+  it('keeps the option and reads both current value formats from installed callbacks', async () => {
+    const tree = (suffix: string) => <I18nProvider>
+      <AnalysisChartFrame chartId="live-formats" title="Dual" series={SERIES} unit="s"
+        valueFormat={value => `${value}${suffix}`}
+        vertical={{ rightAxis: { unit: '%', valueFormat: value => `${value * 100}${suffix}` } }}
+      />
+    </I18nProvider>;
+    const view = render(tree(''));
+    await screen.findByRole('img');
+    const installed = plotProps!.option;
+    const left = (installed.tooltip as { valueFormatter: (v: number) => string }).valueFormatter;
+    const right = option().series.find(s => s.id === 'rate')!.tooltip!.valueFormatter;
+    expect(left(10)).toBe('10 s');
+    expect(right(0.5)).toBe('50 %');
+
+    view.rerender(tree('!'));
+
+    expect(plotProps!.option).toBe(installed);
+    expect(left(10)).toBe('10! s');
+    expect(right(0.5)).toBe('50! %');
+  });
+
   it('formats item tooltips on vertical category lines with the right axis format and unit', async () => {
     const categorySeries = SERIES.map(s => ({ ...s, points: s.points.map(([, y], n): ChartSeries['points'][number] => [`C${n}`, y]) }));
     mount({ xType: 'category', series: categorySeries, vertical: { rightAxis }, tooltipMode: 'item' });
@@ -93,6 +117,72 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     expect(tooltip.trigger).toBe('item');
     expect(tooltip.formatter({ seriesId: 'rate', dataIndex: 0 })).toBe('C0 · Rate: 50 %');
     expect(option().series.find(s => s.id === 'rate')).toMatchObject({ showSymbol: true, showAllSymbol: true });
+  });
+
+  it('keeps the selected drawing for equivalent inline formats and redraws when label text changes', async () => {
+    const tree = (suffix: string) => <I18nProvider>
+      <AnalysisChartFrame chartId="selected-formats" title="Dual" series={SERIES} unit="s"
+        valueFormat={value => `${value}${suffix}`}
+        vertical={{ rightAxis: { unit: '%', valueFormat: value => `${value * 100}${suffix}` } }}
+      />
+    </I18nProvider>;
+    const view = render(tree(''));
+    await screen.findByRole('img');
+    act(() => {
+      plotProps!.onEvents!.click({ seriesId: 'time', dataIndex: 0 }, {} as never);
+      plotProps!.onEvents!.click({ seriesId: 'rate', dataIndex: 0, event: { event: { shiftKey: true } } }, {} as never);
+    });
+    const installed = plotProps!.option;
+    const selectedLabels = () => SERIES.map(({ id }) => {
+      const series = option().series.find(s => s.id === id) as Plotted & { data: { label?: { text: string } }[] };
+      return series.data[0].label?.text;
+    });
+    expect(selectedLabels()).toEqual(['10 s', '50 %']);
+
+    view.rerender(tree(''));
+    expect(plotProps!.option).toBe(installed);
+
+    view.rerender(tree('!'));
+    expect(plotProps!.option).not.toBe(installed);
+    expect(selectedLabels()).toEqual(['10! s', '50! %']);
+  });
+
+  it('keeps the option when only a value hidden behind a selected bar\'s status glyph changes its text', async () => {
+    const bars: ChartSeries[] = [{ ...SERIES[0], kind: 'bar' }];
+    const pointStatus = () => ({ tone: 'danger' as const, label: '초과' });
+    const tree = (suffix: string) => <I18nProvider>
+      <AnalysisChartFrame chartId="selected-status" title="Bars" series={bars} unit="s" valueFormat={value => `${value}${suffix}`}
+        pointStatus={pointStatus} />
+    </I18nProvider>;
+    const view = render(tree(''));
+    await screen.findByRole('img');
+    act(() => { plotProps!.onEvents!.click({ seriesId: 'time', dataIndex: 0 }, {} as never); });
+    const installed = plotProps!.option;
+    view.rerender(tree('!'));
+    expect(plotProps!.option).toBe(installed);
+  });
+
+  it('keeps the declared panel option while its installed tooltips read the current series unit', async () => {
+    const tree = (unit: string) => <I18nProvider>
+      <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+        <AnalysisChartFrame chartId="live-unit" title="Dual" unit="s" vertical={{ rightAxis }}
+          series={[SERIES[0], { ...SERIES[1], unit }]} />
+      </DeclaredQueryPanelContext.Provider>
+    </I18nProvider>;
+    const view = render(tree('%'));
+    await screen.findByRole('img');
+    const installed = plotProps!.option;
+    const seriesValue = option().series.find(s => s.id === 'rate')!.tooltip!.valueFormatter;
+    const axisTooltip = (installed.tooltip as { formatter: (points: { seriesId: string; dataIndex: number }[]) => string }).formatter;
+    const hovered = [{ seriesId: 'rate', dataIndex: 0 }];
+    expect(seriesValue(0.5)).toBe('50 %');
+    expect(axisTooltip(hovered)).toContain('50 %');
+
+    view.rerender(tree('ppm'));
+
+    expect(plotProps!.option).toBe(installed);
+    expect(seriesValue(0.5)).toBe('50 ppm');
+    expect(axisTooltip(hovered)).toContain('50 ppm');
   });
 
   it('keeps the time axis tooltip and diagnoses item mode', async () => {
