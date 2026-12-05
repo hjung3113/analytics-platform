@@ -10,18 +10,22 @@ const MARK_FONT_FALLBACK = 12;
 const AXIS_FONT_WEIGHT = 400;
 export const ACTIVE_ROW_FONT_WEIGHT = 'bold';
 
+/**
+ * The family of the chart text that inherits the root `textStyle` (axis, legend and value labels) and of the row labels the SDK
+ * measures; an option's own `fontFamily`, `font` or `graphic` text does not get it. Dynamic-subset glyphs may arrive after
+ * the first canvas draw, and zrender 6.1.0 keeps text widths per font string for the tab's life (`contain/text.js`) with no way to
+ * clear them. So after web fonts change, the family ends with an unused family named after the font generation: a new font string
+ * makes zrender measure again (#3638, #3658). Generation 0 adds nothing.
+ */
 export function chartFontFamily(): string {
-  // Dynamic-subset glyphs may arrive after the first canvas draw.
-  return (typeof window !== 'undefined' && getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim())
+  const family = (typeof window !== 'undefined' && getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim())
     || "'Inter Variable', 'Pretendard Variable', system-ui, sans-serif";
+  const generation = getChartFontGeneration();
+  return generation === 0 ? family : `${family}, 'font-generation-${generation}'`;
 }
 
 export function rowAxisFont(fontSize = chartAxisFontSize()) {
-  const family = chartFontFamily();
-  const generation = getChartFontGeneration();
-  // zrender 6.1.0 caches widths by font string (contain/text.js) and exposes no way to clear them.
-  const fontFamily = generation === 0 ? family : `${family}, 'font-generation-${generation}'`;
-  return { fontSize, fontFamily, fontWeight: AXIS_FONT_WEIGHT };
+  return { fontSize, fontFamily: chartFontFamily(), fontWeight: AXIS_FONT_WEIGHT };
 }
 
 export function chartGroupFont() {

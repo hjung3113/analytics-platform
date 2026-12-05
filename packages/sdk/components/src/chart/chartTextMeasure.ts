@@ -19,6 +19,8 @@ let context: CanvasRenderingContext2D | null | undefined;
 let generation = 0;
 const listeners = new Set<() => void>();
 let stopWatching: (() => void) | undefined;
+type FontState = { fonts: FontFaceSet; status: FontFaceSetLoadStatus; faces: Set<FontFace> | undefined };
+let counted: FontState | undefined;
 
 function fontsChanged() {
   cache.clear();
@@ -26,19 +28,51 @@ function fontsChanged() {
   for (const listener of listeners) listener();
 }
 
+function readFontState(fonts: FontFaceSet): FontState {
+  const faces = typeof fonts.forEach === 'function' ? new Set<FontFace>() : undefined;
+  if (faces) fonts.forEach(face => { if (face.status === 'loaded') faces.add(face); });
+  return { fonts, status: fonts.status, faces };
+}
+
+function countArrival(fonts: FontFaceSet, signal: 'subscribe' | 'loadingdone') {
+  const previous = counted;
+  if (previous?.fonts !== fonts) return;
+  const next = readFontState(fonts);
+  const arrived = next.faces
+    ? Array.from(next.faces).some(face => !previous.faces?.has(face))
+    : signal === 'loadingdone' || (next.status === 'loaded' && previous.status !== 'loaded');
+  counted = next;
+  if (arrived) fontsChanged();
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (listeners.size === 1) {
     const fonts = typeof document === 'undefined' ? undefined : document.fonts;
     if (fonts) {
-      const initialGeneration = generation;
       let disposed = false;
-      // Readiness also covers fonts that settled between the first measurement and this subscription.
-      void fonts.ready?.then(() => { if (!disposed && initialGeneration === generation) fontsChanged(); });
-      fonts.addEventListener?.('loadingdone', fontsChanged);
+      const loadingDone = () => countArrival(fonts, 'loadingdone');
+      fonts.addEventListener?.('loadingdone', loadingDone);
+      if (counted?.fonts !== fonts) {
+        if (typeof fonts.forEach === 'function') {
+          // A set that lists its faces starts from none counted: faces already loaded count once, below, before this chart's
+          // first draw. One comparison (`countArrival`) decides every later signal, so each arrival counts once in any order.
+          counted = { fonts, status: fonts.status, faces: new Set() };
+        } else {
+          // A set that lists no faces (test doubles) keeps the readiness signal: fonts may have settled between the first
+          // measurement and this subscription. It cannot tell a replayed subscription from a new one.
+          counted = readFontState(fonts);
+          if (fonts.status === 'loaded') {
+            const initialGeneration = generation;
+            void fonts.ready?.then(() => { if (!disposed && initialGeneration === generation) fontsChanged(); });
+          }
+        }
+      }
+      // Catch an uncounted arrival before the subscribing chart's first draw (#3658).
+      countArrival(fonts, 'subscribe');
       stopWatching = () => {
         disposed = true;
-        fonts.removeEventListener?.('loadingdone', fontsChanged);
+        fonts.removeEventListener?.('loadingdone', loadingDone);
         cache.clear();
       };
     }

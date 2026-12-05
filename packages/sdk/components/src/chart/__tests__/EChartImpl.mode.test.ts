@@ -130,4 +130,10 @@ describe('setOptionMode (#705)', () => {
     const withUnknown = { ...first, polar: {} };
     expect(setOptionMode({ ...first, polar: {} }, withUnknown)).toEqual({ notMerge: true });
   });
+
+  it('rebuilds when an option drops its media, since the option manager keeps the old branches until a rebuild (#3658)', () => {
+    const first = { ...optionOf([line('a', [1, 2])]), media: [{ query: { minWidth: 1 }, option: { grid: { left: 10 } } }] };
+    expect(setOptionMode(first, { ...first, media: undefined })).toEqual({ notMerge: true });
+    expect(setOptionMode(first, { ...first, media: null } as unknown as EChartsCoreOption)).toEqual({ notMerge: true });
+  });
 });

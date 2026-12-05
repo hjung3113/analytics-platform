@@ -11,6 +11,7 @@ import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type BrushCursor, type EChartProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
+import { useChartFontGeneration } from './chartTextMeasure';
 
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
@@ -171,6 +172,8 @@ export function setOptionMode(
   previous: EChartsCoreOption | null, next: EChartsCoreOption, { wasZoomed = false } = {},
 ): { notMerge: true; resetZoom?: never } | { replaceMerge: string[]; resetZoom?: true } {
   if (!previous) return { notMerge: true };
+  // The option manager keeps its media list until a rebuild, so a merge would keep re-applying a dropped branch (#3658).
+  if (previous.media != null && next.media == null) return { notMerge: true };
   const keys = Object.keys(next);
   const shape = zoomShape(next.dataZoom);
   if (shape === null || shape !== zoomShape(previous.dataZoom)) return { notMerge: true };
@@ -319,6 +322,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const getTooltipHost = useCallback(() => tooltipHost.current, []);
   const appliedBrushCursor = useRef<BrushCursor>(undefined);
   const themeRevision = useThemeRevision();
+  // The root text family names the font generation (`chartFontFamily`, read at each option application). Subscribing counts a web
+  // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart takes
+  // a later arrival at its next option application: redrawing it on the arrival alone moved a running Brush (#3672).
+  useChartFontGeneration({ enabled: true });
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
   const releaseFailed = useRef<(() => void) | null>(null);
   const events = useRef(onEvents);
