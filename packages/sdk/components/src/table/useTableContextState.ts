@@ -43,12 +43,12 @@ export function useTableContextState({ filterKey, filters, grid }: { filterKey: 
     setSelectionFocus(null);
   }
 
-  function hasCommittedScope() {
-    return scopeChange(committedScope.current, scope) === 'none';
+  function getScopeChange() {
+    return scopeChange(committedScope.current, scope);
   }
 
   function commitScope() {
-    const change = scopeChange(committedScope.current, scope);
+    const change = getScopeChange();
     if (change !== 'none') committedScope.current = scope;
     return change;
   }
@@ -56,6 +56,6 @@ export function useTableContextState({ filterKey, filters, grid }: { filterKey: 
   return {
     contextIdentity, page: changed === 'context' ? 0 : page, setPage, collapsed, setCollapsed,
     selection: { ids, setIds, all, setAll }, selectionFocus, setSelectionFocus, pending, focusedCell,
-    hasCommittedScope, commitScope,
+    getScopeChange, commitScope,
   };
 }

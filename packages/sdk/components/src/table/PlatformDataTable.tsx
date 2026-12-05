@@ -29,7 +29,8 @@ import { exportItemName, exportTarget, FORMAT_LABEL, type ExportScopeKind } from
 import { groupedOrder, groupedPins, moveWithinGroup } from './columnOrder';
 import { useColumnPreferences } from './useColumnPreferences';
 import { usePagedRows } from './usePagedRows';
-import { useTableView } from './useTableView';
+import { useTableSortAndFilters, useTableView } from './useTableView';
+import { useTableContextState } from './useTableContextState';
 import { useRowsSource } from './useRowsSource';
 import { useColumnFilters } from './columnFilters';
 import { resolveFilterFields, type ExactTextFilterChoices, type InstantEntry, type TableFilterField } from './filterFields';
@@ -442,8 +443,11 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
   const hasOutputs = outputColumns.length > 0;
   const grid = !!p.onSelectCell || hasOutputs;
-  const view = useTableView(p.urlState, { filterKey: p.filterKey ?? '', filtersIgnored: source.filtersIgnored, grid, viewport });
-  const { sorting: activeSorting, effectiveFilters, page: effectivePage, context: tableContext } = view;
+  const sortAndFilters = useTableSortAndFilters(p.urlState, { filtersIgnored: source.filtersIgnored });
+  const { sorting: activeSorting, effectiveFilters } = sortAndFilters;
+  const tableContext = useTableContextState({ filterKey: p.filterKey ?? '', filters: effectiveFilters, grid });
+  const view = useTableView(p.urlState, { sortAndFilters, ownPage: tableContext.page, setPage: tableContext.setPage, viewport });
+  const { page: effectivePage } = view;
   const { collapsed, setCollapsed, selectionFocus, setSelectionFocus } = tableContext;
   const declaredFilterFields = useMemo(() => resolveFilterFields(p.columns, p.filterFields, lang), [p.columns, p.filterFields, lang]);
   const columnFilters = useColumnFilters(view, declaredFilterFields);
@@ -465,6 +469,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const groupBy = groupColumns.some(c => c.id === groupChoice) ? groupChoice : null;
   const { retry, shown, shownPage, loading, data, pageCount, success, outOfRange } = usePagedRows<T>({
     source: source.pageSource, contextIdentity: tableContext.contextIdentity, view, pageSize, groupBy, dataVersion, cacheKey: p.cacheKey,
+  });
+  // The mounted grid recovers focus in child layout before the fade measurement. Reset scroll before notifying page readiness.
+  useLayoutEffect(() => {
+    if (tableContext.getScopeChange() === 'context') view.scrollToTop();
   });
   const showOutcome = shown !== null && shown.outcome !== 'ok';
   const fit = useTableFit(section, grid || !showOutcome);
@@ -514,6 +522,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const { exporting, copying, exportNote, copyNote, runExport, runCopy, onShortcut, abortTransfers } = useTableTransfer<T>({
     columns: p.columns, columnGroups: p.columnGroups, getRowId: p.getRowId, exportOptions: p.export,
     canExport, selectedIds, selection: effectiveSelection, allSelection: selectionState.all ? { excludedIds: selectionState.excludedIds, count: selectedCount } : null, columnFilters: effectiveFilters, filterFields, loadedRows: data.rows, total: data.total, resultOk: shown?.outcome === 'ok', activeSorting, preferences, overlayOpen,
+  });
+  useLayoutEffect(() => {
+    if (tableContext.getScopeChange() === 'context') abortTransfers();
   });
 
   const visibility = p.pageOwnedToolbar ? p.pageOwnedToolbar.columnVisibility ?? ALL_COLUMNS_VISIBLE : preferences.visibility;
@@ -1137,16 +1148,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   }
 
   useLayoutEffect(() => {
-    const change = tableContext.commitScope();
-    const reset = change !== 'none';
-    const virtualGrid = grid && !showOutcome;
-    // Match the row layout order when a grid is mounted: focus recovery can scroll before the Context resets the viewport.
-    if (virtualGrid && reset) cellNavigation.reconcileFocus({ reset });
-    if (change === 'context') {
-      view.scrollToTop();
-      abortTransfers();
-    }
-    if (!virtualGrid) cellNavigation.reconcileFocus({ reset });
+    // Advance the shared scope after the ordered effects have observed the transition.
+    const reset = tableContext.commitScope() !== 'none';
+    if (!grid || showOutcome) cellNavigation.reconcileFocus({ reset });
   });
   const outcomeContent = showOutcome ? <div ref={outcome} onFocus={event => { focusedRetry.current = event.target.hasAttribute('data-outcome-retry'); }} onBlur={() => { focusedRetry.current = false; }} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyAction={p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined)} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
 
@@ -1239,10 +1243,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
         // eslint-disable-next-line shadcn/no-inline-styles -- table width is the total column size computed at runtime
         <div ref={pan.ref} role={grid ? 'grid' : 'table'} aria-label={p.ariaLabel} aria-multiselectable={(grid && (hasOutputs || selectable)) || undefined} aria-rowcount={groupedItems || p.externalPagination ? -1 : data.total + headerRowCount} aria-busy={loading} className={cn('min-w-full', pan.groups.size > 0 && 'group/pan-table')} style={{ width: tableWidth }}>
           <VirtualRows count={items.length} getKey={index => items[index].key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle}
-            onLayout={grid ? () => {
-              // Child layout runs first. Let the table commit a Context transition before consuming pending focus.
-              if (tableContext.hasCommittedScope()) cellNavigation.reconcileFocus();
-            } : undefined}
+            onLayout={grid ? () => cellNavigation.reconcileFocus({ reset: tableContext.getScopeChange() !== 'none' }) : undefined}
             renderHeader={mounted => <div role="rowgroup" data-table-sticky-rows={grid ? true : undefined} className="sticky top-0 z-[5]">
               {columnHeaders}
               {pinnedRow && dataRow(pinnedRow, tabStopsFor(mounted))}

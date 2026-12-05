@@ -24,7 +24,7 @@ Platform Component layer (06 §13), chart contract (§16) and page archetype ske
 - Cancellation is decided by the table's own `controller.signal.aborted` alone (a timeout `AbortError` is shown as an error).
 - `table/useTableContextState.ts` resets the table-owned page, collapsed groups, row selection and cell focus during render on Context changes. Page, sort and filter gestures go through `useTableView().change`.
 - In `table/usePagedRows.ts`, the request object carries Context, page, key and query. The key includes `dataVersion` (the `refreshOn` snapshot or `rows` counter). Kept pages use `['table', cacheKey, dataVersion, request.key, pageSize]`. A passive effect drops older snapshots under the current cache key. See [Components §15](../../../docs/contract/components.md).
-- Query identity (`useTableContextState`) and export header (`useTableTransfer`) take the applied Context from Kernel `useQueryContext()` (06 §15, ADR-0083).
+- Query identity (`useTableContextState`) and export header (`useTableTransfer`) take the applied Context from Kernel `useQueryContext()` (narrowed by the applied Condition preset), never the raw `global` (06 §15, ADR-0083).
 
 ### Faceted set dialog (`filters/`)
 - Remount with a caller session key when replacing an open session.

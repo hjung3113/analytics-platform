@@ -105,6 +105,30 @@ it('scrolls the table viewport to the top when the Context changes', async () =>
   expect(port.scrollTop).toBe(0);
 });
 
+it('recovers mounted grid focus before measuring the scroll fade on a Context change', async () => {
+  const onSelectCell = vi.fn();
+  const fixture = (filterKey: string, column: string) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <PlatformDataTable title="T" ariaLabel="table" columns={columns} getRowId={row => row.id} rows={ROWS}
+      preferenceKey="scroll-grid-fade" pageSize={300} height={420} filterKey={filterKey}
+      selectedCell={{ row: 'r0', column }} onSelectCell={onSelectCell} />
+  </PlatformProvider></I18nProvider>;
+  const view = render(fixture('first', 'value'));
+  const name = await screen.findByRole('gridcell', { name: 'row 0' });
+  const value = name.parentElement!.querySelector<HTMLElement>('[data-column="value"]')!;
+  const port = screen.getByRole('grid').closest<HTMLElement>('.scrollbar-panel.overflow-auto')!;
+  act(() => value.focus());
+  expect(value).toHaveFocus();
+
+  const measuredFocus: (Element | null)[] = [];
+  Object.defineProperty(port, 'scrollWidth', { configurable: true, get() {
+    measuredFocus.push(document.activeElement);
+    return 0;
+  } });
+  view.rerender(fixture('second', 'name'));
+  expect(name).toHaveFocus();
+  expect(measuredFocus[0]).toBe(name);
+});
+
 it('discards an unmounted keyboard target when the Context changes', async () => {
   const scrollToMethod = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });

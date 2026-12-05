@@ -1,30 +1,32 @@
 import { useCallback, useState, type RefObject } from 'react';
 import type { ColumnFilter, PageSort } from '@ap/contracts';
 import type { TableUrlState } from './PlatformDataTable';
-import { useTableContextState } from './useTableContextState';
 
 const NO_FILTERS: ColumnFilter[] = [];
 
 type ViewPatch = { page?: number; sorting?: PageSort[]; filters?: ColumnFilter[] };
 export type TableViewChange = (patch: ViewPatch, reason: Parameters<TableUrlState['onChange']>[1]) => void;
 
-type Options = {
-  filterKey: string;
-  filtersIgnored: boolean;
-  grid: boolean;
-  viewport: RefObject<HTMLDivElement | null>;
-};
-
-/** Gestures use a zero-based page. Only the address adapter encodes page 1 as null. */
-export function useTableView(urlState: TableUrlState | undefined, { filterKey, filtersIgnored, grid, viewport }: Options) {
+export function useTableSortAndFilters(urlState: TableUrlState | undefined, { filtersIgnored }: { filtersIgnored: boolean }) {
   const [ownSorting, setSorting] = useState<PageSort[]>([]);
   const [ownFilters, setFilters] = useState<ColumnFilter[]>([]);
   const sorting = urlState?.sorting ?? ownSorting;
   const filters = urlState?.filters ?? ownFilters;
   const effectiveFilters = filtersIgnored ? NO_FILTERS : filters;
-  const context = useTableContextState({ filterKey, filters: effectiveFilters, grid });
-  const { setPage } = context;
-  const page = urlState ? (urlState.page ?? 1) - 1 : context.page;
+  return { sorting, filters, effectiveFilters, setSorting, setFilters };
+}
+
+type Options = {
+  sortAndFilters: ReturnType<typeof useTableSortAndFilters>;
+  ownPage: number;
+  setPage: (page: number) => void;
+  viewport: RefObject<HTMLDivElement | null>;
+};
+
+/** Gestures use a zero-based page. Only the address adapter encodes page 1 as null. */
+export function useTableView(urlState: TableUrlState | undefined, { sortAndFilters, ownPage, setPage, viewport }: Options) {
+  const { sorting, filters, effectiveFilters, setSorting, setFilters } = sortAndFilters;
+  const page = urlState ? (urlState.page ?? 1) - 1 : ownPage;
 
   const scrollToTop = useCallback(() => {
     if (viewport.current) viewport.current.scrollTop = 0;
@@ -53,7 +55,7 @@ export function useTableView(urlState: TableUrlState | undefined, { filterKey, f
 
     // Effective filter changes already scroll on Context commit. Clamping never scrolls.
     if (!filterEdit && reason !== 'clamp') scrollToTop();
-  }, [urlState, sorting, setPage, scrollToTop]);
+  }, [urlState, sorting, setSorting, setFilters, setPage, scrollToTop]);
 
-  return { page, sorting, filters, effectiveFilters, controlled: urlState !== undefined, context, change, scrollToTop };
+  return { page, sorting, filters, effectiveFilters, controlled: urlState !== undefined, change, scrollToTop };
 }
