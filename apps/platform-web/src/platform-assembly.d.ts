@@ -37,6 +37,8 @@ declare module '#platform-assembly' {
   export type CreateAssembly = ((o: { registry: Registry; basePath?: string }) => AssemblyOutcome | Promise<AssemblyOutcome>) & {
     /** Opt-in declarations for a development-only synthetic assembly fixture. */
     configureDeclarations?: (input: CreateRegistryInput) => CreateRegistryInput;
+    /** Waiting screen the Host shows while this assembly has not settled after 1 s (`startAppHost` `pendingScreen`, #3559); the real assembly sets it, the synchronous mock does not. */
+    pendingScreen?: ReactNode;
   };
   export const createAssembly: CreateAssembly;
 }

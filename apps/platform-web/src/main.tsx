@@ -45,6 +45,7 @@ void startAppHost({
   container,
   declarations: createAssembly.configureDeclarations?.(declarations) ?? declarations,
   createAssembly,
+  pendingScreen: createAssembly.pendingScreen,
   basePath: import.meta.env.BASE_URL,
   spaceIdMigrations: SPACE_ID_MIGRATIONS,
   equipmentAxes: EQUIPMENT_AXES,
