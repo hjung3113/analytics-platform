@@ -5,7 +5,11 @@ import { DataZoomComponent, GridComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import type { ECharts } from 'echarts/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import EChartImpl from '../EChartImpl';
+import type { ComponentProps } from 'react';
+import { prefersReducedMotion } from '@ap/ui';
+import EChartImpl, { resolveOption } from '../EChartImpl';
+import { baseTextStyle } from '../EChart';
+import { chartAxisTextStyle, chartMarkFontSize } from '../chartMarks';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
 echarts.use([BarChart, DataZoomComponent, GridComponent, SVGRenderer]);
@@ -463,7 +467,7 @@ describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-358
   });
 });
 
-describe('EChartImpl applies live zoom through the option (#3607)', () => {
+describe('EChartImpl applies whole options and keeps live zoom (#3607)', () => {
   const numericPlot = {
     animation: false,
     xAxis: { type: 'value', min: 0, max: 100 },
@@ -603,6 +607,205 @@ describe('EChartImpl applies live zoom through the option (#3607)', () => {
     moveZoom(chart, 'before');
     rerender(draw(makeOption('after'), label));
     expect(zooms(chart)).toMatchObject([{ id: 'after', start: 10, end: 90 }]);
+  });
+
+  const freshChart = (option: Record<string, unknown>, label: string) => {
+    const { getByRole } = render(draw(option, label));
+    return echarts.getInstanceByDom(getByRole('img', { name: label }))!;
+  };
+  const ranges = (chart: ECharts) => zooms(chart).map(({ id, start, end, startValue, endValue }) => ({
+    id, start, end, startValue, endValue,
+  }));
+
+  it('lets a changed slider formatter reset all linked zooms like a fresh chart', () => {
+    const makeOption = (labelFormatter: () => string) => ({
+      ...numericPlot,
+      dataZoom: [
+        { id: 'a', type: 'inside', xAxisIndex: 0, start: 0, end: 100 },
+        { id: 'b', type: 'slider', xAxisIndex: 0, start: 0, end: 100, labelFormatter },
+      ],
+    });
+    const label = 'zoom-formatter-identity';
+    const { chart, rerender } = mount(makeOption(() => 'first'), label);
+    moveZoom(chart, 'a');
+    const next = makeOption(() => 'second');
+
+    rerender(draw(next, label));
+
+    expect(ranges(chart)).toEqual(ranges(freshChart(next, 'fresh-zoom-formatter')));
+  });
+
+  it('lets the declaration win when an axis move alone changes the targets', () => {
+    const makeOption = (gridIndex: number) => ({
+      animation: false,
+      grid: [{ top: 0, height: 60 }, { top: 100, height: 60 }],
+      xAxis: [0, gridIndex, 1].map(grid => ({ type: 'category', data: CATEGORIES, gridIndex: grid })),
+      yAxis: [{ type: 'value', gridIndex: 0 }, { type: 'value', gridIndex: 1 }],
+      series: [
+        { id: 's0', type: 'bar', data: [1, 2, 3], xAxisIndex: 0, yAxisIndex: 0 },
+        { id: 's1', type: 'bar', data: [1, 2, 3], xAxisIndex: 2, yAxisIndex: 1 },
+      ],
+      dataZoom: [
+        { id: 'a', type: 'inside', start: 0, end: 100 },
+        { id: 'b', type: 'slider', xAxisIndex: 1, start: 0, end: 100 },
+      ],
+    });
+    const label = 'zoom-axis-move';
+    const { chart, rerender } = mount(makeOption(1), label);
+    moveZoom(chart, 'a');
+    const next = makeOption(0);
+
+    rerender(draw(next, label));
+
+    expect(ranges(chart)).toEqual(ranges(freshChart(next, 'fresh-zoom-axis-move')));
+  });
+
+  it('uses the base start when a changed anonymous media zoom declares only the end', () => {
+    const makeOption = (end: number) => ({
+      baseOption: { ...numericPlot, dataZoom: [{ id: 'z', type: 'inside', start: 0, end: 100 }] },
+      media: [{ query: { minWidth: 100 }, option: { dataZoom: [{ end }] } }],
+    });
+    const label = 'zoom-media-end-only';
+    const { chart, rerender } = mount(makeOption(90), label);
+    moveZoom(chart, 'z');
+    const next = makeOption(70);
+
+    rerender(draw(next, label));
+
+    expect(liveZoom(chart)).toMatchObject({ start: 0, end: 70 });
+    expect(ranges(chart)).toEqual(ranges(freshChart(next, 'fresh-zoom-media-end')));
+  });
+
+  it('replays an inactive branch after a series-only apply without user input', () => {
+    const makeOption = (data: number[]) => ({
+      baseOption: {
+        ...numericPlot,
+        xAxis: { type: 'category', data: CATEGORIES },
+        series: [{ type: 'bar', data }],
+        dataZoom: [{ id: 'z', type: 'inside', start: 0, end: 100 }],
+      },
+      media: [{ query: { maxWidth: 100 }, option: { dataZoom: [{ id: 'z', start: 20, end: 70 }] } }],
+    });
+    const label = 'zoom-inactive-branch';
+    const { chart, rerender } = mount(makeOption([1, 2, 3, 4]), label);
+    const refreshed = makeOption([4, 3, 2, 1]);
+    rerender(draw(refreshed, label));
+    act(() => chart.resize({ width: 80 }));
+    expect(liveZoom(chart)).toMatchObject({ start: 20, end: 70 });
+
+    // ECharts keeps the last branch range when the width stops matching. A new apply uses the declaration.
+    act(() => chart.resize({ width: CHART_WIDTH }));
+    expect(liveZoom(chart)).toMatchObject({ start: 20, end: 70 });
+    const next = makeOption([1, 2, 3, 4]);
+    rerender(draw(next, label));
+
+    expect(ranges(chart)).toEqual(ranges(freshChart(next, 'fresh-zoom-after-resize')));
+  });
+
+  it.each(['declaration', 'action'])('uses native range precedence for a later %s with both range forms', source => {
+    const makeOption = (bounds: LiveZoom) => ({
+      ...numericPlot,
+      dataZoom: [{ id: 'z', type: 'inside', xAxisIndex: 0, ...bounds }],
+    });
+    const initial = { start: 0, end: 100, startValue: 0, endValue: 100 };
+    const both = { start: 20, end: 70, startValue: 5, endValue: 90 };
+    const label = 'zoom-both-range-forms';
+    const { chart, rerender } = mount(makeOption(initial), label);
+    const moveByValue = (target: ECharts) =>
+      act(() => target.dispatchAction({ type: 'dataZoom', dataZoomId: 'z', startValue: 30, endValue: 60 }));
+    const moveByBoth = (target: ECharts) =>
+      act(() => target.dispatchAction({ type: 'dataZoom', dataZoomId: 'z', ...both }));
+    moveByValue(chart);
+    rerender(draw(makeOption(initial), label));
+    expect(liveZoom(chart)).toMatchObject({ startValue: 30, endValue: 60 });
+
+    const fresh = freshChart(makeOption(source === 'declaration' ? both : initial), 'fresh-zoom-both-range-forms');
+    if (source === 'declaration') {
+      rerender(draw(makeOption(both), label));
+    } else {
+      moveByBoth(chart);
+      moveByValue(fresh);
+      moveByBoth(fresh);
+    }
+
+    expect(ranges(chart)).toEqual(ranges(fresh));
+  });
+
+  it('keeps the raw one-ended action and value mode on an ordinary media reapply', () => {
+    const makeOption = (data: number[][]) => ({
+      ...numericPlot,
+      dataZoom: [{ type: 'inside', xAxisIndex: 0, rangeMode: ['value', 'percent'] }],
+      media: [{ query: { minWidth: 1 }, option: { dataZoom: [{ startValue: 20, end: 90 }] } }],
+      series: [{ type: 'scatter', data }],
+    });
+    const label = 'zoom-raw-one-ended-action';
+    const { chart, rerender } = mount(makeOption([[35, 3]]), label);
+    const getZoomModel = () => (chart as unknown as {
+      getModel: () => { getComponent: (type: string) => { settledOption: object; getRangePropMode: () => string[] } };
+    }).getModel().getComponent('dataZoom');
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
+    act(() => chart.dispatchAction({ type: 'dataZoom', end: 50 }));
+    const settled = { ...getZoomModel().settledOption };
+
+    rerender(draw(makeOption([[40, 3]]), label));
+
+    expect(liveZoom(chart)).toMatchObject({ start: 0, end: 50 });
+    expect(getZoomModel().getRangePropMode()).toEqual(['value', 'percent']);
+    expect(getZoomModel().settledOption).toEqual(settled);
+  });
+
+  it('sends the resolved media option whole and keeps the live range without a datazoom event', () => {
+    const makeOption = (data: number[]) => ({
+      animation: false,
+      xAxis: { type: 'category', data: CATEGORIES }, yAxis: {},
+      dataZoom: [{ id: 'z', type: 'inside', start: 0, end: 100 }],
+      media: [{ query: { minWidth: 1 }, option: { dataZoom: [{ id: 'z', start: 10, end: 90 }] } }],
+      series: [{ type: 'bar', data }],
+    });
+    const label = 'zoom-option-unchanged';
+    const { chart, rerender } = mount(makeOption([1, 2, 3, 4]), label);
+    moveZoom(chart, 'z');
+    const apply = vi.spyOn(chart, 'setOption');
+    const zoomEvent = vi.fn();
+    chart.on('datazoom', zoomEvent);
+    const next = makeOption([4, 3, 2, 1]);
+
+    rerender(draw(next, label));
+
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(zoomEvent).not.toHaveBeenCalled();
+    expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
+    expect(apply.mock.calls[0]?.[0]).toEqual(resolveOption(next, {
+      axisText: chartAxisTextStyle(chart.getDom()),
+      baseText: { ...baseTextStyle },
+      markSize: chartMarkFontSize(chart.getDom()),
+      tooltipHost: () => null,
+      reducedMotion: prefersReducedMotion(),
+    }));
+  });
+
+  it('keeps independent datazoom listeners and the zoom after rebinding onEvents', () => {
+    const makeOption = () => ({
+      ...numericPlot,
+      dataZoom: [{ id: 'z', type: 'inside', start: 0, end: 100 }],
+      media: [{ query: { minWidth: 1 }, option: { dataZoom: [{ id: 'z', start: 10, end: 90 }] } }],
+    });
+    const external = vi.fn();
+    const consumer = vi.fn();
+    const label = 'zoom-rebound-listeners';
+    const tree = (onEvents: ComponentProps<typeof EChartImpl>['onEvents']) =>
+      <EChartImpl option={makeOption()} ariaLabel={label} onEvents={onEvents} />;
+    const { rerender, getByRole } = render(tree({ datazoom: consumer }));
+    const chart = echarts.getInstanceByDom(getByRole('img'))!;
+    chart.on('datazoom', external);
+
+    rerender(tree({ click: vi.fn() }));
+    moveZoom(chart, 'z');
+    rerender(tree({ click: vi.fn() }));
+
+    expect(consumer).not.toHaveBeenCalled();
+    expect(external).toHaveBeenCalledTimes(1);
+    expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
   });
 
   it('keeps raw value bounds through a theme redraw before the axis grows', async () => {
