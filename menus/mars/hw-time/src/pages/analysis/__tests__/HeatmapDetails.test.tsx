@@ -27,7 +27,7 @@ it('offers Details only for the observed equipment–Module cell', async () => {
     if (moduleType !== 'PM') return result;
     const matrix = fixtureMatrix(moduleType);
     return { ...result, data: { ...matrix, cells: matrix.cells.filter(cell => cell.equipmentId !== 'PHOTO0105' || cell.moduleId !== 'PM1') } };
-  });
+  }, { showDetail: true });
 
   const panel = within(screen.getByRole('region', { name: 'panel heatmap' }));
   fireEvent.click(await panel.findByRole('button', { name: '표로 보기' }));

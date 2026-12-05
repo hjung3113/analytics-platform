@@ -12,23 +12,21 @@ import { ChevronRight, Inbox, PanelRight } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n, useMenuFetch, usePlatform, type PageProps } from '@ap/kernel';
 import {
-  DetailDrawer, LoadingBlock, encodeTableSort, PageKeyWarning, PlatformDataTable, QueryView, RowAction, StateMessage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableUrlState,
+  LoadingBlock, encodeTableSort, PageKeyWarning, PlatformDataTable, QueryView, RowAction, StateMessage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableUrlState,
 } from '@ap/components';
-import { Button, StatusBadge } from '@ap/ui';
+import { StatusBadge } from '@ap/ui';
 import { useHwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import { modulesForMotion } from '../../shared/hierarchy';
 import { filterRow } from '../../shared/filterData';
 import { worstJudgement } from '../../shared/JudgementSummary';
 import { htmStatusText, htmStatusView } from '../../shared/htm';
-import { isThemeColorToken, readColorToken } from '@ap/ui/theme';
-import { MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HwTimeBlock, type HwTimeLevelData, type HwTimeRow, type HwTimeSeries, type HwTimeTableRow } from '../../endpoints';
+import { MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HwTimeLevelData, type HwTimeRow, type HwTimeTableRow } from '../../endpoints';
 import { MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { shownDrill } from '../../shared/shownDrill';
-import { useHwTimeLevel, useHwTimeTrend } from '../../shared/data';
-import { formatSeconds, missingText, rowIdLabel } from '../../shared/format';
-import { StackPanel } from '../../shared/panels/StackPanel';
-import { TrendPanel } from '../../shared/panels/TrendPanel';
+import { useHwTimeLevel } from '../../shared/data';
+import { rowIdLabel } from '../../shared/format';
+import { TableRowDetailDrawer, TableRowMissing } from './TableRowDetailDrawer';
 import {
   auxiliaryText, columnSizeOf, drillParams, exportFilterSummary, exportNumber, exportParams, levelOf, levelRowsOf, seriesColumnId, sortFields, unitOf, valueText, type TableLevel,
 } from './tableData';
@@ -42,26 +40,6 @@ function EnterButton({ ko, value, onClick }: { ko: boolean; value: string; onCli
     className="inline-flex size-6 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-sunken hover:text-text-primary">
     <ChevronRight className="size-3.5" aria-hidden />
   </button>;
-}
-
-/** What the drawer's trend is: `hwTime.trend` is the sub-item's daily total over all Modules (an equipment id: the equipment's), whatever the level. */
-const trendCaption = (depth: number, ko: boolean) => depth === 0 ? (formatText(HW_TIME_MESSAGES.tablePageEquipmentDailyTotal, (ko ? 'ko' : 'en')))
-  : formatText(HW_TIME_MESSAGES.tablePageSubItemDailyTotalOverAllModules, (ko ? 'ko' : 'en'));
-
-/** One line per series of the row: colour swatch (the series' theme token), name and value with unit; a missing value reads 미측정. */
-function SeriesLegend({ series, values, lang }: { series: readonly HwTimeSeries[]; values: Record<string, number | null>; lang: 'ko' | 'en' }) {
-  const m = (key: keyof typeof HW_TIME_MESSAGES, params?: TextParams) => formatText(HW_TIME_MESSAGES[key], lang, params);
-  return <ul aria-label={m('tablePageBreakdownLegend')} className="flex flex-col gap-1 text-xs text-text-secondary">
-    {series.map(item => {
-      const value = values[item.id] ?? null;
-      return <li key={item.id} className="flex items-center gap-2">
-        {/* eslint-disable-next-line shadcn/no-inline-styles -- swatch color is the series' theme token resolved at runtime (as in LegendTree) */}
-        <span data-legend-swatch aria-hidden className="inline-block size-3 shrink-0 rounded-sm" style={{ backgroundColor: isThemeColorToken(item.color) ? readColorToken(item.color) : undefined }} />
-        <span className="min-w-0 flex-1 truncate">{item.name}</span>
-        <span className="tabular text-text-primary">{value === null ? missingText(lang) : `${formatSeconds(value, lang)} ${unitOf(lang)}`}</span>
-      </li>;
-    })}
-  </ul>;
 }
 
 export function useRawTableColumns(level: TableLevel, motion: string | null, activeSeries: readonly string[], { projected = false, enter }: { projected?: boolean; enter?: (value: string) => void } = {}) {
@@ -112,12 +90,14 @@ const NO_SERIES: readonly string[] = [];
 const FOCUS_RULE = [{ key: 'focus', label: { ko: '열린 행', en: 'Open row' }, valid: isHwTimeTrendId }];
 const NO_FOCUS_RULE: typeof FOCUS_RULE = [];
 
-export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false }: PageProps & {
+export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false, addressFocusOwner = 'table' }: PageProps & {
   linked?: boolean;
   equipment?: readonly string[];
   highlightedRowIds?: readonly string[];
   /** A second raw table on the screen (#2862 ②): its open row and paging stay in this panel, so the address's `focus`/`page`/`sort` belong to the first. */
   local?: boolean;
+  /** AnalysisWorkspace renders the address-driven drawer beside its panels. */
+  addressFocusOwner?: 'table' | 'workspace';
 }) {
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
@@ -131,7 +111,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const [localFocus, setLocalFocus] = useState<string | null>(null);
   const focus = local ? localFocus : pageParam('focus');
   const setFocus = (id: string | null) => { if (local) setLocalFocus(id); else setPage({ focus: id }); };
-  // The address's `focus` belongs to the first table: a local one neither checks nor clears it (#2862 ② R C7).
+  // A local table neither checks nor clears the address's `focus` (#2862 ② R C7).
   const focusKeys = useHwTimeDrillRules(filter?.types, local ? NO_FOCUS_RULE : FOCUS_RULE);
   const pages = useMenuFetch(hwTime.tableRows);
   const exports = useMenuFetch(hwTime.exportRows);
@@ -165,13 +145,10 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const dataRows = listed.filter(row => !row.auxiliary);
   const partial = dataRows.filter(row => Object.values(row.values).some(value => value === null)).length;
   const emptyDetail = level === 2 && response !== null && dataRows.length === 0;
-  const focusRow = focus === null ? undefined : dataRows.find(row => row.id === focus);
+  const drawerFocus = addressFocusOwner === 'workspace' && !local ? null : focus;
+  const focusRow = drawerFocus === null ? undefined : dataRows.find(row => row.id === drawerFocus);
   // A failed level read is not an absent row: the summary and the drawer say so and retry, while the paged table keeps working.
   const levelFailure = levelQ.response && !isAnswered(levelQ.response.outcome) ? levelQ.response : null;
-  const detailPending = focus !== null && focusRow === undefined && response === null;
-
-  const trendable = focusRow !== undefined && isHwTimeTrendId(focusRow.id);
-  const trendQ = useHwTimeTrend(trendable ? [focusRow.id] : [], trendable && !focusKeys.invalid);
 
   // The raw table's Module action follows the same type → Motion → Module path as the charts.
   const responseType = !levelQ.showingPrevious && resultSeries?.length ? response?.moduleType : undefined;
@@ -193,10 +170,6 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const summary = kept.module === null ? undefined
     : `Module ${kept.module}${kept.motion ? ` · Motion ${kept.motion}` : ''}${response ? ` · ${rowCount}${partial > 0 ? ` · ${m('tablePagePartlyNotMeasured', { partial: String(partial) })}` : ''}` : ''}`;
 
-  const drawerBlock: HwTimeBlock | null = focusRow && response ? {
-    series: (response.level === 2 ? response.detail?.series : response.series) ?? [],
-    rows: [focusRow], totals: { values: focusRow.values, total: focusRow.total },
-  } : null;
   const closeDrawer = () => setFocus(null);
 
   const awaitingSeries = !filter && response === null && pages.ready && !levelFailure;
@@ -226,26 +199,12 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
     {summary && <p className="t-caption text-text-secondary">{summary}</p>}
       {levelFailure && <QueryView query={levelQ} widgetName={m('tablePageLevelSummary')} compact>{() => null}</QueryView>}
       {focusKeys.invalid ? <PageKeyWarning sentences={focusKeys.sentences} onRecover={focusKeys.recover} /> : <>
-        {focus !== null && response !== null && !focusRow && <div role="status" className="text-sm"><p>{m('tablePageRowNotInThisLevel')}</p><Button variant="secondary" size="sm" onClick={closeDrawer}>{m('tablePageClearRowSelection')}</Button></div>}
+        {drawerFocus !== null && response !== null && !focusRow && <TableRowMissing onClose={closeDrawer} />}
         {table}
       </>}
-    {detailPending && <DetailDrawer key={focus} id={rowIdLabel(focus)} subtitle={m('tablePageRowDetailsSyntheticData')}
-      onClose={closeDrawer}
-      tabs={[{ id: 'summary', label: m('tablePageBreakdown'), content: <QueryView query={levelQ} widgetName={m('tablePageRowDetails')} compact>{() => null}</QueryView> }]} />}
-    {drawerBlock && focusRow && <DetailDrawer key={focusRow.id}
-      id={rowIdLabel(focusRow.id)} subtitle={m('tablePageRowDetailsSyntheticData2')}
-      onClose={closeDrawer}
-      tabs={[{
-        id: 'summary', label: m('tablePageBreakdown2'),
-        content: <div className="flex flex-col gap-3">
-          <div className="flex h-40 flex-col">
-            <StackPanel chartId="hw-time-table-drawer-stack" title={m('tablePageOperationTimeBreakdown')} block={drawerBlock}
-              visibleSeriesIds={drawerBlock.series.map(item => item.id)} />
-          </div>
-          <SeriesLegend series={drawerBlock.series} values={focusRow.values} lang={lang} />
-          <div className="flex flex-col"><TrendPanel chartId="hw-time-table-drawer-trend" title={m('tablePageDailyTrend')} rowIds={[focusRow.id]} query={trendQ} level={level}
-            description={trendCaption(level, lang === 'ko')} /></div>
-        </div>,
-      }]} />}
+    {drawerFocus !== null && (focusRow || response === null) &&
+      <TableRowDetailDrawer key={drawerFocus} focus={drawerFocus} level={level}
+        detail={focusRow && response ? { kind: 'row', row: focusRow, data: response } : { kind: 'query', query: levelQ }}
+        onClose={closeDrawer} />}
   </>;
 }

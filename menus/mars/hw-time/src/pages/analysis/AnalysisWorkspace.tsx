@@ -6,7 +6,7 @@ import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
   getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel, type PanelWorkspaceProps,
 } from '@ap/components';
-import { HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
+import { HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, isHwTimeTrendId, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
 import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { TREND_RANGE_OUTPUT } from '../../panels';
 import { formatSeconds } from '../../shared/format';
@@ -18,7 +18,8 @@ import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import RawTablePanel, { useRawTableColumns } from '../table/RawTablePanel';
-import { drillParams, levelOf } from '../table/tableData';
+import { TableRowDetailDrawer, type TableRowDetail } from '../table/TableRowDetailDrawer';
+import { drillParams, levelOf, levelRowsOf } from '../table/tableData';
 import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
@@ -290,6 +291,8 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
   const { setPage } = usePlatform();
   const checks = filter.selectionFor(typeId);
   const exclusion = filterExclusion(filter, typeId, null, motionId);
+  // «상세» highlights the equipment–Module row and opens the workspace's equipment drawer with values per Module (#3639).
+  const openCell = (module: string, equipment: string) => setPage({ row: rowLabel(equipment, module), focus: equipment }, { replace: true });
   return <QueryView fill query={query}>{data => {
     const exclusions = hiddenMatrixPopulation({ [typeId]: data }, filter, motionId);
     if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
@@ -297,7 +300,7 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
     const cells = heatmapValues(data, checks, motionId, verdict, lang);
     return <AnalysisChart chartId="hw-overview-matrix" emptyContent={<EmptyPanelNotice />} title={m('heatmap')} unit={HW_TIME_UNIT[lang]} size="fill" legendPlacement="top" toolsReveal="always"
       spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => motionId ? checks.motionsByModule.get(id)?.includes(motionId) : checks.motionsByModule.has(id)), yLabels: data.equipment, cells,
-        valueFormat: value => formatSeconds(value, lang), onCellClick: (module, equipment) => setPage({ row: rowLabel(equipment, module) }, { replace: true }),
+        valueFormat: value => formatSeconds(value, lang), onCellClick: openCell,
       }} />;
   }}</QueryView>;
 }
@@ -445,6 +448,18 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
     additionOverflows: (id: string) => overflows(planAdd(config, id, step)) };
 }
 
+function WorkspaceFocusDrawer({ focus, onClose }: { focus: string; onClose: () => void }) {
+  // Use the linked table's root grain, with the equipment from the address as the only panel-level selection.
+  const query = useHwTimeLevel({ ...drillParams(null, null), [MOTION_EQUIPMENT_KEY]: [focus] });
+  const response = query.showingPrevious ? null : query.response;
+  const data = response && isAnswered(response.outcome) ? response.data : null;
+  const row = data ? levelRowsOf(data).find(row => !row.auxiliary && row.id === focus) : undefined;
+  let detail: TableRowDetail = { kind: 'query', query };
+  if (data && row) detail = { kind: 'row', data, row };
+  else if (data || response?.outcome === 'empty') detail = { kind: 'missing' };
+  return <TableRowDetailDrawer focus={focus} level={0} detail={detail} onClose={onClose} />;
+}
+
 export function AnalysisWorkspace() {
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
@@ -535,6 +550,7 @@ export function AnalysisWorkspace() {
   if (warning) return warning;
   const typeIds = types.map(type => type.id);
   const required = step <= 2 ? typeIds : [typeId!];
+  const focus = pageParam('focus');
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     <DrillLayout fill>
       <MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
@@ -545,7 +561,9 @@ export function AnalysisWorkspace() {
             [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: null, trend: null, focus: null });
         }} />}</MatrixSources>
     </DrillLayout>
-  </AnalysisSelectionInstances></HwTimeFilterContext>;
+  </AnalysisSelectionInstances>
+    {isHwTimeTrendId(focus) && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} onClose={() => setPage({ focus: null })} />}
+  </HwTimeFilterContext>;
 }
 /** Keep the hover subscription inside the chart assigned to the selection source. */
 function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highlightedValues'> & { instanceId?: string }) {
@@ -590,7 +608,7 @@ function WorkspaceTable({ selection, local }: { selection: ReturnType<typeof tab
   return <>
     {problem && <div role="alert"><StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace(problem)} /></div>}
     {!blocked && (filter.kind === 'waiting' ? <LoadingBlock /> :
-      <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} />)}
+      <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} addressFocusOwner="workspace" />)}
   </>;
 }
 
