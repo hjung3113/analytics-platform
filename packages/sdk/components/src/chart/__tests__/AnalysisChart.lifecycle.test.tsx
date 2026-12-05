@@ -37,7 +37,7 @@ const instance = {
     }
   }),
 };
-vi.mock('echarts/core', () => ({ init: () => instance, use: vi.fn(), registerAction: vi.fn() }));
+vi.mock('echarts/core', () => ({ init: () => instance, use: vi.fn(), registerAction: vi.fn(), registerProcessor: vi.fn(), PRIORITY: { PROCESSOR: { FILTER: 1000 } } }));
 const { default: EChartImpl } = await vi.importActual<typeof import('../EChartImpl')>('../EChartImpl');
 vi.mock('../EChartImpl', () => ({
   default: function ObservedEChartImpl(next: EChartProps) {
