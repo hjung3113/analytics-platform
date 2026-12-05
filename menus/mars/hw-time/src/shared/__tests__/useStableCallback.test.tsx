@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { useStableCallback } from './useStableCallback';
+import { useStableCallback } from '../useStableCallback';
 
 it('keeps one identity and calls the latest callback, so a memoized holder never writes through an old one (#3641)', () => {
   const first = vi.fn((_value: string) => 'first');
