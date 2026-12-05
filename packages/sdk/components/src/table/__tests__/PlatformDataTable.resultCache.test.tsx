@@ -48,6 +48,35 @@ function setup({ cached = true, total = 1, sizes = {}, sharedKey = false, keyOnl
 }
 const table = (tab: Tab) => screen.getByRole('table', { name: `table ${tab}` });
 
+it('resets the viewport before reporting a kept page ready after a Context change', async () => {
+  const adapter = testAdapter({ session: () => session });
+  const loadA = vi.fn<TableLoadPage<Row>>(async () => ok('a', 1));
+  const loadB = vi.fn<TableLoadPage<Row>>(async () => ok('b', 1));
+  const fixture = (filterKey: Tab, onPageReadyChange?: (ready: boolean) => void) => <I18nProvider>
+    <PlatformProvider adapter={adapter} registry={registry}>
+      <PlatformDataTable title="T" ariaLabel="table" columns={columns} getRowId={row => row.id}
+        loadPage={filterKey === 'a' ? loadA : loadB} filterKey={filterKey} cacheKey="context-ready-scroll"
+        preferenceKey="context-ready-scroll" height={200} {...(onPageReadyChange ? { onPageReadyChange } : {})} />
+    </PlatformProvider>
+  </I18nProvider>;
+  const view = render(fixture('a'));
+  await screen.findByText('a1');
+  view.rerender(fixture('b'));
+  await screen.findByText('b1');
+  const port = screen.getByRole('table').closest<HTMLElement>('.scrollbar-panel.overflow-auto')!;
+  const scrolledTop = 100;
+  port.scrollTop = scrolledTop;
+  fireEvent.scroll(port);
+  expect(port.scrollTop).toBe(scrolledTop);
+
+  const readyPositions: number[] = [];
+  view.rerender(fixture('a', ready => { if (ready) readyPositions.push(port.scrollTop); }));
+  expect(screen.getByText('a1')).toBeInTheDocument();
+  expect(loadA).toHaveBeenCalledTimes(1);
+  expect(port.scrollTop).toBe(0);
+  expect(readyPositions).toEqual([0]);
+});
+
 describe('PlatformDataTable cacheKey (#2380)', () => {
   it('a revisited table shows its kept page at once: no request, not busy', async () => {
     const t = setup();

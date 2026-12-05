@@ -1,24 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { clientCorrelationId, serializeGlobal, type ApiResponse, type ColumnFilter, type GroupedPageResult, type PageGroup, type PageSort, type TableQuery, isAnswered } from '@ap/contracts';
-import { usePlatform, useQueryContext } from '@ap/kernel';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { clientCorrelationId, type ApiResponse, type GroupedPageResult, type PageGroup, type TableQuery, isAnswered } from '@ap/contracts';
 import { isTransientReadError, useKeptAnswers } from '@ap/kernel/host';
-import type { TableUrlState } from './PlatformDataTable';
 import type { LocalPageReader, RowsSource } from './useRowsSource';
+import type { useTableView } from './useTableView';
 
 type PagedRowsInput<T> = {
   source: RowsSource<T>;
-  filterKey: string;
-  urlState: TableUrlState | undefined;
+  contextIdentity: string;
+  view: Pick<ReturnType<typeof useTableView>, 'page' | 'sorting' | 'effectiveFilters' | 'controlled' | 'change'>;
   pageSize: number;
-  /** Active column filters (#556b): part of the Context identity, so a change returns to page 1 and clears selection/transfers (ADR-0104). */
-  columnFilters: ColumnFilter[];
   /** The row-group column (#556d): part of the request identity, NOT of the Context identity — a group change returns to page 1 but keeps the selection. */
   groupBy: string | null;
   /** The `refreshOn` snapshot or the `rows` counter. It joins the request identity, so a change reloads the current page and keeps selection. */
   dataVersion: number | string;
-  /** The table's active sort (`urlState.sorting` when controlled). */
-  activeSorting: PageSort[];
-  viewport: RefObject<HTMLDivElement | null>;
   /** Opt-in (#2380): answered pages are kept in the Kernel query engine under this key; a kept page is shown without a request or loading state. */
   cacheKey?: string | undefined;
 };
@@ -68,31 +62,17 @@ export function pageView<T>(request: PageRequest<T>, settled: SettledPage<T> | n
  * A pending source waits for the caller's rows. While loading, the last settled page stays visible within the same Context.
  */
 export function usePagedRows<T>(input: PagedRowsInput<T>) {
-  const { filterKey, urlState, pageSize, activeSorting, viewport, columnFilters, groupBy, dataVersion, source } = input;
+  const { contextIdentity, view, pageSize, groupBy, dataVersion, source } = input;
+  const { page: effectivePage, sorting: activeSorting, effectiveFilters: columnFilters, controlled, change } = view;
   const local = source.kind === 'local';
   const remote = source.kind === 'remote';
   const readPage = local ? source.read : undefined;
-  const { user, revision } = usePlatform();
-  const global = useQueryContext();
   const [retryCount, setRetry] = useState(0);
   // Stable: the table registers it with the page's OutcomeScope, which re-publishes on every identity change.
   const retry = useCallback(() => setRetry(r => r + 1), []);
   const [settled, setSettled] = useState<SettledPage<T> | null>(null);
   const [localRequest, setLocalRequest] = useState(() => ({ prefix: clientCorrelationId(), sequence: 0 }));
 
-  // Context identity: global Context narrowed to the applied Condition preset (06 §15) + user + page filters + adapter revision. Selection never survives a Context change (DESIGN Tables).
-  const contextIdentity = JSON.stringify([serializeGlobal(global), user.id, filterKey, revision, columnFilters]);
-  const [ownPage, setOwnPage] = useState({ contextIdentity, index: 0 });
-  const contextChanging = ownPage.contextIdentity !== contextIdentity;
-  if (contextChanging) setOwnPage({ contextIdentity, index: 0 });
-  const setPage = (index: number) => setOwnPage({ contextIdentity, index });
-  const effectivePage = urlState ? (urlState.page ?? 1) - 1 : contextChanging ? 0 : ownPage.index;
-  const committedContext = useRef(contextIdentity);
-  useLayoutEffect(() => {
-    if (committedContext.current === contextIdentity) return;
-    committedContext.current = contextIdentity;
-    if (viewport.current) viewport.current.scrollTop = 0;
-  }, [contextIdentity, viewport]);
   const { cacheKey } = input;
   // `cacheKey` is part of the request: a new key after a write the table cannot see reads again, keeping the same Context's rows while it loads (#2380).
   const key = JSON.stringify([contextIdentity, effectivePage, activeSorting, retryCount, groupBy, dataVersion, cacheKey ?? null, pageSize]);
@@ -171,13 +151,13 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- The request object owns refetches. Capture this render's loader without subscribing to its reference identity.
   }, [request, remote]);
 
-  if (!urlState && !loading && outOfRange) setPage(pageCount - 1);
+  if (!controlled && !loading && outOfRange) change({ page: pageCount - 1 }, 'clamp');
   // A replacement local reader belongs to the same clamp episode. Each remote answer can notify.
   const localClamp = useRef<{ key: string; pageCount: number } | null>(null);
   const remoteClamp = useRef<SettledPage<T> | null>(null);
   useEffect(() => {
-    if (!local || !urlState || loading || !outOfRange) localClamp.current = null;
-    if (!urlState || loading || !outOfRange || current === null) return;
+    if (!local || !controlled || loading || !outOfRange) localClamp.current = null;
+    if (!controlled || loading || !outOfRange || current === null) return;
     if (local) {
       const { key } = current.request;
       if (localClamp.current?.key === key && localClamp.current.pageCount === pageCount) return;
@@ -186,8 +166,8 @@ export function usePagedRows<T>(input: PagedRowsInput<T>) {
       if (remoteClamp.current === current) return;
       remoteClamp.current = current;
     }
-    urlState.onChange({ sorting: activeSorting, page: pageCount === 1 ? null : pageCount }, 'clamp');
-  }, [loading, outOfRange, current, pageCount, activeSorting, urlState, local]);
+    change({ page: pageCount - 1 }, 'clamp');
+  }, [loading, outOfRange, current, pageCount, controlled, change, local]);
 
-  return { contextIdentity, setPage, retry, effectivePage, shown, shownPage, loading, data, pageCount, success, outOfRange };
+  return { retry, shown, shownPage, loading, data, pageCount, success, outOfRange };
 }

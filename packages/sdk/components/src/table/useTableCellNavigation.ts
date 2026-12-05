@@ -1,10 +1,10 @@
-import { useRef, type FocusEvent, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
+import type { FocusEvent, KeyboardEvent, MouseEvent, RefObject } from 'react';
 import { gridKeyTarget } from '../grid/gridKeyTarget';
 import type { TableCell } from './PlatformDataTable';
+import type { useTableContextState } from './useTableContextState';
 
-type Options = {
+type Options = Pick<ReturnType<typeof useTableContextState>, 'pending' | 'focusedCell'> & {
   viewport: RefObject<HTMLDivElement | null>;
-  contextIdentity: string;
   enabled: boolean;
   rows: string[];
   columns: string[];
@@ -17,10 +17,7 @@ type Options = {
   pinnedWidths: () => { left: number; right: number };
 };
 
-export function useTableCellNavigation({ viewport, contextIdentity, enabled, rows, columns, onFocusChange, onSelect, onActivate, scrollRow, pageRows, pinnedWidths }: Options) {
-  const committedGrid = useRef({ contextIdentity, enabled });
-  const pending = useRef<TableCell | null>(null);
-  const focusedCell = useRef<{ coordinate: TableCell; element: HTMLElement } | null>(null);
+export function useTableCellNavigation({ viewport, pending, focusedCell, enabled, rows, columns, onFocusChange, onSelect, onActivate, scrollRow, pageRows, pinnedWidths }: Options) {
   const rowIndices = new Map(rows.map((id, index) => [id, index]));
   const columnIndices = new Map(columns.map((id, index) => [id, index]));
 
@@ -54,10 +51,8 @@ export function useTableCellNavigation({ viewport, contextIdentity, enabled, row
     return true;
   }
 
-  function reconcileFocus() {
-    const gridChanged = committedGrid.current.contextIdentity !== contextIdentity || committedGrid.current.enabled !== enabled;
-    if (gridChanged) {
-      committedGrid.current = { contextIdentity, enabled };
+  function reconcileFocus({ reset = false } = {}) {
+    if (reset) {
       pending.current = null;
     } else if (enabled) {
       const target = pending.current;
@@ -68,14 +63,14 @@ export function useTableCellNavigation({ viewport, contextIdentity, enabled, row
     const previous = focusedCell.current;
     if (!previous) return;
     const { coordinate, element } = previous;
-    if (!gridChanged && port?.contains(element) && rowIndices.has(coordinate.row) && columnIndices.has(coordinate.column)) return;
+    if (!reset && port?.contains(element) && rowIndices.has(coordinate.row) && columnIndices.has(coordinate.column)) return;
 
     focusedCell.current = null;
-    if (!gridChanged) onFocusChange?.(null);
+    if (!reset) onFocusChange?.(null);
     if (!port) return;
     const { activeElement, body } = port.ownerDocument;
-    if (activeElement && activeElement !== body && !(gridChanged && element.contains(activeElement))) return;
-    if (!gridChanged) pending.current = null;
+    if (activeElement && activeElement !== body && !(reset && element.contains(activeElement))) return;
+    if (!reset) pending.current = null;
 
     // The selected cell, when mounted and visible, already owns the roving tab stop.
     const tabStop = enabled ? port.querySelector<HTMLElement>('[data-table-focus-column][tabindex="0"]') : null;

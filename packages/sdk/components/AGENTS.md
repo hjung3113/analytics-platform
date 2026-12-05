@@ -22,8 +22,9 @@ Platform Component layer (06 §13), chart contract (§16) and page archetype ske
 - Memoize data-column definitions independent of action width so a width-boundary switch does not rebuild cell content.
 - Optional `isRowMuted(row)` renders data cells of true rows `text-text-muted` (`text-text-secondary` on hover, selected or active) and sets `data-muted="true"`. `_select`, `_action` and cells with their own colour classes are unchanged. It is a visual effect only, so put the meaning in a visible cell such as a status badge (06 §15).
 - Cancellation is decided by the table's own `controller.signal.aborted` alone (a timeout `AbortError` is shown as an error).
-- `table/usePagedRows.ts` resets the uncontrolled page on Context changes during render. The request object carries Context, page, key and query. The key includes `dataVersion` (the `refreshOn` snapshot or `rows` counter). Kept pages use `['table', cacheKey, dataVersion, request.key, pageSize]`. A passive effect drops older snapshots under the current cache key. See [Components §15](../../../docs/contract/components.md).
-- Query identity (`usePagedRows`) and export header (`useTableTransfer`) take the global Context from Kernel `useQueryContext()` (narrowed by the applied Condition preset), never the raw `global` (06 §15, ADR-0083).
+- `table/useTableContextState.ts` resets the table-owned page, collapsed groups, row selection and cell focus during render on Context changes. Page, sort and filter gestures go through `useTableView().change`.
+- In `table/usePagedRows.ts`, the request object carries Context, page, key and query. The key includes `dataVersion` (the `refreshOn` snapshot or `rows` counter). Kept pages use `['table', cacheKey, dataVersion, request.key, pageSize]`. A passive effect drops older snapshots under the current cache key. See [Components §15](../../../docs/contract/components.md).
+- Query identity (`useTableContextState`) and export header (`useTableTransfer`) take the applied Context from Kernel `useQueryContext()` (narrowed by the applied Condition preset), never the raw `global` (06 §15, ADR-0083).
 
 ### Faceted set dialog (`filters/`)
 - Remount with a caller session key when replacing an open session.

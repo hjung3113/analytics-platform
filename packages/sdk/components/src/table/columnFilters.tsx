@@ -3,13 +3,13 @@
  * condition (`describeFilter`, `filterInfoRows`). The editor, chips and filter line are `filterEditor.tsx` / `filterLine.tsx`.
  * The table never filters rows itself — it only sends `ColumnFilter[]` to the server (`loadPage`, `export.rows`).
  */
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { encodeFilterParams, filterParamLimit, formatInstant, instantEpochMs, type ColumnFilter, type ColumnFilterSpec } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { FILTER_OP_LABELS } from './filterOps';
 import { pruneUnmet, type InstantEntry, type ResolvedFilterField } from './filterFields';
-import type { TableUrlState } from './PlatformDataTable';
+import type { TableViewChange } from './useTableView';
 
 /** Wall-clock `YYYY-MM-DD` ± days (UTC arithmetic on the calendar date only — never an instant, 06 §6.3). */
 export function addDays(ymd: string, days: number): string {
@@ -45,33 +45,16 @@ export function filterListLimit(list: readonly ColumnFilter[]): FilterLimit | nu
   try { return filterParamLimit(encodeFilterParams(list)); } catch { return null; }
 }
 
-/**
- * One filter per column. A change returns a controlled table to page 1 itself (the table owns this state, the page owns the URL keys).
- * A page that opts in with `urlState.filters` (ADR-0105) owns the filter state too: the table reads it and writes a change through
- * `urlState.onChange({ filters })` (page 1 in the same call); without it the table keeps its own state.
- */
-export function useColumnFilters(urlState: TableUrlState | undefined, fields: readonly ResolvedFilterField[]) {
-  const [own, setOwn] = useState<ColumnFilter[]>([]);
-  const controlled = urlState?.filters;
-  const filters = controlled ?? own;
-  const resetPage = useCallback(() => {
-    if (urlState && urlState.page !== null) urlState.onChange({ sorting: urlState.sorting, page: null }, 'reset');
-  }, [urlState]);
-  const write = useCallback((next: ColumnFilter[], reason: 'user' | 'reset') => {
-    if (urlState && controlled) urlState.onChange({ sorting: urlState.sorting, page: null, filters: next }, reason);
-  }, [urlState, controlled]);
+export function useColumnFilters({ filters, change }: { filters: ColumnFilter[]; change: TableViewChange }, fields: readonly ResolvedFilterField[]) {
   const apply = useCallback((id: string, next: ColumnFilter | null) => {
     // A condition whose `requires` field just lost its condition goes with it (the server would refuse it).
     const list = proposeFilters(filters, id, next, fields);
-    if (controlled) { write(list, 'user'); return; }
-    setOwn(list);
-    resetPage();
-  }, [filters, fields, controlled, write, resetPage]);
+    change({ filters: list }, 'user');
+  }, [filters, fields, change]);
   const clear = useCallback(() => {
-    // 모두 지우기 is a user gesture like a chip removal (reason `user`): a page that closes its focused row on a user filter change closes it here too. `reset` stays the table's own page return.
-    if (controlled) { write([], 'user'); return; }
-    setOwn([]); resetPage();
-  }, [controlled, write, resetPage]);
+    // 모두 지우기 is a user gesture like a chip removal, so the page can also close its focused row.
+    change({ filters: [] }, 'user');
+  }, [change]);
   const limit = useCallback((id: string, next: ColumnFilter): FilterLimit | null => filterListLimit(proposeFilters(filters, id, next, fields)), [filters, fields]);
   return { filters, apply, clear, limit };
 }
