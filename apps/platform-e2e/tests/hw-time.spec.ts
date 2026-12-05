@@ -688,19 +688,22 @@ test.describe('HW Time workspace layout — stack track gaps (#3531)', () => {
   }
 });
 
-// #3655: «표로 보기» follows the SDK table's narrow-width rule (compact cell spacing, one line per cell, sideways
+// #3655: «표로 보기» follows the SDK table primitives' narrow-width rule (cell spacing, one line per cell, sideways
 // scroll), so cell texts do not touch in a ~270px panel with the detail drawer open.
 test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
   const MIN_CELL_GAP_PX = 8;
   const MAX_LINE_HEIGHT_PX = 24;
   const FIRST_ROWS = 3;
+  const SAME_LINE_PX = 4;
+  const centre = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
   type Box = { left: number; right: number; top: number; bottom: number };
   type RowBoxes = { texts: Box[]; controls: Box[] };
   // Per data row: the text box of each cell, and the boxes of the selection controls in the last cell.
   const measure = (table: Locator) => table.locator('tbody tr').evaluateAll((trs, count): RowBoxes[] => trs.slice(0, count).map(tr => {
     const box = (node: Node) => { const range = document.createRange(); range.selectNodeContents(node); const rect = range.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; };
     const cells = Array.from(tr.querySelectorAll('td'));
-    const controls = Array.from(cells.at(-1)!.querySelectorAll('button, [role="checkbox"], input[type="checkbox"]')).map(box);
+    // Controls differ in height (checkbox vs. toolbar button), so they are compared by their element boxes' centres.
+    const controls = Array.from(cells.at(-1)!.querySelectorAll('button, [role="checkbox"]')).filter((el, _, all) => !all.some(other => other !== el && other.contains(el))).map(el => { const rect = el.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; });
     return { texts: cells.slice(0, -1).map(box), controls };
   }), FIRST_ROWS);
 
@@ -710,13 +713,15 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
     await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=heatmap&pins=table&focus=PHOTO0103`);
     const heat = panel(page, 'heatmap');
     const table = heat.getByRole('table');
+    // The heatmap shares a dock group with other panels; its tab is not the selected one on entry.
+    await workspace(page).getByRole('tab', { name: /^설비 × Module 히트맵/ }).click();
     await heat.getByRole('button', { name: '표로 보기', exact: true }).click();
     await expect(table.locator('tbody tr').nth(FIRST_ROWS - 1)).toBeAttached();
 
     const problems = await measure(table).then((rows: RowBoxes[]) => rows.flatMap(({ texts, controls }, index) => [
       ...texts.slice(1).flatMap((text, i) => text.left - texts[i].right < MIN_CELL_GAP_PX ? [`row ${index}: cells ${i} and ${i + 1} touch`] : []),
-      ...[...texts, ...controls].filter(box => box.bottom - box.top > MAX_LINE_HEIGHT_PX).map(() => `row ${index}: a cell wraps`),
-      ...(new Set(controls.map(box => Math.round(box.top))).size > 1 ? [`row ${index}: the checkbox and «상세» are not on one line`] : []),
+      ...texts.filter(box => box.bottom - box.top > MAX_LINE_HEIGHT_PX).map(() => `row ${index}: a cell wraps`),
+      ...(controls.length > 1 && Math.max(...controls.map(centre)) - Math.min(...controls.map(centre)) > SAME_LINE_PX ? [`row ${index}: the checkbox and «상세» are not on one line`] : []),
     ]));
     expect(problems).toEqual([]);
     await evidence(page, testInfo, 'narrow-heatmap-table-spacing');
