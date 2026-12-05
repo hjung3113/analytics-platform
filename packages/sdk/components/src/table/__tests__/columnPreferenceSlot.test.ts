@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { adoptStored, editSlot, openSlot, type Preferences } from '../useColumnPreferences';
 
-const owner = { controller: null, rawKey: 'table', localKey: 'platform:columns:v1:anon:table' };
+const owner = { controller: null, localKey: 'platform:columns:v1:anon:table' };
 const declared: Preferences = { sizing: {}, visibility: {}, pinning: { left: ['initial'], right: [] }, order: [] };
 const stored = { sizing: { a: 146, b: 30 }, visibility: { a: false } };
 const storedPreferences = { ...declared, sizing: { a: 146 }, visibility: { a: false } };

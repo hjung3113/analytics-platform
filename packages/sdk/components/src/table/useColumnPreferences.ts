@@ -31,7 +31,6 @@ function readPreferences(key: string, legacyKey: string, fallback: Preferences):
 
 type SlotOwner = {
   controller: PreferenceController | null;
-  rawKey: string;
   localKey: string;
 };
 
@@ -71,13 +70,14 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
   const controller = usePreferenceController();
   const controllerState = usePreferenceState(controller);
   const readSlot = () => openSlot(
-    { controller, rawKey: preferenceKey, localKey },
+    { controller, localKey },
     controller ? fallback : readPreferences(localKey, preferenceKey, fallback),
   );
   // Render and edits replace the slot, and the hash effect replaces the hash record. Neither uses functional updates.
   const [slot, setSlot] = useState(readSlot);
   const [tableKey, setTableKey] = useState<{ controller: PreferenceController; rawKey: string; hash: string | null } | null>(null);
-  if (slot.owner.controller !== controller || slot.owner.localKey !== localKey || slot.owner.rawKey !== preferenceKey) {
+  // The controller and local key own the slot. The raw key identifies the server hash record.
+  if (slot.owner.controller !== controller || slot.owner.localKey !== localKey) {
     setSlot(readSlot());
   } else if (controller && controllerState.status === 'ready' && tableKey?.controller === controller && tableKey.rawKey === preferenceKey && tableKey.hash !== null) {
     const adopted = adoptStored(slot, controller.get(tableKey.hash), fallback);
@@ -125,10 +125,10 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
     const previous = pending.current;
     const sameOwner = previous?.key === key && previous.controller === controller;
     if (previous && !sameOwner) flush();
-    const value = update(sameOwner ? previous.value : preferences);
-    if (value === (sameOwner ? previous.value : preferences)) return;
-    pending.current = { key, value, controller, mode };
-    const edited = editSlot(sameOwner ? { ...slot, value: previous.value } : slot, () => value);
+    const base = sameOwner ? { ...slot, value: previous.value } : slot;
+    const edited = editSlot(base, update);
+    if (edited === base) return;
+    pending.current = { key, value: edited.value, controller, mode };
     setSlot(edited);
   };
   const onColumnSizingChange: OnChangeFn<ColumnSizingState> = u => updatePreferences(pr => ({ ...pr, sizing: typeof u === 'function' ? u(pr.sizing) : u }), 'later');

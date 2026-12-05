@@ -33,6 +33,24 @@ describe('browser columns: migration and account ownership', () => {
     userId = 'alice'; rerender();
     expect(result.current.preferences.sizing).toEqual({ a: 155 });
   });
+
+  it('keeps a memory-only hidden column when the account and table key resolve to the same browser key', () => {
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+    });
+    userId = 'team:one';
+    const { result, rerender } = renderHook(({ key }) => useColumnPreferences(key), {
+      initialProps: { key: 'measure' },
+    });
+
+    act(() => result.current.onColumnVisibilityChange({ a: false }));
+    expect(result.current.preferences.visibility).toEqual({ a: false });
+    expect(localStorage.getItem('platform:columns:v1:team:one:measure')).toBeNull();
+
+    userId = 'team';
+    rerender({ key: 'one:measure' });
+    expect(result.current.preferences.visibility).toEqual({ a: false });
+  });
 });
 
 
