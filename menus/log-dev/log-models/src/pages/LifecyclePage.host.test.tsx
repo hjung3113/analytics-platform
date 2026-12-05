@@ -461,7 +461,7 @@ describe('Round «원본/시퀀스» tab (#1475)', () => {
   });
   it('refuses a wrong view value with the invalid-value panel, and recovery clears only that key', async () => {
     wire(); mount('&view=bogus&request=' + ID);
-    await waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('보기 “bogus”는 이 화면에서 쓸 수 없는 값입니다'));
+    await waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('보기 값 “bogus”: 이 화면에서 쓸 수 없는 값입니다'));
     expect(document.querySelector('[data-testid="fake-source"]')).toBeNull();
     expect(tabs()).toBeNull();
     click(button('초기화'));

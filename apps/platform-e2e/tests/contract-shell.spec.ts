@@ -365,7 +365,7 @@ test.describe('셸 고정 상세 슬롯 (06 §13, ADR-0013)', () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
     }, `/mars/equipment-master?v=1&scopeId=MEM&focus=${focus}&tab=bogus`);
     await expect.poll(() => query(page).get('tab')).toBe('bogus');
-    await expect(dialog.getByRole('alert')).toContainText('상세 탭 “bogus”');
+    await expect(dialog.getByRole('alert')).toContainText('상세 탭 값 “bogus”');
     await dialog.getByRole('button', { name: '값 지우기' }).click();
     await expect.poll(() => query(page).has('tab')).toBe(false);
     await expect(dialog.getByRole('tab', { name: '속성' })).toHaveAttribute('aria-selected', 'true');
@@ -373,7 +373,7 @@ test.describe('셸 고정 상세 슬롯 (06 §13, ADR-0013)', () => {
     // Back to the unknown tab with the same drawer mounted: the shared alert is restored.
     await page.goBack();
     await expect.poll(() => query(page).get('tab')).toBe('bogus');
-    await expect(dialog.getByRole('alert')).toContainText('상세 탭 “bogus”');
+    await expect(dialog.getByRole('alert')).toContainText('상세 탭 값 “bogus”');
     await evidence(page, testInfo, 'equipment-unknown-tab-back-restore');
   });
 
@@ -392,7 +392,7 @@ test.describe('셸 고정 상세 슬롯 (06 §13, ADR-0013)', () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
     }, `/mars/equipment-master?v=1&scopeId=MEM&focus=${focus}&tab=bogus`);
     await expect.poll(() => query(page).get('tab')).toBe('bogus');
-    await expect(dialog.getByRole('alert')).toContainText('상세 탭 “bogus”');
+    await expect(dialog.getByRole('alert')).toContainText('상세 탭 값 “bogus”');
     await dialog.getByRole('button', { name: '값 지우기' }).focus();
     await page.keyboard.press('Enter');
     await expect(dialog.getByRole('tab', { name: '속성' })).toBeFocused();
@@ -1312,7 +1312,7 @@ test.describe('권한/역할 (06 §9.1, §17 — console access directory, read-
 
     await page.goto('/operations/admin-roles?v=1&filter=permission:in:bogus');
     const main = page.getByRole('main');
-    await expect(main.getByRole('alert')).toContainText('권한 “permission:in:bogus”');
+    await expect(main.getByRole('alert')).toContainText('권한 조건 “permission:in:bogus”');
     await expect(main.getByRole('table')).toHaveCount(0);
     await evidence(page, testInfo, 'roles-invalid-permission-filter');
   });

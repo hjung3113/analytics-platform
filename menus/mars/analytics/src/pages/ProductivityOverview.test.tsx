@@ -54,9 +54,9 @@ describe('ProductivityOverview invalid page key warnings (#304 FIX1)', () => {
     renderPage('/analytics/productivity?v=1&scopeId=MEM&kpi=bogus&axis=zzz&sort=nope');
     const alert = await screen.findByRole('alert');
     expect([...alert.querySelectorAll('p')].map(p => p.textContent)).toEqual([
-      '지표 “bogus”는 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
-      '축 “zzz”은 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
-      '정렬 “nope”은 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '지표 값 “bogus”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '축 값 “zzz”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
+      '정렬 값 “nope”: 이 화면에서 쓸 수 없는 값입니다. 조건을 초기화하세요.',
     ]);
   });
 
@@ -207,7 +207,7 @@ describe('ProductivityOverview compact guidance (#2302)', () => {
 
   it('keeps the unknown-grain warning visibly outside the info descriptions', async () => {
     renderPage('/analytics/productivity?v=1&scopeId=MEM&granularity=zzz');
-    const warning = await screen.findByText(/집계 단위 “zzz”는 이 화면에서 쓸 수 없습니다/);
+    const warning = await screen.findByText(/집계 단위 값 “zzz”: 이 화면에서 쓸 수 없습니다/);
     expect(warning.textContent).toContain('기본 집계 단위');
     expect(warning.closest('.sr-only, [role="tooltip"]')).toBeNull();
     expect(warning.className).toContain('text-text-warning-label');

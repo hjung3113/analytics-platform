@@ -653,7 +653,7 @@ test.describe('드릴다운 (06 §6.4, §12.7, §22, ADR-0025)', () => {
     await page.goto(broken);
     const alert = page.getByRole('alert');
     // ADR-0034: the step's user name and the quoted raw value, never `key=value`.
-    await expect(alert).toContainText('StGroup “STG-PHOTO-A”는 앞 단계 없이 쓸 수 없습니다.');
+    await expect(alert).toContainText('StGroup 값 “STG-PHOTO-A”: 앞 단계 없이 쓸 수 없습니다.');
     await expect(alert).not.toContainText('drillStgroup=');
     expect(page.url().replace(/^https?:\/\/[^/]+/, '')).toBe(broken);
     expect(query(page).has('drillRoom')).toBe(false);

@@ -192,7 +192,7 @@ export const ANALYTICS_MESSAGES = {
   productivityOverviewDay: { ko: "일", en: "Day" },
   productivityOverviewWeek: { ko: "주", en: "Week" },
   productivityOverviewThisPageSGrainItIsChosen: { ko: "이 화면의 집계 단위입니다. 기간과 따로 고릅니다. 고르지 않으면 기간이 48시간 이하일 때 시간, 그보다 길면 일입니다.", en: "This page’s grain. It is chosen separately from the period. When unset, a period of 48 hours or less uses hours; a longer period uses days." },
-  productivityOverviewGrainIsNotAValueThisPage: { ko: "집계 단위 “{rawGran}”는 이 화면에서 쓸 수 없습니다. 지금은 기본 집계 단위({granLabel})로 조회합니다. 시간·일·주 중에서 고르세요.", en: "Grain “{rawGran}” is not a value this page can use; the default grain ({granLabel}) is used until you choose one. Choose hour, day, or week." },
+  productivityOverviewGrainIsNotAValueThisPage: { ko: "집계 단위 값 “{rawGran}”: 이 화면에서 쓸 수 없습니다. 지금은 기본 집계 단위({granLabel})로 조회합니다. 시간·일·주 중에서 고르세요.", en: "Grain “{rawGran}” is not a value this page can use; the default grain ({granLabel}) is used until you choose one. Choose hour, day, or week." },
   productivityOverviewMetricSummary: { ko: "지표 요약", en: "Metric summary" },
   productivityOverviewSelectACardToShowItsTrend: { ko: "카드를 고르면 그 지표의 추이가 아래에 나옵니다. 증감: 바로 앞 같은 길이 기간 대비.", en: "Select a card to show its trend below. Deltas: previous equal-length period." },
   productivityOverviewMetricSummary2: { ko: "지표 요약", en: "Metric summary" },

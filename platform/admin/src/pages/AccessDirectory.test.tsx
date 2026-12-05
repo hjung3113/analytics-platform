@@ -153,7 +153,7 @@ describe('AccessDirectory (issue #49: /admin/roles)', () => {
     renderRoles('/admin/roles?filter=permission:in:ghost:view');
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('필터 값이 올바르지 않습니다');
-    expect(alert.textContent).toContain('권한 “permission:in:ghost:view”');
+    expect(alert.textContent).toContain('권한 조건 “permission:in:ghost:view”');
     fireEvent.click(within(alert).getByRole('button', { name: '초기화' }));
     expect(url().has('filter')).toBe(false);
   });
@@ -188,11 +188,11 @@ describe('AccessDirectory (issue #49: /admin/roles)', () => {
   });
 
   it.each([
-    ['malformed role', `/admin/roles?filter=role:equals:a b`, '역할 “role:equals:a b”'],
-    ['malformed permission', `/admin/roles?filter=permission:in:console:write`, '권한 “permission:in:console:write”'],
-    ['malformed sort', `/admin/roles?${new URLSearchParams({ sort: 'name:up' })}`, '정렬 “name:up”은'],
-    ['malformed page', '/admin/roles?page=0', '페이지 “0”는'],
-    ['malformed focus', `/admin/roles?${new URLSearchParams({ focus: 'a b' })}`, '상세 대상 “a b”은'],
+    ['malformed role', `/admin/roles?filter=role:equals:a b`, '역할 조건 “role:equals:a b”'],
+    ['malformed permission', `/admin/roles?filter=permission:in:console:write`, '권한 조건 “permission:in:console:write”'],
+    ['malformed sort', `/admin/roles?${new URLSearchParams({ sort: 'name:up' })}`, '정렬 값 “name:up”:'],
+    ['malformed page', '/admin/roles?page=0', '페이지 값 “0”:'],
+    ['malformed focus', `/admin/roles?${new URLSearchParams({ focus: 'a b' })}`, '상세 대상 값 “a b”:'],
   ])('alerts on %s without calling the adapter, keeping the form mounted', async (_name, path, sentence) => {
     const f = renderRoles(path);
     expect(screen.getByRole('alert').textContent).toContain(sentence);
@@ -204,7 +204,7 @@ describe('AccessDirectory (issue #49: /admin/roles)', () => {
     renderRoles('/admin/roles?filter=role:equals:engineer&filter=permission:in:console:access&sort=bogus&page=2');
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('정렬·페이지 값이 올바르지 않습니다');
-    expect(alert.textContent).toContain('정렬 “bogus”');
+    expect(alert.textContent).toContain('정렬 값 “bogus”');
     fireEvent.click(within(alert).getByRole('button', { name: '초기화' }));
     expect(url().has('sort')).toBe(false);
     expect(url().has('page')).toBe(false);
@@ -219,7 +219,7 @@ describe('AccessDirectory (issue #49: /admin/roles)', () => {
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('필터 값이 올바르지 않습니다');
     expect(alert.textContent).not.toContain('정렬·페이지');
-    expect(alert.textContent).toContain('권한 “permission:in:console:write”');
+    expect(alert.textContent).toContain('권한 조건 “permission:in:console:write”');
     fireEvent.click(within(alert).getByRole('button', { name: '초기화' }));
     expect(url().has('filter')).toBe(false);
     expect(url().get('sort')).toBe('name:desc');
@@ -407,7 +407,7 @@ describe('AccessDirectory (issue #49: /admin/roles)', () => {
     await waitFor(() => expect(f.calls).toHaveLength(1));
     await screen.findAllByText('현업 문의자');
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('alert').textContent).toMatch(/상세 탭 “bogus”|Detail tab “bogus”/);
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/상세 탭 값 “bogus”|Detail tab “bogus”/);
     fireEvent.click(within(dialog).getByRole('button', { name: /값 지우기|Clear value/ }));
     expect(url().has('tab')).toBe(false);
     expect(within(dialog).getByRole('tab', { name: /권한|Permissions/ }).getAttribute('aria-selected')).toBe('true');
@@ -422,7 +422,7 @@ describe('AccessDirectory (issue #49: /admin/roles)', () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     visit('bogus');
-    expect(within(dialog).getByRole('alert').textContent).toMatch(/상세 탭 “bogus”|Detail tab “bogus”/);
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/상세 탭 값 “bogus”|Detail tab “bogus”/);
     expect(within(dialog).getByRole('button', { name: /값 지우기|Clear value/ })).toBeTruthy();
     visit('sites');
     expect(within(dialog).getByRole('tab', { name: /사이트 범위|Site scope/ }).getAttribute('aria-selected')).toBe('true');

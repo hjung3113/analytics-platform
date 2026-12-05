@@ -374,7 +374,7 @@ describe('RouteOutlet contract error view', () => {
     mountAt('/home?from=garbage&to=2026-09-26T09:00:00', adapter);
     expect(await screen.findByRole('heading', { level: 1, name: '주소에 쓸 수 없는 값이 있습니다' })).toBeTruthy();
     const sentence = await screen.findByText(/“garbage”/, { selector: 'p:not(.t-mono)' });
-    expect(sentence.textContent).toBe('시작 시각 “garbage”은 이 화면에서 쓸 수 없습니다. 주소를 고치거나 조건을 초기화하세요.');
+    expect(sentence.textContent).toBe('시작 시각 값 “garbage”: 이 화면에서 쓸 수 없습니다. 주소를 고치거나 조건을 초기화하세요.');
     expect(sentence.textContent).not.toMatch(/from=|계약|URL/);
     expect(screen.queryByRole('note', { name: '서버 세부' })).toBeNull();
     expect(screen.queryByText(/from: use YYYY-MM-DDTHH:mm:ss/)).toBeNull();
