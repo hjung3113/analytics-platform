@@ -7,7 +7,7 @@ import type { ChartTrust } from '../state/trustFormat';
 import { percent, unknownLabel, brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
-import { Button, Checkbox, cn, type Tone } from '@ap/ui';
+import { Button, Checkbox, cn, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, type Tone } from '@ap/ui';
 import type { Reaggregation, Text } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
@@ -670,13 +670,14 @@ export function AnalysisChart(p: AnalysisChartProps) {
         {spec.kind === 'heatmap' && spec.cellActivation && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartActivatePoint') : undefined} title={compactChrome ? m('chartActivatePoint') : undefined} disabled={brushMode || !selectedCell || selectedCell.actionable === false} onClick={() => { if (!brushMode && selectedCell) spec.cellActivation?.onActivate(selectedCell.x, selectedCell.y); }}>{compactChrome ? <Play className="size-3.5" aria-hidden /> : m('chartActivatePoint')}</Button>}
         {(selectedActionRow?.drill || showDisabledHeatmapDetails) && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartDetails') : undefined} title={compactChrome ? m('chartDetails') : undefined} disabled={!selectedActionRow?.drill} onClick={selectedActionRow?.drill}>{compactChrome ? <ExternalLink className="size-3.5" aria-hidden /> : m('chartDetails')}</Button>}
       </section>}
-      {table && <div className="overflow-auto px-4 py-2"><table tabIndex={spec.kind === 'histogram' ? 0 : undefined} className="t-body w-full"><caption className="t-caption">{p.title} · {p.unit}</caption>
-        <thead className="bg-surface-sunken"><tr>{(selectionEnabled ? [...headers, m('chartSelect')] : headers).map((h, i) => <th key={h} scope="col" className={cn('t-table-header', numericColumns.includes(i) && 'text-right')}>{h}</th>)}</tr></thead>
-        <tbody>{rows.map((row, i) => <tr key={row.key}>{tableValues[i].map((value, j) => <td key={j} className={numericColumns.includes(j) ? 'text-right tabular-nums' : undefined}>{value}</td>)}{selectionEnabled && <td>
+      {/* The SDK table primitives' narrow-width rule, as `IntervalTable` (#3655): cell spacing, one line per cell, sideways scroll instead of wrapping. Default density keeps the body text size and row height of wide panels. */}
+      {table && <div className="overflow-auto px-4 py-2"><Table tabIndex={spec.kind === 'histogram' ? 0 : undefined}><caption className="t-caption">{p.title} · {p.unit}</caption>
+        <TableHeader><TableRow>{(selectionEnabled ? [...headers, m('chartSelect')] : headers).map((h, i) => <TableHead key={h} scope="col" align={numericColumns.includes(i) ? 'end' : undefined}>{h}</TableHead>)}</TableRow></TableHeader>
+        <TableBody>{rows.map((row, i) => <TableRow key={row.key}>{tableValues[i].map((value, j) => <TableCell key={j} align={numericColumns.includes(j) ? 'end' : undefined} className={cn('whitespace-nowrap', numericColumns.includes(j) && 'tabular-nums')}>{value}</TableCell>)}{selectionEnabled && <TableCell className="whitespace-nowrap"><div className="flex items-center gap-1 whitespace-nowrap">
           {keySet.has(row.key) && <Checkbox aria-label={m('chartSelectItem', { label: row.label })} checked={activeSet.has(row.key)} onCheckedChange={() => toggle(row.key, 'table')} />}
           {row.drill && <Button size="toolbar" variant="ghost" onClick={row.drill}>{m('chartDetails')}</Button>}
-        </td>}</tr>)}</tbody>
-      </table></div>}
+        </div></TableCell>}</TableRow>)}</TableBody>
+      </Table></div>}
       <ChartTrustFooter trust={p.trust} />
     </AnalysisChartPart>
     </ChartCollapseBody>
