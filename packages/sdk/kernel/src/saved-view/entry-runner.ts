@@ -1,12 +1,10 @@
-import { decideEntry, emptyEntryDecision, entrySettled, type EntryEvent, type EntryKey, type SelectionWrite } from './entry-decision';
+import { OWNER_ENTRY_POLICY, decideEntry, emptyEntryDecision, entrySettled, type EntryEvent, type EntryKey, type EntryPolicy, type SelectionWrite } from './entry-decision';
 import type { NavigationGuard } from '../platform/navigationGuard';
-
-const AUTO_APPLY_DEFAULT_WAIT_MS = 3000;
 
 export type EntryIO = {
   toast: () => void;
   readDefault: (source: 'shared' | 'standalone', answer: (id: string | null) => void) => void;
-  readView: (key: EntryKey, id: string) => void;
+  readView: (key: EntryKey | null, id: string) => void;
 };
 type SelectionNavigation = {
   guard: NavigationGuard | undefined;
@@ -18,47 +16,47 @@ type SelectionNavigationOutcome = 'moved' | 'held' | 'refused';
 
 type EntryWrite = { materialize: (href: string) => boolean; deliver?: () => void };
 
-export function createEntryRunner(currentRevision: () => number) {
+export function createEntryRunner(currentRevision: () => number, policy: EntryPolicy = OWNER_ENTRY_POLICY) {
   let state = emptyEntryDecision;
   let readRevision = currentRevision;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
 
-  function send(event: EntryEvent, io?: EntryIO, write?: EntryWrite, guard?: NavigationGuard): boolean {
-    const next = decideEntry(state, event);
+  function send(event: EntryEvent, io?: Partial<EntryIO>, write?: EntryWrite, guard?: NavigationGuard): boolean {
+    const next = decideEntry(state, event, policy);
     const changed = next.state !== state;
     state = next.state;
     let written = false;
     for (const command of next.commands) {
-      if (command.type === 'drop-guard') {
-        if (guard?.getRequest() === command.request) guard.dropRequest();
-        continue;
-      }
-      if ('work' in command) {
-        if (command.type === 'write-held') command.work.write();
-        else command.work.select();
-        written = true;
-        continue;
-      }
-      const { key } = command;
       switch (command.type) {
         case 'start-deadline':
-          timer = setTimeout(() => send({ type: 'deadline', key }, io), AUTO_APPLY_DEFAULT_WAIT_MS);
+          timer = setTimeout(() => send({ type: 'deadline', key: command.key }, io), command.afterMs);
           break;
         case 'clear-deadline':
           clearTimeout(timer);
           timer = undefined;
           break;
-        case 'read-default':
-          io?.readDefault(command.source, id => send({ type: 'default-id', key, id, read: command.read }, io));
+        case 'read-default': {
+          const { key, read } = command;
+          io?.readDefault?.(command.source, id => send({ type: 'default-id', key, id, read }, io));
           break;
-        case 'read-view': io?.readView(key, command.id); break;
+        }
+        case 'read-view': io?.readView?.(command.key, command.id); break;
         case 'replace-address':
           written = write?.materialize(command.href) === true;
-          if (written) send({ type: 'write', key, intent: command.intent, outcome: 'view', delivery: 'slots' }, io, write);
+          if (written) send({ type: 'write', key: command.key, intent: command.intent, outcome: 'view', delivery: 'slots' }, io, write);
           break;
         case 'deliver-slots': write?.deliver?.(); break;
-        case 'toast': io?.toast(); break;
+        case 'toast': io?.toast?.(); break;
+        case 'drop-guard':
+          if (guard?.getRequest() === command.request) guard.dropRequest();
+          break;
+        case 'write-held':
+          command.work.write();
+          written = true;
+          break;
+        case 'select-held': command.work.select(); break;
+        case 'rearm-default': command.rearm(); break;
       }
     }
     if (changed) listeners.forEach(listener => listener());
@@ -91,7 +89,6 @@ export function createEntryRunner(currentRevision: () => number) {
 
   return {
     get: () => state,
-    selection: () => state.selection,
     startSelection: (guard: NavigationGuard | undefined) => send({ type: 'selection-started' }, undefined, undefined, guard),
     navigateSelection,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },

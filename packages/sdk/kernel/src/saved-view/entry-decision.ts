@@ -2,6 +2,16 @@ import type { SavedViewStore, Session } from '@ap/contracts';
 import type { ScopeState } from '../platform/platform';
 import type { LeaveRequest } from '../platform/navigationGuard';
 
+const AUTO_APPLY_DEFAULT_WAIT_MS = 3000;
+const LEGACY_DEFAULT_RETRIES = 3;
+
+export type EntryPolicy =
+  | { defaultSource: 'screen'; deadlineMs: number; retries: 0 }
+  | { defaultSource: 'picker'; deadlineMs: null; retries: number };
+
+export const OWNER_ENTRY_POLICY: EntryPolicy = { defaultSource: 'screen', deadlineMs: AUTO_APPLY_DEFAULT_WAIT_MS, retries: 0 };
+export const LEGACY_ENTRY_POLICY: EntryPolicy = { defaultSource: 'picker', deadlineMs: null, retries: LEGACY_DEFAULT_RETRIES };
+
 export type EntryKey = {
   path: string;
   route: object | null;
@@ -103,8 +113,9 @@ export type EntryDecision = {
   phase: Phase;
   content: 'loading' | 'ready';
   selection: SelectionPhase;
+  retry: { entry: object; count: number } | null;
 };
-export const emptyEntryDecision: EntryDecision = { key: null, phase: { kind: 'none' }, content: 'ready', selection: idleSelection };
+export const emptyEntryDecision: EntryDecision = { key: null, phase: { kind: 'none' }, content: 'ready', selection: idleSelection, retry: null };
 
 type KeyedEvent =
   | { type: 'prepare'; generation: object; support: 'waiting' | 'unavailable' | 'shared' | 'read'; read: object }
@@ -125,14 +136,18 @@ export type EntryEvent =
   | { type: 'suspend' }
   | { type: 'content'; content: EntryDecision['content'] }
   | SelectionEvent
+  | { type: 'listed-default'; id: string }
+  | { type: 'default-overtaken'; entry: object; rearm: () => void }
   | (KeyedEvent & { key: EntryKey });
 
 export type EntryCommand =
-  | { type: 'clear-deadline' | 'start-deadline' | 'toast'; key: EntryKey }
+  | { type: 'clear-deadline' | 'toast'; key: EntryKey }
+  | { type: 'start-deadline'; key: EntryKey; afterMs: number }
   | { type: 'read-default'; key: EntryKey; read: object; source: 'shared' | 'standalone' }
-  | { type: 'read-view'; key: EntryKey; id: string }
+  | { type: 'read-view'; key: EntryKey | null; id: string }
   | { type: 'replace-address'; key: EntryKey; intent: number; href: string }
   | { type: 'deliver-slots'; key: EntryKey }
+  | { type: 'rearm-default'; rearm: () => void }
   | { type: 'drop-guard'; request: LeaveRequest }
   | { type: 'write-held' | 'select-held'; work: SelectionWrite };
 
@@ -156,7 +171,7 @@ export function entrySettled({ phase, key }: EntryDecision): EntryKey | null {
   return phase.kind === 'done' && phase.outcome !== 'view' ? key : null;
 }
 
-export function decideEntry(state: EntryDecision, event: EntryEvent): Transition {
+export function decideEntry(state: EntryDecision, event: EntryEvent, policy: EntryPolicy = OWNER_ENTRY_POLICY): Transition {
   const unchanged = { state, commands: [] };
   if (event.type === 'content') {
     if (event.content === state.content) return unchanged;
@@ -165,6 +180,16 @@ export function decideEntry(state: EntryDecision, event: EntryEvent): Transition
   if (event.type === 'activate') return activate(state, event.key, event.generation);
   const { selection } = state;
   switch (event.type) {
+    case 'listed-default':
+      return policy.defaultSource === 'picker' ? { state, commands: [{ type: 'read-view', key: null, id: event.id }] } : unchanged;
+    case 'default-overtaken': {
+      const count = state.retry?.entry === event.entry ? state.retry.count : 0;
+      if (count >= policy.retries) return unchanged;
+      return {
+        state: { ...state, retry: { entry: event.entry, count: count + 1 } },
+        commands: [{ type: 'rearm-default', rearm: event.rearm }],
+      };
+    }
     case 'selection-started': {
       if (selection.kind === 'idle') return unchanged;
       const commands: EntryCommand[] = [];
@@ -187,7 +212,7 @@ export function decideEntry(state: EntryDecision, event: EntryEvent): Transition
         return { state: next, commands: sameSelectionKey(work.arrival, event.arrival) ? [{ type: 'select-held', work }] : [] };
       }
       if (selection.request === event.request) return unchanged;
-      return work.entry ? decideEntry(next, { type: 'restore-released', ...work.entry }) : { state: next, commands: [] };
+      return work.entry ? decideEntry(next, { type: 'restore-released', ...work.entry }, policy) : { state: next, commands: [] };
     }
     case 'suspend': {
       const next = selection.kind === 'idle' ? state : { ...state, selection: idleSelection };
@@ -223,7 +248,7 @@ export function decideEntry(state: EntryDecision, event: EntryEvent): Transition
       if (event.support === 'unavailable') return finish('none');
       let work = phase.work;
       const commands: EntryCommand[] = [];
-      if (phase.budget === 'unstarted') commands.push({ type: 'start-deadline', key });
+      if (phase.budget === 'unstarted' && policy.deadlineMs !== null) commands.push({ type: 'start-deadline', key, afterMs: policy.deadlineMs });
       const source = event.support === 'shared' ? 'shared' : 'standalone';
       if (work.kind === 'idle' || (work.kind === 'default-id' && work.read !== event.read)) {
         work = { kind: 'default-id', read: event.read };

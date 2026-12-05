@@ -12,7 +12,7 @@ import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, ove
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome } from './useSavedViewPanels';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks } from './table-slots';
-import { emptyEntryDecision, sameSelectionKey, type EntryKey, type SelectionKey } from './entry-decision';
+import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKey, type EntryPolicy, type SelectionKey } from './entry-decision';
 import { judgeSelection, type SelectionState } from './selection-judgement';
 import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
 
@@ -87,7 +87,6 @@ export type SavedViews = {
   refresh: () => void;
 };
 
-const MAX_DEFAULT_RETRIES = 3;
 const NO_ITEMS: readonly SavedViewListItem[] = [];
 type RestorableEntry = SavedViewEntry & { view: Exclude<SavedViewEntry['view'], { kind: 'custom-group' }> };
 type SelectionDelivery =
@@ -126,7 +125,6 @@ function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global'
   return from.pathname + buildQuery(next.global, [...pairs.filter(([key]) => !hidden.includes(key)), ...pairs.filter(([key]) => hidden.includes(key))], from.extras);
 }
 
-const noEntryDecision = () => emptyEntryDecision;
 const ScreenSavedViewsContext = createContext<{ views: SavedViews; requestLists: () => () => void } | null>(null);
 const ScreenLoadingContext = createContext<((loading: boolean) => void) | null>(null);
 
@@ -153,7 +151,7 @@ export function ScreenSavedViews({ entry, entryKey, materialize, children }: { e
     return () => setControls(count => count - 1);
   }, []);
   const setLoading = useCallback((loading: boolean) => entry.send({ type: 'content', content: loading ? 'loading' : 'ready' }), [entry]);
-  const views = useSavedViewController(host, ownsViews ? 'owner' : 'inactive', { entry, entryKey, materialize, readLists: controls > 0, pick });
+  const views = useSavedViewController(host, ownsViews ? OWNER_ENTRY_POLICY : null, { entry, entryKey, materialize, readLists: controls > 0, pick });
   const value = useMemo(() => ownsViews ? { views, requestLists } : null, [ownsViews, views, requestLists]);
   return <ScreenLoadingContext.Provider value={ownsViews ? setLoading : null}>
     <ScreenSavedViewsContext.Provider value={value}>{children}</ScreenSavedViewsContext.Provider>
@@ -173,23 +171,24 @@ export function useSavedViews(): SavedViews {
   const requestLists = owned?.requestLists;
   useLayoutEffect(() => requestLists?.(), [requestLists]);
   const paneWithoutPicker = host.screenMode === 'pane' && host.route?.menu.query?.mode === 'apply' && host.route.menu.query.autoApplyDefault === true;
-  const views = useSavedViewController(host, lent || owned || paneWithoutPicker ? 'inactive' : 'legacy', { pick });
+  const views = useSavedViewController(host, lent || owned || paneWithoutPicker ? null : LEGACY_ENTRY_POLICY, { pick });
   return owned?.views ?? views;
 }
 
 function useSavedViewController(
   host: ReturnType<typeof useHostPlatform>,
-  mode: 'owner' | 'legacy' | 'inactive',
-  { readLists = mode === 'legacy', entry, entryKey = null, materialize, pick }: {
+  policy: EntryPolicy | null,
+  { readLists = policy?.defaultSource === 'picker', entry, entryKey = null, materialize, pick }: {
     readLists?: boolean; entry?: EntryRunner; entryKey?: EntryKey | null; materialize?: (href: string) => boolean; pick?: MyMenuPick;
   } = {},
 ): SavedViews {
+  const screenOwned = policy?.defaultSource === 'screen';
   const { t } = useI18n();
   const app = useContext(AppContext);
   const pane = useContext(PaneScreenContext);
-  const screen = pane ?? (mode === 'inactive' ? null : use(ScreenContext));
+  const screen = pane ?? (policy === null ? null : use(ScreenContext));
   const explicitEntry = screen?.explicitSavedViewEntry;
-  const registry = mode === 'inactive' ? undefined : app?.internal.savedViewSupports;
+  const registry = policy === null ? undefined : app?.internal.savedViewSupports;
   const guard = app?.internal.guard;
   const changes = app?.internal.savedViewChanges;
   const store = host.savedViewStore;
@@ -201,8 +200,8 @@ function useSavedViewController(
   const slotRevision = useSyncExternalStore(slots?.subscribe ?? NOOP_SUBSCRIBE, slots?.snapshot ?? ZERO_SNAPSHOT);
   const panelSlots = useMainScreenPanelSlots(host);
   const panelRevision = useSyncExternalStore(panelSlots?.subscribe ?? NOOP_SUBSCRIBE, panelSlots?.snapshot ?? ZERO_SNAPSHOT);
-  const support = useSyncExternalStore(registry?.subscribe ?? NOOP_SUBSCRIBE, () => (mode === 'inactive' ? undefined : resolveSavedViewSupport(menu, registry)));
-  const enabled = mode !== 'inactive' && store !== undefined && menu?.features.savedView === true && support !== undefined;
+  const support = useSyncExternalStore(registry?.subscribe ?? NOOP_SUBSCRIBE, () => (policy === null ? undefined : resolveSavedViewSupport(menu, registry)));
+  const enabled = policy !== null && store !== undefined && menu?.features.savedView === true && support !== undefined;
   // An address the contract rejects (06 §6.4) is neither rewritten by a default nor replaced by a pick: the error and the original address stay.
   const blocked = host.contractError !== null;
   const identity = `${userId}\0${menuId}`;
@@ -213,7 +212,7 @@ function useSavedViewController(
   [enabled, paneId, panelSlots, slots]);
   const saveBlocked = readSaveBlocks();
   const scopeKey = `${host.scope.scopeId}\0${host.scope.status}`;
-  const entryPath = mode === 'owner' && route ? pathFor(route.menu, route.params) : null;
+  const entryPath = screenOwned && route ? pathFor(route.menu, route.params) : null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only: a new generation object whenever any of them changes
   const gen = useMemo(() => ({}), [store, session, revision, scopeKey, identity, enabled, support, paneId, entryPath]);
   useEffect(() => () => {
@@ -224,7 +223,7 @@ function useSavedViewController(
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only
   const entryGen = useMemo(() => ({}), [identity, enabled, paneId, entryPath]);
 
-  const key = mode === 'inactive' ? null : selectionKey(userId, menuId, paneId);
+  const key = policy === null ? null : selectionKey(userId, menuId, paneId);
   const [selection, setSelection] = useState(() => ({ key, id: key === null ? null : readSelected(key) }));
   if (selection.key !== key) setSelection({ key, id: key === null ? null : readSelected(key) });
   const selectedId = selection.key === key ? selection.id : null;
@@ -267,12 +266,12 @@ function useSavedViewController(
   const defaultRead = useRef<{ gen: object; tick: number; result: Promise<string | null> } | null>(null);
   const readDefault = useCallback(() => {
     if (!store) return Promise.resolve(null);
-    if (mode !== 'owner') return store.getDefaultId({ userId, menuId });
+    if (!screenOwned) return store.getDefaultId({ userId, menuId });
     if (defaultRead.current?.gen !== gen || defaultRead.current.tick !== tick) {
       defaultRead.current = { gen, tick, result: store.getDefaultId({ userId, menuId }) };
     }
     return defaultRead.current.result;
-  }, [store, userId, menuId, mode, gen, tick]);
+  }, [store, userId, menuId, screenOwned, gen, tick]);
   // The view the last restore or save was accepted with: it is the selected view's snapshot until the next list answer replaces it.
   const [fresh, setFresh] = useState<{ gen: object; entry: SavedViewEntry } | null>(null);
   const [data, setData] = useState<{ gen: object; tick: number; status: 'ready' | 'unavailable'; menuViews: readonly SavedViewListItem[]; conditionSets: readonly SavedViewListItem[]; defaultId: string | null } | null>(null);
@@ -282,7 +281,7 @@ function useSavedViewController(
   const conditionSets = loaded?.conditionSets ?? NO_ITEMS;
   const defaultId = loaded?.defaultId ?? null;
 
-  const anchor = mode === 'inactive' ? null : host.adapter.defaultRangeTo();
+  const anchor = policy === null ? null : host.adapter.defaultRangeTo();
   const find = useCallback((id: string | null) => id === null ? null : entryOf([...menuViews, ...conditionSets].find(item => (item.denied ? item.id : item.view.id) === id)), [menuViews, conditionSets]);
   const selected = selectedId !== null && fresh?.gen === gen && fresh.entry.view.id === selectedId ? entryOf(fresh.entry) : find(selectedId);
   const applied = useMemo(() => ({ global: host.global, page: host.page }), [host.global, host.page]);
@@ -313,7 +312,11 @@ function useSavedViewController(
   // Latest values for async callbacks. `intent` numbers the user's latest restore/pick/save: a result that arrives after a newer one, a changed address or generation, or the screen's unmount is dropped.
   const live = useRef({ gen, host, entryKey, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null });
   const intent = useRef(0);
-  const entrySnapshot = useSyncExternalStore(entry?.subscribe ?? NOOP_SUBSCRIBE, entry?.get ?? noEntryDecision);
+  const [localEntry] = useState(() => entry ?? createEntryRunner(ZERO_SNAPSHOT, LEGACY_ENTRY_POLICY));
+  const selectionRunner = entry ?? localEntry;
+  const entrySnapshot = useSyncExternalStore(selectionRunner.subscribe, selectionRunner.get);
+  const selectionPhase = entrySnapshot.selection;
+  const retry = entrySnapshot.retry;
   const sharedList = useRef<Promise<[readonly SavedViewListItem[], readonly SavedViewListItem[], string | null]> | null>(null);
   useEffect(() => {
     if (!enabled || !readLists) return;
@@ -336,15 +339,8 @@ function useSavedViewController(
     if (entry && app) entry.setRevisionReader(app.internal.currentRevision);
     entry?.send({ type: 'activate', key: entryKey, generation: gen });
   });
-  // A default whose read was overtaken by a newer generation or a moved address (scope check done, the Kernel completing the address) was never judged: the entry is armed again.
-  // Capped per entry: every retry needs a new discard, and the cap ends a generation or address that keeps changing.
   const judgementState = useRef<SelectionState>({ entry: null, scope: currentScope, traversal: { kind: 'none' } });
-  const [rearmed, setRearmed] = useState(0);
-  const retries = useRef<{ entry: object; n: number }>({ entry: entryGen, n: 0 });
-  const [localEntry] = useState(() => entry ?? createEntryRunner(() => 0));
-  const selectionRunner = entry ?? localEntry;
-  const selectionPhase = useSyncExternalStore(selectionRunner.subscribe, selectionRunner.selection);
-  const pendingLeave = useSyncExternalStore(enabled && guard ? guard.subscribe : NOOP_SUBSCRIBE, guard?.getRequest ?? NO_LEAVE_REQUEST);
+  const pendingLeave = useSyncExternalStore(policy !== null && guard ? guard.subscribe : NOOP_SUBSCRIBE, guard?.getRequest ?? NO_LEAVE_REQUEST);
   const alive = useRef(true);
   useLayoutEffect(() => {
     alive.current = true;
@@ -376,13 +372,13 @@ function useSavedViewController(
     const ownsDecision = entry !== undefined && decision !== null && entry.claim(decision, at, mine);
     selectionRunner.startSelection(guard);
     const restoreKey: SelectionKey = {
-      generation: at, intent: mine, address: fromSidebar ? null : live.current.host.appliedUrl, revision: mode === 'owner' ? revision : null,
+      generation: at, intent: mine, address: fromSidebar ? null : live.current.host.appliedUrl, revision: screenOwned ? revision : null,
     };
     const currentKey = (action: number): SelectionKey | null => {
       if (!alive.current || (fromSidebar && !fromSidebar.isCurrent())) return null;
       return {
         generation: live.current.gen, intent: action, address: fromSidebar ? null : live.current.host.appliedUrl,
-        revision: mode === 'owner' ? currentRevision?.() ?? null : null,
+        revision: screenOwned ? currentRevision?.() ?? null : null,
       };
     };
     const restoresEntry = () => ownsDecision && entry.owns(decision, mine);
@@ -405,9 +401,11 @@ function useSavedViewController(
       // A pick superseded by a selection-only action can still leave this entry bare.
       if (source === 'selected' && sameSelectionKey(restoreKey, currentKey(mine)) && restoresEntry()) unchanged();
       // Only a default that nobody replaced (no newer intent) and that is still on screen is retried; the restore rule refuses it if the address now carries explicit Context.
-      if (mode === 'legacy' && source === 'default' && alive.current && intent.current === mine) {
-        if (retries.current.entry !== entryGen) retries.current = { entry: entryGen, n: 0 };
-        if (retries.current.n < MAX_DEFAULT_RETRIES) { retries.current.n += 1; judgementState.current = { ...judgementState.current, entry: null }; setRearmed(n => n + 1); }
+      if (source === 'default' && alive.current && intent.current === mine) {
+        selectionRunner.send({
+          type: 'default-overtaken', entry: entryGen,
+          rearm: () => { judgementState.current = { ...judgementState.current, entry: null }; },
+        });
       }
       return { ok: false, reason: source === 'selected' ? 'cancelled' : 'unavailable' };
     }
@@ -456,7 +454,7 @@ function useSavedViewController(
     confirmSelection();
     if (sameAddress) { if (fromSidebar && ownsDecision) settle(); else unchanged(); }
     return { ok: true, unsupported: result.unsupported, excludedByScope: result.excludedByScope };
-  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, mode, currentRevision, revision, entry, selectionRunner]);
+  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, entry, selectionRunner]);
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
@@ -486,12 +484,12 @@ function useSavedViewController(
   }, [entry, entryKey, entrySnapshot, enabled, gen, registry, menu, apply, readLists, readDefault, loaded, tick]);
 
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
-  const traversal = mode !== 'inactive' && pane === null ? use(SavedViewTraversalContext) : null;
+  const traversal = policy !== null && pane === null ? use(SavedViewTraversalContext) : null;
   const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
   const comparisonSupport = enabled && !blocked ? support : undefined;
   const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';
   const sidebar = sidebarPick === undefined ? 'none' : 'arrival';
-  const defaultOnEntry = mode === 'legacy' && !explicitEntry ? defaultId : null;
+  const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
     const judgement = judgeSelection({ id: selectedId, view: selected?.view ?? null, binding: selection }, applied, comparisonSupport, {
       state: judgementState.current, entry: entryGen, scope: currentScope, traversal, list, sidebar, drillPath, anchor,
@@ -499,8 +497,10 @@ function useSavedViewController(
     judgementState.current = judgement.state;
     if (judgement.kind === 'clear') clearSelection();
     if (judgement.kind === 'keep' && judgement.delivery === 'restore') deliverSelection({ kind: 'restore', view: judgement.view, scopeId: currentScope });
-    if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) void apply(defaultOnEntry, 'default');
-  }, [comparisonSupport, list, entryGen, rearmed, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, currentScope, sidebar, drillPath, traversal, defaultOnEntry]);
+    if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
+      selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
+    }
+  }, [comparisonSupport, list, entryGen, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, currentScope, sidebar, drillPath, traversal, defaultOnEntry]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');
