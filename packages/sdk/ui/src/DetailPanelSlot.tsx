@@ -16,6 +16,10 @@ interface DetailPanelSlot {
   /** The shell reports another visible right-hand surface (the VOC drawer) so in-memory expansion can serve it too. */
   setSurfaceVisible: (visible: boolean) => void;
   register: (key: string, onSuperseded: (winner: string, sameScope: boolean) => void, paused?: boolean, localExpansion?: boolean, scope?: () => string | undefined) => () => void;
+  /** The front registrant `key` is leaving (or has just left) with a focus return of its own: the registrant that comes back in front because of it does not take focus. Returns the release, or nothing. */
+  yieldFocus: (key: string) => (() => void) | undefined;
+  /** Once: whether `key` came back in front behind a leaver that kept focus for its own return. */
+  takeFocusYield: (key: string) => boolean;
 }
 
 /** Stable callbacks for content registrants; never changes, so `useDetailPanelContent` callers do not re-render with the slot state. */
@@ -65,17 +69,33 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
   const pausedRef = useRef(new Set<string>());
   const [pausedKeys, setPausedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const syncPaused = useCallback(() => setPausedKeys(new Set(pausedRef.current)), []);
+  // Focus handoff of one leave (#3662): the front registrant that left, a leaver that asked to keep focus before its unregister ran,
+  // and the registrant now in front that must not take focus. Cleared by the next registration or the leaver's release.
+  const departed = useRef<string>(undefined);
+  const yieldPending = useRef<string>(undefined);
+  const yielded = useRef<{ from: string; to: string }>(undefined);
+  const yieldTo = useCallback((from: string) => {
+    const front = keys.current.at(-1);
+    yielded.current = front === undefined ? undefined : { from, to: front };
+  }, []);
   const unregister = useCallback((key: string) => {
+    const wasFront = keys.current.at(-1) === key;
     portals.current.delete(key);
     setLocalKeys(previous => { if (!previous.has(key)) return previous; const next = new Set(previous); next.delete(key); return next; });
     if (pausedRef.current.delete(key)) syncPaused();
     keys.current = keys.current.filter(existing => existing !== key);
     // The registrant back in front resumes; it is no longer part of a handoff chain.
     handedOff.current = handedOff.current.filter(existing => existing !== key && existing !== keys.current.at(-1));
+    if (wasFront) departed.current = key;
+    if (yieldPending.current === key) { yieldPending.current = undefined; if (wasFront) yieldTo(key); }
     setActiveKey(keys.current.at(-1));
-  }, [syncPaused]);
+  }, [syncPaused, yieldTo]);
   const takeSlot = useCallback((key: string, visible: boolean, paused: boolean, scope?: string) => {
     if (keys.current.includes(key)) return;
+    // A new registration starts a new handoff: an earlier leave no longer decides who takes focus.
+    departed.current = undefined;
+    yieldPending.current = undefined;
+    yielded.current = undefined;
     if (paused) {
       // A registrant born under a paused surface must not push out a detail the user can see: it waits at the back of the list.
       pausedRef.current.add(key);
@@ -106,6 +126,20 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
     loser.notify(key, false);
     for (const held of chain) portals.current.get(held)?.notify(key, false);
   }, [syncPaused]);
+  const yieldFocus = useCallback((key: string) => {
+    if (keys.current.at(-1) === key) yieldPending.current = key;
+    else if (departed.current === key && !keys.current.includes(key)) { departed.current = undefined; yieldTo(key); }
+    else return undefined;
+    return () => {
+      if (yieldPending.current === key) yieldPending.current = undefined;
+      if (yielded.current?.from === key) yielded.current = undefined;
+    };
+  }, [yieldTo]);
+  const takeFocusYield = useCallback((key: string) => {
+    if (yielded.current?.to !== key) return false;
+    yielded.current = undefined;
+    return true;
+  }, []);
   const register = useCallback((key: string, onSuperseded: (winner: string, sameScope: boolean) => void, paused = false, localExpansion = false, scope: () => string | undefined = () => undefined) => {
     if (localExpansion) setLocalKeys(previous => new Set(previous).add(key));
     portals.current.set(key, { notify: onSuperseded, scope });
@@ -184,7 +218,7 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
     return () => { document.removeEventListener('keydown', rememberPopupEscape, true); window.removeEventListener('keydown', onKeyDown); };
   }, [open, expanded, changeExpanded, host]);
   const fullscreen = useMemo(() => ({ expanded, toggle }), [expanded, toggle]);
-  const value = useMemo(() => ({ host, activeKey, open, activation, expanded, toggle, setHost, setSurfaceVisible, register }), [host, activeKey, open, activation, expanded, toggle, register]);
+  const value = useMemo(() => ({ host, activeKey, open, activation, expanded, toggle, setHost, setSurfaceVisible, register, yieldFocus, takeFocusYield }), [host, activeKey, open, activation, expanded, toggle, register, yieldFocus, takeFocusYield]);
   const activeContent = activeKey !== undefined && host && !pausedKeys.has(activeKey) ? contents.get(activeKey) : undefined;
   return <DetailPanelSlotActionsContext.Provider value={actions}>
     <DetailPanelSlotContext.Provider value={value}>
@@ -202,11 +236,23 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
  * With a `scope` (a board pane id), a winner registered under the same scope hands off: `onSuperseded` gets `{ sameScope: true }`,
  * and the registrant stays listed and resumes when that winner unmounts, as on a page. A winner from another scope or none gives `sameScope: false`.
  */
-export function useDetailPanelSlot(options?: {
+export function useDetailPanelSlot(options?: DetailPanelSlotOptions): HTMLElement | null {
+  return useDetailPanelSlotRegistration(options).host;
+}
+
+export interface DetailPanelSlotOptions {
   onSuperseded?: (takeover: { sameScope: boolean }) => void;
   /** A host surface whose presentation must stay in memory (e.g. a board pane). */ localExpansion?: boolean;
   /** The surface the registrant belongs to (a board pane id); a takeover from the same scope is a handoff, not an end. */ scope?: string;
-}): HTMLElement | null {
+  /** A changed value asks the registrant to come in front again: nothing while it is in front, a new takeover while another registrant holds the slot (#3662). */
+  reveal?: unknown;
+}
+
+/**
+ * `useDetailPanelSlot` plus this registration's focus handoff (#3662), for a registrant that moves focus itself (`DetailDrawer`).
+ * `yieldFocus` and `takeFocusYield` act on this registration's own slot only.
+ */
+export function useDetailPanelSlotRegistration(options?: DetailPanelSlotOptions): { host: HTMLElement | null; yieldFocus: () => (() => void) | undefined; takeFocusYield: () => boolean } {
   const slot = useContext(DetailPanelSlotContext);
   const actions = useContext(DetailPanelSlotActionsContext);
   const paused = useSurfacePaused();
@@ -230,12 +276,25 @@ export function useDetailPanelSlot(options?: {
   const scope = useRef(options?.scope);
   useInsertionEffect(() => { scope.current = options?.scope; });
   const readScope = useCallback(() => scope.current, []);
+  // `reveal`: register again (and so take the slot) only when the value changes while another registrant is in front.
+  const [registration, setRegistration] = useState(0);
+  const revealed = useRef(options?.reveal);
+  const reveal = options?.reveal;
+  const inFront = slot?.activeKey === key;
+  useLayoutEffect(() => {
+    if (Object.is(revealed.current, reveal)) return;
+    revealed.current = reveal;
+    if (!inFront) setRegistration(count => count + 1);
+  }, [reveal, inFront]);
   // Register before paint so a deep link does not briefly show a full-width main without its detail.
-  useLayoutEffect(() => register?.(key, supersede, pausedAtRegister.current, localExpansion, readScope), [register, key, supersede, localExpansion, readScope]);
+  useLayoutEffect(() => register?.(key, supersede, pausedAtRegister.current, localExpansion, readScope), [register, key, supersede, localExpansion, readScope, registration]);
+  const slotYield = slot?.yieldFocus, slotTake = slot?.takeFocusYield;
+  const yieldFocus = useCallback(() => slotYield?.(key), [slotYield, key]);
+  const takeFocusYield = useCallback(() => slotTake?.(key) ?? false, [slotTake, key]);
   const setPaused = actions?.setPaused;
   useLayoutEffect(() => { setPaused?.(key, paused); }, [setPaused, key, paused]);
   if (!slot) throw new Error('Detail panel requires DetailPanelSlotProvider (provided by AppShell).');
-  return slot.activeKey === key ? slot.host : null;
+  return { host: slot.activeKey === key ? slot.host : null, yieldFocus, takeFocusYield };
 }
 
 /** Shell host only: attach the returned ref to its aside. */

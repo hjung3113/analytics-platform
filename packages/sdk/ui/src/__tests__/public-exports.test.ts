@@ -34,7 +34,7 @@ const PUBLIC_EXPORTS = [
   'prefersReducedMotion',
   'readLocalStorage', 'writeLocalStorage',
   'shortcutLabel',
-  'useDetailPanelSlot', 'useDetailPanelSlotHost', 'useDetailPanelEscape',
+  'useDetailPanelSlot', 'useDetailPanelSlotHost', 'useDetailPanelSlotRegistration', 'useDetailPanelEscape',
   'useHorizontalOverflow',
   // Moved from FeedbackOps in #442 (ADR-0046/0047).
   'ActiveFilterBar', 'Callout', 'DatePicker', 'DetailPanelFullscreenContext', 'DetailPanelFullscreenToggle', 'DetailPanelHeader', 'DetailPanelHeaderActions', 'DetailPanelReadingColumn', 'DetailPanelSectionNav', 'StatusBadgeFrame', 'DirtyConfirmation', 'EmptyState', 'FieldLabel', 'FieldList', 'FieldRow', 'FormField', 'GROUPED_SELECTION_MESSAGES', 'GroupedSelectionList', 'InfoTip', 'LineErrorList', 'ListFilterButton', 'ListShell', 'ListSortButton', 'ListTabs', 'ListToolbar', 'NestedTextBlock', 'PageShell', 'PanelSectionTitle', 'PanelTitleBlock', 'PreviewModal', 'SearchInput', 'useImeEnterGuard', 'useValidatedSubmit', 'validateLines', 'ShellHeader', 'ToolbarKicker', 'UndoToast', 'WorkbenchShell', 'useDetailPanelContent',

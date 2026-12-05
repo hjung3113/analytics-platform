@@ -467,3 +467,19 @@ it('brings the second table\'s own detail in front of panel settings when that r
   expect(await drawer('PHOTO0105')).toBeTruthy();
   expect(screen.queryByRole('dialog', { name: '원본 표 2' })).toBeNull();
 });
+
+it.each(['heatmap', 'table'] as const)('keeps the equipment detail already in front when the %s opens it again, without reading it again (#3662 R3)', async source => {
+  await renderOverview(heatmapLink + '&pins=table&focus=PHOTO0103', respond, { realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix' });
+  const legend = await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' });
+  const heatmap = await revealPanel('설비 × Module 히트맵');
+  const reopen = source === 'heatmap' ? await heatmapDetailTrigger(heatmap) : undefined;
+  const table = source === 'table' ? await revealPanel('원본 표') : undefined;
+  await settle();
+  const reads = requests.filter(request => request.endpoint === hwTime.trend.id || request.endpoint === hwTime.levelRows.id).length;
+
+  if (reopen) fireEvent.click(reopen);
+  else fireEvent.click(await table!.findByRole('button', { name: 'PHOTO0103 보기' }));
+  await settle();
+  expect(within(screen.getByRole('dialog', { name: /PHOTO0103/ })).getByRole('list', { name: '구성 범례' })).toBe(legend);
+  expect(requests.filter(request => request.endpoint === hwTime.trend.id || request.endpoint === hwTime.levelRows.id)).toHaveLength(reads);
+});

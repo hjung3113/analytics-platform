@@ -286,7 +286,7 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   </div>;
 });
 /**
- * Counts the user's equipment-detail opens on this screen. Each open is a new detail lifetime in the shared slot, even for the
+ * Counts the user's equipment-detail opens on this screen. Each open brings the detail in front again (`reveal`), even for the
  * equipment already in `focus`, so it takes the slot from a drawer that borrowed it (panel settings) instead of waiting behind it (#3662).
  */
 const DetailOpenContext = createContext<() => void>(() => {});
@@ -466,8 +466,7 @@ function WorkspaceFocusDrawer({ focus, opens, onClose }: { focus: string; opens:
   let detail: TableRowDetail = { kind: 'query', query };
   if (data && row) detail = { kind: 'row', data, row };
   else if (data || response?.outcome === 'empty') detail = { kind: 'missing' };
-  // Keyed by the open count only here: a repeated open registers the drawer again without reading the detail again.
-  return <TableRowDetailDrawer key={opens} focus={focus} level={0} detail={detail} onClose={onClose} />;
+  return <TableRowDetailDrawer focus={focus} level={0} detail={detail} reveal={opens} onClose={onClose} />;
 }
 
 export function AnalysisWorkspace() {

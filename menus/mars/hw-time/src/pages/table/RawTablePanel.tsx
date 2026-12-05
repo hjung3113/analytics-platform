@@ -113,7 +113,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const [localFocus, setLocalFocus] = useState<string | null>(null);
   const focus = local ? localFocus : pageParam('focus');
   const setFocus = (id: string | null) => { if (local) setLocalFocus(id); else setPage({ focus: id }); };
-  // Each row open is a new detail lifetime in the shared slot, even for the row already open (#3662): it takes the slot from panel settings.
+  // Each row open brings its detail in front again, even for the row already open (#3662): it takes the slot from panel settings.
   const [opens, setOpens] = useState(0);
   const openRow = (id: string) => {
     setFocus(id);
@@ -212,7 +212,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         {table}
       </>}
     {drawerFocus !== null && (focusRow || response === null) &&
-      <TableRowDetailDrawer key={`${drawerFocus}\0${opens}`} focus={drawerFocus} level={level}
+      <TableRowDetailDrawer key={drawerFocus} focus={drawerFocus} level={level} reveal={opens}
         detail={focusRow && response ? { kind: 'row', row: focusRow, data: response } : { kind: 'query', query: levelQ }}
         onClose={closeDrawer} />}
   </>;
