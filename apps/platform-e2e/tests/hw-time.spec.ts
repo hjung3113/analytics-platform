@@ -699,13 +699,13 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
   type Box = { left: number; right: number; top: number; bottom: number };
   type RowBoxes = { texts: Box[]; controls: Box[] };
   // Per data row: the text box of each cell, and the boxes of the selection controls in the last cell.
-  const measure = (table: Locator) => table.locator('tbody tr').evaluateAll((trs, count): RowBoxes[] => trs.slice(0, count).map(tr => {
+  const measure = (rows: Locator) => rows.evaluateAll((trs): RowBoxes[] => trs.map(tr => {
     const box = (node: Node) => { const range = document.createRange(); range.selectNodeContents(node); const rect = range.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; };
     const cells = Array.from(tr.querySelectorAll('td'));
     // Controls differ in height (checkbox vs. toolbar button), so they are compared by their element boxes' centres.
     const controls = Array.from(cells.at(-1)!.querySelectorAll('button, [role="checkbox"]')).filter((el, _, all) => !all.some(other => other !== el && other.contains(el))).map(el => { const rect = el.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; });
     return { texts: cells.slice(0, -1).map(box), controls };
-  }), FIRST_ROWS);
+  }));
 
   test('keeps neighbouring cell texts apart and the selection controls on one line', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -717,13 +717,22 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
     await workspace(page).getByRole('tab', { name: /^설비 × Module 히트맵/ }).click();
     await heat.getByRole('button', { name: '표로 보기', exact: true }).click();
     await expect(table.locator('tbody tr').nth(FIRST_ROWS - 1)).toBeAttached();
+    // Reproduction conditions first: the detail drawer is open and the table's scroll container really overflows sideways.
+    await expect(page.getByRole('complementary', { name: '상세 패널' }).getByRole('dialog')).toBeVisible();
+    await expect.poll(() => table.locator('..').evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
 
-    const problems = await measure(table).then((rows: RowBoxes[]) => rows.flatMap(({ texts, controls }, index) => [
+    const problems = await measure(table.locator(`tbody tr:lt(${FIRST_ROWS})`)).then((rows: RowBoxes[]) => rows.flatMap(({ texts }, index) => [
       ...texts.slice(1).flatMap((text, i) => text.left - texts[i].right < MIN_CELL_GAP_PX ? [`row ${index}: cells ${i} and ${i + 1} touch`] : []),
       ...texts.filter(box => box.bottom - box.top > MAX_LINE_HEIGHT_PX).map(() => `row ${index}: a cell wraps`),
-      ...(controls.length > 1 && Math.max(...controls.map(centre)) - Math.min(...controls.map(centre)) > SAME_LINE_PX ? [`row ${index}: the checkbox and «상세» are not on one line`] : []),
     ]));
     expect(problems).toEqual([]);
+
+    // The alignment is judged on a row that has both controls (an observed cell); none found fails the test instead of skipping.
+    const both = table.getByRole('row').filter({ has: page.getByRole('checkbox') }).filter({ has: page.getByRole('button', { name: '상세', exact: true }) }).first();
+    await expect(both).toBeVisible();
+    const [{ controls }] = await measure(both);
+    expect(controls).toHaveLength(2);
+    expect(Math.abs(centre(controls[0]!) - centre(controls[1]!))).toBeLessThanOrEqual(SAME_LINE_PX);
     await evidence(page, testInfo, 'narrow-heatmap-table-spacing');
   });
 });

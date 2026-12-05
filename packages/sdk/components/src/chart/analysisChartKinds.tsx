@@ -27,6 +27,8 @@ const shapes = ['circle', 'rect', 'triangle', 'diamond'] as const;
 export type KindProjection = {
   rows: ChartRow[]; total: number; empty: boolean; summary: string; headers: string[]; tableValues: string[][]; csvHeaders: string[]; csvValues: (string | number)[][];
   numericColumns?: readonly number[];
+  /** Columns of unbounded free text (outlier lists, status reasons): the table view lets them wrap instead of widening the table. */
+  wrapColumns?: readonly number[];
   legend: { label: string; color: ThemeColorToken | { resolved: string }; symbol: string; stroke?: ThemeColorToken; unknown?: boolean; dash?: string; opacity?: number; status?: ChartStatus }[];
   seriesKeys: (string | undefined)[][];
   /** `fittedSplit` is the tick count fitted to the drawn plot (undefined or null: ECharts' own count); a kind that fits its axes uses it, the others ignore it. */
@@ -151,7 +153,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
   const yReferences = referenceValues(marks, 'y', { bandExtent: 'required' });
   return {
     rows, total: 0, empty: !groups.some(g => g.stats),
-    headers, tableValues,
+    headers, tableValues, wrapColumns: [7],
     csvHeaders: headers.map((header, i) => i > 0 && i !== 6 ? `${header} (${unit})` : header),
     csvValues: groups.map(g => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(value => value ?? unknown), g.stats?.n ?? unknown, g.stats ? JSON.stringify(g.stats.outliers ?? []) : unknown]),
     summary: formatText(spec.whisker === 'tukey' ? COMPONENTS_MESSAGES.chartBoxSummaryTukey : COMPONENTS_MESSAGES.chartBoxSummaryMinMax, lang, {

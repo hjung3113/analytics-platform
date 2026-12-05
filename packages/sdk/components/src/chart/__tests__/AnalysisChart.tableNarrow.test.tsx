@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
-import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart, type ChartSpec, type HeatmapSpec } from '../AnalysisChart';
 import type { EChartProps } from '../EChart';
 
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => <div role="img" aria-label={props.ariaLabel} /> }));
@@ -16,6 +16,32 @@ const heat: HeatmapSpec = {
   cells: [{ x: 'PHOTO0103', y: 'PM1', value: 3.16, category: 'na' }, { x: 'PHOTO0105', y: 'PM1', value: 4 }],
   onCellClick: vi.fn(),
 };
+// Long free text (the box plot's outlier list, the status reason) wraps; the short columns stay on one line.
+const longOutliers = Array.from({ length: 200 }, (_, i) => 100 + i);
+const box = { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'Alpha', stats: { min: 1, q1: 2, median: 3, q3: 4, max: 5, outliers: longOutliers, n: 12 } }] } satisfies ChartSpec;
+const reason = '장비 보정 기간이 겹쳐 해당 구간의 측정값을 신뢰할 수 없어 판정에서 제외함 '.repeat(10).trim();
+const withReason: HeatmapSpec = { ...heat, cells: heat.cells.map(cell => ({ ...cell, status: { tone: 'warning', label: '보정 중', reason } })) };
+const histogram = { kind: 'histogram', xLabel: 'Duration', xUnit: 's', bins: [{ start: 6, end: 7, count: 2 }, { start: 7, end: 8, count: 3 }], binStatus: () => ({ tone: 'warning', label: '보정 중', reason }) } satisfies ChartSpec;
+
+it.each([
+  ['box plot outlier list', box, 'Box', '이상치'],
+  ['heatmap status reason', withReason, 'Heat', '상태'],
+  ['histogram status reason', histogram, 'Hist', '상태'],
+])('wraps a long %s while the short columns stay on one line (#3655)', async (_name, spec, title, header) => {
+  render(<I18nProvider><AnalysisChart chartId={title} title={title} unit="초" spec={spec} /></I18nProvider>);
+  await screen.findByRole('img');
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  const table = screen.getByRole('table');
+  const head = within(table).getAllByRole('columnheader');
+  const rows = within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell'));
+  for (const cell of [...head, ...rows.flat()]) expect(cell).toHaveClass('px-3');
+  const column = head.findIndex(cell => cell.textContent === header);
+  expect(column).toBeGreaterThan(0);
+  // The long-text column wraps, every other column stays on one line.
+  const wrapsOnly = (cells: HTMLElement[]) => cells.every((cell, i) => i === column ? !cell.classList.contains('whitespace-nowrap') : cell.classList.contains('whitespace-nowrap'));
+  expect(wrapsOnly(head)).toBe(true);
+  for (const cells of rows) expect(wrapsOnly(cells)).toBe(true);
+});
 
 it('keeps the chart table cell spacing and one line per cell in the table view (#3655)', async () => {
   render(<I18nProvider><AnalysisChart chartId="heat" title="Heat" unit="초" spec={heat} /></I18nProvider>);

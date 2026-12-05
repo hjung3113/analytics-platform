@@ -100,6 +100,7 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
     summary: formatText(COMPONENTS_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total, xLabel: spec.xLabel, xUnit: spec.xUnit }),
     headers: [...headers, ...(hasStatuses ? [text('chartHeaderStatus')] : [])],
     tableValues: bins.map((bin, i) => [`${bin.start} ${spec.xUnit}`, `${bin.end} ${spec.xUnit}`, String(bin.count), percent(rows[i].share!), ...(hasStatuses ? [statusText(rows[i].status)] : [])]),
+    wrapColumns: hasStatuses ? [headers.length] : undefined,
     csvHeaders: [...headers, ...(hasStatuses ? [text('chartHeaderStatus'), text('chartHeaderReason')] : [])],
     csvValues: bins.map((bin, i) => { const status = rows[i].status; return [bin.start, bin.end, bin.count, rows[i].share!, ...(hasStatuses ? [status ? `${statusGlyph(status)} ${status.label}` : '', status?.reason ?? ''] : [])]; }),
     legend: [{ label: count, color: 'chart-series-1', symbol: 'rect' }, ...statuses.map(status => ({ label: status.label, color: 'chart-series-1' as const, symbol: 'rect', status }))],
