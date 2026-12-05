@@ -5,11 +5,12 @@ import type { XAXisComponentOption, YAXisComponentOption } from 'echarts';
 import type { ScatterPoint, ScatterSpec } from './AnalysisChart';
 import { legendColor, type KindProjection } from './analysisChartKinds';
 import { rowKey } from './analysisChartShared';
-import { chartMarkFontSize } from './chartMarks';
+import { chartGroupFont } from './chartMarks';
+import { measureChartText } from './chartTextMeasure';
 import { BOUND_DASH, boundItemsText, boundLabelsOf, normalizeBound, type Bound } from './chartBounds';
 import { referenceValues, scatterReferenceMarks } from './referenceMarks';
 import { chartDiagnostic } from './analysisChartData';
-import { groupedRowText, rowGroup, rowGroupLayout, rowLabel, type ChartRowGroups } from './chartRowGroups';
+import { groupedRowText, rowGroup, rowGroupRuns, rowLabel, type ChartRowGroups } from './chartRowGroups';
 import { datumTooltipText, labelDatum, type TooltipTextDatum } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
 import { distinctStatuses, statusBacking, statusBorderColor, statusFill, statusGlyph, statusKey, statusMarker, statusText } from './chartStatus';
@@ -27,6 +28,7 @@ const UINT32_MAX = 0xffffffff;
 const RANGE_PADDING = 0.05;
 const SCATTER_FILL_OPACITY = 0.8;
 const GROUP_LABEL_OFFSET = 34;
+const GROUP_LABEL_ROOM = 4;
 type Span = { start: number; end: number; lower?: number; upper?: number };
 
 /** FNV-1a over UTF-16 code units: stable across calls, ordering, locale and runtime. */
@@ -67,25 +69,28 @@ function spans(bounds: Bound[], part: 'upper' | 'lower' | 'band'): Span[] {
   return result;
 }
 function categoryGroups(groups: ChartRowGroups, order: readonly string[], takenSeriesIds: Set<string>): CustomSeriesOption {
-  const { runs } = rowGroupLayout(groups, order);
-  const fontSize = chartMarkFontSize();
+  const runs = rowGroupRuns(groups, order);
+  const font = chartGroupFont();
   const theme = chartTheme();
-  const data = runs.map(run => labelDatum([run.start, run.end], { name: run.group, header: groups.header }));
+  const data = runs.map(run => ({
+    ...labelDatum([run.start, run.end], { name: run.group, header: groups.header }),
+    labelWidth: measureChartText(run.group, font),
+  }));
   return {
     id: helperSeriesId('__scatterGroups', takenSeriesIds), type: 'custom', silent: true, animation: false, clip: false,
     tooltip: { show: false },
     encode: { x: [0, 1], y: -1 }, data,
     renderItem: (params, api) => {
       // ECharts hands a custom item the raw index of its datum.
-      const { value, name } = data[params.dataIndex]!;
+      const { value, name, labelWidth } = data[params.dataIndex]!;
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
       const left = api.coord([value[0]! - HALF_CELL, 0])[0];
       const right = api.coord([value[1]! + HALF_CELL, 0])[0];
       const bottom = grid.y + grid.height;
       // A group narrower than its own label drops the label instead of overprinting its neighbours; the divider stays.
-      const fits = right - left >= name.length * fontSize * 0.62 + 4;
+      const fits = right - left >= labelWidth + GROUP_LABEL_ROOM;
       return { type: 'group', children: [
-        ...(fits ? [{ type: 'text' as const, style: { x: (left + right) / 2, y: bottom + GROUP_LABEL_OFFSET, text: name, fill: theme.axisLabel.color, fontSize, align: 'center' as const, verticalAlign: 'middle' as const } }] : []),
+        ...(fits ? [{ type: 'text' as const, style: { x: (left + right) / 2, y: bottom + GROUP_LABEL_OFFSET, text: name, fill: theme.axisLabel.color, ...font, align: 'center' as const, verticalAlign: 'middle' as const } }] : []),
         ...(value[0]! > 0 ? [{ type: 'line' as const, shape: { x1: left, x2: left, y1: grid.y, y2: bottom + GROUP_LABEL_OFFSET }, style: { stroke: theme.splitLine.lineStyle.color, lineWidth: 1 } }] : []),
       ] };
     },

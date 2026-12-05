@@ -1,4 +1,5 @@
 import { readColorToken } from '@ap/ui/theme';
+import { getChartFontGeneration } from './chartTextMeasure';
 
 export const MIN_MAX_TOKENS = { min: 'chart-status-good', max: 'chart-status-critical' } as const;
 export const MIN_MAX_OUTLINE_WIDTH = 3;
@@ -6,6 +7,26 @@ export const MIN_MAX_DASH = [6, 3];
 
 const AXIS_FONT_FALLBACK = 12;
 const MARK_FONT_FALLBACK = 12;
+const AXIS_FONT_WEIGHT = 400;
+export const ACTIVE_ROW_FONT_WEIGHT = 'bold';
+
+export function chartFontFamily(): string {
+  // Dynamic-subset glyphs may arrive after the first canvas draw.
+  return (typeof window !== 'undefined' && getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim())
+    || "'Inter Variable', 'Pretendard Variable', system-ui, sans-serif";
+}
+
+export function rowAxisFont(fontSize = chartAxisFontSize()) {
+  const family = chartFontFamily();
+  const generation = getChartFontGeneration();
+  // zrender 6.1.0 caches widths by font string (contain/text.js) and exposes no way to clear them.
+  const fontFamily = generation === 0 ? family : `${family}, 'font-generation-${generation}'`;
+  return { fontSize, fontFamily, fontWeight: AXIS_FONT_WEIGHT };
+}
+
+export function chartGroupFont() {
+  return { fontSize: chartMarkFontSize(), fontFamily: 'sans-serif', fontWeight: 400 };
+}
 
 function readTextSize(element: Element | undefined, token: string, fallback: number) {
   if (typeof window === 'undefined') return fallback;
@@ -113,7 +134,7 @@ export function lineSymbolShown(points: number, markPoints = false): boolean {
 
 export function chartAxisTextStyle(element?: Element) {
   // eslint-disable-next-line shadcn/no-raw-colors -- CSS variable name for readColorToken(), not a class
-  return { fontSize: chartAxisFontSize(element), fontWeight: 400, color: readColorToken('text-secondary', element) };
+  return { fontSize: chartAxisFontSize(element), fontWeight: AXIS_FONT_WEIGHT, color: readColorToken('text-secondary', element) };
 }
 /** Category and time axes: the baseline stays (colour from the option), no ticks, no grid lines. */
 const baseAxis = { axisTick: { show: false }, splitLine: { show: false } };

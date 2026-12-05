@@ -7,6 +7,7 @@ import { groupId, spaceId } from '@ap/contracts';
 import { AnalysisChartFrame, type ChartSeries } from '../AnalysisChartFrame';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import type { EChartProps } from '../EChart';
+import { setChartTextMeasurer } from '../chartTextMeasure';
 
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 
@@ -116,4 +117,60 @@ describe('a declared panel keeps up with what the group labels say (#3470)', () 
     await panel.rerenderWith(rowGroupsOf('설비'));
     expect(option()).toBe(before);
   });
+});
+
+it('rebuilds cached label widths when web fonts finish with the same data and chart size', async () => {
+  const original = Object.getOwnPropertyDescriptor(document, 'fonts');
+  const fonts = Object.assign(new EventTarget(), { status: 'loaded', ready: Promise.resolve() });
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+  let width = 30;
+  setChartTextMeasurer(() => width);
+  try {
+    await mountDeclared(rowGroupsOf('설비'));
+    const before = grid().left;
+    width = 55;
+    act(() => fonts.dispatchEvent(new Event('loadingdone')));
+    expect(grid().left - before).toBe(50);
+  } finally {
+    cleanup();
+    if (original) Object.defineProperty(document, 'fonts', original);
+    else Reflect.deleteProperty(document, 'fonts');
+    setChartTextMeasurer(undefined);
+  }
+});
+
+it('measures rows at the caption size of the actual chart element', async () => {
+  const element = document.createElement('div');
+  element.style.setProperty('--text-caption', '16px');
+  const measure = vi.fn((text: string, font?: string) => text === 'PM1' && font?.includes('16px') ? 64 : 30);
+  setChartTextMeasurer(measure);
+  try {
+    await mountDeclared(rowGroupsOf('설비'));
+    act(() => plotProps?.onReady?.({ getDom: () => element, getWidth: () => 640 } as unknown as Parameters<NonNullable<EChartProps['onReady']>>[0]));
+    expect(plotProps!.option.yAxis).toMatchObject({ axisLabel: { fontSize: 16, width: 72 } });
+  } finally {
+    setChartTextMeasurer(undefined);
+  }
+});
+
+it('remeasures rows when a new drawing uses a changed caption size on the same element', async () => {
+  const element = document.createElement('div');
+  element.style.setProperty('--text-caption', '12px');
+  setChartTextMeasurer((text, font) => text === 'PM1' && font.includes('16px') ? 64 : 30);
+  try {
+    const panel = await mountDeclared(rowGroupsOf('설비'));
+    act(() => plotProps?.onReady?.({ getDom: () => element, getWidth: () => 640 } as unknown as Parameters<NonNullable<EChartProps['onReady']>>[0]));
+    expect(plotProps!.option.yAxis).toMatchObject({ axisLabel: { fontSize: 12 } });
+
+    element.style.setProperty('--text-caption', '16px');
+    const renamed = rowGroupsOf('설비');
+    renamed.byCategory.set('R1', { group: EQUIPMENT, label: 'PM2' });
+    await panel.rerenderWith(renamed);
+
+    expect(plotProps!.option.yAxis).toMatchObject({ axisLabel: { fontSize: 16, width: 72 } });
+    const axis = plotProps!.option.yAxis as { axisLabel: { formatter: (key: string) => string } };
+    expect(axis.axisLabel.formatter('R1')).toBe('PM2');
+  } finally {
+    setChartTextMeasurer(undefined);
+  }
 });
