@@ -23,6 +23,7 @@ import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
+import { useStableCallback } from '../../shared/useStableCallback';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
 import { heatmapValues, hiddenMatrixPopulation, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
 import { buildSavedPanels, defaultPanels, defaultTableInput, exceedsPanelLimit, fillsTablePin, followPanel, heldOf, heldOutput, heldSourceFor, heldTableInput, isEquipmentOutput, isHeldSource, keepHeld, newPanelInstance, newFollowingTable, instanceSlot, keepPinned, noPanels, planAdd, planTableHold, preserveFollowingTable, SAME_PANEL_MAX, withFollowingTable, withFollowingTableAt, type AddedPanel, type AddIntent, type CustomPanels, type PanelConfiguration } from './heldPanels';
@@ -153,13 +154,6 @@ function Bars(props: BarsProps) {
     : body}</QueryView> : body;
 }
 
-/** The latest callback under one identity (#3641): a parent that re-renders on an unrelated address change must not redraw the chart through it. */
-function useStableCallback<A extends unknown[]>(callback: (...args: A) => void) {
-  const latest = useRef(callback);
-  useEffect(() => { latest.current = callback; }, [callback]);
-  return useCallback((...args: A) => latest.current(...args), []);
-}
-
 type BarsChartProps = Omit<BarsProps, 'queries'> & {
   matrices: Record<string, HwTimeMatrix | undefined>;
   /** The address's active row: the chart highlights and reveals it. */
@@ -178,13 +172,12 @@ function useMatrices(queries: MatrixQueries) {
 
 /** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
 function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, options, values, onChange, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues }: BarsProps) {
-  const { pageParam } = usePlatform();
+  const { pageParam, setPage } = usePlatform();
   const matrices = useMatrices(queries);
   const row = pageParam('row');
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const changeOption = useStableCallback(onChange);
   const revealTrend = useStableCallback(onOpenTrend);
-  const { setPage } = usePlatform();
   const write = useStableCallback(setPage);
   return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} options={options} values={values} onChange={changeOption} onOpenTrend={revealTrend} setPage={write}
     previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} />;

@@ -3,6 +3,7 @@ import { invalidValueSentence, useI18n, usePlatform } from '@ap/kernel';
 import { type HwTimeModuleType, type HwTimePanelParams } from '../endpoints';
 import { HW_TIME_MESSAGES } from '../messages';
 import { checkedMotionsByModule, modulesForMotion, NO_TYPES, type CheckedAxes } from './hierarchy';
+import { useStableCallback } from './useStableCallback';
 
 /**
  * Filter page keys, shared by all linked HW Time panels (#2328, #2329) and written by the hierarchy checks (#2416).
@@ -98,7 +99,9 @@ function encodeSelection(catalog: readonly string[], selected: ReadonlySet<strin
  * so the repeated keys are checked here.
  */
 export function useHwTimeFilterKeys() {
-  const { pageParam, pageParams, setPage } = usePlatform();
+  const { pageParam, pageParams, setPage: currentSetPage } = usePlatform();
+  // A projected filter may be memoized across renders (#3641), so its writer must always reach the current `setPage`.
+  const setPage = useStableCallback(currentSetPage);
   const { lang } = useI18n();
   const rawType = pageParam(HW_TIME_FILTER_KEYS.moduleType);
   const rawSplit = pageParam(HW_TIME_FILTER_KEYS.split);
