@@ -1,0 +1,2955 @@
+[
+  {
+    "kind": "center",
+    "name": "center, nested",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "target": {
+      "panelId": "a",
+      "position": "center"
+    },
+    "tabIndex": 0,
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            50,
+            50
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "x",
+                "a"
+              ],
+              "active": "x"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "side",
+    "name": "side, nested left",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "target": {
+      "panelId": "a",
+      "position": "left"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            33.33,
+            33.33,
+            33.34
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "x"
+              ],
+              "active": "x"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "side",
+    "name": "side, nested right",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "target": {
+      "panelId": "a",
+      "position": "right"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            33.33,
+            33.33,
+            33.34
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "x"
+              ],
+              "active": "x"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "side",
+    "name": "side, nested orthogonal",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "target": {
+      "panelId": "a",
+      "position": "top"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            50,
+            50
+          ],
+          "children": [
+            {
+              "type": "branch",
+              "dir": "column",
+              "sizes": [
+                50,
+                50
+              ],
+              "children": [
+                {
+                  "type": "group",
+                  "panels": [
+                    "x"
+                  ],
+                  "active": "x"
+                },
+                {
+                  "type": "group",
+                  "panels": [
+                    "a"
+                  ],
+                  "active": "a"
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "stack row",
+    "name": "stack row, split left",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "rows": [
+      420,
+      280
+    ],
+    "target": {
+      "panelId": "c",
+      "position": "left"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        60,
+        40
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            50,
+            50
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            33.33,
+            33.33,
+            33.34
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "x"
+              ],
+              "active": "x"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedRows": [
+      420,
+      280
+    ]
+  },
+  {
+    "kind": "stack row",
+    "name": "stack row, join tab",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "rows": [
+      420,
+      280
+    ],
+    "target": {
+      "panelId": "c",
+      "position": "center"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        60,
+        40
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            50,
+            50
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            50,
+            50
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c",
+                "x"
+              ],
+              "active": "x"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedRows": [
+      420,
+      280
+    ]
+  },
+  {
+    "kind": "new stack row",
+    "name": "new stack row, strip",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "rows": [
+      420,
+      280
+    ],
+    "target": {
+      "below": 2
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        39.6226,
+        26.4151,
+        33.9623
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    },
+    "expectedRows": [
+      420,
+      280,
+      360
+    ]
+  },
+  {
+    "kind": "panel-add",
+    "name": "panel-add right",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "target": {
+      "panelId": "a",
+      "position": "right"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            17.5,
+            17.5,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "x"
+              ],
+              "active": "x"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "panel-add",
+    "name": "panel-add left",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "target": {
+      "panelId": "a",
+      "position": "left"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            17.5,
+            17.5,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "x"
+              ],
+              "active": "x"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer left, orthogonal root",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "target": {
+      "root": "left"
+    },
+    "docked": true,
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "branch",
+          "dir": "column",
+          "sizes": [
+            50,
+            50
+          ],
+          "children": [
+            {
+              "type": "branch",
+              "dir": "row",
+              "sizes": [
+                50,
+                50
+              ],
+              "children": [
+                {
+                  "type": "group",
+                  "panels": [
+                    "a"
+                  ],
+                  "active": "a"
+                },
+                {
+                  "type": "group",
+                  "panels": [
+                    "b"
+                  ],
+                  "active": "b"
+                }
+              ]
+            },
+            {
+              "type": "branch",
+              "dir": "row",
+              "sizes": [
+                26,
+                74
+              ],
+              "children": [
+                {
+                  "type": "group",
+                  "panels": [
+                    "c"
+                  ],
+                  "active": "c"
+                },
+                {
+                  "type": "group",
+                  "panels": [
+                    "d"
+                  ],
+                  "active": "d"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer right, orthogonal root",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            35,
+            65
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            26,
+            74
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "d"
+              ],
+              "active": "d"
+            }
+          ]
+        }
+      ]
+    },
+    "target": {
+      "root": "right"
+    },
+    "docked": true,
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "column",
+          "sizes": [
+            50,
+            50
+          ],
+          "children": [
+            {
+              "type": "branch",
+              "dir": "row",
+              "sizes": [
+                50,
+                50
+              ],
+              "children": [
+                {
+                  "type": "group",
+                  "panels": [
+                    "a"
+                  ],
+                  "active": "a"
+                },
+                {
+                  "type": "group",
+                  "panels": [
+                    "b"
+                  ],
+                  "active": "b"
+                }
+              ]
+            },
+            {
+              "type": "branch",
+              "dir": "row",
+              "sizes": [
+                26,
+                74
+              ],
+              "children": [
+                {
+                  "type": "group",
+                  "panels": [
+                    "c"
+                  ],
+                  "active": "c"
+                },
+                {
+                  "type": "group",
+                  "panels": [
+                    "d"
+                  ],
+                  "active": "d"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer top, orthogonal root",
+    "before": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "column",
+          "sizes": [
+            20,
+            80
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        }
+      ]
+    },
+    "target": {
+      "root": "top"
+    },
+    "docked": true,
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            50,
+            50
+          ],
+          "children": [
+            {
+              "type": "branch",
+              "dir": "column",
+              "sizes": [
+                50,
+                50
+              ],
+              "children": [
+                {
+                  "type": "group",
+                  "panels": [
+                    "a"
+                  ],
+                  "active": "a"
+                },
+                {
+                  "type": "group",
+                  "panels": [
+                    "b"
+                  ],
+                  "active": "b"
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer bottom, orthogonal root",
+    "before": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        68,
+        32
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "column",
+          "sizes": [
+            20,
+            80
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "b",
+                "x"
+              ],
+              "active": "b"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        }
+      ]
+    },
+    "target": {
+      "root": "bottom"
+    },
+    "docked": true,
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            50,
+            50
+          ],
+          "children": [
+            {
+              "type": "branch",
+              "dir": "column",
+              "sizes": [
+                50,
+                50
+              ],
+              "children": [
+                {
+                  "type": "group",
+                  "panels": [
+                    "a"
+                  ],
+                  "active": "a"
+                },
+                {
+                  "type": "group",
+                  "panels": [
+                    "b"
+                  ],
+                  "active": "b"
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "panels": [
+                "c"
+              ],
+              "active": "c"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer left, 1 existing",
+    "before": {
+      "type": "group",
+      "panels": [
+        "a"
+      ],
+      "active": "a"
+    },
+    "target": {
+      "root": "left"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer left, 2 existing",
+    "before": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        30,
+        70
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        }
+      ]
+    },
+    "target": {
+      "root": "left"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        33.33,
+        33.33,
+        33.34
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer left, 3 existing",
+    "before": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        20,
+        30,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        }
+      ]
+    },
+    "target": {
+      "root": "left"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer left, 4 existing",
+    "before": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "column",
+          "sizes": [
+            29,
+            71
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "n"
+              ],
+              "active": "n"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "d"
+          ],
+          "active": "d"
+        }
+      ]
+    },
+    "target": {
+      "root": "left"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "branch",
+          "dir": "column",
+          "sizes": [
+            29,
+            71
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "n"
+              ],
+              "active": "n"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "d"
+          ],
+          "active": "d"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer right, 1 existing",
+    "before": {
+      "type": "group",
+      "panels": [
+        "a"
+      ],
+      "active": "a"
+    },
+    "target": {
+      "root": "right"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer right, 2 existing",
+    "before": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        30,
+        70
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        }
+      ]
+    },
+    "target": {
+      "root": "right"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        33.33,
+        33.33,
+        33.34
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer right, 3 existing",
+    "before": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        20,
+        30,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        }
+      ]
+    },
+    "target": {
+      "root": "right"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer right, 4 existing",
+    "before": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "column",
+          "sizes": [
+            29,
+            71
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "n"
+              ],
+              "active": "n"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "d"
+          ],
+          "active": "d"
+        }
+      ]
+    },
+    "target": {
+      "root": "right"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "row",
+      "sizes": [
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "column",
+          "sizes": [
+            29,
+            71
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "n"
+              ],
+              "active": "n"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "d"
+          ],
+          "active": "d"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer top, 1 existing",
+    "before": {
+      "type": "group",
+      "panels": [
+        "a"
+      ],
+      "active": "a"
+    },
+    "target": {
+      "root": "top"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer top, 2 existing",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        30,
+        70
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        }
+      ]
+    },
+    "target": {
+      "root": "top"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        33.33,
+        33.33,
+        33.34
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer top, 3 existing",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        20,
+        30,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        }
+      ]
+    },
+    "target": {
+      "root": "top"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer top, 4 existing",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            29,
+            71
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "n"
+              ],
+              "active": "n"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "d"
+          ],
+          "active": "d"
+        }
+      ]
+    },
+    "target": {
+      "root": "top"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        },
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            29,
+            71
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "n"
+              ],
+              "active": "n"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "d"
+          ],
+          "active": "d"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer bottom, 1 existing",
+    "before": {
+      "type": "group",
+      "panels": [
+        "a"
+      ],
+      "active": "a"
+    },
+    "target": {
+      "root": "bottom"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        50,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer bottom, 2 existing",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        30,
+        70
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        }
+      ]
+    },
+    "target": {
+      "root": "bottom"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        33.33,
+        33.33,
+        33.34
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer bottom, 3 existing",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        20,
+        30,
+        50
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        }
+      ]
+    },
+    "target": {
+      "root": "bottom"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "children": [
+        {
+          "type": "group",
+          "panels": [
+            "a"
+          ],
+          "active": "a"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "outer edge",
+    "name": "outer bottom, 4 existing",
+    "before": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            29,
+            71
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "n"
+              ],
+              "active": "n"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "d"
+          ],
+          "active": "d"
+        }
+      ]
+    },
+    "target": {
+      "root": "bottom"
+    },
+    "expected": {
+      "type": "branch",
+      "dir": "column",
+      "sizes": [
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "children": [
+        {
+          "type": "branch",
+          "dir": "row",
+          "sizes": [
+            29,
+            71
+          ],
+          "children": [
+            {
+              "type": "group",
+              "panels": [
+                "a"
+              ],
+              "active": "a"
+            },
+            {
+              "type": "group",
+              "panels": [
+                "n"
+              ],
+              "active": "n"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "panels": [
+            "b"
+          ],
+          "active": "b"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "c"
+          ],
+          "active": "c"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "d"
+          ],
+          "active": "d"
+        },
+        {
+          "type": "group",
+          "panels": [
+            "x"
+          ],
+          "active": "x"
+        }
+      ]
+    }
+  }
+]

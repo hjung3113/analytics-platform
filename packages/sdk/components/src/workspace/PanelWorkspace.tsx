@@ -1,19 +1,20 @@
+import { shellFrame } from '../dock/engine/shell';
+import { locate, panelOrder, readingOrder } from '../dock/engine/tree';
 import { usePublishAnalysisWorkspace } from '../chart/NextAnalysisBridge';
 import { ToolbarAnalysisPanelAdd } from '../chart/NextAnalysisItems';
 import { useCompactPageDensity } from '../pageDensity';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useI18n, useMessages, usePlatformOptional, type AnalysisSelectionChip, type Text } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { cn } from '@ap/ui';
 import type { LucideIcon } from 'lucide-react';
-import { activatePanel, groupOf, movePanel, panelOrder } from '../dock/commands';
 import type { DockChartCloseFocus } from '../dock/DockChartHead';
 import { focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
 import type { DockPanel, DockRows } from '../dock/dockTypes';
 import { dockTheme } from '../dock/dockPresentation';
 import { dockLayoutMenu } from '../dock/layoutMenu';
-import { clampFloatingPanel, dockGroupsInReadingOrder, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
+import { clampFloatingPanel, readDockShare, roundDockInput, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { useRegisterWorkspaceCommands, useWorkspaceDepth, WorkspaceDepthProvider, type WorkspaceCommand } from '../dock/WorkspaceCommandsHost';
 import { InWorkspacePanelProvider } from './panelContext';
 import { PanelBadge } from './PanelBadge';
@@ -26,17 +27,22 @@ import { WorkspaceGroupActions } from './WorkspaceGroupActions';
 import { WorkspaceSelectionDrag } from './WorkspaceSelectionDrag';
 import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdges } from './WorkspaceEdges';
-import { readWorkspaceState, sameWorkspaceState, scopedWorkspaceStorage, workspaceStorageKey, writeWorkspaceState, WORKSPACE_WRITE_DELAY_MS, type PanelWorkspaceStorage } from './workspaceStorage';
-import { applyPreset, changeMode, collapsePanel, floatPanel, hasAutomaticRows, hidePanel, initialWorkspaceState, measureWorkspaceRows, normalizeWorkspaceState, presetTree, rememberSharedRows, resetLayout, settleRows, showPanel, tabAfterHide, updateWorkspacePanels, withAdjustedRowHeights, withRows, workspacePreference, WORKSPACE_ID, WORKSPACE_PANEL_ID, type PanelWorkspaceLayout, type RowEnv, type WorkspacePanelSplit, type WorkspaceSpec, type WorkspaceState } from './workspaceState';
-import { canMoveBelow, clampRow, moveToNewRow, NEW_ROW_HEIGHT, rowMinimumOf, rowPreferredOf, topLevelRows, validPreferred } from './workspaceRows';
+import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, workspaceStorageKeys, type PanelWorkspaceStorage, type PreferenceWrite, type WorkspaceStorageTarget } from './state/storage';
+import { applyCommand } from './state/commands';
+import { normalizeWorkspace } from './state/read';
+import { layoutForDisplay, type RowCaps } from './state/rows';
+import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type LocalEdit } from './state/scope';
+import { useWorkspacePreference } from './useWorkspacePreference';
+import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
+import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
 import { useRegisterPageFlow } from '../pageFlow';
 import { alignUnderChrome, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight } from '../visibleArea';
 
-export type { PanelWorkspaceLayout, WorkspacePanelSplit } from './workspaceState';
-export type { PanelWorkspaceStorage } from './workspaceStorage';
+export type { PanelWorkspaceLayout, WorkspacePanelSplit } from './state/types';
+export type { PanelWorkspaceStorage } from './state/storage';
 
 /**
- * Where a workspace outside a `PlatformProvider` keeps its local preference (#1953). `key` is used as it is, without `persistKey`: two
+ * Where a workspace outside a `PlatformProvider` keeps its local preference (#1953). `key` names the preference without `persistKey`: two
  * workspaces on one page need two keys, and the app names the user in it when several people share a browser. A new `key` remounts the
  * workspace and reads that key; a new `storage` under the same key is used from the next write on (nothing is re-read or copied).
  * `storage` defaults to `localStorage`; every access is guarded and a refusing storage leaves the preference in memory.
@@ -190,6 +196,7 @@ const DEFAULT_COMPACT_BELOW = 900;
 const DEFAULT_VISIBLE = 900;
 /** px: the toolbar row and its gap, for the baseline of a workspace that has not been shown fitted yet. */
 const TOOLBAR_CHROME = 48;
+const WORKSPACE_RAIL_PX = 36;
 const EDGE_BREAKPOINT = 692;
 const DEFAULT_EDGES: PanelEdge[] = ['left', 'top'];
 const FLOAT_SMALL = { width: 560, height: 440 };
@@ -231,7 +238,7 @@ function useDevChecks(props: PanelWorkspaceProps) {
  *   toolbar and the same commands go to the host's menu.
  * - **Compact.** Under `compactBelow` the `compactPreset` arrangement shows, in memory only: what the user does there is not stored and
  *   the stored layout returns on widening. Without `compactPreset` the panels stack into one tab group.
- * - **Local preference.** `platform:workspace:v1:<user>:<menu>:<persistKey>` in `localStorage` (written 300 ms after a change, flushed on
+ * - **Local preference.** `platform:workspace:v2:<user>:<menu>:<persistKey>` in `localStorage` (written 300 ms after a change, flushed on
  *   unmount and `pagehide`); read once on mount and again when `persistenceScope` changes, never by a query. Without a user or a routed menu it stays in memory. Two panes showing
  *   the same menu and `persistKey` share it; the last writer wins. Maximize is never stored.
  * - **Standalone.** Without a `PlatformProvider` (an app outside the platform, under `I18nProvider`) the layout stays in memory unless
@@ -252,25 +259,30 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
   const persistenceScope = platform ? props.persistenceScope : undefined;
   const scopedStorage = useMemo(() => persistenceScope === undefined ? undefined : scopedWorkspaceStorage(persistenceScope), [persistenceScope]);
   if (props.panels.length === 0) return null;
-  let storageKey: string | null;
-  let storage: PanelWorkspaceStorage | undefined;
+  let keys: ReturnType<typeof workspaceStorageKeys> | null;
+  let storage: WorkspaceStorageTarget;
   if (platform) {
     const userId = platform.session.user.id;
     const menuId = platform.route?.menu.id;
-    storageKey = userId && menuId ? workspaceStorageKey(userId, menuId, props.persistKey) : null;
+    keys = userId && menuId ? workspaceStorageKeys(userId, menuId, props.persistKey) : null; // O-1 owner decision
     storage = scopedStorage;
   } else {
-    storageKey = props.persistence?.key || null;
+    keys = props.persistence?.key ? standaloneWorkspaceKeys(props.persistence.key) : null; // O-1 owner decision
     storage = props.persistence?.storage;
   }
   // A persistKey (or menu, or user, or standalone key) change is a different workspace: its body remounts and restores that key's state on its own.
   // A layout scope change (a saved view) keeps the body and its panels mounted; the body reads that scope's layout in place (#3128).
   const canHoldSelection = platform !== null && props.panels.some(panel => panel.analysisSelectionDrop);
-  const bodyKey = storageKey ?? `memory:${props.persistKey}`;
-  return <WorkspaceBody key={bodyKey} {...props} persistenceScope={persistenceScope} storageKey={storageKey} storage={storage} dragScope={dragScope} canHoldSelection={canHoldSelection} />;
+  const bodyKey = keys?.current ?? `memory:${props.persistKey}`;
+  return <WorkspaceBody key={bodyKey} {...props} persistenceScope={persistenceScope} keys={keys} storage={storage} dragScope={dragScope} canHoldSelection={canHoldSelection} />;
 }
 
-function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, compactPreset, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, storageKey, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & { storageKey: string | null; storage: PanelWorkspaceStorage | undefined; dragScope: object; canHoldSelection: boolean }) {
+type WorkspacePersistence = {
+  keys: ReturnType<typeof workspaceStorageKeys> | null;
+  storage: WorkspaceStorageTarget;
+};
+
+function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, compactPreset, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
@@ -292,45 +304,32 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     else declaredRows.set(row, [panel.id]);
   }
   const sharedRows = Array.from(declaredRows, ([id, members]) => ({ id, panels: members }));
-  const spec: WorkspaceSpec = { panelIds: panels.map(panel => panel.id), primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, panelSplits, sharedRows, preferredHeights: declaredHeights, rowPreferred };
+  const splitUnits = panelSplits && Object.fromEntries(Object.entries(panelSplits).flatMap(([id, split]) => {
+    const units = readDockShare('before' in split ? split.share : split.below);
+    if (units === undefined) return [];
+    const value: WorkspacePanelSplit = 'before' in split ? { before: split.before, share: units } : { below: units };
+    return [[id, value] as const];
+  }));
+  const spec: WorkspaceSpec = { panelIds: panels.map(panel => panel.id), primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred };
   const titleOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); return panel ? tx(panel.title) : id; };
   /** The panel's badge with its description localised. */
   const summaryOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); const summary = panel?.collapse && panel.collapse.summary !== undefined ? panel.collapse.summary : panel?.minimize?.summary; return summary ? tx(summary) : ''; };
   const badgeOf = (id: string) => { const badge = panels.find(candidate => candidate.id === id)?.badge; return badge ? { count: badge.count, tone: badge.tone ?? 'neutral', description: tx(badge.description) } : undefined; };
 
-  // The layout read for the current scope. A new scope (a saved view) swaps it in during render, panels and dock stay mounted (#3128).
-  const readScope = () => {
-    const saved = storageKey ? readWorkspaceState(storageKey, spec, storage) : null;
-    return { scope: persistenceScope, saved, state: saved ?? initialWorkspaceState(spec) };
-  };
-  const [initial, setInitial] = useState(readScope);
-  const [storedState, setStored] = useState(initial.state);
   const root = useRef<HTMLDivElement>(null);
   const visible = useVisibleAreaHeight(root, true);
   const maxRow = visible ?? DEFAULT_VISIBLE;
-  const panelIdentity = JSON.stringify([primaryId, [...spec.panelIds].sort(), sharedRows]);
-  const [seenPanels, setSeenPanels] = useState({ identity: panelIdentity, below, ids: spec.panelIds });
-  const scopeChanged = initial.scope !== persistenceScope;
-  if (scopeChanged) {
-    // The new scope's layout is read against the panels as they are now, so it is not a panel change too.
-    const next = readScope();
-    setInitial(next);
-    setStored(next.state);
-    setSeenPanels({ identity: panelIdentity, below, ids: spec.panelIds });
-  }
-  const panelsChanged = !scopeChanged && seenPanels.identity !== panelIdentity;
-  // A changed panel set renders its repaired state at once and commits it before paint. Not a render-phase setState: an observer
-  // update queued right after one is computed eagerly against the state before it and would put the old panel set back (#2518).
-  const stored = useMemo(() => (panelsChanged ? updateWorkspacePanels(storedState, spec, seenPanels.below, maxRow) : storedState),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `spec` is a new object each render; `panelIdentity` is its identity here.
-    [panelsChanged, storedState, seenPanels, panelIdentity, maxRow]);
-  useLayoutEffect(() => {
-    if (!panelsChanged) return;
-    setSeenPanels({ identity: panelIdentity, below, ids: spec.panelIds });
-    setStored(previous => (previous === storedState ? stored : updateWorkspacePanels(previous, spec, seenPanels.below, maxRow)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `spec` is rebuilt each render; the effect acts only while `panelsChanged`, whose inputs are listed.
-  }, [panelsChanged, panelIdentity, below, seenPanels, storedState, stored, maxRow]);
-
+  const [viewport, setViewport] = useState<Viewport | null>(null);
+  const ctx: Ctx = { spec, viewport };
+  const read = (after: PreferenceWrite | null) => keys ? readWorkspacePreference(keys, storageTarget, after) : null;
+  const [session, setSession] = useState(() => openScope(persistenceScope, ctx, read, null));
+  const [local, setLocal] = useState<{ state: WorkspaceState; edit: LocalEdit | null; caps: RowCaps | null }>(
+    () => ({ state: session.opened.state, edit: null, caps: null }),
+  );
+  const { state: storedState, edit, caps } = local;
+  const panelIdentity = JSON.stringify([primaryId, spec.panelIds, initialPreset, initialMode, stackPreset, below, sharedRows, panelSplits,
+    panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight]), presets.map(preset => [preset.id, preset.layout])]);
+  const [seenPanels, setSeenPanels] = useState({ identity: panelIdentity, ids: spec.panelIds });
   // Width of the workspace: under `compactBelow` with a compact preset the arrangement is the preset's, in memory.
   // Only the side of `compactBelow` is state: a resize that stays on one side re-renders nothing (#823).
   const [narrow, setNarrow] = useState(false);
@@ -350,33 +349,53 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const compactSpec = compactPreset === undefined ? undefined : presets.find(preset => preset.id === compactPreset);
   const compact = compactSpec !== undefined && narrow;
   const [compactState, setCompactState] = useState<WorkspaceState | null>(null);
-  // A scope change drops the overlay in the same render that swaps the layout, as a remount did (#3128).
-  if (scopeChanged && compactState !== null) setCompactState(null);
-  if (panelsChanged && compactState !== null) setCompactState(previous => previous ? normalizeWorkspaceState(previous, spec, { maxRow }) : null);
-  if (!compact && compactState !== null) setCompactState(null);
-  const derived: WorkspaceState = compact ? { ...stored, preset: compactSpec.id, layout: presetTree(compactSpec.layout, panelOrder(stored.layout)) } : stored;
-  const state = compact ? (compactState ?? derived) : stored;
-
   const [maximized, setMaximized] = useState<string | null>(null);
-  if (scopeChanged && maximized !== null) setMaximized(null);
-  /** px above the rows (toolbar and its gap) read when a stacked maximize starts; the maximized box is the visible height less this. */
-  const [maximizeChrome, setMaximizeChrome] = useState<number | null>(null);
-  const shown = panelOrder(state.layout);
-  const maximizedId = maximized !== null && shown.includes(maximized) ? maximized : null;
+  const [peek, setPeek] = useState<DockFloatingPanel | null>(null);
 
-  // Height mode (#686). Stack shows only at a width where the workspace is not narrow; the stored mode and rows survive a narrow spell untouched.
-  const stackActive = stored.mode === 'stack' && !narrow;
-  const count = topLevelRows(stored.layout).length;
-  const storedRows = stored.rows !== undefined && stored.rows.length === count ? stored.rows : undefined;
-  const automaticRows = hasAutomaticRows(stored);
-  const rowDeclarations = JSON.stringify(panels.map(panel => [panel.id, panel.minHeight, panel.preferredHeight]));
+  if (session.scope !== persistenceScope) {
+    const next = openScope(persistenceScope, ctx, read, {
+      session, state: storedState, edit, declaredIds: seenPanels.ids,
+      writable: keys !== null && !readOnly,
+    });
+    setSession(next);
+    setLocal({ state: next.opened.state, edit: null, caps: null });
+    setSeenPanels({ identity: panelIdentity, ids: spec.panelIds });
+    setCompactState(null);
+    setMaximized(null);
+    setPeek(null);
+  } else if (seenPanels.identity !== panelIdentity) {
+    setSeenPanels({ identity: panelIdentity, ids: spec.panelIds });
+    const reconciled = reconcileWorkspaceDeclaration({ state: storedState, caps }, ctx);
+    // Even a consumed token marks this opening as edited.
+    const nextEdit = edit !== null && reconciled.state !== storedState ? { consumed: false } : edit;
+    setLocal({ ...reconciled, edit: nextEdit });
+    if (compactState !== null) setCompactState(normalizeWorkspace(compactState, { spec, viewport: null }));
+  } else if (!session.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
+    const { state, opened, caps } = settleOpeningRows(storedState, session.opened, { spec, viewport });
+    setSession({ ...session, viewportSettled: true, opened });
+    setLocal({ state, edit, caps });
+  }
+  if (!compact && compactState !== null) setCompactState(null);
+  const stored = storedState;
+  const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
+    { type: 'preset', id: compactSpec.id }, { spec, viewport: null }) : stored;
+  const state = compact ? (compactState ?? derived) : stored;
+  const docked = useMemo(() => dockRoot(state.layout), [state.layout]);
+  const shown = panelOrder(docked);
+  const hiddenIds = spec.panelIds.filter(id => {
+    const intent = state.panels?.[id];
+    return intent !== undefined && intent.place.at !== 'free';
+  });
+
+  const [maximizeChrome, setMaximizeChrome] = useState<number | null>(null);
+  const maximizedId = maximized !== null && shown.includes(maximized) ? maximized : null;
+  const stackActive = stored.layout.mode === 'stack' && !narrow;
   const fitSlot = useRef<HTMLDivElement>(null);
   const lastFit = useRef<number | null>(null);
-  // The height fit mode gives the layout, the same input whichever mode shows: measured while fit shows, kept while stack does.
   useLayoutEffect(() => {
     const element = fitSlot.current;
     if (!element || stackActive) return;
-    const read = (height: number) => { if (height > 0) lastFit.current = height; };
+    const read = (height: number) => { if (height > 0) lastFit.current = Math.floor(height); };
     read(element.getBoundingClientRect().height);
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) read(entry.contentRect.height); });
@@ -385,9 +404,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   }, [stackActive]);
   useRegisterPageFlow(stackActive);
 
-  // Commands read the latest render at call time, so their identity depends on what they display only.
-  const live = useRef({ compact, narrow, derived, presets, primaryId, rowMinimum, rowPreferred, maxRow, stackActive, maximizedId, initialPreset, stackPreset, below, sharedRows });
-  useLayoutEffect(() => { live.current = { compact, narrow, derived, presets, primaryId, rowMinimum, rowPreferred, maxRow, stackActive, maximizedId, initialPreset, stackPreset, below, sharedRows }; });
+  const live = useRef({ compact, narrow, derived, ctx, maxRow, stackActive });
+  useLayoutEffect(() => { live.current = { compact, narrow, derived, ctx, maxRow, stackActive }; });
   /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and its gap, and page bottom padding. */
   const oneRowHeight = useCallback(() => {
     const element = root.current;
@@ -402,22 +420,25 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     const padding = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
     return Math.floor(area - offset - above - padding);
   }, []);
-  const rowEnv = useCallback((): RowEnv => ({ minimum: live.current.rowMinimum, maximum: live.current.maxRow, baseline: lastFit.current ?? Math.max(NEW_ROW_HEIGHT, live.current.maxRow - TOOLBAR_CHROME), oneRow: oneRowHeight(), preferred: live.current.rowPreferred }), [oneRowHeight]);
-  /** `keep`: an edit; rows follow the panels (`created`: the panel the edit moved into a row of its own, which is then a new row). `enter`: preset or reset; rows come from the new shares and the fit baseline, so repeating it cannot add height. `raw`: the edit decided the rows itself. */
-  const update = useCallback((change: (current: WorkspaceState) => WorkspaceState, settle: 'keep' | 'enter' | 'raw' = 'keep', created?: string, { dockEdit = false } = {}) => {
-    if (live.current.compact) setCompactState(previous => change(previous ?? live.current.derived));
-    else {
-      // One snapshot at the command boundary: the updater stays pure (React may replay it) and never reads the DOM.
-      const env = settle === 'raw' ? null : rowEnv();
-      const { below: declaredBelow, sharedRows: declaredSharedRows } = live.current;
-      setStored(previous => {
-        const next = change(previous);
-        if (settle === 'raw' || env === null) return next;
-        const sized = dockEdit && created === undefined ? rememberSharedRows(previous, next, declaredSharedRows) : next;
-        return settleRows(previous, sized, settle, env, created, declaredBelow, declaredSharedRows);
+  const readViewport = useCallback((): Viewport => ({
+    visible: live.current.maxRow,
+    fitBaseline: lastFit.current ?? Math.max(NEW_ROW_HEIGHT, live.current.maxRow - TOOLBAR_CHROME),
+    oneRow: oneRowHeight(),
+  }), [oneRowHeight]);
+  const dispatch = useCallback((...commands: Command[]) => {
+    const { compact, derived, ctx } = live.current;
+    const context = { ...ctx, viewport: compact || live.current.narrow ? null : readViewport() };
+    if (compact) {
+      setCompactState(previous => commands.reduce((state, command) => applyCommand(state, command, context), previous ?? derived));
+    } else {
+      const edit: LocalEdit = { consumed: false };
+      setLocal(previous => {
+        const next = applyWorkspaceCommands(previous, commands, context);
+        if (next === previous) return previous;
+        return { ...next, edit: next.state === previous.state ? previous.edit : edit };
       });
     }
-  }, [rowEnv]);
+  }, [readViewport]);
   // A reveal persists like a user activation. The seq present at mount counts as handled.
   const knownIds = panels.map(panel => panel.id).join('|');
   const handledSeq = useRef(revealRequest?.seq);
@@ -425,7 +446,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const revealId = revealRequest?.panelId;
   const restoreHidden = revealRequest?.restoreHidden;
   const exitMaximize = revealRequest?.exitMaximize;
-  const addedWithReveal = revealId !== undefined && !seenPanels.ids.includes(revealId);
+  const previouslyCommittedPanels = useRef(seenPanels.ids);
   const [dockReveal, setDockReveal] = useState<{ panelId: string; seq: number } | null>(null);
   useEffect(() => {
     if (revealSeq === undefined || revealId === undefined || revealSeq === handledSeq.current) return;
@@ -434,51 +455,38 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       if (process.env.NODE_ENV !== 'production') console.error(`[PanelWorkspace] revealRequest names "${revealId}", which is not a panel`);
       return;
     }
-    const { primaryId, presets, below, sharedRows } = live.current;
-    const offDock = state.collapsed?.[revealId] !== undefined || state.floating?.some(panel => panel.panelId === revealId);
-    const hidden = state.hidden.includes(revealId) && !offDock;
+    const addedWithReveal = !previouslyCommittedPanels.current.includes(revealId);
+    const hidden = state.panels?.[revealId]?.place.at === 'hidden';
     const restoring = restoreHidden === true && hidden;
-    const targetGroup = groupOf(state.layout, revealId);
+    const targetGroup = locate(docked, revealId)?.group;
     if (maximizedId !== null && maximizedId !== revealId) {
       const explicitlyRevealing = exitMaximize === true && (!hidden || restoring);
       if (!restoring && !explicitlyRevealing && !(addedWithReveal && targetGroup)) return;
       if (restoring || explicitlyRevealing || !targetGroup?.panels.includes(maximizedId)) setMaximized(null);
     }
-    update(current => {
-      const next = restoring
-        ? showPanel(current, revealId, primaryId, presets.find(candidate => candidate.id === current.preset) ?? presets[0]!, below, sharedRows)
-        : current;
-      const home = groupOf(next.layout, revealId);
-      return home && home.active !== revealId ? { ...next, layout: activatePanel(next.layout, revealId) } : next;
-    }, restoring ? 'keep' : 'raw');
+    const activation = { type: 'activate', panelId: revealId } as const;
+    if (restoring) dispatch({ type: 'show', panelId: revealId }, activation);
+    else if (targetGroup) dispatch(activation);
     // The one-group narrow display has its own selection.
     if (restoring || targetGroup) setDockReveal({ panelId: revealId, seq: revealSeq });
-  }, [revealSeq, revealId, restoreHidden, exitMaximize, knownIds, addedWithReveal, maximizedId, state, update]);
+  }, [revealSeq, revealId, restoreHidden, exitMaximize, knownIds, maximizedId, state, docked, dispatch]);
+  useEffect(() => { previouslyCommittedPanels.current = seenPanels.ids; }, [seenPanels.ids]);
   const setMode = useCallback((mode: 'fit' | 'stack') => {
     if (live.current.narrow) return;
-    if (mode === 'stack' && fitSlot.current && !live.current.stackActive) { const height = fitSlot.current.getBoundingClientRect().height; if (height > 0) lastFit.current = height; }
-    const env = rowEnv();
-    update(current => changeMode(current, mode, { presets: live.current.presets, initialPreset: live.current.initialPreset, stackPreset: live.current.stackPreset, below: live.current.below, sharedRows: live.current.sharedRows }, env), 'raw');
-  }, [update, rowEnv]);
-  // Measure missing rows before paint. An automatic fill row stays tied to the scrollport while its provenance is intact.
-  const needsRows = storedRows === undefined;
-  useLayoutEffect(() => {
-    if (!stackActive || narrowNow.current || !needsRows || visible === null) return;
-    const env = rowEnv();
-    const declaredBelow = live.current.below;
-    setStored(previous => {
-      if (previous.mode !== 'stack' || previous.rows?.length === topLevelRows(previous.layout).length) return previous;
-      return measureWorkspaceRows(previous, env, declaredBelow, live.current.sharedRows);
-    });
-  }, [stackActive, needsRows, visible, rowEnv]);
+    if (mode === 'stack' && fitSlot.current && !live.current.stackActive) {
+      const height = fitSlot.current.getBoundingClientRect().height;
+      if (height > 0) lastFit.current = Math.floor(height);
+    }
+    dispatch({ type: 'mode', mode });
+  }, [dispatch]);
 
+  // The automatic heights are a viewport projection. Only fixed or inherited heights enter storage.
   useLayoutEffect(() => {
     const element = root.current;
-    if (!element || !stackActive || narrowNow.current || !automaticRows || visible === null) return;
+    if (!element || narrowNow.current || visible === null) return;
     const measure = () => {
-      const env = rowEnv();
-      const declaredBelow = live.current.below;
-      setStored(previous => hasAutomaticRows(previous) ? measureWorkspaceRows(previous, env, declaredBelow, live.current.sharedRows) : previous);
+      const next = readViewport();
+      setViewport(previous => previous?.visible === next.visible && previous.fitBaseline === next.fitBaseline && previous.oneRow === next.oneRow ? previous : next);
     };
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     const container = scrollContainerOf(element);
@@ -503,42 +511,27 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     measure();
     window.addEventListener('resize', measure);
     return () => { resize?.disconnect(); mutations?.disconnect(); window.removeEventListener('resize', measure); };
-  }, [automaticRows, count, rowDeclarations, rowEnv, stackActive, visible]);
+  }, [narrow, visible, readViewport]);
 
-  // Restored rows obey the visible-height cap once, when a scrollport measurement first exists. Not again: a later window resize never rewrites the preference.
-  // Keyed on the read it clamped: each scope's saved rows are clamped once on arrival, as when a scope change remounted the body (#3128).
-  const restoreClamped = useRef<object | null>(null);
-  useLayoutEffect(() => {
-    if (restoreClamped.current === initial || !stackActive || narrowNow.current || storedRows === undefined || visible === null) return;
-    restoreClamped.current = initial;
-    if (automaticRows) return;
-    setStored(previous => {
-      if (previous.mode !== 'stack' || previous.rows === undefined || previous.rows.length !== topLevelRows(previous.layout).length) return previous;
-      const minimums = topLevelRows(previous.layout).map(live.current.rowMinimum);
-      const clamped = previous.rows.map((px, index) => clampRow(px, minimums[index]!, live.current.maxRow));
-      return withAdjustedRowHeights(previous, clamped, live.current.sharedRows);
-    });
-  }, [automaticRows, stackActive, storedRows, visible, initial]);
-
-  const isFloating = (id: string) => panels.find(panel => panel.id === id)?.float !== false && state.floating?.some(panel => panel.panelId === id);
-  const edgeOf = (id: string) => {
-    const edge = state.collapsed?.[id];
-    return !edgesNarrow && edge && edges.includes(edge) && panels.find(panel => panel.id === id)?.collapse !== false && !isFloating(id) ? edge : null;
+  const isFloating = (id: string) => panels.find(panel => panel.id === id)?.float !== false && state.panels?.[id]?.place.at === 'float';
+  const rememberedEdge = (id: string) => {
+    const edge = state.panels?.[id]?.edge;
+    return edge === 'left' || edge === 'top' ? edge : null;
   };
+  const edgeOf = (id: string) => !edgesNarrow && panels.find(panel => panel.id === id)?.collapse !== false && !isFloating(id) ? rememberedEdge(id) : null;
   const shape = JSON.stringify({
     narrow,
-    stack: stored.mode === 'stack',
+    stack: stored.layout.mode === 'stack',
     presets: presets.map(preset => [preset.id, tx(preset.label)]),
     current: state.preset,
-    hidden: state.hidden.filter(id => edgesNarrow || (!edgeOf(id) && !isFloating(id))).map(id => [id, titleOf(id), badgeOf(id)?.description ?? null, badgeOf(id)?.tone === 'warning', null]),
+    hidden: hiddenIds.filter(id => edgesNarrow || (!edgeOf(id) && !isFloating(id))).map(id => [id, titleOf(id), badgeOf(id)?.description ?? null, badgeOf(id)?.tone === 'warning', null]),
   });
   const commands = useMemo<readonly WorkspaceCommand[]>(() => {
     const parsed = JSON.parse(shape) as { narrow: boolean; stack: boolean; presets: [string, string][]; current: string; hidden: [string, string, string | null, boolean, string | null][] };
-    const preset = (id: string) => live.current.presets.find(candidate => candidate.id === id);
     return [
       ...parsed.presets.map(([id, text]): WorkspaceCommand => ({
         id: `${PRESET_PREFIX}${id}`, label: text, kind: 'radio', checked: id === parsed.current, disabled: parsed.narrow, description: parsed.narrow ? m('workspaceCompactPresetOff') : undefined,
-        run: () => { const next = preset(id); if (next && !live.current.narrow) update(current => applyPreset(current, next, live.current.below, live.current.sharedRows), 'enter'); },
+        run: () => { if (!live.current.narrow) dispatch({ type: 'preset', id }); },
       })),
       ...(['fit', 'stack'] as const).map((mode): WorkspaceCommand => ({
         id: `${MODE_PREFIX}${mode}`, label: m(mode === 'fit' ? 'workspaceModeFit' : 'workspaceModeStack'), kind: 'radio', group: 'mode', groupLabel: m('workspaceHeightMode'),
@@ -546,64 +539,25 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       })),
       ...parsed.hidden.map(([id, text, description, warning, chip]): WorkspaceCommand => ({
         id: `${SHOW_PREFIX}${id}`, label: m('workspaceShowPanel', { title: text }), kind: 'action', description: description ?? undefined, warning: warning || undefined, chip: chip ?? undefined,
-        run: () => { update(current => showPanel(current, id, live.current.primaryId, preset(current.preset) ?? live.current.presets[0]!, hasAutomaticRows(current) ? live.current.below : [], live.current.sharedRows)); },
+        run: () => { dispatch({ type: 'show', panelId: id }); },
       })),
       {
         id: RESET_ID, label: m('workspaceResetLayout'), kind: 'action',
-        run: () => { const next = preset(parsed.current) ?? live.current.presets[0]!; update(current => resetLayout(current, next, live.current.below, live.current.sharedRows), 'enter'); },
+        run: () => { dispatch({ type: 'reset' }); },
       },
     ];
-  }, [shape, update, setMode, m]);
+  }, [shape, dispatch, setMode, m]);
   const hosted = useRegisterWorkspaceCommands(commands, depth);
 
-  // Local preference: only the stored state, never the compact overlay.
-  const persisted = useRef(initial.saved);
-  // The latest storage without re-arming the write timer when an app passes a new object each render.
-  const storageRef = useRef(storage);
-  useEffect(() => { storageRef.current = storage; });
-  const pending = useRef<WorkspaceState | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** Writes the pending preference now, to the current storage unless a scope change names the storage it was made for. */
-  const flushTo = useCallback((target: PanelWorkspaceStorage | undefined) => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    const next = pending.current;
-    pending.current = null;
-    if (next && storageKey) { writeWorkspaceState(storageKey, next, target, { sharedRows: live.current.sharedRows.length > 0 }); persisted.current = next; }
-  }, [storageKey]);
-  const flush = useCallback(() => { flushTo(storageRef.current); }, [flushTo]);
-  useEffect(() => {
-    if (!storageKey || readOnly) return;
-    clearTimeout(timer.current);
-    // Back to what is already stored (a change undone within the delay): nothing to write.
-    const declaredIds = persistenceScope === undefined ? undefined : new Set(seenPanels.ids);
-    const preference = workspacePreference(stored, declaredIds);
-    const baseline = persisted.current ?? (automaticRows ? null : initial.state);
-    if (baseline && sameWorkspaceState(preference, workspacePreference(baseline, declaredIds))) { pending.current = null; return; }
-    pending.current = preference;
-    timer.current = setTimeout(flush, WORKSPACE_WRITE_DELAY_MS);
-  }, [automaticRows, initial.state, stored, storageKey, flush, seenPanels.ids, persistenceScope, readOnly]);
-  useEffect(() => {
-    window.addEventListener('pagehide', flush);
-    return () => { window.removeEventListener('pagehide', flush); flush(); };
-  }, [flush]);
+  useWorkspacePreference({
+    keys, storageTarget, session, stored, edit, declaredIds: seenPanels.ids,
+    readOnly,
+  });
 
-  const [peek, setPeek] = useState<DockFloatingPanel | null>(null);
-  if (scopeChanged && peek !== null) setPeek(null);
   const peekTrigger = useRef<HTMLElement | null>(null);
-  const activePeek = !edgesNarrow && peek && state.hidden.includes(peek.panelId) && !state.floating?.some(panel => panel.panelId === peek.panelId) ? peek : null;
+  const activePeek = !edgesNarrow && peek && state.panels?.[peek.panelId]?.place.at === 'edge' ? peek : null;
   const dismissPeek = useCallback(() => { setPeek(null); focusSoon(() => peekTrigger.current?.isConnected ? peekTrigger.current : null); }, []);
   useEffect(() => { if (edgesNarrow) setPeek(null); }, [edgesNarrow]);
-  // After a scope change (#3128): write what the left scope still owed to that scope's storage, then take the new scope's saved layout as
-  // the write baseline. Before paint, before the write timer re-arms. (Maximize, peek and the overlay reset in the swapping render.)
-  const scopeRead = useRef({ initial, storage });
-  useLayoutEffect(() => {
-    if (scopeRead.current.initial === initial) return;
-    const left = scopeRead.current.storage;
-    scopeRead.current = { initial, storage };
-    flushTo(left);
-    persisted.current = initial.saved;
-  }, [initial, storage, flushTo]);
   useEffect(() => {
     if (!activePeek) return;
     const outside = (event: PointerEvent) => {
@@ -621,7 +575,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [activePeek, dismissPeek]);
-  const floatingPanels = edgesNarrow ? [] : [...(state.floating ?? []).filter(item => panels.find(panel => panel.id === item.panelId)?.float !== false), ...(activePeek ? [activePeek] : [])];
+  const floatingPanels = edgesNarrow ? [] : [...Object.entries(state.panels ?? {}).flatMap(([panelId, { place }]) => place.at === 'float' && isFloating(panelId) ? [{ panelId, ...place.box }] : []), ...(activePeek ? [activePeek] : [])];
   const peekPanel = panels.find(panel => panel.id === activePeek?.panelId);
   const peekHeightFloor = Math.max(PEEK_BODY_FLOOR, peekPanel?.preferredHeight ?? 0, peekPanel?.minHeight ?? 0) + PEEK_HEADER_HEIGHT;
   const dockPanels: DockPanel[] = panels.filter(panel => shown.includes(panel.id) || floatingPanels.some(item => item.panelId === panel.id)).map(panel => ({
@@ -643,32 +597,25 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     if (badges.size === 0) return undefined;
     return (panelId: string) => { const badge = badges.get(panelId); return badge ? { description: badge[2] } : undefined; };
   }, [badges]);
-  const reading = dockGroupsInReadingOrder(state.layout);
+  const reading = readingOrder(docked);
   const focusTab = (panelId: string) => { focusTabSoon(() => root.current, panelId); };
   const closeFocus = useRef<DockChartCloseFocus | null>(null);
   const moveAdded = useCallback((id: string, target: PanelAddPlacement) => {
-    update(current => {
-      const source = groupOf(current.layout, id);
-      if (!source || !groupOf(current.layout, target.panelId)) return current;
-      // The keyboard move starts from the active tab. Match its neighbour selection on detach.
-      const layout = source.active === id ? current.layout : activatePanel(current.layout, id);
-      return { ...current, layout: movePanel(layout, id, target) };
-    }, 'keep', id);
-  }, [update]);
+    dispatch({ type: 'activate', panelId: id }, { type: 'move', panelId: id, target, added: true });
+  }, [dispatch]);
   const [placement, setPlacement] = useState<{ id: string; target: PanelAddPlacement; scope: object } | null>(null);
   let addBlocked: string | undefined;
   if (narrow) addBlocked = m('panelAddDropNarrow');
   else if (maximizedId) addBlocked = m('panelAddDropMaximized');
-  const addDrag = usePanelAddDrag(fitSlot, { layout: state.layout, scope: dragScope, blocked: addBlocked,
+  const addDrag = usePanelAddDrag(fitSlot, { layout: docked, scope: dragScope, blocked: addBlocked,
     place: (id, target) => { setPlacement({ id, target, scope: dragScope }); } });
   useLayoutEffect(() => {
     if (!placement) return;
     setPlacement(null);
     if (panelAddDrag && !addBlocked && placement.scope === dragScope) moveAdded(placement.id, placement.target);
   }, [placement, panelAddDrag, addBlocked, dragScope, moveAdded]);
-  const layoutChange = (change: (current: WorkspaceState) => WorkspaceState, created?: string) => { update(change, 'keep', created); };
   const moveBelow = (id: string) => {
-    layoutChange(current => (panelOrder(current.layout).includes(id) ? { ...current, layout: moveToNewRow(current.layout, id) } : current), id);
+    dispatch({ type: 'moveBelow', panelId: id });
     revealRow(id);
   };
   /** The new row's header goes under the sticky chrome once the engine has laid the row out (it grows the box over a few frames, so the alignment is repeated). */
@@ -684,23 +631,12 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     }
   };
 
-  // Stack rows: stored px raised to each row's current minimum (a panel's minimum can change); the maximum only limits what the user asks for.
-  const stackRows = stackActive ? storedRows : undefined;
-  // The panel the engine's last drop moved, until the engine reports the resulting layout (`DockRows.onPanelDrop`); used once.
-  const dropped = useRef<string | null>(null);
-  const onPanelDrop = useCallback((panelId: string | null) => { dropped.current = panelId; }, []);
-  const rowMinimums = stackRows ? topLevelRows(state.layout).map(rowMinimum) : [];
-  const rows: DockRows | undefined = stackRows ? {
-    heights: stackRows.map((px, index) => Math.max(px, rowMinimums[index]!)), minimums: rowMinimums, maximum: maxRow,
-    onHeightsChange: next => {
-      setStored(previous => {
-        const minimums = topLevelRows(previous.layout).map(live.current.rowMinimum);
-        if (previous.mode !== 'stack' || next.length !== minimums.length) return previous;
-        const resized = withRows(previous, 'stack', next.map((px, index) => clampRow(px, minimums[index]!, Math.max(live.current.maxRow, px))));
-        return rememberSharedRows(previous, resized, live.current.sharedRows);
-      });
-    },
-    onDropBelow: moveBelow, onPanelDrop, dropBelowLabel: m('workspaceDropBelow'),
+  const stackRows = stackActive && stored.layout.mode === 'stack' ? stored.layout.rows : undefined;
+  const rowMinimums = stackRows?.map(({ node }) => rowMinimum(node)) ?? [];
+  const heights = stackRows ? layoutForDisplay(stored, ctx, caps) : undefined;
+  const rows: DockRows | undefined = heights?.mode === 'stack' && heights.rows.every(row => row.px !== undefined) ? {
+    heights: heights.rows.map((row, index) => Math.max(row.px!, rowMinimums[index]!)), minimums: rowMinimums, maximum: maxRow,
+    dropBelowLabel: m('workspaceDropBelow'),
     maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, maxRow - maximizeChrome) : undefined,
   } : undefined;
 
@@ -761,27 +697,27 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       const focusEdge = () => { focusSoon(() => root.current?.querySelector<HTMLElement>(`[data-workspace-edge-panel="${id}"]`)); };
       if (fromMenu) closeFocus.current = focusEdge;
       else focusEdge();
-      layoutChange(current => collapsePanel(current, id, primaryId, edge));
+      dispatch({ type: 'collapse', panelId: id, edge });
     };
     const float = () => {
       setPeek(null); setMaximized(null);
       // «띄우기» is offered only to a docked panel or the open peek; it opens at the standard place, never in the peek box (#3450).
       const box = clampFloatingPanel({ panelId: id, x: FLOAT_INSET, y: FLOAT_INSET, ...FLOAT_SMALL }, area());
       closeFocus.current = () => { focusTab(id); };
-      layoutChange(current => floatPanel(current, box, primaryId));
+      dispatch({ type: 'float', panelId: id, box: { x: roundDockInput(box.x), y: roundDockInput(box.y), width: roundDockInput(box.width), height: roundDockInput(box.height) } });
     };
     const pinOpen = () => {
       setPeek(null);
-      update(current => showPanel(current, id, primaryId, presets.find(preset => preset.id === current.preset) ?? presets[0]!, [], sharedRows, live.current.below));
+      dispatch({ type: 'pinOpen', panelId: id });
       focusTab(id);
     };
     const changeBox = (change: Partial<DockFloatingPanel>) => {
       if (!floating) return;
       const box = clampFloatingPanel({ ...floating, ...change }, area());
-      update(current => floatPanel(current, box, primaryId));
+      dispatch({ type: 'moveFloat', panelId: id, box: { x: roundDockInput(box.x), y: roundDockInput(box.y), width: roundDockInput(box.width), height: roundDockInput(box.height) } });
       closeFocus.current = () => { focusTab(id); };
     };
-    const menu = dockLayoutMenu(state.layout, id, { maximized: maximizedId !== null && group.panels.includes(maximizedId), orderOf: other => reading.indexOf(other as (typeof reading)[number]) });
+    const menu = dockLayoutMenu(docked, id, { maximized: maximizedId !== null && group.panels.includes(maximizedId), orderOf: other => reading.indexOf(other as (typeof reading)[number]) });
     const relativeMoves = panelAddDrag && !addBlocked && !floating ? reading.flatMap(other => {
       const target = other.active === id ? other.panels.find(candidate => candidate !== id) : other.active;
       if (!target) return [];
@@ -792,8 +728,10 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     }) : [];
     const prepareToLeave = () => {
       setMaximized(null);
-      const next = hidePanel(state, id, primaryId);
-      closeFocus.current = () => { focusTab(tabAfterHide(state, next, id, primaryId)); };
+      const peer = locate(docked, id)?.group.panels.find(panelId => panelId !== id);
+      const next = applyCommand(state, { type: 'hide', panelId: id }, ctx);
+      const active = peer && locate(dockRoot(next.layout), peer)?.group.active;
+      closeFocus.current = () => { focusTab(active || primaryId); };
     };
     const openRecipe = panelRecipe?.(panel?.declarationId ?? id, id);
     return <WorkspaceGroupActions key={id} panelId={id} title={titleOf(id)} titleOf={titleOf} menu={menu} closeFocus={closeFocus} pin={pin}
@@ -807,7 +745,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
         float: panel?.float !== false && (!floating || activePeek?.panelId === id) ? float : undefined,
         overlay: floating ? {
           pin: pinOpen,
-          close: activePeek?.panelId === id ? dismissPeek : () => { collapse(state.collapsed?.[id] ?? 'top', { fromMenu: false }); },
+          close: activePeek?.panelId === id ? dismissPeek : () => { collapse(rememberedEdge(id) ?? 'top', { fromMenu: false }); },
           position: activePeek?.panelId === id ? undefined : place => {
             const size = area(); changeBox(place === 'top-left' ? { x: FLOAT_INSET, y: FLOAT_INSET } : { x: (size.width - floating.width) / 2, y: (size.height - floating.height) / 2 });
           },
@@ -815,9 +753,9 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
         } : undefined,
       }}
       onMaximize={(maximize, fromMenu) => { if (!maximize && fromMenu) closeFocus.current = () => { focusTab(id); }; requestMaximized(maximize ? id : null); }}
-      onSplit={position => { if (!menu.maximized && menu.split) { closeFocus.current = () => { focusTab(id); }; const target = menu.split; layoutChange(current => ({ ...current, layout: movePanel(current.layout, id, { panelId: target, position }) }), id); } }}
-      onMove={target => { closeFocus.current = () => { focusTab(id); }; layoutChange(current => ({ ...current, layout: movePanel(current.layout, id, { panelId: target, position: 'center' }) })); }}
-      onMoveBelow={rows && canMoveBelow(state.layout, id) ? () => { closeFocus.current = () => { focusTab(id); }; moveBelow(id); } : undefined}
+      onSplit={position => { if (!menu.maximized && menu.split) { closeFocus.current = () => { focusTab(id); }; const target = menu.split; dispatch({ type: 'split', panelId: id, target: { panelId: target, position } }); } }}
+      onMove={target => { closeFocus.current = () => { focusTab(id); }; dispatch({ type: 'move', panelId: id, target: { panelId: target, position: 'center' } }); }}
+      onMoveBelow={rows && canMoveBelow(docked, id) ? () => { closeFocus.current = () => { focusTab(id); }; moveBelow(id); } : undefined}
       hideBlocked={panel?.keep ? { reason: tx(panel.keep.reason) } : undefined}
       onRemove={id !== primaryId && panel?.onRemove ? () => {
         prepareToLeave();
@@ -825,26 +763,47 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       } : undefined}
       onHide={id === primaryId ? undefined : () => {
         prepareToLeave();
-        layoutChange(current => {
-          const next = hidePanel(current, id, primaryId);
-          // Explicit hide chooses the hidden list instead of the remembered edge destination.
-          const collapsed = { ...next.collapsed };
-          delete collapsed[id];
-          return { ...next, collapsed };
-        });
+        dispatch({ type: 'hide', panelId: id });
       }}
       />;
   };
 
-  const edgeItems = (edge: PanelEdge) => panels.filter(panel => state.hidden.includes(panel.id) && edgeOf(panel.id) === edge)
+  const edgeItems = (edge: PanelEdge) => panels.filter(panel => hiddenIds.includes(panel.id) && edgeOf(panel.id) === edge)
     .map(panel => ({ id: panel.id, title: titleOf(panel.id), summary: summaryOf(panel.id), icon: panel.icon }));
+  const leftItems = edgeItems('left');
+  const topItems = edgeItems('top');
+  const hasStrips = leftItems.length > 0 || topItems.length > 0;
+  const hasTop = topItems.length > 0;
+  const railPx = leftItems.length ? WORKSPACE_RAIL_PX : 0;
+  const [frameBox, setFrameBox] = useState({ width: 0, height: 0, stripHeight: 0 });
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!element || !hasStrips) return;
+    const strip = hasTop ? element.querySelector(':scope > [data-workspace-edge="top"]') : null;
+    const measure = () => {
+      const { width, height } = element.getBoundingClientRect();
+      const stripHeight = strip?.getBoundingClientRect().height ?? 0;
+      setFrameBox(previous => previous.width === width && previous.height === height && previous.stripHeight === stripHeight
+        ? previous : { width, height, stripHeight });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (strip) observer.observe(strip);
+    return () => { observer.disconnect(); };
+  }, [hasStrips, hasTop]);
+  // The existing top strip is header chrome. The left rail owns the corners
+  // in the dock body below it. Intrinsic strip height and the workspace gap stay in CSS.
+  const frameWidth = frameBox.width || railPx;
+  const frame = shellFrame({ x: 0, y: 0, width: frameWidth, height: frameBox.height },
+    { left: railPx }, { stripHeight: hasTop ? frameBox.stripHeight : 0 });
   const openPeek = (id: string, trigger: HTMLElement) => {
     if (activePeek?.panelId === id) { dismissPeek(); return; }
     const dock = fitSlot.current?.querySelector('[data-dock-layout]')?.getBoundingClientRect();
     const tab = trigger.getBoundingClientRect();
     const area = { width: dock?.width || FLOAT_LARGE.width, height: dock?.height || FLOAT_LARGE.height };
     peekTrigger.current = trigger;
-    setPeek(clampFloatingPanel({ panelId: id, x: (state.collapsed?.[id] ?? 'top') === 'top' ? Math.max(0, tab.left - (dock?.left ?? 0)) : 0, y: PEEK_TOP, width: FLOAT_SMALL.width, height: Math.min(FLOAT_SMALL.height, Math.max(1, area.height - PEEK_TOP)) }, area));
+    setPeek(clampFloatingPanel({ panelId: id, x: (edgeOf(id) ?? 'top') === 'top' ? Math.max(0, tab.left - (dock?.left ?? 0)) : 0, y: PEEK_TOP, width: FLOAT_SMALL.width, height: Math.min(FLOAT_SMALL.height, Math.max(1, area.height - PEEK_TOP)) }, area));
   };
 
   const destinations: AnalysisPanelDestinations | null = analysisPanelAddition ? {
@@ -857,7 +816,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       // `collapsed` also remembers the edge of a panel pinned open again (#2435), so it means collapsed only while the panel is hidden (#3450).
       const inView = slots.some(slot => shown.includes(slot) && !isFloating(slot));
       if (inView) return item.again ? [{ ...item, placed: true }] : [];
-      if (slots.some(slot => (state.hidden.includes(slot) && state.collapsed?.[slot]) || isFloating(slot))) return [];
+      if (slots.some(slot => (hiddenIds.includes(slot) && state.panels?.[slot]?.edge) || isFloating(slot))) return [];
       return [{ ...item, placed: false }];
     }),
   } : null;
@@ -872,21 +831,22 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       onKeyDown={event => { if (event.key !== 'Escape' || event.defaultPrevented) return; if (activePeek) dismissPeek(); else if (maximizedId) requestMaximized(null); else return; event.preventDefault(); event.stopPropagation(); }}>
       {!hosted && <WorkspaceToolbar label={tx(label)} commands={commands} onShown={focusTab} actions={actions} />}
       {hosted && actions !== undefined && <div data-workspace-actions className="flex items-center justify-end gap-2">{actions}</div>}
-      <WorkspaceEdges edge="top" items={edgeItems('top')} label={m('workspaceTopEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
-      <div className={cn('flex min-w-0', !rows && 'min-h-0 flex-1')}>
-      <WorkspaceEdges edge="left" items={edgeItems('left')} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
-      <div ref={fitSlot} data-workspace-dock className={cn('min-h-0 min-w-0 flex-1', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
+      <WorkspaceEdges edge="top" items={topItems} style={{ '--workspace-strip-start': `${frame.strip.x}px`, '--workspace-strip-end': `${frameWidth - frame.strip.x - frame.strip.width}px` } as CSSProperties} label={m('workspaceTopEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
+      <div className={cn('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)]', !rows && 'min-h-0 flex-1')}
+        style={{ '--workspace-free-start': `${frame.free.x}px` } as CSSProperties}>
+      <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${frame.left.width}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
+      <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
         <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
-          floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek, onChange: (next, tree) => { update(current => {
-            const returned = (current.floating ?? []).filter(item => !next.some(panel => panel.panelId === item.panelId)).map(item => item.panelId);
-            return { ...current, floating: next, hidden: [...new Set([...current.hidden.filter(id => !returned.includes(id)), ...next.map(panel => panel.panelId)])], layout: tree };
-          }); } }}
-          onLayoutChange={next => {
-            const moved = dropped.current ?? undefined;
-            dropped.current = null;
-            update(current => ({ ...current, layout: next }), 'keep', moved, { dockEdit: true });
+          floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek }}
+          onEdit={edit => {
+            if (edit.kind === 'drop' && 'below' in edit.target) {
+              if (edit.panels[0]) moveBelow(edit.panels[0]);
+              return;
+            }
+            if (edit.kind === 'activate' && !edit.user) return;
+            if (edit.kind === 'float' && edit.panel.panelId === activePeek?.panelId) return;
+            dispatch({ type: 'engineEdit', edit });
           }}
-          onActivate={id => { update(current => (panelOrder(current.layout).includes(id) ? { ...current, layout: activatePanel(current.layout, id) } : current), 'raw'); }}
           maximizedPanelId={maximizedId} onMaximizedChange={requestMaximized}
           renderGroupActions={groupActions} mergeChartHead
           separatorLabel={info => info.after.length === 0 ? m('workspaceSeparatorRowBottom', { before: titleOf(info.before[0]!) }) : m(info.dir === 'row' ? 'workspaceSeparatorColumns' : 'workspaceSeparatorRows', { before: titleOf(info.before[0]!), after: titleOf(info.after[0]!) })}

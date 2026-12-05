@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { PACKAGE_PREFIX } from './prefix.js';
 import { isEqvPackage } from './eqv-packages.js';
@@ -45,6 +46,8 @@ function relativeSourceLiteral(node) {
   return staticString(source)?.startsWith('.') ? source : null;
 }
 
+const workspaceStorageTestReader = fileURLToPath(new URL('../../test-support/storedPercent', import.meta.url));
+
 const noRelativePackageEscape = {
   meta: {
     type: 'problem',
@@ -79,6 +82,8 @@ const noRelativePackageEscape = {
       }
       const value = staticString(source);
       const resolved = path.resolve(fileDir, value);
+      const test = /(?:\.test|\.spec)\.[cm]?[jt]sx?$/.test(context.filename);
+      if (test && resolved === workspaceStorageTestReader) return;
       if (resolved !== owner.root && !resolved.startsWith(owner.root + path.sep)) {
         context.report({
           node: source,

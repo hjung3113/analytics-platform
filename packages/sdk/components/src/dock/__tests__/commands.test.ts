@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { activatePanel, addPanel, groupOf, movePanel, panelOrder, removePanel, resizeBoundary, type DockDropPosition } from '../commands';
-import { isValidDockTree, type DockNode } from '../schema';
+import { activatePanel, addPanel, groupOf, movePanel, panelOrder, removePanel, resizeBoundary, type DockDropPosition } from '../percent';
+import { isValidDockTree, type DockNode } from '../percent';
 
 const group = (panels: string[], active = panels[0]!): DockNode => ({ type: 'group', panels, active });
 const row = (sizes: number[], ...children: DockNode[]): DockNode => ({ type: 'branch', dir: 'row', sizes, children });
@@ -115,6 +115,13 @@ describe('resizeBoundary', () => {
     const next = resizeBoundary(NESTED, [1], 0, 10, [10, 10]) as Extract<DockNode, { type: 'branch' }>;
     expect((next.children[1] as Extract<DockNode, { type: 'branch' }>).sizes).toEqual([40, 60]);
     expect(next.sizes).toEqual([50, 50]);
+  });
+
+  it('keeps the percentage path when a nested branch runs in the same direction', () => {
+    const nested = row([50, 50], group(['a']), row([30, 70], group(['b']), group(['c'])));
+    expect(resizeBoundary(nested, [1], 0, 10, [10, 10])).toEqual(
+      row([50, 50], group(['a']), row([40, 60], group(['b']), group(['c']))),
+    );
   });
 
   it('throws for a path or index that does not exist', () => {

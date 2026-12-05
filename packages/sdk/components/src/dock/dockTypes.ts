@@ -1,6 +1,19 @@
 import type { ReactNode } from 'react';
-import type { DockDropPosition } from './commands';
+import type { DockDropPosition } from './percent';
+import type { Target } from './engine/edit';
+import type { LayoutAddress } from './engineModel';
+import type { Limits } from './engine/draw';
+import type { FreeNode } from './engine/tree';
 import type { DockNode, DockFloatingPanel } from './schema';
+
+export type DockEdit =
+  | { kind: 'drop'; panels: string[]; whole: boolean; target: Target; tabIndex?: number }
+  | { kind: 'resize'; path: LayoutAddress; px: number[]; index: number; limits: Limits[] }
+  | { kind: 'resizeBoundary'; path: LayoutAddress; index: number; delta: number; minimums: [number, number] }
+  | { kind: 'resizeRow'; index: number; heights: number[] }
+  | { kind: 'activate'; panelId: string; user?: true }
+  | { kind: 'float'; panel: DockFloatingPanel }
+  | { kind: 'structure'; root: FreeNode };
 
 /** Internal workspace capability; BoardDock keeps floating disabled. Peek geometry is never persisted. */
 export type DockFloating = {
@@ -8,7 +21,6 @@ export type DockFloating = {
   peekId?: string;
   /** Minimum outer peek height, including its single tabbar; still capped by available space and 440px. */
   peekHeightFloor?: number;
-  onChange: (panels: DockFloatingPanel[], tree: DockNode) => void;
   onDismissPeek: () => void;
 };
 
@@ -110,16 +122,7 @@ export type DockRows = {
   minimums: readonly number[];
   /** px most a user resize may give a row (the visible area). */
   maximum: number;
-  onHeightsChange: (heights: number[]) => void;
-  /** A single tab dropped on the strip under the last row. Without it there is no strip. */
-  onDropBelow?: (panelId: string) => void;
   dropBelowLabel?: string;
-  /**
-   * The engine's own drop (a tab on a group's edge or centre, or a drop that is a whole group, then `null`) is about to be reported as a new
-   * layout. Called before that report, once per drop, with the dropped tab's id: the layout alone cannot say which panel moved. The caller
-   * keeps the id until the next layout report and uses it once.
-   */
-  onPanelDrop?: (panelId: string | null) => void;
   /** px: while a panel is maximized the box is this tall instead of `sum(heights)` + gaps (the visible height under the toolbar); rows keep their px. */
   maximizedHeight?: number;
 };

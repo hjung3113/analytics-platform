@@ -1,9 +1,14 @@
+import { storedPercent } from '../../../../../../tooling/test-support/storedPercent'; // O-1 owner decision
+import { decodeV1Tree } from '../../dock/percent';
+import type { DockEdit } from '../../dock/dockTypes';
+import { dockRoot } from '../../dock/workspaceGeometry';
 import { AnalysisChartFrame } from '../../chart/AnalysisChartFrame';
 import { PageDensityProvider } from '../../pageDensity';
 import { StrictMode, useContext, useEffect, useState, type ReactNode } from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
+import type { DockviewApi, DockviewWillDropEvent } from 'dockview-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineEndpoint, type PlatformAdapter, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery } from '@ap/kernel';
@@ -11,26 +16,43 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { WorkspaceCommandsHost, useWorkspaceCommands, type WorkspaceCommand } from '../../dock';
 import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
-import { movePanel } from '../../dock/commands';
+import { encodeV1Tree, movePanel } from '../../dock/percent';
 import type { DockFloating } from '../../dock/dockTypes';
 import { PageFlowContext } from '../../pageFlow';
 import { PanelSettingsDrawer } from '../PanelSettingsDrawer';
 import { AnalysisPanelAddContext } from '../PanelAdd';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
+import type { WorkspaceSpec } from '../state/types';
+import { seedWorkspacePreference, workspacePreferenceRecord } from './workspacePreferenceSeed';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 
 // The props the workspace hands the layout, to play the engine's drop report (a real drop needs engine geometry jsdom has not).
 const dockProps = vi.hoisted(() => ({
-  current: null as null | { layout: unknown; onLayoutChange: (layout: unknown) => void; rows?: { onPanelDrop?: (panelId: string | null) => void } },
+  current: null as null | { layout: unknown; onEdit: (edit: DockEdit) => void },
   inspectFloating: undefined as ((floating?: DockFloating) => void) | undefined,
 }));
 vi.mock('../../dock/DockLayout', async importOriginal => {
   const actual = await importOriginal<typeof import('../../dock/DockLayout')>();
   return { ...actual, DockLayoutBase: (props: Parameters<typeof actual.DockLayoutBase>[0]) => {
-    dockProps.current = props as typeof dockProps.current;
+    dockProps.current = { ...props, layout: encodeV1Tree(dockRoot(props.layout)) };
     dockProps.inspectFloating?.(props.floating);
     return <actual.DockLayoutBase {...props} />;
+  } };
+});
+
+const dropEngine = vi.hoisted(() => ({
+  api: null as DockviewApi | null,
+  willDrop: undefined as ((event: DockviewWillDropEvent) => void) | undefined,
+}));
+vi.mock('dockview-react', async importOriginal => {
+  const actual = await importOriginal<typeof import('dockview-react')>();
+  return { ...actual, DockviewReact: (props: React.ComponentProps<typeof actual.DockviewReact>) => {
+    dropEngine.willDrop = props.onWillDrop;
+    return <actual.DockviewReact {...props} onReady={event => {
+      dropEngine.api = event.api;
+      props.onReady?.(event);
+    }} />;
   } };
 });
 
@@ -77,9 +99,11 @@ const PRESETS: PanelWorkspaceProps['presets'] = [
   { id: 'stack', label: { ko: '쌓기', en: 'Stack' }, layout: group(['trend', 'kpi', 'selector', 'detail'], 'detail') },
 ];
 const BASE: PanelWorkspaceProps = { panels: PANELS, presets: PRESETS, initialPreset: 'balanced', initialMode: 'fit', persistKey: 'main', label: { ko: '작업 영역 패널', en: 'Analysis panels' } };
-const KEY = (persistKey = 'main') => `platform:workspace:v1:u1:home:${persistKey}`;
+const KEY = (persistKey = 'main') => `platform:workspace:v2:u1:home:${persistKey}`; // O-1 owner decision
+const storedValue = ([key, value]: [string, string]) => storedPercent({ getItem: () => value }, key)!; // O-1 owner decision
 
 let storage: Storage;
+let seedStorage: ReturnType<typeof memoryStorage>;
 const session = testSession(['platform:view'], { user: { id: 'u1', name: 'u', title: { ko: 'u', en: 'u' } } });
 // One adapter for every render of a test: a new adapter object is a new session generation and reads again (ADR-0086).
 const adapter = testAdapter({ session: () => session, menuQuery: menuQuery as unknown as PlatformAdapter['menuQuery'] });
@@ -87,6 +111,15 @@ function shell(children: ReactNode) {
   return <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Query />{children}</PlatformProvider></I18nProvider>;
 }
 const mountWorkspace = (props: Partial<PanelWorkspaceProps> = {}) => render(shell(<PanelWorkspace {...BASE} {...props} />));
+
+const baseSpec: WorkspaceSpec = {
+  panelIds: PANELS.map(panel => panel.id), primaryId: 'trend', presets: PRESETS,
+  initialPreset: BASE.initialPreset, initialMode: 'fit',
+};
+const save = (
+  seed: Parameters<typeof seedWorkspacePreference>[1],
+  { spec = baseSpec, key = 'main', scope }: { spec?: WorkspaceSpec; key?: string; scope?: string } = {},
+) => seedWorkspacePreference(spec, seed, { storage: seedStorage, key, scope, platform: { user: 'u1', menu: 'home' } });
 
 it.each(['ko', 'en'] as const)('appends translated %s menu declarations on a primary panel after platform actions, selects by keyboard and returns focus', async lang => {
   // The cold DockEngine import runs on the real clock. This menu test has no timer-driven assertions.
@@ -148,8 +181,8 @@ beforeEach(() => {
   for (const key of Object.keys(mounts)) delete mounts[key];
   menuQuery.mockClear();
   setItem.mockClear();
-  const memory = memoryStorage();
-  storage = { ...memory, getItem: (key: string) => memory.getItem(key), setItem: (key: string, value: string) => { setItem(key, value); memory.setItem(key, value); } } as Storage;
+  seedStorage = memoryStorage();
+  storage = { ...seedStorage, getItem: (key: string) => seedStorage.getItem(key), setItem: (key: string, value: string) => { setItem(key, value); seedStorage.setItem(key, value); } } as Storage;
   vi.stubGlobal('localStorage', storage);
   vi.stubGlobal('sessionStorage', memoryStorage());
   window.history.replaceState(null, '', PERIOD);
@@ -440,6 +473,57 @@ describe('PanelWorkspace: commands host', () => {
 });
 
 describe('PanelWorkspace: compact', () => {
+  it('F11-2 repairs an edited compact layout when a shared declaration disappears', async () => {
+    const panels = PANELS.map(panel => ['selector', 'detail'].includes(panel.id)
+      ? { ...panel, placement: { row: panel.id } } : panel);
+    const preset = {
+      id: 'compact', label: { ko: '좁은 배치', en: 'Compact' },
+      layout: { type: 'branch' as const, dir: 'column' as const, sizes: [50, 30, 20],
+        children: [group(['trend', 'kpi'], 'kpi'), group(['selector']), group(['detail'])] },
+    };
+    const props = { ...BASE, panels, initialPreset: preset.id, compactPreset: preset.id, presets: [preset] };
+    const view = render(shell(<PanelWorkspace {...props} />));
+    await ready();
+    observer.resize(600);
+    await waitFor(() => expect(document.querySelector('[data-workspace-compact]')).not.toBeNull());
+    await chooseFromMenu('지표 동작', '숨기기');
+    expect(groups()).toEqual([['trend'], ['selector'], ['detail']]);
+    view.rerender(shell(<PanelWorkspace {...props} panels={panels.filter(panel => panel.id !== 'detail')} />));
+    await waitFor(() => expect(groups()).toEqual([['trend'], ['selector']]));
+    expect(dockProps.current?.layout).toEqual({
+      type: 'branch', dir: 'column', sizes: [62.5, 37.5], children: [group(['trend'], 'trend'), group(['selector'], 'selector')],
+    });
+    expect(screen.getByRole('button', { name: '숨긴 패널 1' })).toBeInTheDocument();
+    observer.resize(1200);
+    await waitFor(() => expect(groups()).toEqual([['kpi', 'trend'], ['selector']]));
+  });
+
+  it('F11-2 retains the surviving stack height when a shared declaration disappears in compact', async () => {
+    const panels = PANELS.filter(panel => panel.id !== 'selector').map(panel => panel.id === 'detail'
+      ? { ...panel, placement: { row: 'detail' } } : panel);
+    const preset = {
+      id: 'compact', label: { ko: '좁은 배치', en: 'Compact' },
+      layout: { type: 'branch' as const, dir: 'column' as const, sizes: [62.5, 37.5],
+        children: [group(['trend', 'kpi'], 'kpi'), group(['detail'])] },
+    };
+    save({ mode: 'stack', rows: [500, 300] }, {
+      spec: { ...baseSpec, panelIds: panels.map(panel => panel.id), presets: [preset], initialPreset: preset.id },
+    });
+    const props: PanelWorkspaceProps = { ...BASE, panels, initialMode: 'stack', initialPreset: preset.id, compactPreset: preset.id, presets: [preset] };
+    const view = render(shell(<PanelWorkspace {...props} />));
+    await ready();
+    const rowHeights = () => Array.from(document.querySelectorAll('[data-dock-row-separator]'), row => Number(row.getAttribute('aria-valuenow')));
+    expect(rowHeights()).toEqual([500, 300]);
+    observer.resize(600);
+    await waitFor(() => expect(document.querySelector('[data-workspace-compact]')).not.toBeNull());
+    await chooseFromMenu('지표 동작', '숨기기');
+    view.rerender(shell(<PanelWorkspace {...props} panels={panels.filter(panel => panel.id !== 'detail')} />));
+    await waitFor(() => expect(groups()).toEqual([['trend']]));
+    observer.resize(1200);
+    await waitFor(() => expect(groups()).toEqual([['kpi', 'trend']]));
+    expect(rowHeights()).toEqual([500]);
+  });
+
   it('shows the compact preset under compactBelow, stores nothing for what is done there, and returns to the stored layout', async () => {
     mountWorkspace({ compactPreset: 'stack' });
     await ready();
@@ -450,7 +534,7 @@ describe('PanelWorkspace: compact', () => {
     await waitFor(() => { expect(screen.getByRole('button', { name: '숨긴 패널 1' })).toBeInTheDocument(); });
     await sleep(400);
     expect(written()).toEqual([]);
-    expect(storage.getItem(KEY())).toBeNull();
+    expect(storage.getItem(KEY())).toBeNull(); // O-1 owner decision
     observer.resize(1200);
     await waitFor(() => { expect(groups()).toEqual([['selector'], ['kpi'], ['trend'], ['detail']]); });
     expect(screen.getByRole('button', { name: '숨긴 패널 0' })).toBeDisabled();
@@ -509,9 +593,9 @@ describe('PanelWorkspace: local preference', () => {
   });
 
   it('opens a saved scope with another panel set in one render: its saved hidden panel stays hidden, kept panels stay mounted, nothing is written (#3128)', async () => {
-    const scopeKey = `${KEY()}:scopes`;
-    const savedB = JSON.stringify({ v: 1, preset: 'focus', hidden: ['detail'], layout: group(['trend', 'selector']) });
-    storage.setItem(scopeKey, JSON.stringify([['B', savedB]]));
+    save({
+      preset: 'focus', layout: group(['trend', 'selector', 'detail']), commands: [{ type: 'hide', panelId: 'detail' }],
+    }, { spec: { ...baseSpec, panelIds: ['trend', 'selector', 'detail'] }, scope: 'B' });
     setItem.mockClear();
     const view = mountWorkspace({ persistenceScope: 'A' });
     await ready();
@@ -525,7 +609,7 @@ describe('PanelWorkspace: local preference', () => {
   });
 
   it('retains eight most recently written layout scopes and starts an evicted scope from the unscoped preference (#3001)', async () => {
-    storage.setItem(KEY(), JSON.stringify({ v: 1, preset: 'focus', hidden: [], layout: group(['trend', 'selector', 'detail', 'kpi']) }));
+    save({ preset: 'focus', layout: group(['trend', 'selector', 'detail', 'kpi']) });
     const view = mountWorkspace({ persistenceScope: '0' });
     await ready();
     const at = (scope: number) => view.rerender(shell(<PanelWorkspace {...BASE} persistenceScope={String(scope)} />));
@@ -550,12 +634,13 @@ describe('PanelWorkspace: local preference', () => {
   });
 
   it('keeps the height declaration of a hidden panel and prunes a departed one on a scoped write (#3001)', async () => {
-    const scopeKey = `${KEY()}:scopes`;
-    const saved = JSON.stringify({
-      v: 1, preset: 'balanced', hidden: ['detail'], layout: group(['trend', 'selector', 'kpi']),
-      preferredSeen: { departed: 500, detail: 420 },
+    save({ layout: group(['trend', 'selector', 'kpi', 'detail']), commands: [{ type: 'hide', panelId: 'detail' }] }, {
+      scope: 'A',
+      spec: {
+        ...baseSpec, panelIds: [...baseSpec.panelIds, 'departed'],
+        preferredHeights: new Map([['departed', 500], ['detail', 420]]),
+      },
     });
-    storage.setItem(scopeKey, JSON.stringify([['A', saved]]));
     mountWorkspace({
       persistenceScope: 'A',
       panels: PANELS.map(panel => panel.id === 'detail' ? { ...panel, preferredHeight: 420 } : panel),
@@ -563,11 +648,11 @@ describe('PanelWorkspace: local preference', () => {
     await ready();
     await choose('집중');
     window.dispatchEvent(new Event('pagehide'));
-    const [[, state]] = JSON.parse(storage.getItem(scopeKey)!);
-    expect(JSON.parse(state).preferredSeen).toEqual({ detail: 420 });
+    const [[, state]] = JSON.parse(storage.getItem(`${KEY()}:scopes`)!); // O-1 owner decision
+    expect(storedValue([`${KEY()}:scopes`, state]).preferredSeen).toEqual({ detail: 420 }); // O-1 owner decision
   });
 
-  it('writes under platform:workspace:v1:<user>:<menu>:<persistKey> once, 300 ms after the last of several changes', async () => {
+  it('writes under platform:workspace:v2:<user>:<menu>:<persistKey> once, 300 ms after the last of several changes', async () => { // O-1 owner decision
     mountWorkspace();
     await ready();
     await choose('집중');
@@ -577,8 +662,8 @@ describe('PanelWorkspace: local preference', () => {
     await sleep(400);
     expect(written()).toHaveLength(1);
     const [key, value] = written()[0]!;
-    expect(key).toBe(KEY());
-    expect(JSON.parse(value)).toMatchObject({ v: 1, preset: 'stack', hidden: [] });
+    expect(key).toBe(KEY()); // O-1 owner decision
+    expect(storedValue([key, value])).toMatchObject({ v: 1, preset: 'stack', hidden: [] }); // O-1 owner decision
   });
 
   it('flushes on unmount and on pagehide without waiting', async () => {
@@ -591,11 +676,14 @@ describe('PanelWorkspace: local preference', () => {
     await choose('쌓기');
     view.unmount();
     expect(written()).toHaveLength(2);
-    expect(JSON.parse(written()[1]![1])).toMatchObject({ preset: 'stack' });
+    expect(storedValue(written()[1]!)).toMatchObject({ preset: 'stack' }); // O-1 owner decision
   });
 
   it('restores the stored state on mount without any query, and never stores maximize', async () => {
-    storage.setItem(KEY(), JSON.stringify({ v: 1, preset: 'focus', hidden: ['detail'], layout: { type: 'branch', dir: 'row', sizes: [60, 40], children: [group(['trend']), group(['selector', 'kpi'], 'kpi')] } }));
+    save({
+      preset: 'focus', layout: { type: 'branch', dir: 'row', sizes: [60, 40], children: [group(['trend']), group(['selector', 'kpi', 'detail'], 'kpi')] },
+      commands: [{ type: 'hide', panelId: 'detail' }],
+    });
     setItem.mockClear();
     mountWorkspace();
     await ready();
@@ -610,11 +698,12 @@ describe('PanelWorkspace: local preference', () => {
   });
 
   it('repairs a corrupt stored value', async () => {
-    storage.setItem(KEY(), '{"v":1,"preset":"nope","layout":42,"hidden":"x"');
+    const record = workspacePreferenceRecord(baseSpec, {});
+    storage.setItem(KEY(), JSON.stringify(record).slice(0, -1));
     mountWorkspace();
     await ready();
     expect(groups()).toHaveLength(4);
-    storage.setItem(KEY(), JSON.stringify({ v: 9 }));
+    storage.setItem(KEY(), JSON.stringify({ ...(record as object), version: 9 }));
   });
 
   it('works when storage throws on read and on write', async () => {
@@ -638,8 +727,8 @@ describe('PanelWorkspace: local preference', () => {
   });
 
   it('restores each persistKey on its own: L1 → L2 → L3 → L2 → L3', async () => {
-    storage.setItem(KEY('l2'), JSON.stringify({ v: 1, preset: 'focus', hidden: [], layout: { type: 'branch', dir: 'row', sizes: [70, 30], children: [group(['trend']), group(['selector', 'detail', 'kpi'])] } }));
-    storage.setItem(KEY('l3'), JSON.stringify({ v: 1, preset: 'stack', hidden: ['detail'], layout: group(['trend', 'kpi', 'selector']) }));
+    save({ preset: 'focus' }, { key: 'l2' });
+    save({ preset: 'stack', commands: [{ type: 'hide', panelId: 'detail' }] }, { key: 'l3' });
     setItem.mockClear();
     const view = mountWorkspace({ persistKey: 'l1' });
     await ready();
@@ -662,7 +751,10 @@ describe('PanelWorkspace: local preference', () => {
     // Step 1 has no detail panel (it cannot answer there); step 2 adds it and arranges differently.
     const STEP1: Partial<PanelWorkspaceProps> = { persistKey: 'step1', panels: PANELS.filter(panel => panel.id !== 'detail'), presets: [{ id: 'balanced', label: { ko: '균형', en: 'Balanced' }, layout: { type: 'branch', dir: 'row', sizes: [1, 2], children: [group(['selector']), group(['trend', 'kpi'])] } }] };
     const STEP2: Partial<PanelWorkspaceProps> = { persistKey: 'step2', panels: PANELS, presets: [PRESETS[1]!], initialPreset: 'focus' };
-    storage.setItem(KEY('step2'), JSON.stringify({ v: 1, preset: 'focus', hidden: ['kpi'], layout: { type: 'branch', dir: 'row', sizes: [60, 40], children: [group(['trend']), group(['selector', 'detail'])] } }));
+    save({
+      preset: 'focus', layout: { type: 'branch', dir: 'row', sizes: [60, 40], children: [group(['trend']), group(['selector', 'detail', 'kpi'])] },
+      commands: [{ type: 'hide', panelId: 'kpi' }],
+    }, { key: 'step2' });
     setItem.mockClear();
     const view = mountWorkspace(STEP1);
     await ready();
@@ -684,7 +776,9 @@ describe('PanelWorkspace: local preference', () => {
   });
 
   it('follows the stored panel set when a panel was added since: it joins the primary\'s group', async () => {
-    storage.setItem(KEY(), JSON.stringify({ v: 1, preset: 'balanced', hidden: [], layout: { type: 'branch', dir: 'row', sizes: [50, 50], children: [group(['trend']), group(['selector', 'detail'])] } }));
+    save({
+      layout: { type: 'branch', dir: 'row', sizes: [50, 50], children: [group(['trend']), group(['selector', 'detail'])] },
+    }, { spec: { ...baseSpec, panelIds: ['trend', 'selector', 'detail'] } });
     mountWorkspace();
     await ready();
     expect(groups()).toEqual([['kpi', 'trend'], ['detail', 'selector']]);
@@ -732,14 +826,12 @@ describe('PanelWorkspace: height mode (#686)', () => {
   const ROWS_PROPS: Partial<PanelWorkspaceProps> = { presets: [COLUMN, ...PRESETS], initialPreset: 'column' };
   const rowSeparators = () => Array.from(document.querySelectorAll<HTMLElement>('[data-dock-row-separator]'));
   const rowHeights = () => rowSeparators().map(separator => Number(separator.getAttribute('aria-valuenow')));
-  const lastStored = () => JSON.parse(written().at(-1)![1]) as { preset: string; mode?: string; rows?: number[]; layout: { sizes: number[] } };
+  const lastStored = () => storedValue(written().at(-1)!); // O-1 owner decision
   const workspace = () => document.querySelector<HTMLElement>('[data-panel-workspace]')!;
-  const stackStored = (rows: number[], extra: Record<string, unknown> = {}) => JSON.stringify({
-    v: 1, preset: 'column', hidden: [], mode: 'stack', rows, layout: { type: 'branch', dir: 'column', sizes: [34, 33, 33], children: [group(['trend']), { type: 'branch', dir: 'row', sizes: [50, 50], children: [group(['selector']), group(['detail'])] }, group(['kpi'])] }, ...extra,
-  });
-
-  /** Seeds the stored state without counting the seeding as a write. */
-  const seed = (value: string) => { storage.setItem(KEY(), value); setItem.mockClear(); };
+  const columnSpec: WorkspaceSpec = { ...baseSpec, presets: [COLUMN, ...PRESETS], initialPreset: COLUMN.id };
+  const sharedRows = [{ id: 'shared', panels: ['selector', 'detail'] }];
+  const saveStack = (rows: readonly (number | 'auto')[], spec = columnSpec, scope?: string) =>
+    save({ mode: 'stack', rows }, { spec, scope });
 
   it('offers the mode in the `⋯` menu at the end of the toolbar, not as a radio group; fit is checked here as the BASE starts fitted', async () => {
     mountWorkspace(ROWS_PROPS);
@@ -789,7 +881,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
   });
 
   it('restores a stored stack workspace at once: rows in px, no mode switch needed', async () => {
-    storage.setItem(KEY(), stackStored([300, 400, 500]));
+    saveStack([300, 400, 500]);
     mountWorkspace(ROWS_PROPS);
     await ready();
     expect(workspace()).toHaveAttribute('data-workspace-mode', 'stack');
@@ -798,22 +890,352 @@ describe('PanelWorkspace: height mode (#686)', () => {
     expect(document.querySelector<HTMLElement>('[data-dock-rows]')!.style.getPropertyValue('--dock-rows-height')).toBe('1200px');
   });
 
-  it('restored rows obey the visible-height cap once; a later window resize never rewrites them', async () => {
+  it.each([
+    { saved: [800, 360, 360], displayed: [600, 360, 360] },
+    { saved: [800, 740, 680], displayed: [600, 600, 600] },
+  ])('clamps restored rows for display only and reopens with the saved height on a taller screen ($saved)', async ({ saved, displayed }) => {
     vi.stubGlobal('innerHeight', 600);
     try {
-      seed(stackStored([800, 360, 360]));
-      mountWorkspace(ROWS_PROPS);
+      saveStack(saved);
+      const view = mountWorkspace(ROWS_PROPS);
       await ready();
-      await waitFor(() => { expect(rowHeights()).toEqual([600, 360, 360]); });
+      await waitFor(() => { expect(rowHeights()).toEqual(displayed); });
       await sleep(400);
-      expect(lastStored().rows).toEqual([600, 360, 360]);
+      expect(written()).toEqual([]);
       const writes = written().length;
       vi.stubGlobal('innerHeight', 300);
       fireEvent(window, new Event('resize'));
       await settle();
-      expect(rowHeights()).toEqual([600, 360, 360]);
+      expect(rowHeights()).toEqual(displayed);
       await sleep(400);
       expect(written().length).toBe(writes);
+
+      view.unmount();
+      vi.stubGlobal('innerHeight', 1000);
+      mountWorkspace(ROWS_PROPS);
+      await ready();
+      await waitFor(() => { expect(rowHeights()).toEqual(saved); });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { position: 'center', groupOrder: [['selector', 'trend'], ['detail']], canonical: [400, 800], displayed: [400, 600] },
+    { position: 'top', groupOrder: [['selector'], ['trend'], ['detail']], canonical: [800, 400, 800], displayed: [800, 400, 600] },
+  ] as const)('keeps the cap on the surviving row after a tab drop ($position) and releases it on resize', async ({
+    position, groupOrder, canonical, displayed,
+  }) => {
+    vi.stubGlobal('innerHeight', 600);
+    try {
+      const preset = { ...COLUMN, layout: { type: 'branch' as const, dir: 'column' as const, sizes: [1, 1],
+        children: [group(['trend']), group(['selector', 'detail'])] } };
+      const panels = PANELS.filter(panel => panel.id !== 'kpi').map(panel =>
+        position === 'top' && panel.id === 'selector' ? { ...panel, preferredHeight: 760 } : panel);
+      const props = { panels, presets: [preset], initialPreset: preset.id };
+      saveStack([400, 800], { ...columnSpec, ...props, panelIds: panels.map(panel => panel.id) });
+      mountWorkspace(props);
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([400, 600]));
+
+      vi.stubGlobal('innerHeight', 800);
+      fireEvent(window, new Event('resize'));
+      await waitFor(() => expect(rowSeparators().at(-1)).toHaveAttribute('aria-valuemax', '800'));
+      // Supply the native drop report at the engine boundary. jsdom has no hit testing.
+      const api = dropEngine.api!;
+      const source = api.getPanel('selector')!;
+      const preventDefault = vi.fn();
+      act(() => dropEngine.willDrop!({
+        kind: 'content', position, api, group: api.getPanel('trend')!.group,
+        getData: () => ({ viewId: api.id, groupId: source.group.id, panelId: source.id }),
+        preventDefault,
+      } as unknown as DockviewWillDropEvent));
+      expect(preventDefault).toHaveBeenCalled();
+      expect(groups()).toEqual(groupOrder);
+      expect(rowHeights()).toEqual(displayed);
+      fireEvent(window, new Event('pagehide'));
+      expect(lastStored().rows).toEqual(canonical);
+
+      // Request the original canonical height. The display cap must go away
+      // even though the requested height leaves the saved bytes unchanged.
+      const separator = rowSeparators().at(-1)!;
+      separator.focus();
+      await userEvent.keyboard('{End}');
+      expect(rowHeights()).toEqual(canonical);
+      await userEvent.keyboard('{ArrowUp}');
+      expect(rowHeights()).toEqual([...canonical.slice(0, -1), 776]);
+      fireEvent(window, new Event('pagehide'));
+      expect(lastStored().rows).toEqual([...canonical.slice(0, -1), 776]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('allocates a fresh height when a tab splits off a shared row', async () => {
+    vi.stubGlobal('innerHeight', 600);
+    try {
+      const preset = { ...COLUMN, layout: { type: 'branch' as const, dir: 'column' as const, sizes: [1, 1],
+        children: [group(['trend']), { type: 'branch' as const, dir: 'row' as const, sizes: [1, 1],
+          children: [group(['selector']), group(['detail'])] }] } };
+      const panels = PANELS.filter(panel => panel.id !== 'kpi').map(panel =>
+        panel.id === 'trend' ? panel : { ...panel, placement: { row: 'details' } });
+      const props = { panels, presets: [preset], initialPreset: preset.id };
+      saveStack([400, 840], {
+        ...columnSpec, ...props, panelIds: panels.map(panel => panel.id),
+        sharedRows: [{ id: 'details', panels: ['selector', 'detail'] }],
+      });
+      mountWorkspace(props);
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([400, 600]));
+
+      const api = dropEngine.api!;
+      const source = api.getPanel('selector')!;
+      act(() => dropEngine.willDrop!({
+        kind: 'content', position: 'top', api, group: api.getPanel('trend')!.group,
+        getData: () => ({ viewId: api.id, groupId: source.group.id, panelId: source.id }),
+        preventDefault: vi.fn(),
+      } as unknown as DockviewWillDropEvent));
+      expect(groups()).toEqual([['selector'], ['trend'], ['detail']]);
+      expect(rowHeights()).toEqual([360, 400, 600]);
+      fireEvent(window, new Event('pagehide'));
+      const saved = JSON.parse(written().at(-1)![1]);
+      expect(saved.layout.rows.map((row: { px: number }) => row.px)).toEqual([360, 400, 840]);
+      expect(saved.sharedRows).toEqual({ details: { height: 840 } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  describe('remembered shared height in a smaller viewport', () => {
+    const preset = { ...COLUMN, layout: { type: 'branch' as const, dir: 'column' as const, sizes: [1, 1],
+      children: [group(['trend', 'kpi']), { type: 'branch' as const, dir: 'row' as const, sizes: [1, 1],
+        children: [group(['selector']), group(['detail'])] }] } };
+    const panels = PANELS.map(panel =>
+      panel.id === 'selector' || panel.id === 'detail' ? { ...panel, placement: { row: 'details' } } : panel);
+    const props = { panels, presets: [preset], initialPreset: preset.id };
+    const spec = { ...baseSpec, ...props, sharedRows: [{ id: 'details', panels: ['selector', 'detail'] }] };
+
+    it('restores 840 px when shared panels return after a viewport-bounded stack entry', async () => {
+      vi.stubGlobal('innerHeight', 600);
+      saveStack([400, 840], spec);
+      const view = mountWorkspace(props);
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([400, 600]));
+
+      await choose('화면 맞춤');
+      await choose('아래로 쌓기');
+      expect(rowHeights().at(-1)).toBe(600);
+      view.rerender(shell(<PanelWorkspace {...BASE} {...props} panels={panels.filter(panel => !panel.placement)} />));
+      await waitFor(() => expect(rowHeights()).toHaveLength(1));
+      vi.stubGlobal('innerHeight', 1000);
+      fireEvent(window, new Event('resize'));
+      await waitFor(() => expect(rowSeparators()[0]).toHaveAttribute('aria-valuemax', '1000'));
+      view.rerender(shell(<PanelWorkspace {...BASE} {...props} />));
+      fireEvent(window, new Event('pagehide'));
+
+      expect(JSON.parse(written().at(-1)![1]).sharedRows.details.height).toBe(840);
+      expect(rowHeights().at(-1)).toBe(840);
+    });
+
+    it('retains 840 px through a tab edit when the saved shared row omits px', async () => {
+      vi.stubGlobal('innerHeight', 600);
+      saveStack([400, 840], spec);
+      const record = JSON.parse(seedStorage.getItem(KEY())!);
+      delete record.layout.rows[1].px;
+      seedStorage.setItem(KEY(), JSON.stringify(record));
+      const view = mountWorkspace(props);
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([400, 600]));
+
+      const tab = screen.getByRole('tab', { name: '지표', selected: false });
+      tab.focus();
+      await userEvent.keyboard('{Enter}');
+      fireEvent(window, new Event('pagehide'));
+      expect(written()).toHaveLength(1);
+      const saved = JSON.parse(written().at(-1)![1]);
+      view.unmount();
+
+      vi.stubGlobal('innerHeight', 1000);
+      mountWorkspace(props);
+      await ready();
+      expect(saved.sharedRows.details.height).toBe(840);
+      expect(saved.layout.rows.map((row: { px?: number }) => row.px)).toEqual([400, 840]);
+      await waitFor(() => expect(rowHeights()).toEqual([400, 840]));
+    });
+
+    it('recovers omitted shared row pixels after a departure and an ordinary tab arrival', async () => {
+      vi.stubGlobal('innerHeight', 600);
+      const savedPreset = { ...preset, layout: { type: 'branch' as const, dir: 'column' as const, sizes: [1, 1],
+        children: [group(['trend', 'kpi']), { type: 'branch' as const, dir: 'row' as const, sizes: [1, 1],
+          children: [group(['detail']), group(['gone'])] }] } };
+      saveStack([400, 840], {
+        ...spec, presets: [savedPreset], panelIds: ['trend', 'kpi', 'detail', 'gone'],
+        sharedRows: [{ id: 'details', panels: ['detail', 'gone'] }],
+      });
+      const record = JSON.parse(seedStorage.getItem(KEY())!);
+      delete record.layout.rows[1].px;
+      expect(record.sharedRows).toEqual({ details: { height: 840 } });
+      seedStorage.setItem(KEY(), JSON.stringify(record));
+
+      const currentPanels = PANELS.map(panel =>
+        panel.id === 'detail' ? { ...panel, placement: { row: 'details' } } : panel);
+      const currentProps = { ...props, panels: currentPanels };
+      const view = mountWorkspace(currentProps);
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([400, 600]));
+      expect(groups()).toEqual([['kpi', 'selector', 'trend'], ['detail']]);
+      expect(written()).toEqual([]);
+
+      const tab = screen.getByRole('tab', { name: '지표', selected: false });
+      tab.focus();
+      await userEvent.keyboard('{Enter}');
+      fireEvent(window, new Event('pagehide'));
+      expect(written()).toHaveLength(1);
+      const saved = JSON.parse(written().at(-1)![1]);
+      expect(saved.sharedRows.details.height).toBe(840);
+      expect(saved.layout.rows.map((row: { px?: number }) => row.px)).toEqual([400, 840]);
+      view.unmount();
+
+      vi.stubGlobal('innerHeight', 1000);
+      mountWorkspace(currentProps);
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([400, 840]));
+    });
+  });
+
+  it('keeps the destination uncapped when a whole capped group moves into an equally tall row', async () => {
+    vi.stubGlobal('innerHeight', 600);
+    try {
+      const preset = { ...COLUMN, layout: { type: 'branch' as const, dir: 'column' as const, sizes: [1, 1],
+        children: [group(['selector', 'detail']), group(['trend'])] } };
+      const panels = PANELS.filter(panel => panel.id !== 'kpi');
+      const props = { panels, presets: [preset], initialPreset: preset.id };
+      saveStack([800, 800], { ...columnSpec, ...props, panelIds: panels.map(panel => panel.id) });
+      mountWorkspace(props);
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([600, 600]));
+
+      vi.stubGlobal('innerHeight', 800);
+      fireEvent(window, new Event('resize'));
+      const destination = rowSeparators()[1]!;
+      await waitFor(() => expect(destination).toHaveAttribute('aria-valuemax', '800'));
+      destination.focus();
+      await userEvent.keyboard('{End}');
+      expect(rowHeights()).toEqual([600, 800]);
+
+      const api = dropEngine.api!;
+      const source = api.getPanel('selector')!.group;
+      act(() => dropEngine.willDrop!({
+        kind: 'content', position: 'center', api, group: api.getPanel('trend')!.group,
+        getData: () => ({ viewId: api.id, groupId: source.id, panelId: null }),
+        preventDefault: vi.fn(),
+      } as unknown as DockviewWillDropEvent));
+      expect(groups()).toEqual([['detail', 'selector', 'trend']]);
+      expect(rowHeights()).toEqual([800]);
+      fireEvent(window, new Event('pagehide'));
+      expect(lastStored().rows).toEqual([800]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['before measurement', 'with a measured viewport'] as const)(
+    'reconstructs all row px on repair %s and saves the full shared height after activation', async measurement => {
+      vi.stubGlobal('innerHeight', 600);
+      try {
+        const preset = { ...COLUMN, layout: { type: 'branch' as const, dir: 'column' as const, sizes: [1, 1, 1],
+          children: [group(['trend', 'selector']), group(['detail']), group(['kpi'])] } };
+        const panels = PANELS.map(panel => panel.id === 'detail' ? { ...panel, placement: { row: 'details' } } : panel);
+        const spec = { ...columnSpec, presets: [preset], sharedRows: [{ id: 'details', panels: ['detail'] }] };
+        const props = { panels, presets: [preset], initialPreset: preset.id };
+        const seed = workspacePreferenceRecord(spec, { mode: 'stack', rows: [440, 840, 470] }) as {
+          layout: { rows: { px: number }[] };
+        };
+        seed.layout.rows[0]!.px = -1;
+        const bytes = JSON.stringify(seed);
+        const measured = measurement === 'with a measured viewport';
+        let key = KEY();
+        if (measured) {
+          saveStack([400, 400, 400], spec, 'previous');
+          saveStack([440, 840, 470], spec, 'repaired');
+          key += ':scopes';
+          const index = JSON.parse(seedStorage.getItem(key)!) as [string, string][];
+          index.find(([scope]) => scope === 'repaired')![1] = bytes;
+          seedStorage.setItem(key, JSON.stringify(index));
+        } else {
+          seedStorage.setItem(key, bytes);
+        }
+        const view = mountWorkspace({ ...props, persistenceScope: measured ? 'previous' : undefined });
+        await ready();
+        if (measured) {
+          await waitFor(() => expect(rowHeights()).toEqual([400, 400, 400]));
+          view.rerender(shell(<PanelWorkspace {...BASE} {...props} persistenceScope="repaired" />));
+        }
+        await waitFor(() => expect(rowHeights()).toEqual([360, 600, 360]));
+        expect(written()).toEqual([]);
+        const tab = screen.getByRole('tab', { name: '선택기' });
+        tab.focus();
+        await userEvent.keyboard('{Enter}');
+        fireEvent(window, new Event('pagehide'));
+        expect(written()).toHaveLength(1);
+        const stored = seedStorage.getItem(key)!;
+        const saved = JSON.parse(measured ? new Map<string, string>(JSON.parse(stored)).get('repaired')! : stored);
+        expect(saved.layout.rows.map((row: { px: number }) => row.px)).toEqual([360, 840, 360]);
+        expect(saved.sharedRows).toEqual({ details: { height: 840 } });
+        expect(rowHeights()).toEqual([360, 600, 360]);
+
+        view.unmount();
+        vi.stubGlobal('innerHeight', 1000);
+        mountWorkspace({ ...props, persistenceScope: measured ? 'repaired' : undefined });
+        await ready();
+        await waitFor(() => expect(rowHeights()).toEqual([360, 840, 360]));
+        expect(screen.getByRole('tab', { name: '선택기' })).toHaveAttribute('aria-selected', 'true');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it('keeps saved height through tab activation and draws it on a taller reopen', async () => {
+    vi.stubGlobal('innerHeight', 600);
+    try {
+      const preset = { ...COLUMN, layout: { ...COLUMN.layout, type: 'branch' as const, dir: 'column' as const,
+        sizes: [50, 50], children: [group(['trend', 'selector']), group(['detail', 'kpi'])] } };
+      const props = { presets: [preset], initialPreset: preset.id };
+      saveStack([800, 360], { ...columnSpec, ...props });
+      const view = mountWorkspace(props);
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([600, 360]));
+      const tab = screen.getByRole('tab', { name: '선택기' });
+      tab.focus();
+      await userEvent.keyboard('{Enter}');
+      fireEvent(window, new Event('pagehide'));
+      expect(lastStored()).toMatchObject({ rows: [800, 360] });
+      expect(rowHeights()).toEqual([600, 360]);
+
+      view.unmount();
+      vi.stubGlobal('innerHeight', 1000);
+      mountWorkspace(props);
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([800, 360]));
+      expect(screen.getByRole('tab', { name: '선택기' })).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('measures a restored stack after first displaying a fitted scope', async () => {
+    vi.stubGlobal('innerHeight', 600);
+    try {
+      saveStack([800, 360, 360], columnSpec, 'stack');
+      const props = { ...ROWS_PROPS, persistenceScope: 'fit' };
+      const view = mountWorkspace(props);
+      await ready();
+      expect(workspace()).toHaveAttribute('data-workspace-mode', 'fit');
+      expect(rowHeights()).toEqual([]);
+      view.rerender(shell(<PanelWorkspace {...BASE} {...props} persistenceScope="stack" />));
+      await waitFor(() => expect(rowHeights()).toEqual([600, 360, 360]));
+      expect(written()).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -822,7 +1244,8 @@ describe('PanelWorkspace: height mode (#686)', () => {
   it('clamps the saved rows of each scope once on arrival, not only of the first (#3128)', async () => {
     vi.stubGlobal('innerHeight', 600);
     try {
-      storage.setItem(`${KEY()}:scopes`, JSON.stringify([['A', stackStored([300, 360, 360])], ['B', stackStored([800, 360, 360])]]));
+      saveStack([300, 360, 360], columnSpec, 'A');
+      saveStack([800, 360, 360], columnSpec, 'B');
       const view = mountWorkspace({ ...ROWS_PROPS, persistenceScope: 'A' });
       await ready();
       await waitFor(() => { expect(rowHeights()).toEqual([300, 360, 360]); });
@@ -835,12 +1258,12 @@ describe('PanelWorkspace: height mode (#686)', () => {
   });
 
   it('a stored stack mode with unusable rows measures them before showing (no fit was shown: the visible height less the toolbar is the baseline)', async () => {
-    storage.setItem(KEY(), stackStored([300, 400]));
+    saveStack(['auto', 'auto', 'auto']);
     mountWorkspace(ROWS_PROPS);
     await ready();
     expect(workspace()).toHaveAttribute('data-workspace-mode', 'stack');
-    // 3 rows need 3 x 360 = 1080 > the baseline, which is split by the stored shares 34 / 33 / 33.
-    expect(rowHeights()).toEqual([367, 356, 356]);
+    // Each automatic row is allocated the default height on restore.
+    expect(rowHeights()).toEqual([360, 360, 360]);
   });
 
   it('caps a new preference at the visible height when a below panel joins or leaves after mount', async () => {
@@ -849,7 +1272,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
       const primary = PANELS[0]!;
       const extra = { ...PANELS[1]!, placement: 'below' as const };
       const props = { presets: [{ id: 'single', label: BASE.label, layout: group([primary.id]) }], initialPreset: 'single' };
-      seed(stackStored([300], { preset: 'single', layout: group([primary.id]) }));
+      saveStack([300], { ...columnSpec, ...props, panelIds: [primary.id] });
       const view = mountWorkspace({ ...props, panels: [primary] });
       await ready();
       expect(rowHeights()).toEqual([300]);
@@ -871,7 +1294,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
     vi.stubGlobal('innerHeight', 600);
     try {
       const panels = PANELS.map(panel => (['selector', 'detail'].includes(panel.id) ? { ...panel, placement: { row: 'shared' }, preferredHeight: 800 } : panel));
-      seed(stackStored([300, 320, 360], { sharedRowSizes: [{ id: 'shared', height: 320 }] }));
+      saveStack([300, 320, 360], { ...columnSpec, sharedRows });
       mountWorkspace({ ...ROWS_PROPS, panels });
       await ready();
       await waitFor(() => { expect(rowHeights()).toEqual([300, 600, 360]); });
@@ -886,7 +1309,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
 
   it('keeps a manual shrink after saving and remounting under the same declaration', async () => {
     const panels = PANELS.map(panel => (panel.id === 'kpi' ? { ...panel, preferredHeight: 400 } : panel));
-    seed(stackStored([300, 400, 320]));
+    saveStack([300, 400, 320]);
     const view = mountWorkspace({ ...ROWS_PROPS, panels });
     await ready();
     expect(rowHeights()).toEqual([300, 400, 440]);
@@ -904,7 +1327,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
   it('opens a row a returning standalone panel recreates at its declared height (#2820)', async () => {
     vi.stubGlobal('innerHeight', 900);
     const panels = [PANELS[0]!, { ...PANELS[2]!, placement: 'below' as const, preferredHeight: 360 }];
-    seed(stackStored([480], { layout: group(['trend']) }));
+    saveStack([480], { ...columnSpec, panelIds: ['trend'] });
     const view = mountWorkspace({ ...ROWS_PROPS, panels });
     await ready();
     const opened = rowHeights();
@@ -924,7 +1347,10 @@ describe('PanelWorkspace: height mode (#686)', () => {
     const withoutDetail = panels.filter(panel => panel.id !== 'detail');
     const shared: PanelWorkspaceLayout = { type: 'branch', dir: 'row', sizes: [50, 50], children: [group(['selector']), group(['detail'])] };
     const layout: PanelWorkspaceLayout = { type: 'branch', dir: 'column', sizes: [40, 60], children: [group(['trend']), shared] };
-    seed(stackStored([300, 460], { layout, sharedRowSizes: [{ id: 'shared', height: 460 }] }));
+    saveStack([300, 460], {
+      ...columnSpec, panelIds: panels.map(panel => panel.id), sharedRows,
+      presets: [{ id: COLUMN.id, layout }],
+    });
     let view = mountWorkspace({ ...ROWS_PROPS, panels });
     await ready();
     expect(screen.getByRole('tab', { name: '상세' })).toBeInTheDocument();
@@ -965,14 +1391,14 @@ describe('PanelWorkspace: height mode (#686)', () => {
       if (panel.id === 'detail') return { ...panel, placement: { row: 'shared' }, preferredHeight: invalid };
       return panel;
     });
-    seed(stackStored([300, 320, 360], { sharedRowSizes: [{ id: 'shared', height: 320 }] }));
+    saveStack([300, 320, 360], { ...columnSpec, sharedRows });
     mountWorkspace({ ...ROWS_PROPS, panels });
     await ready();
     expect(rowHeights()).toEqual([300, 520, 360]);
   });
 
   it('a separator key resizes only the row above and the stored rows follow', async () => {
-    storage.setItem(KEY(), stackStored([300, 400, 500]));
+    saveStack([300, 400, 500]);
     mountWorkspace(ROWS_PROPS);
     await ready();
     rowSeparators()[0]!.focus();
@@ -984,7 +1410,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
   });
 
   it('기본 배치 derives the rows from the preset and the fit height, so repeating it never adds height', async () => {
-    storage.setItem(KEY(), stackStored([300, 400, 900]));
+    saveStack([300, 400, 900]);
     mountWorkspace(ROWS_PROPS);
     await ready();
     fireEvent.click(screen.getByRole('button', { name: '기본 배치' }));
@@ -1006,7 +1432,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
   });
 
   it('아래 새 줄로 옮기기 adds a 360 row, keeps the others, and is absent for a panel alone in the last row', async () => {
-    storage.setItem(KEY(), stackStored([300, 400, 500]));
+    saveStack([300, 400, 500]);
     mountWorkspace(ROWS_PROPS);
     await ready();
     await userEvent.click(screen.getAllByRole('button', { name: '선택기 동작' })[0]!);
@@ -1022,7 +1448,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
   });
 
   it('moves a panel to a new bottom row using the keyboard while the strip is absent', async () => {
-    storage.setItem(KEY(), stackStored([300, 400, 500]));
+    saveStack([300, 400, 500]);
     mountWorkspace(ROWS_PROPS);
     await ready();
     screen.getAllByRole('button', { name: '선택기 동작' })[0]!.focus();
@@ -1035,7 +1461,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
   });
 
   it('shows a sticky strip during a tab drag and creates a new bottom row on drop', async () => {
-    storage.setItem(KEY(), stackStored([300, 400, 500]));
+    saveStack([300, 400, 500]);
     mountWorkspace(ROWS_PROPS);
     await ready();
     const engine = document.querySelector<HTMLElement>('[data-dock-rows]')!;
@@ -1063,13 +1489,12 @@ describe('PanelWorkspace: height mode (#686)', () => {
     const engineDrop = (panelId: string, position: 'top' | 'center', onto: string) => {
       const props = dockProps.current!;
       act(() => {
-        props.rows!.onPanelDrop!(panelId);
-        props.onLayoutChange(movePanel(props.layout as Parameters<typeof movePanel>[0], panelId, { panelId: onto, position }));
+        props.onEdit({ kind: 'drop', panels: [panelId], whole: false, target: { panelId: onto, position } });
       });
     };
 
     it('a tab dragged above the first row is a new first row of 360; the other rows keep their px', async () => {
-      storage.setItem(KEY(), stackStored([300, 400, 500]));
+      saveStack([300, 400, 500]);
       mountWorkspace(ROWS_PROPS);
       await ready();
       engineDrop('kpi', 'top', 'trend');
@@ -1077,7 +1502,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
     });
 
     it('a tab dragged out of a shared row to the top: 360 above, the row it left keeps its px', async () => {
-      storage.setItem(KEY(), stackStored([300, 400, 500]));
+      saveStack([300, 400, 500]);
       mountWorkspace(ROWS_PROPS);
       await ready();
       engineDrop('selector', 'top', 'trend');
@@ -1085,7 +1510,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
     });
 
     it('a drop into the tabs of another row makes no row: the emptied row goes and the others keep their px', async () => {
-      storage.setItem(KEY(), stackStored([300, 400, 500]));
+      saveStack([300, 400, 500]);
       mountWorkspace(ROWS_PROPS);
       await ready();
       engineDrop('kpi', 'center', 'trend');
@@ -1093,14 +1518,14 @@ describe('PanelWorkspace: height mode (#686)', () => {
     });
 
     it('is used once: a later layout report without a drop of its own carries no moved panel', async () => {
-      storage.setItem(KEY(), stackStored([300, 400, 500]));
+      saveStack([300, 400, 500]);
       mountWorkspace(ROWS_PROPS);
       await ready();
       engineDrop('kpi', 'center', 'trend');
       await waitFor(() => { expect(rowHeights()).toEqual([300, 400]); });
       // No drop was reported for this one: with a stale `kpi` it would be the new 360 row at the top; without, the earlier row keeps the shared 300.
       const props = dockProps.current!;
-      act(() => { props.onLayoutChange(movePanel(props.layout as Parameters<typeof movePanel>[0], 'kpi', { panelId: 'trend', position: 'top' })); });
+      act(() => { props.onEdit({ kind: 'structure', root: decodeV1Tree(movePanel(props.layout as Parameters<typeof movePanel>[0], 'kpi', { panelId: 'trend', position: 'top' }))! }); });
       await waitFor(() => { expect(rowHeights()).toEqual([300, 360, 400]); });
     });
   });
@@ -1114,7 +1539,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
   });
 
   it('hiding the only panel of a row removes the row and shrinks the workspace; the other rows keep their px', async () => {
-    storage.setItem(KEY(), stackStored([300, 400, 500]));
+    saveStack([300, 400, 500]);
     mountWorkspace(ROWS_PROPS);
     await ready();
     await chooseFromMenu('지표 동작', '숨기기');
@@ -1123,7 +1548,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
   });
 
   it('narrow: stack is inactive and the mode radios are off with the reason; the stored mode and rows survive and return on widening', async () => {
-    seed(stackStored([300, 400, 500]));
+    saveStack([300, 400, 500]);
     mountWorkspace(ROWS_PROPS);
     await ready();
     observer.resize(600);
@@ -1139,7 +1564,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
   });
 
   it('a compact preset edited while narrow never replaces the stored mode and rows', async () => {
-    seed(stackStored([300, 400, 500]));
+    saveStack([300, 400, 500]);
     mountWorkspace({ ...ROWS_PROPS, compactPreset: 'stack' });
     await ready();
     observer.resize(600);
@@ -1156,7 +1581,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
     const register = vi.fn();
     const unregister = vi.fn();
     register.mockImplementation(() => unregister);
-    storage.setItem(KEY(), stackStored([300, 400, 500]));
+    saveStack([300, 400, 500]);
     const view = render(shell(<PageFlowContext.Provider value={register}><PanelWorkspace {...BASE} {...ROWS_PROPS} /></PageFlowContext.Provider>));
     await ready();
     expect(register).toHaveBeenCalledTimes(1);
@@ -1176,9 +1601,6 @@ describe('PanelWorkspace: initialMode (#690)', () => {
   };
   const PROPS: Partial<PanelWorkspaceProps> = { presets: [COLUMN, ...PRESETS], initialPreset: 'column' };
   const workspace = () => document.querySelector<HTMLElement>('[data-panel-workspace]')!;
-  const saved = (extra: Record<string, unknown> = {}) => JSON.stringify({
-    v: 1, preset: 'column', hidden: [], layout: { type: 'branch', dir: 'column', sizes: [34, 33, 33], children: [group(['trend']), { type: 'branch', dir: 'row', sizes: [50, 50], children: [group(['selector']), group(['detail'])] }, group(['kpi'])] }, ...extra,
-  });
 
   it('an untouched workspace starts in 아래로 쌓기 with its rows measured', async () => {
     mountWorkspace({ ...PROPS, initialMode: 'stack' });
@@ -1198,8 +1620,8 @@ describe('PanelWorkspace: initialMode (#690)', () => {
     expect(workspace()).toHaveAttribute('data-workspace-mode', 'fit');
   });
 
-  it('a saved fit wins over initialMode, and so does a saved value written before modes existed', async () => {
-    storage.setItem(KEY(), saved());
+  it('a saved fit wins over initialMode', async () => {
+    save({ mode: 'fit' }, { spec: { ...baseSpec, ...PROPS } });
     mountWorkspace({ ...PROPS, initialMode: 'stack' });
     await ready();
     expect(workspace()).toHaveAttribute('data-workspace-mode', 'fit');
@@ -1213,7 +1635,7 @@ describe('PanelWorkspace: initialMode (#690)', () => {
     await waitFor(() => { expect(workspace()).toHaveAttribute('data-workspace-mode', 'fit'); });
     expect(document.querySelector('[data-dock-rows]')).toBeNull();
     await sleep(400);
-    expect(written().every(([, value]) => (JSON.parse(value) as { mode?: string }).mode === 'stack')).toBe(true);
+    expect(written()).toEqual([]); // O-1 owner decision
     observer.resize(1200);
     await waitFor(() => { expect(workspace()).toHaveAttribute('data-workspace-mode', 'stack'); });
     fireEvent.click(screen.getByRole('button', { name: '기본 배치' }));
@@ -1243,7 +1665,7 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
     expect(mounts).toEqual({ trend: 1, selector: 1, detail: 1, kpi: 1 });
     expect(menuQuery.mock.calls.length).toBe(queries);
     await sleep(400);
-    expect(JSON.stringify(JSON.parse(written().at(-1)![1]).layout)).toContain('"active":"kpi"');
+    expect(JSON.stringify(storedValue(written().at(-1)!).layout)).toContain('"active":"kpi"'); // O-1 owner decision
   });
 
   it('does nothing for the same seq, null, an unknown panel (development diagnostic) and a request present on mount', async () => {
@@ -1438,7 +1860,7 @@ describe('PanelWorkspace: 쌓기 기본값과 stackPreset (#701, ADR-0130)', () 
   };
   const WITH_STACK: Partial<PanelWorkspaceProps> = { presets: [...PRESETS, COLUMN], initialPreset: 'balanced', stackPreset: 'column', initialMode: undefined };
   const workspace = () => document.querySelector<HTMLElement>('[data-panel-workspace]')!;
-  const lastStored = () => JSON.parse(written().at(-1)![1]) as { preset: string; mode?: string; rows?: number[] };
+  const lastStored = () => storedValue(written().at(-1)!); // O-1 owner decision
 
   it('without initialMode an untouched workspace starts in stack, on stackPreset', async () => {
     mountWorkspace(WITH_STACK);
@@ -1455,8 +1877,8 @@ describe('PanelWorkspace: 쌓기 기본값과 stackPreset (#701, ADR-0130)', () 
     expect(screen.getByRole('radio', { name: '균형' })).toBeChecked();
   });
 
-  it('a stored fit (and a value written before modes) stays fit on its stored preset: the load rewrites nothing', async () => {
-    storage.setItem(KEY(), JSON.stringify({ v: 1, preset: 'balanced', hidden: [], layout: { type: 'branch', dir: 'row', sizes: [20, 60, 20], children: [group(['selector']), { type: 'branch', dir: 'column', sizes: [25, 75], children: [group(['kpi']), group(['trend'])] }, group(['detail'])] } }));
+  it('a stored fit stays fit on its stored preset: the load rewrites nothing', async () => {
+    save({ mode: 'fit' });
     setItem.mockClear();
     mountWorkspace(WITH_STACK);
     await ready();
@@ -1494,7 +1916,7 @@ describe('PanelWorkspace: 쌓기 기본값과 stackPreset (#701, ADR-0130)', () 
       await ready();
       expect(workspace()).toHaveAttribute('data-workspace-mode', 'fit');
       await sleep(400);
-      expect(written().every(([, value]) => (JSON.parse(value) as { rows?: number[] }).rows === undefined)).toBe(true);
+      expect(written()).toEqual([]); // O-1 owner decision
     } finally { rect.mockRestore(); }
   });
 });
@@ -1506,7 +1928,7 @@ describe('row geometry and focus at the command boundary (#701 fix round)', () =
   const rootStyleReads = async (strict: boolean) => {
     const real = window.getComputedStyle.bind(window);
     const reads = vi.fn();
-    storage.removeItem(KEY());
+    storage.removeItem(KEY()); // O-1 owner decision
     const stackLimit = Error.stackTraceLimit;
     Error.stackTraceLimit = 60;
     vi.spyOn(window, 'getComputedStyle').mockImplementation(((element: Element, pseudo?: string | null) => { if (element.hasAttribute('data-panel-workspace')) { reads(new Error().stack); } return real(element, pseudo); }) as typeof window.getComputedStyle);
@@ -1598,6 +2020,9 @@ describe('PanelWorkspace: automatic fill row (#2518)', () => {
   const primary = PANELS[0]!;
   const extra = { ...PANELS[1]!, placement: 'below' as const, preferredHeight: 420 };
   const preset = { ...PRESETS[0]!, layout: group([primary.id]) };
+  const fillSpec = {
+    panelIds: [primary.id], primaryId: primary.id, presets: [preset], initialPreset: preset.id,
+  };
   const separator = (index: number) => document.querySelector<HTMLElement>(`[data-dock-row-separator="${index}"]`)!;
   const heights = () => Array.from(document.querySelectorAll('[data-dock-row-separator]'), row => Number(row.getAttribute('aria-valuenow')));
 
@@ -1633,18 +2058,18 @@ describe('PanelWorkspace: automatic fill row (#2518)', () => {
       view.moveTo(160);
       await waitFor(() => { expect(heights()).toEqual([740]); });
       await advance(400);
-      expect(JSON.parse(storage.getItem(KEY())!)).not.toHaveProperty('rows');
+      expect(storage.getItem(KEY())).toBeNull();
     } finally { view.restore(); }
   });
 
   it('omits automatically measured px from the saved stack state after 기본 배치', async () => {
-    storage.setItem(KEY(), JSON.stringify({ v: 1, preset: preset.id, layout: preset.layout, hidden: [], mode: 'stack', rows: [320] }));
+    save({ mode: 'stack', rows: [320] }, { spec: fillSpec });
     const view = mountFill(160);
     try {
       await ready();
       fireEvent.click(screen.getByRole('button', { name: '기본 배치' }));
       await advance(400);
-      const saved = JSON.parse(storage.getItem(KEY())!);
+      const saved = storedPercent(storage, KEY())!; // O-1 owner decision
       expect(saved).toMatchObject({ mode: 'stack' });
       expect(saved).not.toHaveProperty('rows');
     } finally { view.restore(); }
@@ -1667,14 +2092,14 @@ describe('PanelWorkspace: automatic fill row (#2518)', () => {
   });
 
   it('keeps the automatic pair after a reload with the below panel open, then refills when it closes', async () => {
-    const layout = { type: 'branch', dir: 'column', sizes: [50, 50], children: [group([primary.id]), group([extra.id])] };
-    storage.setItem(KEY(), JSON.stringify({ v: 1, preset: preset.id, layout, hidden: [], mode: 'stack' }));
+    const layout: PanelWorkspaceLayout = { type: 'branch', dir: 'column', sizes: [50, 50], children: [group([primary.id]), group([extra.id])] };
+    save({ mode: 'stack', layout, rows: ['auto', 'auto'] }, { spec: { ...fillSpec, panelIds: [primary.id, extra.id] } });
     const view = mountFill(160, [primary, extra]);
     try {
       await ready();
       expect(heights()).toEqual([367, 367]);
       await advance(400);
-      expect(JSON.parse(storage.getItem(KEY())!)).not.toHaveProperty('rows');
+      expect(storedPercent(storage, KEY())!).not.toHaveProperty('rows'); // O-1 owner decision
       view.panels([primary]);
       await waitFor(() => { expect(heights()).toEqual([740]); });
     } finally { view.restore(); }
@@ -1728,8 +2153,8 @@ describe('PanelWorkspace: standalone, no PlatformProvider (#1953)', () => {
     await screen.findAllByRole('tab');
     await choose('집중');
     await waitFor(() => { expect(app.writes).toHaveLength(1); }, { timeout: 1000 });
-    expect(app.writes[0]![0]).toBe('app:alice:board');
-    expect(JSON.parse(app.writes[0]![1])).toMatchObject({ v: 1, preset: 'focus' });
+    expect(app.writes[0]![0]).toBe('app:alice:board:v2'); // O-1 owner decision
+    expect(storedValue(app.writes[0]!)).toMatchObject({ v: 1, preset: 'focus' }); // O-1 owner decision
     expect(setItem).not.toHaveBeenCalled();
     view.unmount();
     standalone({ persistence: { key: 'app:alice:board', storage: app.storage } });
@@ -1744,8 +2169,8 @@ describe('PanelWorkspace: standalone, no PlatformProvider (#1953)', () => {
     await choose('집중');
     expect(app.writes).toEqual([]);
     view.unmount();
-    expect(app.writes.map(([key]) => key)).toEqual(['app:board']);
-    expect(JSON.parse(app.writes[0]![1])).toMatchObject({ preset: 'focus' });
+    expect(app.writes.map(([key]) => key)).toEqual(['app:board:v2']); // O-1 owner decision
+    expect(storedValue(app.writes[0]!)).toMatchObject({ preset: 'focus' }); // O-1 owner decision
     expect(setItem).not.toHaveBeenCalled();
   });
 
@@ -1753,7 +2178,7 @@ describe('PanelWorkspace: standalone, no PlatformProvider (#1953)', () => {
     standalone({ persistence: { key: 'app:board' } });
     await screen.findAllByRole('tab');
     await choose('쌓기');
-    await waitFor(() => { expect(setItem.mock.calls.map(([key]) => key)).toEqual(['app:board']); }, { timeout: 1000 });
+    await waitFor(() => { expect(setItem.mock.calls.map(([key]) => key)).toEqual(['app:board:v2']); }, { timeout: 1000 }); // O-1 owner decision
     cleanup();
     const failing = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
     const view = standalone({ persistence: { key: 'app:board', storage: failing } });
@@ -1770,7 +2195,7 @@ describe('PanelWorkspace: standalone, no PlatformProvider (#1953)', () => {
     await ready();
     await choose('집중');
     await waitFor(() => { expect(written()).toHaveLength(1); }, { timeout: 1000 });
-    expect(written()[0]![0]).toBe(KEY());
+    expect(written()[0]![0]).toBe(KEY()); // O-1 owner decision
     expect(app.writes).toEqual([]);
   });
 });
@@ -1886,6 +2311,22 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(document.querySelector('[data-workspace-edge]')).toBeNull();
     expect(document.querySelector('[data-dock-rows]')).toHaveStyle({ '--dock-rows-box': `${before[0]! + before[1]! + 6}px` });
   });
+  it('puts the full top strip above a 36px left rail and the remaining dock track', async () => {
+    mountWorkspace();
+    await ready();
+    await chooseFromMenu('선택기 동작', '위로 접기');
+    await chooseFromMenu('상세 동작', '왼쪽으로 접기');
+    const top = edge('selector').closest('[data-workspace-edge="top"]')!;
+    const left = edge('detail').closest('[data-workspace-edge="left"]')!;
+    const dock = document.querySelector('[data-workspace-dock]')!;
+    const row = dock.parentElement!;
+    expect(top.nextElementSibling).toBe(row);
+    expect(top).toHaveStyle({ '--workspace-strip-start': '0px', '--workspace-strip-end': '0px' });
+    expect(left).toHaveStyle({ '--workspace-rail-width': '36px' });
+    expect(left).toHaveClass('col-start-1');
+    expect(row).toHaveStyle({ '--workspace-free-start': '36px' });
+    expect(dock).toHaveClass('col-start-2');
+  });
   it('top edge keeps its focus indicator inside the scroll clip', async () => {
     mountWorkspace(); await ready();
     await chooseFromMenu('선택기 동작', '위로 접기');
@@ -1968,7 +2409,7 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(floating('selector')).not.toBeNull();
     for (const item of ['왼쪽 위', '가운데', '작게', '크게']) await chooseFromMenu('선택기 동작', item);
     await sleep(400);
-    expect(JSON.parse(written().at(-1)![1])).toMatchObject({ v: 1, floating: [expect.objectContaining({ panelId: 'selector', width: expect.any(Number) })] });
+    expect(storedValue(written().at(-1)!)).toMatchObject({ v: 1, floating: [expect.objectContaining({ panelId: 'selector', width: expect.any(Number) })] }); // O-1 owner decision
     view.unmount(); mountWorkspace(); await ready();
     await waitFor(() => expect(floating('selector')).not.toBeNull());
     await userEvent.click(screen.getByRole('button', { name: '접기' }));
@@ -2011,7 +2452,7 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
     await sleep(400);
     // The edge stays remembered (#2435); only hidden panels count as collapsed.
-    expect(JSON.parse(written().at(-1)![1]).collapsed?.selector).toBe('left');
+    expect(storedValue(written().at(-1)!).collapsed?.selector).toBe('left'); // O-1 owner decision
     expect(screen.getByLabelText('destination')).toHaveTextContent('true');
     expect(groups()).toEqual([['selector'], ['kpi'], ['trend'], ['detail']]);
   });
@@ -2028,7 +2469,7 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     await userEvent.click(edge('detail'));
     await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
     await sleep(400);
-    const layout = JSON.parse(written().at(-1)![1]).layout;
+    const layout = storedValue(written().at(-1)!).layout; // O-1 owner decision
     // A declared bottom row never gets a new split beside an upper pane; its row placement on pin is the older pin-open path (main).
     // A lone `detail` pane is allowed only as a direct child of a root column (its own bottom row); anywhere else it sits beside an upper pane.
     type Node = { type: string; dir?: string; panels?: string[]; children?: Node[] };
@@ -2036,6 +2477,54 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     const besideUpper = (node: Node, root: boolean): boolean => node.type === 'branch'
       && ((!(root && node.dir === 'column') && node.children!.some(lone)) || node.children!.some(child => besideUpper(child, false)));
     expect(besideUpper(layout, true)).toBe(false);
+  });
+  describe('pins a collapsed declared bottom row back into its own row (#3479)', () => {
+    type Saved = { type: string; dir?: string; sizes?: number[]; panels?: string[]; children?: Saved[] };
+    /** The saved layout as nested ids with each branch's exact percent shares. */
+    const shape = (node: Saved): unknown => node.type === 'group' ? node.panels!
+      : { [node.dir!]: node.children!.map(shape), shares: node.sizes!.map(size => size) };
+    const below = (ids: string[]) => PANELS.map(panel => ids.includes(panel.id) ? { ...panel, placement: 'below' as const } : panel);
+    const pinFromLeft = async (id: string, title: string) => {
+      await chooseFromMenu(`${title} 동작`, '왼쪽으로 접기');
+      await userEvent.click(edge(id));
+      await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
+      await sleep(400);
+    };
+    const top: PanelWorkspaceLayout = { type: 'branch', dir: 'row', sizes: [40, 60], children: [group(['selector']), group(['trend'])] };
+
+    it('returns to its own bottom row with the preset 60/40 shares', async () => {
+      mountWorkspace({
+        panels: below(['detail']).filter(panel => panel.id !== 'kpi'),
+        presets: [{ id: 'rows', label: { ko: '줄', en: 'Rows' }, layout: { type: 'branch', dir: 'column', sizes: [60, 40], children: [top, group(['detail'])] } }],
+        initialPreset: 'rows',
+      });
+      await ready();
+      await pinFromLeft('detail', '상세');
+      expect(shape(storedValue(written().at(-1)!).layout)).toEqual({ column: [{ row: [['selector'], ['trend']], shares: [40, 60] }, ['detail']], shares: [60, 40] }); // O-1 owner decision
+    });
+
+    it('keeps the order and shares of three bottom rows when the middle one is pinned (R4-1)', async () => {
+      mountWorkspace({
+        panels: below(['detail', 'kpi']),
+        presets: [{ id: 'rows', label: { ko: '줄', en: 'Rows' }, layout: { type: 'branch', dir: 'column', sizes: [50, 35, 15], children: [top, group(['detail']), group(['kpi'])] } }],
+        initialPreset: 'rows',
+      });
+      await ready();
+      await pinFromLeft('detail', '상세');
+      expect(shape(storedValue(written().at(-1)!).layout)).toEqual({ column: [{ row: [['selector'], ['trend']], shares: [40, 60] }, ['detail'], ['kpi']], shares: [50, 35, 15] }); // O-1 owner decision
+    });
+
+    it('keeps the preset shares when a bottom row the preset does not name is hidden first (R4-2)', async () => {
+      mountWorkspace({
+        panels: below(['detail', 'kpi']),
+        presets: [{ id: 'rows', label: { ko: '줄', en: 'Rows' }, layout: { type: 'branch', dir: 'column', sizes: [60, 40], children: [top, group(['detail'])] } }],
+        initialPreset: 'rows',
+      });
+      await ready();
+      await chooseFromMenu('지표 동작', '숨기기');
+      await pinFromLeft('detail', '상세');
+      expect(shape(storedValue(written().at(-1)!).layout)).toEqual({ column: [{ row: [['selector'], ['trend']], shares: [40, 60] }, ['detail']], shares: [60, 40] }); // O-1 owner decision
+    });
   });
   it('primary and opt-outs have no forbidden actions; edges limits the menu', async () => {
     mountWorkspace({ edges: ['top'], panels: PANELS.map(p => p.id === 'selector' ? { ...p, collapse: false, float: false } : p) }); await ready();
@@ -2089,7 +2578,7 @@ it.each(['settings', 'runs'])('joins the shared trend row after %s without remou
   const original = dockProps.current!.layout as { children: { type: string }[] };
   expect(original.children.map(row => row.type)).toEqual(['group', 'branch']);
   const resized = { ...original, sizes: [62, 38], children: [original.children[0], { ...original.children[1], sizes: [31, 69] }] };
-  act(() => dockProps.current!.onLayoutChange(resized));
+  act(() => dockProps.current!.onEdit({ kind: 'structure', root: decodeV1Tree(resized)! }));
   rerender(view([first]));
   await waitFor(() => expect(dockProps.current!.layout).toMatchObject({ children: [{ panels: [top] }, { panels: [first] }] }));
   rerender(view(['settings', 'runs']));

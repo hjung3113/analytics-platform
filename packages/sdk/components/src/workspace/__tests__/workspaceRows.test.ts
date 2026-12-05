@@ -1,8 +1,49 @@
 import { describe, expect, it } from 'vitest';
-import { movePanel } from '../../dock/commands';
 import { column, group, row } from '../../dock/__tests__/harness';
 import type { DockNode } from '../../dock/schema';
-import { canMoveBelow, clampRow, enterRows, moveToNewRow, NEW_ROW_HEIGHT, reconcileRows, rowMinimumOf, rowPreferredOf, ROW_MIN_HEIGHT, topLevelRows, withRowShares } from '../workspaceRows';
+import { decodeV1Tree, encodeV1Tree } from '../../dock/percent';
+import { topLevelRows } from '../../dock/displayModel';
+import { panelOrder, type Layout } from '../../dock/engine/tree';
+import { canMoveBelow as canMoveRightBelow, dockRoot, rowMinimumOf as minimumOf, rowPreferredOf as preferredOf, NEW_ROW_HEIGHT, ROW_MIN_HEIGHT } from '../../dock/workspaceGeometry';
+import { applyCommand } from '../state/commands';
+import { allocateStackRows, carryRows, clampRow as clampStackRow, fitRows, layoutWithRowPx } from '../state/rows';
+import type { Command, Ctx, WorkspaceState } from '../state/types';
+
+const root = (tree: DockNode) => decodeV1Tree(tree)!;
+const ctx = (tree: DockNode, maximum: number, baseline = 900, oneRow = baseline, minimum = () => ROW_MIN_HEIGHT, preferred?: ReturnType<typeof preferredOf>): Ctx => ({
+  spec: { panelIds: panelOrder(root(tree)), primaryId: panelOrder(root(tree))[0]!, presets: [], initialPreset: 'main', rowMinimum: minimum, rowPreferred: preferred },
+  viewport: { visible: maximum, fitBaseline: baseline, oneRow },
+});
+const stack = (layout: Layout): WorkspaceState => ({ version: 2, preset: 'main', layout });
+const rowsWithPx = (tree: DockNode, heights: number[] = []): Extract<Layout, { mode: 'stack' }> => ({
+  mode: 'stack', rows: fitRows(root(tree)).map((row, index) => heights[index] === undefined ? row : { ...row, px: heights[index] }),
+});
+const px = (layout: Layout) => layout.mode === 'stack' ? layout.rows.map(row => row.px) : [];
+const rowMinimumOf = (panels: Parameters<typeof minimumOf>[0]) => (tree: DockNode) => minimumOf(panels)(root(tree));
+const rowPreferredOf = (declared: Parameters<typeof preferredOf>[0], panels: Parameters<typeof preferredOf>[1], gap: number) => {
+  const preferred = preferredOf(declared, panels, gap);
+  return (node: DockNode) => preferred(root(node));
+};
+const clampRow = (height: number, low: number, high: number) => clampStackRow(height, root(group(['a'])), ctx(group(['a']), high, 900, 900, () => low));
+const canMoveBelow = (tree: DockNode, panel: string) => canMoveRightBelow(root(tree), panel);
+
+function enterRows(tree: DockNode, baseline: number, minimum: () => number, maximum: number, env?: { oneRow: number; preferred: ReturnType<typeof rowPreferredOf> }) {
+  const state = stack(rowsWithPx(tree));
+  const node = root(tree);
+  const entering = node.type === 'branch' && node.dir === 'column' ? node.sizes : [1];
+  const context = ctx(tree, maximum, baseline, env?.oneRow ?? Math.max(baseline, NEW_ROW_HEIGHT), minimum, env?.preferred);
+  return px(layoutWithRowPx(allocateStackRows(state, context, { entering }), context));
+}
+
+function reconcileRows(from: DockNode, heights: number[], to: DockNode, minimum: () => number, maximum: number, created?: string, preferred?: ReturnType<typeof rowPreferredOf>) {
+  const layout = carryRows(rowsWithPx(from, heights), rowsWithPx(to), ctx(to, maximum, 900, 900, minimum, preferred).spec, created);
+  return px(allocateStackRows(stack(layout), ctx(to, maximum, 900, 900, minimum, preferred)).layout);
+}
+
+const editedRoot = (tree: DockNode, command: Command): DockNode => encodeV1Tree(dockRoot(applyCommand(stack(rowsWithPx(tree)), command, { ...ctx(tree, 900), viewport: null }).layout));
+const movePanel = (tree: DockNode, panelId: string, target: { panelId: string; position: 'top' | 'bottom' | 'center' }) =>
+  editedRoot(tree, { type: 'move', panelId, target });
+const moveToNewRow = (tree: DockNode, panelId: string) => editedRoot(tree, { type: 'moveBelow', panelId });
 
 const min200 = () => ROW_MIN_HEIGHT;
 const ids = (tree: DockNode): string[] => (tree.type === 'group' ? tree.panels : tree.children.flatMap(ids));
@@ -115,20 +156,6 @@ describe('reconcileRows', () => {
     expect(reconcileRows(two, [300, 500], column([40, 30, 30], group(['a']), group(['b']), group(['c'])), () => 500, 700)).toEqual([500, 500, 500]);
     expect(reconcileRows(two, [300, 500], column([40, 30, 30], group(['a']), group(['b']), group(['c'])), min200, 300)).toEqual([300, 500, 300]);
   });
-});
-
-describe('withRowShares', () => {
-  it('projects px onto the top-level shares and leaves nested shares alone', () => {
-    const tree = column([50, 50], row([30, 70], group(['a']), group(['b'])), group(['c']));
-    const next = withRowShares(tree, [300, 900]) as Extract<DockNode, { type: 'branch' }>;
-    expect(next.sizes).toEqual([25, 75]);
-    expect((next.children[0] as Extract<DockNode, { type: 'branch' }>).sizes).toEqual([30, 70]);
-    expect(next.sizes.reduce((total, size) => total + size, 0)).toBe(100);
-  });
-  it.each<[string, DockNode, number[]]>([
-    ['a root that is not a column', row([50, 50], group(['a']), group(['b'])), [300]],
-    ['a row count that does not match', column([50, 50], group(['a']), group(['b'])), [300]],
-  ])('returns %s as it is', (_name, tree, rows) => { expect(withRowShares(tree, rows)).toBe(tree); });
 });
 
 describe('moveToNewRow and canMoveBelow', () => {

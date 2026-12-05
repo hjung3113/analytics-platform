@@ -1,9 +1,9 @@
 import { createContext, useLayoutEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useMessages } from '@ap/kernel';
-import { groupOf } from '../dock/commands';
+import { locate } from '../dock/engine/tree';
 import { dockTheme } from '../dock/dockPresentation';
-import type { DockNode } from '../dock/schema';
+import type { FreeNode } from '../dock/engine/tree';
 import { dockStripElement } from '../dock/tabElements';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DOCK, GROUP, GROUP_ACTIONS as ACTIONS, dockPointerHit, watchDock } from './dockGeometry';
@@ -17,14 +17,14 @@ type Zone = { group: Element; panelId: string; rect: DOMRect; reason?: string };
 type Pick = { zone: Zone; position: Side };
 type Preview = { dock: HTMLElement; origin: DOMRect; zones: Zone[]; pick?: Pick };
 
-function zonesOf(dock: HTMLElement, layout: DockNode, blocked: string | undefined, floating: string): Zone[] {
+function zonesOf(dock: HTMLElement, layout: FreeNode, blocked: string | undefined, floating: string): Zone[] {
   return Array.from(dock.querySelectorAll<HTMLElement>(ACTIONS)).flatMap(action => {
     const group = action.closest(GROUP);
     const panelId = action.dataset.dockActive;
     if (!group || !panelId || group.closest(DOCK) !== dock || group.closest('.dv-hidden')) return [];
     const rect = group.getBoundingClientRect();
     if (!rect.width || !rect.height) return [];
-    const reason = groupOf(layout, panelId) ? blocked : floating;
+    const reason = locate(layout, panelId) ? blocked : floating;
     return [{ group, panelId, rect, reason }];
   });
 }
@@ -74,7 +74,7 @@ function statusText(status: DropStatus<string> | null, changed: string) {
 }
 
 export function usePanelAddDrag(slotRef: RefObject<HTMLDivElement | null>, options: {
-  layout: DockNode; scope: object; blocked?: string; place: (id: string, placement: PanelAddPlacement) => void;
+  layout: FreeNode; scope: object; blocked?: string; place: (id: string, placement: PanelAddPlacement) => void;
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const gesture = usePointerDrag<Preview, string>();
@@ -119,7 +119,7 @@ export function usePanelAddDrag(slotRef: RefObject<HTMLDivElement | null>, optio
         if (!pick) return 'skip';
         if (pick.zone.reason) return pick.zone.reason;
         const panelId = add(id);
-        if (panelId !== undefined && !groupOf(layout, panelId)) current.place(panelId, { panelId: pick.zone.panelId, position: pick.position });
+        if (panelId !== undefined && !locate(layout, panelId)) current.place(panelId, { panelId: pick.zone.panelId, position: pick.position });
       },
       onEnd: () => { content.removeAttribute('data-panel-add-dragging'); },
     });

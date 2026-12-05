@@ -1,7 +1,9 @@
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { I18nProvider } from '@ap/kernel';
+import { DockLayoutBase } from '../DockLayout';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DockNode } from '../schema';
-import { group, installResizeObserver, mountDock, resetMounts, row } from './harness';
+import { fitFixture, group, installResizeObserver, mountDock, resetMounts, row, stackFixture } from './harness';
 
 const observer = installResizeObserver();
 beforeAll(() => { observer.resize(900, 600); });
@@ -175,4 +177,43 @@ describe('DockLayout sash drag reports the final sizes (#754)', () => {
     await flush();
     expect(calls.layout).toHaveLength(2);
   });
+});
+
+it('#3541 does not report a clamped split after a press and release without movement', async () => {
+  await withLayoutParent(async () => {
+    observer.resize(1200, 800);
+    const onLayoutChange = vi.fn();
+    const panels = [{ id: 'trend', title: 'Trend' }, { id: 'selector', title: 'Selector', minWidth: 700 }, { id: 'bottom', title: 'Bottom' }]
+      .map(panel => ({ ...panel, render: () => <div>{panel.title}</div> }));
+    const layout: DockNode = { type: 'branch', dir: 'column', sizes: [37.5, 62.5], children: [
+      row([50, 50], group(['trend']), group(['selector'])), group(['bottom']),
+    ] };
+    render(<I18nProvider><DockLayoutBase panels={panels} layout={stackFixture(layout)} onEdit={onLayoutChange}
+      label="Workspace" separatorLabel={() => "Split"} rows={{ heights: [300, 500], minimums: [200, 200], maximum: 800 }} /></I18nProvider>);
+    await ready();
+    await waitFor(() => { expect(groupWidths()).toContain(697); });
+    const sash = document.querySelector<HTMLElement>('.dv-horizontal > .dv-sash-container > .dv-sash')!;
+    pointer('pointerdown', sash, 500);
+    pointer('pointerup', document, 500);
+    await flush();
+    expect(onLayoutChange).not.toHaveBeenCalled();
+  });
+});
+
+it('reports the full sibling px vector, including the untouched track, once at commit', async () => {
+  observer.resize(900, 600);
+  const onEdit = vi.fn();
+  const panels = ['a', 'b', 'c'].map(id => ({ id, title: id, render: () => <div>{id}</div> }));
+  const layout = row([33, 33, 34], ...panels.map(({ id }) => group([id])));
+  render(<I18nProvider><DockLayoutBase panels={panels} layout={fitFixture(layout)} onEdit={onEdit}
+    label="Workspace" separatorLabel={() => 'Split'} minPanelSize={{ width: 20, height: 20 }} /></I18nProvider>);
+  await ready();
+  await engineSized();
+  const sash = document.querySelectorAll<HTMLElement>('.dv-sash')[1]!;
+  pointer('pointerdown', sash, 594);
+  pointer('pointermove', document, 544);
+  expect(onEdit).not.toHaveBeenCalled();
+  pointer('pointerup', document, 544);
+  await flush();
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'resize', path: { row: 0, path: [] }, index: 1, px: [297, 247, 356] }));
 });

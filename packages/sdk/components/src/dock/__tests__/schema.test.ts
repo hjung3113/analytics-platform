@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dockGroupsInReadingOrder, isValidDockTree, normalizeDockTree, type DockNode } from '../schema';
+import { dockGroupsInReadingOrder, isValidDockTree, normalizeDockTree, type DockNode } from '../percent';
 
 const group = (panels: string[], active = panels[0]!): DockNode => ({ type: 'group', panels, active });
 const row = (sizes: number[], ...children: DockNode[]): DockNode => ({ type: 'branch', dir: 'row', sizes, children });

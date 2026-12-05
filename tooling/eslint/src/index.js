@@ -545,6 +545,12 @@ const COMPONENTS_RESTRICTION = { allow: ['contracts', 'kernel', 'ui'], denyReact
 const ABOVE_COMPONENTS_TEST_ENTRIES = [TEST_ENTRY_SUBPATH, COMPONENTS_TEST_ENTRY_SUBPATH, COMPONENTS_ENGINES_TEST_ENTRY_SUBPATH];
 const SHELL_RESTRICTION = { allow: ['contracts', 'kernel', 'ui', 'components'], denyReact: false, denyQueryEngine: true, mockAllowed: false, allowSubpaths: [...UI_THEME_SUBPATHS, DOCK_ENTRY_SUBPATH, HOST_ENTRY_SUBPATH] };
 
+/** @param {string[]} files @param {object[]} extra */
+function dockImportBoundary(files, extra) {
+  const [, restrictions] = importRestrictions(COMPONENTS_RESTRICTION);
+  return { files, rules: { 'no-restricted-imports': ['error', { ...restrictions, patterns: [...restrictions.patterns, ...extra] }] } };
+}
+
 /** @type {import('eslint').Linter.Config[]} */
 export const components = [
   REACT_HOOKS,
@@ -552,6 +558,20 @@ export const components = [
   BUILD_OUTPUT,
   layerConfig({ restriction: COMPONENTS_RESTRICTION }),
   testEntryOverride(COMPONENTS_RESTRICTION),
+  dockImportBoundary(['src/workspace/PanelWorkspace.tsx'], [
+    { regex: '^\\./state/(?!commands$|read$|rows$|scope$|storage$|types$)', allowTypeImports: true, message: 'Use the workspace reader, scope transition, commands or storage.' },
+    { regex: '^\\./state/commands$', allowImportNames: ['applyCommand'], allowTypeImports: true, message: 'Use applyCommand.' },
+    { regex: '^\\./state/read$', allowImportNames: ['normalizeWorkspace', 'readWorkspace', 'restoreWorkspace'], allowTypeImports: true, message: 'Use the workspace reader.' },
+    { regex: '^\\./state/rows$', allowImportNames: ['layoutWithRowPx', 'layoutForDisplay', 'openingRowCaps', 'carryRowCaps'], allowTypeImports: true, message: 'Use the workspace row selector.' },
+    { regex: '^\\./state/scope$', allowImportNames: ['applyWorkspaceCommands', 'openScope', 'reconcileWorkspaceDeclaration', 'settleOpeningRows'], allowTypeImports: true, message: 'Use the scope transition.' },
+    { regex: '^\\./state/types$', allowTypeImports: true, message: 'Workspace state types are type-only.' },
+  ]),
+  dockImportBoundary(['src/dock/engine/**/*.{ts,tsx}'], [
+    { regex: '(^|/)workspace(/|$)', message: 'The dock engine is independent of workspace state.' },
+  ]),
+  dockImportBoundary(['src/workspace/state/**/*.{ts,tsx}'], [
+    { regex: '(^react(?:-dom)?(/|$)|(^|/)dock/DockEngine(?:\\.[cm]?[jt]sx?)?$)', message: 'Workspace state is independent of React and DockEngine.' },
+  ]),
   LANG_COPY,
   IME_ENTER_GUARD,
   // Shared components are assembled from ui primitives (06 §13) and may not restyle them; their own markup is not a
