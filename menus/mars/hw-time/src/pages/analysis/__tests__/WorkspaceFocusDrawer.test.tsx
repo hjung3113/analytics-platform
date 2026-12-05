@@ -409,20 +409,6 @@ async function openPanelSettings(name = '설비 × Module 히트맵') {
   return screen.findByRole('dialog', { name });
 }
 
-it('returns focus to the panel menu when settings close over a detail opened on the screen (#3662 review F1)', async () => {
-  await renderOverview(heatmapLink, respond, { realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix' });
-  const heatmap = await revealPanel('설비 × Module 히트맵');
-  fireEvent.click(await heatmapDetailTrigger(heatmap));
-  const close = within(await drawer('PHOTO0103')).getByRole('button', { name: '상세 닫기' });
-  await waitFor(() => expect(document.activeElement).toBe(close));
-
-  await openPanelSettings();
-  const trigger = screen.getByRole('button', { name: '설비 × Module 히트맵 동작' });
-  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-  expect(await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' })).toBeTruthy();
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
-});
-
 it.each(['heatmap', 'table'] as const)('brings the same equipment detail in front of panel settings when the %s opens it again (#3662 review F2)', async source => {
   await renderOverview(heatmapLink + '&pins=table&focus=PHOTO0103', respond, { realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix' });
   await drawer('PHOTO0103');

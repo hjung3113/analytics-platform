@@ -1,13 +1,13 @@
 import { detailFocusFallback } from '../state/pageFocus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { SearchX } from 'lucide-react';
-import { Fragment, useContext, useEffect, useId, useMemo, useState, useInsertionEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useId, useState, useInsertionEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { buildQuery } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
 import { buildShareLink, useHostPlatformOptional } from '@ap/kernel/host';
-import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlotRegistration, useSurfacePaused, cn } from '@ap/ui';
+import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { StateMessage } from '../StateView';
@@ -37,7 +37,7 @@ type DetailDrawerProps = {
   returnFocusRef?: RefObject<HTMLElement | null>;
   /** Restore a trigger that can move or remount. Return false to use the normal drawer fallback. */
   returnFocus?: () => boolean;
-  /** A changed value brings this detail in front again when another drawer holds the slot (a user opening the same detail again); nothing while it is in front (#3662). */
+  /** A changed value brings this detail in front again while another drawer holds the slot (the user opened the same detail again); nothing while it is in front (#3662). */
   reveal?: unknown;
   /** Settled membership in the applied list. While unknown, omit it. False closes the drawer. */
   isInList?: boolean;
@@ -74,12 +74,11 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const handedOff = useRef(false);
   // The trigger focused when this detail first opened; it outlives content remounts after a handoff, so a resumed detail still returns there.
   const opener = useRef<HTMLElement | null | undefined>(undefined);
-  const { host, yieldFocus, takeFocusYield } = useDetailPanelSlotRegistration({ reveal: props.reveal, ...(paneId != null || props.closeOnSuperseded ? { localExpansion: paneId != null, scope: paneId, onSuperseded: ({ sameScope }: { sameScope: boolean }) => {
+  const host = useDetailPanelSlot({ reveal: props.reveal, ...(paneId != null || props.closeOnSuperseded ? { localExpansion: paneId != null, scope: paneId, onSuperseded: ({ sameScope }: { sameScope: boolean }) => {
     superseded.current = true;
     if (props.closeOnSuperseded || !sameScope) closeLatest.current();
     else handedOff.current = true;
   } } : {}) });
-  const focusYield = useMemo(() => ({ give: yieldFocus, take: takeFocusYield }), [yieldFocus, takeFocusYield]);
   // Back in the slot after a handoff: a fresh content lifetime again owns focus return and list closure. Insertion runs before the content's effects.
   useInsertionEffect(() => {
     if (host && handedOff.current) { handedOff.current = false; superseded.current = false; }
@@ -87,11 +86,8 @@ export function DetailDrawer(props: DetailDrawerProps) {
   useCloseOnPaneChange(onClose);
   // A drawer whose owning surface is covered stays mounted in the hidden host; its own transient UI is dismissed, as a docked detail owns its visibility.
   const paused = useSurfacePaused();
-  return host ? createPortal(<TransientOverlayScope active={!paused} detached><OutcomeScope><DetailContent {...props} superseded={superseded} opener={opener} focusYield={focusYield} /></OutcomeScope></TransientOverlayScope>, host) : null;
+  return host ? createPortal(<TransientOverlayScope active={!paused} detached><OutcomeScope><DetailContent {...props} superseded={superseded} opener={opener} /></OutcomeScope></TransientOverlayScope>, host) : null;
 }
-
-/** This registration's focus handoff in its own slot (#3662): `give` when leaving with an explicit return, `take` once when back in front. */
-type FocusYield = { give: () => (() => void) | undefined; take: () => boolean };
 
 /**
  * Docs/16 §5: a panel opened from a board pane belongs to the screen and Context that pane had then; when either changes it closes.
@@ -112,7 +108,7 @@ function useCloseOnPaneChange(onClose: () => void) {
   }, [identity]);
 }
 
-function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title, titleLines = 1, fullPageHref, copyPage, missing, subtitle, headerActions, context, footer, tabs = [], onClose, tab, onTabChange, onTabRecover, returnFocusRef, returnFocus, isInList, listFocusRef, onListLeave = onClose, opener: firstOpener, focusYield }: DetailDrawerProps & { superseded: MutableRefObject<boolean>; opener: MutableRefObject<HTMLElement | null | undefined>; focusYield: FocusYield }) {
+function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title, titleLines = 1, fullPageHref, copyPage, missing, subtitle, headerActions, context, footer, tabs = [], onClose, tab, onTabChange, onTabRecover, returnFocusRef, returnFocus, isInList, listFocusRef, onListLeave = onClose, opener: firstOpener }: DetailDrawerProps & { superseded: MutableRefObject<boolean>; opener: MutableRefObject<HTMLElement | null | undefined> }) {
   const { lang, t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const onKeyDown = useDetailPanelEscape(onClose);
@@ -154,36 +150,20 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
     }, 0);
   }, [isInList, listClosedMessage, listFocusRef, missing, onListLeave, pausedNow, platform, superseded]);
   useLayoutEffect(() => {
-    // Content mounting again after another drawer held the slot: the detail was already opened once.
-    const resumed = firstOpener.current !== undefined;
     if (firstOpener.current === undefined) firstOpener.current = document.activeElement as HTMLElement | null;
     const opener = returnFocusRef?.current ?? firstOpener.current;
     // Arrival with focus= leaves the title focused (§26). Same-screen open still moves here.
     // No provider means a locally mounted drawer, which still claims the close button.
-    const wantsFocus = (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current;
-    // Back in front because a drawer with its own focus return left this slot (#3662): that return goes first, one task later;
-    // this detail takes focus only if the return found nowhere to go.
-    const yielded = resumed && focusYield.take();
-    const claim = wantsFocus && !yielded;
+    const claim = (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current;
     const ownsFocusReturn = () => !superseded.current && !paused.current;
     const closeButton = close.current;
-    const claimClose = () => {
-      if (!closeButton?.isConnected) return;
+    if (claim && closeButton) {
       // An automatically focused icon must not open a tooltip that takes the first Escape.
       closeButton.setAttribute('data-detail-initial-focus', '');
       closeButton.focus({ preventScroll: true });
       closeButton.removeAttribute('data-detail-initial-focus');
-    };
-    if (claim) claimClose();
-    let unmounted = false;
-    if (wantsFocus && yielded) {
-      setTimeout(() => {
-        const unclaimed = document.activeElement === document.body || document.activeElement === null;
-        if (!unmounted && unclaimed && ownsFocusReturn()) claimClose();
-      }, 0);
     }
     return () => {
-      unmounted = true;
       if (!ownsFocusReturn()) return;
       if (autoClosed.current && listFocusRef) return;
       // eslint-disable-next-line react-hooks/exhaustive-deps -- the cleanup asks the live panel node whether focus is inside, not a mount-time copy
@@ -195,17 +175,10 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
       if (!restore) return;
       const available = (element: HTMLElement | null): element is HTMLElement => !!element?.isConnected
         && element !== document.body && !element.closest('[hidden], [inert], [aria-hidden="true"]');
-      // Leaving the front of the slot with an explicit return: the detail that comes back in front waits for it (#3662).
-      // If the return finds no usable trigger, that detail takes focus instead of the page fallback.
-      const release = explicitReturn ? focusYield.give() : undefined;
       const restoreFocus = () => {
-        if (returnFocusLatest.current?.()) return;
-        const target = detailFocusFallback(opener, paneId, available);
-        if (release && target !== opener) return;
-        target?.focus({ preventScroll: true });
+        if (!returnFocusLatest.current?.()) detailFocusFallback(opener, paneId, available)?.focus({ preventScroll: true });
       };
       const restoreIfUnclaimed = () => {
-        release?.();
         const unclaimed = document.activeElement === document.body || document.activeElement === null;
         if (unclaimed && ownsFocusReturn()) restoreFocus();
       };
@@ -227,7 +200,7 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
         }
       }
     };
-  }, [pageNavigation, paneId, superseded, firstOpener, paused, focusOnOpen, returnFocusRef, listFocusRef, focusYield]);
+  }, [pageNavigation, paneId, superseded, firstOpener, paused, focusOnOpen, returnFocusRef, listFocusRef]);
   useLayoutEffect(() => {
     // A pointerdown outside the panel is the user choosing a focus destination (often body).
     const onPointerDown = (e: PointerEvent) => { if (!panel.current?.contains(e.target as Node)) focusInside.current = false; };

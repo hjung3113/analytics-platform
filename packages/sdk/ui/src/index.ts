@@ -25,7 +25,7 @@ export { isMacPlatform, shortcutLabel } from './utils/platform';
 export { copyText } from './utils/copyText';
 export { readLocalStorage, writeLocalStorage } from './utils/storage';
 
-export { DetailPanelSlotProvider, useDetailPanelSlot, useDetailPanelSlotHost, useDetailPanelSlotRegistration, type DetailPanelSlotOptions } from './DetailPanelSlot';
+export { DetailPanelSlotProvider, useDetailPanelSlot, useDetailPanelSlotHost } from './DetailPanelSlot';
 export { SurfacePauseScope, useSurfacePaused } from './SurfacePauseScope';
 
 // Layout shells (ADR-0020 — exactly three shells), panel, toolbar, forms, feedback: moved from FeedbackOps (#442, ADR-0046).
