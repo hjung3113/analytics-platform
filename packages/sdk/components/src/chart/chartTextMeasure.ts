@@ -5,6 +5,11 @@ import { chartAxisFontSize } from './chartMarks';
 export type TextMeasurer = (text: string) => number;
 
 const AXIS_LABEL_FONT_WEIGHT = 400;
+const GLYPH_WIDTH = 7;
+const WIDE_GLYPH_WIDTH = 12;
+
+/** The per-glyph estimate (7px Latin, 12px wide): the width where nothing measures, so SSR and jsdom layouts stay as they were. */
+export const estimatedTextWidth: TextMeasurer = text => [...text].reduce((width, ch) => width + (ch.codePointAt(0)! > 255 ? WIDE_GLYPH_WIDTH : GLYPH_WIDTH), 0);
 
 let injected: TextMeasurer | undefined;
 let context: CanvasRenderingContext2D | null | undefined;
@@ -36,4 +41,12 @@ export function chartAxisLabelMeasurer(): TextMeasurer | undefined {
     if (settled) cache.set(key, width);
     return width;
   };
+}
+
+/**
+ * Width of axis label text for one layout (#3638): measured at the axis label font where the browser can, else the estimate. Take one per
+ * layout, so every label of that layout is measured the same way.
+ */
+export function axisLabelWidth(): TextMeasurer {
+  return chartAxisLabelMeasurer() ?? estimatedTextWidth;
 }

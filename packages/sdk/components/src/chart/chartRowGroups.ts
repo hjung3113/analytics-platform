@@ -4,7 +4,7 @@ type RenderItem = Exclude<CustomSeriesOption['renderItem'], undefined | string>;
 type RenderParams = Parameters<RenderItem>[0];
 type RenderApi = Parameters<RenderItem>[1];
 import { chartMarkFontSize } from './chartMarks';
-import { chartAxisLabelMeasurer } from './chartTextMeasure';
+import { axisLabelWidth } from './chartTextMeasure';
 import { labelDatum, labelTooltip } from './chartLabelData';
 import { helperSeriesId } from './helperSeriesId';
 
@@ -17,9 +17,6 @@ export type ChartRowGroups = {
 };
 const LABEL_GAP = 12;
 const ROW_ROOM = 8;
-const GLYPH_WIDTH = 7;
-const WIDE_GLYPH_WIDTH = 12;
-const textWidth = (text: string) => [...text].reduce((width, ch) => width + (ch.codePointAt(0)! > 255 ? WIDE_GLYPH_WIDTH : GLYPH_WIDTH), 0);
 export const rowLabel = (groups: ChartRowGroups | undefined, category: string) => groups?.byCategory.get(category)?.label ?? category;
 export const rowGroup = (groups: ChartRowGroups, category: string) => groups.byCategory.get(category)?.group ?? '';
 export const groupedRowText = (groups: ChartRowGroups | undefined, category: string) => groups ? `${groups.header}: ${rowGroup(groups, category)} · ${rowLabel(groups, category)}` : category;
@@ -47,8 +44,7 @@ export type RowGroupSpace = { chartWidth: number; gridRight: number };
  * has its whole name on hover (`rowLabelSeries`). The gutter never exceeds `chartWidth - gridRight`.
  */
 export function rowGroupLayout(groups: ChartRowGroups, categories: readonly string[], space?: RowGroupSpace) {
-  const measure = chartAxisLabelMeasurer();
-  const widthOf = (text: string) => (measure ? measure(text) : textWidth(text));
+  const widthOf = axisLabelWidth();
   const groupText = Math.max(0, ...categories.map(c => widthOf(rowGroup(groups, c))));
   const rowText = Math.max(0, ...categories.map(c => widthOf(rowLabel(groups, c))));
   let groupTextWidth = groupText;
