@@ -285,11 +285,14 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
       pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />
   </div>;
 });
-function Heatmap({ query, filter, typeId, motionId, verdict, onOpen }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null; onOpen: (module: string, equipment: string) => void }) {
+function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null }) {
   const m = useMessages(S);
   const { lang } = useI18n();
+  const { setPage } = usePlatform();
   const checks = filter.selectionFor(typeId);
   const exclusion = filterExclusion(filter, typeId, null, motionId);
+  // «상세» highlights the equipment–Module row and opens the workspace's equipment drawer with values per Module (#3639).
+  const openCell = (module: string, equipment: string) => setPage({ row: rowLabel(equipment, module), focus: equipment }, { replace: true });
   return <QueryView fill query={query}>{data => {
     const exclusions = hiddenMatrixPopulation({ [typeId]: data }, filter, motionId);
     if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
@@ -297,7 +300,7 @@ function Heatmap({ query, filter, typeId, motionId, verdict, onOpen }: { query: 
     const cells = heatmapValues(data, checks, motionId, verdict, lang);
     return <AnalysisChart chartId="hw-overview-matrix" emptyContent={<EmptyPanelNotice />} title={m('heatmap')} unit={HW_TIME_UNIT[lang]} size="fill" legendPlacement="top" toolsReveal="always"
       spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => motionId ? checks.motionsByModule.get(id)?.includes(motionId) : checks.motionsByModule.has(id)), yLabels: data.equipment, cells,
-        valueFormat: value => formatSeconds(value, lang), onCellClick: onOpen,
+        valueFormat: value => formatSeconds(value, lang), onCellClick: openCell,
       }} />;
   }}</QueryView>;
 }
@@ -603,31 +606,31 @@ function tableSelection(read: ReturnType<ReturnType<typeof useAnalysisSelectionR
 const filteredEquipment = ({ filter, blocked }: ReturnType<typeof tableSelection>) =>
   !blocked && filter.kind === 'filtered' && filter.selection.shape === 'set' ? filter.selection.values : undefined;
 
-type WorkspaceTableFocus = { local: boolean; onAddressFocus: (equipment: string) => void };
-
-function WorkspaceTable({ selection, local, onAddressFocus }: WorkspaceTableFocus & { selection: ReturnType<typeof tableSelection> }) {
+function WorkspaceTable({ selection, local }: { selection: ReturnType<typeof tableSelection>; local: boolean }) {
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { problem, blocked, filter, highlightedRowIds } = selection;
   return <>
     {problem && <div role="alert"><StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace(problem)} /></div>}
     {!blocked && (filter.kind === 'waiting' ? <LoadingBlock /> :
-      <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} onAddressFocus={onAddressFocus} />)}
+      <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} addressFocusOwner="workspace" />)}
   </>;
 }
 
-function HeldWorkspaceTable({ inputs, unread, source, ...focus }: WorkspaceTableFocus & {
+function HeldWorkspaceTable({ inputs, unread, source, local }: {
   inputs: readonly PanelInstanceInput[];
   unread: boolean;
   source: TableSelectionSource;
+  local: boolean;
 }) {
   const read = useAnalysisSelectionReader(panelDeclarations.table.id)(inputs);
-  return <WorkspaceTable selection={tableSelection(read, source, { unread, inputs })} {...focus} />;
+  return <WorkspaceTable selection={tableSelection(read, source, { unread, inputs })} local={local} />;
 }
 
-function HeldTablePanel({ instance, instances, ...table }: WorkspaceTableFocus & {
+function HeldTablePanel({ instance, instances, ...table }: {
   instance: PanelInstance;
   instances: readonly PanelInstance[];
   source: TableSelectionSource;
+  local: boolean;
 }) {
   const { held, unread } = useMemo(() => heldOf(instance, instances), [instance, instances]);
   return <HeldAnalysisSelections held={held}><HeldWorkspaceTable {...table} inputs={instance.inputs} unread={unread} /></HeldAnalysisSelections>;
@@ -785,8 +788,6 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     if (trend && step !== 4) setReveal(current => ({ panelId: 'trend', seq: (current?.seq ?? 0) + 1 }));
   }, [trend, step]);
   const { pageParam, pageParams, setPage, toast, can } = usePlatform();
-  const [focusSource, setFocusSource] = useState<{ slot: string; equipment: string } | null>(null);
-  if (focusSource && pageParam('focus') !== focusSource.equipment) setFocusSource(null);
   const { scopeId } = useQueryContext();
   const { added, extras, automatic, extraPanels, dayPanel, followingTable } = publisher.work;
   // «붙잡기» (#2862): each held table reads its own values (R C4); a chart a held value came from stays while it holds (R C7).
@@ -910,8 +911,6 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           savedPanels.forgetPin(item.id);
           pins.unpin(item.id);
         }
-        // Fold the detail close into any address entry written by the panel removal.
-        if (focusSource?.slot === id) setPage({ focus: null }, { replace: true });
       });
       if (instance?.source.kind === 'chart') {
         const { config } = instance.source;
@@ -943,11 +942,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
             const input = projectQueryInputs(panelDeclarations.heatmap, panelContext);
             const display = projectDisplayInputs(panelDeclarations.heatmap, panelContext);
             const query = input.moduleType ? queries[input.moduleType] : undefined;
-            return input.moduleType && query ? <Heatmap query={query} filter={filter} typeId={input.moduleType} motionId={display.drillMotion} verdict={display.verdict}
-              onOpen={(module, equipment) => {
-                setFocusSource({ slot: id, equipment });
-                setPage({ row: rowLabel(equipment, module), focus: equipment }, { replace: true });
-              }} />
+            return input.moduleType && query ? <Heatmap query={query} filter={filter} typeId={input.moduleType} motionId={display.drillMotion} verdict={display.verdict} />
               : <PanelNotice title={tx(P.noTypeData)} />;
           }
           case 'trend': {
@@ -970,13 +965,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
             return <SelectionSourceBars {...props} onOpenTrend={onOpenTrend} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions instanceId={sourceSlot === id ? sourceId : undefined} />;
           }
           case 'table': {
-            const onAddressFocus = (equipment: string) => {
-              setFocusSource({ slot: id, equipment });
-              setPage({ focus: equipment });
-            };
-            if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} onAddressFocus={onAddressFocus} />;
+            if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} />;
             const selection = followingTables[tableIndex]?.selection;
-            return selection ? <WorkspaceTable selection={selection} local={secondTable} onAddressFocus={onAddressFocus} /> : <PanelNotice title={tx(P.noPanelInput)} />;
+            return selection ? <WorkspaceTable selection={selection} local={secondTable} /> : <PanelNotice title={tx(P.noPanelInput)} />;
           }
           case 'donut': {
             const data = matrixData(projectQueryInputs(panelDeclarations.donut, panelContext));
