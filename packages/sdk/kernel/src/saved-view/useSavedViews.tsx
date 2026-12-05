@@ -12,9 +12,9 @@ import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, ove
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome } from './useSavedViewPanels';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks } from './table-slots';
-import { emptyEntryDecision, type EntryKey } from './entry-decision';
+import { emptyEntryDecision, sameSelectionKey, type EntryKey, type SelectionKey } from './entry-decision';
 import { judgeSelection, type SelectionState } from './selection-judgement';
-import type { EntryIO, EntryRunner } from './entry-runner';
+import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
 
 /** `held` awaits the leave decision; `cancelled` was superseded. Both are silent and preserve the current selection. */
 export type SelectOutcome = { ok: true; unsupported: readonly Unsupported[]; /** Context keys, and held-set panel input keys (#2862), a view saved in another Scope did not apply here (#2175); each key once. */ excludedByScope: readonly string[] } | { ok: false; reason: RestoreFailure | 'unavailable' | 'denied' | 'held' | 'cancelled' };
@@ -341,37 +341,31 @@ function useSavedViewController(
   const judgementState = useRef<SelectionState>({ entry: null, scope: currentScope, traversal: { kind: 'none' } });
   const [rearmed, setRearmed] = useState(0);
   const retries = useRef<{ entry: object; n: number }>({ entry: entryGen, n: 0 });
-  const heldRequest = useRef<ReturnType<NonNullable<typeof guard>['getRequest']>>(null);
-  const pendingLeave = useSyncExternalStore(mode === 'owner' && guard ? guard.subscribe : NOOP_SUBSCRIBE, guard?.getRequest ?? NO_LEAVE_REQUEST);
-  useEffect(() => {
-    if (entryKey) entry?.send({ type: 'guard-changed', key: entryKey, request: pendingLeave });
-  }, [entry, entryKey, gen, pendingLeave]);
-  const [arrivingSelection, setArrivingSelection] = useState<{ gen: object; mine: number; href: string; entry: SavedViewEntry; accept?: () => void } | null>(null);
+  const [localEntry] = useState(() => entry ?? createEntryRunner(() => 0));
+  const selectionRunner = entry ?? localEntry;
+  const selectionPhase = useSyncExternalStore(selectionRunner.subscribe, selectionRunner.selection);
+  const pendingLeave = useSyncExternalStore(enabled && guard ? guard.subscribe : NOOP_SUBSCRIBE, guard?.getRequest ?? NO_LEAVE_REQUEST);
   const alive = useRef(true);
   useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      entry?.send({ type: 'suspend' });
+      selectionRunner.send({ type: 'suspend' });
     };
-  }, [entry]);
+  }, [selectionRunner]);
   const stale = (at: object) => !alive.current || live.current.gen !== at;
   const clearSelection = useCallback(() => {
     intent.current += 1;
     deliverSelection({ kind: 'clear' });
   }, [deliverSelection]);
 
-  // The guard's replay runs before the address commits. Select only once that exact applied state has arrived.
   useEffect(() => {
-    if (!arrivingSelection) return;
-    const arrival = arrivingSelection;
-    setArrivingSelection(null);
-    if (arrival.gen !== gen || arrival.mine !== intent.current || !alive.current) return;
-    if (host.pathname + buildQuery(host.global, host.page, host.extras) !== arrival.href) return;
-    setFresh({ gen, entry: arrival.entry });
-    deliverSelection({ kind: 'select', id: arrival.entry.view.id });
-    arrival.accept?.();
-  }, [arrivingSelection, gen, host.pathname, host.global, host.page, host.extras, deliverSelection]);
+    if (selectionPhase.kind !== 'held') return;
+    selectionRunner.send({
+      type: 'selection-observed', request: pendingLeave,
+      arrival: { generation: gen, intent: intent.current, address: host.pathname + buildQuery(host.global, host.page, host.extras), revision: null },
+    });
+  }, [selectionRunner, selectionPhase, pendingLeave, gen, host.pathname, host.global, host.page, host.extras]);
 
   const currentRevision = app?.internal.currentRevision;
   const apply = useCallback(async (id: string, source: 'selected' | 'default', fromSidebar?: MyMenuPick): Promise<SelectOutcome> => {
@@ -380,13 +374,22 @@ function useSavedViewController(
     const mine = ++intent.current;
     const decision = live.current.entryKey;
     const ownsDecision = entry !== undefined && decision !== null && entry.claim(decision, at, mine);
-    if (heldRequest.current && guard?.getRequest() === heldRequest.current) guard.dropRequest();
-    heldRequest.current = null;
-    const startUrl = live.current.host.appliedUrl;
-    const ordinaryAddressIsCurrent = () => (fromSidebar?.isCurrent() ?? true) && !stale(at) && (fromSidebar !== undefined || live.current.host.appliedUrl === startUrl) && (mode !== 'owner' || currentRevision?.() === revision);
+    selectionRunner.startSelection(guard);
+    const restoreKey: SelectionKey = {
+      generation: at, intent: mine, address: fromSidebar ? null : live.current.host.appliedUrl, revision: mode === 'owner' ? revision : null,
+    };
+    const currentKey = (action: number): SelectionKey | null => {
+      if (!alive.current || (fromSidebar && !fromSidebar.isCurrent())) return null;
+      return {
+        generation: live.current.gen, intent: action, address: fromSidebar ? null : live.current.host.appliedUrl,
+        revision: mode === 'owner' ? currentRevision?.() ?? null : null,
+      };
+    };
     const restoresEntry = () => ownsDecision && entry.owns(decision, mine);
-    const stillCurrent = () => ownsDecision && source === 'default' ? restoresEntry()
-      : ordinaryAddressIsCurrent() && (!ownsDecision || restoresEntry()) && intent.current === mine;
+    const stillCurrent = () => {
+      if (ownsDecision && source === 'default') return restoresEntry();
+      return sameSelectionKey(restoreKey, currentKey(intent.current)) && (!ownsDecision || restoresEntry());
+    };
     const settle = () => {
       if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'none' });
     };
@@ -400,7 +403,7 @@ function useSavedViewController(
     try { found = await store.get(id); } catch { found = null; }
     if (!stillCurrent()) {
       // A pick superseded by a selection-only action can still leave this entry bare.
-      if (source === 'selected' && ordinaryAddressIsCurrent() && restoresEntry()) unchanged();
+      if (source === 'selected' && sameSelectionKey(restoreKey, currentKey(mine)) && restoresEntry()) unchanged();
       // Only a default that nobody replaced (no newer intent) and that is still on screen is retried; the restore rule refuses it if the address now carries explicit Context.
       if (mode === 'legacy' && source === 'default' && alive.current && intent.current === mine) {
         if (retries.current.entry !== entryGen) retries.current = { entry: entryGen, n: 0 };
@@ -424,38 +427,36 @@ function useSavedViewController(
     // With no hidden pair the address is the whole state; with some, only the full rebuilt query can equal the target.
     const sameAddress = (current.appliedUrl === current.url && result.href === current.url) || result.href === current.pathname + buildQuery(current.global, current.page, current.extras);
     const applySlots = () => deliverSelection({ kind: 'apply', view, source, scopeId: current.global.scopeId });
+    const confirmSelection = () => {
+      setFresh({ gen: at, entry: found });
+      deliverSelection({ kind: 'select', id });
+      fromSidebar?.accept?.();
+    };
     if (sameAddress) applySlots();
     if (!sameAddress && ownsDecision && source === 'default') {
       const writer = live.current.materialize;
       if (!writer || !entry.send({ type: 'view-ready', key: decision, intent: mine, href: result.href }, undefined, { materialize: writer, deliver: applySlots })) return fail('unavailable');
     } else if (!sameAddress) {
-      const before = guard?.getRequest();
-      let held = false;
-      const moved = current.navigate(result.href, { replace: source === 'default', run: () => {
-        if (!stillCurrent()) return false;
-        applySlots();
-        if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'view' });
-        // The arrived address is rebuilt as the visible pairs, then the hidden ones (ADR-0105); the expected one must be in that order too.
-        if (held) setArrivingSelection({ gen: at, mine, href: arrivalHref(result.next, current), entry: found, accept: fromSidebar?.accept });
-        return true;
-      } });
-      if (!moved) {
-        const request = guard?.getRequest();
-        if (request) {
-          held = true;
-          if (request !== before) heldRequest.current = request;
-          if (ownsDecision) entry.send({ type: 'guard-held', key: decision, intent: mine, request });
-          return { ok: false, reason: 'held' };
-        }
-        return fail('unavailable');
-      }
+      const outcome = selectionRunner.navigateSelection({
+        guard, isCurrent: stillCurrent,
+        navigate: run => current.navigate(result.href, { replace: source === 'default', run }),
+        work: {
+          arrival: { generation: at, intent: mine, address: arrivalHref(result.next, current), revision: null },
+          entry: ownsDecision ? { key: decision, intent: mine } : null,
+          write: () => {
+            applySlots();
+            if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'view' });
+          },
+          select: confirmSelection,
+        },
+      });
+      if (outcome === 'held') return { ok: false, reason: 'held' };
+      if (outcome === 'refused') return fail('unavailable');
     }
-    setFresh({ gen: at, entry: found });
-    deliverSelection({ kind: 'select', id });
-    fromSidebar?.accept?.();
+    confirmSelection();
     if (sameAddress) { if (fromSidebar && ownsDecision) settle(); else unchanged(); }
     return { ok: true, unsupported: result.unsupported, excludedByScope: result.excludedByScope };
-  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, mode, currentRevision, revision, entry]);
+  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, mode, currentRevision, revision, entry, selectionRunner]);
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();

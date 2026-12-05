@@ -70,19 +70,41 @@ export function classifyArrival(previous: ArrivalState, input: ArrivalInput): { 
 type Work =
   | { kind: 'idle' }
   | { kind: 'default-id'; read: object }
-  | { kind: 'view'; intent: number }
-  | { kind: 'guard'; intent: number; request: LeaveRequest };
+  | { kind: 'view'; intent: number };
 type Outcome = 'view' | 'none' | 'expired';
 type Phase =
   | { kind: 'none' }
   | { kind: 'waiting'; budget: 'unstarted' | 'running'; generation: object | null; work: Work }
   | { kind: 'done'; outcome: Outcome };
+export type SelectionKey = {
+  generation: object;
+  intent: number;
+  address: string | null;
+  revision: number | null;
+};
+export function sameSelectionKey(a: SelectionKey, b: SelectionKey | null): boolean {
+  return b !== null && a.generation === b.generation && a.intent === b.intent
+    && a.address === b.address && a.revision === b.revision;
+}
+export type SelectionWrite = {
+  arrival: SelectionKey;
+  entry: { key: EntryKey; intent: number } | null;
+  write: () => void;
+  select: () => void;
+};
+type SelectionPhase =
+  | { kind: 'idle' }
+  | { kind: 'held'; stage: 'confirmation'; request: LeaveRequest; owned: boolean; work: SelectionWrite }
+  | { kind: 'held'; stage: 'arrival'; work: SelectionWrite };
+const idleSelection: SelectionPhase = { kind: 'idle' };
+
 export type EntryDecision = {
   key: EntryKey | null;
   phase: Phase;
   content: 'loading' | 'ready';
+  selection: SelectionPhase;
 };
-export const emptyEntryDecision: EntryDecision = { key: null, phase: { kind: 'none' }, content: 'ready' };
+export const emptyEntryDecision: EntryDecision = { key: null, phase: { kind: 'none' }, content: 'ready', selection: idleSelection };
 
 type KeyedEvent =
   | { type: 'prepare'; generation: object; support: 'waiting' | 'unavailable' | 'shared' | 'read'; read: object }
@@ -91,13 +113,18 @@ type KeyedEvent =
   | { type: 'restore-released'; intent: number }
   | { type: 'view-ready'; intent: number; href: string }
   | { type: 'write'; intent: number; outcome: 'view' | 'none'; delivery?: 'slots' }
-  | { type: 'guard-held'; intent: number; request: LeaveRequest }
-  | { type: 'guard-changed'; request: LeaveRequest | null }
   | { type: 'deadline' };
+type SelectionEvent =
+  | { type: 'selection-started' }
+  | { type: 'guard-held'; request: LeaveRequest; owned: boolean; work: SelectionWrite }
+  | { type: 'guard-confirmed'; work: SelectionWrite }
+  | { type: 'selection-observed'; request: LeaveRequest | null; arrival: SelectionKey };
+
 export type EntryEvent =
   | { type: 'activate'; key: EntryKey | null; generation: object | null }
   | { type: 'suspend' }
   | { type: 'content'; content: EntryDecision['content'] }
+  | SelectionEvent
   | (KeyedEvent & { key: EntryKey });
 
 export type EntryCommand =
@@ -105,7 +132,9 @@ export type EntryCommand =
   | { type: 'read-default'; key: EntryKey; read: object; source: 'shared' | 'standalone' }
   | { type: 'read-view'; key: EntryKey; id: string }
   | { type: 'replace-address'; key: EntryKey; intent: number; href: string }
-  | { type: 'deliver-slots'; key: EntryKey };
+  | { type: 'deliver-slots'; key: EntryKey }
+  | { type: 'drop-guard'; request: LeaveRequest }
+  | { type: 'write-held' | 'select-held'; work: SelectionWrite };
 
 type Transition = { state: EntryDecision; commands: readonly EntryCommand[] };
 const idle: Work = { kind: 'idle' };
@@ -134,13 +163,41 @@ export function decideEntry(state: EntryDecision, event: EntryEvent): Transition
     return { state: { ...state, content: event.content }, commands: [] };
   }
   if (event.type === 'activate') return activate(state, event.key, event.generation);
-  if (event.type === 'suspend') {
-    const { key, phase } = state;
-    if (key === null || phase.kind !== 'waiting') return unchanged;
-    return {
-      state: { ...state, phase: { ...phase, budget: 'unstarted', work: idle } },
-      commands: [{ type: 'clear-deadline', key }],
-    };
+  const { selection } = state;
+  switch (event.type) {
+    case 'selection-started': {
+      if (selection.kind === 'idle') return unchanged;
+      const commands: EntryCommand[] = [];
+      if (selection.stage === 'confirmation' && selection.owned) commands.push({ type: 'drop-guard', request: selection.request });
+      return { state: { ...state, selection: idleSelection }, commands };
+    }
+    case 'guard-held':
+      return { state: { ...state, selection: { kind: 'held', stage: 'confirmation', request: event.request, owned: event.owned, work: event.work } }, commands: [] };
+    case 'guard-confirmed':
+      if (selection.kind !== 'held' || selection.stage !== 'confirmation' || selection.work !== event.work) return unchanged;
+      return {
+        state: { ...state, selection: { kind: 'held', stage: 'arrival', work: selection.work } },
+        commands: [{ type: 'write-held', work: selection.work }],
+      };
+    case 'selection-observed': {
+      if (selection.kind === 'idle') return unchanged;
+      const next = { ...state, selection: idleSelection };
+      const { work } = selection;
+      if (selection.stage === 'arrival') {
+        return { state: next, commands: sameSelectionKey(work.arrival, event.arrival) ? [{ type: 'select-held', work }] : [] };
+      }
+      if (selection.request === event.request) return unchanged;
+      return work.entry ? decideEntry(next, { type: 'restore-released', ...work.entry }) : { state: next, commands: [] };
+    }
+    case 'suspend': {
+      const next = selection.kind === 'idle' ? state : { ...state, selection: idleSelection };
+      const { key, phase } = state;
+      if (key === null || phase.kind !== 'waiting') return { state: next, commands: [] };
+      return {
+        state: { ...next, phase: { ...phase, budget: 'unstarted', work: idle } },
+        commands: [{ type: 'clear-deadline', key }],
+      };
+    }
   }
   const { key } = event;
   if (key !== state.key) return unchanged;
@@ -152,7 +209,7 @@ export function decideEntry(state: EntryDecision, event: EntryEvent): Transition
     if (outcome === 'expired') commands.push({ type: 'toast', key });
     return { state: { ...state, phase: { kind: 'done', outcome } }, commands };
   };
-  const ownsRestore = (intent: number) => (phase.work.kind === 'view' || phase.work.kind === 'guard') && phase.work.intent === intent;
+  const ownsRestore = (intent: number) => phase.work.kind === 'view' && phase.work.intent === intent;
   switch (event.type) {
     case 'prepare': {
       if (phase.generation !== event.generation) return unchanged;
@@ -183,10 +240,6 @@ export function decideEntry(state: EntryDecision, event: EntryEvent): Transition
       return wait({ kind: 'view', intent: event.intent });
     case 'restore-released':
       return ownsRestore(event.intent) ? wait(idle) : unchanged;
-    case 'guard-held':
-      return ownsRestore(event.intent) ? wait({ kind: 'guard', intent: event.intent, request: event.request }) : unchanged;
-    case 'guard-changed':
-      return phase.work.kind === 'guard' && phase.work.request !== event.request ? wait(idle) : unchanged;
     case 'view-ready':
       if (!ownsRestore(event.intent)) return unchanged;
       return { state, commands: [{ type: 'replace-address', key, intent: event.intent, href: event.href }] };

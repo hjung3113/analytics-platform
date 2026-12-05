@@ -1,4 +1,5 @@
-import { decideEntry, emptyEntryDecision, entrySettled, type EntryEvent, type EntryKey } from './entry-decision';
+import { decideEntry, emptyEntryDecision, entrySettled, type EntryEvent, type EntryKey, type SelectionWrite } from './entry-decision';
+import type { NavigationGuard } from '../platform/navigationGuard';
 
 const AUTO_APPLY_DEFAULT_WAIT_MS = 3000;
 
@@ -7,6 +8,14 @@ export type EntryIO = {
   readDefault: (source: 'shared' | 'standalone', answer: (id: string | null) => void) => void;
   readView: (key: EntryKey, id: string) => void;
 };
+type SelectionNavigation = {
+  guard: NavigationGuard | undefined;
+  navigate: (run: () => boolean) => boolean;
+  isCurrent: () => boolean;
+  work: SelectionWrite;
+};
+type SelectionNavigationOutcome = 'moved' | 'held' | 'refused';
+
 type EntryWrite = { materialize: (href: string) => boolean; deliver?: () => void };
 
 export function createEntryRunner(currentRevision: () => number) {
@@ -15,12 +24,22 @@ export function createEntryRunner(currentRevision: () => number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
 
-  function send(event: EntryEvent, io?: EntryIO, write?: EntryWrite): boolean {
+  function send(event: EntryEvent, io?: EntryIO, write?: EntryWrite, guard?: NavigationGuard): boolean {
     const next = decideEntry(state, event);
     const changed = next.state !== state;
     state = next.state;
     let written = false;
     for (const command of next.commands) {
+      if (command.type === 'drop-guard') {
+        if (guard?.getRequest() === command.request) guard.dropRequest();
+        continue;
+      }
+      if ('work' in command) {
+        if (command.type === 'write-held') command.work.write();
+        else command.work.select();
+        written = true;
+        continue;
+      }
       const { key } = command;
       switch (command.type) {
         case 'start-deadline':
@@ -49,11 +68,32 @@ export function createEntryRunner(currentRevision: () => number) {
   function owns(key: EntryKey, intent: number): boolean {
     if (state.key !== key || readRevision() !== key.revision || state.phase.kind !== 'waiting') return false;
     const { work } = state.phase;
-    return (work.kind === 'view' || work.kind === 'guard') && work.intent === intent;
+    return work.kind === 'view' && work.intent === intent;
+  }
+
+  function navigateSelection({ guard, navigate, isCurrent, work }: SelectionNavigation): SelectionNavigationOutcome {
+    const before = guard?.getRequest();
+    let starting = true;
+    const moved = navigate(() => {
+      if (!isCurrent()) return false;
+      // Guard replay must own the held work. The initial navigation has no hold yet.
+      if (!starting) return send({ type: 'guard-confirmed', work });
+      work.write();
+      return true;
+    });
+    starting = false;
+    if (moved) return 'moved';
+    const request = guard?.getRequest();
+    if (!request) return 'refused';
+    send({ type: 'guard-held', request, owned: request !== before, work });
+    return 'held';
   }
 
   return {
     get: () => state,
+    selection: () => state.selection,
+    startSelection: (guard: NavigationGuard | undefined) => send({ type: 'selection-started' }, undefined, undefined, guard),
+    navigateSelection,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     settled: () => entrySettled(state),
     send,
