@@ -67,6 +67,14 @@ describe('contract error copy (#304)', () => {
     expect(action?.en).toContain('Trace ID');
   });
 
+  it.each([
+    'contract_violation: assessments [] ≠ declared [collection]',
+    'invalid_response',
+    'invalid_envelope',
+  ])('gives the unverified-reply cause to %s and keeps it the general error (#3640 U04)', message => {
+    expect(errorGuidance(message)).toEqual({ code: null, cause: 'contractViolationCause', action: 'contractViolationAction', label: 'sharedOutcomeError', blocked: false });
+  });
+
   it('says a malformed response could not be read, not that the server sent nothing, and names the next step (#3640 U04)', () => {
     const entry = (key: string) => userFacingEntries().find(item => item.key === key);
     const guide = errorGuidance('contract_violation: assessments [] ≠ declared [collection]');
@@ -77,5 +85,8 @@ describe('contract error copy (#304)', () => {
     expect(entry(guide.action)?.ko).toContain('조회 조건');
     expect(entry(guide.action)?.ko).toContain('추적 번호');
     expect(entry(guide.action)?.en).toContain('Trace ID');
+    // A grouped banner has no trace number below it: the action names no place (review C2).
+    expect(entry(guide.action)?.ko).not.toContain('아래');
+    expect(entry(guide.action)?.en).not.toContain('below');
   });
 });
