@@ -25,6 +25,7 @@ export type ColumnGroupModel = ReturnType<typeof columnGroupModel>;
 
 type LayoutInput<T> = {
   tablePresent: boolean;
+  preferenceKey: string;
   table: Table<T>;
   model: ColumnGroupModel;
   /** Widths the user dragged; such a column never takes fill width. */
@@ -38,7 +39,7 @@ type LayoutInput<T> = {
  * Column layout of the displayed columns (#2418, #1166): fill shares, declared group widths, pin offsets, group edges and the
  * clip box that pans a width group. The table body only reads the result.
  */
-export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, columnDividers, tablePresent }: LayoutInput<T>) {
+export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, columnDividers, tablePresent, preferenceKey }: LayoutInput<T>) {
   const { paths, hasColumnGroups, groupWidth, inWidthGroup } = model;
   // Fill (#1166): a table narrower than its scrollport hands the leftover width to the columns nobody fixed — not the checkbox/action
   // columns, not left-pinned columns (their offsets are sums of widths) and not columns the user resized. Proportional to base width;
@@ -70,7 +71,7 @@ export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, column
   const pan = useColumnGroupPan(displayedUnits(displayedColumns, displayedPath).flatMap(unit => {
     const width = unit.kind === 'group' ? groupWidth(unit.id) : undefined;
     return unit.kind === 'group' && width !== undefined ? [{ id: unit.id, width, widths: unit.leaves.map(widthOf) }] : [];
-  }), tablePresent);
+  }), tablePresent, preferenceKey);
   const displayedSize = (columns: readonly Column<T>[]) => displayedWidth(columns, displayedPath, widthOf, groupWidth);
   const leftOffset = (column: Column<T>) => {
     const group = paths.get(column.id)?.[0];
@@ -105,7 +106,7 @@ export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, column
       const background = row.body ? cn('bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected', row.active && 'bg-surface-row-selected') : 'bg-surface-sunken';
       const beforeBackground = row.body ? cn(row.active ? 'before:to-surface-row-selected' : 'before:to-surface-card', 'group-hover:before:to-surface-row-hover group-aria-selected:before:to-surface-row-selected') : 'before:to-surface-sunken';
       const afterBackground = row.body ? cn(row.active ? 'after:to-surface-row-selected' : 'after:to-surface-card', 'group-hover:after:to-surface-row-hover group-aria-selected:after:to-surface-row-selected') : 'after:to-surface-sunken';
-      return <div key={unit.id} role="none" data-column-group-clip data-group-id={unit.id} data-pan-left={edge.left} data-pan-right={edge.right}
+      return <div key={unit.id} ref={pan.handleRef} role="none" data-column-group-clip data-group-id={unit.id} data-pan-left={edge.left} data-pan-right={edge.right}
         className={cn(background, groupEdgeIds.has(first.id) && GROUP_EDGE, group.max > 0 && 'cursor-grab group-data-[column-group-panning=true]/pan-table:cursor-grabbing', edge.left && cn(FADE_BASE, 'before:left-0 before:z-[3] before:bg-linear-to-l', beforeBackground), edge.right && cn('after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:z-[3] after:w-5 after:from-transparent after:bg-linear-to-r after:content-[""]', afterBackground))}
         // eslint-disable-next-line shadcn/no-inline-styles -- declared group width, pin offset and clip behavior come from runtime layout
         style={{ width, overflow: 'clip', flexShrink: 0, touchAction: 'pan-y', position: first.getIsPinned() === 'left' ? 'sticky' : 'relative', left: first.getIsPinned() === 'left' ? leftOffset(first) : undefined, zIndex: first.getIsPinned() ? 2 : undefined }}>

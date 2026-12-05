@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useTableHandleDrag } from './useTableHandleDrag';
 import { clampGroupPan, groupPanKey, groupPanMax, revealGroupCell, snapGroupPan } from './columnGroupPan';
 
 export type PanGroup = { id: string; width: number; widths: number[] };
@@ -13,8 +14,9 @@ const NO_PAN_START = '[data-column-resizer], input, textarea, select, [contented
 const edgesAt = (offset: number, max: number): Edges => ({ left: offset > 0, right: offset < max });
 
 /** One table listener set; pointer frames mutate only a table CSS variable, with state committed at release. */
-export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean) {
+export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, preferenceKey: string) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const { start, stop, handleRef } = useTableHandleDrag(preferenceKey);
   // Value identity prevents listener teardown during edge-only renders and data reloads.
   const signature = JSON.stringify(input);
   const groups = useMemo(() => new Map((JSON.parse(signature) as PanGroup[]).map(group => {
@@ -44,7 +46,8 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean) {
 
   useLayoutEffect(() => {
     const node = ref.current;
-    if (!tablePresent || !node || groups.size === 0) return;
+    const ownerWindow = node?.ownerDocument.defaultView;
+    if (!tablePresent || !node || !ownerWindow || groups.size === 0) return;
     let gesture: Gesture = { kind: 'idle' };
     let frame: number | null = null;
     let removeClick: (() => void) | undefined;
@@ -78,7 +81,25 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean) {
       if (gesture.kind !== 'idle' || event.button !== 0 || event.isPrimary === false || !(event.target instanceof Element) || event.target.closest(NO_PAN_START)) return;
       const hit = groupAt(event.target);
       if (!hit || hit.group.max === 0) return;
+      start(hit.box, () => {
+        const ended = gesture;
+        gesture = { kind: 'idle' };
+        ownerWindow.removeEventListener('pointermove', move);
+        ownerWindow.removeEventListener('pointerup', finish);
+        ownerWindow.removeEventListener('pointercancel', finish);
+        node.removeEventListener('lostpointercapture', finish);
+        if (frame !== null) { ownerWindow.cancelAnimationFrame(frame); frame = null; }
+        node.classList.remove('select-none', 'cursor-grabbing');
+        delete node.dataset.columnGroupPanning;
+        if (ended.kind === 'idle') return;
+        if (node.hasPointerCapture?.(ended.pointerId)) node.releasePointerCapture(ended.pointerId);
+        if (ended.kind === 'panning') commit(hit.group, live.current[ended.id] ?? ended.startOffset);
+      });
       gesture = { kind: 'armed', id: hit.group.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startOffset: live.current[hit.group.id] ?? 0, offset: live.current[hit.group.id] ?? 0 };
+      ownerWindow.addEventListener('pointermove', move, { passive: false });
+      ownerWindow.addEventListener('pointerup', finish);
+      ownerWindow.addEventListener('pointercancel', finish);
+      node.addEventListener('lostpointercapture', finish);
     };
     const move = (event: PointerEvent) => {
       if (gesture.kind === 'idle' || event.pointerId !== gesture.pointerId) return;
@@ -95,7 +116,7 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean) {
       const group = groups.get(gesture.id)!;
       gesture.offset = clampGroupPan(gesture.startOffset - dx, group.content, group.width);
       updateEdges(group, gesture.offset);
-      if (frame === null) frame = requestAnimationFrame(() => {
+      if (frame === null) frame = ownerWindow.requestAnimationFrame(() => {
         frame = null;
         if (gesture.kind === 'panning') paint(group, gesture.offset);
       });
@@ -103,15 +124,12 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean) {
     const finish = (event: PointerEvent) => {
       if (gesture.kind === 'idle' || event.pointerId !== gesture.pointerId) return;
       const ended = gesture;
-      gesture = { kind: 'idle' };
-      if (frame !== null) { cancelAnimationFrame(frame); frame = null; }
-      node.classList.remove('select-none', 'cursor-grabbing');
-      delete node.dataset.columnGroupPanning;
-      if (node.hasPointerCapture?.(ended.pointerId)) node.releasePointerCapture(ended.pointerId);
-      if (ended.kind !== 'panning') return;
-      const group = groups.get(ended.id)!;
-      commit(group, snapGroupPan(ended.offset, group.widths, group.width));
-      if (event.type !== 'pointerup') return;
+      if (ended.kind === 'panning') {
+        const group = groups.get(ended.id)!;
+        paint(group, snapGroupPan(ended.offset, group.widths, group.width));
+      }
+      stop();
+      if (ended.kind !== 'panning' || event.type !== 'pointerup') return;
       removeClick?.();
       if (clickTimer !== undefined) clearTimeout(clickTimer);
       // Native click follows pointerup in the same task. Always expire, including release outside the table.
@@ -149,32 +167,20 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean) {
       commit(hit.group, revealGroupCell(current, start, start + rect.width, hit.group.content, hit.group.width));
     };
     node.addEventListener('pointerdown', down);
-    window.addEventListener('pointermove', move, { passive: false });
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
-    node.addEventListener('lostpointercapture', finish);
     node.addEventListener('dragstart', dragStart);
     node.addEventListener('wheel', wheel, { passive: false });
     node.addEventListener('keydown', key);
     node.addEventListener('focusin', focus);
     return () => {
-      if (frame !== null) cancelAnimationFrame(frame);
+      stop();
       if (clickTimer !== undefined) clearTimeout(clickTimer);
       removeClick?.();
-      const ended = gesture; gesture = { kind: 'idle' };
-      if (ended.kind !== 'idle' && node.hasPointerCapture?.(ended.pointerId)) node.releasePointerCapture(ended.pointerId);
-      node.classList.remove('select-none', 'cursor-grabbing');
-      delete node.dataset.columnGroupPanning;
       node.removeEventListener('pointerdown', down);
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-      node.removeEventListener('lostpointercapture', finish);
       node.removeEventListener('dragstart', dragStart);
       node.removeEventListener('wheel', wheel);
       node.removeEventListener('keydown', key);
       node.removeEventListener('focusin', focus);
     };
-  }, [tablePresent, groups]);
-  return { ref, groups, edges };
+  }, [tablePresent, groups, start, stop]);
+  return { ref, handleRef, groups, edges };
 }

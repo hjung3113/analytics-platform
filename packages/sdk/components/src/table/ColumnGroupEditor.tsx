@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ArrowLeft, MoreHorizontal } from 'lucide-react';
 import { useMessages, usePlatform, useQueryContext } from '@ap/kernel';
 import { Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, useImeEnterGuard } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { MAX_GROUP_LABEL_LENGTH, MIN_GROUP_WIDTH, validGroupName } from './columnGroups';
+import { useTableHandleDrag } from './useTableHandleDrag';
 import { MAX_GROUP_MEMBERS, MAX_GROUP_ID_LENGTH } from '@ap/contracts';
 
 type Draft = { kind: 'idle' } | { kind: 'choose'; id?: string; name: string; members: string[] } | { kind: 'rename'; id: string; name: string };
@@ -95,30 +96,44 @@ export function ColumnGroupRowMenu({ triggerId, name, onRename, onMembers, onUng
 
 const RESIZE_KEY_STEP = 20;
 /** Lives with the table, outside clip boxes which may remount when the first width is set. */
-export function useColumnGroupResize(identity: string, widthScale: number, onWidth: (id: string, width: number | undefined) => void) {
+export function useColumnGroupResize(preferenceKey: string, identity: string, widthScale: number, onWidth: (id: string, width: number | undefined) => void) {
   const { session } = usePlatform();
   const { scopeId } = useQueryContext();
-  const cleanup = useRef<(() => void) | null>(null);
+  const drag = useTableHandleDrag(preferenceKey);
+  const { active, stop } = drag;
   const focus = useRef<string | null>(null);
   useLayoutEffect(() => {
+    // Adding the first width wraps the header in a clip. The same control id is still present.
+    const handle = active.current?.handle;
+    if (handle && !handle.isConnected && !handle.ownerDocument.getElementById(handle.id)) stop();
     if (focus.current === null) return;
     document.getElementById(focus.current)?.focus();
     focus.current = null;
   });
-  useEffect(() => () => { cleanup.current?.(); cleanup.current = null; }, [identity, session, scopeId]);
+  useLayoutEffect(() => stop, [identity, session, scopeId, stop]);
   const start = (event: ReactPointerEvent<HTMLElement>, id: string, initialWidth: number) => {
     if (event.button !== 0) return;
     event.preventDefault(); event.stopPropagation();
-    cleanup.current?.();
+    const handle = event.currentTarget;
+    const ownerWindow = handle.ownerDocument.defaultView;
+    if (!ownerWindow) return;
     const startX = event.clientX;
     const pointerId = event.pointerId;
     const move = (next: PointerEvent) => {
       if (next.pointerId !== pointerId) return;
       onWidth(id, Math.max(MIN_GROUP_WIDTH, (initialWidth + next.clientX - startX) / widthScale));
     };
-    const end = (next: PointerEvent) => { if (next.pointerId === pointerId) { cleanup.current?.(); cleanup.current = null; } };
-    cleanup.current = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end); };
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+    const end = (next: PointerEvent) => { if (next.pointerId === pointerId) stop(); };
+    drag.start(handle, () => {
+      ownerWindow.removeEventListener('pointermove', move);
+      ownerWindow.removeEventListener('pointerup', end);
+      ownerWindow.removeEventListener('pointercancel', end);
+      ownerWindow.removeEventListener('lostpointercapture', end);
+    });
+    ownerWindow.addEventListener('pointermove', move);
+    ownerWindow.addEventListener('pointerup', end);
+    ownerWindow.addEventListener('pointercancel', end);
+    ownerWindow.addEventListener('lostpointercapture', end);
   };
   return { start, setFromKeyboard: (id: string, width: number | undefined, controlId: string) => { focus.current = controlId; onWidth(id, width); } };
 }

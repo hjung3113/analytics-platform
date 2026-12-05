@@ -230,7 +230,7 @@ export function TableBody<T>({
         return field ? <HeaderFunnel field={field} lang={lang} limit={columnFilters.limit} check={fieldCheck(field, columnFilters.filters, filterFields, p.urlState?.validate)} active={columnFilters.filters.find(f => f.id === field.id)} onApply={next => droppedNote.change(field, next)} /> : null;
       })()}
       {/* #239: an always-visible 1px divider with an 8px grab area; double-click restores the default width. */}
-      {h.column.getCanResize() && <div aria-hidden data-column-resizer onMouseDown={event => resize.start(h, event)} onTouchStart={event => resize.start(h, event)} onDoubleClick={event => { event.preventDefault(); h.column.resetSize(); }} className="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
+      {h.column.getCanResize() && <div ref={resize.handleRef} aria-hidden data-column-resizer onMouseDown={event => resize.start(h, event)} onTouchStart={event => resize.start(h, event)} onDoubleClick={event => { event.preventDefault(); h.column.resetSize(); }} className="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
         <span className={cn('h-full w-px', resize.activeColumn === h.column.id ? 'bg-accent-primary' : 'bg-border-subtle group-hover/resize:bg-accent-primary')} />
       </div>}
     </div>;
