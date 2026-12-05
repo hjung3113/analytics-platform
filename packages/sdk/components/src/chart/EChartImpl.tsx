@@ -338,8 +338,6 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       return;
     }
     chart.current = instance;
-    const markZoomed = () => { zoomed.current = true; };
-    instance.on('datazoom', markZoomed);
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { instance.resize(); resized.current?.(instance.getWidth()); }) : null;
     observer?.observe(el.current);
     let failed = false;
@@ -384,6 +382,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       setUnavailable(true);
       return;
     }
+    // Listen only once the first draw succeeded: a chart that failed it keeps nothing registered (#1862).
+    if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
     applied.current = { resolved: next, envKey };
   }, [option, themeRevision, getTooltipHost]);
 
