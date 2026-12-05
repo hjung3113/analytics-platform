@@ -103,3 +103,45 @@ describe('startAppHost pendingScreen never paints over a failure (#3559)', () =>
     expect(screen.queryByText(pendingTitle)).toBeNull();
   });
 });
+
+describe('startAppHost pendingScreen hand-over (#3559 review round 1)', () => {
+  it('a ready assembly replaces the pending screen with the app', async () => {
+    const assembly = deferredAssembly();
+    const started = start({ createAssembly: assembly.createAssembly, pendingScreen: <StartupPending /> });
+    await advance(1000);
+    expect(screen.getByText(pendingTitle)).toBeInTheDocument();
+    // The mounted app runs its own timers; only the 1 s hand-off needed the fake clock.
+    vi.useRealTimers();
+    assembly.settle(testAssembly());
+    await act(() => started);
+    expect(await screen.findByText('menu first')).toBeInTheDocument();
+    expect(screen.queryByText(pendingTitle)).toBeNull();
+  });
+
+  it('a { redirect } after the pending screen calls redirect once and leaves the root empty', async () => {
+    const assembly = deferredAssembly();
+    const redirect = vi.fn();
+    const started = start({ createAssembly: assembly.createAssembly, pendingScreen: <StartupPending />, redirect });
+    await advance(1000);
+    expect(screen.getByText(pendingTitle)).toBeInTheDocument();
+    assembly.settle({ redirect: '/login' });
+    await act(() => started);
+    expect(redirect).toHaveBeenCalledExactlyOnceWith('/login');
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('a pending node that throws renders StartupFailure and reports it; the settled outcome still replaces it', async () => {
+    function Broken(): never { throw new Error('secret detail'); }
+    const onStartupError = vi.fn();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const assembly = deferredAssembly();
+    const started = start({ createAssembly: assembly.createAssembly, pendingScreen: <Broken />, onStartupError });
+    await advance(1000);
+    expect(screen.getByText('화면을 시작할 수 없습니다')).toBeInTheDocument();
+    expect(onStartupError).toHaveBeenCalled();
+    assembly.settle({ screen: <p>unavailable screen</p> });
+    await act(() => started);
+    expect(screen.getByText('unavailable screen')).toBeInTheDocument();
+    expect(screen.queryByText('화면을 시작할 수 없습니다')).toBeNull();
+  });
+});

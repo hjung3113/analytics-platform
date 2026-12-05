@@ -23,7 +23,13 @@ const STARTUP_PENDING_DELAY_MS = 1000;
 export async function startAppHost<A extends HostAssembly = HostAssembly>(options: StartAppHostOptions<A>): Promise<void> {
   const root = createRoot(options.container);
   installStaleChunkNotice();
-  const pending = options.pendingScreen === undefined ? undefined : setTimeout(() => root.render(<StrictMode>{options.pendingScreen}</StrictMode>), STARTUP_PENDING_DELAY_MS);
+  let pendingShown = false;
+  const showPending = () => {
+    pendingShown = true;
+    // Its own boundary key: a pending node that threw must not leave a failed boundary for the outcome that replaces it.
+    root.render(<StrictMode><StartupBoundary key="pending" onStartupError={options.onStartupError}>{options.pendingScreen}</StartupBoundary></StrictMode>);
+  };
+  const pending = options.pendingScreen === undefined ? undefined : setTimeout(showPending, STARTUP_PENDING_DELAY_MS);
   await startOrFail(root, async () => {
     const settle = async () => {
       try {
@@ -36,6 +42,8 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
     };
     const { registry, outcome } = await settle();
     if ('redirect' in outcome) {
+      // A redirect leaves the root empty, also when the pending screen already showed.
+      if (pendingShown) root.render(null);
       (options.redirect ?? ((url: string) => window.location.replace(url)))(outcome.redirect);
       return;
     }

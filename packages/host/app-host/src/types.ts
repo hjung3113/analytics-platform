@@ -43,7 +43,7 @@ export type StartAppHostOptions<A extends HostAssembly = HostAssembly> = {
   pendingScreen?: ReactNode;
   /** Startup or uncaught root-render error; defaults to console.error. Never shown in the failure screen. */
   onStartupError?: (error: unknown) => void;
-  /** Runs once after the Registry and the assembly exist and before the first render (the app wires its feature API and slot joins here). */
+  /** Runs once after the Registry and the assembly exist and before the ready app first renders (a `pendingScreen` may have rendered before it) (the app wires its feature API and slot joins here). */
   onAssembly?: (assembly: A, registry: Registry) => void;
   /** Called once for a `{ redirect }` outcome; defaults to `window.location.replace`. */
   redirect?: (url: string) => void;
