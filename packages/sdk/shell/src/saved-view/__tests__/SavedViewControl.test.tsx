@@ -45,6 +45,7 @@ async function pick(user: ReturnType<typeof userEvent.setup>, name: string) {
 }
 const selector = () => screen.getByRole('button', { name: /^저장된 뷰:/, hidden: true });
 const toasts = () => Array.from(screen.getByRole('list', { name: 'toasts', hidden: true }).querySelectorAll('li'), li => li.textContent);
+const gateOf = () => { let release: () => void = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
 beforeEach(() => { support = baseSupport; vi.stubGlobal('localStorage', memoryStorage()); localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false'); /* these tests drive the open editor; the arrival default is pinned in QueryBar.test.tsx (#1892) */ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); window.sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
@@ -1046,6 +1047,91 @@ describe('store writes of the shell go through the hook and never reject', () =>
   });
 });
 
+describe('cancelled save attempts (#3627)', () => {
+  it('shares only the view from the new attempt after a cancelled share save answers', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([]);
+    store.groups = GROUPS;
+    const hold = gateOf();
+    const realSave = store.save;
+    const save = vi.spyOn(store, 'save').mockImplementationOnce(async input => { await hold.promise; return realSave(input); });
+    // Use a refusal for A's original target so a stale share cannot hide the wrong-view reuse by closing B first.
+    const setVisibility = store.setVisibility;
+    const share = vi.spyOn(store, 'setVisibility').mockImplementation((id, visibility, options) =>
+      visibility.kind === 'groups' && visibility.groupIds.includes('g1')
+        ? Promise.resolve({ ok: false, reason: 'forbidden' })
+        : setVisibility(id, visibility, options));
+    const official = vi.spyOn(store, 'requestOfficial');
+    mount(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`);
+    const first = await startShare(user, '취소한 공유 뷰');
+    await user.click(within(first).getByRole('button', { name: '공유 대상 저장' }));
+    expect(save).toHaveBeenCalledTimes(1);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name: '새 뷰로 저장' }));
+    await user.type(await screen.findByLabelText('뷰 이름'), '새 공유 뷰');
+    await user.click(screen.getByRole('radio', { name: /공유 대상 지정/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+    const second = await screen.findByRole('dialog', { name: '공유 대상' });
+    const target = await within(second).findByRole('checkbox', { name: '포토팀 (5명)' });
+    await user.click(target);
+    await act(async () => { hold.release(); });
+    expect(second).toBeVisible();
+    expect(target).toBeChecked();
+    expect(toasts().join(' ')).not.toContain('취소한 공유 뷰');
+
+    await user.click(within(second).getByRole('button', { name: '공유 대상 저장' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const rows = [...store.rows.values()];
+    const cancelled = rows.find(view => view.name === '취소한 공유 뷰');
+    const shared = rows.find(view => view.name === '새 공유 뷰');
+    expect(cancelled).toMatchObject({ visibility: { kind: 'private' }, approval: 'none' });
+    expect(shared).toMatchObject({ visibility: { kind: 'groups', groupIds: ['g2'] } });
+    expect(share.mock.calls.map(([id, visibility]) => [id, visibility])).toEqual([
+      [shared?.id, { kind: 'groups', groupIds: ['g2'] }],
+    ]);
+    expect(official).not.toHaveBeenCalled();
+  });
+
+  it('keeps the new save and its pending switch open after a cancelled private save answers', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([L1]);
+    const hold = gateOf();
+    const realSave = store.save;
+    const save = vi.spyOn(store, 'save').mockImplementationOnce(async input => { await hold.promise; return realSave(input); });
+    mount(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`);
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name: '새 뷰로 저장' }));
+    await user.type(await screen.findByLabelText('뷰 이름'), '취소한 개인 뷰');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+    expect(save).toHaveBeenCalledTimes(1);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Save and switch awaits openSave. Its destination can only be selected after B's own save.
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', row(L1.name)));
+    const ask = await screen.findByRole('dialog', { name: '변경한 내용을 어떻게 할까요?' });
+    await user.click(within(ask).getByRole('button', { name: '새 뷰로 저장하고 이동' }));
+    const second = await screen.findByRole('dialog', { name: '뷰 저장' });
+    const name = within(second).getByLabelText('뷰 이름');
+    await user.type(name, '새 개인 뷰');
+    await act(async () => { hold.release(); });
+    expect.soft(second).toBeVisible();
+    expect.soft(selector()).not.toHaveAccessibleName(`저장된 뷰: ${L1.name}`);
+    expect(within(second).queryByRole('alert')).toBeNull();
+    expect(toasts().join(' ')).not.toContain('취소한 개인 뷰');
+
+    await user.click(within(second).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${L1.name}`));
+    expect([...store.rows.values()].find(view => view.name === '새 개인 뷰')).toMatchObject({ visibility: { kind: 'private' } });
+  });
+});
+
 // C1 (FIX1): a write that finishes after the user, the menu or the screen changed must not reach the new surface or the surviving Provider's toast.
 describe('late shell completions after the surface changed (C1)', () => {
   let hideSurface: (hidden: boolean) => void = () => {};
@@ -1064,7 +1150,6 @@ describe('late shell completions after the surface changed (C1)', () => {
     };
     return leave;
   }
-  const gateOf = () => { let release: () => void = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
   const migrating = { ...baseSupport, menuSchemaVersion: 2 };
 
   it.each(['user', 'menu', 'unmount'] as const)('shows no migration toast of the previous view when the %s changed meanwhile', async how => {
