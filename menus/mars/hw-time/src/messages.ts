@@ -26,6 +26,7 @@ export const HW_TIME_MESSAGES = {
   tablePageView2: { ko: "보기", en: "View" },
   tablePageRowsOfTheCurrentLevelValuesNot: { ko: "현재 단계의 행이며 미측정 값은 ‘미측정’으로 적힙니다", en: "Rows of the current level; values not measured are written as “Not measured”" },
   tablePageLevelSummary: { ko: "단계 요약", en: "Level summary" },
+  tablePageOpenRow: { ko: "열린 행", en: "Open row" },
   tablePageRowNotInThisLevel: { ko: "이 단계에 없는 행입니다.", en: "This row is not in this level." },
   tablePageClearRowSelection: { ko: "행 선택 해제", en: "Clear row selection" },
   tablePageRowDetailsSyntheticData: { ko: "행 상세 · 합성 데이터", en: "Row details · synthetic data" },
