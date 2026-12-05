@@ -1,3 +1,4 @@
+import { storedPercent } from '../../../../../../tooling/test-support/storedPercent'; // O-1 owner decision
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -604,7 +605,11 @@ it('reveals a persisted hidden following table when a hold makes the pair (#3080
   await followsTo('PHOTO0105');
   pressTab(tableTab());
   fireEvent.click(await panelMenu('원본 표', '숨기기'));
-  await waitFor(() => expect(writes.mock.calls.some(([, value]) => value.replaceAll(String.raw`\"`, '"').includes('"hidden":["table"]'))).toBe(true));
+  await waitFor(() => expect(writes.mock.calls.some(([key, value]) => { // O-1 owner decision
+    if (!key.startsWith('platform:workspace:v2:') || !key.endsWith(':scopes')) return false; // O-1 owner decision
+    const scopes: [string, string][] = JSON.parse(value); // O-1 owner decision
+    return scopes.some(([scope, stored]) => JSON.stringify(storedPercent({ getItem: () => stored }, scope)?.hidden) === '["table"]'); // O-1 owner decision
+  })).toBe(true)); // O-1 owner decision
   expect(tabOf('table')).toBeNull();
   await newPanel('원본 표 · 붙잡기');
   await waitFor(() => expect(['table', 'saved-instance-table-held'].map(bodyShown)).toEqual([true, true]));

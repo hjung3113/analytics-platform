@@ -5,7 +5,7 @@ import { WorkspaceGroupActions } from '../../workspace/WorkspaceGroupActions';
 import { DockLayoutBase } from '../DockLayout';
 import type { DockFloating, DockLayoutProps, DockPanel } from '../dockTypes';
 import { returnToGroupMenu } from '../focusTab';
-import { column, group, installResizeObserver, mountDock, row } from './harness';
+import { column, fitFixture, group, installResizeObserver, mountDock, row } from './harness';
 
 let observer: ReturnType<typeof installResizeObserver>;
 beforeEach(() => { observer = installResizeObserver(); });
@@ -28,10 +28,10 @@ function mountTwo() {
 // nothing floating, that is the same engine tree, so the groups and their headers stay: the ⋯ that opened the drawer is still there to return to.
 it('rebuilds nothing when floating turns off with nothing floating', async () => {
   const panels: DockPanel[] = ['a', 'b'].map(id => ({ id, title: `패널 ${id}`, render: () => <div>{id}</div> }));
-  const floating: DockFloating = { panels: [], onChange: vi.fn(), onDismissPeek: vi.fn() };
+  const floating: DockFloating = { panels: [], onDismissPeek: vi.fn() };
   const layout = row([50, 50], group(['a']), group(['b']));
-  const view = (props: { floating?: DockFloating }) => <I18nProvider><DockLayoutBase panels={panels} layout={layout} maximizedPanelId={null}
-    onLayoutChange={vi.fn()} onActivate={vi.fn()} onMaximizedChange={vi.fn()} label="테스트 배치" minPanelSize={{ width: 20, height: 20 }} separatorLabel={({ dir }) => dir}
+  const view = (props: { floating?: DockFloating }) => <I18nProvider><DockLayoutBase panels={panels} layout={fitFixture(layout)} maximizedPanelId={null}
+    onEdit={vi.fn()} onMaximizedChange={vi.fn()} label="테스트 배치" minPanelSize={{ width: 20, height: 20 }} separatorLabel={({ dir }) => dir}
     renderGroupActions={groupActions} {...props} /></I18nProvider>;
   const { rerender } = render(view({ floating }));
   const before = await waitFor(() => menuOf('패널 b'));

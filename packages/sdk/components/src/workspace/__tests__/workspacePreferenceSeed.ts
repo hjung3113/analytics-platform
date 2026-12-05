@@ -1,0 +1,50 @@
+import { applyCommand } from '../state/commands';
+import { initializedWorkspace } from '../state/read';
+import { scopedWorkspaceStorage, standaloneWorkspaceKeys, workspaceStorageKeys, writeWorkspacePreference, type PanelWorkspaceStorage } from '../state/storage';
+import type { Command, PanelWorkspaceLayout, WorkspaceSpec, WorkspaceState } from '../state/types';
+
+type PreferenceSeed = {
+  preset?: string;
+  mode?: WorkspaceState['layout']['mode'];
+  layout?: PanelWorkspaceLayout;
+  rows?: readonly (number | 'auto')[];
+  commands?: readonly Command[];
+};
+
+type Destination = {
+  key: string;
+  platform?: { user: string; menu: string };
+  scope?: string;
+  storage: PanelWorkspaceStorage;
+};
+
+/** Start with the declarations at save time and run the same edits as the app. */
+export function seedWorkspacePreference(spec: WorkspaceSpec, seed: PreferenceSeed, destination: Destination): void {
+  const presetId = seed.preset ?? spec.initialPreset;
+  const declared = seed.layout
+    ? { ...spec, presets: [{ id: presetId, layout: seed.layout }, ...spec.presets.filter(preset => preset.id !== presetId)] }
+    : spec;
+  const ctx = { spec: declared, viewport: null };
+  let state = initializedWorkspace(ctx, { mode: seed.mode, presetId });
+  for (const command of seed.commands ?? []) state = applyCommand(state, command, ctx);
+  seed.rows?.forEach((px, index) => {
+    if (px !== 'auto') state = applyCommand(state, { type: 'resizeRow', index, px }, ctx);
+  });
+  const { key, platform, scope, storage } = destination;
+  const keys = platform ? workspaceStorageKeys(platform.user, platform.menu, key) : standaloneWorkspaceKeys(key);
+  writeWorkspacePreference(keys, state, scope === undefined ? storage : scopedWorkspaceStorage(scope, storage));
+}
+
+/** Give reader tests the exact record written at save time, before any restore can repair it. */
+export function workspacePreferenceRecord(spec: WorkspaceSpec, seed: PreferenceSeed): unknown {
+  const values = new Map<string, string>();
+  const storage: PanelWorkspaceStorage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, value); },
+  };
+  const key = 'workspace';
+  seedWorkspacePreference(spec, seed, { storage, key });
+  const stored = storage.getItem(standaloneWorkspaceKeys(key).current);
+  if (stored === null) throw new Error('Expected a saved workspace preference');
+  return JSON.parse(stored) as unknown;
+}

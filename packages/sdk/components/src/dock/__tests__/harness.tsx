@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { act, render } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
-import { DockLayout, DockLayoutBase } from '../DockLayout';
+import { DockLayout } from '../DockLayout';
 import type { DockLayoutProps, DockPanel } from '../dockTypes';
+import { topLevelRows } from '../displayModel';
+import type { Layout, StackRow } from '../engine/tree';
+import { decodeV1Tree } from '../percent';
 import type { DockNode } from '../schema';
 
 /** jsdom has no ResizeObserver and no geometry: every observed element reports the shared size, and `resize` re-reports it. */
@@ -55,6 +58,12 @@ export const group = (panels: string[], active = panels[0]!): DockNode => ({ typ
 export const row = (sizes: number[], ...children: DockNode[]): DockNode => ({ type: 'branch', dir: 'row', sizes, children });
 export const column = (sizes: number[], ...children: DockNode[]): DockNode => ({ type: 'branch', dir: 'column', sizes, children });
 
+export const fitFixture = (tree: DockNode): Extract<Layout, { mode: 'fit' }> => ({ mode: 'fit', root: decodeV1Tree(tree)! });
+
+export function stackFixture(tree: DockNode): Extract<Layout, { mode: 'stack' }> {
+  return { mode: 'stack', rows: topLevelRows(decodeV1Tree(tree)!).map(node => ({ node: node as StackRow['node'] })) };
+}
+
 export type Controls = {
   setLayout: (next: DockNode) => void;
   setMaximized: (id: string | null) => void;
@@ -79,7 +88,6 @@ export function mountDock(options: {
   const controls = {} as Controls;
   const build = (suffix: string): DockPanel[] => ids.map(id => ({ id, title: `패널 ${id}${suffix}`, render: () => <Counter id={id}>{options.inner?.(id)}</Counter> }));
   const panels = build('');
-  const Layout = options.mergeChartHead ? DockLayoutBase : DockLayout;
   function Harness() {
     const [suffix, setSuffix] = useState('');
     const current = useMemo(() => (suffix === '' ? panels : build(suffix)), [suffix]);
@@ -91,7 +99,7 @@ export function mountDock(options: {
       controls.setTitleSuffix = next => { act(() => { setSuffix(next); }); };
       controls.current = () => ({ layout, maximized });
     });
-    return <Layout mergeChartHead={options.mergeChartHead ?? false} panels={current} layout={layout} maximizedPanelId={maximized}
+    return <DockLayout mergeChartHead={options.mergeChartHead ?? false} panels={current} layout={layout} maximizedPanelId={maximized}
       onLayoutChange={next => { calls.layout.push(next); if (options.controlled !== false) setLayout(next); }}
       onActivate={id => { calls.activate.push(id); }}
       onMaximizedChange={id => { calls.maximized.push(id); setMaximized(id); }}

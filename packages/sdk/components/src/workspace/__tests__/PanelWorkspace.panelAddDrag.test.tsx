@@ -1,3 +1,4 @@
+import { storedPercent } from '../../../../../../tooling/test-support/storedPercent'; // O-1 owner decision
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -56,7 +57,7 @@ async function mount(options: { enabled: boolean; chartPicker?: boolean; stack?:
   const row = await screen.findByRole(options.chartPicker ? 'button' : 'menuitem', { name: '분포' });
   const saved = () => {
     view.unmount();
-    return JSON.parse(storage.setItem.mock.lastCall?.[1] as string) as { layout: unknown };
+    return storedPercent({ getItem: () => storage.setItem.mock.lastCall?.[1] ?? null }, 'drag:v2')!; // O-1 owner decision
   };
   return { onAdd, row, user, bounds, saved, hit, unmount: view.unmount,
     replaceAdd: (add: typeof onAdd) => { view.rerender(<I18nProvider><Demo add={add} /></I18nProvider>); } };

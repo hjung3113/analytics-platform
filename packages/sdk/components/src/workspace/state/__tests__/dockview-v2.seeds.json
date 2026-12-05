@@ -1,0 +1,962 @@
+[
+  {
+    "version": 2,
+    "preset": "nested",
+    "layout": {
+      "mode": "fit",
+      "root": {
+        "type": "branch",
+        "dir": "row",
+        "sizes": [
+          124611,
+          345559,
+          529829
+        ],
+        "children": [
+          {
+            "type": "branch",
+            "dir": "column",
+            "sizes": [
+              579200,
+              420800
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "trend"
+                ],
+                "active": "trend"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "b"
+                ],
+                "active": "b"
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "panels": [
+              "a"
+            ],
+            "active": "a"
+          },
+          {
+            "type": "group",
+            "panels": [
+              "d"
+            ],
+            "active": "d"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "version": 2,
+    "preset": "wide",
+    "layout": {
+      "mode": "fit",
+      "root": {
+        "type": "branch",
+        "dir": "row",
+        "sizes": [
+          600000,
+          400000
+        ],
+        "children": [
+          {
+            "type": "group",
+            "panels": [
+              "trend"
+            ],
+            "active": "trend"
+          },
+          {
+            "type": "branch",
+            "dir": "column",
+            "sizes": [
+              500000,
+              500000
+            ],
+            "children": [
+              {
+                "type": "branch",
+                "dir": "row",
+                "sizes": [
+                  500000,
+                  500000
+                ],
+                "children": [
+                  {
+                    "type": "branch",
+                    "dir": "column",
+                    "sizes": [
+                      500000,
+                      500000
+                    ],
+                    "children": [
+                      {
+                        "type": "group",
+                        "panels": [
+                          "c"
+                        ],
+                        "active": "c"
+                      },
+                      {
+                        "type": "group",
+                        "panels": [
+                          "d"
+                        ],
+                        "active": "d"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "group",
+                    "panels": [
+                      "a"
+                    ],
+                    "active": "a"
+                  }
+                ]
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "e"
+                ],
+                "active": "e"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "version": 2,
+    "preset": "wide",
+    "layout": {
+      "mode": "stack",
+      "rows": [
+        {
+          "node": {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              503103,
+              496897
+            ],
+            "children": [
+              {
+                "type": "branch",
+                "dir": "column",
+                "sizes": [
+                  666667,
+                  333333
+                ],
+                "children": [
+                  {
+                    "type": "group",
+                    "panels": [
+                      "trend"
+                    ],
+                    "active": "trend"
+                  },
+                  {
+                    "type": "group",
+                    "panels": [
+                      "a"
+                    ],
+                    "active": "a"
+                  }
+                ]
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "c"
+                ],
+                "active": "c"
+              }
+            ]
+          },
+          "px": 720
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "b"
+            ],
+            "active": "b"
+          },
+          "px": 360
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "d"
+            ],
+            "active": "d"
+          },
+          "px": 360
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "e"
+            ],
+            "active": "e"
+          },
+          "px": 360
+        }
+      ]
+    }
+  },
+  {
+    "version": 2,
+    "preset": "nested",
+    "layout": {
+      "mode": "fit",
+      "root": {
+        "type": "branch",
+        "dir": "row",
+        "sizes": [
+          166667,
+          292582,
+          540752
+        ],
+        "children": [
+          {
+            "type": "branch",
+            "dir": "column",
+            "sizes": [
+              500000,
+              500000
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "a"
+                ],
+                "active": "a"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "e"
+                ],
+                "active": "e"
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "panels": [
+              "trend"
+            ],
+            "active": "trend"
+          },
+          {
+            "type": "group",
+            "panels": [
+              "d"
+            ],
+            "active": "d"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "version": 2,
+    "preset": "stack",
+    "layout": {
+      "mode": "stack",
+      "rows": [
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "trend"
+            ],
+            "active": "trend"
+          },
+          "px": 540
+        },
+        {
+          "node": {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              500000,
+              500000
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "a"
+                ],
+                "active": "a"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "b"
+                ],
+                "active": "b"
+              }
+            ]
+          },
+          "px": 270
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "c",
+              "d"
+            ],
+            "active": "c"
+          },
+          "px": 270
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "e"
+            ],
+            "active": "e"
+          },
+          "px": 360
+        }
+      ]
+    }
+  },
+  {
+    "version": 2,
+    "preset": "wide",
+    "layout": {
+      "mode": "fit",
+      "root": {
+        "type": "branch",
+        "dir": "column",
+        "sizes": [
+          500000,
+          500000
+        ],
+        "children": [
+          {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              682713,
+              317287
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "b"
+                ],
+                "active": "b"
+              },
+              {
+                "type": "branch",
+                "dir": "column",
+                "sizes": [
+                  500000,
+                  500000
+                ],
+                "children": [
+                  {
+                    "type": "group",
+                    "panels": [
+                      "c"
+                    ],
+                    "active": "c"
+                  },
+                  {
+                    "type": "branch",
+                    "dir": "row",
+                    "sizes": [
+                      500000,
+                      500000
+                    ],
+                    "children": [
+                      {
+                        "type": "group",
+                        "panels": [
+                          "d"
+                        ],
+                        "active": "d"
+                      },
+                      {
+                        "type": "group",
+                        "panels": [
+                          "e"
+                        ],
+                        "active": "e"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "panels": [
+              "trend"
+            ],
+            "active": "trend"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "version": 2,
+    "preset": "wide",
+    "layout": {
+      "mode": "fit",
+      "root": {
+        "type": "branch",
+        "dir": "row",
+        "sizes": [
+          600000,
+          400000
+        ],
+        "children": [
+          {
+            "type": "branch",
+            "dir": "column",
+            "sizes": [
+              666667,
+              166667,
+              166667
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "trend"
+                ],
+                "active": "trend"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "e"
+                ],
+                "active": "e"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "a",
+                  "b"
+                ],
+                "active": "a"
+              }
+            ]
+          },
+          {
+            "type": "branch",
+            "dir": "column",
+            "sizes": [
+              500000,
+              500000
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "c"
+                ],
+                "active": "c"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "d"
+                ],
+                "active": "d"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "version": 2,
+    "preset": "stack",
+    "layout": {
+      "mode": "stack",
+      "rows": [
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "trend"
+            ],
+            "active": "trend"
+          },
+          "px": 540
+        },
+        {
+          "node": {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              500000,
+              500000
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "a"
+                ],
+                "active": "a"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "b"
+                ],
+                "active": "b"
+              }
+            ]
+          },
+          "px": 270
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "c"
+            ],
+            "active": "c"
+          },
+          "px": 270
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "d"
+            ],
+            "active": "d"
+          },
+          "px": 360
+        }
+      ]
+    }
+  },
+  {
+    "version": 2,
+    "preset": "wide",
+    "layout": {
+      "mode": "fit",
+      "root": {
+        "type": "branch",
+        "dir": "column",
+        "sizes": [
+          500000,
+          500000
+        ],
+        "children": [
+          {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              600000,
+              400000
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "b"
+                ],
+                "active": "b"
+              },
+              {
+                "type": "branch",
+                "dir": "column",
+                "sizes": [
+                  500000,
+                  500000
+                ],
+                "children": [
+                  {
+                    "type": "group",
+                    "panels": [
+                      "c"
+                    ],
+                    "active": "c"
+                  },
+                  {
+                    "type": "branch",
+                    "dir": "row",
+                    "sizes": [
+                      577566,
+                      422434
+                    ],
+                    "children": [
+                      {
+                        "type": "group",
+                        "panels": [
+                          "d"
+                        ],
+                        "active": "d"
+                      },
+                      {
+                        "type": "group",
+                        "panels": [
+                          "trend",
+                          "e"
+                        ],
+                        "active": "trend"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "panels": [
+              "a"
+            ],
+            "active": "a"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "version": 2,
+    "preset": "wide",
+    "layout": {
+      "mode": "fit",
+      "root": {
+        "type": "branch",
+        "dir": "column",
+        "sizes": [
+          500000,
+          500000
+        ],
+        "children": [
+          {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              600000,
+              400000
+            ],
+            "children": [
+              {
+                "type": "branch",
+                "dir": "column",
+                "sizes": [
+                  666667,
+                  333333
+                ],
+                "children": [
+                  {
+                    "type": "group",
+                    "panels": [
+                      "trend"
+                    ],
+                    "active": "trend"
+                  },
+                  {
+                    "type": "group",
+                    "panels": [
+                      "a",
+                      "b"
+                    ],
+                    "active": "a"
+                  }
+                ]
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "e"
+                ],
+                "active": "e"
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "panels": [
+              "c"
+            ],
+            "active": "c"
+          }
+        ]
+      }
+    },
+    "sharedRows": {
+      "shared": {
+        "share": {
+          "w": 500000,
+          "of": 1000000
+        }
+      }
+    }
+  },
+  {
+    "version": 2,
+    "preset": "stack",
+    "layout": {
+      "mode": "fit",
+      "root": {
+        "type": "branch",
+        "dir": "column",
+        "sizes": [
+          188245,
+          462837,
+          348919
+        ],
+        "children": [
+          {
+            "type": "group",
+            "panels": [
+              "d"
+            ],
+            "active": "d"
+          },
+          {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              500000,
+              500000
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "a"
+                ],
+                "active": "a"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "trend"
+                ],
+                "active": "trend"
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "panels": [
+              "e"
+            ],
+            "active": "e"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "version": 2,
+    "preset": "stack",
+    "layout": {
+      "mode": "stack",
+      "rows": [
+        {
+          "node": {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              500000,
+              500000
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "trend"
+                ],
+                "active": "trend"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "c"
+                ],
+                "active": "c"
+              }
+            ]
+          },
+          "px": 540
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "a"
+            ],
+            "active": "a"
+          },
+          "px": 270
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "e"
+            ],
+            "active": "e"
+          },
+          "px": 270
+        },
+        {
+          "node": {
+            "type": "group",
+            "panels": [
+              "b"
+            ],
+            "active": "b"
+          },
+          "px": 360
+        }
+      ]
+    }
+  },
+  {
+    "version": 2,
+    "preset": "wide",
+    "layout": {
+      "mode": "fit",
+      "root": {
+        "type": "branch",
+        "dir": "column",
+        "sizes": [
+          500000,
+          500000
+        ],
+        "children": [
+          {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              600000,
+              400000
+            ],
+            "children": [
+              {
+                "type": "branch",
+                "dir": "column",
+                "sizes": [
+                  666667,
+                  333333
+                ],
+                "children": [
+                  {
+                    "type": "group",
+                    "panels": [
+                      "trend"
+                    ],
+                    "active": "trend"
+                  },
+                  {
+                    "type": "group",
+                    "panels": [
+                      "a"
+                    ],
+                    "active": "a"
+                  }
+                ]
+              },
+              {
+                "type": "branch",
+                "dir": "column",
+                "sizes": [
+                  500000,
+                  500000
+                ],
+                "children": [
+                  {
+                    "type": "group",
+                    "panels": [
+                      "d"
+                    ],
+                    "active": "d"
+                  },
+                  {
+                    "type": "group",
+                    "panels": [
+                      "e"
+                    ],
+                    "active": "e"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "branch",
+            "dir": "row",
+            "sizes": [
+              500000,
+              500000
+            ],
+            "children": [
+              {
+                "type": "group",
+                "panels": [
+                  "b"
+                ],
+                "active": "b"
+              },
+              {
+                "type": "group",
+                "panels": [
+                  "c"
+                ],
+                "active": "c"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "panels": {
+      "c": {
+        "place": {
+          "at": "free"
+        },
+        "edge": "left"
+      }
+    },
+    "sharedRows": {
+      "shared": {
+        "share": {
+          "w": 500000,
+          "of": 1000000
+        }
+      }
+    }
+  }
+]

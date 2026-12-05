@@ -1,0 +1,441 @@
+import { activate, flattenOf, insert, insertDrop, removePanels, resizeBranchBoundary, resizeLayout, type Share, type Target } from '../../dock/engine/edit';
+import { FULL, allot, sumWeights } from '../../dock/engine/shares';
+import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
+import { normalizeWorkspace, presetOf, presetRoot } from './read';
+import { allocateStackRows, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
+import { intentOf, layoutPanelOrder, singleGroup } from './stage';
+import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
+import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceState } from './types';
+
+const half: Share = { ofTarget: FULL / 2 };
+
+function setIntent(state: WorkspaceState, id: string, intent: PanelIntent | undefined): WorkspaceState {
+  const panels = new Map(Object.entries(state.panels ?? {}));
+  if (intent) panels.set(id, intent);
+  else panels.delete(id);
+  const { panels: _previous, ...base } = state;
+  return panels.size ? { ...base, panels: Object.fromEntries(panels) } : base;
+}
+
+function leave(state: WorkspaceState, id: string, intent: PanelIntent): WorkspaceState {
+  const existing = intentOf(state, id);
+  if (!locatePanel(state.layout, id)) return setIntent(state, id, { ...existing, ...intent });
+  const { layout, slots } = removePanels(state.layout, new Set([id]));
+  const slot = slots.find((candidate) => candidate.panels.includes(id));
+  return layout ? setIntent({ ...state, layout }, id, { ...intent, ...(slot ? { slot } : {}) }) : state;
+}
+
+function matchedShow(state: WorkspaceState, id: string, ctx: Ctx): Layout {
+  const { spec } = ctx;
+  const preset = presetRoot(presetOf(spec, state.preset), spec.panelIds, spec.primaryId);
+  const sibling = locate(preset, id)?.group.panels.find((other) => other !== id && Boolean(locatePanel(state.layout, other)));
+  if (sibling) {
+    const group = locatePanel(state.layout, sibling)!.group;
+    const keepPrimary = group.panels.includes(spec.primaryId);
+    return insert(state.layout, singleGroup(id), { panelId: sibling, position: 'center' }, half,
+      keepPrimary ? { tabIndex: group.panels.length } : undefined).layout;
+  }
+  const rows = layoutRows(state.layout);
+  const groups = state.layout.mode === 'fit' ? readingOrder(state.layout.root) : rows.flatMap(({ node }) => readingOrder(node));
+  const other = groups.find((group) => !group.panels.includes(spec.primaryId));
+  const target = other ? { panelId: other.active, position: 'center' as const } : { panelId: spec.primaryId, position: 'right' as const };
+  return insert(state.layout, singleGroup(id), target, half).layout;
+}
+
+function pinLayout(state: WorkspaceState, id: string, ctx: Ctx): Layout {
+  const { spec } = ctx;
+  const preset = presetRoot(presetOf(spec, state.preset), spec.panelIds, spec.primaryId);
+  const found = locate(preset, id);
+  if (!found || found.group.panels.length !== 1) return matchedShow(state, id, ctx);
+  if (spec.below?.includes(id) && isColumn(preset) && found.path.length === 1) {
+    const targetIndex = found.path[0]!;
+    const rows = layoutRows(state.layout);
+    const prior = new Set(preset.children.slice(0, targetIndex).flatMap(panelOrder));
+    const present = new Set(layoutPanelOrder(state.layout));
+    const base = rows.reduce((last, { node }, index) => panelOrder(node).some((peer) => prior.has(peer)) ? index : last, -1);
+    const total = sumWeights(preset.sizes.map((size, index) =>
+      index === targetIndex || panelOrder(preset.children[index]!).some((peer) => present.has(peer)) ? size : 0));
+    const weight = preset.sizes[targetIndex]!;
+    const share: Share = total > weight ? { exact: { w: weight, of: total } } : half;
+    return insert(state.layout, singleGroup(id), { rowAt: base + 1 }, share).layout;
+  }
+  const removed = removePanels({ mode: 'fit', root: preset }, new Set([id]));
+  const slot = removed.slots.find((candidate) => candidate.panels.includes(id));
+  const parent = found.path.length ? nodeAt(preset, found.path.slice(0, -1)) : undefined;
+  if (flattenOf(slot) && parent?.type === 'branch') {
+    // A flattened slot comes from collapsing a two-child preset branch.
+    const sourceIndex = found.path.at(-1)!;
+    const before = parent.dir === 'row' ? 'left' : 'top';
+    const after = parent.dir === 'row' ? 'right' : 'bottom';
+    const siblingIndex = 1 - sourceIndex;
+    const anchor = panelOrder(parent.children[siblingIndex]!).find(panel => locatePanel(state.layout, panel));
+    if (anchor !== undefined) {
+      const w = parent.sizes[sourceIndex]!;
+      return insert(state.layout, singleGroup(id), { panelId: anchor, position: siblingIndex < sourceIndex ? after : before },
+        { exact: { w, of: w + parent.sizes[siblingIndex]! } }).layout;
+    }
+  }
+  if (slot) {
+    const restored = restorePlacement(state.layout, { panelId: id, slot });
+    if (restored) return restored.layout;
+  }
+  return matchedShow(state, id, ctx);
+}
+
+function show(state: WorkspaceState, id: string, ctx: Ctx, { pin }: { pin: boolean }): WorkspaceState {
+  const intent = intentOf(state, id);
+  if (!intent || locatePanel(state.layout, id)) return state;
+  const edge = intent.edge;
+  const declaration = ctx.spec.sharedRows?.find(({ panels }) => panels.includes(id));
+  const next = setIntent(state, id, edge ? { place: { at: 'free' }, edge, ...(intent.slot ? { slot: intent.slot } : {}) } : undefined);
+  const returningHiddenRow = !pin && intent.place.at === 'hidden' && declaration;
+  if ((ctx.spec.features?.returnTo === 'slot' || returningHiddenRow) && intent.slot) {
+    const restored = restorePlacement(next.layout, { panelId: id, slot: intent.slot });
+    if (restored) return { ...next, layout: restored.layout };
+  }
+  const below = ctx.spec.below?.includes(id);
+  const preset = below && state.layout.mode === 'fit'
+    ? presetRoot(presetOf(ctx.spec, state.preset), ctx.spec.panelIds, ctx.spec.primaryId) : undefined;
+  const hasPresetPeer = preset && locate(preset, id)?.group.panels.some(peer => peer !== id && locatePanel(state.layout, peer));
+  const showBelow = below && !hasPresetPeer;
+  const pendingReturn = !intent.slot && state.memory?.marked?.includes(id);
+  if (!pin && (pendingReturn || declaration || showBelow)) return next;
+  return { ...next, layout: pin ? pinLayout(state, id, ctx) : matchedShow(state, id, ctx) };
+}
+
+function mark(state: WorkspaceState, ids: string[], recipient: string[]): WorkspaceState {
+  const { receivers, ...memory } = state.memory ?? {};
+  const next = new Map(Object.entries(receivers ?? {}));
+  for (const id of ids) {
+    if (recipient.length) next.set(id, recipient);
+    else next.delete(id);
+  }
+  return { ...state, memory: {
+    ...memory, marked: [...new Set([...(memory.marked ?? []), ...ids])],
+    ...(next.size ? { receivers: Object.fromEntries(next) } : {}),
+  } };
+}
+
+function activatePanel(state: WorkspaceState, panelId: string): WorkspaceState {
+  const layout = activate(state.layout, panelId);
+  return layout === state.layout ? state : { ...state, layout };
+}
+
+function move(state: WorkspaceState, ids: string[], target: Target, ctx: Ctx, tabIndex?: number,
+  { whole = false, nativeDrop = false, onRowMove }: { whole?: boolean; nativeDrop?: boolean; onRowMove?: (move: RowMove) => void } = {},
+): WorkspaceState {
+  const first = ids[0];
+  if (first === undefined) return state;
+  if ('panelId' in target) {
+    const destination = locatePanel(state.layout, target.panelId);
+    if (!destination) return state;
+    if (ids.every((id) => destination.group.panels.includes(id))) {
+      if (target.position === 'center' && tabIndex === undefined) return activatePanel(state, first);
+      if (destination.group.panels.length === ids.length) return state;
+    }
+  }
+  const measured = layoutWithRowPx(state, ctx);
+  const source = locatePanel(measured, first);
+  const group = { type: 'group' as const, panels: ids, active: source && ids.includes(source.group.active) ? source.group.active : first };
+  const removed = removePanels(measured, new Set(ids));
+  if (!removed.layout) return state;
+  const at = tabIndex === undefined ? undefined : { tabIndex };
+  const placed = nativeDrop
+    ? insertDrop(measured, removed.layout, group, target, at)
+    : insert(removed.layout, group, target, half, at).layout;
+  if (placed === removed.layout) return state;
+  const created = whole ? undefined : first;
+  onRowMove?.({ panels: ids, created });
+  const layout = carryRows(measured, activate(placed, group.active), ctx.spec, created);
+  let next = sizeSharedSplit({ ...state, layout }, created, ctx);
+  for (const id of ids) {
+    const existing = intentOf(next, id);
+    if (existing?.place.at !== undefined && existing.place.at !== 'free') {
+      const edge = existing.edge;
+      next = setIntent(next, id, edge ? { place: { at: 'free' }, edge } : undefined);
+    }
+  }
+  const recipient = 'panelId' in target ? [target.panelId] : [];
+  if (next.memory?.departures?.length) {
+    const original = next.memory.departures;
+    const departures = original.filter(record => matchesPlacement(next.layout, record));
+    if (departures.length !== original.length) next = { ...next, memory: { ...next.memory, departures } };
+  }
+  return mark(next, ids, recipient);
+}
+
+function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
+  const { spec } = ctx;
+  const preset = presetOf(spec, id);
+  const shown = spec.panelIds.filter((panelId) => (intentOf(state, panelId)?.place.at ?? 'free') === 'free');
+  const root = presetRoot(preset, shown, spec.primaryId);
+  const rows = mode === 'stack' ? fitRows(root) : undefined;
+  const layout: Layout = rows ? { mode: 'stack', rows } : { mode: 'fit', root };
+  const arranged = { ...restore(state), preset: preset?.id ?? id, layout };
+  const stage = normalizeWorkspace(rows ? withDeclaredPreferencesSeen(arranged, spec) : arranged, { ...ctx, viewport: null });
+  return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
+}
+
+function changeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
+  if (mode === state.layout.mode) return state;
+  const { spec } = ctx;
+  const stack = spec.stackPreset && spec.presets.find(({ id }) => id === spec.stackPreset);
+  const root = state.layout.mode === 'fit' ? state.layout.root : fitFromStack(state.layout.rows);
+  if (stack) {
+    const fit = presetOf(spec, spec.initialPreset);
+    const from = mode === 'stack' ? fit : stack;
+    const to = mode === 'stack' ? stack : fit;
+    const shown = layoutPanelOrder(state.layout);
+    if (to && sameStructure(root, presetRoot(from, shown, spec.primaryId), { ignoreTabOrder: true })) {
+      return arrangePreset(state, to.id, mode, ctx);
+    }
+  }
+  if (mode === 'fit') return { ...state, layout: { mode, root } };
+  const layout = { mode, rows: fitRows(root) } as const;
+  return allocateStackRows(withDeclaredPreferencesSeen(projectDeparturesToStack(state, layout), spec), ctx, {
+    entering: enteringStackWeights(layout, root),
+  });
+}
+
+function resizeRow(state: WorkspaceState, index: number, px: number, ctx: Ctx): WorkspaceState {
+  const layout = layoutWithRowPx(state, ctx);
+  if (layout.mode !== 'stack' || !layout.rows[index] || !Number.isInteger(px)) return state;
+  const original = layout.rows[index]!;
+  const height = clampRow(px, original.node, { ...ctx, viewport: ctx.viewport && { ...ctx.viewport, visible: Math.max(ctx.viewport.visible, original.px ?? 0) } });
+  if (height === original.px) return state;
+  const rows = layout.rows.map((row, at) => at === index ? { ...row, px: height } : row);
+  const shared = sharedDeclaration(original.node, ctx.spec.sharedRows);
+  const sharedRows = shared ? {
+    ...state.sharedRows, [shared.id]: { ...state.sharedRows?.[shared.id], height },
+  } : state.sharedRows;
+  return { ...state, layout: { mode: 'stack', rows }, ...(sharedRows ? { sharedRows } : {}) };
+}
+
+function rememberSharedDimensions(before: WorkspaceState, after: WorkspaceState, ctx: Ctx): WorkspaceState {
+  const { spec } = ctx;
+  const previousRows = layoutRows(before.layout);
+  const nextRows = layoutRows(after.layout);
+  const prevFit = before.layout.mode === 'fit' && isColumn(before.layout.root) ? before.layout.root : undefined;
+  const nextFit = after.layout.mode === 'fit' && isColumn(after.layout.root) ? after.layout.root : undefined;
+  let sharedRows = after.sharedRows;
+  for (const [index, { node }] of nextRows.entries()) {
+    const shared = sharedDeclaration(node, spec.sharedRows);
+    if (!shared) continue;
+    const previous = previousRows[index]?.node;
+    if (!previous || !sameStructure(previous, node)) continue;
+    const saved = sharedRows?.[shared.id];
+    const w = nextFit?.sizes[index];
+    const of = nextFit && sumWeights(nextFit.sizes);
+    const previousW = prevFit?.sizes[index];
+    const previousOf = prevFit && sumWeights(prevFit.sizes);
+    const share = w && of && previousW && previousOf && BigInt(w) * BigInt(previousOf) !== BigInt(previousW) * BigInt(of) ? { w, of } : undefined;
+    const widths = node.type === 'branch' && previous.type === 'branch' &&
+      node.sizes.some((weight, at) => BigInt(weight) * BigInt(sumWeights(previous.sizes)) !== BigInt(previous.sizes[at]!) * BigInt(sumWeights(node.sizes)));
+    if (!share && !widths) continue;
+    let nextWidths = saved?.widths;
+    if (widths && node.type === 'branch') {
+      const members = rowMemberIds(node);
+      const pool = members.reduce((total, id) => total + (saved?.widths?.[id] ?? Math.floor(FULL / members.length)), 0);
+      const weights = allot(pool, node.sizes);
+      nextWidths = { ...nextWidths, ...Object.fromEntries(members.map((id, at) => [id, Math.max(1, weights[at]!)])) };
+    }
+    sharedRows = { ...sharedRows, [shared.id]: { ...saved, ...(share ? { share } : {}), ...(nextWidths ? { widths: nextWidths } : {}) } };
+  }
+  return sharedRows === after.sharedRows ? after : { ...after, sharedRows };
+}
+
+function float(state: WorkspaceState, id: string, box: Box): WorkspaceState {
+  const existing = intentOf(state, id);
+  const edge = existing?.edge;
+  return leave(state, id, { place: { at: 'float', box }, ...(edge ? { edge } : {}) });
+}
+
+function edgeIntent(state: WorkspaceState, id: string, edge: Edge, open: 'closed' | 'overlay' | 'docked', storedOrder?: number): PanelIntent {
+  const old = intentOf(state, id);
+  const order = storedOrder ?? (old?.place.at === 'edge' ? old.place.order : Object.values(state.panels ?? {}).length);
+  return { place: { at: 'edge', edge, order, open }, edge };
+}
+
+function restore(state: WorkspaceState): WorkspaceState {
+  if (!state.maximized) return state;
+  const { maximized: _snapshot, ...normal } = state;
+  return normal;
+}
+
+function deletePanel(state: WorkspaceState, id: string, declared: boolean): WorkspaceState {
+  const { memory, ...base } = state;
+  const removed = removePanels(state.layout, new Set([id]));
+  const marked = memory?.marked?.filter((item) => item !== id);
+  const departures = memory?.departures?.flatMap(record => {
+    const { panelId, slot, outside } = record;
+    if (panelId === id || (slot.remaining && locate(slot.remaining, id))
+      || slot.rowsAfter?.some(row => locate(row, id))) return [];
+    return outside?.includes(id) ? [{ ...record, outside: outside.filter(peer => peer !== id) }] : [record];
+  });
+  const receivers = Object.fromEntries(Object.entries(memory?.receivers ?? {}).flatMap(([panelId, candidates]) => {
+    const remaining = candidates.filter((candidate) => candidate !== id);
+    return panelId === id || !remaining.length ? [] : [[panelId, remaining] as const];
+  }));
+  const existing = intentOf(state, id);
+  const intentUnchanged = declared
+    ? existing?.place.at === 'hidden' && !existing.edge && !existing.home && !existing.slot
+    : !existing;
+  if (intentUnchanged && removed.layout === state.layout && marked?.length === memory?.marked?.length
+    && departures?.length === memory?.departures?.length
+    && departures?.every((record, index) => record === memory?.departures?.[index]) !== false
+    && Object.keys(receivers).length === Object.keys(memory?.receivers ?? {}).length
+    && Object.entries(receivers).every(([panelId, candidates]) => candidates.length === memory?.receivers?.[panelId]?.length)) return state;
+  const next = {
+    ...base, layout: removed.layout ?? state.layout,
+    ...(memory ? { memory: { marked, departures, ...(Object.keys(receivers).length ? { receivers } : {}) } } : {}),
+  };
+  return setIntent(next, id, declared ? { place: { at: 'hidden' } } : undefined);
+}
+
+export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {
+  const id = 'panelId' in command ? command.panelId : undefined;
+  const primary = id === ctx.spec.primaryId;
+  let next: WorkspaceState;
+  switch (command.type) {
+    case 'activate': return activatePanel(state, command.panelId);
+    case 'maximize':
+      if (!locatePanel(state.layout, command.panelId)) return state;
+      if (state.maximized?.panelId === command.panelId && state.maximized.restore.openEdges.length === 0) return state;
+      return { ...state, maximized: { panelId: command.panelId, restore: { openEdges: [] } } };
+    case 'restore': return restore(state);
+    case 'measure': case 'constraints': case 'restoreRows': return allocateStackRows(state, ctx);
+    case 'stage': return normalizeWorkspace(state, ctx);
+    case 'hide': {
+      if (!ctx.spec.panelIds.includes(command.panelId) || intentOf(state, command.panelId)?.place.at === 'hidden') return state;
+      const hidden = primary ? state : leave(state, command.panelId, { place: { at: 'hidden' } });
+      const intent = intentOf(hidden, command.panelId);
+      if (!intent?.edge) next = hidden;
+      else {
+        const { edge: _edge, ...rest } = intent;
+        next = setIntent(hidden, command.panelId, rest);
+      }
+      break;
+    }
+    case 'collapse': {
+      const allowed = ctx.spec.features?.edges;
+      next = primary || (allowed && !allowed.includes(command.edge))
+        ? state : leave(state, command.panelId, edgeIntent(state, command.panelId, command.edge, 'closed'));
+      break;
+    }
+    case 'float': case 'moveFloat':
+      next = primary || (command.type === 'moveFloat' && !ctx.spec.panelIds.includes(command.panelId))
+        ? state : float(state, command.panelId, command.box);
+      break;
+    case 'show': next = show(state, command.panelId, ctx, { pin: false }); break;
+    case 'dock': case 'pinOpen': next = show(state, command.panelId, ctx, { pin: true }); break;
+    case 'delete':
+      if (primary) return state;
+      next = deletePanel(state, command.panelId, ctx.spec.panelIds.includes(command.panelId));
+      if (next === state) return normalizeWorkspace(restore(state), ctx);
+      break;
+    case 'move': case 'split':
+      if (!command.added && !ctx.spec.panelIds.includes(command.panelId)) return state;
+      next = move(state, [command.panelId], command.target, ctx, undefined, { onRowMove });
+      break;
+    case 'moveBelow': {
+      const rows = layoutRows(state.layout);
+      const source = locatePanel(state.layout, command.panelId);
+      if (!source) return state;
+      const whole = panelOrder(rows[source.row]?.node ?? source.group).length === 1;
+      next = move(state, [command.panelId], { rowAt: rows.length }, ctx, undefined, { whole, onRowMove });
+      break;
+    }
+    case 'resizeRow': next = resizeRow(state, command.index, command.px, ctx); break;
+    case 'engineEdit': {
+      const { edit } = command;
+      switch (edit.kind) {
+        case 'activate': return activatePanel(state, edit.panelId);
+        case 'drop': next = move(state, edit.panels, edit.target, ctx, edit.tabIndex, { whole: edit.whole, nativeDrop: true, onRowMove }); break;
+        case 'float': {
+          const { panelId, ...box } = edit.panel;
+          next = panelId === ctx.spec.primaryId ? state : float(state, panelId, box);
+          break;
+        }
+        case 'resizeRow': next = resizeRow(state, edit.index, edit.heights[edit.index]!, ctx); break;
+        case 'resizeBoundary': {
+          const layout = resizeBranchBoundary(state.layout, edit.path, edit.index, edit.delta, edit.minimums);
+          next = layout === state.layout ? state : { ...state, layout };
+          break;
+        }
+        case 'structure': {
+          const before = layoutWithRowPx(state, ctx);
+          const layout = before.mode === 'fit' ? { mode: 'fit' as const, root: edit.root }
+            : carryRows(before, { mode: 'stack', rows: fitRows(edit.root) }, ctx.spec);
+          next = { ...state, layout };
+          for (const panelId of layoutPanelOrder(layout)) {
+            const intent = intentOf(next, panelId);
+            if (intent?.place.at === 'float') next = setIntent(next, panelId, intent.edge ? { place: { at: 'free' }, edge: intent.edge } : undefined);
+          }
+          break;
+        }
+        case 'resize': {
+          const layout = resizeLayout(state.layout, edit.path, edit.px, edit.index, edit.limits).layout;
+          next = layout === state.layout ? state : { ...state, layout };
+          break;
+        }
+      }
+      if (edit.kind === 'structure' || edit.kind === 'resize' || edit.kind === 'resizeBoundary') next = rememberSharedDimensions(state, next, ctx);
+      break;
+    }
+    case 'mode': next = changeMode(state, command.mode, ctx); break;
+    case 'preset': {
+      const { memory: _memory, ...base } = state;
+      return arrangePreset(base, command.id, state.layout.mode, ctx);
+    }
+    case 'reset': {
+      const { panels, memory: _memory, sharedRows: _sharedRows, ...base } = state;
+      const rememberedEdges = Object.entries(panels ?? {}).flatMap(([panelId, intent]) =>
+        intent.edge ? [[panelId, { place: { at: 'free' as const }, edge: intent.edge }] as const] : []);
+      return arrangePreset(rememberedEdges.length ? { ...base, panels: Object.fromEntries(rememberedEdges) } : base,
+        state.preset, state.layout.mode, ctx);
+    }
+    case 'peek': case 'dismiss': case 'dockEdge': {
+      if (primary || !ctx.spec.panelIds.includes(command.panelId)) return state;
+      const intent = intentOf(state, command.panelId);
+      const declaration = ctx.spec.features?.panels?.[command.panelId];
+      if (command.type === 'peek' && intent?.place.at !== 'edge' && !declaration?.autoHide) return state;
+      const edge = intent?.edge ?? declaration?.dock ?? 'top';
+      const open = command.type === 'peek' ? 'overlay' : command.type === 'dismiss' ? 'closed' : 'docked';
+      next = leave(state, command.panelId, edgeIntent(state, command.panelId, edge, open));
+      break;
+    }
+    case 'resizeEdge': {
+      const px = Math.max(1, command.px);
+      if (state.shell?.edges?.[command.edge]?.px === px) return state;
+      return { ...state, shell: { ...state.shell, edges: { ...state.shell?.edges, [command.edge]: { px } } } };
+    }
+    case 'align':
+      if (state.shell?.align?.[command.edge] === command.value) return state;
+      return { ...state, shell: { ...state.shell, align: { ...state.shell?.align, [command.edge]: command.value } } };
+    case 'popout': {
+      if (primary || !ctx.spec.panelIds.includes(command.panelId) || !ctx.spec.features?.panels?.[command.panelId]?.popout) return state;
+      const old = intentOf(state, command.panelId);
+      if (old?.place.at === 'popout') return state;
+      const edge = old?.place.at === 'edge' ? old.place.edge : old?.edge;
+      const box = old?.place.at === 'float' ? old.place.box : null;
+      const edgeOrder = old?.place.at === 'edge' ? old.place.order : undefined;
+      next = leave(state, command.panelId, {
+        place: { at: 'popout', box, ...(edgeOrder === undefined ? {} : { edgeOrder }) },
+        home: edgeOrder === undefined ? 'free' : 'edge', ...(edge ? { edge } : {}),
+      });
+      break;
+    }
+    case 'popin': {
+      const old = intentOf(state, command.panelId);
+      if (old?.place.at !== 'popout') return state;
+      if (old.home === 'edge') {
+        const edge = edgeIntent(state, command.panelId, old.edge ?? 'top', 'closed', old.place.edgeOrder);
+        next = setIntent(state, command.panelId, old.slot ? { ...edge, slot: old.slot } : edge);
+      } else next = show(state, command.panelId, ctx, { pin: true });
+      break;
+    }
+  }
+  if (next === state) return state;
+  const layout = carryAutomaticRows(state, next.layout, ctx);
+  return normalizeWorkspace(restore(layout === next.layout ? next : { ...next, layout }), ctx);
+}

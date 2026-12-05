@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Button, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import type { PanelEdge } from '../dock/schema';
@@ -6,7 +6,8 @@ import type { PanelEdge } from '../dock/schema';
 export type WorkspaceEdgeItem = { id: string; title: string; summary: string; icon?: LucideIcon };
 
 /** One tab stop per toolbar; arrow keys change focus, Enter/Space open a non-modal peek. */
-export function WorkspaceEdges({ edge, items, label, peekId, onPeek }: {
+export function WorkspaceEdges({ edge, items, label, peekId, onPeek, style }: {
+  style?: CSSProperties;
   edge: PanelEdge; items: WorkspaceEdgeItem[]; label: string; peekId: string | null; onPeek: (id: string, trigger: HTMLElement) => void;
 }) {
   const [focused, setFocused] = useState<string | null>(null);
@@ -26,8 +27,8 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek }: {
     Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-workspace-edge-panel]')).find(button => button.dataset.workspaceEdgePanel === id)?.focus();
     event.preventDefault(); event.stopPropagation();
   };
-  return <TooltipProvider delayDuration={200}><div role="toolbar" aria-label={label} aria-orientation={vertical ? 'vertical' : 'horizontal'} data-workspace-edge={edge}
-    className={vertical ? 'flex w-9 shrink-0 flex-col items-center gap-1 border-r border-border-subtle py-1' : 'flex min-w-0 shrink-0 gap-1 overflow-x-auto border-b border-border-subtle p-1'} onKeyDown={keydown}>
+  return <TooltipProvider delayDuration={200}><div role="toolbar" aria-label={label} aria-orientation={vertical ? 'vertical' : 'horizontal'} data-workspace-edge={edge} style={style}
+    className={vertical ? 'col-start-1 flex w-(--workspace-rail-width) shrink-0 flex-col items-center gap-1 border-r border-border-subtle py-1' : 'ms-(--workspace-strip-start) me-(--workspace-strip-end) flex min-w-0 shrink-0 gap-1 overflow-x-auto border-b border-border-subtle p-1'} onKeyDown={keydown}>
     {items.map(item => {
       const Icon = item.icon;
       const text = item.summary ? `${item.title} · ${item.summary}` : item.title;

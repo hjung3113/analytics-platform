@@ -6,12 +6,15 @@ import { Button } from '@ap/ui';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { Panel } from '../archetypes/Panel';
 import { ChunkLoadBoundary, lazyChunk, useLazyChunk } from '../lazyChunk';
-import { activatePanel, groupOf, panelOrder } from './commands';
+import { groupOf, preparePercentDockLayout } from './percent';
 import { stackedTree, visiblePanelIds } from './displayModel';
-import { DEFAULT_MIN_PANEL_SIZE, type DockLayoutProps, type DockRows } from './dockTypes';
+import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
 import { focusRevealing } from './focusTab';
 import { programmaticFocus } from './programmaticFocus';
-import { dockGroups, dockGroupsInReadingOrder } from './schema';
+import { dockGroups } from './schema';
+import { activate as activateGroup } from './engine/edit';
+import { panelOrder, readingOrder, type Layout } from './engine/tree';
+import { dockRoot } from './workspaceGeometry';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
 const tabOf = (target: EventTarget | null, root: Element | null) => {
@@ -169,12 +172,31 @@ const engineChunk = lazyChunk(() => import('./DockEngine'));
  *   that tab and opens it with its first item focused.
  */
 export function DockLayout(props: DockLayoutProps) {
-  return <DockLayoutBase {...props} />;
+  const board = useMemo(() => preparePercentDockLayout(props.layout), [props.layout]);
+  return <DockLayoutBase {...props} layout={board.layout} onEdit={edit => {
+    if (edit.kind === 'activate' && edit.user) {
+      props.onActivate?.(edit.panelId);
+      return;
+    }
+    const next = board.apply(edit);
+    if (next !== props.layout) props.onLayoutChange(next);
+  }} />;
 }
 
+type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onActivate'> & {
+  onEdit: (edit: DockEdit) => void;
+  rows?: DockRows;
+  reveal?: { panelId: string; seq: number } | null;
+  floating?: DockFloating;
+  narrow?: boolean;
+};
+
+type WorkspaceDockProps = DockContentProps & { layout: Layout };
+
 /** Internal workspace capabilities: rows, reveal, floating and a narrow projection measured once outside the edge strips. */
-export function DockLayoutBase(props: DockLayoutProps & { rows?: DockRows; reveal?: { panelId: string; seq: number } | null; floating?: import('./dockTypes').DockFloating; narrow?: boolean }) {
-  const { rows, reveal, panels, layout, onLayoutChange, onActivate, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, stackBelow, label, currentPanelId, tabA11y, canDropAt } = props;
+export function DockLayoutBase(props: WorkspaceDockProps) {
+  const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, stackBelow, label, currentPanelId, tabA11y, canDropAt } = props;
+  const layout = useMemo(() => dockRoot(addressLayout), [addressLayout]);
   const { t } = useI18n();
   const instanceId = useId();
   const container = useRef<HTMLDivElement>(null);
@@ -212,26 +234,38 @@ export function DockLayoutBase(props: DockLayoutProps & { rows?: DockRows; revea
   }
   // The host's current panel wins over the display-only choice: it is the panel the host works on, so it is the one shown.
   const shown = currentPanelId !== undefined && known.has(currentPanelId) ? currentPanelId : stackedChoice;
-  const projection = useMemo(() => (narrow ? stackedTree(layout, shown, panels.map(panel => panel.id)) : layout), [narrow, layout, shown, panels]);
-  const display = useMemo(() => {
-    if (!previewTabs) return projection;
-    let display = projection;
-    for (const group of dockGroups(projection)) {
+  const projection = useMemo<Layout>(() => narrow
+    ? { mode: 'fit', root: stackedTree(layout, shown, panels.map(panel => panel.id)) } : addressLayout,
+  [narrow, layout, shown, panels, addressLayout]);
+  const displayedLayout = useMemo(() => {
+    let displayed = projection;
+    if (!previewTabs) return displayed;
+    for (const group of dockGroups(dockRoot(projection))) {
       const selected = previewSelection.get(group.panels[0]!);
-      if (selected && group.active !== selected && group.panels.includes(selected)) display = activatePanel(display, selected);
+      if (selected && group.active !== selected && group.panels.includes(selected)) displayed = activateGroup(displayed, selected);
     }
-    return display;
+    return displayed;
   }, [projection, previewTabs, previewSelection]);
+  const display = useMemo(() => dockRoot(displayedLayout), [displayedLayout]);
   const maximized = !narrow && maximizedPanelId !== null && known.has(maximizedPanelId) ? maximizedPanelId : null;
   // Workspace edges have their own breakpoint; a compact dock can still host a peek above that edge breakpoint.
   const floating = props.floating;
   const visible = useMemo(() => new Set([...visiblePanelIds(display, maximized), ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [display, maximized, floating]);
 
-  const activate = useCallback((panelId: string) => {
-    if (previewTabs) return;
-    if (narrow) setChoice({ base: firstActive, id: panelId });
-    onActivate?.(panelId);
-  }, [previewTabs, narrow, firstActive, onActivate]);
+  const drawing = useMemo<Layout>(() => {
+    if (displayedLayout.mode === 'fit') return displayedLayout;
+    if (!rowMode || (maximized && rows.maximizedHeight !== undefined)) return { mode: 'fit', root: display };
+    return { mode: 'stack', rows: displayedLayout.rows.map(({ node }, index) => ({ node, px: rows.heights[index]! })) };
+  }, [displayedLayout, rowMode, maximized, rows, display]);
+
+  const editDock = useCallback((edit: DockEdit) => {
+    if (edit.kind === 'activate' && edit.user) {
+      if (previewTabs) return;
+      if (narrow) setChoice({ base: firstActive, id: edit.panelId });
+    }
+    onEdit(edit);
+  }, [previewTabs, narrow, firstActive, onEdit]);
+  const activate = (panelId: string) => editDock({ kind: 'activate', panelId, user: true });
 
   const focusTab = useCallback((panelId: string) => {
     const tab = Array.from(container.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []).find(item => item.dataset.tabPanelId === panelId && tabOf(item, container.current));
@@ -272,7 +306,7 @@ export function DockLayoutBase(props: DockLayoutProps & { rows?: DockRows; revea
    */
   const reading = useMemo(() => {
     const order = new Map<string, number>();
-    dockGroupsInReadingOrder(display).forEach((group, index) => { group.panels.forEach(id => { order.set(id, index); }); });
+    readingOrder(display).forEach((group, index) => { group.panels.forEach(id => { order.set(id, index); }); });
     return order;
   }, [display]);
   const moveTabStop = (target: EventTarget | null, backward: boolean): boolean => {
@@ -420,8 +454,8 @@ export function DockLayoutBase(props: DockLayoutProps & { rows?: DockRows; revea
     }}>
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
-        <DockEngine panels={panels} layout={layout} display={display} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
-          onLayoutChange={onLayoutChange} onActivate={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
+        <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
+          onEdit={editDock} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
           containerRef={container} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} />
       </Suspense>
     </ChunkLoadBoundary>

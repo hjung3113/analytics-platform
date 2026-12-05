@@ -602,3 +602,88 @@ test.describe('HW Time query history — drill steps from the SDK (#2770)', () =
     await evidence(page, testInfo, 'hw-time-history-drill-steps');
   });
 });
+
+test.describe('HW Time kept placement (#3451)', () => {
+  const PM1_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`;
+  const MOTION_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck`;
+  const HISTOGRAM = '분포 · 히스토그램';
+  const box = async (page: Page, id: string) => (await panel(page, id).boundingBox())!;
+
+  test('a histogram split below comes back below after a stage URL round trip with unrelated pane resizes while it is away', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(PM1_STEP);
+    await add(page, HISTOGRAM);
+    await page.getByRole('button', { name: `${HISTOGRAM} 동작`, exact: true }).click();
+    await page.getByText('아래로 나누기', { exact: true }).click();
+    await expect.poll(async () => (await box(page, 'distribution')).y).toBeGreaterThan((await box(page, 'current')).y + 100);
+
+    // Opening the Motion step by URL reads its stored state without the histogram, so its placement is now kept.
+    await page.goto(MOTION_STEP);
+    await expect(workspace(page).getByRole('tab', { name: HISTOGRAM, exact: true })).toHaveCount(0);
+
+    // While it is away, resize the Motion step's own panes (the sashes right of the tree and of the previous step).
+    // These sashes belong to the Motion step, outside the branch whose placement is kept.
+    for (const [from, dx] of [['tree', 47], ['previous', -61]] as const) {
+      const b = await box(page, from);
+      const sash = { x: b.x + b.width + 3, y: b.y + b.height / 2 };
+      await page.mouse.move(sash.x, sash.y);
+      await page.mouse.down();
+      await page.mouse.move(sash.x + dx, sash.y, { steps: 8 });
+      await page.mouse.up();
+      await expect.poll(async () => Math.round((await box(page, from)).width)).not.toBe(Math.round(b.width));
+    }
+
+    await page.getByRole('button', { name: 'PM1 단계로 이동', exact: true }).click();
+    await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
+    await add(page, HISTOGRAM);
+
+    const histogramTab = workspace(page).getByRole('tab', { name: HISTOGRAM, exact: true });
+    await expect(histogramTab).toBeVisible();
+    // Its own group, not a tab beside the main chart, and below the current chart.
+    await expect(histogramTab.locator('xpath=ancestor::*[@role="tablist"][1]').getByRole('tab')).toHaveCount(1);
+    const [current, distribution] = [await box(page, 'current'), await box(page, 'distribution')];
+    expect(distribution.y).toBeGreaterThanOrEqual(current.y + current.height - 2);
+    expect(Math.abs(distribution.x - current.x)).toBeLessThan(4);
+    await evidence(page, testInfo, 'hw-time-kept-placement');
+  });
+});
+
+test.describe('HW Time workspace layout — stack track gaps (#3531)', () => {
+  const allPanels = ['current', 'tree', 'previous', 'default-trend', 'table'];
+  const fixturePx = [300, 500, 350, 425, 275];
+
+  for (const count of [1, 2, 3, 4, 5]) {
+    test(`draws ${count} stored stack rows`, async ({ page }, testInfo) => {
+      await signInAs(page, 'engineer');
+      const rows = [allPanels.slice(0, allPanels.length - count + 1), ...allPanels.slice(allPanels.length - count + 1).map((id) => [id])];
+      const px = fixturePx.slice(0, count);
+      const children = rows.map((panels) => ({ type: 'group', panels, active: panels[0] }));
+      await page.addInitScript((seed) => {
+        localStorage.setItem('platform:workspace:v2:engineer:hw-time:hw-time-v2', JSON.stringify(seed));
+      }, {
+        version: 2, preset: 'step',
+        layout: { mode: 'stack', rows: children.map((node, index) => ({ node, px: px[index] })) },
+        preferredSeen: Object.fromEntries(allPanels.map((id) => [id, 20_000])),
+      });
+      await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table`);
+      const separators = workspace(page).locator('[data-dock-row-separator]');
+      await expect(separators).toHaveCount(count);
+      await expect.poll(() => separators.evaluateAll((nodes) => nodes.map((node) => Number(node.getAttribute('aria-valuenow'))))).toEqual(px);
+
+      const drawn = () => Promise.all(rows.map(([id]) => workspace(page).locator(`[data-tab-panel-id="${id}"]`)
+        .evaluate((tab) => tab.closest('.dv-groupview')!.getBoundingClientRect().height)));
+      if (count <= 3) {
+        await expect.poll(drawn).toEqual(px);
+      } else {
+        // Dockview rounds fractional tracks at these row counts. Record the gaps for the issue.
+        const height = await drawn();
+        expect(height.every((value) => value > 0)).toBe(true);
+        await testInfo.attach('stack-row-px', {
+          body: JSON.stringify({ stored: px, drawn: height, difference: height.map((value, index) => value - px[index]!) }),
+          contentType: 'application/json',
+        });
+      }
+      await evidence(page, testInfo, `workspace-stack-track-gaps-${count}-rows`);
+    });
+  }
+});

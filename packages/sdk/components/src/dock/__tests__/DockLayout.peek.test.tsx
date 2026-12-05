@@ -1,9 +1,12 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
+import { memoryStorage } from '@ap/kernel/testing';
 import type { DockviewApi, DockviewReadyEvent } from 'dockview-react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { DockLayoutBase } from '../DockLayout';
-import { group, installResizeObserver } from './harness';
+import { DockLayout, DockLayoutBase } from '../DockLayout';
+import { PanelWorkspace } from '../../workspace/PanelWorkspace';
+import type { WorkspaceState } from '../../workspace/state/types';
+import { fitFixture, group, installResizeObserver, row } from './harness';
 
 const engine = vi.hoisted(() => ({ api: null as DockviewApi | null, props: null as Record<string, unknown> | null, overlay: null as ((event: unknown) => void) | null, drop: null as ((event: unknown) => void) | null }));
 vi.mock('dockview-react', async importOriginal => {
@@ -26,9 +29,13 @@ afterAll(() => observer.restore());
 afterEach(() => { cleanup(); vi.restoreAllMocks(); engine.api = null; });
 
 async function mount({ workspace = true, floor = 360 } = {}) {
-  render(<I18nProvider><DockLayoutBase label="배치" panels={['a', 'b'].map(id => ({ id, title: id, render: () => <div>{id}</div> }))}
-    layout={group(['a'])} onLayoutChange={vi.fn()} separatorLabel={() => '경계'}
-    floating={workspace ? { panels: [{ panelId: 'b', x: 0, y: 48, width: 500, height: 440 }], peekId: 'b', peekHeightFloor: floor, onDismissPeek: vi.fn(), onChange: vi.fn() } : undefined} /></I18nProvider>);
+  const layout = group(['a']);
+  const panels = ['a', 'b'].map(id => ({ id, title: id, render: () => <div>{id}</div> }));
+  render(<I18nProvider>{workspace
+    ? <DockLayoutBase label="배치" panels={panels} layout={fitFixture(layout)} onEdit={vi.fn()} separatorLabel={() => '경계'}
+        floating={{ panels: [{ panelId: 'b', x: 0, y: 48, width: 500, height: 440 }], peekId: 'b', peekHeightFloor: floor, onDismissPeek: vi.fn() }} />
+    : <DockLayout label="배치" panels={panels} layout={layout} onLayoutChange={vi.fn()} separatorLabel={() => '경계'} />}
+  </I18nProvider>);
   await screen.findAllByRole('tab');
   await waitFor(() => expect(engine.api?.getPanel('a')).toBeDefined());
   if (workspace) await waitFor(() => expect(engine.api?.getPanel('b')?.api.location.type).toBe('floating'));
@@ -87,17 +94,41 @@ describe('workspace peek regressions (#2435)', () => {
     expect(setSize).toHaveBeenLastCalledWith({ height: 360 });
   });
   it('a float moved or resized in the compact display is saved with the stored layout unchanged', async () => {
-    const onChange = vi.fn();
-    const layout = group(['a']);
-    render(<I18nProvider><DockLayoutBase label="배치" narrow panels={['a', 'b'].map(id => ({ id, title: id, render: () => <div>{id}</div> }))}
-      layout={layout} onLayoutChange={vi.fn()} separatorLabel={() => '경계'}
-      floating={{ panels: [{ panelId: 'b', x: 0, y: 48, width: 500, height: 300 }], onDismissPeek: vi.fn(), onChange }} /></I18nProvider>);
-    await waitFor(() => expect(engine.api?.getPanel('b')?.api.location.type).toBe('floating'));
-    act(() => { engine.api!.getPanel('b')!.group.api.setSize({ width: 320, height: 200 }); });
-    await waitFor(() => expect(onChange).toHaveBeenCalled());
-    const [panels, tree] = onChange.mock.lastCall!;
-    expect(panels.map((panel: { panelId: string }) => panel.panelId)).toEqual(['b']);
-    expect(tree).toBe(layout);
+    const storage = memoryStorage();
+    const key = 'compact-float';
+    const dock = row([65, 35], group(['a']), group(['c']));
+    const seed: WorkspaceState = {
+      version: 2, preset: 'saved', layout: fitFixture(dock),
+      panels: { b: { place: { at: 'float', box: { x: 0, y: 48, width: 500, height: 300 } } } },
+    };
+    storage.setItem(`${key}:v2`, JSON.stringify(seed));
+    const readSaved = (): WorkspaceState => JSON.parse(storage.getItem(`${key}:v2`)!);
+    const layout = JSON.stringify(readSaved().layout);
+    const definitions = ['a', 'b', 'c'].map(id => ({ id, primary: id === 'a', title: { ko: id, en: id }, render: () => <div>{id}</div> }));
+    observer.resize(800);
+    try {
+      render(<I18nProvider><PanelWorkspace label={{ ko: '배치', en: 'Layout' }} panels={definitions}
+        presets={[{ id: 'saved', label: { ko: '저장 배치', en: 'Saved layout' }, layout: dock }]} initialPreset="saved" persistKey={key} persistence={{ key, storage }} /></I18nProvider>);
+      await waitFor(() => expect(engine.api?.getPanel('b')?.api.location.type).toBe('floating'));
+      expect(engine.api!.getPanel('a')!.group.id).toBe(engine.api!.getPanel('c')!.group.id);
+      const api = engine.api!;
+      act(() => { api.getPanel('b')!.group.api.setSize({ width: 320, height: 200 }); });
+      expect(api.toJSON().floatingGroups?.[0]?.position).toMatchObject({ width: 320, height: 200 });
+      // The API resize updates the box in jsdom. An engine notification exposes it to the workspace.
+      const nextActive = api.activePanel?.id === 'b' ? 'a' : 'b';
+      act(() => { api.getPanel(nextActive)!.api.setActive(); });
+      await waitFor(() => expect(readSaved().panels?.b?.place).toMatchObject({
+        at: 'float', box: { width: 320, height: 200 },
+      }));
+      const saved = readSaved();
+      const floats = Object.entries(saved.panels ?? {}).flatMap(([panelId, intent]) => intent.place.at === 'float' ? [{ panelId }] : []);
+      const [panels, tree] = [floats, JSON.stringify(saved.layout)];
+      expect(panels.map((panel: { panelId: string }) => panel.panelId)).toEqual(['b']);
+      expect(tree).toBe(layout);
+    } finally {
+      cleanup();
+      observer.resize(1000, 700);
+    }
   });
   it('peek content keeps the full height so fill-height bodies (charts) can draw', async () => {
     await mount();

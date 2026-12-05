@@ -1,5 +1,6 @@
 /** What the layout looks like on screen, derived from the caller's tree, the maximized panel and the container width. Pure. */
-import { panelOrder } from './commands';
+import { panelOrder, type FreeNode } from './engine/tree';
+import { sumWeights } from './engine/shares';
 import { dockGroups, type DockNode } from './schema';
 
 type Dir = 'row' | 'column';
@@ -8,7 +9,7 @@ type Dir = 'row' | 'column';
  * Narrow display: one group of every panel, showing the first group's active panel (or the choice). Tabs are in `order` when the caller
  * has one (the board's pane numbers), else in depth-first order of the layout.
  */
-export function stackedTree(layout: DockNode, choice?: string, order?: readonly string[]): DockNode {
+export function stackedTree(layout: FreeNode, choice?: string, order?: readonly string[]): FreeNode {
   const depthFirst = panelOrder(layout);
   const panels = order ? [...depthFirst].sort((a, b) => order.indexOf(a) - order.indexOf(b)) : depthFirst;
   const first = dockGroups(layout)[0];
@@ -67,13 +68,16 @@ export function dockBoundaries(layout: DockNode, min: { width: number; height: n
   const found: DockBoundary[] = [];
   const walk = (node: DockNode, path: number[]) => {
     if (node.type === 'group') return;
+    const total = sumWeights(node.sizes);
     for (let index = 0; index + 1 < node.children.length; index++) {
       const before = node.children[index]!;
       const after = node.children[index + 1]!;
+      const beforePercent = node.sizes[index]! / total * 100;
+      const afterPercent = node.sizes[index + 1]! / total * 100;
       found.push({
         key: `${path.join('.')}/${index}`, path, index, dir: node.dir, before: panelOrder(before), after: panelOrder(after),
         beforeControl: dockGroups(before)[0]!.active, afterControl: dockGroups(after)[0]!.active,
-        pairPercent: node.sizes[index]! + node.sizes[index + 1]!, beforePercent: node.sizes[index]!,
+        pairPercent: beforePercent + afterPercent, beforePercent,
         minBefore: minAlong(before, node.dir, min, own), minAfter: minAlong(after, node.dir, min, own),
       });
     }

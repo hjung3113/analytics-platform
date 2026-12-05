@@ -1,3 +1,4 @@
+import { storedPercent } from '../../../../../../tooling/test-support/storedPercent'; // O-1 owner decision
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -76,7 +77,7 @@ describe('HW Time saved view panels', () => {
   }
   function flushLayout() { fireEvent(window, new Event('pagehide')); }
   function savedLayout(viewId: string) {
-    const entries: [string, string][] = JSON.parse(layoutStorage.getItem('platform:workspace:v1:u1:hw-time:hw-time-v2:scopes') ?? '[]');
+    const entries: [string, string][] = JSON.parse(layoutStorage.getItem('platform:workspace:v2:u1:hw-time:hw-time-v2:scopes') ?? '[]'); // O-1 owner decision
     return entries.find(([scope]) => scope === JSON.stringify(['MEM', viewId]))?.[1];
   }
 
@@ -87,7 +88,7 @@ describe('HW Time saved view panels', () => {
     const workspace = document.querySelector('[data-panel-workspace]');
     const hierarchyEdge = () => workspace?.querySelector('[data-workspace-edge-panel="tree"]');
     flushLayout();
-    expect(JSON.parse(savedLayout('A')!).collapsed).toEqual({ tree: 'left' });
+    expect(storedPercent({ getItem: () => savedLayout('A') ?? null }, 'hw-time-v2:v2')!.collapsed).toEqual({ tree: 'left' }); // O-1 owner decision
     expect(hierarchyEdge()).toBeTruthy();
 
     fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current PHOTO0103' }));
@@ -95,7 +96,7 @@ describe('HW Time saved view panels', () => {
     flushLayout();
     expect.soft(document.querySelector('[data-panel-workspace]')).toBe(workspace);
     expect.soft(hierarchyEdge()).toBeTruthy();
-    expect(JSON.parse(savedLayout('A')!).layout).toEqual(expect.objectContaining({
+    expect(storedPercent({ getItem: () => savedLayout('A') ?? null }, 'hw-time-v2:v2')!.layout).toEqual(expect.objectContaining({ // O-1 owner decision
       children: expect.arrayContaining([expect.objectContaining({ panels: ['previous'] })]),
     }));
   });
@@ -133,7 +134,7 @@ describe('HW Time saved view panels', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
     await settle();
     flushLayout();
-    expect(JSON.parse(savedLayout('A')!).hidden).toContain('previous');
+    expect(storedPercent({ getItem: () => savedLayout('A') ?? null }, 'hw-time-v2:v2')!.hidden).toContain('previous'); // O-1 owner decision
   });
 
   it('isolates Save As layout edits and clearing the picker (#3080 C1)', async () => {

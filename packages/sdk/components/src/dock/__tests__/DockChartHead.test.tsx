@@ -9,8 +9,8 @@ import { OrderedIntervalTrack } from '../../chart/OrderedIntervalTrack';
 import { PanelOptions } from '../../workspace/PanelOptions';
 import { WorkspaceGroupActions } from '../../workspace/WorkspaceGroupActions';
 import { group, installResizeObserver, mountDock } from './harness';
-import { DockLayoutBase } from '../DockLayout';
 import { I18nProvider } from '@ap/kernel';
+import { DockLayout } from '../DockLayout';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 
@@ -341,8 +341,8 @@ it.each(['inline', 'useCallback'] as const)('still re-renders a panel whose %s r
     bump = () => { setCount(value => value + 1); };
     const memoized = useCallback(() => <p>count {count}</p>, [count]);
     const panelRender = pattern === 'inline' ? () => <p>count {count}</p> : memoized;
-    return <DockLayoutBase mergeChartHead panels={[{ id: 'a', title: '패널 a', render: panelRender }]} layout={group(['a'])} maximizedPanelId={null}
-      onLayoutChange={() => {}} onActivate={() => {}} onMaximizedChange={() => {}} label="테스트 배치" minPanelSize={{ width: 20, height: 20 }}
+    return <DockLayout mergeChartHead panels={[{ id: 'a', title: '패널 a', render: panelRender }]} layout={group(['a'])} maximizedPanelId={null}
+      onLayoutChange={() => {}} onMaximizedChange={() => {}} label="테스트 배치" minPanelSize={{ width: 20, height: 20 }}
       separatorLabel={() => 'sep'} />;
   }
   render(<I18nProvider><Host /></I18nProvider>);

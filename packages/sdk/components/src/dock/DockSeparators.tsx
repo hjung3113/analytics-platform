@@ -2,11 +2,14 @@ import { useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject 
 import { flushSync } from 'react-dom';
 import { cn, prefersReducedMotion } from '@ap/ui';
 import { scrollContainerOf, stickyChromeHeight } from '../visibleArea';
-import { panelOrder, resizeBoundary } from './commands';
+import { panelOrder } from './percent';
 import { dockBoundaries, pairBounds, topLevelRows, type DockBoundary, type PanelMinimums } from './displayModel';
-import type { DockRows, DockSeparatorInfo } from './dockTypes';
+import type { DockEdit, DockRows, DockSeparatorInfo } from './dockTypes';
 import { dockGroups } from './schema';
 import type { DockNode } from './schema';
+import type { Layout } from './engine/tree';
+import { UNIT } from './engine/shares';
+import { layoutAddress } from './engineModel';
 
 export type DockRect = { left: number; top: number; width: number; height: number };
 
@@ -48,10 +51,12 @@ function place(boundary: DockBoundary, rects: Readonly<Record<string, DockRect>>
  * above it, in px: rows below keep their px and move, the layout grows or shrinks by the same amount. Pointer drag is this overlay's own (the
  * engine's sash between rows is inert, `dock.css`); the keys are ArrowUp/ArrowDown ±`ROW_STEP`, Home = the row's minimum, End = its maximum.
  */
-function RowSeparators({ layout, rects, rows, instanceId, label, containerRef }: {
+function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, onEdit, readPx }: {
   layout: DockNode;
   rects: Readonly<Record<string, DockRect>>;
   rows: DockRows;
+  readPx: (value: number) => number;
+  onEdit: (edit: DockEdit) => void;
   instanceId: string;
   label: (info: DockSeparatorInfo) => string;
   /** The layout root: the nearest scroll container of the workspace is found from it. */
@@ -61,12 +66,12 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef }:
   const drag = useRef<RowDrag | null>(null);
   const latest = useRef(rows);
   useLayoutEffect(() => { latest.current = rows; });
-  const clamped = (index: number, px: number, startPx: number) => Math.min(Math.max(latest.current.maximum, startPx), Math.max(latest.current.minimums[index] ?? 0, Math.round(px)));
+  const clamped = (index: number, px: number, startPx: number) => Math.min(Math.max(latest.current.maximum, startPx), Math.max(latest.current.minimums[index] ?? 0, readPx(px)));
   /** Applies a row height in the same frame as the dock height and the shares (a synchronous commit): the untouched rows keep their px throughout. */
   const resize = (index: number, px: number, startPx: number) => {
     const current = latest.current;
     const next = clamped(index, px, startPx);
-    if (next !== current.heights[index]) flushSync(() => { current.onHeightsChange(current.heights.map((height, at) => (at === index ? next : height))); });
+    if (next !== current.heights[index]) flushSync(() => { onEdit({ kind: 'resizeRow', index, heights: current.heights.map((height, at) => (at === index ? next : height)) }); });
     return next;
   };
   const follow = (d: RowDrag) => { d.applied = resize(d.index, d.startPx + (d.lastY - d.startY) + ((d.container?.scrollTop ?? 0) - d.startScroll), d.startPx); };
@@ -149,31 +154,34 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef }:
  * branch. They are an overlay positioned from the groups' rects on every engine layout event, so they move with the engine's sash; pointer
  * drag stays the engine's sash (the overlay ignores the pointer). Arrow keys move the boundary 5% of the pair, Home/End go to its limits.
  */
-export function DockSeparators({ layout, rects, minPanelSize, panelMinimums, instanceId, label, onChange, rows, containerRef }: {
+export function DockSeparators({ layout, addressLayout, rects, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, containerRef }: {
   layout: DockNode;
+  addressLayout: Layout;
   rects: Readonly<Record<string, DockRect>>;
   minPanelSize: { width: number; height: number };
   /** Panels that declare their own minimum: Home/End and the arrow keys stop at it, like the engine. */
   panelMinimums?: PanelMinimums;
   instanceId: string;
   label: (info: DockSeparatorInfo) => string;
-  onChange: (next: DockNode) => void;
+  onEdit: (edit: DockEdit) => void;
+  readPx: (value: number) => number;
   /** Row mode: the boundaries between top-level rows are `RowSeparators` (px) instead of percent boundaries. */
   rows?: DockRows;
   /** Row mode: the layout root (the scroll container of the page is found from it). */
   containerRef?: RefObject<HTMLElement | null>;
 }) {
-  const topRows = rows !== undefined && layout.type === 'branch' && layout.dir === 'column';
   return <>
-    {rows && containerRef && <RowSeparators layout={layout} rects={rects} rows={rows} instanceId={instanceId} label={label} containerRef={containerRef} />}
-    {dockBoundaries(layout, minPanelSize, panelMinimums).filter(boundary => !(topRows && boundary.path.length === 0)).map(boundary => {
+    {rows && containerRef && <RowSeparators layout={layout} rects={rects} rows={rows} instanceId={instanceId} label={label} containerRef={containerRef} onEdit={onEdit} readPx={readPx} />}
+    {dockBoundaries(layout, minPanelSize, panelMinimums).map(boundary => {
+      const address = layoutAddress(addressLayout, boundary.path);
+      if (!address) return null;
       const spot = place(boundary, rects);
       const bounds = pairBounds(boundary, spot.pairPx);
       const row = boundary.dir === 'row';
       const move = (to: number) => {
         const minBefore = (bounds.min / 100) * boundary.pairPercent;
         const minAfter = ((100 - bounds.max) / 100) * boundary.pairPercent;
-        onChange(resizeBoundary(layout, boundary.path, boundary.index, to - boundary.beforePercent, [minBefore, minAfter]));
+        onEdit({ kind: 'resizeBoundary', path: address, index: boundary.index, delta: Math.round((to - boundary.beforePercent) * UNIT), minimums: [Math.round(minBefore * UNIT), Math.round(minAfter * UNIT)] });
       };
       return <div key={boundary.key} role="separator" tabIndex={0} data-dock-separator
         aria-orientation={row ? 'vertical' : 'horizontal'} aria-valuenow={bounds.now} aria-valuemin={bounds.min} aria-valuemax={bounds.max}
