@@ -1268,6 +1268,25 @@ it('saves the APPLIED conditions and never the unapplied draft; a draft shows as
   expect(row).toMatchObject({ kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [['filter', 'a']] });
   await waitFor(() => expect(views.selected?.view.id).toBe('v1'));
 });
+it('lists successful saves but only selects them when the caller is current (#3642)', async () => {
+  const store = createFakeStore();
+  mount(store, `/${query(['L1'])}`);
+  await waitFor(() => expect(views.status).toBe('ready'));
+
+  await act(async () => {
+    expect(await views.saveAs({ name: 'Current', kind: 'menu-view' }))
+      .toMatchObject({ ok: true, value: { view: { id: 'v1' } } });
+  });
+  expect(views.selected?.view.id).toBe('v1');
+
+  const input = { name: 'Cancelled', kind: 'menu-view', isCurrent: () => false } as const;
+  await act(async () => {
+    expect(await views.saveAs(input)).toMatchObject({ ok: true, value: { view: { id: 'v2' } } });
+  });
+  await waitFor(() => expect(views.menuViews).toContainEqual(expect.objectContaining({ view: expect.objectContaining({ id: 'v2', name: 'Cancelled' }) })));
+  expect(views.selected?.view.id).toBe('v1');
+});
+
 it('saving to the selected view uses its version; a conflict reports it and changes nothing', async () => {
   const store = createFakeStore([L1]);
   mount(store, `/${query(['L1'])}`);

@@ -289,7 +289,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     } else if (input.visibility === 'share') {
       dispatchSaveShare({ type: 'prepare-share', attempt, pending: { unit: input.unit, name: input.name, myMenu: input.myMenu } });
       return done;
-    } else result = await views.saveAs({ name: input.name, kind: input.unit, myMenu: input.myMenu });
+    } else result = await views.saveAs({ name: input.name, kind: input.unit, myMenu: input.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
     if (!isCurrentAttempt(attempt)) return done;
     if (!result.ok && 'code' in result) return { ...result, detail: blockedMessage };
     if (result.ok) {
@@ -316,7 +316,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     };
     try {
       if (!created) {
-        const saved = await views.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu });
+        const saved = await views.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
         if (!isCurrentAttempt(attempt)) return false;
         if (!saved.ok) return 'code' in saved ? false : refused(saved.reason, { saved: false });
         created = { id: saved.value.view.id, version: saved.value.view.version };

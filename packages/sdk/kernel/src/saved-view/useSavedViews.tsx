@@ -18,7 +18,16 @@ import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runne
 
 /** `held` awaits the leave decision; `cancelled` was superseded. Both are silent and preserve the current selection. */
 export type SelectOutcome = { ok: true; unsupported: readonly Unsupported[]; /** Context keys, and held-set panel input keys (#2862), a view saved in another Scope did not apply here (#2175); each key once. */ excludedByScope: readonly string[] } | { ok: false; reason: RestoreFailure | 'unavailable' | 'denied' | 'held' | 'cancelled' };
-export type SaveInput = { name: string; kind: 'condition-set' | 'menu-view'; chartOptions?: Record<string, JsonValue>; layout?: JsonValue; panels?: MenuViewPanels | null; myMenu?: true };
+export type SaveInput = {
+  name: string;
+  kind: 'condition-set' | 'menu-view';
+  chartOptions?: Record<string, JsonValue>;
+  layout?: JsonValue;
+  panels?: MenuViewPanels | null;
+  myMenu?: true;
+  /** After a successful save, gates selection, the panel view ID and the fresh snapshot. Defaults to current. */
+  isCurrent?: () => boolean;
+};
 type SaveResult = Result<SavedViewEntry> | typeof SAVE_BLOCKED;
 export type SavedViews = {
   /** `disabled`: no store injected, the menu does not declare `features.savedView`, or no support is available. */
@@ -50,7 +59,7 @@ export type SavedViews = {
   readSaveBlocks: () => SavedViews['saveBlocked'];
   select: (id: string, options?: { via?: 'my-menus' }) => Promise<SelectOutcome>;
   clearSelection: () => void;
-  /** 새 뷰로 저장: stores the APPLIED conditions (never the draft) as a new view and selects it. */
+  /** 새 뷰로 저장: stores the APPLIED conditions (never the draft) as a new view and selects it, unless `input.isCurrent` returns false when the save completes (the view is still stored and listed). */
   saveAs: (input: SaveInput) => Promise<SaveResult>;
   /** 현재 뷰에 저장: overwrites the selected view with the applied conditions at its version, keeping what this menu does not support and an unchanged relative period (`overwritePatch`); a conflict keeps the selection and the applied conditions and rereads the view list, so the next call goes at the store's current version. */
   saveToSelected: () => Promise<SaveResult>;
@@ -535,7 +544,10 @@ function useSavedViewController(
     try { result = await store.save(checked.value as SavedViewDraft); } catch { return OFF; }
     if (result.ok) publishChange();
     if (result.ok && !stale(at)) {
-      if (intent.current === mine && live.current.host.appliedUrl === startUrl && (panelCapture?.isCurrent() ?? true)) {
+      if (
+        intent.current === mine && live.current.host.appliedUrl === startUrl && (panelCapture?.isCurrent() ?? true)
+        && (input.isCurrent?.() ?? true)
+      ) {
         const { view } = result.value;
         panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, view.kind === 'menu-view' ? view.id : null);
         setFresh({ gen: at, entry: result.value });
