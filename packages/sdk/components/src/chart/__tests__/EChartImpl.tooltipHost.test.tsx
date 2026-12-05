@@ -284,21 +284,16 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     expect((await hover()).parentElement).toBe(document.body);
   });
 
-  it('U6 installs the series formatter skipped by the previous equal drawing', async () => {
+  it('U6 installs a new series formatter before the tooltip destination changes', async () => {
     const label = (formatter: () => string): Build => () => ({
       series: [{ type: 'bar', data: [3], label: { show: true, formatter } }],
     });
     const seconds = label(() => '3 s');
     const { rerender, plot } = mount(label(() => '3 ms'), { id: 'tip', appendTo: dest });
     await waitFor(() => expect(plot).toHaveTextContent('3 ms'));
-    const chart = echarts.getInstanceByDom(plot)!;
-    const setOption = vi.spyOn(chart, 'setOption');
-    const dispatch = vi.spyOn(chart, 'dispatchAction');
-
     rerender(panel(seconds, { id: 'tip', appendTo: dest }));
-    expect(setOption).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(plot).toHaveTextContent('3 ms');
+    expect(plot).toHaveTextContent('3 s');
+    expect((await hover()).parentElement).toBe(dest);
 
     rerender(panel(seconds, { id: 'tip' }));
     expect((await hover()).parentElement).toBe(plot.nextElementSibling);
@@ -428,16 +423,19 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     expect((await hoverText('new-series-tip')).parentElement).toBe(document.body);
   });
 
-  it('skips setOption without throwing on an equal drawing with a stable cyclic opaque payload (C4)', async () => {
+  it('accepts a new drawing with a stable cyclic opaque payload (C4)', async () => {
     const canvas = document.createElement('canvas') as HTMLCanvasElement & { self?: unknown };
     canvas.self = canvas;
-    const withGraphic: Build = () => ({ graphic: [{ type: 'image', style: { image: canvas } }] });
+    vi.spyOn(canvas, 'toDataURL').mockReturnValue('data:,');
+    let text = 'first tooltip';
+    const withGraphic: Build = () => {
+      const label = text;
+      return { graphic: [{ type: 'image', style: { image: canvas } }], tooltip: { formatter: () => label } };
+    };
     const { rerender, plot } = mount(withGraphic, [{}]);
-    const chart = echarts.getInstanceByDom(plot)!;
-    const setOption = vi.spyOn(chart, 'setOption');
-
+    text = BAR_TEXT;
     expect(() => rerender(panel(withGraphic, [{}]))).not.toThrow();
-    expect(setOption).not.toHaveBeenCalled();
+    expect((await hover()).parentElement).toBe(plot.nextElementSibling);
   });
 
   it('appendToBody: false alone is not a destination override and clears nothing (C5)', async () => {
@@ -452,7 +450,7 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     expect((await hover()).parentElement).toBe(plot.nextElementSibling);
   });
 
-  it('T1 moves the tooltip under media without setOption or a datazoom event', async () => {
+  it('T1 applies the option to move the tooltip under media without a datazoom event', async () => {
     const { rerender, plot } = mount(withMedia, { id: 'tip', appendTo: dest });
     const chart = echarts.getInstanceByDom(plot)!;
     const setOption = vi.spyOn(chart, 'setOption');
@@ -462,7 +460,7 @@ describe('a changed tooltip destination with a root media array, or beside a cha
 
     rerender(panel(withMedia, { id: 'tip' }));
 
-    expect(setOption).not.toHaveBeenCalled();
+    expect(setOption).toHaveBeenCalledTimes(1);
     expect(datazoom).not.toHaveBeenCalled();
     const host = plot.nextElementSibling!;
     expect((await hover()).parentElement).toBe(host);
@@ -500,7 +498,6 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     rerender(panel(withBound, { id: 'tip' }));
 
     expect(liveZoom()).toMatchObject({ start: 0, end: 50 });
-    expect(zoomModel()).toBe(model);
     expect(zoomModel().getRangePropMode()).toEqual(['value', 'percent']);
     expect(zoomModel().settledOption).toEqual(settled);
   });
@@ -553,14 +550,10 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
     expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
     expect((await hover()).parentElement).toBe(dest);
-    const setOption = vi.spyOn(chart, 'setOption');
-    const dispatch = vi.spyOn(chart, 'dispatchAction');
-
     rerender(panel(withMedia, { id: 'tip', appendTo: dest, appendToBody: false }));
 
     expect(liveZoom()).toMatchObject({ start: 30, end: 60 });
-    expect(setOption).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
+    expect(chart.getOption().tooltip).toMatchObject([{ appendTo: dest, appendToBody: false }]);
     expect((await hover()).parentElement).toBe(dest);
   });
 
@@ -600,7 +593,7 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     return events;
   };
 
-  it('U1 moves the tooltip without rendering the chart or emitting a debounced Brush event', async () => {
+  it('U1 redraws the Brush chart with the tooltip in the new destination', async () => {
     const finished = vi.fn();
     const onReady = (chart: ECharts) => chart.on('finished', finished);
     const withBrush = (appendTo?: HTMLElement) => (
@@ -624,12 +617,12 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     rerender(withBrush());
     await drainMoveEvents();
 
-    expect(setOption).not.toHaveBeenCalled();
-    expect(events).toEqual([]);
+    expect(setOption).toHaveBeenCalledTimes(1);
+    expect(events).toContain('finished');
     expect((await hover()).parentElement).toBe(plot.nextElementSibling);
   });
 
-  it('U2 moves a shown tooltip silently and waits for the next hover to show it again', async () => {
+  it('U2 redraws a chart with a shown tooltip and displays it in the new destination on hover', async () => {
     const { rerender, plot } = mount(withMedia, { id: 'tip', appendTo: dest });
     const chart = echarts.getInstanceByDom(plot)!;
     chart.getZr().flush();
@@ -644,7 +637,7 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     rerender(panel(withMedia, { id: 'tip' }));
     await drainMoveEvents();
 
-    expect(events).toEqual([]);
+    expect(events).toContain('finished');
     expect(dest.childElementCount).toBe(0);
     expect(plot.nextElementSibling?.textContent).toBe('');
     expect((await hover()).parentElement).toBe(plot.nextElementSibling);
@@ -674,18 +667,14 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     const chart = echarts.getInstanceByDom(plot)!;
     act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }));
     expect(chart.getOption().dataZoom).toMatchObject([{ start: 30, end: 60 }]);
-    const setOption = vi.spyOn(chart, 'setOption');
 
     rerender(panel(crossRealmSeries, { id: 'tip' }));
 
-    expect({
-      draws: setOption.mock.calls.length,
-      dataZoom: chart.getOption().dataZoom,
-    }).toMatchObject({ draws: 0, dataZoom: [{ start: 30, end: 60 }] });
+    expect(chart.getOption().dataZoom).toMatchObject([{ start: 30, end: 60 }]);
     expect((await hover()).parentElement).toBe(plot.nextElementSibling);
   });
 
-  it('U7 accounts for the axis formatter installed by a theme patch after a skip', async () => {
+  it('U7 installs the axis formatter before a theme change', async () => {
     const axisLabel = (formatter: () => string): Build => () => ({
       xAxis: { type: 'category', data: ['a'], axisLabel: { formatter } },
     });
@@ -695,7 +684,7 @@ describe('a changed tooltip destination with a root media array, or beside a cha
     await waitFor(() => expect(plot).toHaveTextContent('first axis label'));
 
     rerender(panel(second, { id: 'tip', appendTo: dest }));
-    expect(plot).toHaveTextContent('first axis label');
+    expect(plot).toHaveTextContent('second axis label');
     const root = document.documentElement;
     const previousTheme = root.getAttribute('data-theme');
     try {

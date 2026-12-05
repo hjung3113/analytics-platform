@@ -28,10 +28,13 @@ export function mockEchartsCanvas(): CanvasProbe & { handlers: Map<HTMLElement, 
   vi.doMock('echarts/core', () => ({
     use: vi.fn(),
     registerAction: vi.fn(),
+    registerProcessor: vi.fn(),
+    PRIORITY: { PROCESSOR: { FILTER: 1000 } },
     init: (...args: unknown[]) => {
       probe.init(...args);
       const element = args[0] as HTMLElement;
       const events = new Map<string, EngineEventHandler>();
+      const listeners = new Map<string, Set<EngineEventHandler>>();
       probe.handlers.set(element, events);
       // Top-level keys of every setOption payload, merged as the engine's default merge mode keeps them.
       let state: Record<string, unknown> = {};
@@ -44,11 +47,28 @@ export function mockEchartsCanvas(): CanvasProbe & { handlers: Map<HTMLElement, 
         setOption: (option: unknown) => { probe.options.push(option); state = { ...state, ...(option as object) }; },
         getOption: () => state,
         on: (name: string, handler: EngineEventHandler) => {
-          events.set(name, name === 'datazoom' ? params => { zoomTo(params); handler(params); } : handler);
+          const existing = listeners.get(name);
+          if (existing) {
+            existing.add(handler);
+            return;
+          }
+          const registered = new Set([handler]);
+          listeners.set(name, registered);
+          events.set(name, params => {
+            if (name === 'datazoom') zoomTo(params);
+            registered.forEach(listener => listener(params));
+          });
         },
-        off: (name: string) => { events.delete(name); },
+        off: (name: string, handler?: EngineEventHandler) => {
+          const registered = listeners.get(name);
+          if (handler) registered?.delete(handler);
+          if (handler && registered?.size) return;
+          listeners.delete(name);
+          events.delete(name);
+        },
         dispose: () => {
           probe.dispose();
+          listeners.clear();
           events.clear();
           // A newer chart on the same element keeps its own entry.
           if (probe.handlers.get(element) === events) probe.handlers.delete(element);

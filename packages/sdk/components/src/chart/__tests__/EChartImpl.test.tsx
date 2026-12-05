@@ -1,10 +1,8 @@
-import type { ReactNode } from 'react';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as EChartsCore from 'echarts/core';
 import { init } from 'echarts/core';
 import EChartImpl from '../EChartImpl';
-import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
 type EChartsModule = typeof EChartsCore;
 
@@ -92,12 +90,12 @@ describe('EChartImpl typography (#2726)', () => {
       root.setAttribute('data-theme', 'chart-typography-test');
       await waitFor(() => {
         const [next, mode] = state.setOption.mock.lastCall!;
-        expect(next.xAxis[0].axisLabel).toEqual({ fontSize: 9, fontWeight: 600, color: 'rgb(61,71,91)' });
-        expect(next.xAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'rgb(61,71,91)' });
+        expect(next.xAxis.axisLabel).toEqual({ fontSize: 9, fontWeight: 600, color: 'rgb(61,71,91)' });
+        expect(next.xAxis.nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'rgb(61,71,91)' });
         expect(next.yAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'currentColor' });
-        // Only the axis typography is sent, merged (this option declares no `media`, which would be resent): no series or zoom declaration.
-        expect(Object.keys(next).sort()).toEqual(['xAxis', 'yAxis']);
-        expect(mode).toEqual({ silent: true, lazyUpdate: true });
+        expect(next.series).toEqual(input.series);
+        expect(next.dataZoom).toEqual(input.dataZoom);
+        expect(mode).toEqual({ replaceMerge: ['xAxis', 'yAxis', 'series'] });
       });
       expect(init).toHaveBeenCalledTimes(1);
     } finally {
@@ -108,7 +106,7 @@ describe('EChartImpl typography (#2726)', () => {
 });
 
 describe('EChartImpl typography on compound options (#2726 review 2)', () => {
-  it('omits base-level zoom and baseOption from the theme patch, and a new option still sets the range', async () => {
+  it('redraws the full compound option on a theme change, and a new declaration still sets the range', async () => {
     const root = document.documentElement;
     const previousTheme = root.getAttribute('data-theme');
     const input = {
@@ -120,9 +118,11 @@ describe('EChartImpl typography on compound options (#2726 review 2)', () => {
       const calls = state.setOption.mock.calls.length;
       root.setAttribute('data-theme', 'compound-zoom-test');
       await waitFor(() => expect(state.setOption.mock.calls.length).toBeGreaterThan(calls));
-      const [patch] = state.setOption.mock.lastCall!;
-      expect(patch).not.toHaveProperty('dataZoom');
-      expect(patch).not.toHaveProperty('baseOption');
+      const [next, mode] = state.setOption.mock.lastCall!;
+      expect(next.baseOption.dataZoom).toEqual(input.baseOption.dataZoom);
+      expect(next.baseOption.series).toEqual(input.baseOption.series);
+      expect(next.media).toEqual(input.media);
+      expect(mode).toEqual({ notMerge: true });
       const changed = { ...input, baseOption: { ...input.baseOption, dataZoom: [{ type: 'inside', start: 20, end: 60 }] } };
       rerender(<EChartImpl option={changed} ariaLabel="zoom-plot" />);
       expect(state.setOption.mock.lastCall![0].baseOption.dataZoom).toEqual([{ type: 'inside', start: 20, end: 60 }]);
@@ -315,31 +315,5 @@ describe('re-render keeps the inside dataZoom and brush (#705, #808)', () => {
     rerender(<EChartImpl option={{ ...zoomed, dataZoom: [] }} ariaLabel="plot" height={120} />);
     expect(state.setOption.mock.calls[1][1]).toEqual({ notMerge: true });
     expect(state.setOption).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe('declared panel skips an equal drawing (#3094)', () => {
-  const drawn = { series: [{ id: 'a', type: 'line' as const, data: [[1, 2]] }] };
-  const declared = (child: ReactNode, lang = 'ko') => <DeclaredQueryPanelContext.Provider value={{ trust: null, lang }}>{child}</DeclaredQueryPanelContext.Provider>;
-  it('still setOption when the series data changes', () => {
-    stubReducedMotion(false);
-    const { rerender } = render(declared(<EChartImpl option={drawn} ariaLabel="plot" />));
-    const calls = state.setOption.mock.calls.length;
-    rerender(declared(<EChartImpl option={{ series: [{ id: 'a', type: 'line', data: [[1, 9]] }] }} ariaLabel="plot" />));
-    expect(state.setOption.mock.calls.length).toBeGreaterThan(calls);
-  });
-  it('still setOption for equal inputs after a language change (formatters carry the language)', () => {
-    stubReducedMotion(false);
-    const { rerender } = render(declared(<EChartImpl option={drawn} ariaLabel="plot" />));
-    const calls = state.setOption.mock.calls.length;
-    rerender(declared(<EChartImpl option={{ series: [{ id: 'a', type: 'line', data: [[1, 2]] }] }} ariaLabel="plot" />, 'en'));
-    expect(state.setOption.mock.calls.length).toBeGreaterThan(calls);
-  });
-  it('still setOption for equal inputs outside a declared panel', () => {
-    stubReducedMotion(false);
-    const { rerender } = render(<EChartImpl option={drawn} ariaLabel="plot" />);
-    const calls = state.setOption.mock.calls.length;
-    rerender(<EChartImpl option={{ series: [{ id: 'a', type: 'line', data: [[1, 2]] }] }} ariaLabel="plot" />);
-    expect(state.setOption.mock.calls.length).toBeGreaterThan(calls);
   });
 });

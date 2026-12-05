@@ -1,0 +1,98 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider, useI18n } from '@ap/kernel';
+import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
+import { AnalysisChart, type ChartSpec, type DonutSpec } from '../AnalysisChart';
+
+const probe = await vi.hoisted(async () => (await import('../../testing-engines')).mockEchartsCanvas());
+await import('../EChartImpl');
+
+beforeEach(() => {
+  probe.options.length = 0;
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const donut = (value = 3): DonutSpec => ({ kind: 'donut', slices: [{ id: 'a', label: 'A', value }] });
+const heatmap: ChartSpec = { kind: 'heatmap', xLabels: ['A'], yLabels: ['B'], cells: [{ x: 'A', y: 'B', value: 3 }] };
+const topN: ChartSpec = { kind: 'topNBar', expanded: true, items: [{ id: 'a', label: 'A', value: 3, colorToken: 'chart-series-1' }] };
+
+function ChangeLanguage() {
+  const { lang, setLang } = useI18n();
+  return <button onClick={() => setLang(lang === 'ko' ? 'en' : 'ko')}>Change language</button>;
+}
+
+function chart(spec: ChartSpec, { hold = true, unit = 'ms' } = {}) {
+  const plot = <AnalysisChart chartId="drawing" title="Plot" unit={unit} spec={spec} />;
+  return <I18nProvider>
+    <ChangeLanguage />
+    {hold ? <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>{plot}</DeclaredQueryPanelContext.Provider> : plot}
+  </I18nProvider>;
+}
+
+async function mountDrawing(element: ReturnType<typeof chart>) {
+  const before = probe.options.length;
+  const view = render(element);
+  const plot = await screen.findByRole('img', { name: 'Plot' });
+  await waitFor(() => expect(probe.options.length).toBeGreaterThan(before));
+  return { ...view, plot, calls: probe.options.length };
+}
+
+describe('declared panel drawing (#3094)', () => {
+  it('skips setOption for equal inputs and still calls the latest click handler', async () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender, plot, calls } = await mountDrawing(chart({ ...donut(), onSelectedChange: first }));
+    rerender(chart({ ...donut(), onSelectedChange: second }));
+    expect(probe.options).toHaveLength(calls);
+    act(() => probe.handlers.get(plot)?.get('click')?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }));
+    expect(second).toHaveBeenCalledOnce();
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it('still calls setOption when the series data changes', async () => {
+    const { rerender, calls } = await mountDrawing(chart(donut()));
+    rerender(chart(donut(9)));
+    expect(probe.options.length).toBeGreaterThan(calls);
+  });
+
+  it('still calls setOption for equal inputs after a language change', async () => {
+    const { rerender, calls } = await mountDrawing(chart(donut()));
+    rerender(chart(donut()));
+    expect(probe.options).toHaveLength(calls);
+    fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+    expect(probe.options.length).toBeGreaterThan(calls);
+  });
+
+  it('still calls setOption for equal inputs outside a declared panel', async () => {
+    const { rerender, calls } = await mountDrawing(chart(donut(), { hold: false }));
+    rerender(chart(donut(), { hold: false }));
+    expect(probe.options.length).toBeGreaterThan(calls);
+  });
+});
+
+type Drawing = {
+  tooltip: { formatter: (params: { dataIndex: number }) => string };
+  series: { label: { formatter: (params: { data: { labelText: string } }) => string }; data: { labelText: string }[] }[];
+};
+const lastDrawing = () => probe.options.at(-1) as Drawing;
+
+it.each([
+  { spec: heatmap, prefix: 'A · B: ', suffix: '' },
+  { spec: donut(), prefix: 'A: ', suffix: ' · 100%' },
+])('reads the live unit from the held $spec.kind tooltip', async ({ spec, prefix, suffix }) => {
+  const { rerender, calls } = await mountDrawing(chart(spec));
+  const { formatter } = lastDrawing().tooltip;
+  expect(formatter({ dataIndex: 0 })).toBe(`${prefix}3 ms${suffix}`);
+  rerender(chart({ ...spec }, { unit: 's' }));
+  expect(formatter({ dataIndex: 0 })).toBe(`${prefix}3 s${suffix}`);
+  expect(probe.options).toHaveLength(calls);
+});
+
+it('updates the unit in a drawn Top N row label', async () => {
+  const { rerender, calls } = await mountDrawing(chart(topN));
+  rerender(chart(topN, { unit: 's' }));
+  expect(probe.options.length).toBeGreaterThan(calls);
+  const [series] = lastDrawing().series;
+  expect(series.label.formatter({ data: series.data[0] })).toBe('3 s');
+});
