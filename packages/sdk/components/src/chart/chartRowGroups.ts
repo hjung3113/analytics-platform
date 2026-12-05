@@ -1,8 +1,10 @@
 import type { CustomSeriesOption } from 'echarts/charts';
-import { chartMarkFontSize } from './chartMarks';
+import { escapeHtml } from './chartText';
 type RenderItem = Exclude<CustomSeriesOption['renderItem'], undefined | string>;
 type RenderParams = Parameters<RenderItem>[0];
 type RenderApi = Parameters<RenderItem>[1];
+import { chartMarkFontSize } from './chartMarks';
+import { chartAxisLabelMeasurer } from './chartTextMeasure';
 import { labelDatum, labelTooltip } from './chartLabelData';
 import { helperSeriesId } from './helperSeriesId';
 
@@ -36,15 +38,19 @@ export type RowGroupSpace = { chartWidth: number; gridRight: number };
 
 /**
  * Explicit gutter with no containLabel: vertical band/reveal geometry is unchanged, even with a fixed row pitch.
- * Without `space` the columns take their text (#2356). With it, a whole line per name that would leave the plot less than `MIN_PLOT_WIDTH`
- * cuts the columns to what keeps that plot, and the names wrap (#3470: a gutter wider than the chart makes ECharts pull the grid and the
- * group labels off the canvas). Each column keeps at least `MIN_LABEL_TEXT` while the plot can still shrink to 0; when even the floors do
- * not fit they share what is left. The row column gets no more than its proportional share of the spare; the rest goes to the group column.
- * The gutter never exceeds `chartWidth - gridRight`.
+ * Both columns are sized from the width the browser measures for their names at the axis label font (#3638; the 7px-per-glyph estimate only
+ * where nothing measures, as in SSR). Without `space` the columns take their text (#2356). With it, a whole line per name that would leave
+ * the plot less than `MIN_PLOT_WIDTH` cuts the columns to what keeps that plot, and the names wrap (#3470: a gutter wider than the chart
+ * makes ECharts pull the grid and the group labels off the canvas). Width priority when space is short: the row column is the identity, so
+ * it keeps its whole text before the group column takes anything beyond its `MIN_LABEL_TEXT` floor. Each column keeps at least
+ * `MIN_LABEL_TEXT` while the plot can still shrink to 0; when even the floors do not fit they share what is left. A row label that is cut
+ * has its whole name on hover (`rowLabelSeries`). The gutter never exceeds `chartWidth - gridRight`.
  */
 export function rowGroupLayout(groups: ChartRowGroups, categories: readonly string[], space?: RowGroupSpace) {
-  const groupText = Math.max(0, ...categories.map(c => textWidth(rowGroup(groups, c))));
-  const rowText = Math.max(0, ...categories.map(c => textWidth(rowLabel(groups, c))));
+  const measure = chartAxisLabelMeasurer();
+  const widthOf = (text: string) => (measure ? measure(text) : textWidth(text));
+  const groupText = Math.max(0, ...categories.map(c => widthOf(rowGroup(groups, c))));
+  const rowText = Math.max(0, ...categories.map(c => widthOf(rowLabel(groups, c))));
   let groupTextWidth = groupText;
   let rowTextWidth = rowText;
   const leftCap = space ? Math.max(0, Math.floor(space.chartWidth - space.gridRight)) : Number.POSITIVE_INFINITY;
@@ -52,14 +58,12 @@ export function rowGroupLayout(groups: ChartRowGroups, categories: readonly stri
     const room = Math.max(0, leftCap - GUTTER_ROOM);
     const groupFloor = Math.min(groupText, MIN_LABEL_TEXT);
     const rowFloor = Math.min(rowText, MIN_LABEL_TEXT);
-    const rowWant = rowText - rowFloor;
-    const wants = groupText - groupFloor + rowWant;
     if (groupFloor + rowFloor > room) {
       groupTextWidth = Math.round(room * groupFloor / (groupFloor + rowFloor));
       rowTextWidth = room - groupTextWidth;
     } else {
       const budget = Math.max(groupFloor + rowFloor, room - MIN_PLOT_WIDTH);
-      rowTextWidth = rowFloor + Math.min(rowWant, Math.round((budget - groupFloor - rowFloor) * rowWant / (wants || 1)));
+      rowTextWidth = Math.min(rowText, Math.max(rowFloor, budget - groupFloor));
       groupTextWidth = budget - rowTextWidth;
     }
   }
@@ -73,7 +77,31 @@ export function rowGroupLayout(groups: ChartRowGroups, categories: readonly stri
     if (previous?.group === group) previous.end = index;
     else runs.push({ group, start: index, end: index });
   });
-  return { gutter, groupWidth, groupTextWidth, rowWidth: Math.max(0, gutter - groupWidth - LABEL_GAP), cut: groupTextWidth < groupText, runs };
+  const rowCut = rowTextWidth < rowText || gutter < rowWidth + groupWidth + LABEL_GAP;
+  return { gutter, groupWidth, groupTextWidth, rowWidth: Math.max(0, gutter - groupWidth - LABEL_GAP), cut: groupTextWidth < groupText, rowCut, runs };
+}
+
+/**
+ * The hover target of a cut row column (#3638): one invisible item per row over the row label's cell, whose tooltip carries the whole row
+ * name, as `rowGroupSeries` does for group names. Nothing is drawn, and a column that holds its names has no series (the option omits it).
+ */
+export function rowLabelSeries(groups: ChartRowGroups, layout: ReturnType<typeof rowGroupLayout>, categories: readonly string[], color: string, takenSeriesIds: Set<string>) {
+  const data = categories.map((category, index) => ({ ...labelDatum([index, index], { name: rowLabel(groups, category), header: groups.header }), index }));
+  return {
+    id: helperSeriesId('__rowLabels', takenSeriesIds), type: 'custom', silent: false, animation: false, clip: false,
+    tooltip: { trigger: 'item', formatter: (p: { data?: { name: string } }) => (p.data ? escapeHtml(p.data.name) : '') },
+    encode: { y: [0, 1], x: -1 }, data,
+    renderItem: (params: RenderParams, api: RenderApi) => {
+      const { value } = data[params.dataIndex]!;
+      const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
+      const pitch = Math.abs((api.size!([0, 1]) as number[])[1]);
+      const center = api.coord([0, value[0]!])[1];
+      const top = Math.max(grid.y, center - pitch / 2);
+      const bottom = Math.min(grid.y + grid.height, center + pitch / 2);
+      if (bottom <= top || layout.rowWidth <= 0) return;
+      return { type: 'rect' as const, shape: { x: Math.max(0, grid.x - layout.rowWidth), y: top, width: layout.rowWidth, height: bottom - top }, style: { fill: color, opacity: 0 } };
+    },
+  };
 }
 
 /**
