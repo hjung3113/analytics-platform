@@ -4,7 +4,7 @@ import { drillPathKeys } from '../context/drillReset';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { useI18n, type Text } from '../i18n';
 import { useHostPlatform } from '../platform/hooks';
-import { AppContext, LentPanelPlatformContext, PaneScreenContext, SavedViewTraversalContext, ScreenContext, type SavedViewTraversal } from '../platform/contexts';
+import { AppContext, LentPanelPlatformContext, PaneScreenContext, SavedViewTraversalContext, ScreenContext } from '../platform/contexts';
 import { pathFor } from '../registry/registry';
 import { MyMenuPickContext, type MyMenuPick } from './my-menus';
 import { captureApplied, viewState, type ViewState } from './capture';
@@ -12,8 +12,9 @@ import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, ove
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome } from './useSavedViewPanels';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks } from './table-slots';
-import { emptyEntryDecision, type EntryKey } from './entry-decision';
-import type { EntryIO, EntryRunner } from './entry-runner';
+import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKey, type EntryPolicy, type SelectionKey } from './entry-decision';
+import { judgeSelection, type SelectionState } from './selection-judgement';
+import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
 
 /** `held` awaits the leave decision; `cancelled` was superseded. Both are silent and preserve the current selection. */
 export type SelectOutcome = { ok: true; unsupported: readonly Unsupported[]; /** Context keys, and held-set panel input keys (#2862), a view saved in another Scope did not apply here (#2175); each key once. */ excludedByScope: readonly string[] } | { ok: false; reason: RestoreFailure | 'unavailable' | 'denied' | 'held' | 'cancelled' };
@@ -86,9 +87,13 @@ export type SavedViews = {
   refresh: () => void;
 };
 
-const MAX_DEFAULT_RETRIES = 3;
 const NO_ITEMS: readonly SavedViewListItem[] = [];
 type RestorableEntry = SavedViewEntry & { view: Exclude<SavedViewEntry['view'], { kind: 'custom-group' }> };
+type SelectionDelivery =
+  | { kind: 'select'; id: string }
+  | { kind: 'clear' }
+  | { kind: 'restore'; view: MenuView; scopeId: string | null }
+  | { kind: 'apply'; view: RestorableEntry['view']; source: 'selected' | 'default'; scopeId: string | null };
 /** The panels a view hands to the screen in `scopeId`: in another Scope its held sets follow instead (#2862). */
 export function savedPanelsSlot(view: MenuView, scopeId: string | null): Record<string, SavedViewPanelsOutcome> {
   return { [PANELS_SLOT]: view.panelsUnreadable ? 'unreadable' : panelsInScope(view, scopeId).panels };
@@ -120,7 +125,6 @@ function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global'
   return from.pathname + buildQuery(next.global, [...pairs.filter(([key]) => !hidden.includes(key)), ...pairs.filter(([key]) => hidden.includes(key))], from.extras);
 }
 
-const noEntryDecision = () => emptyEntryDecision;
 const ScreenSavedViewsContext = createContext<{ views: SavedViews; requestLists: () => () => void } | null>(null);
 const ScreenLoadingContext = createContext<((loading: boolean) => void) | null>(null);
 
@@ -147,7 +151,7 @@ export function ScreenSavedViews({ entry, entryKey, materialize, children }: { e
     return () => setControls(count => count - 1);
   }, []);
   const setLoading = useCallback((loading: boolean) => entry.send({ type: 'content', content: loading ? 'loading' : 'ready' }), [entry]);
-  const views = useSavedViewController(host, ownsViews ? 'owner' : 'inactive', { entry, entryKey, materialize, readLists: controls > 0, pick });
+  const views = useSavedViewController(host, ownsViews ? OWNER_ENTRY_POLICY : null, { entry, entryKey, materialize, readLists: controls > 0, pick });
   const value = useMemo(() => ownsViews ? { views, requestLists } : null, [ownsViews, views, requestLists]);
   return <ScreenLoadingContext.Provider value={ownsViews ? setLoading : null}>
     <ScreenSavedViewsContext.Provider value={value}>{children}</ScreenSavedViewsContext.Provider>
@@ -167,23 +171,24 @@ export function useSavedViews(): SavedViews {
   const requestLists = owned?.requestLists;
   useLayoutEffect(() => requestLists?.(), [requestLists]);
   const paneWithoutPicker = host.screenMode === 'pane' && host.route?.menu.query?.mode === 'apply' && host.route.menu.query.autoApplyDefault === true;
-  const views = useSavedViewController(host, lent || owned || paneWithoutPicker ? 'inactive' : 'legacy', { pick });
+  const views = useSavedViewController(host, lent || owned || paneWithoutPicker ? null : LEGACY_ENTRY_POLICY, { pick });
   return owned?.views ?? views;
 }
 
 function useSavedViewController(
   host: ReturnType<typeof useHostPlatform>,
-  mode: 'owner' | 'legacy' | 'inactive',
-  { readLists = mode === 'legacy', entry, entryKey = null, materialize, pick }: {
+  policy: EntryPolicy | null,
+  { readLists = policy?.defaultSource === 'picker', entry, entryKey = null, materialize, pick }: {
     readLists?: boolean; entry?: EntryRunner; entryKey?: EntryKey | null; materialize?: (href: string) => boolean; pick?: MyMenuPick;
   } = {},
 ): SavedViews {
+  const screenOwned = policy?.defaultSource === 'screen';
   const { t } = useI18n();
   const app = useContext(AppContext);
   const pane = useContext(PaneScreenContext);
-  const screen = pane ?? (mode === 'inactive' ? null : use(ScreenContext));
+  const screen = pane ?? (policy === null ? null : use(ScreenContext));
   const explicitEntry = screen?.explicitSavedViewEntry;
-  const registry = mode === 'inactive' ? undefined : app?.internal.savedViewSupports;
+  const registry = policy === null ? undefined : app?.internal.savedViewSupports;
   const guard = app?.internal.guard;
   const changes = app?.internal.savedViewChanges;
   const store = host.savedViewStore;
@@ -195,8 +200,8 @@ function useSavedViewController(
   const slotRevision = useSyncExternalStore(slots?.subscribe ?? NOOP_SUBSCRIBE, slots?.snapshot ?? ZERO_SNAPSHOT);
   const panelSlots = useMainScreenPanelSlots(host);
   const panelRevision = useSyncExternalStore(panelSlots?.subscribe ?? NOOP_SUBSCRIBE, panelSlots?.snapshot ?? ZERO_SNAPSHOT);
-  const support = useSyncExternalStore(registry?.subscribe ?? NOOP_SUBSCRIBE, () => (mode === 'inactive' ? undefined : resolveSavedViewSupport(menu, registry)));
-  const enabled = mode !== 'inactive' && store !== undefined && menu?.features.savedView === true && support !== undefined;
+  const support = useSyncExternalStore(registry?.subscribe ?? NOOP_SUBSCRIBE, () => (policy === null ? undefined : resolveSavedViewSupport(menu, registry)));
+  const enabled = policy !== null && store !== undefined && menu?.features.savedView === true && support !== undefined;
   // An address the contract rejects (06 §6.4) is neither rewritten by a default nor replaced by a pick: the error and the original address stay.
   const blocked = host.contractError !== null;
   const identity = `${userId}\0${menuId}`;
@@ -207,7 +212,7 @@ function useSavedViewController(
   [enabled, paneId, panelSlots, slots]);
   const saveBlocked = readSaveBlocks();
   const scopeKey = `${host.scope.scopeId}\0${host.scope.status}`;
-  const entryPath = mode === 'owner' && route ? pathFor(route.menu, route.params) : null;
+  const entryPath = screenOwned && route ? pathFor(route.menu, route.params) : null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only: a new generation object whenever any of them changes
   const gen = useMemo(() => ({}), [store, session, revision, scopeKey, identity, enabled, support, paneId, entryPath]);
   useEffect(() => () => {
@@ -218,15 +223,38 @@ function useSavedViewController(
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only
   const entryGen = useMemo(() => ({}), [identity, enabled, paneId, entryPath]);
 
-  const key = mode === 'inactive' ? null : selectionKey(userId, menuId, paneId);
+  const key = policy === null ? null : selectionKey(userId, menuId, paneId);
   const [selection, setSelection] = useState(() => ({ key, id: key === null ? null : readSelected(key) }));
   if (selection.key !== key) setSelection({ key, id: key === null ? null : readSelected(key) });
   const selectedId = selection.key === key ? selection.id : null;
-  const setSelected = useCallback((id: string | null) => {
-    slots?.select(id);
-    panelSlots?.select(id);
-    if (key !== null) writeSelected(key, id);
-    setSelection({ key, id });
+  const currentScope = host.global.scopeId;
+  const deliverSelection = useCallback((delivery: SelectionDelivery) => {
+    switch (delivery.kind) {
+      case 'clear':
+      case 'select': {
+        const id = delivery.kind === 'clear' ? null : delivery.id;
+        if (delivery.kind === 'clear') panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
+        slots?.select(id);
+        panelSlots?.select(id);
+        if (key !== null) writeSelected(key, id);
+        setSelection({ key, id });
+        break;
+      }
+      case 'restore':
+      case 'apply': {
+        const { view, scopeId } = delivery;
+        const method = delivery.kind === 'restore' || delivery.source === 'default' ? 'restore' : 'apply';
+        // Re-entry binds the ID without table values. Panels are projected into the new Scope.
+        const tables = delivery.kind === 'apply' && view.kind === 'menu-view' ? { tables: view.tables } : {};
+        slots?.[method](view.id, tables);
+        if (panelSlots) {
+          const panels = view.kind === 'menu-view' ? { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) } : {};
+          if (view.kind === 'condition-set') panelSlots.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
+          panelSlots[method](view.id, panels);
+        }
+        break;
+      }
+    }
   }, [key, slots, panelSlots]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
@@ -238,12 +266,12 @@ function useSavedViewController(
   const defaultRead = useRef<{ gen: object; tick: number; result: Promise<string | null> } | null>(null);
   const readDefault = useCallback(() => {
     if (!store) return Promise.resolve(null);
-    if (mode !== 'owner') return store.getDefaultId({ userId, menuId });
+    if (!screenOwned) return store.getDefaultId({ userId, menuId });
     if (defaultRead.current?.gen !== gen || defaultRead.current.tick !== tick) {
       defaultRead.current = { gen, tick, result: store.getDefaultId({ userId, menuId }) };
     }
     return defaultRead.current.result;
-  }, [store, userId, menuId, mode, gen, tick]);
+  }, [store, userId, menuId, screenOwned, gen, tick]);
   // The view the last restore or save was accepted with: it is the selected view's snapshot until the next list answer replaces it.
   const [fresh, setFresh] = useState<{ gen: object; entry: SavedViewEntry } | null>(null);
   const [data, setData] = useState<{ gen: object; tick: number; status: 'ready' | 'unavailable'; menuViews: readonly SavedViewListItem[]; conditionSets: readonly SavedViewListItem[]; defaultId: string | null } | null>(null);
@@ -253,7 +281,7 @@ function useSavedViewController(
   const conditionSets = loaded?.conditionSets ?? NO_ITEMS;
   const defaultId = loaded?.defaultId ?? null;
 
-  const anchor = mode === 'inactive' ? null : host.adapter.defaultRangeTo();
+  const anchor = policy === null ? null : host.adapter.defaultRangeTo();
   const find = useCallback((id: string | null) => id === null ? null : entryOf([...menuViews, ...conditionSets].find(item => (item.denied ? item.id : item.view.id) === id)), [menuViews, conditionSets]);
   const selected = selectedId !== null && fresh?.gen === gen && fresh.entry.view.id === selectedId ? entryOf(fresh.entry) : find(selectedId);
   const applied = useMemo(() => ({ global: host.global, page: host.page }), [host.global, host.page]);
@@ -268,7 +296,6 @@ function useSavedViewController(
   const state = useMemo(() => support === undefined ? OFF_STATE : viewState({ applied: selected ? comparableApplied(selected.view, captureApplied(applied, support)) : captureApplied(applied, support), saved: selected ? savedStateOf(selected.view, support, anchor, host.global.scopeId) : null, draftDirty: host.queryDraft.dirty, slotModified }), [support, applied, selected, anchor, host.global.scopeId, host.queryDraft.dirty, slotModified]);
   // Derived from the saved copy, so a selection recovered after a reload lists the same Context as right after the pick.
   const unsupported = useMemo(() => selected && support ? unsupportedOf(selected.view, support, anchor) : NO_UNSUPPORTED, [selected, support, anchor]);
-  const currentScope = host.global.scopeId;
   const scopeExcluded = useMemo(() => {
     if (!selected || !support || selected.view.savedScopeId === undefined) return null;
     const keys = excludedByScope(selected.view, support, currentScope);
@@ -285,7 +312,11 @@ function useSavedViewController(
   // Latest values for async callbacks. `intent` numbers the user's latest restore/pick/save: a result that arrives after a newer one, a changed address or generation, or the screen's unmount is dropped.
   const live = useRef({ gen, host, entryKey, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null });
   const intent = useRef(0);
-  const entrySnapshot = useSyncExternalStore(entry?.subscribe ?? NOOP_SUBSCRIBE, entry?.get ?? noEntryDecision);
+  const [localEntry] = useState(() => entry ?? createEntryRunner(ZERO_SNAPSHOT, LEGACY_ENTRY_POLICY));
+  const selectionRunner = entry ?? localEntry;
+  const entrySnapshot = useSyncExternalStore(selectionRunner.subscribe, selectionRunner.get);
+  const selectionPhase = entrySnapshot.selection;
+  const retry = entrySnapshot.retry;
   const sharedList = useRef<Promise<[readonly SavedViewListItem[], readonly SavedViewListItem[], string | null]> | null>(null);
   useEffect(() => {
     if (!enabled || !readLists) return;
@@ -308,44 +339,34 @@ function useSavedViewController(
     if (entry && app) entry.setRevisionReader(app.internal.currentRevision);
     entry?.send({ type: 'activate', key: entryKey, generation: gen });
   });
-  // A default whose read was overtaken by a newer generation or a moved address (scope check done, the Kernel completing the address) was never judged: the entry is armed again.
-  // Capped per entry: every retry needs a new discard, and the cap ends a generation or address that keeps changing.
-  const entered = useRef<object | null>(null);
-  const [rearmed, setRearmed] = useState(0);
-  const retries = useRef<{ entry: object; n: number }>({ entry: entryGen, n: 0 });
-  const heldRequest = useRef<ReturnType<NonNullable<typeof guard>['getRequest']>>(null);
-  const pendingLeave = useSyncExternalStore(mode === 'owner' && guard ? guard.subscribe : NOOP_SUBSCRIBE, guard?.getRequest ?? NO_LEAVE_REQUEST);
-  useEffect(() => {
-    if (entryKey) entry?.send({ type: 'guard-changed', key: entryKey, request: pendingLeave });
-  }, [entry, entryKey, gen, pendingLeave]);
-  const [arrivingSelection, setArrivingSelection] = useState<{ gen: object; mine: number; href: string; entry: SavedViewEntry; accept?: () => void } | null>(null);
+  const judgementState = useRef<SelectionState>({ entry: null, scope: currentScope, traversal: { kind: 'none' } });
+  const confirmationRequest = selectionPhase.kind === 'held' && selectionPhase.stage === 'confirmation' ? selectionPhase.request : null;
+  const readRequestActive = useCallback(
+    () => confirmationRequest !== null && guard?.isRequestActive(confirmationRequest) === true,
+    [guard, confirmationRequest],
+  );
+  const requestActive = useSyncExternalStore(guard && confirmationRequest ? guard.subscribe : NOOP_SUBSCRIBE, readRequestActive);
   const alive = useRef(true);
   useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      entry?.send({ type: 'suspend' });
+      selectionRunner.send({ type: 'suspend' });
     };
-  }, [entry]);
+  }, [selectionRunner]);
   const stale = (at: object) => !alive.current || live.current.gen !== at;
   const clearSelection = useCallback(() => {
     intent.current += 1;
-    panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
-    setSelected(null);
-  }, [panelSlots, setSelected]);
-  const differs = (view: SavedViewEntry['view'], support: SavedViewSupport) => viewState({ applied: comparableApplied(view, captureApplied(applied, support)), saved: savedStateOf(view, support, anchor, host.global.scopeId), draftDirty: [] }).modified;
+    deliverSelection({ kind: 'clear' });
+  }, [deliverSelection]);
 
-  // The guard's replay runs before the address commits. Select only once that exact applied state has arrived.
   useEffect(() => {
-    if (!arrivingSelection) return;
-    const arrival = arrivingSelection;
-    setArrivingSelection(null);
-    if (arrival.gen !== gen || arrival.mine !== intent.current || !alive.current) return;
-    if (host.pathname + buildQuery(host.global, host.page, host.extras) !== arrival.href) return;
-    setFresh({ gen, entry: arrival.entry });
-    setSelected(arrival.entry.view.id);
-    arrival.accept?.();
-  }, [arrivingSelection, gen, host.pathname, host.global, host.page, host.extras, setSelected]);
+    if (selectionPhase.kind !== 'held') return;
+    selectionRunner.send({
+      type: 'selection-observed', releasedRequest: requestActive ? null : confirmationRequest,
+      arrival: { generation: gen, intent: intent.current, address: host.pathname + buildQuery(host.global, host.page, host.extras), revision: null },
+    });
+  }, [selectionRunner, selectionPhase, confirmationRequest, requestActive, gen, host.pathname, host.global, host.page, host.extras]);
 
   const currentRevision = app?.internal.currentRevision;
   const apply = useCallback(async (id: string, source: 'selected' | 'default', fromSidebar?: MyMenuPick): Promise<SelectOutcome> => {
@@ -354,13 +375,22 @@ function useSavedViewController(
     const mine = ++intent.current;
     const decision = live.current.entryKey;
     const ownsDecision = entry !== undefined && decision !== null && entry.claim(decision, at, mine);
-    if (heldRequest.current && guard?.getRequest() === heldRequest.current) guard.dropRequest();
-    heldRequest.current = null;
-    const startUrl = live.current.host.appliedUrl;
-    const ordinaryAddressIsCurrent = () => (fromSidebar?.isCurrent() ?? true) && !stale(at) && (fromSidebar !== undefined || live.current.host.appliedUrl === startUrl) && (mode !== 'owner' || currentRevision?.() === revision);
+    selectionRunner.startSelection(guard);
+    const restoreKey: SelectionKey = {
+      generation: at, intent: mine, address: fromSidebar ? null : live.current.host.appliedUrl, revision: screenOwned ? revision : null,
+    };
+    const currentKey = (action: number): SelectionKey | null => {
+      if (!alive.current || (fromSidebar && !fromSidebar.isCurrent())) return null;
+      return {
+        generation: live.current.gen, intent: action, address: fromSidebar ? null : live.current.host.appliedUrl,
+        revision: screenOwned ? currentRevision?.() ?? null : null,
+      };
+    };
     const restoresEntry = () => ownsDecision && entry.owns(decision, mine);
-    const stillCurrent = () => ownsDecision && source === 'default' ? restoresEntry()
-      : ordinaryAddressIsCurrent() && (!ownsDecision || restoresEntry()) && intent.current === mine;
+    const stillCurrent = () => {
+      if (ownsDecision && source === 'default') return restoresEntry();
+      return sameSelectionKey(restoreKey, currentKey(intent.current)) && (!ownsDecision || restoresEntry());
+    };
     const settle = () => {
       if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'none' });
     };
@@ -374,20 +404,23 @@ function useSavedViewController(
     try { found = await store.get(id); } catch { found = null; }
     if (!stillCurrent()) {
       // A pick superseded by a selection-only action can still leave this entry bare.
-      if (source === 'selected' && ordinaryAddressIsCurrent() && restoresEntry()) unchanged();
+      if (source === 'selected' && sameSelectionKey(restoreKey, currentKey(mine)) && restoresEntry()) unchanged();
       // Only a default that nobody replaced (no newer intent) and that is still on screen is retried; the restore rule refuses it if the address now carries explicit Context.
-      if (mode === 'legacy' && source === 'default' && alive.current && intent.current === mine) {
-        if (retries.current.entry !== entryGen) retries.current = { entry: entryGen, n: 0 };
-        if (retries.current.n < MAX_DEFAULT_RETRIES) { retries.current.n += 1; entered.current = null; setRearmed(n => n + 1); }
+      if (source === 'default' && alive.current && intent.current === mine) {
+        selectionRunner.send({
+          type: 'default-overtaken', entry: entryGen,
+          rearm: () => { judgementState.current = { ...judgementState.current, entry: null }; },
+        });
       }
       return { ok: false, reason: source === 'selected' ? 'cancelled' : 'unavailable' };
     }
     const fail = (reason: Exclude<SelectOutcome, { ok: true }>['reason']): SelectOutcome => { clearSelection(); unchanged(); return { ok: false, reason }; };
     if (!found) return fail('unavailable');
     if (found.denied || !found.capabilities.canView) return fail('denied');
-    if (found.view.kind === 'custom-group') return fail('wrong-menu');
+    const view = found.view;
+    if (view.kind === 'custom-group') return fail('wrong-menu');
     // A relative period needs the server anchor; without one it is not restorable (absolute views still are).
-    if (found.view.context.relativePeriod && anchor === null) return fail('unavailable');
+    if (view.context.relativePeriod && anchor === null) return fail('unavailable');
     const current = live.current.host;
     const result = restoreSavedView({ view: found.view, support, current: { global: current.global, page: current.page }, extras: current.extras, pathname: current.pathname, anchor, source, explicitEntry: live.current.explicitEntry });
     if (!result.ok) return fail(result.reason);
@@ -396,47 +429,37 @@ function useSavedViewController(
     // The address omits hidden page keys (ADR-0105), so "already here" also compares the full applied state.
     // With no hidden pair the address is the whole state; with some, only the full rebuilt query can equal the target.
     const sameAddress = (current.appliedUrl === current.url && result.href === current.url) || result.href === current.pathname + buildQuery(current.global, current.page, current.extras);
-    const applySlots = () => {
-      const view = found.view;
-      const tables = view.kind === 'menu-view' ? { tables: view.tables } : {};
-      if (source === 'default') slots?.restore(id, tables); else slots?.apply(id, tables);
-      if (!panelSlots) return;
-      const panels = view.kind === 'menu-view' ? { [PANELS_SLOT]: savedPanelsSlot(view, current.global.scopeId) } : {};
-      if (view.kind === 'condition-set') panelSlots.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
-      if (source === 'default') panelSlots.restore(id, panels); else panelSlots.apply(id, panels);
+    const applySlots = () => deliverSelection({ kind: 'apply', view, source, scopeId: current.global.scopeId });
+    const confirmSelection = () => {
+      setFresh({ gen: at, entry: found });
+      deliverSelection({ kind: 'select', id });
+      fromSidebar?.accept?.();
     };
     if (sameAddress) applySlots();
     if (!sameAddress && ownsDecision && source === 'default') {
       const writer = live.current.materialize;
       if (!writer || !entry.send({ type: 'view-ready', key: decision, intent: mine, href: result.href }, undefined, { materialize: writer, deliver: applySlots })) return fail('unavailable');
     } else if (!sameAddress) {
-      const before = guard?.getRequest();
-      let held = false;
-      const moved = current.navigate(result.href, { replace: source === 'default', run: () => {
-        if (!stillCurrent()) return false;
-        applySlots();
-        if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'view' });
-        // The arrived address is rebuilt as the visible pairs, then the hidden ones (ADR-0105); the expected one must be in that order too.
-        if (held) setArrivingSelection({ gen: at, mine, href: arrivalHref(result.next, current), entry: found, accept: fromSidebar?.accept });
-        return true;
-      } });
-      if (!moved) {
-        const request = guard?.getRequest();
-        if (request) {
-          held = true;
-          if (request !== before) heldRequest.current = request;
-          if (ownsDecision) entry.send({ type: 'guard-held', key: decision, intent: mine, request });
-          return { ok: false, reason: 'held' };
-        }
-        return fail('unavailable');
-      }
+      const outcome = selectionRunner.navigateSelection({
+        guard, isCurrent: stillCurrent,
+        navigate: run => current.navigate(result.href, { replace: source === 'default', run }),
+        work: {
+          arrival: { generation: at, intent: mine, address: arrivalHref(result.next, current), revision: null },
+          entry: ownsDecision ? { key: decision, intent: mine } : null,
+          write: () => {
+            applySlots();
+            if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'view' });
+          },
+          select: confirmSelection,
+        },
+      });
+      if (outcome === 'held') return { ok: false, reason: 'held' };
+      if (outcome === 'refused') return fail('unavailable');
     }
-    setFresh({ gen: at, entry: found });
-    setSelected(id);
-    fromSidebar?.accept?.();
+    confirmSelection();
     if (sameAddress) { if (fromSidebar && ownsDecision) settle(); else unchanged(); }
     return { ok: true, unsupported: result.unsupported, excludedByScope: result.excludedByScope };
-  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, setSelected, guard, mode, currentRevision, revision, slots, panelSlots, entry]);
+  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, entry, selectionRunner]);
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
@@ -466,59 +489,23 @@ function useSavedViewController(
   }, [entry, entryKey, entrySnapshot, enabled, gen, registry, menu, apply, readLists, readDefault, loaded, tick]);
 
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
-  const traversal = mode !== 'inactive' && pane === null ? use(SavedViewTraversalContext) : null;
-  const traversalCheck = useRef<(
-    { arrival: SavedViewTraversal; phase: 'pending'; selection: typeof selection }
-    | { arrival: SavedViewTraversal; phase: 'consumed' }
-  ) | null>(null);
-  const panelScope = useRef(host.global.scopeId);
+  const traversal = policy !== null && pane === null ? use(SavedViewTraversalContext) : null;
+  const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
+  const comparisonSupport = enabled && !blocked ? support : undefined;
+  const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';
+  const sidebar = sidebarPick === undefined ? 'none' : 'arrival';
+  const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
-    if (traversal !== traversalCheck.current?.arrival) {
-      traversalCheck.current = traversal && { arrival: traversal, phase: 'pending', selection };
+    const judgement = judgeSelection({ id: selectedId, view: selected?.view ?? null, binding: selection }, applied, comparisonSupport, {
+      state: judgementState.current, entry: entryGen, scope: currentScope, traversal, list, sidebar, drillPath, anchor,
+    });
+    judgementState.current = judgement.state;
+    if (judgement.kind === 'clear') clearSelection();
+    if (judgement.kind === 'keep' && judgement.delivery === 'restore') deliverSelection({ kind: 'restore', view: judgement.view, scopeId: currentScope });
+    if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
+      selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
     }
-    if (!enabled || !support || blocked) return;
-    const check = traversalCheck.current;
-    // A pick or clear ends the binding even when the new selection has the same ID.
-    const traversing = check?.phase === 'pending' && check.selection === selection;
-    const listReady = loaded?.status === 'ready';
-    const arriving = entered.current !== entryGen;
-    // A current snapshot can decide history while the list is unavailable. After a Scope switch, wait for revalidation.
-    if (!listReady && (!traversing || selected === null)) return;
-
-    const handingOff = listReady && arriving && sidebarPick !== undefined;
-    let comparison = support;
-    if (traversing && check.arrival.departureMenuId === menuId && check.arrival.departureScopeId === host.global.scopeId
-      && selected?.view.kind === 'menu-view') {
-      const drillPath = drillPathKeys(menu);
-      if (drillPath.size > 0) comparison = { ...support, pageKeys: support.pageKeys.filter(key => !drillPath.has(key)) };
-    }
-    const mismatch = !handingOff && selected !== null && (arriving || traversing) && differs(selected.view, comparison);
-    // A match before first entry keeps its traversal comparison until the ready list can finish entry.
-    if (traversing && (listReady || !arriving || mismatch)) {
-      traversalCheck.current = { arrival: check.arrival, phase: 'consumed' };
-    }
-    if (!listReady) {
-      if (mismatch) clearSelection();
-      return;
-    }
-
-    const scopeChanged = panelScope.current !== host.global.scopeId;
-    entered.current = entryGen;
-    panelScope.current = host.global.scopeId;
-    if (handingOff) return;
-    if (selectedId !== null && (selected === null || mismatch)) clearSelection();
-    else if (selected !== null) {
-      const view = selected.view;
-      if ((arriving || scopeChanged) && view.kind === 'menu-view' && view.menuSchemaVersion === support.menuSchemaVersion) {
-        // Re-entry tracks the restored ID without supplying table values. Panels are projected into the new Scope.
-        slots?.restore(view.id, {});
-        panelSlots?.restore(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, host.global.scopeId) });
-      }
-      return;
-    }
-    if (arriving && mode === 'legacy' && !explicitEntry && loaded?.defaultId != null) void apply(loaded.defaultId, 'default');
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `differs` is rebuilt every render from `applied`/`anchor`, both listed
-  }, [enabled, support, blocked, loaded, entryGen, rearmed, selected, selectedId, applied, anchor, apply, clearSelection, mode, explicitEntry, slots, panelSlots, host.global.scopeId, sidebarPick, menu, menuId, traversal, selection]);
+  }, [comparisonSupport, list, entryGen, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, currentScope, sidebar, drillPath, traversal, defaultOnEntry]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');
@@ -552,12 +539,12 @@ function useSavedViewController(
         const { view } = result.value;
         panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, view.kind === 'menu-view' ? view.id : null);
         setFresh({ gen: at, entry: result.value });
-        setSelected(view.id);
+        deliverSelection({ kind: 'select', id: view.id });
       }
       refresh();
     }
     return result;
-  }, [enabled, support, applied, store, gen, setSelected, refresh, publishChange, slots, panelSlots, selected, readSaveBlocks]);
+  }, [enabled, support, applied, store, gen, deliverSelection, refresh, publishChange, slots, panelSlots, selected, readSaveBlocks]);
   const saveToSelected = useCallback(async (): Promise<SaveResult> => {
     if (!enabled || !support || !selected) return OFF;
     const at = gen;
@@ -640,4 +627,3 @@ function useSavedViewController(
 }
 const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_SNAPSHOT = () => 0;
-const NO_LEAVE_REQUEST = () => null;
