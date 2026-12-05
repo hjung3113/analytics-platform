@@ -1,31 +1,31 @@
 import { useCompactPageDensity } from '../pageDensity';
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { flexRender, getCoreRowModel, useReactTable, type Column, type ColumnDef, type ColumnPinningState, type Header, type Row } from '@tanstack/react-table';
-import type { VirtualItem } from '@tanstack/react-virtual';
-import { VirtualRows, type VirtualRowsHandle } from './VirtualRows';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState, type Header } from '@tanstack/react-table';
+import type { VirtualRowsHandle } from './VirtualRows';
+import { CellSelection, TableBody, type CellTabStops } from './TableBody';
+import { TablePager, useTablePager } from './TablePager';
 import { ColumnsPopover } from './ColumnsPopover';
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Columns3, Copy, Download, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
+import { ChevronDown, Columns3, Copy, Download, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { useI18n, useMessages, usePlatform } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useEndpointWatchSnapshot, useHostPlatform } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
-import { Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, shortcutLabel, Skeleton } from '@ap/ui';
+import { Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, shortcutLabel } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
-import { columnName, toColumnDef, toGroupedColumnDefs } from './columnDef';
-import { badgeText, columnKind, columnMinWidth, TruncatedTableText, uniformBadgeColumns } from './columnPresentation';
-import { columnGroupBasis, columnGroupErrors, columnGroupGrowthShares, columnGroupLabel, displayedUnits, displayedWidth, effectiveColumnGroups, type StoredColumnGroups } from './columnGroups';
+import { toColumnDef, toGroupedColumnDefs } from './columnDef';
+import { columnMinWidth, uniformBadgeColumns } from './columnPresentation';
+import { columnGroupBasis, columnGroupErrors, columnGroupGrowthShares, displayedUnits, displayedWidth, effectiveColumnGroups, type StoredColumnGroups } from './columnGroups';
 import { materializeColumnGroups, setColumnGroupWidth } from './columnGroupEdits';
-import { ColumnGroupResizer, useColumnGroupEditor, useColumnGroupResize } from './ColumnGroupEditor';
-import { columnGroupModel, FADE_BASE, useColumnGroupLayout } from './useColumnGroupLayout';
+import { useColumnGroupEditor, useColumnGroupResize } from './ColumnGroupEditor';
+import { columnGroupModel, useColumnGroupLayout } from './useColumnGroupLayout';
 import { DataTrustIndicator } from '../state/DataTrustIndicator';
 import { useCommittedElementSize, useElementSize } from '../state/useElementSize';
 import { OutcomeContent } from '../StateView';
 import { useSharedOutcomeNotice } from '../filters/OutcomeScope';
-import { SCROLLPORT_LABEL } from '../scrollportLabel';
 import { useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
-import { ACTION_PIN_MIN_SCROLL, ROW_AREA_FALLBACK, useTableFit } from './tableFit';
+import { ACTION_PIN_MIN_SCROLL, useTableFit } from './tableFit';
 import { exportItemName, exportTarget, FORMAT_LABEL, type ExportScopeKind } from './tableMessages';
 import { groupedOrder, groupedPins } from './columnOrder';
 import { useColumnPreferences } from './useColumnPreferences';
@@ -36,17 +36,17 @@ import { useRowsSource } from './useRowsSource';
 import { useColumnFilters } from './columnFilters';
 import { resolveFilterFields, type ExactTextFilterChoices, type InstantEntry, type TableFilterField } from './filterFields';
 import type { FilterValueCheck } from './tableFilterUrl';
-import { FilterLine, HeaderFunnel, fieldCheck, useDroppedNote } from './filterLine';
+import { FilterLine, useDroppedNote } from './filterLine';
 import { useTableTransfer } from './useTableTransfer';
 import { useTableSelection, type TableExportRequest, type TableSelection } from './useTableSelection';
 import { SelectAllBar } from './selectAllBar';
-import { buildGroupedItems, GroupHeaderCells, groupHeaderLayout, groupKeyOf } from './rowGroups';
+import { buildGroupedItems, groupKeyOf } from './rowGroups';
 import { collapsedControls, GroupMenu, GroupSubmenu, MoreMenu, TableCopyButton, TableSizeMenu, TableSizeSubmenu, ToolbarDescription, ToolbarTitle } from './tableToolbar';
 import { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS, useTableSize, type TableSize } from './tableSize';
 import { useRegisterPageBound } from '../pageFlow';
-import { MATRIX_TONE_CLASS, type MatrixCellTone } from '../matrix/tones';
+import { type MatrixCellTone } from '../matrix/tones';
 import { useTableCellNavigation } from './useTableCellNavigation';
-import { AnalysisSelectionCell, isSelectionValue, TableAnalysisOutputs, type AnalysisCellHandlers } from './TableAnalysisSelection';
+import { TableAnalysisOutputs } from './TableAnalysisSelection';
 
 export type { GroupedPageResult, PageGroup, PageQuery, PageResult } from '@ap/contracts';
 export { sortAndPage } from '@ap/contracts';
@@ -56,7 +56,6 @@ export type { TableExportParams, TableExportRequest, TableSelection } from './us
 /** Read by the stable `_select` header renderer from `table.options.meta`. */
 type SelectionMeta = { headerState: 'all' | 'partial' | null; clear: () => void };
 export { exportScopeIds, tableExportParams } from './useTableSelection';
-type ColumnMeta = { align?: 'right'; label?: string };
 
 /** A data cell of the table's cell selection: the same coordinate as TreeMatrix's `MatrixCell` (#2549). */
 export type TableCell = MatrixCell;
@@ -161,8 +160,6 @@ const DEFAULT_COLUMN_WIDTH = 150;
 const MIN_COLUMN_WIDTH = 60;
 const MAX_COLUMN_WIDTH = 600;
 const SELECT_COLUMN_SIZE = 40;
-/** Cell px-4 padding on both sides; a group label must fit the declared clip span. */
-const CELL_INLINE_PADDING = 32;
 /** The width the engine renders for a declared size: `defaultColumn` min/max apply to every column, `_select` included (40 → 60). */
 const renderedWidth = (size: number) => Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, size));
 
@@ -326,31 +323,6 @@ export type PlatformDataTableProps<T> = TableBaseProps<T> & (
 
 const ALL_COLUMNS_VISIBLE: Readonly<Record<string, boolean>> = {};
 
-const CellSelection = createContext<TableCell | null>(null);
-
-type CellTabStops = {
-  mountedRows: ReadonlySet<string>;
-  visibleColumns: ReadonlySet<string>;
-  fallbackRow: string | undefined;
-  fallbackColumn: string | undefined;
-  focus?: TableCell | null;
-};
-
-function SelectableDataRow({ rowId, tabStops, render }: {
-  rowId: string;
-  tabStops: CellTabStops;
-  render: (selectedColumn: string | undefined, tabColumn: string | undefined) => ReactNode;
-}) {
-  const selection = useContext(CellSelection);
-  const selectedColumn = selection?.row === rowId ? selection.column : undefined;
-  const valid = (cell: TableCell | null | undefined): cell is TableCell =>
-    !!cell && tabStops.mountedRows.has(cell.row) && tabStops.visibleColumns.has(cell.column);
-  const focus = valid(tabStops.focus) ? tabStops.focus : selection;
-  const fallbackColumn = rowId === tabStops.fallbackRow ? tabStops.fallbackColumn : undefined;
-  const tabColumn = valid(focus) ? (focus.row === rowId ? focus.column : undefined) : fallbackColumn;
-  return useMemo(() => render(selectedColumn, tabColumn), [render, selectedColumn, tabColumn]);
-}
-
 /** §15: platform owns interaction, loading/error, column preference, selection model, toolbar layout; domain owns columns/cells/actions/filters. */
 export function PlatformDataTable<T>({ selectedCell, ...props }: PlatformDataTableProps<T>) {
   return <CellSelection.Provider value={props.onSelectCell ? selectedCell ?? null : null}>
@@ -373,7 +345,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const densePage = useCompactPageDensity();
   // One per-user density adjusts geometry; all sizes share the same text roles.
   const [tableSize, setTableSize] = useTableSize();
-  const sized = tableSize !== 'normal';
   const step = TABLE_SIZE_STEPS[tableSize];
   const rowHeight = BASE_ROW_HEIGHT + step.rowDelta;
   const widthScale = step.widthScale;
@@ -433,13 +404,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     setFade(next);
   }, []);
   useLayoutEffect(updateFade);
-  const outcome = useRef<HTMLDivElement>(null);
-  const previousButton = useRef<HTMLButtonElement>(null);
-  const nextButton = useRef<HTMLButtonElement>(null);
-  const focusedPager = useRef<'previous' | 'next' | null>(null);
-  /** The "다시 시도" button owned focus (outcome container onFocus/onBlur, recorded before any mutation):
-   * consumed by the settle effect to hand focus onward when the response removes or keeps the button (#338 UX fold). */
-  const focusedRetry = useRef(false);
   const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
   const hasOutputs = outputColumns.length > 0;
   const grid = !!p.onSelectCell || hasOutputs;
@@ -532,7 +496,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const orderedIds = useMemo(() => groupedOrder(p.columns, preferences.order), [p.columns, preferences.order]);
   const pinnedIds = groupedPins(p.columns, preferences.pinning.left ?? [], orderedIds, visibility, preferences.order.length > 0);
   const columnGroups = columnGroupModel(p.columns, p.columnGroups, widthScale);
-  const { paths, hasColumnGroups, groupWidth, inWidthGroup } = columnGroups;
+  const { paths, groupWidth, inWidthGroup } = columnGroups;
   useEffect(() => {
     if (process.env.NODE_ENV === 'production') return;
     for (const error of columnGroupErrors(props.columns, props.columnGroups)) console.error(`[PlatformDataTable] ${error}`);
@@ -645,14 +609,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       onColumnPinningChange(actionPinned)({ ...next, left: groupedPins(p.columns, next.left ?? [], orderedIds, visibility, preferences.order.length > 0) });
     },
   });
-  const headerSegments = hasColumnGroups ? [
-    { side: 'left' as const, rows: table.getLeftHeaderGroups() },
-    { side: false as const, rows: table.getCenterHeaderGroups() },
-    { side: 'right' as const, rows: table.getRightHeaderGroups() },
-  ] : [{ side: false as const, rows: table.getHeaderGroups() }];
-  const headerRowCount = Math.max(1, ...headerSegments.map(segment => segment.rows.length));
-  const headerRows = Array.from({ length: headerRowCount }, (_, depth) => headerSegments.flatMap(segment =>
-    (segment.rows[depth]?.headers ?? []).map(header => ({ header, side: hasColumnGroups ? segment.side : header.column.getIsPinned() }))));
   const rows = table.getRowModel().rows;
   // #556d: group header rows are virtual items mixed into the list; null = flat, exactly as before (no groupBy, or a response without `groups`).
   const groupColumn = groupBy ? groupColumns.find(c => c.id === groupBy) : undefined;
@@ -698,44 +654,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     view.change({ page: 0 }, 'reset');
   };
   const toggleGroup = (key: string) => setCollapsed(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
-  // #338 UX fold: while loading the failure is not decided yet — a Context/identity change empties `shown`
-  // before the response settles, and a native disable would then drop a focused button (its blur clears the
-  // ownership refs, so the settle move could not recover). `aria-disabled` already marks the group busy.
-  // Boundary targets come from `effectivePage` alone: during a Context change `shownPage` collapses to it
-  // (이전 from page 2 → page 0 request in flight), which would natively disable the focused button mid-flight.
-  const previousDisabled = !loading && (!success || effectivePage === 0);
-  const nextDisabled = !loading && (!success || effectivePage + 1 >= pageCount);
-  useLayoutEffect(() => {
-    if (loading) return;
-    // Retry-button ownership (recorded by the outcome container's onFocus/onBlur before any mutation): when
-    // the settled response removed the button, focus follows where it went — ok → row viewport; still
-    // retryable → the button itself (a no-op while it kept focus, restores it if the remount dropped it);
-    // otherwise (forbidden·too_large·empty — a successful empty renders the outcome state, no viewport) →
-    // the section. A user blur before the settle cleared the ref,
-    // so nothing is stolen from a focus that moved away.
-    if (focusedRetry.current) {
-      if (success && shown?.outcome === 'ok') { focusedRetry.current = false; viewport.current?.focus(); return; }
-      const retry = groupedOutcome && outcomeBannerId
-        ? document.getElementById(outcomeBannerId)?.querySelector<HTMLButtonElement>('[data-outcome-retry]')
-        : outcome.current?.querySelector<HTMLButtonElement>('[data-outcome-retry]');
-      if (retry) { retry.focus(); return; }
-      focusedRetry.current = false;
-      section.current?.focus();
-      return;
-    }
-    // Focus/blur events record ownership before the mutation phase can disable the button.
-    // Do not infer ownership from activeElement here: native disabled may already have cleared it.
-    const owned = focusedPager.current;
-    if (!owned || !(owned === 'previous' ? previousDisabled : nextDisabled)) return;
-    focusedPager.current = null;
-    const opposite = owned === 'previous' ? nextButton.current : previousButton.current;
-    const retryButton = outcome.current?.querySelector<HTMLButtonElement>('[data-outcome-retry]');
-    const target = opposite && !opposite.disabled ? opposite : retryButton ?? section.current;
-    target?.focus();
-    // groupedOutcome: joining or leaving a group swaps the state message (and its retry button) without any other change here (#1175).
-  }, [loading, previousDisabled, nextDisabled, shown, success, groupedOutcome, outcomeBannerId]);
+  const pager = useTablePager({ viewport, section, loading, success, shown, effectivePage, pageCount, groupedOutcome, outcomeBannerId });
 
-  const { pan, tableWidth, widthOf, displayedSize, lineClass, cellStyle, groupHeadStyle: groupSpanStyle, renderCells } = useColumnGroupLayout({ table, model: columnGroups, sizing: preferences.sizing, fitWidth: fit.width, columnDividers: p.columnDividers, tablePresent: !showOutcome });
+  const columnLayout = useColumnGroupLayout({ table, model: columnGroups, sizing: preferences.sizing, fitWidth: fit.width, columnDividers: p.columnDividers, tablePresent: !showOutcome });
+  const { widthOf, displayedSize } = columnLayout;
   // A resize drag is computed from the rendered width plus the pointer's travel, not from the engine's base size (which is narrower for a
   // fill-grown column and floors a large shrink); the result is clamped to 60–600. Gesture-scoped; automatic fill widths are never stored.
   const startResize = (h: Header<T, unknown>) => (event: React.MouseEvent | React.TouchEvent) => {
@@ -759,18 +681,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     document.addEventListener('touchend', clear, { once: true });
     h.getResizeHandler()(event);
   };
-  const align = (column: Column<T>) => ((column.columnDef.meta as ColumnMeta | undefined)?.align === 'right' ? 'justify-end text-right tabular' : '');
-  // 작게/크게 use the row-height variable. 작게 caps row buttons but keeps checkboxes at 14×14.
-  const headerBase = sized ? 'flex min-h-(--ap-table-row-h) items-center overflow-hidden whitespace-nowrap px-4 py-0 pointer-coarse:min-h-11' : 'flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11';
-  const cellBase = cn(headerBase, 'overflow-visible whitespace-normal [overflow-wrap:anywhere]',
-    sized && 'py-0.5',
-    tableSize === 'small' && '[&_button:not([role=checkbox])]:h-6 [&_a.h-8]:h-6');
-  /** The right-pinned action column keeps a visible edge while content scrolls beneath it (a border token; DESIGN.md allows no shadow). */
-  const pinEdge = 'border-l border-l-border-strong';
-  // Absolute offsets are measured from the padding box. Clear the action cell's 1px border.
-  const fadeClass = (side: 'left' | 'right' | false | null, body: boolean, active = false) => !side || !(side === 'right' ? fade.right : fade.left) ? undefined
-    : cn(FADE_BASE, 'overflow-visible', side === 'right' ? 'before:right-[calc(100%+1px)] before:bg-linear-to-r' : 'before:left-full before:bg-linear-to-l',
-      body ? cn(active ? 'before:to-surface-row-selected' : 'before:to-surface-card', 'group-hover:before:to-surface-row-hover group-aria-selected:before:to-surface-row-selected') : 'before:to-surface-sunken');
   function editGroups(edit: (snapshot: StoredColumnGroups) => StoredColumnGroups, mode: 'now' | 'later', { gather = false }: { gather?: boolean } = {}) {
     if (!p.editableColumnGroups) return false;
     let accepted = true;
@@ -889,117 +799,13 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       </span>
     </div>
   );
-  function renderDataRow(row: Row<T>, item?: VirtualItem, measure?: (node: Element | null) => void, selectedColumn?: string, tabColumn?: string) {
-    const active = p.activeRowId === row.id;
-    const cells = row.getVisibleCells();
-    const firstDataCell = cells.findIndex(cell => cell.column.id !== '_select' && cell.column.id !== '_action');
-    const muted = p.isRowMuted?.(row.original) === true;
-    const highlighted = highlightedRows?.has(row.id) === true;
-    const showHighlightEdge = highlighted && !active && !row.getIsSelected();
-    const rowIndex = item ? item.index + Number(!!pinnedRow) : 0;
-    return <div role="row" key={row.id} ref={item ? measure : undefined} data-index={item?.index}
-      aria-rowindex={(groupedItems ? 0 : shownPage * pageSize) + rowIndex + headerRowCount + 1}
-      data-table-focus-row={cellNavigation.rowIndices.get(row.id)} aria-selected={selectable || !p.onSelectCell ? row.getIsSelected() : undefined} aria-current={active ? 'true' : undefined} data-row-id={row.id} data-muted={muted ? 'true' : undefined}
-      // eslint-disable-next-line shadcn/no-inline-styles -- row offset is the virtual item position computed at runtime
-      className={item ? 'group absolute left-0 top-0 flex w-full' : 'group flex w-full'} style={item ? { transform: `translateY(${item.start}px)` } : undefined}>
-      {/* The row marker follows the pinned columns at the scrollport's left edge. */}
-      {active && <div aria-hidden data-active-row-marker className="sticky left-0 z-[3] w-0">
-        <span aria-hidden className="absolute left-0 inset-y-1 w-0.5 rounded-full bg-accent-primary" />
-      </div>}
-      {renderCells(cells, cell => cell.column, cell => {
-        const column = cell.column;
-        const declaration = declarations.get(column.id);
-        const output = declaration?.analysisSelectionOutput;
-        const selectableCell = !!output || (!!p.onSelectCell && !!declaration && declaration.selectableCell !== false);
-        const tone = declaration?.cellTone?.(row.original);
-        const kind = declaration && columnKind(declaration);
-        const isEmpty = declaration?.isCellEmpty?.(row.original) === true;
-        const value = cell.getValue();
-        let content = flexRender(column.columnDef.cell, cell.getContext());
-        // Render the action directly to preserve DOM identity across compact/full widths (#296).
-        if (column.id === '_action') content = p.rowAction?.(row.original, { compact: actionCompact });
-        else if (kind === 'longText' && !isEmpty && typeof value === 'string' && value) content = <TruncatedTableText text={value} />;
-        else if (declaration && !isEmpty && uniformBadges?.has(column.id)) content = badgeText(declaration, row.original, value);
-        const firstData = cells.indexOf(cell) === firstDataCell;
-        const interaction = selectableCell ? cellNavigation.props(column.id, tabColumn === column.id) : undefined;
-        const renderCell = (outputSelected?: boolean, handlers?: AnalysisCellHandlers) => {
-          const selected = outputSelected ?? (selectableCell && selectedColumn === column.id);
-          // The hard stop confines the accent background to the first cell's padding, including in pinned columns.
-          const highlightEdge = showHighlightEdge && firstData && !selected && 'bg-linear-to-r from-accent-primary from-(length:--spacing) to-transparent to-(length:--spacing)';
-          const background = cn('bg-surface-card', !tone && !outputSelected && 'group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected',
-            highlightEdge,
-            active && 'bg-surface-row-selected', tone && MATRIX_TONE_CLASS[tone], selected && 'bg-surface-row-selected ring-2 ring-inset ring-border-selected');
-          const label = declaration?.cellLabel?.(row.original);
-          const match = highlighted && cells.indexOf(cell) === Math.max(0, firstDataCell);
-          const matchId = match && label ? `${columnPrefsId}-match-${rowIndex}` : undefined;
-          // eslint-disable-next-line shadcn/no-inline-styles -- cell width and pin offset come from column sizing at runtime
-          return <div role={grid ? 'gridcell' : 'cell'} key={cell.id} data-column={column.id} style={cellStyle(column)} aria-label={label} aria-describedby={matchId}
-            aria-selected={selectableCell ? selected : undefined} {...interaction} {...handlers}
-            className={cn(cellBase, 't-body border-b border-border-row', background, active && firstData && 'font-medium', muted && declaration && cn('text-text-muted group-hover:text-text-secondary group-aria-selected:text-text-secondary', active && 'text-text-secondary'), column.id === '_action' && (actionCompact ? 'py-0 px-0' : 'py-0'), lineClass(column.id), column.getIsPinned() === 'right' && pinEdge, fadeClass(inWidthGroup(column.id) ? false : column.getIsPinned(), true, active), align(column),
-              (kind === 'instant' || kind === 'instant-seconds') && 'whitespace-nowrap tabular', kind === 'badge' && '[&>*]:min-w-0 [&>*]:whitespace-normal',
-              isEmpty && 'text-text-muted not-italic', handlers && pageReady && 'cursor-pointer',
-              selectableCell && 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring')}>
-            {content}
-            {match && <span id={matchId} className="sr-only"> {m('tableHighlightedRow')}</span>}
-          </div>;
-        };
-        return output && isSelectionValue(value) ? <AnalysisSelectionCell key={cell.id} output={output} value={value} enabled={pageReady}
-          navigate={interaction?.onKeyDown} render={renderCell} /> : renderCell();
-      }, { body: true, active })}
-    </div>;
-  }
-
-  function dataRow(row: Row<T>, tabStops: CellTabStops | undefined, item?: VirtualItem, measure?: (node: Element | null) => void) {
-    if (!tabStops) return renderDataRow(row, item, measure);
-    return <SelectableDataRow key={row.id} rowId={row.id} tabStops={tabStops}
-      render={(selectedColumn, tabColumn) => renderDataRow(row, item, measure, selectedColumn, tabColumn)} />;
-  }
-
   useLayoutEffect(() => {
     // Advance the shared scope after the ordered effects have observed the transition.
+    // With no mounted grid rows, focus recovery belongs here, after the pager handoff.
     const reset = tableContext.commitScope() !== 'none';
     if (!grid || showOutcome) cellNavigation.reconcileFocus({ reset });
   });
-  const outcomeContent = showOutcome ? <div ref={outcome} onFocus={event => { focusedRetry.current = event.target.hasAttribute('data-outcome-retry'); }} onBlur={() => { focusedRetry.current = false; }} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyAction={p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined)} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
-
-  const columnHeaders = showOutcome ? null : headerRows.map((headers, depth) => <div role="row" key={depth} aria-rowindex={hasColumnGroups ? depth + 1 : undefined} className="flex">{renderCells(headers, item => item.header.column, ({ header: h, side }) => {
-    const isGroup = h.column.columns.length > 0 && !h.isPlaceholder;
-    const path = (paths.get(h.column.id) ?? []).map(id => columnGroupLabel(p.columnGroups, id)).join(', ');
-    const sorted = h.column.getIsSorted();
-    const panGroup = pan.groups.get(h.column.id);
-    const editableGroup = !!p.editableColumnGroups && isGroup && !h.column.parent;
-    if (isGroup || h.isPlaceholder) {
-      // eslint-disable-next-line shadcn/no-inline-styles -- group span and pin offsets sum the rendered leaf widths
-      return <div role="columnheader" key={h.id} data-column={h.column.id} aria-label={editableGroup ? columnName(h.column) : undefined} aria-colspan={isGroup ? h.colSpan : undefined} tabIndex={panGroup && panGroup.max > 0 ? 0 : undefined} aria-description={panGroup && panGroup.max > 0 ? m('tableColumnGroupPanHint') : undefined} style={isGroup ? groupSpanStyle(h, side) : cellStyle(h.column)}
-        className={cn(headerBase, 't-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary', isGroup && 'overflow-visible', lineClass(h.column.getLeafColumns()[0]?.id ?? h.column.id, false), panGroup && panGroup.max > 0 && 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', side === 'right' && pinEdge, fadeClass(h.column.getLeafColumns().some(c => inWidthGroup(c.id)) ? false : side, false))}>
-        {/* eslint-disable-next-line shadcn/no-inline-styles -- keep the top-level label in its declared clip span as member columns pan underneath */}
-        {isGroup && <span className={cn('sticky left-0 min-w-0', editableGroup ? 'flex h-full w-full items-center break-keep' : 'truncate')} style={panGroup ? { transform: `translateX(var(${panGroup.variable}, 0px))`, maxWidth: panGroup.width - CELL_INLINE_PADDING } : undefined} title={columnName(h.column)}>
-          <span className="min-w-0 truncate">{columnName(h.column)}</span>
-          {editableGroup && <ColumnGroupResizer id={h.column.id} controlId={`${columnPrefsId}-${h.column.id}-resize`} name={columnName(h.column)} width={panGroup?.width ?? displayedSize(h.column.getLeafColumns())} widthScale={widthScale} resize={groupResize} onWidth={setGroupWidth} />}
-        </span>}
-      </div>;
-    }
-    // eslint-disable-next-line shadcn/no-inline-styles -- column width and pin offset come from column sizing at runtime
-    return <div role="columnheader" key={h.id} data-column={h.column.id} style={cellStyle(h.column)} title={declarations.get(h.column.id)?.headerLabel ?? (typeof h.column.columnDef.header === 'string' ? h.column.columnDef.header : undefined)}
-      aria-label={declarations.get(h.column.id)?.headerLabel}
-      aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : h.column.getCanSort() ? 'none' : undefined}
-      className={cn(headerBase, 'group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary', actionCompact && h.column.id === '_action' && 'px-2', lineClass(h.column.id), h.column.getIsPinned() === 'right' && pinEdge, fadeClass(inWidthGroup(h.column.id) ? false : h.column.getIsPinned(), false), align(h.column))}>
-      {h.column.getCanSort()
-        ? <button type="button" onClick={h.column.getToggleSortingHandler()} className="-mx-1 inline-flex min-w-0 items-center gap-1 rounded-xs px-1 hover:text-text-primary">
-            <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>
-            {sorted === 'asc' ? <ArrowUp className="size-3 shrink-0" aria-hidden /> : sorted === 'desc' ? <ArrowDown className="size-3 shrink-0" aria-hidden /> : <ArrowUpDown className="size-3 shrink-0 opacity-40" aria-hidden />}
-          </button>
-        : <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>}
-      {(() => {
-        const field = filterFields.find(f => f.origin === 'column' && f.id === h.column.id);
-        return field ? <HeaderFunnel field={field} lang={lang} limit={columnFilters.limit} check={fieldCheck(field, columnFilters.filters, filterFields, p.urlState?.validate)} active={columnFilters.filters.find(f => f.id === field.id)} onApply={next => droppedNote.change(field, next)} /> : null;
-      })()}
-      {/* #239: an always-visible 1px divider with an 8px grab area; double-click restores the default width. */}
-      {h.column.getCanResize() && <div aria-hidden data-column-resizer onMouseDown={startResize(h)} onTouchStart={startResize(h)} onDoubleClick={event => { event.preventDefault(); h.column.resetSize(); }} className="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
-        <span className={cn('h-full w-px', h.column.getIsResizing() ? 'bg-accent-primary' : 'bg-border-subtle group-hover/resize:bg-accent-primary')} />
-      </div>}
-    </div>;
-  })}</div>);
+  const outcomeContent = showOutcome ? <div ref={pager.outcome} onFocus={pager.onOutcomeFocus} onBlur={pager.onOutcomeBlur} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyAction={p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined)} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
 
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
     {p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
@@ -1049,64 +855,19 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       <span className="text-text-secondary">{m('tableSelectionPolicy')}</span>
     </div>}
 
-    {/* Stable widget wrapper (like QueryView's): the busy state survives the outcome/rows switch. A grouped table's refresh is announced by the scope only (components.md §공유 위젯 응답). */}
-    <div aria-busy={loading} className={p.fill ? 'flex min-h-0 flex-col' : undefined}>
-    {showOutcome && !grid ? outcomeContent :
-      // eslint-disable-next-line shadcn/no-inline-styles -- viewport max height comes from the height prop or the measured page fit at runtime
-      <div ref={viewportRef} data-table-auto-fit={p.height === undefined && !p.fill ? '' : undefined} tabIndex={0} aria-label={SCROLLPORT_LABEL[lang]} className={cn('scrollbar-panel overflow-auto border-t border-border-subtle [overflow-anchor:none]', p.fill && 'min-h-0', chainWheel ? 'overscroll-auto' : 'overscroll-contain')} onScroll={updateFade} {...(grid ? cellNavigation.focusHandlers : {})} style={{ maxHeight: p.height ?? (p.fill ? undefined : fit.cap ?? ROW_AREA_FALLBACK) }}>
-        {showOutcome ? outcomeContent :
-        // eslint-disable-next-line shadcn/no-inline-styles -- table width is the total column size computed at runtime
-        <div ref={pan.ref} role={grid ? 'grid' : 'table'} aria-label={p.ariaLabel} aria-multiselectable={(grid && (hasOutputs || selectable)) || undefined} aria-rowcount={groupedItems || p.externalPagination ? -1 : data.total + headerRowCount} aria-busy={loading} className={cn('min-w-full', pan.groups.size > 0 && 'group/pan-table')} style={{ width: tableWidth }}>
-          <VirtualRows count={items.length} getKey={index => items[index].key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle}
-            onLayout={grid ? () => cellNavigation.reconcileFocus({ reset: tableContext.getScopeChange() !== 'none' }) : undefined}
-            renderHeader={mounted => <div role="rowgroup" data-table-sticky-rows={grid ? true : undefined} className="sticky top-0 z-[5]">
-              {columnHeaders}
-              {pinnedRow && dataRow(pinnedRow, tabStopsFor(mounted))}
-            </div>}
-            placeholder={!shown ? <div className="space-y-2 p-3" aria-hidden>{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-5" />)}</div> : undefined}
-            renderItems={(mountedItems, measure, mounted) => {
-              const tabStops = tabStopsFor(mounted);
-              return mountedItems.map(item => {
-              const entry = items[item.index];
-              if (entry.kind === 'group') {
-                // Layout from the DISPLAYED order (left-pinned, centre, right-pinned — as header and row cells): the leading label cell stops before the first subtotal column, so every subtotal stays under its own column.
-                const displayed = [...table.getLeftVisibleLeafColumns(), ...table.getCenterVisibleLeafColumns(), ...table.getRightVisibleLeafColumns()];
-                const subtotalIds = new Set(p.columns.filter(c => c.subtotal).map(c => c.id));
-                const { leading, trailing, leadSubtotal } = groupHeaderLayout<Column<T>>(displayedUnits(displayed, c => inWidthGroup(c.id) ? paths.get(c.id) : undefined), c => c.getIsPinned() === 'right', subtotalIds);
-                return <div role="row" key={entry.key} ref={measure} data-index={item.index} data-group-row={entry.group.key} aria-rowindex={item.index + headerRowCount + 1}
-                  // eslint-disable-next-line shadcn/no-inline-styles -- row offset is the virtual item position computed at runtime
-                  className="group absolute left-0 top-0 flex w-full" style={{ transform: `translateY(${item.start}px)` }}>
-                  <GroupHeaderCells lang={lang} item={entry} onToggle={() => toggleGroup(entry.group.key)}
-                    cellClassName={cn(cellBase, 't-body border-b border-border-subtle bg-surface-sunken')} labelClassName="t-body"
-                    lead={{ style: { width: displayedSize(leading), flexShrink: 0 }, span: leading.length, stickyLeft: displayedSize(table.getLeftVisibleLeafColumns()), subtotal: leadSubtotal ? { id: leadSubtotal.id } : undefined }}
-                    leadingCells={hasColumnGroups ? leading.map(c => ({ id: c.id, subtotal: subtotalIds.has(c.id), style: cellStyle(c), className: cn(lineClass(c.id), c.getIsPinned() === 'right' && pinEdge) })) : undefined}
-                    renderCells={(cells, render) => renderCells(cells, cell => table.getColumn(cell.id)!, render)}
-                    trailing={trailing.map(c => ({ id: c.id, subtotal: subtotalIds.has(c.id), style: cellStyle(c), className: cn(lineClass(c.id), c.getIsPinned() === 'right' && pinEdge) }))} />
-                </div>;
-              }
-              return dataRow(entry.row, tabStops, item, measure);
-            });
-            }} />
-        </div>}
-      </div>}
-    </div>
+    <TableBody p={p} table={table} columnGroups={columnGroups} columnLayout={columnLayout} tableSize={tableSize} widthScale={widthScale}
+      rowHeight={rowHeight} viewport={viewport} viewportRef={viewportRef} rowsHandle={rowsHandle} chainWheel={chainWheel} fitCap={fit.cap}
+      fade={fade} updateFade={updateFade} columnPrefsId={columnPrefsId} declarations={declarations} actionCompact={actionCompact}
+      selectable={selectable} grid={grid} hasOutputs={hasOutputs} cellNavigation={cellNavigation} tabStopsFor={tabStopsFor}
+      onGridLayout={grid ? () => cellNavigation.reconcileFocus({ reset: tableContext.getScopeChange() !== 'none' }) : undefined}
+      pinnedRow={pinnedRow} items={items} groupedItems={!!groupedItems} toggleGroup={toggleGroup} highlightedRows={highlightedRows}
+      uniformBadges={uniformBadges} shownPage={shownPage} pageSize={pageSize} total={data.total} loading={loading}
+      pageReady={pageReady} shownResult={shown !== null} showOutcome={showOutcome} outcomeContent={outcomeContent}
+      groupResize={groupResize} setGroupWidth={setGroupWidth} startResize={startResize} filterFields={filterFields}
+      columnFilters={columnFilters} droppedNote={droppedNote} />
 
-    {(!p.pageOwnedToolbar || !p.externalPagination || p.externalPagination.controls != null) && <div className={cn("flex items-center justify-end gap-2 border-t border-border-subtle p-2", p.fill && "shrink-0")}>
-      {p.externalPagination ? p.externalPagination.controls : <><Button ref={previousButton} variant="secondary" size="toolbar" disabled={previousDisabled}
-        aria-disabled={loading || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-        onFocus={() => { focusedPager.current = 'previous'; }} onBlur={() => { focusedPager.current = null; }}
-        onClick={() => {
-          if (loading) return;
-          view.change({ page: effectivePage - 1 }, 'user');
-        }}>{m('tablePreviousPage')}</Button>
-      <Button ref={nextButton} variant="secondary" size="toolbar" disabled={nextDisabled}
-        aria-disabled={loading || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-        onFocus={() => { focusedPager.current = 'next'; }} onBlur={() => { focusedPager.current = null; }}
-        onClick={() => {
-          if (loading) return;
-          view.change({ page: effectivePage + 1 }, 'user');
-        }}>{m('tableNextPage')}</Button></>}
-    </div>}
+    <TablePager pager={pager} pageOwnedToolbar={!!p.pageOwnedToolbar} externalPagination={p.externalPagination} fill={p.fill}
+      loading={loading} effectivePage={effectivePage} onPageChange={page => view.change({ page }, 'user')} />
   </section>;
   return hasOutputs ? <TableAnalysisOutputs columns={outputColumns}>{tableSection}</TableAnalysisOutputs> : tableSection;
 }

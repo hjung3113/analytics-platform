@@ -1,0 +1,279 @@
+import { createContext, useContext, useMemo, type ReactNode, type RefObject } from 'react';
+import { flexRender, type Column, type Header, type Row, type Table } from '@tanstack/react-table';
+import type { VirtualItem } from '@tanstack/react-virtual';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { useI18n, useMessages } from '@ap/kernel';
+import { cn, Skeleton } from '@ap/ui';
+import { COMPONENTS_MESSAGES } from '../messages';
+import { MATRIX_TONE_CLASS } from '../matrix/tones';
+import { SCROLLPORT_LABEL } from '../scrollportLabel';
+import type { PlatformColumn, PlatformDataTableProps, TableCell } from './PlatformDataTable';
+import { VirtualRows, type VirtualRowsHandle } from './VirtualRows';
+import { columnName } from './columnDef';
+import { badgeText, columnKind, TruncatedTableText } from './columnPresentation';
+import { columnGroupLabel, displayedUnits } from './columnGroups';
+import { ColumnGroupResizer, type useColumnGroupResize } from './ColumnGroupEditor';
+import { FADE_BASE, type ColumnGroupModel, type useColumnGroupLayout } from './useColumnGroupLayout';
+import { ROW_AREA_FALLBACK } from './tableFit';
+import { HeaderFunnel, fieldCheck, type useDroppedNote } from './filterLine';
+import type { useColumnFilters } from './columnFilters';
+import type { resolveFilterFields } from './filterFields';
+import { GroupHeaderCells, groupHeaderLayout, type GroupedItem } from './rowGroups';
+import type { TableSize } from './tableSize';
+import type { useTableCellNavigation } from './useTableCellNavigation';
+import { AnalysisSelectionCell, isSelectionValue, type AnalysisCellHandlers } from './TableAnalysisSelection';
+
+type ColumnMeta = { align?: 'right' };
+/** Cell px-4 padding on both sides; a group label must fit the declared clip span. */
+const CELL_INLINE_PADDING = 32;
+
+export const CellSelection = createContext<TableCell | null>(null);
+
+export type CellTabStops = {
+  mountedRows: ReadonlySet<string>;
+  visibleColumns: ReadonlySet<string>;
+  fallbackRow: string | undefined;
+  fallbackColumn: string | undefined;
+  focus?: TableCell | null;
+};
+
+function SelectableDataRow({ rowId, tabStops, render }: {
+  rowId: string;
+  tabStops: CellTabStops;
+  render: (selectedColumn: string | undefined, tabColumn: string | undefined) => ReactNode;
+}) {
+  const selection = useContext(CellSelection);
+  const selectedColumn = selection?.row === rowId ? selection.column : undefined;
+  const valid = (cell: TableCell | null | undefined): cell is TableCell =>
+    !!cell && tabStops.mountedRows.has(cell.row) && tabStops.visibleColumns.has(cell.column);
+  const focus = valid(tabStops.focus) ? tabStops.focus : selection;
+  const fallbackColumn = rowId === tabStops.fallbackRow ? tabStops.fallbackColumn : undefined;
+  const tabColumn = valid(focus) ? (focus.row === rowId ? focus.column : undefined) : fallbackColumn;
+  return useMemo(() => render(selectedColumn, tabColumn), [render, selectedColumn, tabColumn]);
+}
+
+type TableBodyProps<T> = {
+  p: Pick<PlatformDataTableProps<T>, 'activeRowId' | 'isRowMuted' | 'onSelectCell' | 'rowAction' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns'>;
+  table: Table<T>;
+  columnGroups: ColumnGroupModel;
+  columnLayout: ReturnType<typeof useColumnGroupLayout<T>>;
+  tableSize: TableSize;
+  widthScale: number;
+  rowHeight: number;
+  viewport: RefObject<HTMLDivElement | null>;
+  viewportRef: (node: HTMLDivElement | null) => void;
+  rowsHandle: RefObject<VirtualRowsHandle | null>;
+  chainWheel: boolean;
+  fitCap: number | null;
+  fade: { left: boolean; right: boolean };
+  updateFade: () => void;
+  columnPrefsId: string;
+  declarations: ReadonlyMap<string, PlatformColumn<T>>;
+  actionCompact: boolean;
+  selectable: boolean;
+  grid: boolean;
+  hasOutputs: boolean;
+  cellNavigation: ReturnType<typeof useTableCellNavigation>;
+  tabStopsFor: (mounted: readonly string[]) => CellTabStops | undefined;
+  onGridLayout?: () => void;
+  pinnedRow: Row<T> | undefined;
+  items: readonly GroupedItem<Row<T>>[];
+  groupedItems: boolean;
+  toggleGroup: (key: string) => void;
+  highlightedRows: ReadonlySet<string> | undefined;
+  uniformBadges: ReadonlySet<string> | undefined;
+  shownPage: number;
+  pageSize: number;
+  total: number;
+  loading: boolean;
+  pageReady: boolean;
+  shownResult: boolean;
+  showOutcome: boolean;
+  outcomeContent: ReactNode;
+  groupResize: ReturnType<typeof useColumnGroupResize>;
+  setGroupWidth: (id: string, width: number | undefined) => void;
+  startResize: (h: Header<T, unknown>) => (event: React.MouseEvent | React.TouchEvent) => void;
+  filterFields: ReturnType<typeof resolveFilterFields>;
+  columnFilters: ReturnType<typeof useColumnFilters>;
+  droppedNote: ReturnType<typeof useDroppedNote>;
+};
+
+export function TableBody<T>({
+  p, table, columnGroups, columnLayout, tableSize, widthScale, rowHeight, viewport, viewportRef, rowsHandle, chainWheel,
+  fitCap, fade, updateFade, columnPrefsId, declarations, actionCompact, selectable, grid, hasOutputs,
+  cellNavigation, tabStopsFor, onGridLayout, pinnedRow, items, groupedItems, toggleGroup, highlightedRows, uniformBadges, shownPage,
+  pageSize, total, loading, pageReady, shownResult, showOutcome, outcomeContent, groupResize, setGroupWidth, startResize,
+  filterFields, columnFilters, droppedNote,
+}: TableBodyProps<T>) {
+  const { lang } = useI18n();
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const { paths, hasColumnGroups, inWidthGroup } = columnGroups;
+  const { pan, tableWidth, displayedSize, lineClass, cellStyle, groupHeadStyle: groupSpanStyle, renderCells } = columnLayout;
+  const sized = tableSize !== 'normal';
+  const headerSegments = hasColumnGroups ? [
+    { side: 'left' as const, rows: table.getLeftHeaderGroups() },
+    { side: false as const, rows: table.getCenterHeaderGroups() },
+    { side: 'right' as const, rows: table.getRightHeaderGroups() },
+  ] : [{ side: false as const, rows: table.getHeaderGroups() }];
+  const headerRowCount = Math.max(1, ...headerSegments.map(segment => segment.rows.length));
+  const headerRows = Array.from({ length: headerRowCount }, (_, depth) => headerSegments.flatMap(segment =>
+    (segment.rows[depth]?.headers ?? []).map(header => ({ header, side: hasColumnGroups ? segment.side : header.column.getIsPinned() }))));
+  const align = (column: Column<T>) => ((column.columnDef.meta as ColumnMeta | undefined)?.align === 'right' ? 'justify-end text-right tabular' : '');
+  // 작게/크게 use the row-height variable. 작게 caps row buttons but keeps checkboxes at 14×14.
+  const headerBase = sized ? 'flex min-h-(--ap-table-row-h) items-center overflow-hidden whitespace-nowrap px-4 py-0 pointer-coarse:min-h-11' : 'flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11';
+  const cellBase = cn(headerBase, 'overflow-visible whitespace-normal [overflow-wrap:anywhere]',
+    sized && 'py-0.5',
+    tableSize === 'small' && '[&_button:not([role=checkbox])]:h-6 [&_a.h-8]:h-6');
+  /** The right-pinned action column keeps a visible edge while content scrolls beneath it (a border token; DESIGN.md allows no shadow). */
+  const pinEdge = 'border-l border-l-border-strong';
+  // Absolute offsets are measured from the padding box. Clear the action cell's 1px border.
+  const fadeClass = (side: 'left' | 'right' | false | null, body: boolean, active = false) => !side || !(side === 'right' ? fade.right : fade.left) ? undefined
+    : cn(FADE_BASE, 'overflow-visible', side === 'right' ? 'before:right-[calc(100%+1px)] before:bg-linear-to-r' : 'before:left-full before:bg-linear-to-l',
+      body ? cn(active ? 'before:to-surface-row-selected' : 'before:to-surface-card', 'group-hover:before:to-surface-row-hover group-aria-selected:before:to-surface-row-selected') : 'before:to-surface-sunken');
+  function renderDataRow(row: Row<T>, item?: VirtualItem, measure?: (node: Element | null) => void, selectedColumn?: string, tabColumn?: string) {
+    const active = p.activeRowId === row.id;
+    const cells = row.getVisibleCells();
+    const firstDataCell = cells.findIndex(cell => cell.column.id !== '_select' && cell.column.id !== '_action');
+    const muted = p.isRowMuted?.(row.original) === true;
+    const highlighted = highlightedRows?.has(row.id) === true;
+    const showHighlightEdge = highlighted && !active && !row.getIsSelected();
+    const rowIndex = item ? item.index + Number(!!pinnedRow) : 0;
+    return <div role="row" key={row.id} ref={item ? measure : undefined} data-index={item?.index}
+      aria-rowindex={(groupedItems ? 0 : shownPage * pageSize) + rowIndex + headerRowCount + 1}
+      data-table-focus-row={cellNavigation.rowIndices.get(row.id)} aria-selected={selectable || !p.onSelectCell ? row.getIsSelected() : undefined} aria-current={active ? 'true' : undefined} data-row-id={row.id} data-muted={muted ? 'true' : undefined}
+      // eslint-disable-next-line shadcn/no-inline-styles -- row offset is the virtual item position computed at runtime
+      className={item ? 'group absolute left-0 top-0 flex w-full' : 'group flex w-full'} style={item ? { transform: `translateY(${item.start}px)` } : undefined}>
+      {/* The row marker follows the pinned columns at the scrollport's left edge. */}
+      {active && <div aria-hidden data-active-row-marker className="sticky left-0 z-[3] w-0">
+        <span aria-hidden className="absolute left-0 inset-y-1 w-0.5 rounded-full bg-accent-primary" />
+      </div>}
+      {renderCells(cells, cell => cell.column, cell => {
+        const column = cell.column;
+        const declaration = declarations.get(column.id);
+        const output = declaration?.analysisSelectionOutput;
+        const selectableCell = !!output || (!!p.onSelectCell && !!declaration && declaration.selectableCell !== false);
+        const tone = declaration?.cellTone?.(row.original);
+        const kind = declaration && columnKind(declaration);
+        const isEmpty = declaration?.isCellEmpty?.(row.original) === true;
+        const value = cell.getValue();
+        let content = flexRender(column.columnDef.cell, cell.getContext());
+        // Render the action directly to preserve DOM identity across compact/full widths (#296).
+        if (column.id === '_action') content = p.rowAction?.(row.original, { compact: actionCompact });
+        else if (kind === 'longText' && !isEmpty && typeof value === 'string' && value) content = <TruncatedTableText text={value} />;
+        else if (declaration && !isEmpty && uniformBadges?.has(column.id)) content = badgeText(declaration, row.original, value);
+        const firstData = cells.indexOf(cell) === firstDataCell;
+        const interaction = selectableCell ? cellNavigation.props(column.id, tabColumn === column.id) : undefined;
+        const renderCell = (outputSelected?: boolean, handlers?: AnalysisCellHandlers) => {
+          const selected = outputSelected ?? (selectableCell && selectedColumn === column.id);
+          // The hard stop confines the accent background to the first cell's padding, including in pinned columns.
+          const highlightEdge = showHighlightEdge && firstData && !selected && 'bg-linear-to-r from-accent-primary from-(length:--spacing) to-transparent to-(length:--spacing)';
+          const background = cn('bg-surface-card', !tone && !outputSelected && 'group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected',
+            highlightEdge,
+            active && 'bg-surface-row-selected', tone && MATRIX_TONE_CLASS[tone], selected && 'bg-surface-row-selected ring-2 ring-inset ring-border-selected');
+          const label = declaration?.cellLabel?.(row.original);
+          const match = highlighted && cells.indexOf(cell) === Math.max(0, firstDataCell);
+          const matchId = match && label ? `${columnPrefsId}-match-${rowIndex}` : undefined;
+          // eslint-disable-next-line shadcn/no-inline-styles -- cell width and pin offset come from column sizing at runtime
+          return <div role={grid ? 'gridcell' : 'cell'} key={cell.id} data-column={column.id} style={cellStyle(column)} aria-label={label} aria-describedby={matchId}
+            aria-selected={selectableCell ? selected : undefined} {...interaction} {...handlers}
+            className={cn(cellBase, 't-body border-b border-border-row', background, active && firstData && 'font-medium', muted && declaration && cn('text-text-muted group-hover:text-text-secondary group-aria-selected:text-text-secondary', active && 'text-text-secondary'), column.id === '_action' && (actionCompact ? 'py-0 px-0' : 'py-0'), lineClass(column.id), column.getIsPinned() === 'right' && pinEdge, fadeClass(inWidthGroup(column.id) ? false : column.getIsPinned(), true, active), align(column),
+              (kind === 'instant' || kind === 'instant-seconds') && 'whitespace-nowrap tabular', kind === 'badge' && '[&>*]:min-w-0 [&>*]:whitespace-normal',
+              isEmpty && 'text-text-muted not-italic', handlers && pageReady && 'cursor-pointer',
+              selectableCell && 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring')}>
+            {content}
+            {match && <span id={matchId} className="sr-only"> {m('tableHighlightedRow')}</span>}
+          </div>;
+        };
+        return output && isSelectionValue(value) ? <AnalysisSelectionCell key={cell.id} output={output} value={value} enabled={pageReady}
+          navigate={interaction?.onKeyDown} render={renderCell} /> : renderCell();
+      }, { body: true, active })}
+    </div>;
+  }
+
+  function dataRow(row: Row<T>, tabStops: CellTabStops | undefined, item?: VirtualItem, measure?: (node: Element | null) => void) {
+    if (!tabStops) return renderDataRow(row, item, measure);
+    return <SelectableDataRow key={row.id} rowId={row.id} tabStops={tabStops}
+      render={(selectedColumn, tabColumn) => renderDataRow(row, item, measure, selectedColumn, tabColumn)} />;
+  }
+
+  const columnHeaders = showOutcome ? null : headerRows.map((headers, depth) => <div role="row" key={depth} aria-rowindex={hasColumnGroups ? depth + 1 : undefined} className="flex">{renderCells(headers, item => item.header.column, ({ header: h, side }) => {
+    const isGroup = h.column.columns.length > 0 && !h.isPlaceholder;
+    const path = (paths.get(h.column.id) ?? []).map(id => columnGroupLabel(p.columnGroups, id)).join(', ');
+    const sorted = h.column.getIsSorted();
+    const panGroup = pan.groups.get(h.column.id);
+    const editableGroup = !!p.editableColumnGroups && isGroup && !h.column.parent;
+    if (isGroup || h.isPlaceholder) {
+      // eslint-disable-next-line shadcn/no-inline-styles -- group span and pin offsets sum the rendered leaf widths
+      return <div role="columnheader" key={h.id} data-column={h.column.id} aria-label={editableGroup ? columnName(h.column) : undefined} aria-colspan={isGroup ? h.colSpan : undefined} tabIndex={panGroup && panGroup.max > 0 ? 0 : undefined} aria-description={panGroup && panGroup.max > 0 ? m('tableColumnGroupPanHint') : undefined} style={isGroup ? groupSpanStyle(h, side) : cellStyle(h.column)}
+        className={cn(headerBase, 't-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary', isGroup && 'overflow-visible', lineClass(h.column.getLeafColumns()[0]?.id ?? h.column.id, false), panGroup && panGroup.max > 0 && 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', side === 'right' && pinEdge, fadeClass(h.column.getLeafColumns().some(c => inWidthGroup(c.id)) ? false : side, false))}>
+        {/* eslint-disable-next-line shadcn/no-inline-styles -- keep the top-level label in its declared clip span as member columns pan underneath */}
+        {isGroup && <span className={cn('sticky left-0 min-w-0', editableGroup ? 'flex h-full w-full items-center break-keep' : 'truncate')} style={panGroup ? { transform: `translateX(var(${panGroup.variable}, 0px))`, maxWidth: panGroup.width - CELL_INLINE_PADDING } : undefined} title={columnName(h.column)}>
+          <span className="min-w-0 truncate">{columnName(h.column)}</span>
+          {editableGroup && <ColumnGroupResizer id={h.column.id} controlId={`${columnPrefsId}-${h.column.id}-resize`} name={columnName(h.column)} width={panGroup?.width ?? displayedSize(h.column.getLeafColumns())} widthScale={widthScale} resize={groupResize} onWidth={setGroupWidth} />}
+        </span>}
+      </div>;
+    }
+    // eslint-disable-next-line shadcn/no-inline-styles -- column width and pin offset come from column sizing at runtime
+    return <div role="columnheader" key={h.id} data-column={h.column.id} style={cellStyle(h.column)} title={declarations.get(h.column.id)?.headerLabel ?? (typeof h.column.columnDef.header === 'string' ? h.column.columnDef.header : undefined)}
+      aria-label={declarations.get(h.column.id)?.headerLabel}
+      aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : h.column.getCanSort() ? 'none' : undefined}
+      className={cn(headerBase, 'group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary', actionCompact && h.column.id === '_action' && 'px-2', lineClass(h.column.id), h.column.getIsPinned() === 'right' && pinEdge, fadeClass(inWidthGroup(h.column.id) ? false : h.column.getIsPinned(), false), align(h.column))}>
+      {h.column.getCanSort()
+        ? <button type="button" onClick={h.column.getToggleSortingHandler()} className="-mx-1 inline-flex min-w-0 items-center gap-1 rounded-xs px-1 hover:text-text-primary">
+            <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>
+            {sorted === 'asc' ? <ArrowUp className="size-3 shrink-0" aria-hidden /> : sorted === 'desc' ? <ArrowDown className="size-3 shrink-0" aria-hidden /> : <ArrowUpDown className="size-3 shrink-0 opacity-40" aria-hidden />}
+          </button>
+        : <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>}
+      {(() => {
+        const field = filterFields.find(f => f.origin === 'column' && f.id === h.column.id);
+        return field ? <HeaderFunnel field={field} lang={lang} limit={columnFilters.limit} check={fieldCheck(field, columnFilters.filters, filterFields, p.urlState?.validate)} active={columnFilters.filters.find(f => f.id === field.id)} onApply={next => droppedNote.change(field, next)} /> : null;
+      })()}
+      {/* #239: an always-visible 1px divider with an 8px grab area; double-click restores the default width. */}
+      {h.column.getCanResize() && <div aria-hidden data-column-resizer onMouseDown={startResize(h)} onTouchStart={startResize(h)} onDoubleClick={event => { event.preventDefault(); h.column.resetSize(); }} className="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
+        <span className={cn('h-full w-px', h.column.getIsResizing() ? 'bg-accent-primary' : 'bg-border-subtle group-hover/resize:bg-accent-primary')} />
+      </div>}
+    </div>;
+  })}</div>);
+
+  // Keep one busy wrapper across the outcome/rows switch, matching QueryView.
+  return <div aria-busy={loading} className={p.fill ? 'flex min-h-0 flex-col' : undefined}>
+    {showOutcome && !grid ? outcomeContent :
+      // eslint-disable-next-line shadcn/no-inline-styles -- viewport max height comes from the height prop or the measured page fit at runtime
+      <div ref={viewportRef} data-table-auto-fit={p.height === undefined && !p.fill ? '' : undefined} tabIndex={0} aria-label={SCROLLPORT_LABEL[lang]} className={cn('scrollbar-panel overflow-auto border-t border-border-subtle [overflow-anchor:none]', p.fill && 'min-h-0', chainWheel ? 'overscroll-auto' : 'overscroll-contain')} onScroll={updateFade} {...(grid ? cellNavigation.focusHandlers : {})} style={{ maxHeight: p.height ?? (p.fill ? undefined : fitCap ?? ROW_AREA_FALLBACK) }}>
+        {showOutcome ? outcomeContent :
+        // eslint-disable-next-line shadcn/no-inline-styles -- table width is the total column size computed at runtime
+        <div ref={pan.ref} role={grid ? 'grid' : 'table'} aria-label={p.ariaLabel} aria-multiselectable={(grid && (hasOutputs || selectable)) || undefined} aria-rowcount={groupedItems || p.externalPagination ? -1 : total + headerRowCount} aria-busy={loading} className={cn('min-w-full', pan.groups.size > 0 && 'group/pan-table')} style={{ width: tableWidth }}>
+          <VirtualRows count={items.length} getKey={index => items[index].key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle}
+            onLayout={onGridLayout}
+            renderHeader={mounted => <div role="rowgroup" data-table-sticky-rows={grid ? true : undefined} className="sticky top-0 z-[5]">
+              {columnHeaders}
+              {pinnedRow && dataRow(pinnedRow, tabStopsFor(mounted))}
+            </div>}
+            placeholder={!shownResult ? <div className="space-y-2 p-3" aria-hidden>{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-5" />)}</div> : undefined}
+            renderItems={(mountedItems, measure, mounted) => {
+              const tabStops = tabStopsFor(mounted);
+              return mountedItems.map(item => {
+              const entry = items[item.index];
+              if (entry.kind === 'group') {
+                // Layout from the DISPLAYED order (left-pinned, centre, right-pinned — as header and row cells): the leading label cell stops before the first subtotal column, so every subtotal stays under its own column.
+                const displayed = [...table.getLeftVisibleLeafColumns(), ...table.getCenterVisibleLeafColumns(), ...table.getRightVisibleLeafColumns()];
+                const subtotalIds = new Set(p.columns.filter(c => c.subtotal).map(c => c.id));
+                const { leading, trailing, leadSubtotal } = groupHeaderLayout<Column<T>>(displayedUnits(displayed, c => inWidthGroup(c.id) ? paths.get(c.id) : undefined), c => c.getIsPinned() === 'right', subtotalIds);
+                return <div role="row" key={entry.key} ref={measure} data-index={item.index} data-group-row={entry.group.key} aria-rowindex={item.index + headerRowCount + 1}
+                  // eslint-disable-next-line shadcn/no-inline-styles -- row offset is the virtual item position computed at runtime
+                  className="group absolute left-0 top-0 flex w-full" style={{ transform: `translateY(${item.start}px)` }}>
+                  <GroupHeaderCells lang={lang} item={entry} onToggle={() => toggleGroup(entry.group.key)}
+                    cellClassName={cn(cellBase, 't-body border-b border-border-subtle bg-surface-sunken')} labelClassName="t-body"
+                    lead={{ style: { width: displayedSize(leading), flexShrink: 0 }, span: leading.length, stickyLeft: displayedSize(table.getLeftVisibleLeafColumns()), subtotal: leadSubtotal ? { id: leadSubtotal.id } : undefined }}
+                    leadingCells={hasColumnGroups ? leading.map(c => ({ id: c.id, subtotal: subtotalIds.has(c.id), style: cellStyle(c), className: cn(lineClass(c.id), c.getIsPinned() === 'right' && pinEdge) })) : undefined}
+                    renderCells={(cells, render) => renderCells(cells, cell => table.getColumn(cell.id)!, render)}
+                    trailing={trailing.map(c => ({ id: c.id, subtotal: subtotalIds.has(c.id), style: cellStyle(c), className: cn(lineClass(c.id), c.getIsPinned() === 'right' && pinEdge) }))} />
+                </div>;
+              }
+              return dataRow(entry.row, tabStops, item, measure);
+            });
+            }} />
+        </div>}
+      </div>}
+    </div>;
+}
