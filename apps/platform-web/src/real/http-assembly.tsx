@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { createBasePathLocation, usePlatform } from '@ap/kernel';
 import { clearAddressStateCache, retireAddressStateSession } from '@ap/kernel/host';
 import { Alert, AlertDescription, AlertTitle, Button, AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction } from '@ap/ui';
+import { StartupPending } from '@ap/app-host';
 import { fetchSpaceLinks } from '@ap/feature-bridge';
 import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions } from '@ap/http-adapter';
 import { FEATURE_API_PREFIX } from '../../scripts/real-dev-proxy.ts';
@@ -188,3 +189,5 @@ const createSpaceSystemsSource = (featureApi: { basePath: string; onSessionLost:
   (signal?: AbortSignal, identity?: readonly unknown[]) => fetchSpaceLinks(featureApi, signal, identity);
 
 export const createAssembly: CreateAssembly = createRealAssembly({ bootstrap: bootstrapHttpAdapter, where: () => window.location });
+// The bootstrap waits on the backend (up to its 30 s timeout when nothing answers): show the waiting card in the failure screen's place (#3559).
+createAssembly.pendingScreen = <StartupPending />;
