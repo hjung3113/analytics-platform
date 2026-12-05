@@ -284,6 +284,22 @@ describe('PlatformDataTable row groups (#556d)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'B 그룹 접기' })).toBeTruthy()); // collapse state was reset
   });
 
+  it('expands a collapsed group when the Context changes', async () => {
+    const loadPage = makeLoad();
+    const fixture = (filterKey: string) => <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
+      <PlatformDataTable title="T" ariaLabel="table" columns={columns} getRowId={row => row.id}
+        loadPage={loadPage} filterKey={filterKey} preferenceKey="row-group-context" height={300} />
+    </PlatformProvider></I18nProvider>;
+    const view = render(fixture('first'));
+    await screen.findByRole('table', { name: 'table' });
+    await choose('line');
+    fireEvent.click(await screen.findByRole('button', { name: 'A 그룹 접기' }));
+    expect(screen.getByRole('button', { name: 'A 그룹 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+
+    view.rerender(fixture('second'));
+    expect(await screen.findByRole('button', { name: 'A 그룹 접기' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('page selection still covers rows of a collapsed group, and the count says so', async () => {
     const view = render(<Harness loadPage={makeLoad()} selectable />);
     await screen.findByText(/1\/1/);

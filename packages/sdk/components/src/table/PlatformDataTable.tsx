@@ -29,6 +29,7 @@ import { exportItemName, exportTarget, FORMAT_LABEL, type ExportScopeKind } from
 import { groupedOrder, groupedPins, moveWithinGroup } from './columnOrder';
 import { useColumnPreferences } from './useColumnPreferences';
 import { usePagedRows } from './usePagedRows';
+import { useTableView } from './useTableView';
 import { useRowsSource } from './useRowsSource';
 import { useColumnFilters } from './columnFilters';
 import { resolveFilterFields, type ExactTextFilterChoices, type InstantEntry, type TableFilterField } from './filterFields';
@@ -321,7 +322,6 @@ export type PlatformDataTableProps<T> = TableBaseProps<T> & (
   }
 );
 
-const NO_FILTERS: ColumnFilter[] = [];
 const ALL_COLUMNS_VISIBLE: Readonly<Record<string, boolean>> = {};
 
 const CellSelection = createContext<TableCell | null>(null);
@@ -394,7 +394,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   // Selection exists only for features that read it (export/copy, bulk actions); ADR-0037.
   const selectable = canExport || !!p.bulkActions || !!p.bulkSelectionActions;
   const pageSize = p.pageSize ?? 100;
-  const [sorting, setSorting] = useState<PageSort[]>([]);
   const [copyTip, setCopyTip] = useState(false);
   /** Column popover / export menu open: the Ctrl/⌘+C shortcut stays native while either is open. */
   const [overlayOpen, setOverlayOpen] = useState({ columns: false, export: false });
@@ -440,12 +439,14 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   /** The "다시 시도" button owned focus (outcome container onFocus/onBlur, recorded before any mutation):
    * consumed by the settle effect to hand focus onward when the response removes or keeps the button (#338 UX fold). */
   const focusedRetry = useRef(false);
-  // urlState (§6.1): controlled sort/page. The page writes the URL via onChange; the table never touches keys.
-  const activeSorting = p.urlState ? p.urlState.sorting : sorting;
+  const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
+  const hasOutputs = outputColumns.length > 0;
+  const grid = !!p.onSelectCell || hasOutputs;
+  const view = useTableView(p.urlState, { filterKey: p.filterKey ?? '', filtersIgnored: source.filtersIgnored, grid, viewport });
+  const { sorting: activeSorting, effectiveFilters, page: effectivePage, context: tableContext } = view;
+  const { collapsed, setCollapsed, selectionFocus, setSelectionFocus } = tableContext;
   const declaredFilterFields = useMemo(() => resolveFilterFields(p.columns, p.filterFields, lang), [p.columns, p.filterFields, lang]);
-  const columnFilters = useColumnFilters(p.urlState, declaredFilterFields);
-  // `rows` + `externalPagination` ignores filters: one effective state feeds identity, loading, export and descriptions.
-  const effectiveFilters = source.filtersIgnored ? NO_FILTERS : columnFilters.filters;
+  const columnFilters = useColumnFilters(view, declaredFilterFields);
   const droppedNote = useDroppedNote(declaredFilterFields, columnFilters.filters, columnFilters.apply);
   // Merged fit must not depend on the shown summary's intrinsic width: measure the whole band and the controls separately.
   // Reserve the existing 320px filter basis when count + description fit beside it; otherwise the right-hand group wraps.
@@ -462,13 +463,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const groupColumns = useMemo(() => p.columns.filter(c => c.groupable), [p.columns]);
   const [groupChoice, setGroupChoice] = useState('');
   const groupBy = groupColumns.some(c => c.id === groupChoice) ? groupChoice : null;
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [selectionFocus, setSelectionFocus] = useState<TableCell | null>(null);
-  const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
-  const hasOutputs = outputColumns.length > 0;
-  const grid = !!p.onSelectCell || hasOutputs;
-  const { contextIdentity, setPage, retry, effectivePage, shown, shownPage, loading, data, pageCount, success, outOfRange } = usePagedRows<T>({
-    source: source.pageSource, filterKey: p.filterKey ?? '', urlState: p.urlState, pageSize, activeSorting, viewport, columnFilters: effectiveFilters, groupBy, dataVersion, cacheKey: p.cacheKey,
+  const { retry, shown, shownPage, loading, data, pageCount, success, outOfRange } = usePagedRows<T>({
+    source: source.pageSource, contextIdentity: tableContext.contextIdentity, view, pageSize, groupBy, dataVersion, cacheKey: p.cacheKey,
   });
   const showOutcome = shown !== null && shown.outcome !== 'ok';
   const fit = useTableFit(section, grid || !showOutcome);
@@ -511,7 +507,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     && probeWidth + TRUST_BUTTON_PADDING + (countSpan.width ? countSpan.width + STATUS_GAP : 0) + (refreshing && refreshSpan.width ? refreshSpan.width + STATUS_GAP : 0) > trustRoom;
   // The table's result joins the page's OutcomeScope like a QueryView does; the toolbar <h2> already names it, so the grouped state hides the name line (§306).
   const { grouped: groupedOutcome, bannerId: outcomeBannerId } = useSharedOutcomeNotice(shown, retry, p.ariaLabel, loading ? (shown ? 'refreshing' : 'loading') : 'done');
-  const selectionState = useTableSelection<T>({ enabled: selectable, selectAllResults: !!p.selectAllResults, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok' });
+  const selectionState = useTableSelection<T>({ enabled: selectable, selectAllResults: !!p.selectAllResults, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok' }, tableContext.selection);
   const { selectedIds, rowSelection: effectiveSelection } = selectionState;
   const selectedCount = selectionState.count;
   const { headerState, clear: clearSelection } = selectionState;
@@ -519,23 +515,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     columns: p.columns, columnGroups: p.columnGroups, getRowId: p.getRowId, exportOptions: p.export,
     canExport, selectedIds, selection: effectiveSelection, allSelection: selectionState.all ? { excludedIds: selectionState.excludedIds, count: selectedCount } : null, columnFilters: effectiveFilters, filterFields, loadedRows: data.rows, total: data.total, resultOk: shown?.outcome === 'ok', activeSorting, preferences, overlayOpen,
   });
-
-  // Reset table-owned state before any response in the new Context can expose matching row IDs.
-  const [selectionScope, setSelectionScope] = useState({ contextIdentity, grid });
-  if (selectionScope.contextIdentity !== contextIdentity || selectionScope.grid !== grid) {
-    setSelectionScope({ contextIdentity, grid });
-    if (selectionScope.contextIdentity !== contextIdentity) {
-      selectionState.clear();
-      setCollapsed(new Set());
-    }
-    setSelectionFocus(null);
-  }
-  const transferContext = useRef(contextIdentity);
-  useLayoutEffect(() => {
-    if (transferContext.current === contextIdentity) return;
-    transferContext.current = contextIdentity;
-    abortTransfers();
-  }, [contextIdentity, abortTransfers]);
 
   const visibility = p.pageOwnedToolbar ? p.pageOwnedToolbar.columnVisibility ?? ALL_COLUMNS_VISIBLE : preferences.visibility;
   const declarations = useMemo(() => new Map(p.columns.map(column => [column.id, column])), [p.columns]);
@@ -642,18 +621,12 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     data: data.rows, columns: allColumns, getRowId: p.getRowId, getCoreRowModel: getCoreRowModel(),
     meta: { headerState, clear: clearSelection } satisfies SelectionMeta,
     manualSorting: true, manualPagination: true, enableRowSelection: selectable, columnResizeMode: 'onChange',
-    enableMultiSort: !p.urlState,
+    enableMultiSort: !view.controlled,
     defaultColumn: { size: DEFAULT_COLUMN_WIDTH, minSize: MIN_COLUMN_WIDTH, maxSize: MAX_COLUMN_WIDTH },
     state: { sorting: activeSorting, rowSelection: effectiveSelection, columnSizing: Object.fromEntries(Object.entries(preferences.sizing).filter(([id]) => !inWidthGroup(id))), columnVisibility: visibility, columnPinning: pinningState, columnOrder },
     onSortingChange: u => {
-      const next = typeof u === 'function' ? u(p.urlState ? p.urlState.sorting : sorting) : u;
-      if (p.urlState) {
-        // §6.1: one callback; a sort gesture also resets the page to its default (null).
-        p.urlState.onChange({ sorting: next, page: null }, 'user');
-        if (viewport.current) viewport.current.scrollTop = 0;
-        return;
-      }
-      setSorting(next); setPage(0); if (viewport.current) viewport.current.scrollTop = 0;
+      const next = typeof u === 'function' ? u(activeSorting) : u;
+      view.change({ sorting: next, page: 0 }, 'user');
     },
     onRowSelectionChange: selectionState.onRowSelectionChange,
     onColumnSizingChange: sizingChange, onColumnVisibilityChange, onColumnPinningChange: update => {
@@ -692,7 +665,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     return { mountedRows, visibleColumns: new Set(cellColumnIds), fallbackRow: cellRowIds.find(id => mountedRows.has(id)), fallbackColumn: cellColumnIds[0], focus: selectionFocus };
   };
   const cellNavigation = useTableCellNavigation({
-    viewport, contextIdentity, enabled: grid, rows: cellRowIds, columns: cellColumnIds,
+    viewport, pending: tableContext.pending, focusedCell: tableContext.focusedCell,
+    enabled: grid, rows: cellRowIds, columns: cellColumnIds,
     onFocusChange: hasOutputs ? setSelectionFocus : undefined,
     onSelect: hasOutputs ? coordinate => {
       if (!declarations.get(coordinate.column)?.analysisSelectionOutput) p.onSelectCell?.(coordinate);
@@ -710,8 +684,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const hiddenSelected = groupedItems ? rows.filter(r => r.getIsSelected()).length - groupedItems.filter(it => it.kind === 'row' && it.row.getIsSelected()).length : 0;
   const changeGroup = (id: string) => {
     setGroupChoice(id); setCollapsed(new Set());
-    if (p.urlState) { if (p.urlState.page !== null) p.urlState.onChange({ sorting: p.urlState.sorting, page: null }, 'reset'); } else setPage(0);
-    if (viewport.current) viewport.current.scrollTop = 0;
+    view.change({ page: 0 }, 'reset');
   };
   const toggleGroup = (key: string) => setCollapsed(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
   // #338 UX fold: while loading the failure is not decided yet — a Context/identity change empties `shown`
@@ -1163,8 +1136,18 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       render={(selectedColumn, tabColumn) => renderDataRow(row, item, measure, selectedColumn, tabColumn)} />;
   }
 
-  // VirtualRows handles focus after its own commits. Handle grid outcomes too, when there is no virtual row area.
-  useLayoutEffect(() => { if (!grid || showOutcome) cellNavigation.reconcileFocus(); });
+  useLayoutEffect(() => {
+    const change = tableContext.commitScope();
+    const reset = change !== 'none';
+    const virtualGrid = grid && !showOutcome;
+    // Match the row layout order when a grid is mounted: focus recovery can scroll before the Context resets the viewport.
+    if (virtualGrid && reset) cellNavigation.reconcileFocus({ reset });
+    if (change === 'context') {
+      view.scrollToTop();
+      abortTransfers();
+    }
+    if (!virtualGrid) cellNavigation.reconcileFocus({ reset });
+  });
   const outcomeContent = showOutcome ? <div ref={outcome} onFocus={event => { focusedRetry.current = event.target.hasAttribute('data-outcome-retry'); }} onBlur={() => { focusedRetry.current = false; }} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyAction={p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined)} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
 
   const columnHeaders = showOutcome ? null : headerRows.map((headers, depth) => <div role="row" key={depth} aria-rowindex={hasColumnGroups ? depth + 1 : undefined} className="flex">{renderCells(headers, item => item.header.column, ({ header: h, side }) => {
@@ -1256,7 +1239,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
         // eslint-disable-next-line shadcn/no-inline-styles -- table width is the total column size computed at runtime
         <div ref={pan.ref} role={grid ? 'grid' : 'table'} aria-label={p.ariaLabel} aria-multiselectable={(grid && (hasOutputs || selectable)) || undefined} aria-rowcount={groupedItems || p.externalPagination ? -1 : data.total + headerRowCount} aria-busy={loading} className={cn('min-w-full', pan.groups.size > 0 && 'group/pan-table')} style={{ width: tableWidth }}>
           <VirtualRows count={items.length} getKey={index => items[index].key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle}
-            onLayout={grid ? cellNavigation.reconcileFocus : undefined}
+            onLayout={grid ? () => {
+              // Child layout runs first. Let the table commit a Context transition before consuming pending focus.
+              if (tableContext.hasCommittedScope()) cellNavigation.reconcileFocus();
+            } : undefined}
             renderHeader={mounted => <div role="rowgroup" data-table-sticky-rows={grid ? true : undefined} className="sticky top-0 z-[5]">
               {columnHeaders}
               {pinnedRow && dataRow(pinnedRow, tabStopsFor(mounted))}
@@ -1295,19 +1281,14 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
         onFocus={() => { focusedPager.current = 'previous'; }} onBlur={() => { focusedPager.current = null; }}
         onClick={() => {
           if (loading) return;
-          // zero-based target; controlled mode reports 1-based with null = page 1 (§6.1).
-          if (p.urlState) p.urlState.onChange({ sorting: p.urlState.sorting, page: effectivePage === 1 ? null : effectivePage }, 'user');
-          else setPage(effectivePage - 1);
-          if (viewport.current) viewport.current.scrollTop = 0;
+          view.change({ page: effectivePage - 1 }, 'user');
         }}>{m('tablePreviousPage')}</Button>
       <Button ref={nextButton} variant="secondary" size="toolbar" disabled={nextDisabled}
         aria-disabled={loading || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         onFocus={() => { focusedPager.current = 'next'; }} onBlur={() => { focusedPager.current = null; }}
         onClick={() => {
           if (loading) return;
-          if (p.urlState) p.urlState.onChange({ sorting: p.urlState.sorting, page: effectivePage + 2 }, 'user');
-          else setPage(effectivePage + 1);
-          if (viewport.current) viewport.current.scrollTop = 0;
+          view.change({ page: effectivePage + 1 }, 'user');
         }}>{m('tableNextPage')}</Button></>}
     </div>}
   </section>;

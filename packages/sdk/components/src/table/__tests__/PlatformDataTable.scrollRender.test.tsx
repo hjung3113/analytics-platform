@@ -90,6 +90,21 @@ describe('PlatformDataTable scroll (#2813)', () => {
   });
 });
 
+it('scrolls the table viewport to the top when the Context changes', async () => {
+  const fixture = (filterKey: string) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <PlatformDataTable title="T" ariaLabel="table" columns={columns} getRowId={r => r.id}
+      rows={ROWS} filterKey={filterKey} preferenceKey="scroll-context" pageSize={300} height={420} />
+  </PlatformProvider></I18nProvider>;
+  const view = render(fixture('first'));
+  await screen.findByText('row 0');
+  const port = view.container.querySelector<HTMLElement>('.scrollbar-panel.overflow-auto')!;
+  await scrollTo(20 * ROW_HEIGHT);
+  expect(port.scrollTop).toBe(20 * ROW_HEIGHT);
+
+  view.rerender(fixture('second'));
+  expect(port.scrollTop).toBe(0);
+});
+
 it('discards an unmounted keyboard target when the Context changes', async () => {
   const scrollToMethod = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });

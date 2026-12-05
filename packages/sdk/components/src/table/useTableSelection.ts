@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import type { RowSelectionState, Updater } from '@tanstack/react-table';
 import type { ColumnFilter, PageSort } from '@ap/contracts';
+import type { useTableContextState } from './useTableContextState';
 
 /**
  * What a bulk action or export receives (#556c, ADR-0104): an explicit id list, or "every row of the filtered result except
@@ -54,8 +55,6 @@ export function tableExportParams(request: TableExportRequest, options?: { selec
   return { ...selection, sorting: request.sorting, ...(request.filters?.length ? { filters: request.filters } : {}) };
 }
 
-type SelectAllState = { excluded: ReadonlySet<string>; total: number };
-
 type Input<T> = {
   /** The table has a feature that reads a selection (export/copy, bulk actions). */
   enabled: boolean;
@@ -72,13 +71,14 @@ type Input<T> = {
  * Row selection state for the table (#556c): the id map today's tables use, plus the opt-in `all` mode where the state is the
  * exclusion set only (constant size, whatever the page count). TanStack gets a derived `RowSelectionState` of the shown page.
  */
-export function useTableSelection<T>({ enabled, selectAllResults, rows, getRowId, total, resultOk }: Input<T>) {
-  const [ids, setIds] = useState<RowSelectionState>({});
-  const [all, setAll] = useState<SelectAllState | null>(null);
+export function useTableSelection<T>(
+  { enabled, selectAllResults, rows, getRowId, total, resultOk }: Input<T>,
+  { ids, setIds, all, setAll }: ReturnType<typeof useTableContextState>['selection'],
+) {
   const active = enabled;
   useEffect(() => {
     if (!enabled) { setIds(previous => Object.keys(previous).length ? {} : previous); setAll(null); }
-  }, [enabled]);
+  }, [enabled, setIds, setAll]);
 
   const rowSelection = useMemo<RowSelectionState>(() => {
     if (!active) return {};
@@ -97,14 +97,14 @@ export function useTableSelection<T>({ enabled, selectAllResults, rows, getRowId
     // Excluding every row leaves nothing selected: leave the mode instead of showing "0 selected" of a result.
     if (excluded.size >= all.total) { setAll(null); setIds({}); return; }
     setAll({ excluded, total: all.total });
-  }, [all, rowSelection, rows, getRowId]);
+  }, [all, rowSelection, rows, getRowId, setIds, setAll]);
 
-  const clear = useCallback(() => { setIds({}); setAll(null); }, []);
+  const clear = useCallback(() => { setIds({}); setAll(null); }, [setIds, setAll]);
   const selectedIds = useMemo(() => all || !active ? [] : Object.keys(ids).filter(k => ids[k]), [all, active, ids]);
   const pageFullySelected = rows.length > 0 && rows.every(row => !!rowSelection[getRowId(row)]);
   /** Gmail pattern: offered only for a fully selected page with more results behind it. */
   const offerAll = active && selectAllResults && !all && resultOk && pageFullySelected && total > rows.length;
-  const selectAll = useCallback(() => setAll({ excluded: new Set(), total }), [total]);
+  const selectAll = useCallback(() => setAll({ excluded: new Set(), total }), [total, setAll]);
 
   const excludedIds = useMemo(() => all ? [...all.excluded] : [], [all]);
   const selection = useMemo<TableSelection | null>(() => all
