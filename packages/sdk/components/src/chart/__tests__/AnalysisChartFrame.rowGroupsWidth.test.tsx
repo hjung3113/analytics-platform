@@ -152,3 +152,25 @@ it('measures rows at the caption size of the actual chart element', async () => 
     setChartTextMeasurer(undefined);
   }
 });
+
+it('remeasures rows when a new drawing uses a changed caption size on the same element', async () => {
+  const element = document.createElement('div');
+  element.style.setProperty('--text-caption', '12px');
+  setChartTextMeasurer((text, font) => text === 'PM1' && font.includes('16px') ? 64 : 30);
+  try {
+    const panel = await mountDeclared(rowGroupsOf('설비'));
+    act(() => plotProps?.onReady?.({ getDom: () => element, getWidth: () => 640 } as unknown as Parameters<NonNullable<EChartProps['onReady']>>[0]));
+    expect(plotProps!.option.yAxis).toMatchObject({ axisLabel: { fontSize: 12 } });
+
+    element.style.setProperty('--text-caption', '16px');
+    const renamed = rowGroupsOf('설비');
+    renamed.byCategory.set('R1', { group: EQUIPMENT, label: 'PM2' });
+    await panel.rerenderWith(renamed);
+
+    expect(plotProps!.option.yAxis).toMatchObject({ axisLabel: { fontSize: 16, width: 72 } });
+    const axis = plotProps!.option.yAxis as { axisLabel: { formatter: (key: string) => string } };
+    expect(axis.axisLabel.formatter('R1')).toBe('PM2');
+  } finally {
+    setChartTextMeasurer(undefined);
+  }
+});

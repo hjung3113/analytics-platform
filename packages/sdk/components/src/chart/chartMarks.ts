@@ -1,4 +1,5 @@
 import { readColorToken } from '@ap/ui/theme';
+import { getChartFontGeneration } from './chartTextMeasure';
 
 export const MIN_MAX_TOKENS = { min: 'chart-status-good', max: 'chart-status-critical' } as const;
 export const MIN_MAX_OUTLINE_WIDTH = 3;
@@ -16,7 +17,11 @@ export function chartFontFamily(): string {
 }
 
 export function rowAxisFont(fontSize = chartAxisFontSize()) {
-  return { fontSize, fontFamily: chartFontFamily(), fontWeight: AXIS_FONT_WEIGHT };
+  const family = chartFontFamily();
+  const generation = getChartFontGeneration();
+  // zrender 6.1.0 caches widths by font string (contain/text.js) and exposes no way to clear them.
+  const fontFamily = generation === 0 ? family : `${family}, 'font-generation-${generation}'`;
+  return { fontSize, fontFamily, fontWeight: AXIS_FONT_WEIGHT };
 }
 
 export function chartGroupFont() {

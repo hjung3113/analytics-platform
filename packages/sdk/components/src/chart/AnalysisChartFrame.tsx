@@ -861,11 +861,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const measuresRowLabels = !!rowGroups || (horizontal && rowPitch !== undefined && horizontalOptions?.rowLabelWidth === 'auto');
   const fontGeneration = useChartFontGeneration({ enabled: measuresRowLabels });
   const [rowAxisFontSize, setRowAxisFontSize] = useState<number>();
-  useLayoutEffect(() => {
-    if (!measuresRowLabels) return;
-    const element = chart.current?.getDom?.();
-    if (element) setRowAxisFontSize(chartAxisFontSize(element));
-  }, [measuresRowLabels, instanceReady, themeRevision, chartWidth]);
   const builtOption = useMemo<EChartsCoreOption>(() => {
     // A new chart instance replays the option: the lazy chunk and theme CSS may have settled since the tokens were last resolved.
     // A root `data-theme` change re-resolves them too (#2723).
@@ -878,6 +873,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       palette: resolveChartPalette(plotSeries),
     });
   }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, liveTooltipSeriesUnit, liveTooltipRowName, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);
+  useLayoutEffect(() => {
+    if (!measuresRowLabels) return;
+    const element = chart.current?.getDom?.();
+    if (element) setRowAxisFontSize(chartAxisFontSize(element));
+  }, [measuresRowLabels, instanceReady, themeRevision, chartWidth, builtOption]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   const brushAxis = horizontal ? 'lineY' : 'lineX';
   useEffect(() => {

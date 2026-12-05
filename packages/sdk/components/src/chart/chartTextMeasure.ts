@@ -52,12 +52,12 @@ function subscribe(listener: () => void) {
   };
 }
 
-const getGeneration = () => generation;
+export const getChartFontGeneration = () => generation;
 const getServerGeneration = () => 0;
 const noSubscription = () => () => {};
 
 export function useChartFontGeneration({ enabled }: { enabled: boolean }) {
-  return useSyncExternalStore(enabled ? subscribe : noSubscription, enabled ? getGeneration : getServerGeneration, getServerGeneration);
+  return useSyncExternalStore(enabled ? subscribe : noSubscription, enabled ? getChartFontGeneration : getServerGeneration, getServerGeneration);
 }
 
 /** Tests can supply the canvas width for the exact CSS font shorthand. */
