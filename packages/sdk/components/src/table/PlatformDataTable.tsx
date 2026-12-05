@@ -1,6 +1,6 @@
 import { useCompactPageDensity } from '../pageDensity';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type ReactNode } from 'react';
-import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState, type Header } from '@tanstack/react-table';
+import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState } from '@tanstack/react-table';
 import type { VirtualRowsHandle } from './VirtualRows';
 import { CellSelection, TableBody, type CellTabStops } from './TableBody';
 import { TablePager, useTablePager } from './TablePager';
@@ -510,22 +510,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   // The selection and action utility columns keep their places at the two ends.
   const columnOrder = useMemo(() => [...(selectable ? ['_select'] : []), ...orderedIds, ...(hasAction ? ['_action'] : [])], [selectable, orderedIds, hasAction]);
 
-  // Gesture-scoped (see startResize): the rendered widths of the columns being dragged and the pointer's travel since mousedown.
-  const resizeGesture = useRef<{ rendered: Record<string, number>; total: number; startX: number; deltaX: number } | null>(null);
-  const sizingChange: typeof onColumnSizingChange = u => {
-    const gesture = resizeGesture.current;
-    onColumnSizingChange(old => {
-      const next = typeof u === 'function' ? u(old) : u;
-      if (!gesture) return next;
-      // The engine's own value starts from the base size and floors a shrink near zero; the dragged columns are recomputed from what is rendered.
-      const ratio = Math.max(gesture.deltaX / gesture.total, -0.999999);
-      return Object.fromEntries(Object.entries(next).map(([id, size]) => [id, id in gesture.rendered ? Math.min(600, Math.max(60, Math.round(gesture.rendered[id] * (1 + ratio) * 100) / 100)) : size]));
-    });
-  };
   const table = useReactTable({
     data: data.rows, columns: allColumns, getRowId: p.getRowId, getCoreRowModel: getCoreRowModel(),
     meta: { headerState, clear: clearSelection } satisfies SelectionMeta,
-    manualSorting: true, manualPagination: true, enableRowSelection: selectable, columnResizeMode: 'onChange',
+    manualSorting: true, manualPagination: true, enableRowSelection: selectable,
     enableMultiSort: !view.controlled,
     defaultColumn: { size: DEFAULT_COLUMN_WIDTH, minSize: MIN_COLUMN_WIDTH, maxSize: MAX_COLUMN_WIDTH },
     state: { sorting: activeSorting, rowSelection: effectiveSelection, columnSizing: Object.fromEntries(Object.entries(preferences.sizing).filter(([id]) => !inWidthGroup(id))), columnVisibility: visibility, columnPinning: pinningState, columnOrder },
@@ -534,7 +522,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       view.change({ sorting: next, page: 0 }, 'user');
     },
     onRowSelectionChange: selectionState.onRowSelectionChange,
-    onColumnSizingChange: sizingChange, onColumnVisibilityChange, onColumnPinningChange: update => {
+    onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange: update => {
       const next = typeof update === 'function' ? update(pinningState) : update;
       onColumnPinningChange(actionPinned)({ ...next, left: groupedPins(p.columns, next.left ?? [], orderedIds, visibility, preferences.order.length > 0) });
     },
@@ -587,30 +575,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const pager = useTablePager({ viewport, section, loading, success, shown, effectivePage, pageCount, groupedOutcome, outcomeBannerId });
 
   const columnLayout = useColumnGroupLayout({ table, model: columnGroups, sizing: preferences.sizing, fitWidth: fit.width, columnDividers: p.columnDividers, tablePresent: !showOutcome });
-  const { widthOf, displayedSize } = columnLayout;
-  // A resize drag is computed from the rendered width plus the pointer's travel, not from the engine's base size (which is narrower for a
-  // fill-grown column and floors a large shrink); the result is clamped to 60–600. Gesture-scoped; automatic fill widths are never stored.
-  const startResize = (h: Header<T, unknown>) => (event: React.MouseEvent | React.TouchEvent) => {
-    const rendered = Object.fromEntries(h.getLeafHeaders().map(l => [l.column.id, widthOf(l.column)]));
-    const startX = 'touches' in event ? Math.round(event.touches[0]?.clientX ?? 0) : event.clientX;
-    const gesture = { rendered, total: Object.values(rendered).reduce((a, b) => a + b, 0), startX, deltaX: 0 };
-    resizeGesture.current = gesture;
-    // Registered before the engine's own listeners, so the travel is current when the engine reports.
-    const onMouse = (e: MouseEvent) => { gesture.deltaX = e.clientX - startX; };
-    const onTouch = (e: TouchEvent) => { const x = e.touches[0]?.clientX ?? e.changedTouches[0]?.clientX; if (x !== undefined) gesture.deltaX = Math.round(x) - startX; };
-    const clear = () => {
-      for (const type of ['mousemove', 'mouseup'] as const) document.removeEventListener(type, onMouse);
-      for (const type of ['touchmove', 'touchend'] as const) document.removeEventListener(type, onTouch);
-      setTimeout(() => { if (resizeGesture.current === gesture) resizeGesture.current = null; }, 0);
-    };
-    document.addEventListener('mousemove', onMouse);
-    document.addEventListener('mouseup', onMouse);
-    document.addEventListener('touchmove', onTouch);
-    document.addEventListener('touchend', onTouch);
-    document.addEventListener('mouseup', clear, { once: true });
-    document.addEventListener('touchend', clear, { once: true });
-    h.getResizeHandler()(event);
-  };
+  const { displayedSize } = columnLayout;
   function editGroups(edit: (snapshot: StoredColumnGroups) => StoredColumnGroups, mode: 'now' | 'later', { gather = false }: { gather?: boolean } = {}) {
     if (!p.editableColumnGroups) return false;
     let accepted = true;
@@ -793,7 +758,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       pinnedRow={pinnedRow} items={items} groupedItems={!!groupedItems} toggleGroup={toggleGroup} highlightedRows={highlightedRows}
       uniformBadges={uniformBadges} shownPage={shownPage} pageSize={pageSize} total={data.total} loading={loading}
       pageReady={pageReady} shownResult={shown !== null} showOutcome={showOutcome} outcomeContent={outcomeContent}
-      groupResize={groupResize} setGroupWidth={setGroupWidth} startResize={startResize} filterFields={filterFields}
+      groupResize={groupResize} setGroupWidth={setGroupWidth} filterFields={filterFields}
       columnFilters={columnFilters} droppedNote={droppedNote} />
 
     <TablePager pager={pager} pageOwnedToolbar={!!p.pageOwnedToolbar} externalPagination={p.externalPagination} fill={p.fill}
