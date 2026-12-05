@@ -19,6 +19,8 @@ let context: CanvasRenderingContext2D | null | undefined;
 let generation = 0;
 const listeners = new Set<() => void>();
 let stopWatching: (() => void) | undefined;
+/** The font set as the last subscriber left it: a load that settles while no chart is mounted sends its event to nobody. */
+let unwatched: { fonts: FontFaceSet; status: FontFaceSetLoadStatus; faces: number } | undefined;
 
 function fontsChanged() {
   cache.clear();
@@ -26,20 +28,35 @@ function fontsChanged() {
   for (const listener of listeners) listener();
 }
 
+function loadedFaces(fonts: FontFaceSet) {
+  let count = 0;
+  fonts.forEach?.(face => { if (face.status === 'loaded') count += 1; });
+  return count;
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (listeners.size === 1) {
     const fonts = typeof document === 'undefined' ? undefined : document.fonts;
     if (fonts) {
-      const initialGeneration = generation;
+      const before = unwatched?.fonts === fonts ? unwatched : undefined;
+      unwatched = undefined;
       let disposed = false;
-      // Readiness also covers fonts that settled between the first measurement and this subscription.
-      void fonts.ready?.then(() => { if (!disposed && initialGeneration === generation) fontsChanged(); });
       fonts.addEventListener?.('loadingdone', fontsChanged);
+      if (before) {
+        // Fonts that arrived while no chart was mounted: bump now, before the subscribing chart's first draw (#3658).
+        if (fonts.status !== before.status || loadedFaces(fonts) !== before.faces) fontsChanged();
+      } else if (fonts.status === 'loaded') {
+        // Fonts may have settled between the first measurement and this subscription. A load still running ends with its
+        // `loadingdone` after `ready`, so only an already settled set bumps here: one bump per load.
+        const initialGeneration = generation;
+        void fonts.ready?.then(() => { if (!disposed && initialGeneration === generation) fontsChanged(); });
+      }
       stopWatching = () => {
         disposed = true;
         fonts.removeEventListener?.('loadingdone', fontsChanged);
         cache.clear();
+        unwatched = { fonts, status: fonts.status, faces: loadedFaces(fonts) };
       };
     }
   }

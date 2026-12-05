@@ -11,7 +11,7 @@ import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type BrushCursor, type EChartProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
-import { useChartFontGeneration } from './chartTextMeasure';
+import { getChartFontGeneration, useChartFontGeneration } from './chartTextMeasure';
 
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
@@ -239,7 +239,7 @@ export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment)
   return next;
 }
 
-type AppliedOption = { resolved: EChartsCoreOption; envKey: string };
+type AppliedOption = { resolved: EChartsCoreOption; envKey: string; fontGeneration: number };
 
 function zoomDeclaration(option: EChartsCoreOption) {
   return {
@@ -320,7 +320,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const getTooltipHost = useCallback(() => tooltipHost.current, []);
   const appliedBrushCursor = useRef<BrushCursor>(undefined);
   const themeRevision = useThemeRevision();
-  // The root text family names the font generation, so a web font that arrives redraws every text with widths measured again (#3658).
+  // The root text family names the font generation (`chartFontFamily`), so text is measured again once web fonts arrive (#3658).
   const fontGeneration = useChartFontGeneration({ enabled: true });
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
   const releaseFailed = useRef<(() => void) | null>(null);
@@ -365,19 +365,24 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the effect owns mount/unmount only; onReady is read once at mount
   }, []);
 
+  const environment = useCallback((element: HTMLElement) => {
+    const axisText = chartAxisTextStyle(element);
+    return {
+      axisText,
+      baseText: { ...baseTextStyle },
+      markSize: chartMarkFontSize(element),
+      tooltipHost: getTooltipHost,
+      reducedMotion: prefersReducedMotion(),
+    };
+  }, [getTooltipHost]);
+
   useEffect(() => {
     const instance = chart.current;
     if (!instance || !el.current) return;
-    const axisText = chartAxisTextStyle(el.current);
-    const envKey = JSON.stringify([themeRevision, fontGeneration, axisText]);
-    refreshThemeAxisText(instance, axisText);
-    const next = resolveOption(option, {
-      axisText,
-      baseText: { ...baseTextStyle },
-      markSize: chartMarkFontSize(el.current),
-      tooltipHost: getTooltipHost,
-      reducedMotion: prefersReducedMotion(),
-    });
+    const env = environment(el.current);
+    const envKey = JSON.stringify([themeRevision, env.axisText]);
+    refreshThemeAxisText(instance, env.axisText);
+    const next = resolveOption(option, env);
     const previous = applied.current;
     if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost })) {
       // Release now: zrender stops its animation loop first, so the half-built layer is never painted on the next frame.
@@ -388,10 +393,23 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
     // Listen only once the first draw succeeded: a chart that failed it keeps nothing registered (#1862).
     if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
-    applied.current = { resolved: next, envKey };
+    applied.current = { resolved: next, envKey, fontGeneration: getChartFontGeneration() };
     // An option application can replace the Brush model.
     appliedBrushCursor.current = undefined;
-  }, [option, themeRevision, fontGeneration, getTooltipHost]);
+  }, [option, themeRevision, environment, getTooltipHost]);
+
+  // Web fonts arrived and nothing else changed: merge only the root text style, so the models keep a running Brush drag, the
+  // engine's selection and the zoom while every text inheriting the family is measured and drawn again (#3658).
+  useEffect(() => {
+    const instance = chart.current;
+    const previous = applied.current;
+    if (!instance || !el.current || !previous || previous.fontGeneration === fontGeneration) return;
+    const next = resolveOption(option, environment(el.current));
+    const textStyle = (next.baseOption ?? next).textStyle;
+    if (!sameDrawing(textStyle, (previous.resolved.baseOption ?? previous.resolved).textStyle)) instance.setOption({ textStyle });
+    applied.current = { ...previous, resolved: next, fontGeneration };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on a font generation only; an option change takes the effect above
+  }, [fontGeneration]);
 
   // Handlers are read through `events` at call time; only a changed set of event names rebinds.
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';

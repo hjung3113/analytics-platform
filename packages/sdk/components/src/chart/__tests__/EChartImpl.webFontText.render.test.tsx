@@ -1,13 +1,15 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
 import * as echarts from 'echarts/core';
-import { BarChart } from 'echarts/charts';
-import { GridComponent, LegendComponent } from 'echarts/components';
+import { BarChart, LineChart } from 'echarts/charts';
+import { BrushComponent, GridComponent, LegendComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import type { ECharts } from 'echarts/core';
 import EChartImpl from '../EChartImpl';
+import { getChartFontGeneration, useChartFontGeneration } from '../chartTextMeasure';
 
 // Own file: `setPlatformAPI` replaces zrender's measurer for the whole module and cannot be undone.
-echarts.use([BarChart, GridComponent, LegendComponent, SVGRenderer]);
+echarts.use([BarChart, LineChart, BrushComponent, GridComponent, LegendComponent, SVGRenderer]);
 
 // The real engine draws with SVG at a fixed size (jsdom has no canvas 2d context).
 vi.mock('echarts/core', async importOriginal => {
@@ -83,5 +85,86 @@ describe('chart text after a web font arrives (#3658)', () => {
     await loadFont();
     const next = render(<EChartImpl option={option(categories)} ariaLabel="next" />);
     expect(axisTexts(next.container, 'Agai'), 'a new chart does not reuse the fallback widths').toEqual(categories);
+  });
+
+  it('mounts a chart whose first draw has the loaded widths when the fonts arrived while no chart was mounted', async () => {
+    const loadFont = simulateWebFont();
+    const categories = ['Later-001', 'Later-002'];
+    const first = render(<EChartImpl option={option(categories)} ariaLabel="first" />);
+    expect(cut(axisTexts(first.container, 'Late')), 'fallback face cuts the label').toBe(true);
+    first.unmount();
+
+    await loadFont();
+    const next = render(<EChartImpl option={option(categories)} ariaLabel="next" />);
+    expect(axisTexts(next.container, 'Late'), 'the first draw does not reuse the fallback widths').toEqual(categories);
+  });
+
+  it('counts one font load once although `ready` settles before its `loadingdone`', async () => {
+    const original = Object.getOwnPropertyDescriptor(document, 'fonts');
+    let resolveReady!: () => void;
+    const fonts = Object.assign(new EventTarget(), { status: 'loading', ready: new Promise<void>(resolve => { resolveReady = resolve; }) });
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    const { unmount } = renderHook(() => useChartFontGeneration({ enabled: true }));
+    try {
+      const before = getChartFontGeneration();
+      await act(async () => { fonts.status = 'loaded'; resolveReady(); });
+      act(() => { fonts.dispatchEvent(new Event('loadingdone')); });
+      expect(getChartFontGeneration() - before).toBe(1);
+    } finally {
+      unmount();
+      if (original) Object.defineProperty(document, 'fonts', original);
+      else Reflect.deleteProperty(document, 'fonts');
+    }
+  });
+});
+
+describe('interaction state across a web font arrival (#3658)', () => {
+  // No dataZoom: a full option application would rebuild every model (notMerge). Hidden axis labels keep the plot in place
+  // while the fonts change, so the drag's pixels map to the same values before and after.
+  const plot = {
+    animation: false,
+    grid: { left: 20, right: 20, top: 20, bottom: 20 },
+    xAxis: { type: 'value', min: 0, max: 100, axisLabel: { show: false } },
+    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { show: false } },
+    brush: { xAxisIndex: 0, brushType: 'lineX', brushMode: 'single' },
+    series: [{ type: 'line', selectedMode: 'single', data: [[10, 20], [50, 60], [90, 30]] }],
+  };
+  const pointer = (chart: ECharts, type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
+    act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX: x, zrY: y })));
+  };
+
+  it('ends a Brush drag that a font arrival interrupted once, with its whole range', async () => {
+    const loadFont = simulateWebFont();
+    const { getByRole } = render(<EChartImpl option={plot} ariaLabel="brush" brushCursor={{ brushType: 'lineX', brushMode: 'single' }} />);
+    const chart = echarts.getInstanceByDom(getByRole('img'))!;
+    const brushEnd = vi.fn();
+    chart.on('brushend', brushEnd);
+    const [startX, y] = chart.convertToPixel({ gridIndex: 0 }, [37, 50]) as [number, number];
+    const [middleX] = chart.convertToPixel({ gridIndex: 0 }, [45, 50]) as [number, number];
+    const [endX] = chart.convertToPixel({ gridIndex: 0 }, [53, 50]) as [number, number];
+    pointer(chart, 'mousedown', startX, y);
+    pointer(chart, 'mousemove', middleX, y);
+
+    await loadFont();
+    pointer(chart, 'mousemove', endX, y);
+    pointer(chart, 'mouseup', endX, y);
+
+    expect(brushEnd).toHaveBeenCalledTimes(1);
+    const [{ areas }] = brushEnd.mock.calls[0] as [{ areas: { coordRange: [number, number] }[] }];
+    expect(areas).toHaveLength(1);
+    expect(areas[0]!.coordRange[0]).toBeCloseTo(37);
+    expect(areas[0]!.coordRange[1]).toBeCloseTo(53);
+  });
+
+  it('keeps a point the engine selected', async () => {
+    const loadFont = simulateWebFont();
+    const { getByRole } = render(<EChartImpl option={plot} ariaLabel="selection" />);
+    const chart = echarts.getInstanceByDom(getByRole('img'))!;
+    const series = () => (chart as unknown as { getModel(): { getSeriesByIndex(i: number): { isSelected(i: number): boolean } } }).getModel().getSeriesByIndex(0);
+    act(() => { chart.dispatchAction({ type: 'select', seriesIndex: 0, dataIndex: 1 }); });
+    expect(series().isSelected(1)).toBe(true);
+
+    await loadFont();
+    expect(series().isSelected(1), 'still selected after the redraw').toBe(true);
   });
 });
