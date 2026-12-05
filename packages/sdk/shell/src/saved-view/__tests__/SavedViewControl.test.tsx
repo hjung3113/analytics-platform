@@ -1093,7 +1093,7 @@ describe('cancelled save attempts (#3627)', () => {
       [shared?.id, { kind: 'groups', groupIds: ['g2'] }],
     ]);
     expect(official).not.toHaveBeenCalled();
-  });
+  }, 15_000); // Two full save→share dialog flows with typing take about 3s alone; same CI-load headroom as the 201-row fixture (#1105).
 
   it('keeps the new save and its pending switch open after a cancelled private save answers', async () => {
     const user = userEvent.setup();
