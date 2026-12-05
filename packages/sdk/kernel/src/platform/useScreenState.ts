@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createAnalysisSelectionAvailability, subscribeToEmptyAvailability } from '../context/analysisSelectionAvailability';
-import { analysisSelectionParam, parseAnalysisSelection } from '../context/analysisSelectionCodec';
-import { NAVIGATION_URL_MAX_LENGTH } from '../context/shareLink';
 import { hiddenKeysOf } from '../context/hiddenState';
-import { menuAnalysisSelections, type LentSelectionWriter } from '../registry/analysis-selections';
+import { menuAnalysisSelections } from '../registry/analysis-selections';
 import { classifyMetricInit, sameMetricInit } from '../registry/metric-init';
 import { sameItems, useStable } from '../stable';
 import { isBoardPath, isSharePath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
@@ -15,14 +13,16 @@ import { sameParams } from './preferences';
 import { dropResetKeys } from '../context/paneContext';
 import { drillLevelChanged, drillLevelKeys, dropDrillResetKeys, firstDrillProblem } from '../context/drillReset';
 import { drillValueLabel } from '../context/drillValueLabel';
-import { appliedQueryPolicy, defaultQueryPeriod, queryMissingRequired, useScreenDraft } from '../query/draft-state';
-import { SITE_BOUND_FIELDS } from '../context/siteBound';
+import { appliedQueryPolicy, defaultQueryPeriod, useScreenDraft } from '../query/draft-state';
+import { SITE_BOUND_FIELDS, withoutSiteBound } from '../context/siteBound';
 import { hasExplicitContext } from '../saved-view/restore';
 import { createEntryRunner, type EntryRunner } from '../saved-view/entry-runner';
 import { classifyArrival, entryKeyForStage, sameArrivalState, type ArrivalInput, type ArrivalState, type EntryCandidate, type EntryKey } from '../saved-view/entry-decision';
-import { ADDRESS_STATE_KEY, buildQuery, carriesReturnTo, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, menuPermissions, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef, type UsageEvent } from '@ap/contracts';
-import type { DroppedSelection, HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
-import { makeStayId, takeNavigation, takePaneNavigation, type PaneUsageTrail, type AppValue, type CommitOptions, type PageWriteOptions, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
+import { ADDRESS_STATE_KEY, buildQuery, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, menuPermissions, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef } from '@ap/contracts';
+import type { HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
+import { type AppValue, type CommitOptions, type PageWriteOptions, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
+import { resolveLink as resolveLinkPlan, type LinkCarry, type OpeningOutput } from './resolve-link';
+import { useUsageTracking } from './useUsageTracking';
 
 const noSelectionChannels = { panels: [] };
 const noChartChannels = () => undefined;
@@ -39,12 +39,6 @@ function hasDetailExpansion(url: string): boolean {
 }
 
 function hasSiteBound(g: GlobalContext): boolean { return SITE_BOUND_FIELDS.some(f => g[f] !== null); }
-function withoutSiteBound(g: GlobalContext): GlobalContext { return { ...g, ...Object.fromEntries(SITE_BOUND_FIELDS.map(f => [f, null])) }; }
-/** The pane's trail, replaced by a fresh one when the pane id changed. */
-function paneTrailFor(ref: { current: { paneId: string | null; trail: PaneUsageTrail } }, paneId: string | null): PaneUsageTrail {
-  if (ref.current.paneId !== paneId) ref.current = { paneId, trail: { user: '', seen: false, prev: null } };
-  return ref.current.trail;
-}
 function sameQueryPolicy(a: HostPlatform['queryPolicy'], b: HostPlatform['queryPolicy']): boolean {
   return a.ready === b.ready && a.idle === b.idle && a.drillGap === b.drillGap && a.autoApplyingDefault === b.autoApplyingDefault && JSON.stringify(a.missing) === JSON.stringify(b.missing);
 }
@@ -67,44 +61,6 @@ function consecutiveDrillTrail(menu: MenuEntry, search: string, lang: Lang): Ret
   return trail;
 }
 type RegisteredLink = Extract<LinkResolution, { kind: 'link' }>;
-type OpeningOutput = { key: string; objectId: string };
-
-function planSelectionCarry(source: MenuEntry | undefined, target: MenuEntry, page: Pair[], explicit: LinkOptions['page'], sameScope: boolean, lent: readonly LentSelectionWriter[], openingOutput?: OpeningOutput) {
-  const inbound = target.analysisSelectionInbound ?? [];
-  const candidates = new Map<string, Pair[][]>();
-  const droppedSelections: DroppedSelection[] = [];
-  // A key written only by a lent panel carries like the menu's own outputs (#2763 R C5).
-  for (const [key, channel] of menuAnalysisSelections(source ?? noSelectionChannels, lent)) {
-    if (channel.writers.length === 0) continue;
-    const { dimension, shape } = channel;
-    const selection = parseAnalysisSelection(shape, page.filter(([name]) => name === key).map(([, value]) => value));
-    if (!selection) continue;
-    const match = inbound.find(declaration => declaration.dimension === dimension && declaration.shape === shape);
-    if (match && Object.hasOwn(explicit ?? {}, match.key)) continue;
-    if (!sameScope) droppedSelections.push({ dimension, reason: 'scope' });
-    else if (!match) {
-      const carriedAsObject = openingOutput?.key === key && selection.shape === 'set'
-        && selection.values.length === 1 && selection.values[0] === openingOutput.objectId;
-      if (!carriedAsObject) droppedSelections.push({ dimension, reason: 'noInbound' });
-    }
-    else {
-      const matches = candidates.get(match.key) ?? [];
-      matches.push([analysisSelectionParam(selection)].flat().map(value => [match.key, value]));
-      candidates.set(match.key, matches);
-    }
-  }
-  const selections = inbound.flatMap(({ key, dimension }) => {
-    const matches = candidates.get(key);
-    if (matches?.length === 1) {
-      const pairs = matches[0];
-      if (pairs === undefined) throw new Error('A single selection match requires its pairs');
-      return [{ dimension, pairs }];
-    }
-    if (matches) droppedSelections.push({ dimension, reason: 'ambiguous' });
-    return [];
-  });
-  return { selections, droppedSelections };
-}
 
 /** The path part of a screen address (`/` for an empty one). */
 const pathOf = (address: string) => address.split('?')[0] || '/';
@@ -344,74 +300,11 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     write(pathname + buildQuery(next, dropResetKeys(chartKeys ?? routeMenu, page, global, next), extras));
   }, [pathname, write, readWriteBase, routeMenu, chartKeys]);
 
-  // Context Link helper (§22/§6.4): every registered global is preserved regardless of target support;
-  // page-owned state and unregistered extras are never copied implicitly — the one exception is a carry set's
-  // page keys between member menus of that same set, in any space (ADR-0081 decision 4 as replaced by #1099b). Changing the site applies the same
-  // site boundary as setGlobal (ADR-0153) to the values carried over from the current URL — values the caller
-  // passes explicitly are meant for the destination and stay. `allowed` is a display hint (permission, plus
-  // space entry for a space menu — a global utility menu is permission only, 06 §9.1); the server re-checks on arrival.
-  // An id this assembly does not register resolves to `none` (no href, never a permission reason, ADR-0158); `linkTo` keeps throwing for it.
-  const resolveWith = useCallback((menuId: string, options: LinkOptions, carry: 'none' | 'page' | 'analysis', openingOutput?: OpeningOutput): SelectionLinkResolution => {
-    if (!registry.has(menuId)) return { kind: 'none', href: null, allowed: false, droppedPageKeys: [] };
-    const target = menuById(menuId);
-    const carried: GlobalContext = options.global && 'scopeId' in options.global && options.global.scopeId !== global.scopeId
-      ? withoutSiteBound(global)
-      : global;
-    const g = { ...carried, ...options.global };
-    const requested = Object.entries(options.page ?? {});
-    const pagePairs: Pair[] = [];
-    for (const [k, v] of requested) if (v !== null && target.pageKeys.includes(k)) for (const item of typeof v === 'string' ? [v] : v) pagePairs.push([k, item]);
-    // Carried keys: same carry set, every member declares them; explicit value wins, explicit null omits.
-    // A set that carries `returnTo` only carries it: inside that set `options.returnTo` never mints or replaces the origin (#760, ADR-0081 UX-10).
-    // Kernel entries (space entry/resume) start clean. Favorites use the public resolver with explicit nulls.
-    const targetSet = registry.carrySetOf(target);
-    let sameCarryingSet = false;
-    if (carry !== 'none' && route && targetSet && registry.carrySetOf(route.menu)?.id === targetSet.id) {
-      sameCarryingSet = carriesReturnTo(targetSet);
-      for (const k of targetSet.pageKeys) {
-        if (!target.pageKeys.includes(k) || options.page?.[k] !== undefined) continue;
-        // The whole ordered collection travels; a key the destination does not take as a list keeps one value (members agree on this, the Registry checks).
-        const values = page.filter(([pk]) => pk === k);
-        for (const pair of target.repeatedPageKeys?.includes(k) ? values : values.slice(0, 1)) pagePairs.push(pair);
-      }
-    }
-    if (options.returnTo && !sameCarryingSet && target.pageKeys.includes(RETURN_TO_KEY) && !pagePairs.some(([k]) => k === RETURN_TO_KEY) && options.page?.[RETURN_TO_KEY] === undefined) pagePairs.push([RETURN_TO_KEY, stripDetailExpansion(visibleUrl)]);
-    const path = pathFor(target, options.params);
-    const basePairs: Pair[] = pagePairs.map(([key, value]) => [key, key === RETURN_TO_KEY ? stripDetailExpansion(value) : value]);
-    const plan = carry === 'analysis' ? planSelectionCarry(route?.menu, target, page, options.page, g.scopeId === global.scopeId, route ? registry.lentPanels(route.menu.id) : [], openingOutput) : undefined;
-    let finalPairs = basePairs.concat(plan?.selections.flatMap(selection => selection.pairs) ?? []);
-    let href = path + buildQuery(g, finalPairs);
-    if (plan) {
-      while (true) {
-        const deployed = new URL(location.href(href), 'http://app.invalid');
-        if (deployed.pathname.length + deployed.search.length <= NAVIGATION_URL_MAX_LENGTH) break;
-        const dropped = plan.selections.pop();
-        if (!dropped) return { kind: 'tooLong', href: null, allowed: false, droppedPageKeys: [], droppedSelections: plan.droppedSelections };
-        plan.droppedSelections.push({ dimension: dropped.dimension, reason: 'length' });
-        finalPairs = finalPairs.slice(0, finalPairs.length - dropped.pairs.length);
-        href = path + buildQuery(g, finalPairs);
-      }
-    }
-    const proof = plan?.selections.length
-      ? mintCarry?.(href, Object.fromEntries(plan.selections.map(({ pairs }) => {
-          const head = pairs[0];
-          if (head === undefined) throw new Error('A carried selection requires a pair');
-          return [head[0], pairs.map(([, value]) => value)] as const;
-        })), g.scopeId)
-      : undefined;
-    const allowed = canOpen(menuId);
-    const requiredPagePairs = plan ? finalPairs : pagePairs;
-    const missingRequired = allowed ? queryMissingRequired(target, g, requiredPagePairs) : [];
-    return {
-      kind: 'link',
-      href,
-      allowed,
-      ...(plan && { droppedSelections: plan.droppedSelections }),
-      ...(proof && { proof }),
-      ...(missingRequired.length > 0 && { missingRequired }),
-      droppedPageKeys: requested.map(([k]) => k).filter(k => !target.pageKeys.includes(k)),
-    };
-  }, [global, visibleUrl, menuById, canOpen, page, route, registry, location, mintCarry]);
+  const resolveWith = useCallback((menuId: string, options: LinkOptions, carry: LinkCarry, openingOutput?: OpeningOutput): SelectionLinkResolution => {
+    const { link, selection } = resolveLinkPlan({ registry, route, visibleUrl, global, page, canOpen, location }, menuId, options, carry, openingOutput);
+    if (link.kind !== 'link' || !selection || !mintCarry) return link;
+    return { ...link, proof: mintCarry(link.href, selection.carried, selection.scopeId) };
+  }, [global, visibleUrl, canOpen, page, route, registry, location, mintCarry]);
   const { resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks } = useMemo(() => {
     function resolveLink(menuId: string, options: LinkOptions = {}): LinkResolution {
       const link = resolveWith(menuId, options, 'page');
@@ -593,71 +486,8 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     else if (metricInit.phase === 'blocked') pageNavigation.cancel();
   }, [route, routeContractError, can, enters, metricInit.phase, pageNavigation, platformScreen, mode]);
 
-  // Usage events (docs/05 메뉴 활용률 계측): one `entry` per admitted stay and a `dwell` on leave, sent
-  // fire-and-forget through the adapter — no await, no abort signal, failures are silent, navigation never
-  // blocks. Admission is `${userId}\0${menu.id}\0${pathname}` (a pane adds its paneId, so two panes with the same
-  // menu each count) and requires the menu gate; a space menu also
-  // needs space entry, while a global utility menu does not (06 §9.1). Query-only changes (setGlobal/setPage,
-  // default-period replace) never re-admit. An accepted in-place My Menus choice starts a new stay. `path` is the manifest route pattern, never the concrete pathname,
-  // search or Context values. A pane's events carry `source: 'board'` and one opaque `stayId` per stay (ADR-0049).
-  const lastAdmitted = useRef<string | null>(null);
-  // A pane's own trail (#605): never shared with the main `usageNav` or another pane, never persisted, starts over when the pane id changes.
-  const paneTrail = useRef<{ paneId: string | null; trail: PaneUsageTrail }>({ paneId, trail: { user: userId, seen: false, prev: null } });
-  const countsUsage = source.countsUsage !== false;
-  useEffect(() => {
-    // An alias entry in the main screen is replaced by its canonical address next: it is not a stay, and it keeps the trail.
-    if (countsUsage && mode === 'main' && route?.viaAlias) return;
-    // A pane id or session user change starts the trail over even when the screens in between are not admitted (reset only; consumption stays in the entry timer).
-    if (countsUsage && mode === 'pane') {
-      const trail = paneTrailFor(paneTrail, paneId);
-      if (trail.user !== userId) { trail.user = userId; trail.seen = false; trail.prev = null; }
-    }
-    if (!countsUsage || !route || routeContractError || !menuPermissions(route.menu).every(can) || !enters(route.menu)) {
-      // The main screen is not a menu now (board, contract error, no access): the next entry's `fromMenuId` is null.
-      if (mode === 'main' && countsUsage) usageNav.current.prev = null;
-      if (mode === 'pane' && countsUsage) paneTrail.current.trail.prev = null;
-      return;
-    }
-    const admitKey = `${userId}\0${paneId ?? ''}\0${route.menu.id}\0${pathname}`;
-    if (lastAdmitted.current === admitKey) return;
-    lastAdmitted.current = admitKey;
-    const fromMyMenus = mode === 'main' && usageNav.current.via === 'my-menus';
-    const admitUser = userId;
-    const menu = route.menu;
-    const spaceId = registry.spaceOf(menu)?.id ?? null;
-    const provenance = mode === 'pane' ? { source: 'board' as const, stayId: makeStayId() } : {};
-    let enteredAt: number | null = null;
-    // Fire-and-forget twice over: a rejected promise and a sync throw both die here — telemetry never
-    // surfaces an unhandled rejection and never breaks the navigation that triggered it (docs/05).
-    const record = (event: UsageEvent) => {
-      try {
-        void adapter.recordUsage([event]).catch(() => { /* silent */ });
-      } catch { /* silent */ }
-    };
-    const sendDwell = () => {
-      if (enteredAt === null) return;
-      // Role switch mid-stay: the dwell would be stamped with the *new* session user at the server, so
-      // the old stay is dropped rather than billed to the wrong user.
-      if (userIdRef.current !== admitUser) return;
-      record({ name: 'dwell', menuId: menu.id, spaceId, path: menu.path, at: Date.now(), sessionId: usageSessionId, dwellMs: Math.max(0, Date.now() - enteredAt), enteredAt, ...provenance });
-    };
-    const onHidden = () => { if (document.visibilityState === 'hidden') sendDwell(); };
-    // setTimeout(0) keeps StrictMode's fake first mount silent: its cleanup clears the timer, so neither an
-    // entry nor a dwell is emitted for a stay that never really started. If the session user changed before
-    // it fired, the old user's stay never started either.
-    const timer = setTimeout(() => {
-      if (userIdRef.current !== admitUser) return;
-      enteredAt = Date.now();
-      record({ name: 'entry', menuId: menu.id, spaceId, path: menu.path, at: enteredAt, sessionId: usageSessionId, ...provenance, ...(mode === 'main' ? takeNavigation(usageNav.current, admitUser, menu.id) : takePaneNavigation(paneTrailFor(paneTrail, paneId), admitUser, menu.id)), ...(fromMyMenus ? { via: 'my-menus' as const } : {}) });
-      document.addEventListener('visibilitychange', onHidden);
-    }, 0);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onHidden);
-      lastAdmitted.current = null;
-      sendDwell();
-    };
-  }, [countsUsage, route, routeContractError, pathname, userId, can, enters, registry, adapter, usageSessionId, userIdRef, usageNav, paneId, mode, myMenuVisit]);
+  useUsageTracking({ countsUsage: source.countsUsage !== false, route, routeContractError, pathname, userId, can, enters,
+    registry, adapter, usageSessionId, userIdRef, usageNav, paneId, mode, myMenuVisit });
 
   const pageParam = useCallback((key: string) => page.find(([k]) => k === key)?.[1] ?? null, [page]);
   const pageParams = useCallback((key: string) => page.filter(([k]) => k === key).map(([, v]) => v), [page]);

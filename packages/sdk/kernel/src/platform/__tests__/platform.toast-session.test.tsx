@@ -1,11 +1,12 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { StrictMode, useLayoutEffect } from 'react';
+import { startTransition, StrictMode, Suspense, use, useEffect, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, type PlatformAdapter, type Session } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '../../index';
-import { useHostPlatform, type HostPlatform } from '../../host';
-import { ToastProbe, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { useHostPlatform, useToastList, type HostPlatform } from '../../host';
+import { ToastProbe, noContext, testAdapter, testMenu, testSession, testSpace } from '../../testing';
 
 // #2075: toasts belong to one session generation (adapter, revision, user). The list is dropped on a new generation and a stale
 // `toast` closure shows nothing, while a toast the new generation raises in the same commit (a layout effect on mount) stays.
@@ -57,6 +58,119 @@ describe('toasts per session generation (#2075)', () => {
     expect(listed()).toBe('first mountu1 private');
     rerender(tree(sessionAdapter(testSession(['platform:view'])).adapter, 'second mount'));
     expect(listed()).toBe('second mount');
+  });
+
+  it('can raise a toast in the same generation after a parent Suspense boundary reveals the Provider', async () => {
+    const { adapter } = sessionAdapter(testSession(['platform:view']));
+    let reveal = () => {};
+    const promise = new Promise<void>(resolve => { reveal = resolve; });
+    function Suspend({ waiting }: { waiting: boolean }) {
+      if (waiting) use(promise);
+      return null;
+    }
+    const view = (waiting: boolean) => <Suspense fallback={<div>Loading</div>}>
+      <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+        <Probe /><ToastProbe /><Suspend waiting={waiting} />
+      </PlatformProvider></I18nProvider>
+    </Suspense>;
+    const { rerender } = render(view(false));
+    const { isCurrentGeneration, toast } = host;
+    expect(isCurrentGeneration()).toBe(true);
+
+    await act(async () => { rerender(view(true)); });
+    expect(screen.getByText('Loading')).toBeVisible();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText('Loading')).toBeVisible();
+
+    await act(async () => { reveal(); });
+    expect(screen.queryByText('Loading')).toBeNull();
+    expect.soft(isCurrentGeneration()).toBe(true);
+    let id = 0;
+    act(() => { id = toast('after reveal'); });
+    expect.soft(id).toBeGreaterThan(0);
+    expect(listed()).toBe('after reveal');
+  });
+
+  it('commits a save toast with the completion state that triggers navigation', async () => {
+    const { adapter } = sessionAdapter(testSession(['platform:view']));
+    const group = groupId('g');
+    const routes = createRegistry({
+      spaces: [testSpace({ homeMenuId: 'main' })],
+      groups: [{ id: group, label: { ko: '그룹', en: 'Group' }, icon: House, space: testSpace().id }],
+      menus: [
+        testMenu({ id: 'main', group, path: '/mars/main', primary: true, pageKeys: ['filter'], repeatedPageKeys: ['filter'] }),
+        testMenu({ id: 'detail', group, path: '/mars/detail', primary: false }),
+      ],
+    });
+    const commits: boolean[] = [];
+    let completeSave = () => {};
+    function Save() {
+      const { linkTo, navigate, pathname, pageParams, setPage, toast } = useHostPlatform();
+      const toasts = useToastList();
+      const [saved, setSaved] = useState(false);
+      const needsPreset = pathname === '/mars/main' && pageParams('filter').length === 0;
+      useLayoutEffect(() => {
+        completeSave = () => startTransition(() => {
+          toast('Saved');
+          setSaved(true);
+        });
+      }, [toast]);
+      useLayoutEffect(() => {
+        if (toasts.length > 0) commits.push(saved);
+      }, [saved, toasts]);
+      useEffect(() => {
+        if (saved && pathname === '/mars/main') navigate(linkTo('detail'));
+      }, [saved, pathname, navigate, linkTo]);
+      useEffect(() => {
+        if (needsPreset) setPage({ filter: ['one', 'two'] }, { replace: true });
+      }, [needsPreset, setPage]);
+      return null;
+    }
+    window.history.replaceState(null, '', '/mars/main?v=1');
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={routes}><Save /><ToastProbe /></PlatformProvider></I18nProvider>);
+    expect(new URLSearchParams(window.location.search).getAll('filter')).toEqual(['one', 'two']);
+    await act(async () => { await Promise.resolve(); completeSave(); });
+    expect(window.location.pathname).toBe('/mars/detail');
+    expect(new URLSearchParams(window.location.search).has('filter')).toBe(false);
+    expect(listed()).toBe('Saved');
+    expect(commits).toEqual([true]);
+  });
+
+  it.each([
+    { operation: 'dismiss', urgent: (older: number) => { host.dismissToast(older); }, expected: 'Saved' },
+    { operation: 'toast', urgent: () => { host.toast('Other'); }, expected: 'OlderSavedOther' },
+  ])('keeps the save toast pending during an urgent $operation', ({ urgent, expected }) => {
+    const { adapter } = sessionAdapter(testSession(['platform:view']));
+    const commits: boolean[] = [];
+    let completeSave = () => {};
+    function Save() {
+      const { toast } = useHostPlatform();
+      const toasts = useToastList();
+      const [saved, setSaved] = useState(false);
+      useLayoutEffect(() => {
+        completeSave = () => startTransition(() => {
+          toast('Saved');
+          setSaved(true);
+        });
+      }, [toast]);
+      useLayoutEffect(() => {
+        if (toasts.some(entry => entry.text === 'Saved')) commits.push(saved);
+      }, [saved, toasts]);
+      return null;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <Probe /><Save /><ToastProbe />
+    </PlatformProvider></I18nProvider>);
+    let older = 0;
+    act(() => { older = host.toast('Older'); });
+
+    act(() => {
+      completeSave();
+      flushSync(() => urgent(older));
+    });
+
+    expect(commits).toEqual([true]);
+    expect(listed()).toBe(expected);
   });
 
   // C3: StrictMode's replay releases the Provider's effects for a moment; a descendant's layout setup runs again before the Provider's.
