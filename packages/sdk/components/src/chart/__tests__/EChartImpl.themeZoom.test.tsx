@@ -6,9 +6,10 @@ import { SVGRenderer } from 'echarts/renderers';
 import type { ECharts } from 'echarts/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
+import { I18nProvider } from '@ap/kernel';
 import { prefersReducedMotion } from '@ap/ui';
 import EChartImpl, { resolveOption } from '../EChartImpl';
-import { baseTextStyle } from '../EChart';
+import { baseTextStyle, EChart } from '../EChart';
 import { chartAxisTextStyle, chartMarkFontSize } from '../chartMarks';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
@@ -479,6 +480,89 @@ describe('EChartImpl applies whole options and keeps live zoom (#3607)', () => {
   const draw = (option: Record<string, unknown>, ariaLabel: string) =>
     <><style>{THEME_STYLE}</style><EChartImpl option={option} ariaLabel={ariaLabel} /></>;
   const zooms = (chart: ECharts) => chart.getOption().dataZoom as (LiveZoom & { id: string })[];
+
+  describe('zoom model resets keep direct EChart interactions', () => {
+    const makeOption = (seriesId: string, zoom: Record<string, unknown> = {}) => ({
+      ...numericPlot,
+      grid: { left: 20, right: 20, top: 20, bottom: 20 },
+      brush: { xAxisIndex: 0, brushType: 'lineX', brushMode: 'single' },
+      dataZoom: [{ id: 'z', type: 'inside', throttle: 0, ...zoom }],
+      series: numericPlot.series.map(series => ({ ...series, id: seriesId })),
+    });
+    const label = 'zoom-reset-interaction';
+    const draw = (option: ReturnType<typeof makeOption>) => <I18nProvider><EChart option={option} ariaLabel={label} /></I18nProvider>;
+    const mountChart = async (option: ReturnType<typeof makeOption>) => {
+      const { findByRole, rerender } = render(draw(option));
+      const chart = echarts.getInstanceByDom(await findByRole('img', { name: label }))!;
+      return { chart, apply: (next: ReturnType<typeof makeOption>) => rerender(draw(next)) };
+    };
+    const pointer = (chart: ECharts, type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
+      act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX: x, zrY: y })));
+    };
+
+    it.each([
+      { reset: 'omitted ends after a user zoom', zoom: {}, moved: true, expected: { start: 30, end: 60 } },
+      {
+        reset: 'a removed rangeMode',
+        zoom: { start: 20, end: 70, startValue: 5, endValue: 90 },
+        before: { rangeMode: ['value', 'value'] },
+        moved: false,
+        expected: { start: 20, end: 70 },
+      },
+    ])('preserves the Brush selection with $reset', async ({ zoom, before, moved, expected }) => {
+      const { chart, apply } = await mountChart(makeOption('before', { ...zoom, ...before }));
+      if (moved) moveZoom(chart, 'z');
+      const selection = { brushType: 'lineX', xAxisIndex: 0, coordRange: [37, 53] };
+      const brushAreas = () => (chart as unknown as {
+        getModel(): { getComponent(type: 'brush'): { areas: unknown[] } };
+      }).getModel().getComponent('brush').areas;
+      act(() => chart.dispatchAction({ type: 'brush', areas: [selection] }));
+      expect(brushAreas()).toMatchObject([selection]);
+
+      apply(makeOption('after', zoom));
+
+      expect(liveZoom(chart)).toMatchObject(expected);
+      expect(brushAreas()).toMatchObject([selection]);
+    });
+
+    it('continues an in-progress pan across a reset of omitted zoom ends', async () => {
+      const { chart, apply } = await mountChart(makeOption('before'));
+      moveZoom(chart, 'z');
+      const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [45, 50]) as [number, number];
+      const [movedX] = chart.convertToPixel({ gridIndex: 0 }, [51, 50]) as [number, number];
+      pointer(chart, 'mousedown', x, y);
+
+      apply(makeOption('after'));
+      expect(liveZoom(chart)).toMatchObject({ start: 30, end: 60 });
+      pointer(chart, 'mousemove', movedX, y);
+      pointer(chart, 'mouseup', movedX, y);
+
+      const { start, end } = liveZoom(chart);
+      expect(start).toBeCloseTo(24);
+      expect(end).toBeCloseTo(54);
+    });
+
+    it('ends an in-progress Brush drag once across a reset of omitted zoom ends', async () => {
+      const { chart, apply } = await mountChart(makeOption('before'));
+      moveZoom(chart, 'z');
+      const brushEnd = vi.fn();
+      chart.on('brushend', brushEnd);
+      act(() => chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'lineX', brushMode: 'single' } }));
+      const [startX, y] = chart.convertToPixel({ gridIndex: 0 }, [37, 50]) as [number, number];
+      const [middleX] = chart.convertToPixel({ gridIndex: 0 }, [45, 50]) as [number, number];
+      const [endX] = chart.convertToPixel({ gridIndex: 0 }, [53, 50]) as [number, number];
+      pointer(chart, 'mousedown', startX, y);
+      pointer(chart, 'mousemove', middleX, y);
+
+      apply(makeOption('after'));
+      expect(brushEnd).not.toHaveBeenCalled();
+      pointer(chart, 'mousemove', endX, y);
+      pointer(chart, 'mouseup', endX, y);
+
+      expect(brushEnd).toHaveBeenCalledTimes(1);
+      expect(brushEnd).toHaveBeenCalledWith(expect.objectContaining({ areas: [expect.objectContaining({ coordRange: [37, 53] })] }));
+    });
+  });
 
   it.each([false, true])('preserves the brush debounce on equal zoom redraw (pending: %s)', pending => {
     const delay = 120;
