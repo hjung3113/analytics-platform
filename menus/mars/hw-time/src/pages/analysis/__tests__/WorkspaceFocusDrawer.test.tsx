@@ -378,3 +378,26 @@ it('closes keyboard-opened heatmap detail on Escape and returns focus to its tri
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
+
+// #3662: panel settings borrow the shared detail slot; the open equipment detail waits behind them and comes back.
+it('keeps the open equipment detail, its URL and history while panel settings borrow the slot (#3662)', async () => {
+  await renderOverview(heatmapLink + '&focus=PHOTO0103', respond, {
+    realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix',
+  });
+  expect(await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' })).toBeTruthy();
+  const search = window.location.search;
+  const historyLength = window.history.length;
+
+  const tab = await screen.findByRole('tab', { name: '설비 × Module 히트맵' });
+  fireEvent.keyDown(tab, { key: 'F10', shiftKey: true });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '패널 설정' }));
+  await screen.findByRole('dialog', { name: '설비 × Module 히트맵' });
+  expect(screen.queryByRole('dialog', { name: /PHOTO0103/ })).toBeNull();
+  expect(window.location.search).toBe(search);
+
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '설비 × Module 히트맵' })).toBeNull());
+  expect(await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' })).toBeTruthy();
+  expect(window.location.search).toBe(search);
+  expect(window.history.length).toBe(historyLength);
+});

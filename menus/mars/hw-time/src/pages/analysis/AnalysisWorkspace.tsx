@@ -1115,10 +1115,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           savedPanels.holdTable(panel.id, chip, { from: selectionHost, clearPin: tables.open.length === 1 && pins.isPinned('table') });
         },
       } : undefined,
-      onOpenSettings: trigger => {
-        if (pageParam('focus') !== null) setPage({ focus: null });
-        setSettings({ id: panel.id, trigger, query: settingsQuery });
-      },
+      // The settings drawer borrows the shared detail slot; an open equipment detail keeps its `focus` and returns on close (#3662).
+      onOpenSettings: trigger => setSettings({ id: panel.id, trigger, query: settingsQuery }),
     };
   });
   return <div ref={workspaceRoot} className="flex min-h-0 flex-1 flex-col gap-2">
