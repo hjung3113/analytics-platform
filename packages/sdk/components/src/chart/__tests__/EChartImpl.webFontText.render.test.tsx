@@ -1,15 +1,15 @@
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import * as echarts from 'echarts/core';
-import { BarChart, LineChart } from 'echarts/charts';
-import { BrushComponent, GridComponent, LegendComponent } from 'echarts/components';
+import { BarChart } from 'echarts/charts';
+import { GridComponent, LegendComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import type { ECharts, EChartsCoreOption } from 'echarts/core';
+import type { EChartsCoreOption } from 'echarts/core';
 import EChartImpl from '../EChartImpl';
 import { getChartFontGeneration, useChartFontGeneration } from '../chartTextMeasure';
 
 // Own file: `setPlatformAPI` replaces zrender's measurer for the whole module and cannot be undone.
-echarts.use([BarChart, LineChart, BrushComponent, GridComponent, LegendComponent, SVGRenderer]);
+echarts.use([BarChart, GridComponent, LegendComponent, SVGRenderer]);
 
 // The real engine draws with SVG at a fixed size (jsdom has no canvas 2d context).
 vi.mock('echarts/core', async importOriginal => {
@@ -65,14 +65,27 @@ const cut = (texts: string[]) => texts.some(text => text.endsWith('...'));
 afterEach(cleanup);
 
 describe('chart text after a web font arrives (#3658)', () => {
-  it('redraws a mounted chart with the loaded widths', async () => {
+  it('measures a drawn chart again at its next option application after the font arrived', async () => {
     const loadFont = simulateWebFont();
     const categories = ['Mounted-A', 'Mounted-B'];
-    const { container } = render(<EChartImpl option={option(categories)} ariaLabel="mounted" />);
+    const { container, rerender } = render(<EChartImpl option={option(categories)} ariaLabel="mounted" />);
     expect(cut(axisTexts(container, 'Moun')), 'fallback face cuts the label').toBe(true);
 
     await loadFont();
+    rerender(<EChartImpl option={option(categories)} ariaLabel="mounted" />);
     expect(axisTexts(container, 'Moun'), 'loaded face draws every label whole').toEqual(categories);
+  });
+
+  it('makes no engine call on a drawn chart for a font arrival alone, so a running Brush or zoom is never moved (#3672)', async () => {
+    const loadFont = simulateWebFont();
+    const { getByRole } = render(<EChartImpl option={option(['Quiet-001', 'Quiet-002'])} ariaLabel="quiet" />);
+    const setOption = vi.spyOn(echarts.getInstanceByDom(getByRole('img'))!, 'setOption');
+    const generation = getChartFontGeneration();
+
+    await loadFont();
+
+    expect(getChartFontGeneration()).toBe(generation + 1);
+    expect(setOption).not.toHaveBeenCalled();
   });
 
   it('measures again in a chart mounted after the font arrived, where an earlier chart cached the fallback widths', async () => {
@@ -185,144 +198,5 @@ describe('chart text after a web font arrives (#3658)', () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.textStyle?.fontFamily).toContain(`'font-generation-${expectedGeneration}'`);
-  });
-});
-
-describe('interaction state across a web font arrival (#3658)', () => {
-  // No dataZoom: a full option application would rebuild every model (notMerge). Hidden axis labels keep the plot in place
-  // while the fonts change, so the drag's pixels map to the same values before and after.
-  const plot = {
-    animation: false,
-    grid: { left: 20, right: 20, top: 20, bottom: 20 },
-    xAxis: { type: 'value', min: 0, max: 100, axisLabel: { show: false } },
-    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { show: false } },
-    brush: { xAxisIndex: 0, brushType: 'lineX', brushMode: 'single' },
-    series: [{ type: 'line', selectedMode: 'single', data: [[10, 20], [50, 60], [90, 30]] }],
-  };
-  const pointer = (chart: ECharts, type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
-    act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX: x, zrY: y })));
-  };
-
-  it('ends a Brush drag that a font arrival interrupted once, with its whole range', async () => {
-    const loadFont = simulateWebFont();
-    const { getByRole } = render(<EChartImpl option={plot} ariaLabel="brush" brushCursor={{ brushType: 'lineX', brushMode: 'single' }} />);
-    const chart = echarts.getInstanceByDom(getByRole('img'))!;
-    const brushEnd = vi.fn();
-    chart.on('brushend', brushEnd);
-    const [startX, y] = chart.convertToPixel({ gridIndex: 0 }, [37, 50]) as [number, number];
-    const [middleX] = chart.convertToPixel({ gridIndex: 0 }, [45, 50]) as [number, number];
-    const [endX] = chart.convertToPixel({ gridIndex: 0 }, [53, 50]) as [number, number];
-    pointer(chart, 'mousedown', startX, y);
-    pointer(chart, 'mousemove', middleX, y);
-
-    await loadFont();
-    pointer(chart, 'mousemove', endX, y);
-    pointer(chart, 'mouseup', endX, y);
-
-    expect(brushEnd).toHaveBeenCalledTimes(1);
-    const [{ areas }] = brushEnd.mock.calls[0] as [{ areas: { coordRange: [number, number] }[] }];
-    expect(areas).toHaveLength(1);
-    expect(areas[0]!.coordRange[0]).toBeCloseTo(37);
-    expect(areas[0]!.coordRange[1]).toBeCloseTo(53);
-  });
-
-  it('keeps a point the engine selected', async () => {
-    const loadFont = simulateWebFont();
-    const { getByRole } = render(<EChartImpl option={plot} ariaLabel="selection" />);
-    const chart = echarts.getInstanceByDom(getByRole('img'))!;
-    const series = () => (chart as unknown as { getModel(): { getSeriesByIndex(i: number): { isSelected(i: number): boolean } } }).getModel().getSeriesByIndex(0);
-    act(() => { chart.dispatchAction({ type: 'select', seriesIndex: 0, dataIndex: 1 }); });
-    expect(series().isSelected(1)).toBe(true);
-
-    await loadFont();
-    expect(series().isSelected(1), 'still selected after the redraw').toBe(true);
-  });
-
-  type SeriesModel = { isSelected(i: number): boolean };
-  const seriesModel = (chart: ECharts) => (chart as unknown as { getModel(): { getSeriesByIndex(i: number): SeriesModel } }).getModel().getSeriesByIndex(0);
-  const zoomed = (categories: string[], media?: EChartsCoreOption['media']): EChartsCoreOption => ({
-    ...option(categories),
-    // No filtering, so the selected index stays in the data whatever the zoom window.
-    dataZoom: [{ id: 'z', type: 'inside', filterMode: 'none', start: 0, end: 100 }],
-    series: [{ id: 's', type: 'bar', selectedMode: 'single', data: categories.map((_, n) => n + 1) }],
-    media,
-  });
-  // Two active branches redeclare the series with another type, so re-mounting them would build a new series model.
-  const branches = [
-    { query: { minWidth: 1 }, option: { dataZoom: [{ id: 'z', start: 10, end: 90 }], series: [{ id: 's', type: 'bar', selectedMode: 'single' }] } },
-    { query: { minWidth: 10 }, option: { series: [{ id: 's', type: 'line', selectedMode: 'single' }] } },
-  ];
-
-  it('makes no engine call on a chart holding media: same series model, selection and zoom, and the arrival is still counted', async () => {
-    const loadFont = simulateWebFont();
-    const { getByRole } = render(<EChartImpl option={zoomed(['Media-A', 'Media-B', 'Media-C'], branches)} ariaLabel="media" />);
-    const chart = echarts.getInstanceByDom(getByRole('img'))!;
-    expect(chart.getOption().dataZoom).toMatchObject([{ start: 10, end: 90 }]);
-    act(() => { chart.dispatchAction({ type: 'select', seriesIndex: 0, dataIndex: 1 }); });
-    act(() => { chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'z', start: 30, end: 60 }); });
-    const model = seriesModel(chart);
-    expect(model.isSelected(1)).toBe(true);
-    const setOption = vi.spyOn(chart, 'setOption');
-    const generation = getChartFontGeneration();
-
-    await loadFont();
-
-    expect(getChartFontGeneration()).toBe(generation + 1);
-    expect(setOption).not.toHaveBeenCalled();
-    expect(seriesModel(chart)).toBe(model);
-    expect(seriesModel(chart).isSelected(1)).toBe(true);
-    expect(chart.getOption().dataZoom).toMatchObject([{ start: 30, end: 60 }]);
-  });
-
-  it('drops the media branches of an option that no longer declares media, so a later font merge keeps the zoom and selection', async () => {
-    const loadFont = simulateWebFont();
-    const categories = ['Drop-A', 'Drop-B', 'Drop-C'];
-    const { getByRole, rerender } = render(<EChartImpl option={zoomed(categories, branches)} ariaLabel="dropped" />);
-    const chart = echarts.getInstanceByDom(getByRole('img'))!;
-    rerender(<EChartImpl option={zoomed(categories, undefined)} ariaLabel="dropped" />);
-    act(() => { chart.dispatchAction({ type: 'select', seriesIndex: 0, dataIndex: 1 }); });
-    act(() => { chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'z', start: 30, end: 60 }); });
-
-    await loadFont();
-
-    expect(chart.getOption().dataZoom).toMatchObject([{ start: 30, end: 60 }]);
-    expect(seriesModel(chart).isSelected(1)).toBe(true);
-    expect(chart.getOption().textStyle?.fontFamily).toContain(`'font-generation-${getChartFontGeneration()}'`);
-  });
-
-  it('keeps a user zoom across the font merge of a chart without media', async () => {
-    const loadFont = simulateWebFont();
-    const { getByRole } = render(<EChartImpl option={zoomed(['Plain-A', 'Plain-B'])} ariaLabel="plain" />);
-    const chart = echarts.getInstanceByDom(getByRole('img'))!;
-    act(() => { chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'z', start: 30, end: 60 }); });
-
-    await loadFont();
-
-    expect(chart.getOption().dataZoom).toMatchObject([{ start: 30, end: 60 }]);
-    expect(chart.getOption().textStyle?.fontFamily).toContain(`'font-generation-${getChartFontGeneration()}'`);
-  });
-
-  it('removes the reduced-motion override on the next full apply after a font merge', async () => {
-    const loadFont = simulateWebFont();
-    let reduced = true;
-    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
-      matches: reduced && query === '(prefers-reduced-motion: reduce)',
-    })));
-    onTestFinished(() => { vi.unstubAllGlobals(); });
-    const draw = () => ({
-      xAxis: { type: 'value' },
-      yAxis: { type: 'value' },
-      series: [{ type: 'line', data: [[20, 30], [40, 60]] }],
-      dataZoom: [{ id: 'z', type: 'inside', start: 0, end: 100 }],
-    });
-    const { getByRole, rerender } = render(<EChartImpl option={draw()} ariaLabel="motion" />);
-    const chart = echarts.getInstanceByDom(getByRole('img'))!;
-    expect(chart.getOption().animation).toBe(false);
-    reduced = false;
-
-    await loadFont();
-    rerender(<EChartImpl option={draw()} ariaLabel="motion" />);
-
-    expect(chart.getOption().animation).not.toBe(false);
   });
 });
