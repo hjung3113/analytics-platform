@@ -90,4 +90,5 @@ it('P-hostile reads a malformed subtree as absent or falls back for required sta
       }
     }
   }), { seed: 3548, numRuns: 100 });
-});
+  // 100 fixed-seed runs take about 1 s alone; shared CI runners have exceeded the 5 s default.
+}, 30_000);
