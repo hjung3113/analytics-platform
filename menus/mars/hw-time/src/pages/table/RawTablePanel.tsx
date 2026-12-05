@@ -87,17 +87,17 @@ export function useRawTableColumns(level: TableLevel, motion: string | null, act
 }
 
 const NO_SERIES: readonly string[] = [];
-const FOCUS_RULE = [{ key: 'focus', label: { ko: '열린 행', en: 'Open row' }, valid: isHwTimeTrendId }];
+const FOCUS_RULE = [{ key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: isHwTimeTrendId }];
 const NO_FOCUS_RULE: typeof FOCUS_RULE = [];
 
-export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false, addressFocusOwner = 'table' }: PageProps & {
+export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false, onAddressFocus }: PageProps & {
   linked?: boolean;
   equipment?: readonly string[];
   highlightedRowIds?: readonly string[];
   /** A second raw table on the screen (#2862 ②): its open row and paging stay in this panel, so the address's `focus`/`page`/`sort` belong to the first. */
   local?: boolean;
-  /** AnalysisWorkspace renders the address-driven drawer beside its panels. */
-  addressFocusOwner?: 'table' | 'workspace';
+  /** The workspace handles address-driven opens and renders their drawer beside its panels. */
+  onAddressFocus?: (id: string) => void;
 }) {
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
@@ -110,9 +110,12 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const queryDrill = { ...drillParams(module, motion), ...(filter?.moduleType ? { moduleType: filter.moduleType.id } : {}), ...(equipment ? { [MOTION_EQUIPMENT_KEY]: equipment } : {}) };
   const [localFocus, setLocalFocus] = useState<string | null>(null);
   const focus = local ? localFocus : pageParam('focus');
-  const setFocus = (id: string | null) => { if (local) setLocalFocus(id); else setPage({ focus: id }); };
-  // A local table neither checks nor clears the address's `focus` (#2862 ② R C7).
-  const focusKeys = useHwTimeDrillRules(filter?.types, local ? NO_FOCUS_RULE : FOCUS_RULE);
+  const setFocus = (id: string | null) => {
+    if (local) setLocalFocus(id);
+    else if (id !== null && onAddressFocus) onAddressFocus(id);
+    else setPage({ focus: id });
+  };
+  const focusKeys = useHwTimeDrillRules(filter?.types, local || onAddressFocus ? NO_FOCUS_RULE : FOCUS_RULE);
   const pages = useMenuFetch(hwTime.tableRows);
   const exports = useMenuFetch(hwTime.exportRows);
 
@@ -145,7 +148,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const dataRows = listed.filter(row => !row.auxiliary);
   const partial = dataRows.filter(row => Object.values(row.values).some(value => value === null)).length;
   const emptyDetail = level === 2 && response !== null && dataRows.length === 0;
-  const drawerFocus = addressFocusOwner === 'workspace' && !local ? null : focus;
+  const drawerFocus = onAddressFocus && !local ? null : focus;
   const focusRow = drawerFocus === null ? undefined : dataRows.find(row => row.id === drawerFocus);
   // A failed level read is not an absent row: the summary and the drawer say so and retry, while the paged table keeps working.
   const levelFailure = levelQ.response && !isAnswered(levelQ.response.outcome) ? levelQ.response : null;

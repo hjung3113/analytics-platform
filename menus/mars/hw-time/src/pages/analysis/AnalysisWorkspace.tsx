@@ -6,7 +6,7 @@ import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
   getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel, type PanelWorkspaceProps,
 } from '@ap/components';
-import { HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, isHwTimeTrendId, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
+import { HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
 import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { TREND_RANGE_OUTPUT } from '../../panels';
 import { formatSeconds } from '../../shared/format';
@@ -285,14 +285,11 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
       pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />
   </div>;
 });
-function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null }) {
+function Heatmap({ query, filter, typeId, motionId, verdict, onOpen }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null; onOpen: (module: string, equipment: string) => void }) {
   const m = useMessages(S);
   const { lang } = useI18n();
-  const { setPage } = usePlatform();
   const checks = filter.selectionFor(typeId);
   const exclusion = filterExclusion(filter, typeId, null, motionId);
-  // «상세» highlights the equipment–Module row and opens the workspace's equipment drawer with values per Module (#3639).
-  const openCell = (module: string, equipment: string) => setPage({ row: rowLabel(equipment, module), focus: equipment }, { replace: true });
   return <QueryView fill query={query}>{data => {
     const exclusions = hiddenMatrixPopulation({ [typeId]: data }, filter, motionId);
     if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
@@ -300,7 +297,7 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
     const cells = heatmapValues(data, checks, motionId, verdict, lang);
     return <AnalysisChart chartId="hw-overview-matrix" emptyContent={<EmptyPanelNotice />} title={m('heatmap')} unit={HW_TIME_UNIT[lang]} size="fill" legendPlacement="top" toolsReveal="always"
       spec={{ kind: 'heatmap', categories: VERDICT_CATEGORIES, minRowHeight: 24, statusDisplay: 'border', xLabels: data.modules.filter(id => motionId ? checks.motionsByModule.get(id)?.includes(motionId) : checks.motionsByModule.has(id)), yLabels: data.equipment, cells,
-        valueFormat: value => formatSeconds(value, lang), onCellClick: openCell,
+        valueFormat: value => formatSeconds(value, lang), onCellClick: onOpen,
       }} />;
   }}</QueryView>;
 }
@@ -502,6 +499,7 @@ export function AnalysisWorkspace() {
   const selectionInputs = useAnalysisSelectionInputs(panelDeclarations.table.id);
   const selectionRejected = selectionInputs.rejected.includes(MOTION_EQUIPMENT_KEY);
   const keys = useHwTimeDrillRules(undefined, [...state.rules, ...pinRules,
+    { key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: raw => HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'verdict', label: N.verdict, valid: raw => verdictCodec.decode(raw) !== null },
     { key: 'date', label: N.date, valid: raw => validPanelDate(raw, context.from, context.to) },
     { key: 'trend', label: S.trend, valid: raw => {
@@ -540,17 +538,20 @@ export function AnalysisWorkspace() {
     return <PageKeyWarning sentences={sentences} onRecover={keys.recover} />;
   }
   const warning = membership.invalid ? <PageKeyWarning sentences={membership.sentences} onRecover={membership.recover} /> : null;
+  const focus = pageParam('focus');
+  const closeFocus = () => setPage({ focus: null });
   if (!types?.length) {
     const guidance = t('stateIdleSeeQueryBar');
-    if (reply?.outcome === 'ok' && types) return <>{warning}<StateMessage icon={<Inbox className="size-4" aria-hidden />} title={t('stateEmpty')} body={guidance} /></>;
+    const missingDetail = types && focus !== null && <TableRowDetailDrawer key={JSON.stringify([workspaceOwner, focus])}
+      focus={focus} level={0} detail={{ kind: 'missing' }} onClose={closeFocus} />;
+    if (reply?.outcome === 'ok' && types) return <>{warning}<StateMessage icon={<Inbox className="size-4" aria-hidden />} title={t('stateEmpty')} body={guidance} />{missingDetail}</>;
     const query = reply?.outcome === 'ok' ? { ...hierarchy, response: { ...reply, outcome: 'error' as const, data: null,
       message: 'contract_violation: invalid HW Time hierarchy' } } : hierarchy;
-    return <>{warning}<QueryView fill query={query} emptyAction={<p>{guidance}</p>}>{() => null}</QueryView></>;
+    return <>{warning}<QueryView fill query={query} emptyAction={<p>{guidance}</p>}>{() => null}</QueryView>{missingDetail}</>;
   }
   if (warning) return warning;
   const typeIds = types.map(type => type.id);
   const required = step <= 2 ? typeIds : [typeId!];
-  const focus = pageParam('focus');
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     <DrillLayout fill>
       <MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
@@ -562,7 +563,7 @@ export function AnalysisWorkspace() {
         }} />}</MatrixSources>
     </DrillLayout>
   </AnalysisSelectionInstances>
-    {isHwTimeTrendId(focus) && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} onClose={() => setPage({ focus: null })} />}
+    {focus !== null && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} onClose={closeFocus} />}
   </HwTimeFilterContext>;
 }
 /** Keep the hover subscription inside the chart assigned to the selection source. */
@@ -602,31 +603,31 @@ function tableSelection(read: ReturnType<ReturnType<typeof useAnalysisSelectionR
 const filteredEquipment = ({ filter, blocked }: ReturnType<typeof tableSelection>) =>
   !blocked && filter.kind === 'filtered' && filter.selection.shape === 'set' ? filter.selection.values : undefined;
 
-function WorkspaceTable({ selection, local }: { selection: ReturnType<typeof tableSelection>; local: boolean }) {
+type WorkspaceTableFocus = { local: boolean; onAddressFocus: (equipment: string) => void };
+
+function WorkspaceTable({ selection, local, onAddressFocus }: WorkspaceTableFocus & { selection: ReturnType<typeof tableSelection> }) {
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { problem, blocked, filter, highlightedRowIds } = selection;
   return <>
     {problem && <div role="alert"><StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace(problem)} /></div>}
     {!blocked && (filter.kind === 'waiting' ? <LoadingBlock /> :
-      <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} addressFocusOwner="workspace" />)}
+      <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} onAddressFocus={onAddressFocus} />)}
   </>;
 }
 
-function HeldWorkspaceTable({ inputs, unread, source, local }: {
+function HeldWorkspaceTable({ inputs, unread, source, ...focus }: WorkspaceTableFocus & {
   inputs: readonly PanelInstanceInput[];
   unread: boolean;
   source: TableSelectionSource;
-  local: boolean;
 }) {
   const read = useAnalysisSelectionReader(panelDeclarations.table.id)(inputs);
-  return <WorkspaceTable selection={tableSelection(read, source, { unread, inputs })} local={local} />;
+  return <WorkspaceTable selection={tableSelection(read, source, { unread, inputs })} {...focus} />;
 }
 
-function HeldTablePanel({ instance, instances, ...table }: {
+function HeldTablePanel({ instance, instances, ...table }: WorkspaceTableFocus & {
   instance: PanelInstance;
   instances: readonly PanelInstance[];
   source: TableSelectionSource;
-  local: boolean;
 }) {
   const { held, unread } = useMemo(() => heldOf(instance, instances), [instance, instances]);
   return <HeldAnalysisSelections held={held}><HeldWorkspaceTable {...table} inputs={instance.inputs} unread={unread} /></HeldAnalysisSelections>;
@@ -784,6 +785,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     if (trend && step !== 4) setReveal(current => ({ panelId: 'trend', seq: (current?.seq ?? 0) + 1 }));
   }, [trend, step]);
   const { pageParam, pageParams, setPage, toast, can } = usePlatform();
+  const [focusSource, setFocusSource] = useState<{ slot: string; equipment: string } | null>(null);
+  if (focusSource && pageParam('focus') !== focusSource.equipment) setFocusSource(null);
   const { scopeId } = useQueryContext();
   const { added, extras, automatic, extraPanels, dayPanel, followingTable } = publisher.work;
   // «붙잡기» (#2862): each held table reads its own values (R C4); a chart a held value came from stays while it holds (R C7).
@@ -907,6 +910,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           savedPanels.forgetPin(item.id);
           pins.unpin(item.id);
         }
+        // Fold the detail close into any address entry written by the panel removal.
+        if (focusSource?.slot === id) setPage({ focus: null }, { replace: true });
       });
       if (instance?.source.kind === 'chart') {
         const { config } = instance.source;
@@ -938,7 +943,11 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
             const input = projectQueryInputs(panelDeclarations.heatmap, panelContext);
             const display = projectDisplayInputs(panelDeclarations.heatmap, panelContext);
             const query = input.moduleType ? queries[input.moduleType] : undefined;
-            return input.moduleType && query ? <Heatmap query={query} filter={filter} typeId={input.moduleType} motionId={display.drillMotion} verdict={display.verdict} />
+            return input.moduleType && query ? <Heatmap query={query} filter={filter} typeId={input.moduleType} motionId={display.drillMotion} verdict={display.verdict}
+              onOpen={(module, equipment) => {
+                setFocusSource({ slot: id, equipment });
+                setPage({ row: rowLabel(equipment, module), focus: equipment }, { replace: true });
+              }} />
               : <PanelNotice title={tx(P.noTypeData)} />;
           }
           case 'trend': {
@@ -961,9 +970,13 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
             return <SelectionSourceBars {...props} onOpenTrend={onOpenTrend} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions instanceId={sourceSlot === id ? sourceId : undefined} />;
           }
           case 'table': {
-            if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} />;
+            const onAddressFocus = (equipment: string) => {
+              setFocusSource({ slot: id, equipment });
+              setPage({ focus: equipment });
+            };
+            if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} onAddressFocus={onAddressFocus} />;
             const selection = followingTables[tableIndex]?.selection;
-            return selection ? <WorkspaceTable selection={selection} local={secondTable} /> : <PanelNotice title={tx(P.noPanelInput)} />;
+            return selection ? <WorkspaceTable selection={selection} local={secondTable} onAddressFocus={onAddressFocus} /> : <PanelNotice title={tx(P.noPanelInput)} />;
           }
           case 'donut': {
             const data = matrixData(projectQueryInputs(panelDeclarations.donut, panelContext));

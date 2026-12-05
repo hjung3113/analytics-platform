@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { memoryStorage } from '@ap/kernel/testing';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { MenuQuery } from '@ap/contracts';
-import { MOTION_EQUIPMENT_KEY, hwTime } from '../../../endpoints';
+import type { MenuQuery, PanelInstance } from '@ap/contracts';
+import { MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview } from '../../../endpoints';
 import { answer, openPanelPicker, renderOverview, requests, settle } from '../test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
@@ -141,4 +141,196 @@ it('clears focus on close and stays closed when the removed table is added again
   await settle();
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(page().get('focus')).toBeNull();
+});
+
+it('clears a linked table detail when its table is removed and keeps heatmap detail when another table is removed', async () => {
+  await mount();
+  async function addTable() {
+    fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '원본 표' }));
+    return within(await screen.findByRole('region', tablePanel));
+  }
+
+  const initialTable = await addTable();
+  fireEvent.click(await initialTable.findByRole('button', { name: 'PHOTO0103 보기' }));
+  await drawer('PHOTO0103');
+  fireEvent.click(initialTable.getByRole('button', { name: 'remove table' }));
+  await waitFor(() => expect(page().get('focus')).toBeNull());
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  const table = await addTable();
+  expect(await table.findByRole('button', { name: 'PHOTO0103 보기' })).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(page().get('focus')).toBeNull();
+
+  await openHeatmapDetail();
+  fireEvent.click(table.getByRole('button', { name: 'remove table' }));
+  await waitFor(() => expect(screen.queryByRole('region', tablePanel)).toBeNull());
+  expect(screen.getByRole('dialog', { name: /PHOTO0103/ })).toBeTruthy();
+  expect(page().get('focus')).toBe('PHOTO0103');
+});
+
+it('clears heatmap detail when its catalog panel is removed', async () => {
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1', respond, {
+    showDetail: true, realChart: 'hw-overview-matrix',
+  });
+  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '설비 × Module 히트맵' }));
+  await openHeatmapDetail();
+  await drawer('PHOTO0103');
+  fireEvent.click(screen.getByRole('button', { name: 'remove heatmap' }));
+  await waitFor(() => expect(page().get('focus')).toBeNull());
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(page().get('row')).toBe('PHOTO0103 · PM1');
+});
+
+it.each(['bad.id', 'PHOTO0103.H1'])('warns and releases invalid equipment focus %s without reading it', async focus => {
+  await renderOverview(heatmapLink + `&focus=${focus}`, respond, { showDetail: true, waitForData: false });
+
+  expect(await screen.findByText('필터 값이 올바르지 않습니다')).toBeTruthy();
+  expect(screen.getByText(text => text.includes('열린 행') && text.includes(focus))).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+
+  await screen.findByTestId('hw-current');
+  expect(page().get('focus')).toBeNull();
+  expect(detailReads(focus)).toEqual([]);
+});
+
+it.each(['empty', 'ok'] as const)('lets the user clear valid focus when hierarchy has no rows (%s)', async outcome => {
+  await renderOverview(heatmapLink + '&focus=PHOTO0103', request => {
+    const response = respond(request);
+    return request.endpoint === hwTimeOverview.hierarchy.id
+      ? { ...response, outcome, data: outcome === 'empty' ? null : [] }
+      : response;
+  }, { showDetail: true, waitForData: false });
+
+  const detail = within(await drawer('PHOTO0103'));
+  expect(detail.getByText('이 단계에 없는 행입니다.')).toBeTruthy();
+  expect(detailReads('PHOTO0103')).toEqual([]);
+  fireEvent.click(detail.getByRole('button', { name: '행 선택 해제' }));
+  await waitFor(() => expect(page().get('focus')).toBeNull());
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('lets the user clear a well-formed equipment ID missing from the focused read', async () => {
+  await mount('&focus=PHOTO9999');
+  const detail = within(await drawer('PHOTO9999'));
+  expect(await detail.findByText('이 단계에 없는 행입니다.')).toBeTruthy();
+  fireEvent.click(detail.getByRole('button', { name: '행 선택 해제' }));
+  expect(page().get('focus')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('opens heatmap detail with the raw table hidden behind its tab', async () => {
+  await renderOverview(heatmapLink + '&pins=table', respond, {
+    realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix',
+  });
+  const table = await screen.findByRole('tab', { name: '원본 표' });
+  const heatmap = await revealPanel('설비 × Module 히트맵');
+  await waitFor(() => expect(table.getAttribute('aria-selected')).toBe('false'));
+  expect(screen.queryByRole('button', { name: 'PHOTO0103 보기' })).toBeNull();
+
+  fireEvent.click(await heatmapDetailTrigger(heatmap));
+  expect(await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' })).toBeTruthy();
+  expect(table.getAttribute('aria-selected')).toBe('false');
+  await revealPanel('원본 표');
+  expect(screen.getByRole('dialog', { name: /PHOTO0103/ })).toBeTruthy();
+});
+
+it('gives the second real raw table local detail while sharing the shell slot', async () => {
+  const instances: PanelInstance[] = ['table', 'table-2'].map(id =>
+    ({ id, source: { kind: 'declared', panel: 'table' }, inputs: [], outputs: [] }));
+  const savedViews = createFakeSavedViewStore([testSavedView({
+    id: 'two-tables', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
+    context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' },
+    page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']],
+    chartOptions: {}, layout: null, panels: { version: 1, instances },
+  })]);
+  let views: SavedViews;
+  function Controls() {
+    views = useSavedViews();
+    return null;
+  }
+  await renderOverview(heatmapLink, respond, { realWorkspace: true, showDetail: true, savedViews, children: <Controls /> });
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await act(async () => { expect(await views.select('two-tables')).toMatchObject({ ok: true }); });
+  const first = await revealPanel('원본 표');
+  const firstTrigger = await first.findByRole('button', { name: 'PHOTO0103 보기' });
+  fireEvent.click(firstTrigger);
+  await drawer('PHOTO0103');
+  expect(firstTrigger.closest('[role="row"]')?.getAttribute('aria-current')).toBe('true');
+
+  const second = await revealPanel('원본 표 2');
+  const address = window.location.search;
+  fireEvent.click(await second.findByRole('button', { name: 'PHOTO0105 보기' }));
+  const localDetail = await drawer('PHOTO0105');
+  expect(window.location.search).toBe(address);
+  expect(screen.getAllByRole('dialog')).toEqual([localDetail]);
+  expect(localDetail.closest('aside')).toBeTruthy();
+
+  fireEvent.click(within(localDetail).getByRole('button', { name: '상세 닫기' }));
+  expect(await drawer('PHOTO0103')).toBeTruthy();
+  expect(window.location.search).toBe(address);
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+});
+
+async function revealPanel(name: string) {
+  const tab = await screen.findByRole<HTMLElement>('tab', { name });
+  act(() => tab.focus());
+  fireEvent.keyDown(tab, { key: 'Enter' });
+  return waitFor(() => {
+    const panel = document.querySelector<HTMLElement>(`[data-dock-panel="${tab.dataset.tabPanelId}"][data-dock-visible="true"]`);
+    expect(panel).toBeTruthy();
+    return within(panel!);
+  });
+}
+
+async function heatmapDetailTrigger(root: ReturnType<typeof within>) {
+  fireEvent.click(await root.findByRole('button', { name: '표로 보기' }));
+  const cell = within(root.getByRole('table')).getByRole('row', { name: /PM1 PHOTO0103/ });
+  return within(cell).getByRole<HTMLButtonElement>('button', { name: '상세' });
+}
+
+it('restores valid URL focus without a click and keeps it when a table is removed', async () => {
+  await mount('&focus=PHOTO0103');
+  expect(await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' })).toBeTruthy();
+
+  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '원본 표' }));
+  const table = within(await screen.findByRole('region', tablePanel));
+  fireEvent.click(table.getByRole('button', { name: 'remove table' }));
+  await waitFor(() => expect(screen.queryByRole('region', tablePanel)).toBeNull());
+  expect(screen.getByRole('dialog', { name: /PHOTO0103/ })).toBeTruthy();
+  expect(page().get('focus')).toBe('PHOTO0103');
+});
+
+it('replaces history for heatmap detail, pushes for table detail, and closes with every other key intact', async () => {
+  await mount('&pins=table');
+  const initialLength = window.history.length;
+  await openHeatmapDetail();
+  await drawer('PHOTO0103');
+  expect(window.history.length).toBe(initialLength);
+
+  const table = within(await screen.findByRole('region', tablePanel));
+  fireEvent.click(await table.findByRole('button', { name: 'PHOTO0105 보기' }));
+  const detail = within(await drawer('PHOTO0105'));
+  expect(window.history.length).toBe(initialLength + 1);
+
+  const remaining = page();
+  remaining.delete('focus');
+  fireEvent.click(detail.getByRole('button', { name: '상세 닫기' }));
+  expect([...page()]).toEqual([...remaining]);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('closes keyboard-opened heatmap detail on Escape and returns focus to its trigger', async () => {
+  await mount();
+  const trigger = await heatmapDetailTrigger(within(screen.getByRole('region', { name: 'panel heatmap' })));
+  trigger.focus();
+  // jsdom does not synthesize the native button click for Enter.
+  if (fireEvent.keyDown(trigger, { key: 'Enter' })) fireEvent.click(trigger, { detail: 0 });
+  fireEvent.keyUp(trigger, { key: 'Enter' });
+  const detail = await drawer('PHOTO0103');
+  expect(detail.contains(document.activeElement)).toBe(true);
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
