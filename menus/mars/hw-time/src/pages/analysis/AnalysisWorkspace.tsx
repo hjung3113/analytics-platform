@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
 import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
 import { ANALYSIS_SELECTION_MAX_VALUES, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
@@ -285,6 +285,11 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
       pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />
   </div>;
 });
+/**
+ * Counts the user's equipment-detail opens on this screen. Each open is a new detail lifetime in the shared slot, even for the
+ * equipment already in `focus`, so it takes the slot from a drawer that borrowed it (panel settings) instead of waiting behind it (#3662).
+ */
+const DetailOpenContext = createContext<() => void>(() => {});
 function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null }) {
   const m = useMessages(S);
   const { lang } = useI18n();
@@ -292,7 +297,11 @@ function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQu
   const checks = filter.selectionFor(typeId);
   const exclusion = filterExclusion(filter, typeId, null, motionId);
   // «상세» highlights the equipment–Module row and opens the workspace's equipment drawer with values per Module (#3639).
-  const openCell = (module: string, equipment: string) => setPage({ row: rowLabel(equipment, module), focus: equipment }, { replace: true });
+  const opened = use(DetailOpenContext);
+  const openCell = (module: string, equipment: string) => {
+    setPage({ row: rowLabel(equipment, module), focus: equipment }, { replace: true });
+    opened();
+  };
   return <QueryView fill query={query}>{data => {
     const exclusions = hiddenMatrixPopulation({ [typeId]: data }, filter, motionId);
     if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
@@ -448,7 +457,7 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
     additionOverflows: (id: string) => overflows(planAdd(config, id, step)) };
 }
 
-function WorkspaceFocusDrawer({ focus, onClose }: { focus: string; onClose: () => void }) {
+function WorkspaceFocusDrawer({ focus, opens, onClose }: { focus: string; opens: number; onClose: () => void }) {
   // Use the linked table's root grain, with the equipment from the address as the only panel-level selection.
   const query = useHwTimeLevel({ ...drillParams(null, null), [MOTION_EQUIPMENT_KEY]: [focus] });
   const response = query.showingPrevious ? null : query.response;
@@ -457,7 +466,8 @@ function WorkspaceFocusDrawer({ focus, onClose }: { focus: string; onClose: () =
   let detail: TableRowDetail = { kind: 'query', query };
   if (data && row) detail = { kind: 'row', data, row };
   else if (data || response?.outcome === 'empty') detail = { kind: 'missing' };
-  return <TableRowDetailDrawer focus={focus} level={0} detail={detail} onClose={onClose} />;
+  // Keyed by the open count only here: a repeated open registers the drawer again without reading the detail again.
+  return <TableRowDetailDrawer key={opens} focus={focus} level={0} detail={detail} onClose={onClose} />;
 }
 
 export function AnalysisWorkspace() {
@@ -466,6 +476,8 @@ export function AnalysisWorkspace() {
   const m = useMessages(S);
   const { pageParam, pageParams, setPage, session, revision } = usePlatform();
   const context = useQueryContext();
+  const [detailOpens, setDetailOpens] = useState(0);
+  const detailOpened = useCallback(() => setDetailOpens(count => count + 1), []);
   const typeId = pageParam('moduleType'), motionId = pageParam('drillMotion'), moduleId = pageParam('drillModule');
   const step = stepOf(typeId, motionId, moduleId);
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
@@ -557,16 +569,16 @@ export function AnalysisWorkspace() {
   const required = step <= 2 ? typeIds : [typeId!];
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     <DrillLayout fill>
-      <MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
+      <DetailOpenContext value={detailOpened}><MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
         onDrill={id => {
           const [type, motion, module] = id.split('/');
           const sameMotion = !!motion && type === typeId && motion === motionId;
           setPage({ moduleType: type!, drillMotion: motion ?? null, drillModule: module ?? null,
             [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: null, trend: null, focus: null });
-        }} />}</MatrixSources>
+        }} />}</MatrixSources></DetailOpenContext>
     </DrillLayout>
   </AnalysisSelectionInstances>
-    {focus !== null && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} onClose={closeFocus} />}
+    {focus !== null && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} opens={detailOpens} onClose={closeFocus} />}
   </HwTimeFilterContext>;
 }
 /** Keep the hover subscription inside the chart assigned to the selection source. */
@@ -609,10 +621,12 @@ const filteredEquipment = ({ filter, blocked }: ReturnType<typeof tableSelection
 function WorkspaceTable({ selection, local }: { selection: ReturnType<typeof tableSelection>; local: boolean }) {
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { problem, blocked, filter, highlightedRowIds } = selection;
+  const detailOpened = use(DetailOpenContext);
   return <>
     {problem && <div role="alert"><StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace(problem)} /></div>}
     {!blocked && (filter.kind === 'waiting' ? <LoadingBlock /> :
-      <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} addressFocusOwner="workspace" />)}
+      <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} addressFocusOwner="workspace"
+        onOpenFocus={detailOpened} />)}
   </>;
 }
 

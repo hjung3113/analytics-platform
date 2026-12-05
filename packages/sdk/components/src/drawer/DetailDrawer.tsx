@@ -12,6 +12,10 @@ import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { StateMessage } from '../StateView';
 
+// Closes whose explicit focus return (`returnFocusRef`/`returnFocus`, e.g. panel settings) runs one task later.
+// A detail resumed in the slot meanwhile leaves focus to that return instead of claiming its close button (#3662).
+let explicitReturnsPending = 0;
+
 /** Menus declare content; the SDK owns its width-dependent placement. */
 export interface DetailDrawerRegions {
   body: ReactNode;
@@ -148,11 +152,13 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
     }, 0);
   }, [isInList, listClosedMessage, listFocusRef, missing, onListLeave, pausedNow, platform, superseded]);
   useLayoutEffect(() => {
+    // Content mounting again after another drawer held the slot: the detail was already opened once.
+    const resumed = firstOpener.current !== undefined;
     if (firstOpener.current === undefined) firstOpener.current = document.activeElement as HTMLElement | null;
     const opener = returnFocusRef?.current ?? firstOpener.current;
     // Arrival with focus= leaves the title focused (§26). Same-screen open still moves here.
     // No provider means a locally mounted drawer, which still claims the close button.
-    const claim = (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current;
+    const claim = (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current && !(resumed && explicitReturnsPending > 0);
     const ownsFocusReturn = () => !superseded.current && !paused.current;
     const closeButton = close.current;
     if (claim && closeButton) {
@@ -189,7 +195,8 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
       }
       // An explicit trigger can still be disabled until the same closing commit finishes.
       if (explicitReturn) {
-        setTimeout(restoreIfUnclaimed, 0);
+        explicitReturnsPending += 1;
+        setTimeout(() => { explicitReturnsPending -= 1; restoreIfUnclaimed(); }, 0);
       } else {
         restoreFocus();
         if (opener && document.activeElement === opener) {

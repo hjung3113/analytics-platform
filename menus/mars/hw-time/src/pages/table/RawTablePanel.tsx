@@ -90,7 +90,7 @@ const NO_SERIES: readonly string[] = [];
 const FOCUS_RULE = [{ key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: isHwTimeTrendId }];
 const NO_FOCUS_RULE: typeof FOCUS_RULE = [];
 
-export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false, addressFocusOwner = 'table' }: PageProps & {
+export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false, addressFocusOwner = 'table', onOpenFocus }: PageProps & {
   linked?: boolean;
   equipment?: readonly string[];
   highlightedRowIds?: readonly string[];
@@ -98,6 +98,8 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   local?: boolean;
   /** AnalysisWorkspace renders the address-driven drawer beside its panels. */
   addressFocusOwner?: 'table' | 'workspace';
+  /** Told on each row open when the workspace renders the drawer, so a repeated open of the same row registers it again (#3662). */
+  onOpenFocus?: () => void;
 }) {
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
@@ -111,6 +113,13 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const [localFocus, setLocalFocus] = useState<string | null>(null);
   const focus = local ? localFocus : pageParam('focus');
   const setFocus = (id: string | null) => { if (local) setLocalFocus(id); else setPage({ focus: id }); };
+  // Each row open is a new detail lifetime in the shared slot, even for the row already open (#3662): it takes the slot from panel settings.
+  const [opens, setOpens] = useState(0);
+  const openRow = (id: string) => {
+    setFocus(id);
+    if (addressFocusOwner === 'workspace' && !local) onOpenFocus?.();
+    else setOpens(count => count + 1);
+  };
   // A local table, and the first table in the workspace, leave the address's `focus` to the workspace (#2862 ② R C7).
   const focusKeys = useHwTimeDrillRules(filter?.types, local || addressFocusOwner === 'workspace' ? NO_FOCUS_RULE : FOCUS_RULE);
   const pages = useMenuFetch(hwTime.tableRows);
@@ -183,7 +192,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
         loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}
         rowAction={(row, { compact }) => row.auxiliary ? null
-          : <RowAction compact={compact} icon={PanelRight} label={m('tablePageView', { value: String(rowIdLabel(row.id)) })} text={m('tablePageView2')} onClick={() => setFocus(row.id)} />}
+          : <RowAction compact={compact} icon={PanelRight} label={m('tablePageView', { value: String(rowIdLabel(row.id)) })} text={m('tablePageView2')} onClick={() => openRow(row.id)} />}
         export={panelDeclarations.table.csvExport ? {
           rows: async (request, signal) => {
             const response = await exports.fetch(exportParams(queryDrill, { ...request, sorting: serverSorting(request.sorting) }), signal);
@@ -203,7 +212,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         {table}
       </>}
     {drawerFocus !== null && (focusRow || response === null) &&
-      <TableRowDetailDrawer key={drawerFocus} focus={drawerFocus} level={level}
+      <TableRowDetailDrawer key={`${drawerFocus}\0${opens}`} focus={drawerFocus} level={level}
         detail={focusRow && response ? { kind: 'row', row: focusRow, data: response } : { kind: 'query', query: levelQ }}
         onClose={closeDrawer} />}
   </>;

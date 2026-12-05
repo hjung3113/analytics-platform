@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { StrictMode, useState } from 'react';
+import { StrictMode, useRef, useState } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
@@ -333,4 +333,32 @@ it('a detail resumed after a same-pane handoff returns focus to its own trigger 
   fireEvent.click(screen.getByRole('button', { name: '상세 닫기' }));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(openA).toHaveFocus();
+});
+
+it('a main-screen detail resumed when an explicit-return drawer closes leaves focus to that return (#3662)', async () => {
+  function Fixture() {
+    const [detail, setDetail] = useState(false);
+    const [settings, setSettings] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    return <>
+      <button type="button" onClick={() => setDetail(true)}>open detail</button>
+      <button type="button" ref={trigger} onClick={() => setSettings(true)}>settings</button>
+      {detail && <DetailDrawer title="Detail" onClose={() => setDetail(false)} tabs={[{ id: 'a', label: 'Attributes', content: <p>attr</p> }]} />}
+      {settings && <DetailDrawer title="Settings" focusOnOpen closeOnSuperseded returnFocusRef={trigger} onClose={() => setSettings(false)}
+        tabs={[{ id: 'a', label: 'Connection', content: <p>connection</p> }]} />}
+    </>;
+  }
+  render(tree(<Fixture />));
+  const openDetail = screen.getByRole('button', { name: 'open detail' });
+  openDetail.focus();
+  fireEvent.click(openDetail);
+  expect(screen.getByRole('button', { name: '상세 닫기' })).toHaveFocus();
+  const settings = screen.getByRole('button', { name: 'settings' });
+  settings.focus();
+  fireEvent.click(settings);
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('Settings');
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('Detail');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(settings).toHaveFocus();
 });
