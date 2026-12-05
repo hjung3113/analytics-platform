@@ -169,6 +169,21 @@ describe('rowPitch viewport (#690b)', () => {
 });
 
 describe('reveal after an ignored pointer request (#690b FIX1)', () => {
+  it('keeps the plot in place when its own click switches Context in the same commit', async () => {
+    const tree = (to: string, activeCategory: string) => <I18nProvider>
+      <AnalysisChartFrame chartId="rf" title="Rows" series={rows} xType="category" orientation="horizontal"
+        stacked unit="s" period={{ to }} horizontal={{ rowPitch: 30, revealActive: true, activeCategory, onActiveCategoryChange }} />
+    </I18nProvider>;
+    const onActiveCategoryChange = (category: string | null) => {
+      if (category !== null) view.rerender(tree('2026-10-03T00:00:00', category));
+    };
+    const view = render(tree('2026-10-02T00:00:00', 'R1'));
+    const plot = (await screen.findByRole('img')).parentElement!;
+    Object.defineProperty(plot, 'clientHeight', { configurable: true, value: 40 });
+    fireEvent.click(screen.getByRole('button', { name: 'bar-R3' }));
+    expect(plot.scrollTop).toBe(GRID_TOP);
+  });
+
   it('still reveals when the parent later sets the category the ignored click asked for', async () => {
     const view = mount({ horizontal: { rowPitch: 30, revealActive: true, activeCategory: 'R1', onActiveCategoryChange: () => {} } });
     const plot = (await screen.findByRole('img')).parentElement!;
@@ -195,6 +210,42 @@ describe('reveal after an ignored pointer request (#690b FIX1)', () => {
 describe('outside active row moves the selected point (#690i UX-2)', () => {
   const picked = () => (screen.getByRole('combobox', { name: '차트 지점 선택' }) as HTMLSelectElement).selectedOptions[0]!.textContent ?? '';
   const activation = { on: 'click' as const, onActivate: () => {} };
+
+  it.each([['kept', rows, 'b'], ['removed', rows.slice(0, 1), 'a']] as const)(
+    'reapplies the active row after Context changes with the preferred series %s (#3609)',
+    async (_scenario, nextSeries, expectedSeries) => {
+      const pointActions = [{ id: 'open', label: '열기', onSelect: vi.fn() }];
+      const tree = (to: string, series: ChartSeries[]) => <I18nProvider>
+        <AnalysisChartFrame chartId="rf" title="Rows" series={series} xType="category" orientation="horizontal"
+          stacked unit="s" period={{ to }} pointActions={pointActions} horizontal={{ activeCategory: 'R3' }} />
+      </I18nProvider>;
+      const view = render(tree('2026-10-02T00:00:00', rows));
+      await screen.findByRole('img');
+      const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
+      const preferred = JSON.stringify(['b', 'R3']);
+      fireEvent.change(picker, { target: { value: preferred } });
+      expect(picker).toHaveValue(preferred);
+      view.rerender(tree('2026-10-03T00:00:00', nextSeries));
+      expect(picker).toHaveValue(JSON.stringify([expectedSeries, 'R3']));
+      act(() => {
+        screen.getByRole('button', { name: '지점 동작' }).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+      });
+      fireEvent.click(await screen.findByRole('menuitem', { name: '열기' }));
+      expect(pointActions[0].onSelect).toHaveBeenCalledWith(expect.objectContaining({ seriesId: expectedSeries, x: 'R3' }));
+    },
+  );
+
+  it('reapplies the same controlled row to the fresh picker after a Context change', async () => {
+    const tree = (to: string) => <I18nProvider>
+      <AnalysisChartFrame chartId="rf" title="Rows" series={rows} xType="category" orientation="horizontal"
+        stacked unit="s" pointActivation={activation} period={{ to }} horizontal={{ activeCategory: 'R3' }} />
+    </I18nProvider>;
+    const view = render(tree('2026-10-02T00:00:00'));
+    await screen.findByRole('img');
+    expect(picked()).toContain('R3');
+    view.rerender(tree('2026-10-03T00:00:00'));
+    expect(picked()).toContain('R3');
+  });
 
   it('moves the selection to the row, keeping the selected series, and leaves `null` alone', async () => {
     const view = mount({ pointActivation: activation, horizontal: { activeCategory: null } });

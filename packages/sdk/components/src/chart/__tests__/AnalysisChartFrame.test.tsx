@@ -1,6 +1,6 @@
 import { frameOverrides } from '../__fixtures__/frameOverrides';
-import { type ReactElement } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Suspense, use, type ReactElement } from 'react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDateTime, groupId, spaceId, type AnnotationInput, type ApiResponse, type AnnotationRef, type ChartAnnotation, type PlatformAdapter } from '@ap/contracts';
@@ -11,6 +11,7 @@ import { TransientOverlayScope } from '@ap/ui';
 import { InWorkspacePanelProvider, QueryPanelContentContext } from '../../workspace/panelContext';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import { assignNoteLevels } from '../annotationLayout';
+import { useAnnotationEditor } from '../useAnnotationEditor';
 import type { EChartProps } from '../EChart';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 
@@ -898,6 +899,119 @@ describe('keyboard range, bar snap, and compare clip (06 §16, #307)', () => {
 describe('author-only annotation delete (#399, ADR-0041)', () => {
   const note = (id: string, text: string, mine: boolean, over: Partial<ChartAnnotation> = {}): ChartAnnotation =>
     ({ id, chartId: 'chart-1', scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00', text, at: '2026-09-29T09:00', mine, ...over });
+
+  it.each([
+    ['chart ID', 'chart-2', 'category'],
+    ['axis', 'chart-1', 'time'],
+  ] as const)('keeps the annotation draft and range when only the %s changes (#3609)', async (_change, nextChartId, nextAxis) => {
+    const f = fixture();
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&from=2026-09-01T00:00:00&to=2026-09-03T00:00:00');
+    const tree = (chartId: string, xType: 'category' | 'time') => <I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}>
+      <AnalysisChartFrame chartId={chartId} title="Chart" series={series} unit="ea" xType={xType} />
+    </PlatformProvider></I18nProvider>;
+    const view = render(tree('chart-1', 'category'));
+    fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '시작과 끝으로 구간 선택' })).getByRole('button', { name: '선택' }));
+    fireEvent.click(screen.getByRole('button', { name: '주석' }));
+    fireEvent.change(screen.getByLabelText('주석 내용'), { target: { value: 'Keep this draft' } });
+    view.rerender(tree(nextChartId, nextAxis));
+    expect(screen.getByRole('region', { name: '선택 요약' })).toBeVisible();
+    expect(screen.getByLabelText('주석 내용')).toHaveValue('Keep this draft');
+  });
+
+  it('keeps a pending delete when the annotation query changes within the same Context (#3609)', async () => {
+    const f = fixture();
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const { result, rerender } = renderHook((chartId: string) => useAnnotationEditor({
+      chartId, scopeId: 'MEM', canAnnotate: true, contextKey: 'current',
+    }), {
+      initialProps: 'chart-1',
+      wrapper: ({ children }) => <I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}>{children}</PlatformProvider></I18nProvider>,
+    });
+    await act(async () => { result.current.startDelete('x1'); });
+    rerender('chart-2');
+    expect(result.current.pendingDelete).toBe('x1');
+  });
+
+  it.each(['delete', 'save'] as const)('finishes a pending annotation %s while Suspense hides the Frame (#3609)', async operation => {
+    const f = fixture();
+    f.rows.push(note('x1', 'Existing note', true));
+    let finish!: () => void;
+    if (operation === 'delete') {
+      f.del.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(none_('forbidden')); }));
+    } else {
+      const save = f.save.getMockImplementation()!;
+      f.save.mockImplementationOnce(input => new Promise(resolve => { finish = () => resolve(save(input)); }));
+    }
+    const blocked = new Promise<never>(() => {});
+    function Pause({ hidden }: { hidden: boolean }) {
+      if (hidden) use(blocked);
+      return null;
+    }
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const tree = (hidden: boolean) => <I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}>
+      <ToastProbe />
+      <Suspense fallback={<div>Chart temporarily hidden</div>}>
+        <AnalysisChartFrame chartId="chart-1" title="Chart" series={series} unit="ea" />
+        <Pause hidden={hidden} />
+      </Suspense>
+    </PlatformProvider></I18nProvider>;
+    const view = render(tree(false));
+    const deleteButton = () => screen.getByRole('button', { name: '삭제: Existing note' });
+    if (operation === 'delete') {
+      fireEvent.click(await screen.findByRole('button', { name: '삭제: Existing note' }));
+      fireEvent.click(screen.getByRole('button', { name: '삭제 확정' }));
+      expect(f.del).toHaveBeenCalledTimes(1);
+    } else {
+      await brushAndOpenNote();
+      fireEvent.change(screen.getByLabelText('주석 내용'), { target: { value: 'Saved while hidden' } });
+      fireEvent.click(screen.getByRole('button', { name: '저장' }));
+      expect(f.save).toHaveBeenCalledTimes(1);
+    }
+    view.rerender(tree(true));
+    expect(screen.getByText('Chart temporarily hidden')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Chart' })).toBeNull();
+    await act(async () => { finish(); });
+    view.rerender(tree(false));
+    if (operation === 'delete') {
+      expect(screen.getByText('주석을 삭제하지 못했습니다.')).toBeVisible();
+      expect(deleteButton()).toBeEnabled();
+      fireEvent.click(deleteButton());
+      expect(screen.getByRole('button', { name: '삭제 확정' })).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: '취소' }));
+      expect(deleteButton()).toBeEnabled();
+    } else {
+      expect(screen.getByText('주석을 저장했습니다.')).toBeVisible();
+      expect(screen.queryByLabelText('주석 내용')).toBeNull();
+    }
+  });
+
+  it('reads empty annotation work in the first render of a new Context on the same chart and Scope', async () => {
+    const f = fixture();
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const renders: (string | null)[][] = [];
+    const { result, rerender } = renderHook((contextKey: string) => {
+      const args = { chartId: 'chart-1', scopeId: 'MEM', canAnnotate: true, contextKey };
+      const editor = useAnnotationEditor(args);
+      renders.push([editor.note, editor.pendingDelete]);
+      return editor;
+    }, {
+      initialProps: 'before',
+      wrapper: ({ children }) => <I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}>{children}</PlatformProvider></I18nProvider>,
+    });
+    await act(async () => {
+      result.current.openEditor();
+      result.current.startDelete('x1');
+    });
+    expect(renders.at(-1)).toEqual(['', 'x1']);
+    renders.length = 0;
+    rerender('after');
+    expect(renders[0]).toEqual([null, null]);
+  });
 
   it('focuses the panel Annotate button after deleting the final own note with More closed', async () => {
     const f = fixture();

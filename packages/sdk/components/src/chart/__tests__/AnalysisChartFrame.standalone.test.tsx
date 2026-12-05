@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { Profiler, type ReactElement } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { parseDateTime } from '@ap/contracts';
@@ -6,6 +6,7 @@ import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
+import * as imageActions from '../chartImageCopy';
 import { exportRegistry } from './test-support';
 
 type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation?: 'vertical' }>>;
@@ -85,6 +86,94 @@ describe('AnalysisChartFrame without a PlatformProvider (#1953 C)', () => {
     rerender(<I18nProvider>{frame({ period: { to: '2026-09-01T06:00:00Z' } })}</I18nProvider>);
     expect(screen.queryByRole('group', { name: '빠른 구간 선택' })).toBeNull();
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the previous period’s point selection and open point menu in its first commit', async () => {
+    const pointActions = [{ id: 'open', label: '열기', onSelect: vi.fn() }];
+    const commits: { picker: string | undefined; chosen: boolean; menu: boolean }[] = [];
+    const tree = (to: string) => <I18nProvider>
+      <Profiler id="frame" onRender={() => commits.push({
+        picker: document.querySelector<HTMLSelectElement>('[aria-label="차트 지점 선택"]')?.value,
+        chosen: [...document.querySelectorAll('[aria-live="polite"]')].some(node => node.textContent?.includes('2 ea')),
+        menu: !!document.querySelector('[role="menuitem"]'),
+      })}>
+        {frame({ period: { to }, pointActions })}
+      </Profiler>
+    </I18nProvider>;
+    const view = render(tree('2026-09-01T06:00:00'));
+    const selected = JSON.stringify(['a', hours[1]]);
+    fireEvent.change(screen.getByRole('combobox', { name: '차트 지점 선택' }), { target: { value: selected } });
+    fireEvent.click(screen.getByRole('button', { name: '이 지점만 선택' }));
+    act(() => { button('지점 동작')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })); });
+    await screen.findByRole('menuitem', { name: '열기' });
+    expect(commits.at(-1)).toEqual({ picker: selected, chosen: true, menu: true });
+    commits.length = 0;
+    view.rerender(tree('2026-09-01T07:00:00'));
+    expect.soft(commits[0]?.picker).toBe(JSON.stringify(['a', hours[0]]));
+    expect.soft(commits[0]?.chosen).toBe(false);
+    expect.soft(commits[0]?.menu).toBe(false);
+  });
+
+  it('clears the previous export status in the first commit of a new period', () => {
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:csv');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const commits: (string | null | undefined)[] = [];
+    const tree = (to: string) => <I18nProvider>
+      <Profiler id="frame" onRender={() => commits.push(document.querySelector('[role="status"]')?.textContent)}>
+        {frame({ period: { to }, exportActions: { exportAllowed: true } })}
+      </Profiler>
+    </I18nProvider>;
+    const view = render(tree('2026-09-01T06:00:00'));
+    fireEvent.click(button('내보내기')!);
+    fireEvent.click(button('내보내기 CSV')!);
+    expect(commits.at(-1)).toBe('flow.csv 내보냄 (보이는 시리즈)');
+    commits.length = 0;
+    view.rerender(tree('2026-09-01T07:00:00'));
+    expect(commits[0]).toBe('');
+  });
+
+  it.each([
+    ['이미지 복사', '이미지를 복사하거나 내려받지 못했습니다', () => {
+      let finish!: () => void;
+      const action = vi.spyOn(imageActions, 'copyChartImage').mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve('failed'); }));
+      return { action, finish: () => finish() };
+    }],
+    ['인쇄', '인쇄를 준비하지 못했습니다', () => {
+      let finish!: () => void;
+      const action = vi.spyOn(imageActions, 'printChartImage').mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(false); }));
+      return { action, finish: () => finish() };
+    }],
+  ] as const)('reports a pending %s failure after the period changes (#3609)', async (name, message, deferAction) => {
+    const { action, finish } = deferAction();
+    const tree = (to: string) => <I18nProvider>
+      {frame({ period: { to }, exportActions: { exportAllowed: true }, imageCopy: true, imagePrint: true })}
+    </I18nProvider>;
+    const view = render(tree('2026-09-01T06:00:00'));
+    await screen.findByRole('img');
+    fireEvent.click(button('내보내기')!);
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(action).toHaveBeenCalledTimes(1);
+    view.rerender(tree('2026-09-01T07:00:00'));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    await act(async () => { finish(); });
+    expect(screen.getByRole('status')).toHaveTextContent(message);
+  });
+
+  it('closes the range picker in the first commit of a new period', () => {
+    const commits: (string | null | undefined)[] = [];
+    const tree = (to: string) => <I18nProvider>
+      <Profiler id="frame" onRender={() => commits.push(document.querySelector('[aria-label="구간 선택"]')?.getAttribute('aria-expanded'))}>
+        {frame({ period: { from: hours[0], to } })}
+      </Profiler>
+    </I18nProvider>;
+    const view = render(tree('2026-09-01T06:00:00'));
+    fireEvent.click(button('구간 선택')!);
+    expect(commits.at(-1)).toBe('true');
+    commits.length = 0;
+    view.rerender(tree('2026-09-01T07:00:00'));
+    expect(commits[0]).toBe('false');
+    expect(button('구간 선택')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('opens exactly the allowed export actions; results go to notify, else a status line', async () => {

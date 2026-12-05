@@ -16,7 +16,6 @@ type RangeState = {
 };
 
 type RangeAction =
-  | { type: 'contextReset' }
   | { type: 'buttonReset' }
   /** A snapped time range (brush or commit). null = the snap failed: only an open confirm is dropped. */
   | { type: 'snapSelect'; result: ClipResult | null }
@@ -39,10 +38,8 @@ const initialState: RangeState = { selection: null, preview: null, zoom: [0, 100
 
 function reduce(state: RangeState, action: RangeAction): RangeState {
   switch (action.type) {
-    case 'contextReset':
-      return { ...state, selection: null, preview: null, zoom: [0, 100], clipNotice: null, rangeDraft: null };
     case 'buttonReset':
-      return { ...state, selection: null, preview: null, zoom: [0, 100], clipNotice: null, rangeDraft: null, brushMode: false };
+      return { ...initialState, zoom: [0, 100] };
     case 'snapSelect':
       if (!action.result) return { ...state, preview: null };
       return { ...state, selection: action.result.range, clipNotice: action.result.notice, preview: null, rangeDraft: null };
@@ -87,29 +84,43 @@ function reduce(state: RangeState, action: RangeAction): RangeState {
   }
 }
 
+type OwnedRange = { key: string; state: RangeState };
+type OwnedAction = { key: string; change: RangeAction } | { reset: OwnedRange };
+
+function reduceOwnedRange(owned: OwnedRange, action: OwnedAction): OwnedRange {
+  if ('reset' in action) return action.reset;
+  if (action.key !== owned.key) return owned;
+  return { key: owned.key, state: reduce(owned.state, action.change) };
+}
+
 /**
  * The chart's range state (selection, confirm preview, zoom, clip notice, start/end draft, brush mode).
  * Compound transitions keep the related fields together. Context reset keeps brush mode; the Reset button clears it.
  * Closing the annotation editor and the point menu is the caller's job, in the same handler.
  */
-export function useChartRange() {
-  const [state, dispatch] = useReducer(reduce, initialState);
-  const actions = useMemo(() => ({
-    contextReset: () => dispatch({ type: 'contextReset' }),
-    buttonReset: () => dispatch({ type: 'buttonReset' }),
-    snapSelect: (result: ClipResult | null) => dispatch({ type: 'snapSelect', result }),
-    categorySelect: (range: Selection | null) => dispatch({ type: 'categorySelect', range }),
-    clear: () => dispatch({ type: 'clear' }),
-    // `keepDraft`: a ranked category axis (categoryTopN) re-checks the draft's endpoints itself, so a still-valid draft survives the refit.
-    refit: (selection: Selection | null, preview: Selection | null, notice: ClipNotice | null, keepDraft?: boolean) => dispatch({ type: 'refit', selection, preview, notice, keepDraft }),
-    setPreview: (range: Selection | null) => dispatch({ type: 'preview', range }),
-    setDraft: (range: Selection | null) => dispatch({ type: 'draft', range }),
-    setZoom: (range: Zoom) => dispatch({ type: 'zoom', range }),
-    zoomIn: () => dispatch({ type: 'zoomIn' }),
-    zoomOut: () => dispatch({ type: 'zoomOut' }),
-    pan: (direction: -1 | 1) => dispatch({ type: 'pan', direction }),
-    toggleBrush: () => dispatch({ type: 'toggleBrush' }),
-    compareClip: (result: ClipResult) => dispatch({ type: 'compareClip', result }),
-  }), []);
+export function useChartRange(key = '') {
+  const [owned, dispatchOwned] = useReducer(reduceOwnedRange, { key, state: initialState });
+  const current = owned.key === key;
+  const state: RangeState = current ? owned.state : { ...initialState, zoom: [0, 100], brushMode: owned.state.brushMode };
+  if (!current) dispatchOwned({ reset: { key, state } });
+  const actions = useMemo(() => {
+    const dispatch = (change: RangeAction) => dispatchOwned({ key, change });
+    return {
+      buttonReset: () => dispatch({ type: 'buttonReset' }),
+      snapSelect: (result: ClipResult | null) => dispatch({ type: 'snapSelect', result }),
+      categorySelect: (range: Selection | null) => dispatch({ type: 'categorySelect', range }),
+      clear: () => dispatch({ type: 'clear' }),
+      // `keepDraft`: a ranked category axis (categoryTopN) re-checks the draft's endpoints itself, so a still-valid draft survives the refit.
+      refit: (selection: Selection | null, preview: Selection | null, notice: ClipNotice | null, keepDraft?: boolean) => dispatch({ type: 'refit', selection, preview, notice, keepDraft }),
+      setPreview: (range: Selection | null) => dispatch({ type: 'preview', range }),
+      setDraft: (range: Selection | null) => dispatch({ type: 'draft', range }),
+      setZoom: (range: Zoom) => dispatch({ type: 'zoom', range }),
+      zoomIn: () => dispatch({ type: 'zoomIn' }),
+      zoomOut: () => dispatch({ type: 'zoomOut' }),
+      pan: (direction: -1 | 1) => dispatch({ type: 'pan', direction }),
+      toggleBrush: () => dispatch({ type: 'toggleBrush' }),
+      compareClip: (result: ClipResult) => dispatch({ type: 'compareClip', result }),
+    };
+  }, [key]);
   return { state, actions };
 }
