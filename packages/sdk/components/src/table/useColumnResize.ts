@@ -24,22 +24,23 @@ export function useColumnResize<T>(
     writeSizing.current = onSizingChange;
   }, [onSizingChange]);
 
-  const startingPointer = useRef<{ handle: HTMLElement; target: Element; id: number } | null>(null);
+  const startingPointer = useRef<{ handle: HTMLElement; target: Element; id: number; buttonMask: number } | null>(null);
   function recordPointer(event: ReactPointerEvent<HTMLElement>) {
     if (event.button !== 0 || event.isPrimary === false || !(event.target instanceof Element)) return;
     // Pointerdown precedes the mouse/touch start that supplies the resize coordinates.
-    startingPointer.current = { handle: event.currentTarget, target: event.target, id: event.pointerId };
+    const primaryButtonMask = 1; // `button` 0 corresponds to bit 1 in `buttons`.
+    startingPointer.current = { handle: event.currentTarget, target: event.target, id: event.pointerId, buttonMask: primaryButtonMask };
   }
 
   function start(header: Header<T, unknown>, event: ReactMouseEvent<HTMLElement> | ReactTouchEvent<HTMLElement>) {
-    const pointer = startingPointer.current;
+    const recordedPointer = startingPointer.current;
     startingPointer.current = null;
     const touch = 'touches' in event;
     if (touch && event.touches.length !== 1) return;
 
     const handle = event.currentTarget;
     const target = event.target instanceof Element ? event.target : handle;
-    const pointerId = pointer?.handle === handle && pointer.target === target ? pointer.id : undefined;
+    const pointer = recordedPointer?.handle === handle && recordedPointer.target === target ? recordedPointer : undefined;
     const startX = touch ? Math.round(event.touches[0].clientX) : event.clientX;
     const rendered = Object.fromEntries(header.getLeafHeaders().map(leaf => [leaf.column.id, widthOf(leaf.column)]));
     const total = Object.values(rendered).reduce((sum, width) => sum + width, 0);
@@ -58,7 +59,7 @@ export function useColumnResize<T>(
         owner.removeEventListener('pointercancel', cancelPointer);
         handle.removeEventListener('lostpointercapture', loseCapture);
         setActiveColumn(null);
-      }, { id: pointerId, target });
+      }, { id: pointer?.id, target });
       owner.addEventListener('pointercancel', cancelPointer);
       handle.addEventListener('lostpointercapture', loseCapture);
       setActiveColumn(header.column.id);
@@ -88,8 +89,13 @@ export function useColumnResize<T>(
       owner.addEventListener('touchmove', handleTouch, { passive: false });
       owner.addEventListener('touchend', end, { passive: false });
       owner.addEventListener('touchcancel', cancelTouch);
-    } else if (pointerId !== undefined) {
-      const move = (e: PointerEvent) => { if (drag.ownsPointer(e)) resize(e.clientX); };
+    } else if (pointer?.id !== undefined) {
+      const move = (e: PointerEvent) => {
+        if (!drag.ownsPointer(e)) return;
+        resize(e.clientX);
+        // Releasing the starting button can arrive as a move while another button is held.
+        if ((e.buttons & pointer.buttonMask) === 0) stop();
+      };
       const end = (e: PointerEvent) => {
         if (!drag.ownsPointer(e)) return;
         resize(e.clientX);

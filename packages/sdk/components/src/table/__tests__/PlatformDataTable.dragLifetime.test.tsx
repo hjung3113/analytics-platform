@@ -484,6 +484,33 @@ describe('table drag input ownership (#3650 review)', () => {
     expect(colWidth()).toBe(width + 30);
   });
 
+  it('ends leaf resize when the primary button is released while the secondary stays held', async () => {
+    vi.stubGlobal('PointerEvent', TestPointerEvent);
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const handle = columnHandle();
+    const divider = handle.firstElementChild;
+    const width = colWidth();
+    const mouse = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    fireEvent.pointerDown(handle, { ...mouse, clientX: 250, button: 0, buttons: 1 });
+    fireEvent.mouseDown(handle, { clientX: 250, button: 0, buttons: 1 });
+    expect(divider).toHaveClass('bg-accent-primary');
+
+    fireEvent.pointerMove(document, { ...mouse, clientX: 270, button: 2, buttons: 3 });
+    expect(colWidth()).toBe(width + 20);
+    expect(divider).toHaveClass('bg-accent-primary');
+
+    fireEvent.pointerMove(document, { ...mouse, clientX: 280, button: 0, buttons: 2 });
+    expect(colWidth()).toBe(width + 30);
+    expect(divider).not.toHaveClass('bg-accent-primary');
+
+    fireEvent.pointerMove(document, { ...mouse, clientX: 350, button: -1, buttons: 2 });
+    expect(colWidth()).toBe(width + 30);
+    fireEvent.pointerUp(document, { ...mouse, clientX: 360, button: 2, buttons: 0 });
+    expect(colWidth()).toBe(width + 30);
+  });
+
   it('keeps leaf resize through a foreign touch cancel and ends on the starting touch cancel', async () => {
     const f = fixture();
     render(f.tree());
