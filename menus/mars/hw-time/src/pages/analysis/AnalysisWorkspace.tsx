@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
 import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
-import { ANALYSIS_SELECTION_MAX_VALUES, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type Text } from '@ap/kernel';
+import { ANALYSIS_SELECTION_MAX_VALUES, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
   getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel, type PanelWorkspaceProps,
@@ -22,6 +22,7 @@ import { drillParams, levelOf } from '../table/tableData';
 import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
+import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
 import { heatmapValues, hiddenMatrixPopulation, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
 import { buildSavedPanels, defaultPanels, defaultTableInput, exceedsPanelLimit, fillsTablePin, followPanel, heldOf, heldOutput, heldSourceFor, heldTableInput, isEquipmentOutput, isHeldSource, keepHeld, newPanelInstance, newFollowingTable, instanceSlot, keepPinned, noPanels, planAdd, planTableHold, preserveFollowingTable, SAME_PANEL_MAX, withFollowingTable, withFollowingTableAt, type AddedPanel, type AddIntent, type CustomPanels, type PanelConfiguration } from './heldPanels';
@@ -152,12 +153,47 @@ function Bars(props: BarsProps) {
     : body}</QueryView> : body;
 }
 
-function BarsContent({ depth, queries, typeId, motionId, moduleId, filter, options, values, onChange, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues }: BarsProps) {
+/** The latest callback under one identity (#3641): a parent that re-renders on an unrelated address change must not redraw the chart through it. */
+function useStableCallback<A extends unknown[]>(callback: (...args: A) => void) {
+  const latest = useRef(callback);
+  useEffect(() => { latest.current = callback; }, [callback]);
+  return useCallback((...args: A) => latest.current(...args), []);
+}
+
+type BarsChartProps = Omit<BarsProps, 'queries'> & {
+  matrices: Record<string, HwTimeMatrix | undefined>;
+  /** The address's active row: the chart highlights and reveals it. */
+  row: string | null;
+  verdict: HtmStatus | null;
+  /** The address writer under one identity: the chart must not read the platform context, which changes with every page key. */
+  setPage: MenuPlatform['setPage'];
+};
+
+/** The matrices the charts draw. A query state is a new object on every address change; its data changes only when a reply arrives (#3641). */
+function useMatrices(queries: MatrixQueries) {
+  const replies = Object.values(queries).map(query => query.response?.data);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `replies` is the value identity of the queries' data
+  return useMemo(() => Object.fromEntries(Object.entries(queries).map(([id, query]) => [id, query.response?.data ?? undefined])), replies);
+}
+
+/** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
+function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, options, values, onChange, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues }: BarsProps) {
+  const { pageParam } = usePlatform();
+  const matrices = useMatrices(queries);
+  const row = pageParam('row');
+  const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
+  const changeOption = useStableCallback(onChange);
+  const revealTrend = useStableCallback(onOpenTrend);
+  const { setPage } = usePlatform();
+  const write = useStableCallback(setPage);
+  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} options={options} values={values} onChange={changeOption} onOpenTrend={revealTrend} setPage={write}
+    previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} />;
+}
+
+const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, options, values, onChange: changeOption, onOpenTrend: revealTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, row, verdict, setPage }: BarsChartProps) {
   const m = useMessages(S);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const { lang } = useI18n();
-  const { pageParam, setPage } = usePlatform();
-  const matrices = Object.fromEntries(Object.entries(queries).map(([id, query]) => [id, query.response?.data ?? undefined]));
   const data = typeId ? matrices[typeId] : undefined;
   const moduleType = filter.types.find(type => type.id === typeId);
   const legend = depth < 3 || allMotions;
@@ -185,10 +221,9 @@ function BarsContent({ depth, queries, typeId, motionId, moduleId, filter, optio
   };
   const openTrend = (point: ChartPoint) => {
     const module = depth === 4 ? moduleId : point.x.split(' · ')[1];
-    if (module && typeForTrend(filter.types, `${module}/${point.seriesId}`, typeId)) onOpenTrend(`${module}/${point.seriesId}`, point.x);
+    if (module && typeForTrend(filter.types, `${module}/${point.seriesId}`, typeId)) revealTrend(`${module}/${point.seriesId}`, point.x);
   };
   const statusOf = (point: ChartPoint) => {
-    const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
     if (depth === 1 && verdict) {
       const checks = filter.selectionFor(point.seriesId);
       const match = matrices[point.seriesId]?.cells.filter(cell => cell.equipmentId === point.x)
@@ -203,7 +238,7 @@ function BarsContent({ depth, queries, typeId, motionId, moduleId, filter, optio
     }
     return statuses.barStatusOf(depth === 4 ? { ...point, x: rowLabel(point.x, moduleId!) } : point);
   };
-  const selected = pageParam('row');
+  const selected = row;
   const hasObservation = selected !== null && (depth === 1 || data?.cells.some(cell => depth === 4
     ? cell.moduleId === moduleId && cell.equipmentId === selected
     : rowLabel(cell.equipmentId, cell.moduleId) === selected));
@@ -220,7 +255,7 @@ function BarsContent({ depth, queries, typeId, motionId, moduleId, filter, optio
   const scaleText = depth === 1 ? m('scaleTypes', { equipment: String(shaped.equipmentCount), types: String(filter.types.length) })
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
   // The panel options open the chart's tool row (#2459, owner-confirmed variant B): the inline values say the state, so no chip row.
-  const toolbarStart = !previous && !allMotions ? <PanelOptions options={chartOptions} values={values} onChange={onChange} /> : undefined;
+  const toolbarStart = !previous && !allMotions ? <PanelOptions options={chartOptions} values={values} onChange={changeOption} /> : undefined;
   const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue } : undefined;
   const sourceMotion = allMotions ? null : motionId;
   const sourceColumns = useRawTableColumns(levelOf(moduleId, sourceMotion), sourceMotion, filter.motions, { projected: true });
@@ -255,7 +290,7 @@ function BarsContent({ depth, queries, typeId, motionId, moduleId, filter, optio
       canApplyRange={false} reaggregation="sum" pointStatus={statusOf}
       pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />
   </div>;
-}
+});
 function Heatmap({ query, filter, typeId, motionId, verdict }: { query: MatrixQuery; filter: HwTimeFilter; typeId: string; motionId: string | null; verdict: HtmStatus | null }) {
   const m = useMessages(S);
   const { lang } = useI18n();
@@ -419,7 +454,7 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
 
 export function AnalysisWorkspace() {
   const syntaxFilter = useHwTimeFilterKeys();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const m = useMessages(S);
   const { pageParam, pageParams, setPage, session, revision } = usePlatform();
   const context = useQueryContext();
@@ -477,7 +512,10 @@ export function AnalysisWorkspace() {
   const empty = reply?.outcome === 'empty';
   const data = reply?.outcome === 'ok' && isHwTimeHierarchy(reply.data) ? reply.data : undefined;
   const types = empty ? NO_TYPES : data;
-  const filter = syntaxFilter.project(types);
+  // The filter is the same value while the address's filter keys are (#3641): the charts take it as one stable input.
+  const filterKey = JSON.stringify([lang, types, pageParam(HW_TIME_FILTER_KEYS.moduleType), pageParam(HW_TIME_FILTER_KEYS.split), pageParams(HW_TIME_FILTER_KEYS.module), pageParams(HW_TIME_FILTER_KEYS.motion)]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `filterKey` is the value identity of the filter keys and types
+  const filter = useMemo(() => syntaxFilter.project(types), [filterKey]);
   // An empty answer says nothing about membership (#3637): drill levels and the trend/row rules are checked only against an answered hierarchy.
   const membership = useHwTimeDrillRules(data, data ? [
     { key: 'trend', label: S.trend, valid: raw => !!typeForTrend(data, raw, typeId) },
@@ -521,7 +559,7 @@ function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highligh
   const panelId = panelDeclarations.moduleMotions.id;
   const { highlighted, selection } = useAnalysisSelectionOutput(panelId, MOTION_EQUIPMENT_KEY, { instanceId, subscribeHighlight: instanceId !== undefined });
   const showingPrevious = props.typeId ? props.queries[props.typeId]?.showingPrevious : false;
-  const output = showingPrevious ? null : { panelId, key: MOTION_EQUIPMENT_KEY, instanceId };
+  const output = useMemo(() => showingPrevious ? null : { panelId, key: MOTION_EQUIPMENT_KEY, instanceId }, [showingPrevious, instanceId, panelId]);
   const highlightedValues = highlighted && selection?.shape === 'set' ? selection.values : noHighlightedEquipment;
   return <Bars {...props} highlightedValues={instanceId ? highlightedValues : undefined} analysisSelectionOutput={instanceId ? output : undefined} />;
 }
