@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { buildQuery, emptyGlobal, groupId, spaceId, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
 import { useHostPlatform, useLeaveRequest, useMyMenus, useSavedViews } from '../../host';
@@ -40,8 +41,8 @@ function observeSlots(slot: ViewSlots, record: (method: string, id: string | nul
   return () => spies.forEach(spy => spy.mockRestore());
 }
 
-function setup({ legacy = false, sidebar = false, bare = false, defaultId }: {
-  legacy?: boolean; sidebar?: boolean; bare?: boolean; defaultId?: string;
+function setup({ legacy = false, sidebar = false, bare = false, defaultId, discardSynchronously = false }: {
+  legacy?: boolean; sidebar?: boolean; bare?: boolean; defaultId?: string; discardSynchronously?: boolean;
 } = {}) {
   const registry = createRegistry({
     spaces: [testSpace()],
@@ -82,7 +83,10 @@ function setup({ legacy = false, sidebar = false, bare = false, defaultId }: {
   function Probe() {
     const [on, setOn] = useState(false);
     dirty = setOn;
-    useUnsavedGuard(on, { leaves: 'address' });
+    useUnsavedGuard(on, {
+      leaves: 'address',
+      onDiscard: discardSynchronously ? () => flushSync(() => setOn(false)) : undefined,
+    });
     host = useHostPlatform();
     views = useSavedViews();
     leave = useLeaveRequest();
@@ -252,6 +256,37 @@ it.each(['confirm', 'cancel'] as const)('delivers a held selection only if the g
     ['table', 'MEM', 'select', 'b'], ['panel', 'MEM', 'select', 'b'],
   ] : []);
   test.quiet({ addressWrites: answer === 'confirm' ? ['push'] : [] });
+});
+
+it.each(['owner', 'legacy'] as const)('replays a held %s selection after onDiscard commits synchronously', async policy => {
+  const test = setup({ legacy: policy === 'legacy', discardSynchronously: true });
+  const addressFilter = () => new URLSearchParams(window.location.search).get('filter');
+  test.mount();
+  await test.ready();
+  await test.pick('a');
+  test.dirty();
+  test.calls.length = 0;
+  test.writes.length = 0;
+
+  await test.pick('b');
+  expect(test.leave).not.toBeNull();
+  expect(addressFilter()).toBe('a');
+  test.selection('a');
+  expect(window.sessionStorage.getItem(key)).toBe('a');
+  expect(test.calls).toEqual([]);
+  test.quiet();
+
+  act(() => test.leave?.confirm());
+
+  expect(test.leave).toBeNull();
+  expect(addressFilter()).toBe('b');
+  test.selection('b');
+  expect(window.sessionStorage.getItem(key)).toBe('b');
+  expect(test.calls).toEqual([
+    ['table', 'MEM', 'apply', 'b'], ['panel', 'MEM', 'apply', 'b'],
+    ['table', 'MEM', 'select', 'b'], ['panel', 'MEM', 'select', 'b'],
+  ]);
+  test.quiet({ addressWrites: ['push'] });
 });
 
 it('waits without a deadline and retries a legacy default overtaken by a permission notification', async () => {

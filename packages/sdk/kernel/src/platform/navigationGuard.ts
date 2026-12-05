@@ -58,6 +58,7 @@ export function createNavigationGuard() {
   const entries = new Set<Entry>();
   let seq = 0;
   let request: { view: LeaveRequest; blockers: Entry[] } | null = null;
+  const confirming = new Set<LeaveRequest>();
   const listeners = new Set<() => void>();
   const traversals = new Set<() => void>();
   const notify = () => { for (const l of [...listeners]) l(); };
@@ -106,11 +107,17 @@ export function createNavigationGuard() {
         destination: info.destination, message: innermost, via: info.via,
         confirm: () => {
           if (request?.view !== view) return;
+          confirming.add(view);
           request = null;
-          notify();
-          // Only registrations still alive are asked to discard; one that unmounted while the dialog was open has nothing left to drop.
-          for (const b of [...blockers].reverse()) if (entries.has(b)) b.read().onDiscard?.();
-          info.proceed();
+          try {
+            notify();
+            // Only registrations still alive are asked to discard; one that unmounted while the dialog was open has nothing left to drop.
+            for (const b of [...blockers].reverse()) if (entries.has(b)) b.read().onDiscard?.();
+            info.proceed();
+          } finally {
+            confirming.delete(view);
+            notify();
+          }
         },
         cancel: () => { if (request?.view === view) dropRequest(); },
       };
@@ -121,6 +128,8 @@ export function createNavigationGuard() {
     dropRequest,
     subscribe: (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     getRequest: (): LeaveRequest | null => request?.view ?? null,
+    /** Held navigation work stays active until confirmation finishes replaying, even after the dialog closes. */
+    isRequestActive: (view: LeaveRequest): boolean => request?.view === view || confirming.has(view),
     /** An address arrival by Back/Forward the Kernel accepted (not a cancelled or compensated one). */
     onTraversal: (listener: () => void): (() => void) => { traversals.add(listener); return () => { traversals.delete(listener); }; },
     traversed: () => { for (const l of [...traversals]) l(); },

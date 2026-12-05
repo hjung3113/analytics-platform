@@ -129,7 +129,7 @@ type SelectionEvent =
   | { type: 'selection-started' }
   | { type: 'guard-held'; request: LeaveRequest; owned: boolean; work: SelectionWrite }
   | { type: 'guard-confirmed'; work: SelectionWrite }
-  | { type: 'selection-observed'; request: LeaveRequest | null; arrival: SelectionKey };
+  | { type: 'selection-observed'; releasedRequest: LeaveRequest | null; arrival: SelectionKey };
 
 export type EntryEvent =
   | { type: 'activate'; key: EntryKey | null; generation: object | null }
@@ -211,7 +211,7 @@ export function decideEntry(state: EntryDecision, event: EntryEvent, policy: Ent
       if (selection.stage === 'arrival') {
         return { state: next, commands: sameSelectionKey(work.arrival, event.arrival) ? [{ type: 'select-held', work }] : [] };
       }
-      if (selection.request === event.request) return unchanged;
+      if (selection.request !== event.releasedRequest) return unchanged;
       return work.entry ? decideEntry(next, { type: 'restore-released', ...work.entry }, policy) : { state: next, commands: [] };
     }
     case 'suspend': {

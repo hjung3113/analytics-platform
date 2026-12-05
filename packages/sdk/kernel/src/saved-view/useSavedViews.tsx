@@ -340,7 +340,12 @@ function useSavedViewController(
     entry?.send({ type: 'activate', key: entryKey, generation: gen });
   });
   const judgementState = useRef<SelectionState>({ entry: null, scope: currentScope, traversal: { kind: 'none' } });
-  const pendingLeave = useSyncExternalStore(policy !== null && guard ? guard.subscribe : NOOP_SUBSCRIBE, guard?.getRequest ?? NO_LEAVE_REQUEST);
+  const confirmationRequest = selectionPhase.kind === 'held' && selectionPhase.stage === 'confirmation' ? selectionPhase.request : null;
+  const readRequestActive = useCallback(
+    () => confirmationRequest !== null && guard?.isRequestActive(confirmationRequest) === true,
+    [guard, confirmationRequest],
+  );
+  const requestActive = useSyncExternalStore(guard && confirmationRequest ? guard.subscribe : NOOP_SUBSCRIBE, readRequestActive);
   const alive = useRef(true);
   useLayoutEffect(() => {
     alive.current = true;
@@ -358,10 +363,10 @@ function useSavedViewController(
   useEffect(() => {
     if (selectionPhase.kind !== 'held') return;
     selectionRunner.send({
-      type: 'selection-observed', request: pendingLeave,
+      type: 'selection-observed', releasedRequest: requestActive ? null : confirmationRequest,
       arrival: { generation: gen, intent: intent.current, address: host.pathname + buildQuery(host.global, host.page, host.extras), revision: null },
     });
-  }, [selectionRunner, selectionPhase, pendingLeave, gen, host.pathname, host.global, host.page, host.extras]);
+  }, [selectionRunner, selectionPhase, confirmationRequest, requestActive, gen, host.pathname, host.global, host.page, host.extras]);
 
   const currentRevision = app?.internal.currentRevision;
   const apply = useCallback(async (id: string, source: 'selected' | 'default', fromSidebar?: MyMenuPick): Promise<SelectOutcome> => {
@@ -622,4 +627,3 @@ function useSavedViewController(
 }
 const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_SNAPSHOT = () => 0;
-const NO_LEAVE_REQUEST = () => null;
