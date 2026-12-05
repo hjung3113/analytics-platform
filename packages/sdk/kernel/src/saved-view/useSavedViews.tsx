@@ -18,7 +18,16 @@ import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runne
 
 /** `held` awaits the leave decision; `cancelled` was superseded. Both are silent and preserve the current selection. */
 export type SelectOutcome = { ok: true; unsupported: readonly Unsupported[]; /** Context keys, and held-set panel input keys (#2862), a view saved in another Scope did not apply here (#2175); each key once. */ excludedByScope: readonly string[] } | { ok: false; reason: RestoreFailure | 'unavailable' | 'denied' | 'held' | 'cancelled' };
-export type SaveInput = { name: string; kind: 'condition-set' | 'menu-view'; chartOptions?: Record<string, JsonValue>; layout?: JsonValue; panels?: MenuViewPanels | null; myMenu?: true };
+export type SaveInput = {
+  name: string;
+  kind: 'condition-set' | 'menu-view';
+  chartOptions?: Record<string, JsonValue>;
+  layout?: JsonValue;
+  panels?: MenuViewPanels | null;
+  myMenu?: true;
+  /** After a successful save, gates selection, the panel view ID and the fresh snapshot. Defaults to current. */
+  isCurrent?: () => boolean;
+};
 type SaveResult = Result<SavedViewEntry> | typeof SAVE_BLOCKED;
 export type SavedViews = {
   /** `disabled`: no store injected, the menu does not declare `features.savedView`, or no support is available. */
@@ -535,7 +544,10 @@ function useSavedViewController(
     try { result = await store.save(checked.value as SavedViewDraft); } catch { return OFF; }
     if (result.ok) publishChange();
     if (result.ok && !stale(at)) {
-      if (intent.current === mine && live.current.host.appliedUrl === startUrl && (panelCapture?.isCurrent() ?? true)) {
+      if (
+        intent.current === mine && live.current.host.appliedUrl === startUrl && (panelCapture?.isCurrent() ?? true)
+        && (input.isCurrent?.() ?? true)
+      ) {
         const { view } = result.value;
         panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, view.kind === 'menu-view' ? view.id : null);
         setFresh({ gen: at, entry: result.value });

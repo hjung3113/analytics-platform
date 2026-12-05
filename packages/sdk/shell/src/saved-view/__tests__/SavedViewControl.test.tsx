@@ -1048,6 +1048,46 @@ describe('store writes of the shell go through the hook and never reject', () =>
 });
 
 describe('cancelled save attempts (#3627)', () => {
+  it.each(['private', 'share'] as const)('keeps the overwrite target after a cancelled %s save answers (#3642)', async visibility => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([L1]);
+    store.groups = GROUPS;
+    const hold = gateOf();
+    const realSave = store.save;
+    const save = vi.spyOn(store, 'save').mockImplementationOnce(async input => { await hold.promise; return realSave(input); });
+    const update = vi.spyOn(store, 'update');
+    mount(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`);
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await user.click(selector());
+    await pick(user, L1.name);
+    await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${L1.name}`));
+
+    if (visibility === 'share') {
+      const picker = await startShare(user, '취소한 뷰');
+      await user.click(within(picker).getByRole('button', { name: '공유 대상 저장' }));
+    } else {
+      await user.click(await screen.findByRole('button', { name: '저장' }));
+      await user.click(await screen.findByRole('menuitem', { name: '새 뷰로 저장' }));
+      await user.type(await screen.findByLabelText('뷰 이름'), '취소한 뷰');
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+    }
+    expect(save).toHaveBeenCalledTimes(1);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name: '새 뷰로 저장' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+    const overwriteName = `현재 뷰 갱신: ${L1.name}`;
+    await user.click(dialog.getByRole('radio', { name: overwriteName }));
+    await act(async () => { hold.release(); });
+
+    expect.soft(dialog.getByRole('radio', { checked: true })).toHaveAccessibleName(overwriteName);
+    expect.soft(selector()).toHaveAccessibleName(`저장된 뷰: ${L1.name}`);
+    await user.click(dialog.getByRole('button', { name: '저장' }));
+    expect(update.mock.calls.map(([id]) => id)).toEqual([L1.id]);
+  }, 15_000); // Match the CI-load budget for the save and share flows below.
+
   it('shares only the view from the new attempt after a cancelled share save answers', async () => {
     const user = userEvent.setup();
     const store = createFakeViewStore([]);
