@@ -478,12 +478,13 @@ export function AnalysisWorkspace() {
   const data = reply?.outcome === 'ok' && isHwTimeHierarchy(reply.data) ? reply.data : undefined;
   const types = empty ? NO_TYPES : data;
   const filter = syntaxFilter.project(types);
-  const membership = useHwTimeDrillRules(types, types ? [
-    { key: 'trend', label: S.trend, valid: raw => !!typeForTrend(types, raw, typeId) },
+  // An empty answer says nothing about membership (#3637): drill levels and the trend/row rules are checked only against an answered hierarchy.
+  const membership = useHwTimeDrillRules(data, data ? [
+    { key: 'trend', label: S.trend, valid: raw => !!typeForTrend(data, raw, typeId) },
     { key: 'row', label: HW_TIME_WORKSPACE_MESSAGES.activeRow, valid: raw => {
       if (HW_TIME_EQUIPMENT_ID_PATTERN.test(raw)) return true;
       const module = raw.split(' · ')[1];
-      return types.find(type => type.id === typeId)?.modules.includes(module ?? '') === true;
+      return data.find(type => type.id === typeId)?.modules.includes(module ?? '') === true;
     } },
   ] : []);
   if (syntaxFilter.invalid) return <PageKeyWarning sentences={syntaxFilter.invalid} onRecover={syntaxFilter.recover} />;
