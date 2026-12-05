@@ -146,6 +146,7 @@ function TableCopyButton({ hasSelection, copying, copyLabel, copyHelp, runCopy, 
   </TooltipProvider>;
 }
 
+/** Keyboard focus ring only (ADR-0023): the feature-ui item focus tint is not distinguishable on the popover surface, so the menu keeps an inset ring — never clipped by the content's `overflow-hidden`, and it stays on top of the shared focus background. */
 const exportItemClass = 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring';
 
 type TableToolbarProps<T> = {

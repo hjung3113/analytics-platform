@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode, type RefObject } from 'react';
-import { flexRender, type Column, type Row, type Table } from '@tanstack/react-table';
+import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type Row, type Table } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
@@ -56,6 +56,7 @@ function SelectableDataRow({ rowId, tabStops, render }: {
 type TableBodyProps<T> = {
   p: Pick<PlatformDataTableProps<T>, 'activeRowId' | 'isRowMuted' | 'onSelectCell' | 'rowAction' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
   table: Table<T>;
+  onColumnSizingChange: OnChangeFn<ColumnSizingState>;
   columnGroups: ColumnGroupModel;
   columnLayout: ReturnType<typeof useColumnGroupLayout<T>>;
   tableSize: TableSize;
@@ -99,7 +100,7 @@ type TableBodyProps<T> = {
 };
 
 export function TableBody<T>({
-  p, table, columnGroups, columnLayout, tableSize, widthScale, rowHeight, viewport, viewportRef, rowsHandle, chainWheel,
+  p, table, onColumnSizingChange, columnGroups, columnLayout, tableSize, widthScale, rowHeight, viewport, viewportRef, rowsHandle, chainWheel,
   fitCap, fade, updateFade, columnPrefsId, declarations, actionCompact, selectable, grid, hasOutputs,
   cellNavigation, tabStopsFor, onGridLayout, pinnedRow, items, groupedItems, toggleGroup, highlightedRows, uniformBadges, shownPage,
   pageSize, total, loading, pageReady, shownResult, showOutcome, outcomeContent, groupResize, setGroupWidth,
@@ -109,7 +110,7 @@ export function TableBody<T>({
   const m = useMessages(COMPONENTS_MESSAGES);
   const { paths, hasColumnGroups, inWidthGroup } = columnGroups;
   const { pan, tableWidth, widthOf, displayedSize, lineClass, cellStyle, groupHeadStyle: groupSpanStyle, renderCells } = columnLayout;
-  const resize = useColumnResize(widthOf, table.setColumnSizing, { preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
+  const resize = useColumnResize(widthOf, onColumnSizingChange, { preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
   const sized = tableSize !== 'normal';
   const headerSegments = hasColumnGroups ? [
     { side: 'left' as const, rows: table.getLeftHeaderGroups() },
@@ -230,7 +231,7 @@ export function TableBody<T>({
         return field ? <HeaderFunnel field={field} lang={lang} limit={columnFilters.limit} check={fieldCheck(field, columnFilters.filters, filterFields, p.urlState?.validate)} active={columnFilters.filters.find(f => f.id === field.id)} onApply={next => droppedNote.change(field, next)} /> : null;
       })()}
       {/* #239: an always-visible 1px divider with an 8px grab area; double-click restores the default width. */}
-      {h.column.getCanResize() && <div aria-hidden data-column-resizer onMouseDown={event => resize.start(h, event)} onTouchStart={event => resize.start(h, event)} onDoubleClick={event => { event.preventDefault(); h.column.resetSize(); }} className="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
+      {h.column.getCanResize() && <div ref={resize.handleRef} aria-hidden data-column-resizer onPointerDown={resize.recordPointer} onMouseDown={event => resize.start(h, event)} onTouchStart={event => resize.start(h, event)} onDoubleClick={event => { event.preventDefault(); h.column.resetSize(); }} className="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
         <span className={cn('h-full w-px', resize.activeColumn === h.column.id ? 'bg-accent-primary' : 'bg-border-subtle group-hover/resize:bg-accent-primary')} />
       </div>}
     </div>;

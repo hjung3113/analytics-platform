@@ -139,7 +139,6 @@ export type PlatformColumn<T> = {
   subtotal?: boolean;
 };
 const SELECT_COLUMN_SIZE = 40;
-/** Keyboard focus ring only (ADR-0023): the feature-ui item focus tint is not distinguishable on the popover surface, so the menu keeps an inset ring — never clipped by the content's `overflow-hidden`, and it stays on top of the shared focus background. */
 export type TableUrlState = {
   /** 1-based; null = default page 1 (key omitted). */
   page: number | null;
@@ -567,7 +566,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const toggleGroup = (key: string) => setCollapsed(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
   const pager = useTablePager({ viewport, section, loading, success, shown, effectivePage, pageCount, groupedOutcome, outcomeBannerId });
 
-  const columnLayout = useColumnGroupLayout({ table, model: columnGroups, sizing: preferences.sizing, fitWidth: fit.width, columnDividers: p.columnDividers, tablePresent: !showOutcome });
+  const columnLayout = useColumnGroupLayout({ table, model: columnGroups, sizing: preferences.sizing, fitWidth: fit.width, columnDividers: p.columnDividers, preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
   const { displayedSize } = columnLayout;
   function editGroups(edit: (snapshot: StoredColumnGroups) => StoredColumnGroups, mode: 'now' | 'later', { gather = false }: { gather?: boolean } = {}) {
     if (!p.editableColumnGroups) return false;
@@ -586,7 +585,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     return accepted;
   }
   const setGroupWidth = (id: string, width: number | undefined) => editGroups(snapshot => setColumnGroupWidth(snapshot, id, width), 'later');
-  const groupResize = useColumnGroupResize(editorIdentity, widthScale, setGroupWidth);
+  const groupResize = useColumnGroupResize(p.preferenceKey, editorIdentity, widthScale, setGroupWidth, columnLayout.pan.ref);
   // No `ok` result yet (new Context loading, refused page): the count is unknown, so the group label says “필터 결과 전체” with no number.
   const filteredCount = shown?.outcome === 'ok' ? data.total : null;
   const descriptionId = `${columnPrefsId}-description`;
@@ -630,7 +629,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       columns={{
         table, columns: p.columns, sourceColumns: source.columns, columnGroups: p.columnGroups, declaredGroups: props.columnGroups,
         editableColumnGroups: p.editableColumnGroups, editGroups, groupEditor, paths, pinnedIds, orderedIds,
-        hasSavedOrder: preferences.order.length > 0, onColumnOrderChange, resetPreferences, columnPrefsId,
+        hasSavedOrder: preferences.order.length > 0, onColumnOrderChange, resetPreferences, columnPrefsId, preferenceKey: p.preferenceKey,
         open: overlayOpen.columns, onOpenChange: open => setOverlayOpen(o => ({ ...o, columns: open })),
       }}
       canExport={canExport} exporting={exporting} copying={copying} exportNote={exportNote} copyNote={copyNote}
@@ -669,7 +668,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       <span className="text-text-secondary">{m('tableSelectionPolicy')}</span>
     </div>}
 
-    <TableBody p={p} table={table} columnGroups={columnGroups} columnLayout={columnLayout} tableSize={tableSize} widthScale={widthScale}
+    <TableBody p={p} table={table} onColumnSizingChange={onColumnSizingChange} columnGroups={columnGroups} columnLayout={columnLayout} tableSize={tableSize} widthScale={widthScale}
       rowHeight={rowHeight} viewport={viewport} viewportRef={viewportRef} rowsHandle={rowsHandle} chainWheel={chainWheel} fitCap={fit.cap}
       fade={fade} updateFade={updateFade} columnPrefsId={columnPrefsId} declarations={declarations} actionCompact={actionCompact}
       selectable={selectable} grid={grid} hasOutputs={hasOutputs} cellNavigation={cellNavigation} tabStopsFor={tabStopsFor}

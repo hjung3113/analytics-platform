@@ -9,6 +9,7 @@ import { ColumnGroupChooseView, ColumnGroupRename, ColumnGroupRowMenu, type useC
 import { columnGroupLabel, validGroupName, type StoredColumnGroups } from './columnGroups';
 import { createColumnGroup, renameColumnGroup, setColumnGroupMembers, ungroupColumns } from './columnGroupEdits';
 import { columnName } from './columnDef';
+import { useTableHandleDrag } from './useTableHandleDrag';
 import { groupedOrder, moveWithinGroup } from './columnOrder';
 
 export type ColumnsPopoverProps<T> = {
@@ -27,6 +28,7 @@ export type ColumnsPopoverProps<T> = {
   onColumnOrderChange: (order: string[]) => void;
   resetPreferences: () => void;
   columnPrefsId: string;
+  preferenceKey: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   columnsIn: boolean;
@@ -61,11 +63,12 @@ export function ColumnsPopoverStateProvider({ children }: { children: ReactNode 
 export function ColumnsPopover<T>({
   table, columns, sourceColumns, columnGroups, declaredGroups, editableColumnGroups, editGroups,
   groupEditor, paths, pinnedIds, orderedIds, hasSavedOrder, onColumnOrderChange, resetPreferences,
-  columnPrefsId, open, onOpenChange, columnsIn, moreMenu, moreButton, columnsOutside,
+  columnPrefsId, preferenceKey, open, onOpenChange, columnsIn, moreMenu, moreButton, columnsOutside,
 }: ColumnsPopoverProps<T>) {
   const { lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const { toast } = usePlatform();
+  const drag = useTableHandleDrag(preferenceKey);
   const state = useContext(ColumnsPopoverState);
   if (!state) throw new Error('ColumnsPopover requires ColumnsPopoverStateProvider');
   const { orderNote, setOrderNote, dragOver, setDragOver, pendingFocus } = state;
@@ -143,25 +146,37 @@ export function ColumnsPopover<T>({
     if (!list) return;
     e.preventDefault();
     const handle = e.currentTarget;
-    handle.setPointerCapture?.(e.pointerId);
+    const pointerId = e.pointerId;
     const overIndex = (clientY: number) => {
       const rows = [...list.children] as HTMLElement[];
       const hit = rows.findIndex(row => clientY <= row.getBoundingClientRect().bottom);
       return hit < 0 ? rows.length - 1 : hit;
     };
     let index = group.indexOf(c);
-    setDragOver({ id: c.id, index });
-    const move = (ev: PointerEvent) => { index = overIndex(ev.clientY); setDragOver({ id: c.id, index }); };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      index = overIndex(ev.clientY);
+      setDragOver({ id: c.id, index });
+    };
     const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      drag.stop();
+      if (ev.type === 'pointerup') moveColumn(c, group, index);
+    };
+    drag.start(handle, () => {
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', end);
       handle.removeEventListener('pointercancel', end);
+      handle.removeEventListener('lostpointercapture', end);
+      if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId);
       setDragOver(null);
-      if (ev.type === 'pointerup') moveColumn(c, group, index);
-    };
+    });
+    handle.setPointerCapture?.(pointerId);
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', end);
     handle.addEventListener('pointercancel', end);
+    handle.addEventListener('lostpointercapture', end);
+    setDragOver({ id: c.id, index });
   }
   function columnPrefRow(c: Column<T>, at: number, group: Column<T>[]) {
     const pinned = c.getIsPinned() === 'left';
@@ -170,7 +185,7 @@ export function ColumnsPopover<T>({
     const canPin = !c.parent;
     const name = columnName(c);
     return <li key={c.id} data-column-pref-row className={cn('flex items-center gap-2', dragOver?.id === c.id && 'opacity-60', dragOver && dragOver.id !== c.id && dragOver.index === at && group.some(g => g.id === dragOver.id) && 'border-t border-t-border-control')}>
-      <span role="presentation" aria-hidden className="shrink-0 cursor-grab touch-none text-text-muted" onPointerDown={e => startDrag(e, c, group)}><GripVertical className="size-3.5" /></span>
+      <span ref={drag.handleRef} role="presentation" aria-hidden className="shrink-0 cursor-grab touch-none text-text-muted" onPointerDown={e => startDrag(e, c, group)}><GripVertical className="size-3.5" /></span>
       {!isGroup && c.getCanHide() ? <Checkbox id={`${columnPrefsId}-${c.id}-visible`} checked={c.getIsVisible()} onCheckedChange={v => c.toggleVisibility(v === true)} className="size-3.5" /> : <span className="size-3.5 shrink-0" aria-hidden />}
       <div className="min-w-0 flex-1">{editable && groupEditor.draft.kind === 'rename' && groupEditor.draft.id === c.id
         ? <ColumnGroupRename name={groupEditor.draft.name} onName={groupEditor.setName} onSave={saveGroupName} onCancel={() => closeGroupEditor()} />
