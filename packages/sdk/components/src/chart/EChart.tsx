@@ -6,7 +6,7 @@ import { Button, Skeleton, cn } from '@ap/ui';
 import { readColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { StateMessage } from '../StateView';
 import { ChunkLoadBoundary, lazyChunk, useLazyChunk } from '../lazyChunk';
-import { CHART_HEIGHTS, chartMarkFontSize } from './chartMarks';
+import { CHART_HEIGHTS, chartFontFamily, chartMarkFontSize } from './chartMarks';
 
 /** Palette contract consumed by charts (DESIGN.md platform chart/category extensions). Read from CSS variables so tokens stay single-sourced. */
 export function token(name: ThemeColorToken): string {
@@ -101,11 +101,7 @@ export function chartTheme() {
 }
 
 export const baseTextStyle = {
-  get fontFamily(): string {
-    // Dynamic-subset glyphs may arrive after the first canvas draw; the fallback is acceptable then.
-    return (typeof window !== 'undefined' && getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim())
-      || "'Inter Variable', 'Pretendard Variable', system-ui, sans-serif";
-  },
+  get fontFamily(): string { return chartFontFamily(); },
   get fontSize(): number { return chartMarkFontSize(); },
   // eslint-disable-next-line shadcn/no-raw-colors -- CSS variable name for token(), not a class
   get color(): string { return token('text-muted'); },

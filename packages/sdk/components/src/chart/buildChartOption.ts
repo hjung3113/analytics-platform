@@ -9,7 +9,7 @@ import { kindItemTooltip } from './kindItemTooltip';
 import { boundSeries, boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
 import { lineStatusSeries } from './linePointStatus';
 import { noteLabelWidths } from './annotationLayout';
-import { GRID_BOTTOM, GRID_TOP, rowLabelGutter, SHARE_MAX, SHARE_UNIT } from './analysisChartGeometry';
+import { GRID_BOTTOM, GRID_TOP, rowAxisLabelWidth, rowLabelGutter, SHARE_MAX, SHARE_UNIT } from './analysisChartGeometry';
 import { toMs, unknownLabel, percent } from './analysisChartShared';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import type { ChartRow } from './analysisChartData';
@@ -24,7 +24,7 @@ import { helperSeriesId } from './helperSeriesId';
 import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
-import { axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
+import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { valueAxisLabel } from './valueAxis';
@@ -211,6 +211,8 @@ export type ChartOptionInput = {
   rowPitch?: number;
   /** Row-pitch plain rows only. Category-label gutter: absent = `ROW_LABEL_GUTTER`, a number = that width (px), 'auto' = the longest label, capped at `ROW_LABEL_GUTTER`. */
   rowLabelWidth?: 'auto' | number;
+  /** Resolved on the chart element after the renderer mounts. */
+  rowAxisFontSize?: number;
   /** Horizontal only. The controlled row highlight: a border on that row's bars and a bold category label. */
   activeCategory?: string | null;
   /** Horizontal stacked only. Each series' piece starts at its own lane's left edge; the value axis shows lane names instead of numbers. */
@@ -380,6 +382,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const axisLabel = (x: string) => x === other?.key ? other.label : rowLabel(groups, x);
   const remainderFill = other ? token(REMAINDER_COLOR) : undefined;
   const active = horizontal && i.activeCategory !== other?.key ? i.activeCategory ?? null : null;
+  const autoRowGutter = horizontal && i.rowPitch !== undefined && i.rowLabelWidth === 'auto';
+  const measuredAxisFont = groups || autoRowGutter ? rowAxisFont(i.rowAxisFontSize) : undefined;
   const highlightRowLabel = (key: string, label: string) => key === active ? `{active|${label}}` : label;
   // ECharts passes the category key to the formatter. Keep the rendered text in the option as well so drawing equality sees renames.
   const categoryLabels = horizontal && (groups || other)
@@ -388,7 +392,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const horizontalAxisLabel = groups || active !== null || other ? {
     ...(categoryLabels ? { categoryLabels } : {}),
     formatter: (key: string) => categoryLabels && Object.hasOwn(categoryLabels, key) ? categoryLabels[key] : highlightRowLabel(key, key),
-    ...(groups || active !== null ? { rich: { active: { fontWeight: 'bold', color: theme.axisLabel.color } } } : {}),
+    ...(active !== null ? { rich: { active: { ...measuredAxisFont, fontWeight: ACTIVE_ROW_FONT_WEIGHT, color: theme.axisLabel.color } } } : {}),
   } : {};
   const lanes = horizontal && i.startAlign && i.stacked ? laneLayout(i.displayed, categories) : null;
   const valueAxisDirection = horizontal ? 'x' : 'y';
@@ -419,9 +423,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   // Shrink the right totals gutter first when the chart cannot hold it, so `grid.left + grid.right <= chartWidth` holds at any width (#3470).
   const gridRight = groups ? Math.min(rawGridRight, Math.max(0, i.chartWidth)) : rawGridRight;
   // The label columns fit what is left of the chart (#3470); a chart wide enough for both keeps them whole.
-  const groupLayout = groups ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight }) : undefined;
+  const groupLayout = groups ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight }, { label: axisLabel, font: measuredAxisFont!, active }) : undefined;
   const xValue = (x: string) => (xType === 'time' ? toMs(x) : x);
-  const rowGutter = rowLabelGutter(i.rowLabelWidth, categories);
+  const rowGutter = rowLabelGutter(i.rowLabelWidth, autoRowGutter && !groups ? categories.map(axisLabel) : [], measuredAxisFont);
   // Pixels per axis unit from the plot width and the zoom window, so a label can be cut to its own area (#399 AC-2).
   const plotWidth = Math.max(0, i.chartWidth - (groupLayout ? groupLayout.gutter + 20 : PLOT_MARGIN) - (i.rightAxis ? RIGHT_AXIS_ROOM : 0));
   const zoomed = Math.max((i.zoom[1] - i.zoom[0]) / 100, 0.01);
@@ -598,7 +602,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         ...shareAxis, name: i.unit, splitLine: theme.splitLine, ...valueAxisTicks } : xType === 'time'
       ? { type: 'time', axisLine: theme.axisLine, splitLine: { show: false }, ...timeAxisTicks(i.displayed, i.zoom, plotWidth) }
       : { type: 'category', data: categories, axisLine: theme.axisLine, axisTick: { alignWithLabel: true }, ...(other ? { axisLabel: { formatter: axisLabel } } : {}) },
-    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowGutter - 12, overflow: 'truncate', ellipsis: '…' } : {}), ...horizontalAxisLabel, ...(groupLayout ? { width: Math.max(0, groupLayout.rowWidth - 12), overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(i.rightAxis)] : valueAxis,
+    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(rowGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(i.rightAxis)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
     dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: !i.brushMode }],
     // Selection and annotation fills keep echarts-native opacity.
@@ -702,7 +706,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       ...(categoryMarkSeries ? [categoryMarkSeries] : []),
       ...(emptyLabels?.size ? [emptyCategorySeries(categories, emptyLabels, theme.axisLabel.color)] : []),
       ...(groupLayout ? [rowGroupSeries(groups!.header, groupLayout, theme.axisLabel.color, theme.separator, takenSeriesIds)] : []),
-      ...(groupLayout?.rowCut ? [rowLabelSeries(groups!, groupLayout, categories, theme.axisLabel.color, takenSeriesIds)] : []),
+      ...(groupLayout?.rowCut ? [rowLabelSeries(groups!, groupLayout, categories, theme.axisLabel.color, takenSeriesIds, axisLabel)] : []),
       {
         id: helperSeriesId('__overlay', takenSeriesIds), type: 'line', data: [], silent: true, symbol: 'none',
         markArea: { silent: true, data: [...areas, ...(references.markArea?.data ?? [])] },

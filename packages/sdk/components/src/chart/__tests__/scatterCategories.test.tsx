@@ -4,6 +4,7 @@ import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type ScatterSpec } from '../AnalysisChart';
 import { scatterData } from '../analysisChartKinds';
 import type { EChartProps } from '../EChart';
+import { setChartTextMeasurer } from '../chartTextMeasure';
 import { downloadChartCsv } from '../analysisChartCsv';
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (p: EChartProps) => { plot = p; return <div role="img" />; } }));
@@ -150,4 +151,23 @@ describe('scatter categories (#2332)', () => {
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' })); expect(screen.getByRole('table')).toHaveTextContent('상한');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' })); fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' })); expect(downloadChartCsv).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['상태', '하한', '상한']), expect.arrayContaining([expect.arrayContaining(['◆ Check · Inspect'])]));
   });
+});
+
+it('fits scatter group text with the same font used to draw it', () => {
+  const measure = vi.fn((_: string, font?: string) => font === '400 12px sans-serif' ? 42 : 9);
+  setChartTextMeasurer(measure);
+  try {
+    const spec = category({ groups: { header: 'Rack', byCategory: new Map([['a', { group: 'R1' }]]) } });
+    const groups = option(spec).series.find(s => s.type === 'custom')!;
+    const render = (span: number) => groups.renderItem!({ dataIndex: 0, coordSys: { x: 0, y: 0, width: 150, height: 200 } }, {
+      coord: ([x, y]: number[]) => [(0.5 + x) * span, 200 - y],
+    });
+    expect(render(45)).toMatchObject({ children: [] });
+    expect(render(46)).toMatchObject({ children: [expect.objectContaining({ type: 'text', style: expect.objectContaining({
+      fontSize: 12, fontFamily: 'sans-serif', fontWeight: 400,
+    }) })] });
+    expect(measure).toHaveBeenCalledWith('R1', '400 12px sans-serif');
+  } finally {
+    setChartTextMeasurer(undefined);
+  }
 });

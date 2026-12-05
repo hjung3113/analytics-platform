@@ -107,3 +107,74 @@ describe('when the chart is too narrow for both label columns, rows come before 
     expect(rowLabelSeries(option)).toBeUndefined();
   });
 });
+
+describe('each row-label column uses the font it draws with', () => {
+  const name = 'Module';
+  const group = 'Equipment';
+  const rowGroups = { header: '설비', byCategory: new Map([['R1', { label: name, group }]]) };
+  const input = { rowGroups, categories: ['R1'], activeCategory: 'R1', markLines: [] };
+  const groupingSeries = (option: Built) => option.series.find(s => s.id?.startsWith('__rowGroups'));
+  const measure = (text: string, font?: string) => {
+    if (text === group) return font === '400 12px sans-serif' ? 100 : 60;
+    if (text === name) return font?.startsWith('bold ') ? 86 : 72;
+    return 0;
+  };
+  const optionAt = (chartWidth: number, overrides: Parameters<typeof baselineInput>[0] = {}) =>
+    buildChartOption(baselineInput({ ...input, chartWidth, ...overrides })) as unknown as Built;
+
+  it('reserves the bold width even before activation', () => {
+    setChartTextMeasurer(measure);
+    expect(rowLabels(optionAt(600, { activeCategory: null }))).toBe(94);
+  });
+
+  it('shows hover when only the active bold text is cut', () => {
+    setChartTextMeasurer(measure);
+    expect(rowLabels(optionAt(192))).toBe(76);
+    expect(rowLabelSeries(optionAt(192))?.data?.[0]?.name).toBe(name);
+    expect(rowLabelSeries(optionAt(192, { activeCategory: null }))).toBeUndefined();
+  });
+
+  it('counts the axis label’s extra 8px of room and the renderer’s one-pixel plain-text tolerance', () => {
+    setChartTextMeasurer((text, font?: string) => text === name ? 76 : measure(text, font));
+    expect(rowLabels(optionAt(192, { activeCategory: null }))).toBe(76);
+    expect(rowLabelSeries(optionAt(192, { activeCategory: null }))).toBeDefined();
+    expect(rowLabelSeries(optionAt(193, { activeCategory: null }))).toBeUndefined();
+  });
+
+  it('measures the group in the same distinct family, size and weight used by its custom text', () => {
+    const fonts = new Set<string | undefined>();
+    setChartTextMeasurer((text, font?: string) => {
+      if (text === group) fonts.add(font);
+      return measure(text, font);
+    });
+    const option = optionAt(600);
+    const render = (groupingSeries(option) as unknown as { renderItem: (p: unknown, api: unknown) => { children: { style: Record<string, unknown> }[] } }).renderItem;
+    const { style } = render({ dataIndex: 0, coordSys: { x: option.grid.left, y: 0, width: 100, height: 28 } }, {
+      size: () => [0, 28], coord: () => [0, 14],
+    }).children[0]!;
+    expect(fonts.has(`${style.fontWeight} ${style.fontSize}px ${style.fontFamily}`)).toBe(true);
+    expect(option.grid.left - rowLabels(option)).toBe(100 + 36);
+  });
+
+  it('measures and hovers the Top N remainder by its displayed name while keeping the category key', () => {
+    const measured: string[] = [];
+    setChartTextMeasurer((text, font?: string) => {
+      measured.push(text);
+      return text === '기타' ? 30 : measure(text, font);
+    });
+    const other = { key: '__categoryOther', label: '기타', groupLabel: '기타' };
+    const overrides = { categories: ['R1', other.key], categoryOther: other };
+    const narrow = optionAt(150, overrides);
+    expect(rowLabelSeries(narrow)?.data?.[1]).toMatchObject({ name: '기타', value: [1, 1] });
+    expect(measured).toContain('기타');
+    expect(measured).not.toContain(other.key);
+    const otherOnly = { categories: [other.key], categoryOther: other };
+    expect(rowLabels(optionAt(600, otherOnly))).toBe(38);
+    expect(optionAt(600, { ...otherOnly, rowGroups: undefined, rowLabelWidth: 'auto' }).grid.left).toBe(50);
+  });
+
+  it('reserves the bold text width for ungrouped auto row gutters too', () => {
+    setChartTextMeasurer((_, font?: string) => font?.startsWith('bold ') ? 86 : 72);
+    expect(optionAt(600, { rowGroups: undefined, rowLabelWidth: 'auto' }).grid.left).toBe(106);
+  });
+});
