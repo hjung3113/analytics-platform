@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Column, Table } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, Columns3, GripVertical, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages, usePlatform } from '@ap/kernel';
@@ -11,7 +11,7 @@ import { createColumnGroup, renameColumnGroup, setColumnGroupMembers, ungroupCol
 import { columnName } from './columnDef';
 import { groupedOrder, moveWithinGroup } from './columnOrder';
 
-type ColumnsPopoverProps<T> = {
+export type ColumnsPopoverProps<T> = {
   table: Table<T>;
   columns: readonly PlatformColumn<T>[];
   sourceColumns: readonly PlatformColumn<T>[];
@@ -33,21 +33,11 @@ type ColumnsPopoverProps<T> = {
   moreMenu: ReactNode;
   moreButton: RefObject<HTMLButtonElement | null>;
   columnsOutside: RefObject<boolean>;
-  renderToolbar: (popover: ReactNode) => ReactNode;
 };
 
-export function ColumnsPopover<T>({
-  table, columns, sourceColumns, columnGroups, declaredGroups, editableColumnGroups, editGroups,
-  groupEditor, paths, pinnedIds, orderedIds, hasSavedOrder, onColumnOrderChange, resetPreferences,
-  columnPrefsId, open, onOpenChange, columnsIn, moreMenu, moreButton, columnsOutside, renderToolbar,
-}: ColumnsPopoverProps<T>) {
-  const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
-  const { toast } = usePlatform();
-  // Every editor exit removes the focused control (rename input, choose view, ungrouped row); hand focus to the group's
-  // menu, or to 묶음 만들기 when that group is new or gone.
-  const groupNewId = `${columnPrefsId}-group-new`;
-  const groupMenuId = (id: string) => `${columnPrefsId}-${id}-group-menu`;
+function useColumnsPopoverState() {
+  const [orderNote, setOrderNote] = useState('');
+  const [dragOver, setDragOver] = useState<{ id: string; index: number } | null>(null);
   const pendingFocus = useRef<Partial<Record<'group' | 'pin' | 'move', () => HTMLElement | null>>>({});
   useEffect(() => {
     const { group, pin, move } = pendingFocus.current;
@@ -56,6 +46,33 @@ export function ColumnsPopover<T>({
     pin?.()?.focus();
     move?.()?.focus();
   });
+  return { orderNote, setOrderNote, dragOver, setDragOver, pendingFocus };
+}
+
+const ColumnsPopoverState = createContext<ReturnType<typeof useColumnsPopoverState> | null>(null);
+
+// The toolbar keeps this provider mounted when the popover moves to a different slot.
+// Its updates reach the popover without rebuilding the other toolbar controls.
+export function ColumnsPopoverStateProvider({ children }: { children: ReactNode }) {
+  const state = useColumnsPopoverState();
+  return <ColumnsPopoverState value={state}>{children}</ColumnsPopoverState>;
+}
+
+export function ColumnsPopover<T>({
+  table, columns, sourceColumns, columnGroups, declaredGroups, editableColumnGroups, editGroups,
+  groupEditor, paths, pinnedIds, orderedIds, hasSavedOrder, onColumnOrderChange, resetPreferences,
+  columnPrefsId, open, onOpenChange, columnsIn, moreMenu, moreButton, columnsOutside,
+}: ColumnsPopoverProps<T>) {
+  const { lang } = useI18n();
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const { toast } = usePlatform();
+  const state = useContext(ColumnsPopoverState);
+  if (!state) throw new Error('ColumnsPopover requires ColumnsPopoverStateProvider');
+  const { orderNote, setOrderNote, dragOver, setDragOver, pendingFocus } = state;
+  // Every editor exit removes the focused control (rename input, choose view, ungrouped row); hand focus to the group's
+  // menu, or to 묶음 만들기 when that group is new or gone.
+  const groupNewId = `${columnPrefsId}-group-new`;
+  const groupMenuId = (id: string) => `${columnPrefsId}-${id}-group-menu`;
   const focusGroup = (id: string) => {
     pendingFocus.current.group = () => document.getElementById(id) ?? document.getElementById(groupNewId);
   };
@@ -98,8 +115,6 @@ export function ColumnsPopover<T>({
   const dataColumns = table.getAllLeafColumns().filter(c => c.id !== '_select' && c.id !== '_action');
   const pinnedPrefs = pinnedIds.flatMap(id => dataColumns.filter(c => c.id === id));
   const otherPrefs = dataColumns.filter(c => !pinnedIds.includes(c.id));
-  const [orderNote, setOrderNote] = useState('');
-  const [dragOver, setDragOver] = useState<{ id: string; index: number } | null>(null);
   function moveColumn(c: Column<T>, group: Column<T>[], toIndex: number, dir?: 'up' | 'down') {
     const sequence = group.map(g => g.id);
     const to = Math.max(0, Math.min(sequence.length - 1, toIndex));
@@ -186,7 +201,7 @@ export function ColumnsPopover<T>({
   }
   const columnsButton = <Button variant="secondary" size="toolbar"><Columns3 className="size-3.5" aria-hidden />{m('tableColumns')}</Button>;
   // With 「컬럼」 in `⋯`, the popover anchors to the `⋯` button and is rendered last, so `⋯` ends the row.
-  const columnsPopover = <Popover open={open} onOpenChange={next => { if (!next) groupEditor.cancel(); onOpenChange(next); }}>
+  return <Popover open={open} onOpenChange={next => { if (!next) groupEditor.cancel(); onOpenChange(next); }}>
     {columnsIn ? <PopoverAnchor asChild><span className="inline-flex">{moreMenu}</span></PopoverAnchor> : <PopoverTrigger asChild>{columnsButton}</PopoverTrigger>}
     <PopoverContent align="end" aria-labelledby={editableColumnGroups && groupEditor.draft.kind === 'choose' ? `${columnPrefsId}-choose-title` : `${columnPrefsId}-title`} className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto break-keep" onEscapeKeyDown={event => { if (groupEditor.draft.kind !== 'idle') { event.preventDefault(); closeGroupEditor(); } }} onInteractOutside={() => { columnsOutside.current = true; }} onCloseAutoFocus={columnsIn ? event => {
       event.preventDefault();
@@ -213,5 +228,4 @@ export function ColumnsPopover<T>({
       {editableColumnGroups && <p className="sr-only" aria-live="polite">{groupEditor.note}</p>}
     </PopoverContent>
   </Popover>;
-  return renderToolbar(columnsPopover);
 }

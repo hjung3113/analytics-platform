@@ -4,15 +4,14 @@ import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState
 import type { VirtualRowsHandle } from './VirtualRows';
 import { CellSelection, TableBody, type CellTabStops } from './TableBody';
 import { TablePager, useTablePager } from './TablePager';
-import { ColumnsPopover } from './ColumnsPopover';
-import { ChevronDown, Columns3, Copy, Download, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { useI18n, useMessages, usePlatform } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useEndpointWatchSnapshot, useHostPlatform } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
-import { Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, shortcutLabel } from '@ap/ui';
+import { Button, Checkbox, cn } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { toColumnDef, toGroupedColumnDefs } from './columnDef';
 import { uniformBadgeColumns } from './columnPresentation';
@@ -29,7 +28,6 @@ import { useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContex
 import { useTableFit } from './tableFit';
 import { ACTION_COLUMN_WIDTH, SCROLL_EDGE_TOLERANCE, actionColumnMode } from './actionColumnMode';
 import { useToolbarBand } from './toolbarBand';
-import { exportItemName, exportTarget, FORMAT_LABEL, type ExportScopeKind } from './tableMessages';
 import { groupedOrder, groupedPins } from './columnOrder';
 import { useColumnPreferences } from './useColumnPreferences';
 import { usePagedRows } from './usePagedRows';
@@ -44,8 +42,8 @@ import { useTableTransfer } from './useTableTransfer';
 import { useTableSelection, type TableExportRequest, type TableSelection } from './useTableSelection';
 import { SelectAllBar } from './selectAllBar';
 import { buildGroupedItems, groupKeyOf } from './rowGroups';
-import { collapsedControls, GroupMenu, GroupSubmenu, MoreMenu, TableCopyButton, TableSizeMenu, TableSizeSubmenu, ToolbarDescription, ToolbarTitle } from './tableToolbar';
-import { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS, useTableSize, type TableSize } from './tableSize';
+import { collapsedControls, TableToolbar, ToolbarDescription, ToolbarTitle } from './tableToolbar';
+import { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS, useTableSize } from './tableSize';
 import { useRegisterPageBound } from '../pageFlow';
 import { type MatrixCellTone } from '../matrix/tones';
 import { useTableCellNavigation } from './useTableCellNavigation';
@@ -142,7 +140,6 @@ export type PlatformColumn<T> = {
 };
 const SELECT_COLUMN_SIZE = 40;
 /** Keyboard focus ring only (ADR-0023): the feature-ui item focus tint is not distinguishable on the popover surface, so the menu keeps an inset ring — never clipped by the content's `overflow-hidden`, and it stays on top of the shared focus background. */
-const exportItemClass = 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring';
 export type TableUrlState = {
   /** 1-based; null = default page 1 (key omitted). */
   page: number | null;
@@ -358,10 +355,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const lead = useElementSize(hasLead);
   // P10 measures the whole toolbar content box, including the merged filter/result band; thresholds and order stay unchanged.
   const overflow = collapsedControls(toolbar.width);
-  const openColumnsAfterMenu = useRef(false);
-  // 「컬럼」 in `⋯`: the popover has only an anchor (no trigger), so `⋯` is the focus-return target and a pointer-outside close keeps the pointer's focus.
-  const moreButton = useRef<HTMLButtonElement>(null);
-  const columnsOutside = useRef(false);
   const countSpan = useElementSize();
   const refreshSpan = useElementSize();
   const probe = useCommittedElementSize();
@@ -594,84 +587,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   }
   const setGroupWidth = (id: string, width: number | undefined) => editGroups(snapshot => setColumnGroupWidth(snapshot, id, width), 'later');
   const groupResize = useColumnGroupResize(editorIdentity, widthScale, setGroupWidth);
-  const exportItems = (kind: ExportScopeKind, count: number | null) => (['xlsx', 'csv'] as const).map(format =>
-    <DropdownMenuItem key={format} className={exportItemClass} disabled={exporting} aria-label={exportItemName(kind, count, format, lang)} onSelect={() => { void runExport(format, kind); }}>
-      {format === 'xlsx' ? <FileSpreadsheet className="mr-2 size-3.5" aria-hidden /> : <FileText className="mr-2 size-3.5" aria-hidden />}{FORMAT_LABEL[format]}
-    </DropdownMenuItem>);
   // No `ok` result yet (new Context loading, refused page): the count is unknown, so the group label says “필터 결과 전체” with no number.
   const filteredCount = shown?.outcome === 'ok' ? data.total : null;
-  const groupIn = groupColumns.length > 0 && overflow.has('group');
-  const sizeIn = overflow.has('size');
-  const columnsIn = overflow.has('columns');
-  const copyIn = canExport && overflow.has('copy');
-  const exportIn = canExport && overflow.has('export');
-  const hasMore = groupIn || sizeIn || columnsIn || copyIn || exportIn;
-  const copyLabel = selectedIds.length === 0 ? m('tableCopy') : m(selectedIds.length === 1 ? 'tableCopyRowsOne' : 'tableCopyRowsMany', { count: selectedIds.length });
-  // Same wording as the wide 복사 button's tooltip; the overflow item carries it as its description (no hover/focus tooltip inside a menu).
-  const copyHelp = selectionState.all
-    ? m('tableCopyAllSelectionBlocked')
-    : selectedIds.length === 0
-    ? m('tableCopySelectPrompt')
-    : m('tableCopyShortcut', { shortcut: shortcutLabel('C') });
-  const copyHelpId = `${columnPrefsId}-copy-help`;
   const descriptionId = `${columnPrefsId}-description`;
-  const exportBody = <>
-    {selectedCount > 0 && <>
-      <DropdownMenuGroup>
-        <DropdownMenuLabel>{exportTarget('selected', selectedCount, lang)}</DropdownMenuLabel>
-        {exportItems('selected', selectedCount)}
-      </DropdownMenuGroup>
-      <DropdownMenuSeparator />
-    </>}
-    <DropdownMenuGroup>
-      <DropdownMenuLabel>{exportTarget('filtered', filteredCount, lang)}</DropdownMenuLabel>
-      {exportItems('filtered', filteredCount)}
-    </DropdownMenuGroup>
-  </>;
-  const moreMenu = hasMore ? <MoreMenu lang={lang} triggerRef={moreButton} onCloseAutoFocus={event => {
-    // 「컬럼」 chosen in `⋯`: the popover opens after the menu closed, so the menu's focus return does not take focus from it.
-    if (!openColumnsAfterMenu.current) return;
-    openColumnsAfterMenu.current = false;
-    event.preventDefault();
-    columnsOutside.current = false;
-    setOverlayOpen(o => ({ ...o, columns: true }));
-  }}>
-    {groupIn && <GroupSubmenu lang={lang} value={groupBy ?? ''} options={groupColumns} onChange={changeGroup} />}
-    {sizeIn && <TableSizeSubmenu lang={lang} value={tableSize} onChange={setTableSize} />}
-    {columnsIn && <DropdownMenuItem className={exportItemClass} onSelect={() => { openColumnsAfterMenu.current = true; }}><Columns3 className="mr-2 size-3.5" aria-hidden />{m('tableColumns')}</DropdownMenuItem>}
-    {copyIn && <DropdownMenuItem className={exportItemClass} disabled={selectedIds.length === 0 || copying} aria-label={copyLabel} aria-describedby={copyHelpId} aria-keyshortcuts={selectedIds.length > 0 ? 'Control+C Meta+C' : undefined} onSelect={() => { void runCopy(); }}><Copy className="mr-2 size-3.5" aria-hidden />{copyLabel}</DropdownMenuItem>}
-    {exportIn && <DropdownMenuSub>
-      <DropdownMenuSubTrigger><Download className="mr-2 size-3.5" aria-hidden />{t('export')}</DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="min-w-56">{exportBody}</DropdownMenuSubContent>
-    </DropdownMenuSub> }
-  </MoreMenu> : null;
-  const toolbarActions = (columnsPopover: ReactNode) => <>
-        {groupColumns.length > 0 && !groupIn && <GroupMenu lang={lang} value={groupBy ?? ''} options={groupColumns} onChange={changeGroup} />}
-        {!sizeIn && <TableSizeMenu lang={lang} value={tableSize} onChange={setTableSize} />}
-        {!columnsIn && columnsPopover}
-        {/* Toolbar D (#172): fixed order [컬럼] [복사] [내보내기 ▾]; the opt-in 「그룹」 menu (#556d) sits before 「컬럼」 — both change what the rows show, and a table without a groupable column keeps the order above. */}
-        {canExport && !copyIn && <TableCopyButton hasSelection={selectedIds.length > 0} copying={copying}
-          copyLabel={copyLabel} copyHelp={copyHelp} runCopy={runCopy} />}
-        {canExport && !exportIn && <DropdownMenu onOpenChange={open => setOverlayOpen(o => ({ ...o, export: open }))}>
-          <DropdownMenuTrigger asChild>
-            {/* aria-disabled, not native disabled (#173 UX P2-2): the trigger stays focusable so Radix can return
-                focus here after an item runs. The keyboard can still open the menu while busy, so its items are disabled
-                then (#173 review N-P3-1); runExport also guards re-entry. The polite status is announced separately. */}
-            <Button variant="secondary" size="toolbar" className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-              aria-disabled={exporting || undefined} aria-busy={exporting || undefined}>
-              <Download className="size-3.5" aria-hidden />{t('export')}
-              {exporting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-56">{exportBody}</DropdownMenuContent>
-        </DropdownMenu>}
-        {columnsIn ? columnsPopover : moreMenu}
-        {/* The overflow 복사 item's description lives outside the portaled menu so the menu's item text stays the label (aria-describedby). */}
-        {copyIn && <span id={copyHelpId} className="sr-only">{copyHelp}</span>}
-        {/* Visually hidden (width-stable) so screen readers hear what the export is preparing (#173 UX P2-3). */}
-        {/* Always mounted while export is available; only the text changes, so screen readers announce it (#173 review N-P3-2). */}
-        {canExport && <span role="status" className="sr-only" data-testid="export-status">{[exportNote, copyNote].filter(Boolean).join(' · ')}</span>}
-  </>;
   const filterLine = filterFields.length > 0 && <div className={cn('min-w-0 flex-1', mergeToolbar && hasLead ? 'basis-40' : (!mergeToolbar || !!p.pageControls) && 'basis-80')}><FilterLine fields={filterFields} filters={columnFilters.filters} lang={lang} dropped={droppedNote.dropped} onChange={droppedNote.change} onClear={() => { columnFilters.clear(); droppedNote.reset(); }} limit={columnFilters.limit} check={p.urlState?.validate} /></div>;
   const resultCount = <span ref={countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && 'ml-auto')}>{!shown || (loading && outOfRange) ? t('loading')
         : !success ? '—'
@@ -705,13 +623,19 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
     {p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
     {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels retain two bands. */}
-    <ColumnsPopover table={table} columns={p.columns} sourceColumns={source.columns} columnGroups={p.columnGroups} declaredGroups={props.columnGroups}
-      editableColumnGroups={p.editableColumnGroups} editGroups={editGroups} groupEditor={groupEditor} paths={paths}
-      pinnedIds={pinnedIds} orderedIds={orderedIds} hasSavedOrder={preferences.order.length > 0} onColumnOrderChange={onColumnOrderChange}
-      resetPreferences={resetPreferences} columnPrefsId={columnPrefsId} open={overlayOpen.columns}
-      onOpenChange={open => setOverlayOpen(o => ({ ...o, columns: open }))} columnsIn={columnsIn} moreMenu={moreMenu} moreButton={moreButton}
-      columnsOutside={columnsOutside} renderToolbar={columnsPopover => !p.pageOwnedToolbar && (
-      <div ref={toolbar.ref} data-table-toolbar className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', embedded ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}>
+    <TableToolbar visible={!p.pageOwnedToolbar} toolbarRef={toolbar.ref} className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', embedded ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}
+      summary={mergeToolbar && resultLine} merged={mergeToolbar} controlsRef={canMerge ? toolbarControls.ref : undefined}
+      overflow={overflow} groupColumns={groupColumns} groupBy={groupBy} changeGroup={changeGroup}
+      tableSize={tableSize} setTableSize={setTableSize}
+      columns={{
+        table, columns: p.columns, sourceColumns: source.columns, columnGroups: p.columnGroups, declaredGroups: props.columnGroups,
+        editableColumnGroups: p.editableColumnGroups, editGroups, groupEditor, paths, pinnedIds, orderedIds,
+        hasSavedOrder: preferences.order.length > 0, onColumnOrderChange, resetPreferences, columnPrefsId,
+        open: overlayOpen.columns, onOpenChange: open => setOverlayOpen(o => ({ ...o, columns: open })),
+      }}
+      canExport={canExport} exporting={exporting} copying={copying} exportNote={exportNote} copyNote={copyNote}
+      selectedCount={selectedCount} copySelectionCount={selectedIds.length} allSelected={!!selectionState.all} filteredCount={filteredCount}
+      runExport={runExport} runCopy={runCopy} onExportOpenChange={open => setOverlayOpen(o => ({ ...o, export: open }))}>
       {/* With page controls the merged left group wraps: the filters (basis 320) drop under the controls instead of shrinking to nothing. */}
       <div className={cn('flex min-w-0 flex-1 items-center gap-2', mergeToolbar && (p.pageControls || hasLead) && 'flex-wrap', mergeToolbar && (leftBasis !== null ? 'basis-(--ap-table-left-basis)' : filterFields.length > 0 ? 'basis-80' : !p.pageControls && !hasLead && 'sr-only'))}
         style={leftBasis === null ? undefined : { '--ap-table-left-basis': `${leftBasis}px` } as CSSProperties}>
@@ -726,12 +650,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
         {p.pageControls && <div ref={pageControls.ref} data-table-page-controls className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{p.pageControls}</div>}
         {mergeToolbar && filterLine}
       </div>
-      <div className={cn('flex items-center gap-2', mergeToolbar ? 'ml-auto min-w-0 max-w-full flex-wrap justify-end' : 'shrink-0')}>
-        {mergeToolbar && resultLine}
-        {canMerge ? <div ref={toolbarControls.ref} data-table-controls className="flex shrink-0 items-center gap-2">{toolbarActions(columnsPopover)}</div> : toolbarActions(columnsPopover)}
-      </div>
-    </div>
-      )} />
+    </TableToolbar>
 
     {!p.pageOwnedToolbar && !mergeToolbar && resultLine}
 

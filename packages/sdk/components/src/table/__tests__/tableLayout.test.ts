@@ -12,10 +12,10 @@ it('reserves the count and trust widths before merging the filter band', () => {
 it('compacts on a wide viewport when the compact edge reveals a whole column', () => {
   const widths = {
     viewport: 900, selection: 60, leftPinned: 108, data: 1070,
-    center: () => [{ leafWidths: [542] }, { leafWidths: [40, 100], clipWidth: 160 }, { leafWidths: [200] }],
+    center: () => [{ leafWidths: [522] }, { leafWidths: [60, 100], clipWidth: 180 }, { leafWidths: [200] }],
   };
   expect(actionColumnMode(widths)).toEqual({ compact: true, pinned: true, width: 72 });
-  const clipped = () => [{ leafWidths: [542] }, { leafWidths: [60, 100], clipWidth: 40 }, { leafWidths: [320] }];
+  const clipped = () => [{ leafWidths: [522] }, { leafWidths: [80, 100], clipWidth: 60 }, { leafWidths: [320] }];
   expect(actionColumnMode({ ...widths, center: clipped })).toEqual({ compact: false, pinned: true, width: 128 });
   expect(actionColumnMode({ ...widths, viewport: 328 })).toEqual({ compact: true, pinned: true, width: 72 });
   expect(actionColumnMode({ ...widths, viewport: 299 })).toEqual({ compact: false, pinned: false, width: 128 });

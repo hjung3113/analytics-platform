@@ -205,6 +205,36 @@ describe('PlatformDataTable row copy (#174) — button', () => {
     expect(content?.className).toContain('text-xs');
     expect(content?.className).not.toContain('shadow-none');
   });
+
+  it('keeps the copy tooltip open when the button moves into overflow and back without a close event', async () => {
+    let resizeToolbar: (width: number) => void = () => { throw new Error('Toolbar was not observed'); };
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (!target.hasAttribute('data-table-toolbar')) return;
+        resizeToolbar = width => this.callback([
+          { target, contentRect: { width, height: 56 } } as ResizeObserverEntry,
+        ], this);
+        resizeToolbar(640);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    render(<Harness />);
+    await ready();
+    act(() => { copyButton().focus(); });
+    const help = (await screen.findByRole('tooltip')).textContent;
+
+    // Resizing removes the focused trigger without dispatching a blur or pointer-leave event.
+    act(() => resizeToolbar(639));
+    expect(screen.queryByRole('button', { name: /복사$/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '더보기' })).toBeInTheDocument();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    act(() => resizeToolbar(640));
+    expect(copyButton()).toBeInTheDocument();
+    expect(screen.getByRole('tooltip').textContent).toBe(help);
+  });
 });
 
 describe('PlatformDataTable row copy (#174) — secure context', () => {
