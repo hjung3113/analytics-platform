@@ -8,7 +8,7 @@ import { PlatformProvider, usePlatform, useRecentLinks } from '../../platform/pl
 import { LentPanelQueryContext } from '../../query/lent-panel-context';
 import { useQueryDraft } from '../../query/query-draft';
 import { useMenuFetch, useMenuQuery, type MenuFetch } from '../../query/query';
-import { memoryStorage, settleQueries, testAdapter, testMenu, testSession, testSpace } from '../../testing';
+import { memoryStorage, settleQueries, testAdapter, testMenu, testScreen, testSession, testSpace } from '../../testing';
 import { at } from '../../test-support';
 import { LentPanel, useLentPanel, registerLentPanel, type LentPanelProps } from '../LentPanel';
 import { createRegistry } from '../registry';
@@ -32,7 +32,7 @@ const receiver = testMenu({
   }],
 });
 const owner = testMenu({
-  id: 'source', path: '/source', primary: false, permission: owning, requiresScope: true, context, pageKeys: ['level'],
+  id: 'source', path: '/source', primary: false, permission: owning, requiresScope: true, context, pageKeys: ['level'], component: testScreen,
   panels: [{
     id: 'summary', title: { ko: '요약', en: 'Summary' }, queryInputs: { page: [{ key: 'level', required: true }] },
     displayInputs: {}, outputs: [], grain: 'dailyStat', endpoints: [spec],

@@ -10,7 +10,7 @@ import { useAnalysisSelectionChips, useAnalysisSelectionInputs } from '../../con
 import { createBasePathLocation } from '../../context/location';
 import { NAVIGATION_URL_MAX_LENGTH } from '../../context/shareLink';
 import { writeSpaceLast } from '../preferences';
-import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { memoryStorage, noContext, testAdapter, testScreen, testSession, testSpace } from '../../testing';
 import { at } from '../../test-support';
 import { carrySetId, groupId, spaceId, type Permission, menuPermission, type Session, type SpaceDef } from '@ap/contracts';
 
@@ -614,7 +614,7 @@ describe('kernel entries start clean even inside a carry set (#1099b)', () => {
       { id: groupId('left'), label: { ko: '왼쪽', en: 'Left' }, icon: House, space: spaceId('left') },
       { id: groupId('gated'), label: { ko: '잠김', en: 'Gated' }, icon: House, space: spaceId('gated') }],
     menus: [...registry.menus,
-      member('l1', 'left', '/l/one', { primary: true }), member('l2', 'left', '/l/two'),
+      member('l1', 'left', '/l/one', { primary: true, component: testScreen }), member('l2', 'left', '/l/two', { component: testScreen }),
       member('q1', 'gated', '/q/one', { primary: true, permission: 'console:access' }), member('q2', 'gated', '/q/two'),
       member('g1', 'overview', '/g/one', { primary: true }),
     ],

@@ -3,7 +3,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
-import { PlatformProvider, useHostPlatform, useRecentVisits, type HostPlatform, type Recent } from '../platform';
+import { PlatformProvider, useHostPlatform, useRecentLinks, useRecentVisits, type HostPlatform, type Recent } from '../platform';
 import { createRegistry } from '../../registry/registry';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace, testScreen } from '../../testing';
 
@@ -18,12 +18,20 @@ const entry = (id: string, path: string, over: object = {}) => ({
 const registry = createRegistry({
   spaces: [testSpace({ id: spaceId('mars'), homeMenuId: 'built' })],
   groups: [{ id: groupId('equipment'), label: { ko: '그룹', en: 'Group' }, icon: House, space: spaceId('mars') }],
-  menus: [entry('built', '/built', { primary: true, component: testScreen }), entry('planned', '/planned')],
+  menus: [entry('built', '/built', { primary: true, component: testScreen }), entry('planned', '/planned'), entry('hidden', '/hidden', { component: testScreen, navHidden: true })],
 });
 
 let host: HostPlatform;
 let visits: readonly Recent[];
-function Consumer() { host = useHostPlatform(); visits = useRecentVisits(); return null; }
+let links: readonly { menu: { id: string }; href: string }[];
+function Consumer() {
+  host = useHostPlatform();
+  visits = useRecentVisits();
+  links = useRecentLinks();
+  return null;
+}
+const viewer = testSession(['platform:view']);
+const mount = () => render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => viewer })} registry={registry}><Consumer /></PlatformProvider></I18nProvider>);
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
@@ -42,5 +50,43 @@ describe('planned menus leave no trace (#1944)', () => {
     expect(visits.map(v => v.menuId)).toEqual(['built']);
     expect(host.spaceResume(spaceId('mars'))?.menuId).toBe('built');
     expect(host.spaceEntry(spaceId('mars'))).toMatchObject({ menuId: 'built', resumed: true });
+  });
+
+});
+
+// #3689: a hidden (`navHidden`) or screenless menu that an older build stored stays in storage and opens by direct address, but is not offered again.
+describe('stored references to hidden menus (#3689)', () => {
+  it('keeps a navHidden menu out of the favorites handed to consumers and leaves the stored list alone', async () => {
+    const key = 'platform:favorites:u1';
+    localStorage.setItem(key, JSON.stringify(['hidden', 'built', 'retired-unknown']));
+    mount();
+    expect(host.favorites).toEqual(['built', 'retired-unknown']);
+    await act(async () => { host.toggleFavorite('built'); });
+    expect(host.favorites).toEqual(['retired-unknown']);
+    expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual(['hidden', 'retired-unknown']);
+  });
+
+  it('does not resolve a stored recent visit of a menu without a screen', () => {
+    localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'planned', url: '/planned?v=1', at: 3 }, { menuId: 'built', url: '/built', at: 2 }]));
+    mount();
+    expect(links.map(l => l.menu.id)).toEqual(['built']);
+    expect(visits.map(v => v.menuId)).toContain('planned');
+    expect(host.recentHref({ menuId: 'planned', url: '/planned?v=1' })).toBeNull();
+  });
+
+  it('keeps a stored recent visit of a navHidden detail menu that has a screen', () => {
+    localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'hidden', url: '/hidden?v=1', at: 3 }]));
+    mount();
+    expect(links.filter(l => l.menu.id !== 'built').map(l => l.menu.id)).toEqual(['hidden']);
+    expect(links[0]?.href).toContain('v=1');
+  });
+
+  it('does not resume a stored space-last address of a menu without a screen and enters by the default menu', () => {
+    window.history.replaceState(null, '', '/');
+    sessionStorage.setItem('platform:space-last:u1', JSON.stringify({ mars: '/planned?v=1' }));
+    mount();
+    expect(host.spaceResume(spaceId('mars'))).toBeNull();
+    expect(host.spaceEntry(spaceId('mars'))).toMatchObject({ menuId: 'built', resumed: false });
+    expect(host.canOpen('planned')).toBe(true);
   });
 });
