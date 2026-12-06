@@ -208,7 +208,11 @@ it('does not schedule a drag refresh when an unrelated node is added outside the
   await frames.settle();
   frames.request.mockClear();
 
-  await act(async () => { container.append(document.createElement('div')); });
+  // jsdom delivers the mutation records of this append on the next tick, before any timer turn. Only that delivery belongs to the frame
+  // count: an awaited `act` here also lets timers run, and Dockview drops its tab header's `dv-scrollable-resizing` class 500 ms after a
+  // resize — a real geometry change the drag rightly refreshes on, which landed in this window under load (#3620).
+  act(() => { container.append(document.createElement('div')); });
+  await Promise.resolve();
 
   // Nothing is pending after settle, so a request here would show up instead of folding into an earlier frame.
   expect(frames.request).not.toHaveBeenCalled();
