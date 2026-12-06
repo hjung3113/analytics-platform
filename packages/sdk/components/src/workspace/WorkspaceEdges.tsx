@@ -1,9 +1,15 @@
-import { useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Button, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Button, buttonVariants, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import type { PanelEdge } from '../dock/schema';
 
 export type WorkspaceEdgeItem = { id: string; title: string; summary: string; icon?: LucideIcon };
+
+const TOP_ROW_SPACING = 'gap-1 px-1.5';
+const TOP_CHIP = 'max-w-80 min-w-0 shrink-0';
+const TOP_LABEL = 't-card-title truncate break-keep';
+// Clear the 36–40px dock header plus the seam between it and the chip row.
+const TOP_TOOLTIP_OFFSET = 48;
 
 /** One tab stop per toolbar; arrow keys change focus, Enter/Space open a non-modal peek. */
 export function WorkspaceEdges({ edge, items, label, peekId, onPeek, style }: {
@@ -11,9 +17,30 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, style }: {
   edge: PanelEdge; items: WorkspaceEdgeItem[]; label: string; peekId: string | null; onPeek: (id: string, trigger: HTMLElement) => void;
 }) {
   const [focused, setFocused] = useState<string | null>(null);
+  const [compact, setCompact] = useState(false);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const probe = useRef<HTMLDivElement>(null);
+  const hasTop = edge === 'top' && items.length > 0;
+  useLayoutEffect(() => {
+    const available = toolbar.current;
+    const labelled = probe.current;
+    if (!hasTop || !available || !labelled) return;
+    const measure = () => {
+      const { width } = available.getBoundingClientRect();
+      setCompact(width > 0 && labelled.getBoundingClientRect().width > width);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(available);
+    observer.observe(labelled);
+    return () => { observer.disconnect(); };
+  }, [hasTop]);
+
   if (items.length === 0) return null;
   const selected = items.some(item => item.id === focused) ? focused : items[0]!.id;
   const vertical = edge === 'left';
+  const iconOnly = vertical || compact;
+  const entries = items.map(item => ({ ...item, text: item.summary ? `${item.title} · ${item.summary}` : item.title }));
   const keydown = (event: KeyboardEvent<HTMLDivElement>) => {
     const previous = vertical ? 'ArrowUp' : 'ArrowLeft';
     const next = vertical ? 'ArrowDown' : 'ArrowRight';
@@ -27,20 +54,36 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, style }: {
     Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-workspace-edge-panel]')).find(button => button.dataset.workspaceEdgePanel === id)?.focus();
     event.preventDefault(); event.stopPropagation();
   };
-  return <TooltipProvider delayDuration={200}><div role="toolbar" aria-label={label} aria-orientation={vertical ? 'vertical' : 'horizontal'} data-workspace-edge={edge} style={style}
-    className={vertical ? 'col-start-1 flex w-(--workspace-rail-width) shrink-0 flex-col items-center gap-1 border-r border-border-subtle py-1' : 'ms-(--workspace-strip-start) me-(--workspace-strip-end) flex min-w-0 shrink-0 gap-1 overflow-x-auto border-b border-border-subtle p-1'} onKeyDown={keydown}>
-    {items.map(item => {
+  return <TooltipProvider delayDuration={200}><div ref={toolbar} role="toolbar" aria-label={label} aria-orientation={vertical ? 'vertical' : 'horizontal'} data-workspace-edge={edge} style={style}
+    className={vertical ? 'col-start-1 flex w-(--workspace-rail-width) shrink-0 flex-col items-center gap-1 border-r border-border-subtle py-1'
+      : cn('relative flex min-w-0 shrink-0 items-center overflow-x-auto rounded-t-card border-b border-border-subtle bg-surface-card', TOP_ROW_SPACING)} onKeyDown={keydown}>
+    {hasTop && <div aria-hidden="true" className="pointer-events-none invisible absolute inset-0 overflow-hidden">
+      {/* Keep a full-width sample laid out even when the visible buttons are already icon-only. */}
+      <div ref={probe} data-workspace-edge-measure className={cn('flex w-max', TOP_ROW_SPACING)}>
+        {entries.map(item => <span key={item.id} className={cn(buttonVariants({ variant: 'toggle', size: 'toolbar' }), TOP_CHIP)}>
+          <span className="size-4 shrink-0" /><span className={TOP_LABEL}>{item.text}</span>
+        </span>)}
+      </div>
+    </div>}
+    {entries.map(item => {
       const Icon = item.icon;
-      const text = item.summary ? `${item.title} · ${item.summary}` : item.title;
       const open = peekId === item.id;
-      const symbol = Icon ? <Icon className="size-4" aria-hidden /> : <span aria-hidden>{Array.from(item.title)[0]}</span>;
-      const button = <Button type="button" variant="ghost" size={vertical ? 'icon-sm' : 'toolbar'}
-        className={vertical ? 'shrink-0' : 'max-w-80 min-w-0 shrink-0'}
-        data-workspace-edge-panel={item.id} aria-label={text} title={vertical ? undefined : text} aria-expanded={open} aria-pressed={open}
-        tabIndex={selected === item.id ? 0 : -1} onFocus={() => { setFocused(item.id); }} onClick={event => { onPeek(item.id, event.currentTarget); }}>
-        {vertical ? symbol : <span className="truncate">{text}</span>}
-      </Button>;
-      return vertical ? <Tooltip key={item.id}><TooltipTrigger asChild>{button}</TooltipTrigger><TooltipContent side="right">{item.title}</TooltipContent></Tooltip> : <span key={item.id} className={cn('flex min-w-0 border-b-2', open ? 'border-accent-primary' : 'border-transparent')}>{button}</span>;
+      const symbolClass = vertical ? 'size-4' : 'flex size-4 shrink-0 items-center justify-center';
+      const symbol = Icon ? <Icon className={symbolClass} aria-hidden /> : <span className={vertical ? undefined : symbolClass} aria-hidden>{Array.from(item.title)[0]}</span>;
+      return <Tooltip key={item.id}>
+        <TooltipTrigger asChild>
+          <Button type="button" variant={vertical ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
+            className={vertical ? 'shrink-0' : TOP_CHIP}
+            data-workspace-edge-panel={item.id} aria-label={item.text} title={iconOnly ? undefined : item.text} aria-expanded={open} aria-pressed={open}
+            tabIndex={selected === item.id ? 0 : -1} onFocus={() => { setFocused(item.id); }} onClick={event => { onPeek(item.id, event.currentTarget); }}>
+            {symbol}
+            {!iconOnly && <span className={TOP_LABEL}>{item.text}</span>}
+          </Button>
+        </TooltipTrigger>
+        {iconOnly && <TooltipContent side={vertical ? 'right' : 'bottom'} align={vertical ? undefined : 'start'} sideOffset={vertical ? undefined : TOP_TOOLTIP_OFFSET} portal={!vertical}>
+          {vertical ? item.title : item.text}
+        </TooltipContent>}
+      </Tooltip>;
     })}
   </div></TooltipProvider>;
 }

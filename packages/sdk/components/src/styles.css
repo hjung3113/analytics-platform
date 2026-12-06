@@ -1,6 +1,24 @@
 /* Tailwind scans this package's components (they live outside the consuming app's root). Import after @ap/ui/styles.css. */
 @source "./";
 
+[data-workspace-edge="top"] {
+  --dv-tabs-and-actions-container-height: var(--spacing-36);
+  height: var(--dv-tabs-and-actions-container-height);
+  /* Keep the chip row at tab height even if all icon buttons need to scroll. */
+  scrollbar-width: none;
+}
+
+/* Match dock tabs' inset focus outline so the scrolling row cannot clip it. */
+[data-workspace-edge="top"] > [data-workspace-edge-panel]:focus-visible {
+  outline: 2px solid rgb(var(--focus-ring));
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+[data-workspace-edge="top"] > [data-workspace-edge-panel][aria-pressed="true"] {
+  box-shadow: inset 0 -2px 0 rgb(var(--accent-primary));
+}
+
 /* QueryView inherits its frame from the nearest painted surface. Chart spacing utilities take precedence. */
 @layer components {
   .ap-query-view-loading {
