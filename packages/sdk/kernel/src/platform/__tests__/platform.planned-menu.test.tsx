@@ -78,7 +78,9 @@ describe('stored references to hidden menus (#3689)', () => {
     localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'hidden', url: '/hidden?v=1', at: 3 }]));
     mount();
     expect(links.filter(l => l.menu.id !== 'built').map(l => l.menu.id)).toEqual(['hidden']);
-    expect(links[0]?.href).toContain('v=1');
+    const hiddenLink = links.find(l => l.menu.id === 'hidden');
+    expect(hiddenLink?.href).toContain('/hidden');
+    expect(hiddenLink?.href).toContain('v=1');
   });
 
   it('does not resume a stored space-last address of a menu without a screen and enters by the default menu', () => {
