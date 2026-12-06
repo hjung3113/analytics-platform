@@ -26,6 +26,19 @@ projects.push({ ...structuredClone(projects[0]!), id: fixtureId(102), modelId: f
 /** A second completed request exercises independent opinion reads with neutral synthetic values. */
 export const OPINION_REQUEST_ID = fixtureId(1778301), OPINION_ATTEMPT_ID = fixtureId(1778401);
 requests.push({ ...structuredClone(requests[0]!), id: OPINION_REQUEST_ID, createdAt: '2026-11-07T00:35:00Z', endedAt: '2026-11-07T00:35:00Z', latestVerdict: 'fail', attempts: [{ ...structuredClone(requests[0]!.attempts[0]!), id: OPINION_ATTEMPT_ID, verdict: 'fail', opinionCount: 7, endedAt: '2026-11-07T00:35:00Z', counts: { ERROR: 1, PASS: 3, FAIL: 1 }, requiredUnchecked: 1, ruleCount: 5 }] });
+/** The Rounds the log-cross defect queue's mock rows open (#3481): VF-007 and VF-009 sit on MODEL-B's project, VF-012 on CMP-120's cancelled one. */
+export const DEFECT_QUEUE_TARGETS = [
+  { projectId: fixtureId(3411), roundId: fixtureId(3421), requestId: fixtureId(3431), attemptId: fixtureId(3441), seq: 1, status: 'open' },
+  { projectId: fixtureId(102), roundId: fixtureId(3422), requestId: fixtureId(3432), attemptId: fixtureId(3442), seq: 2, status: 'closed' },
+  { projectId: fixtureId(3411), roundId: fixtureId(3429), requestId: fixtureId(3439), attemptId: fixtureId(3449), seq: 1, status: 'closed' },
+] as const;
+const MODEL_B_ID = fixtureId(3427);
+projects.push({ ...structuredClone(projects[0]!), id: fixtureId(3411), modelId: MODEL_B_ID, model: { code: 'MODEL-B', name: '모델 B', vendorName: '한빛설비' }, softwareId: fixtureId(3401), softwareLabel: '3.1.0', openRound: { id: fixtureId(3421), seq: 1 } });
+for (const target of DEFECT_QUEUE_TARGETS) {
+  const project = projects.find(p => p.id === target.projectId)!;
+  rounds.push({ ...structuredClone(rounds[0]!), id: target.roundId, projectId: target.projectId, seq: target.seq, status: target.status, stage: project.stage, gateDecisions: [] });
+  requests.push({ ...structuredClone(requests[0]!), id: target.requestId, roundId: target.roundId, projectId: target.projectId, modelId: project.modelId, modelCode: project.model?.code ?? '', softwareLabel: project.softwareLabel ?? null, roundSeq: target.seq, attempts: [{ ...structuredClone(requests[0]!.attempts[0]!), id: target.attemptId }] });
+}
 const initial = structuredClone({ models, projects, rounds, requests, rules, events });
 export function resetLifecycle() { models.splice(0, models.length, ...structuredClone(initial.models)); projects.splice(0, projects.length, ...structuredClone(initial.projects)); rounds.splice(0, rounds.length, ...structuredClone(initial.rounds)); requests.splice(0, requests.length, ...structuredClone(initial.requests)); rules.splice(0, rules.length, ...structuredClone(initial.rules)); events.splice(0, events.length, ...structuredClone(initial.events)); }
 
