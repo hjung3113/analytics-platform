@@ -338,6 +338,27 @@ describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid mod
   });
 });
 
+describe('A rowPitch update draws its bars at once (main-fix after #3696: a second click right after a selection must hit them)', () => {
+  const ROWS = ['R1', 'R2'];
+  const bars: ChartSeries[] = [
+    { id: 'a', name: 'A', unit: 's', color: 'accent-primary', kind: 'bar', points: ROWS.map(x => [x, 100] as [string, number]) },
+  ];
+  const rowPitchOption = () => frameOption(bars, { xType: 'category', horizontal: true, categories: ROWS, stacked: true, rowPitch: 26 });
+
+  it('has no entry animation after an update, which empties the series and so draws every bar again', () => {
+    const { updated } = applyAndCompare(rowPitchOption(), rowPitchOption());
+    expect(updated.renderToSVGString()).not.toContain('@keyframes');
+  });
+
+  it('keeps the entry animation of a chart without rowPitch', () => {
+    expect(frameOption(bars, { xType: 'category', horizontal: true, categories: ROWS }).animationDuration).toBe(120);
+    expect(rowPitchOption().animationDuration).toBe(0);
+    const plain = createChart();
+    applyOption(plain, null, frameOption(bars, { xType: 'category', horizontal: true, categories: ROWS }), defaultCtx());
+    expect(plain.renderToSVGString()).toContain('@keyframes');
+  });
+});
+
 describe('Guards — pass without false fresh/rebuild triggers (E5, N1, C2 id:null, I3/I5, §4.2 deep-shape stability)', () => {
   it('E5: explicit max: undefined on a retained id’d xAxis clears max without fresh', () => {
     const first = baseOption({

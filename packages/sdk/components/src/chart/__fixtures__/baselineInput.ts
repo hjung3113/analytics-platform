@@ -25,10 +25,11 @@ export const baselineInput = (extra: BaselineOverrides = {}): ChartOptionInput =
 }) as ChartOptionInput;
 };
 
-/** Ignore the historical min/max chip room, labels and outline pattern when comparing to the baseline. */
+/** Ignore the historical min/max chip room, labels and outline pattern, and the entry animation a rowPitch chart no longer has, when comparing to the baseline. */
 export function legacyBaselineShape(option: unknown): unknown {
-  const shape = JSON.parse(JSON.stringify(option)) as { grid: { right?: number }; series: { type: string; data: unknown[] }[] };
+  const shape = JSON.parse(JSON.stringify(option)) as { animationDuration?: number; grid: { right?: number }; series: { type: string; data: unknown[] }[] };
   delete shape.grid.right;
+  delete shape.animationDuration;
   for (const series of shape.series) {
     if (series.type !== 'bar') continue;
     for (const datum of series.data) {
