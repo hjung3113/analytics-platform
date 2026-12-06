@@ -591,47 +591,14 @@ export async function readWorkspaceVfDefectsPageAndCounts(
       order by ${baseOrderBy}
       limit ${pageLimit}
     ),
-    confirmed_rows as (
-      select
-        i.request_id as "requestId",
-        i.item_id as "itemId",
-        i.item_kind as "itemKind",
-        i.review_kind as "reviewKind",
-        i.review_state as "reviewState",
-        i.claim_digest as "claimDigest",
-        i.membership_digest as "membershipDigest",
-        i.evidence_digest as "evidenceDigest",
-        i.rule_digest as "ruleDigest",
-        i.verdict_revision as "verdictRevision",
-        d.decision_id as "decisionId",
-        d.decision_version as "decisionVersion",
-        d.decision_digest as "decisionDigest",
-        d.verdict_revision as "decisionVerdictRevision",
-        d.choice as "choice",
-        d.reason as "reason",
-        d.actor_id as "actorId",
-        d.recorded_at as "recordedAt",
-        d.snapshot_digest as "decisionSnapshotDigest",
-        d.claim_digest as "decisionClaimDigest",
-        d.membership_digest as "decisionMembershipDigest",
-        d.evidence_digest as "decisionEvidenceDigest",
-        d.rule_digest as "decisionRuleDigest",
-        a.display_name as "displayName"
-      from confirmed_keys k
-      join log_lifecycle.vf_review_item i
-        on i.workspace_id = ${workspaceId}::uuid
-       and i.request_id = k.request_id
-       and i.verdict_revision = k.verdict_revision
-       and i.item_id = k.item_id
-      join log_lifecycle.vf_item_decision d
-        on d.workspace_id = ${workspaceId}::uuid
-       and d.decision_id = k.decision_id
-      left join core.actors a
-        on a.workspace_id = d.workspace_id
-       and a.id = d.actor_id
+    page_keys as (
+      select 'confirmed'::text as list_kind, request_id, verdict_revision, item_id, decision_id from confirmed_keys
+      union all
+      select 'reconfirm'::text as list_kind, request_id, verdict_revision, item_id, decision_id from reconfirm_keys
     ),
-    reconfirm_rows as (
+    page_rows as materialized (
       select
+        k.list_kind,
         i.request_id as "requestId",
         i.item_id as "itemId",
         i.item_kind as "itemKind",
@@ -656,7 +623,7 @@ export async function readWorkspaceVfDefectsPageAndCounts(
         d.evidence_digest as "decisionEvidenceDigest",
         d.rule_digest as "decisionRuleDigest",
         a.display_name as "displayName"
-      from reconfirm_keys k
+      from page_keys k
       join log_lifecycle.vf_review_item i
         on i.workspace_id = ${workspaceId}::uuid
        and i.request_id = k.request_id
@@ -684,8 +651,8 @@ export async function readWorkspaceVfDefectsPageAndCounts(
         and ${modelPredicate}
     )
     select
-      coalesce((select jsonb_agg(to_jsonb(r) order by ${aggOrderBy}) from confirmed_rows r), '[]'::jsonb) as confirmed_rows,
-      coalesce((select jsonb_agg(to_jsonb(r) order by ${aggOrderBy}) from reconfirm_rows r), '[]'::jsonb) as reconfirm_rows,
+      coalesce((select jsonb_agg(to_jsonb(r) - 'list_kind' order by ${aggOrderBy}) from page_rows r where r.list_kind = 'confirmed'), '[]'::jsonb) as confirmed_rows,
+      coalesce((select jsonb_agg(to_jsonb(r) - 'list_kind' order by ${aggOrderBy}) from page_rows r where r.list_kind = 'reconfirm'), '[]'::jsonb) as reconfirm_rows,
       coalesce((select jsonb_agg(to_jsonb(m)) from model_counts m), '[]'::jsonb) as model_counts,
       (select total from reconfirm_agg) as reconfirm_total,
       (select closed_total from reconfirm_agg) as closed_total

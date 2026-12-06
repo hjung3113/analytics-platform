@@ -17,6 +17,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
+import { grantCapability } from '../../../test-support/permissions-fixtures.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import type { QueryAnswer } from '../../menu-dispatch/query.js';
 import { sameVfReviewBinding } from '../domain/vf-followup.js';
@@ -142,7 +143,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
     const bootstrap = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie } });
     expect(bootstrap.statusCode, bootstrap.body).toBe(200);
     reviewer = { id, headers: { cookie, 'x-csrf-token': bootstrap.json<{ csrfToken: string }>().csrfToken } };
-    await sql("insert into permission.permission_grants (workspace_id, actor_id, capability, granted_by_actor_id) values ($1,$2,'lifecycle.item.decide',$2)", [workspaceId, id]);
+    await grantCapability(migrate, workspaceId, id, 'lifecycle.item.decide', null, id);
     const { rows } = await sql('insert into knowledge.vendor (workspace_id, code, code_key, name, created_by, updated_by) values ($1,$2,$3,$2,$4,$4) returning id', [workspaceId, tag, toCodeKey(tag), id]);
     vendorId = defined(rows[0]).id as string;
   }, 60_000);
@@ -466,6 +467,294 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
         expect(actual.get(`${snap.verdictRevision}:${item.itemId}`), `${snap.verdictRevision}:${item.itemId}`).toBe(expected);
       }
     }
+  });
+
+  it('stores identical millisecond-precision waiting_since across publish, platform_app rollback trigger, and backfill', async () => {
+    const fixture = [
+      {
+        verdictRevision: 'p0',
+        snapshotDigest: digestA,
+        recordedAtSql: '2026-11-05T10:00:00.123456Z',
+        items: [
+          makeItem('steady'),
+          makeItem('claim-diff'),
+          makeItem('membership-diff'),
+          makeItem('evidence-diff'),
+          makeItem('rule-diff'),
+          makeItem('hold-break'),
+          makeItem('missing-break'),
+          makeItem('snap-diff'),
+        ],
+      },
+      {
+        // Equal timestamp to p0 (with microseconds), varying four item digests + hold + missing item.
+        verdictRevision: 'p1',
+        snapshotDigest: digestA,
+        recordedAtSql: '2026-11-05T10:00:00.123456Z',
+        items: [
+          makeItem('steady'),
+          makeItem('claim-diff', { claimDigest: digestB }),
+          makeItem('membership-diff', { membershipDigest: digestB }),
+          makeItem('evidence-diff', { evidenceDigest: digestB }),
+          makeItem('rule-diff', { ruleDigest: digestB }),
+          makeItem('hold-break', { reviewState: 'hold' }),
+          // missing-break omitted at p1
+          makeItem('snap-diff'),
+        ],
+      },
+      {
+        // Clock reversal (earlier than p0/p1) with .654999Z to prove truncation rather than rounding.
+        verdictRevision: 'p2',
+        snapshotDigest: digestA,
+        recordedAtSql: '2026-11-02T08:30:00.654999Z',
+        items: [
+          makeItem('steady'),
+          makeItem('claim-diff', { claimDigest: digestB }),
+          makeItem('membership-diff', { membershipDigest: digestA }),
+          makeItem('evidence-diff', { evidenceDigest: digestB }),
+          makeItem('rule-diff', { ruleDigest: digestA }),
+          makeItem('hold-break', { reviewState: 'decidable' }),
+          makeItem('missing-break'),
+          makeItem('snap-diff'),
+        ],
+      },
+      {
+        // Later timestamp with microseconds breaking claim-diff and evidence-diff at distinct time.
+        verdictRevision: 'p3',
+        snapshotDigest: digestA,
+        recordedAtSql: '2026-11-06T09:15:00.987654Z',
+        items: [
+          makeItem('steady'),
+          makeItem('claim-diff', { claimDigest: digestA }),
+          makeItem('membership-diff', { membershipDigest: digestA }),
+          makeItem('evidence-diff', { evidenceDigest: digestA }),
+          makeItem('rule-diff', { ruleDigest: digestA }),
+          makeItem('hold-break', { reviewState: 'decidable' }),
+          makeItem('missing-break'),
+          makeItem('snap-diff'),
+        ],
+      },
+      {
+        // 5th digest (snapshotDigest) change resets items whose item-level digests stayed identical.
+        verdictRevision: 'p4',
+        snapshotDigest: digestC,
+        recordedAtSql: '2026-11-07T11:45:00.321789Z',
+        items: [
+          makeItem('steady'),
+          makeItem('snap-diff'),
+        ],
+      },
+    ] as const;
+
+    const oracleChain = fixture.map(snap => ({
+      verdictRevision: snap.verdictRevision,
+      snapshotDigest: snap.snapshotDigest,
+      recordedAt: new Date(snap.recordedAtSql),
+      items: snap.items,
+    }));
+
+    const tPublish = await createTarget();
+    const tTrigger = await createTarget();
+    const tBackfill = await createTarget();
+
+    const readWaitingSinceMicros = async (requestId: string) => {
+      const { rows } = await sql(
+        `select verdict_revision, item_id,
+                to_char(waiting_since at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as waiting_us
+           from log_lifecycle.vf_review_item
+          where workspace_id = $1 and request_id = $2
+          order by verdict_revision, item_id`,
+        [workspaceId, requestId],
+      );
+      return new Map(rows.map(row => [`${row.verdict_revision}:${row.item_id}`, row.waiting_us as string]));
+    };
+
+    // Path 1: new publish via insertVfReviewSnapshot (running as platform_app).
+    // Inject deterministic microsecond/reversed recorded_at values via a scoped test trigger on vf_review_snapshot.
+    await sql(`
+      create or replace function log_lifecycle._test_vf_snap_ts_3698() returns trigger language plpgsql as $$
+      declare override_ts text;
+      begin
+        override_ts := nullif(current_setting('app.test_vf_snap_ts', true), '');
+        if override_ts is not null then
+          NEW.recorded_at := override_ts::timestamptz;
+        end if;
+        return NEW;
+      end $$;
+      drop trigger if exists _test_vf_snap_ts_3698 on log_lifecycle.vf_review_snapshot;
+      create trigger _test_vf_snap_ts_3698
+        before insert on log_lifecycle.vf_review_snapshot
+        for each row execute function log_lifecycle._test_vf_snap_ts_3698();
+    `);
+    try {
+      let predecessor: string | undefined;
+      for (const snap of fixture) {
+        const followupId = predecessor ? await createRemergeFollowup(tPublish, predecessor) : undefined;
+        await runtime.db.transaction(async tx => {
+          await tx.execute(drizzleSql`select set_config('app.test_vf_snap_ts', ${snap.recordedAtSql}, true)`);
+          await insertVfReviewSnapshot(
+            tx,
+            {
+              workspaceId, requestId: tPublish.requestId, attemptId: tPublish.attemptId,
+              ...(predecessor && followupId ? { predecessorVerdictRevision: predecessor, followupId } : {}),
+            },
+            { schemaVersion: 1, verdictRevision: snap.verdictRevision, snapshotDigest: snap.snapshotDigest, items: [...snap.items] },
+            digestA,
+          );
+        });
+        predecessor = snap.verdictRevision;
+      }
+    } finally {
+      await sql('drop trigger if exists _test_vf_snap_ts_3698 on log_lifecycle.vf_review_snapshot');
+      await sql('drop function if exists log_lifecycle._test_vf_snap_ts_3698()');
+    }
+
+    // Path 2: rollback writer = column-omitting INSERT as platform_app (triggers vf_review_item_set_waiting_since).
+    {
+      let predecessor: string | undefined;
+      for (const snap of fixture) {
+        const followupId = predecessor ? await createRemergeFollowup(tTrigger, predecessor) : undefined;
+        await runtime.db.transaction(async tx => {
+          await tx.execute(drizzleSql`
+            insert into log_lifecycle.vf_review_snapshot
+              (workspace_id, request_id, attempt_id, verdict_revision, snapshot_digest, payload_digest, item_count, predecessor_verdict_revision, followup_id, recorded_at)
+            values (
+              ${workspaceId}::uuid, ${tTrigger.requestId}::uuid, ${tTrigger.attemptId}::uuid,
+              ${snap.verdictRevision}, ${snap.snapshotDigest}, ${digestA}, ${snap.items.length},
+              ${predecessor ?? null}, ${followupId ?? null}::uuid, ${snap.recordedAtSql}::timestamptz
+            )
+          `);
+          for (const [ordinal, item] of snap.items.entries()) {
+            await tx.execute(drizzleSql`
+              insert into log_lifecycle.vf_review_item
+                (workspace_id, request_id, verdict_revision, item_id, ordinal, item_kind, review_kind, review_state,
+                 hold_reason_code, candidate_reason_code, check_ids, member_count,
+                 claim_digest, membership_digest, evidence_digest, rule_digest,
+                 content_ref, members_ref, evidence_refs)
+              values (
+                ${workspaceId}::uuid, ${tTrigger.requestId}::uuid, ${snap.verdictRevision}, ${item.itemId}, ${ordinal},
+                ${item.itemKind}, ${item.reviewKind}, ${item.reviewState},
+                ${item.holdReasonCode ?? null}, ${item.candidateReasonCode ?? null}, ${drizzleSql.param(item.checkIds)}::text[], ${item.memberCount},
+                ${item.claimDigest}, ${item.membershipDigest}, ${item.evidenceDigest}, ${item.ruleDigest},
+                ${JSON.stringify(item.contentRef)}::jsonb, ${JSON.stringify(item.membersRef)}::jsonb, ${JSON.stringify(item.evidenceRefs)}::jsonb
+              )
+            `);
+          }
+        });
+        predecessor = snap.verdictRevision;
+      }
+    }
+
+    // Path 3: backfill replayed from 0150_vf_review_item_waiting_since.sql on the same snapshots/items.
+    {
+      let predecessor: string | undefined;
+      for (const snap of fixture) {
+        const followupId = predecessor ? await createRemergeFollowup(tBackfill, predecessor) : undefined;
+        await sql(
+          `insert into log_lifecycle.vf_review_snapshot
+            (workspace_id, request_id, attempt_id, verdict_revision, snapshot_digest, payload_digest, item_count, predecessor_verdict_revision, followup_id, recorded_at)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz)`,
+          [workspaceId, tBackfill.requestId, tBackfill.attemptId, snap.verdictRevision, snap.snapshotDigest, digestA, snap.items.length, predecessor ?? null, followupId ?? null, snap.recordedAtSql],
+        );
+        await migrate.db.insert(vfReviewItems).values(snap.items.map((item, ordinal) => ({
+          ...item, workspaceId, requestId: tBackfill.requestId, verdictRevision: snap.verdictRevision, ordinal,
+        })));
+        predecessor = snap.verdictRevision;
+      }
+      const migrationSql = readFileSync(migrationSqlPath, 'utf8');
+      const statements = migrationSql.split('--> statement-breakpoint').map(part => part.trim()).filter(Boolean);
+      const backfillSql = defined(statements.find(stmt => stmt.startsWith('WITH RECURSIVE chain AS')), 'backfill UPDATE statement');
+      const client = await migrate.pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('alter table log_lifecycle.vf_review_item disable trigger vf_review_item_append_only');
+        await client.query('update log_lifecycle.vf_review_item set waiting_since = null where workspace_id = $1 and request_id = $2', [workspaceId, tBackfill.requestId]);
+        await client.query(backfillSql);
+        await client.query('alter table log_lifecycle.vf_review_item enable trigger vf_review_item_append_only');
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback');
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+
+    const fromPublish = await readWaitingSinceMicros(tPublish.requestId);
+    const fromTrigger = await readWaitingSinceMicros(tTrigger.requestId);
+    const fromBackfill = await readWaitingSinceMicros(tBackfill.requestId);
+
+    const expectedKeysCount = fixture.reduce((sum, snap) => sum + snap.items.length, 0);
+    expect(fromPublish.size).toBe(expectedKeysCount);
+    expect(fromTrigger.size).toBe(expectedKeysCount);
+    expect(fromBackfill.size).toBe(expectedKeysCount);
+
+    for (const [snapIdx, snap] of fixture.entries()) {
+      for (const item of snap.items) {
+        const key = `${snap.verdictRevision}:${item.itemId}`;
+        // Oracle returns JS Date (ms precision); format with 000 microseconds so any leaked µs fails comparison.
+        const expectedMicros = referenceWaitingSince(oracleChain, snapIdx, item.itemId).toISOString().replace('Z', '000Z');
+        const publishVal = defined(fromPublish.get(key), `publish ${key}`);
+        const triggerVal = defined(fromTrigger.get(key), `trigger ${key}`);
+        const backfillVal = defined(fromBackfill.get(key), `backfill ${key}`);
+        expect(publishVal, `publish ${key}`).toBe(expectedMicros);
+        expect(triggerVal, `trigger ${key}`).toBe(publishVal);
+        expect(backfillVal, `backfill ${key}`).toBe(publishVal);
+      }
+    }
+
+    // Also verify trigger's pred_recorded_at fallback truncates microseconds when predecessor waiting_since is NULL.
+    const tNullPred = await createTarget();
+    await sql(
+      `insert into log_lifecycle.vf_review_snapshot
+        (workspace_id, request_id, attempt_id, verdict_revision, snapshot_digest, payload_digest, item_count, recorded_at)
+       values ($1,$2,$3,'np0',$4,$4,1,'2026-11-05T10:00:00.456789Z'::timestamptz)`,
+      [workspaceId, tNullPred.requestId, tNullPred.attemptId, digestA],
+    );
+    await migrate.db.insert(vfReviewItems).values({
+      ...makeItem('null-pred'), workspaceId, requestId: tNullPred.requestId, verdictRevision: 'np0', ordinal: 0,
+    });
+    const nullClient = await migrate.pool.connect();
+    try {
+      await nullClient.query('begin');
+      await nullClient.query('alter table log_lifecycle.vf_review_item disable trigger vf_review_item_append_only');
+      await nullClient.query('update log_lifecycle.vf_review_item set waiting_since = null where workspace_id = $1 and request_id = $2', [workspaceId, tNullPred.requestId]);
+      await nullClient.query('alter table log_lifecycle.vf_review_item enable trigger vf_review_item_append_only');
+      await nullClient.query('commit');
+    } catch (error) {
+      await nullClient.query('rollback');
+      throw error;
+    } finally {
+      nullClient.release();
+    }
+    const npFollowup = await createRemergeFollowup(tNullPred, 'np0');
+    await runtime.db.transaction(async tx => {
+      await tx.execute(drizzleSql`
+        insert into log_lifecycle.vf_review_snapshot
+          (workspace_id, request_id, attempt_id, verdict_revision, snapshot_digest, payload_digest, item_count, predecessor_verdict_revision, followup_id, recorded_at)
+        values (
+          ${workspaceId}::uuid, ${tNullPred.requestId}::uuid, ${tNullPred.attemptId}::uuid,
+          'np1', ${digestA}, ${digestA}, 1, 'np0', ${npFollowup}::uuid, '2026-11-06T10:00:00.999999Z'::timestamptz
+        )
+      `);
+      const npItem = makeItem('null-pred');
+      await tx.execute(drizzleSql`
+        insert into log_lifecycle.vf_review_item
+          (workspace_id, request_id, verdict_revision, item_id, ordinal, item_kind, review_kind, review_state,
+           hold_reason_code, candidate_reason_code, check_ids, member_count,
+           claim_digest, membership_digest, evidence_digest, rule_digest,
+           content_ref, members_ref, evidence_refs)
+        values (
+          ${workspaceId}::uuid, ${tNullPred.requestId}::uuid, 'np1', ${npItem.itemId}, 0,
+          ${npItem.itemKind}, ${npItem.reviewKind}, ${npItem.reviewState},
+          ${null}, ${npItem.candidateReasonCode ?? null}, ${drizzleSql.param(npItem.checkIds)}::text[], ${npItem.memberCount},
+          ${npItem.claimDigest}, ${npItem.membershipDigest}, ${npItem.evidenceDigest}, ${npItem.ruleDigest},
+          ${JSON.stringify(npItem.contentRef)}::jsonb, ${JSON.stringify(npItem.membersRef)}::jsonb, ${JSON.stringify(npItem.evidenceRefs)}::jsonb
+        )
+      `);
+    });
+    const nullPredMicros = await readWaitingSinceMicros(tNullPred.requestId);
+    expect(nullPredMicros.get('np1:null-pred')).toBe('2026-11-05T10:00:00.456000Z');
   });
 
   it('keeps SQL predicates in exact parity with TS deriveVfReviewItem across all state/digest/choice/kind/round cases', async () => {

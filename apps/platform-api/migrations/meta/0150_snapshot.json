@@ -1,5 +1,5 @@
 {
-  "id": "99dd7ae6-5d92-462f-a22c-4236a7b4a81c",
+  "id": "d59e4d92-e6cd-4e8f-83e3-4b4a0f9afdbe",
   "prevId": "de81610d-1650-46e5-8cfd-fd03421b1797",
   "version": "7",
   "dialect": "postgresql",
@@ -26296,42 +26296,7 @@
           "notNull": true
         }
       },
-      "indexes": {
-        "vf_item_decision_confirm_time_idx": {
-          "name": "vf_item_decision_confirm_time_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "date_trunc('milliseconds', \"recorded_at\" at time zone 'UTC') desc",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "request_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "\"item_id\" collate \"C\"",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"log_lifecycle\".\"vf_item_decision\".\"choice\" = 'confirm'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "vf_item_decision_actor_id_actors_id_fk": {
           "name": "vf_item_decision_actor_id_actors_id_fk",

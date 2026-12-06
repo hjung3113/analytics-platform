@@ -58,7 +58,7 @@ computed AS (
     request_id,
     verdict_revision,
     item_id,
-    first_value(recorded_at) OVER (
+    first_value(date_trunc('milliseconds', recorded_at)) OVER (
       PARTITION BY workspace_id, request_id, item_id, run_id
       ORDER BY depth
     ) AS waiting_since
@@ -91,7 +91,7 @@ BEGIN
      AND s.request_id = NEW.request_id
      AND s.verdict_revision = NEW.verdict_revision;
 
-  NEW.waiting_since := curr_recorded_at;
+  NEW.waiting_since := date_trunc('milliseconds', curr_recorded_at);
 
   IF NEW.review_state = 'decidable' AND pred_rev IS NOT NULL THEN
     SELECT ps.snapshot_digest, ps.recorded_at
@@ -102,7 +102,7 @@ BEGIN
        AND ps.verdict_revision = pred_rev;
 
     IF pred_snapshot_digest = curr_snapshot_digest THEN
-      SELECT coalesce(pi.waiting_since, pred_recorded_at)
+      SELECT date_trunc('milliseconds', coalesce(pi.waiting_since, pred_recorded_at))
         INTO pred_waiting_since
         FROM log_lifecycle.vf_review_item pi
        WHERE pi.workspace_id = NEW.workspace_id
@@ -116,7 +116,7 @@ BEGIN
          AND pi.rule_digest = NEW.rule_digest;
 
       IF pred_waiting_since IS NOT NULL THEN
-        NEW.waiting_since := pred_waiting_since;
+        NEW.waiting_since := date_trunc('milliseconds', pred_waiting_since);
       END IF;
     END IF;
   END IF;
@@ -131,8 +131,4 @@ CREATE TRIGGER vf_review_item_set_waiting_since
   WHEN (NEW.waiting_since IS NULL)
   EXECUTE FUNCTION log_lifecycle.vf_review_item_set_waiting_since();
 --> statement-breakpoint
-CREATE INDEX "vf_item_decision_confirm_time_idx" ON "log_lifecycle"."vf_item_decision" USING btree ("workspace_id",date_trunc('milliseconds', "recorded_at" at time zone 'UTC') desc,"request_id","item_id" collate "C") WHERE "log_lifecycle"."vf_item_decision"."choice" = 'confirm';
---> statement-breakpoint
 CREATE INDEX "vf_review_item_waiting_idx" ON "log_lifecycle"."vf_review_item" USING btree ("workspace_id","request_id","verdict_revision",date_trunc('milliseconds', "waiting_since" at time zone 'UTC'),"item_id" collate "C") INCLUDE ("waiting_since","review_state","review_kind","claim_digest","membership_digest","evidence_digest","rule_digest") WHERE "log_lifecycle"."vf_review_item"."review_state" = 'decidable';
---> statement-breakpoint
-CREATE STATISTICS "vf_review_item_snapshot_stats" (dependencies, ndistinct) ON "workspace_id", "request_id", "verdict_revision" FROM "log_lifecycle"."vf_review_item";

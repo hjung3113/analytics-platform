@@ -1015,9 +1015,6 @@ export const vfItemDecisions = logLifecycleSchema.table('vf_item_decision', {
   pk: primaryKey({ name: 'vf_item_decision_pk', columns: [t.workspaceId, t.decisionId] }),
   versionUnique: unique('vf_item_decision_version_uq').on(t.workspaceId, t.requestId, t.itemId, t.decisionVersion),
   pointerTarget: unique('vf_item_decision_pointer_uq').on(t.workspaceId, t.requestId, t.itemId, t.decisionVersion, t.decisionId),
-  confirmTimeIdx: index('vf_item_decision_confirm_time_idx')
-    .on(t.workspaceId, sql`date_trunc('milliseconds', ${t.recordedAt} at time zone 'UTC') desc`, t.requestId, sql`${t.itemId} collate "C"`)
-    .where(sql`${t.choice} = 'confirm'`),
   itemFk: foreignKey({
     name: 'vf_item_decision_item_fk',
     columns: [t.workspaceId, t.requestId, t.verdictRevision, t.itemId],
