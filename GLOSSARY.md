@@ -90,7 +90,7 @@ _Avoid_: 검사 프로파일, validator_profile
 **검증 실행 요청** (`execution_request`) · **시도** (`execution_attempt`) · **lease**:
 검증 실행 요청은 Round(또는 회귀 실행 항목) 하나에 대한 한 번의 실행 의뢰다. 작업자가 요청을 가져가면(claim) 시도가 하나 생기고, 시도는 lease(기한 있는 점유)를 하트비트로 연장한다. lease가 끊기면 요청은 대기로 돌아가 다음 시도가 생긴다.
 _Avoid_: 단독 «Run» — 의미에 따라 시도·검증 실행 요청·회귀 실행으로 쓴다.
-_Avoid_: «검증 요청» — 이 항목의 옛 이름이다. 메뉴·화면 이름은 «검증 실행 요청»로 쓴다.
+_Avoid_: «검증 요청» — 이 항목의 옛 이름이다. 메뉴·화면 이름은 «검증 실행 요청»으로 쓴다.
 
 **실행 시간대**:
 서버가 판단하는, 작업자가 요청을 가져갈 수 있는 시간대(Workspace 설정). `즉시` 요청은 요청자 권한 안에서 시간대 밖에서도 가져가게 한다.
@@ -118,9 +118,9 @@ _Avoid_: 증거(화면 문구), 근거 위치를 첨부와 같은 이름으로 �
 
 #### 검증 설계의 후보 용어 (Candidate)
 
-아래는 [진단 리포트 설계](docs/design/features/log-lifecycle/diagnostic-report-parity.md)·[사람 등록/토론 설계](docs/design/features/log-lifecycle/validation-issues-discussion.md)의 미확정 개념이다. 정본 명칭·화면 문구를 고르는 결정이 아니며 독립 용어 검토와 소유자 확인 전에는 확정 용어로 사용하지 않는다.
+아래는 [진단 리포트 설계](docs/design/features/log-lifecycle/diagnostic-report-parity.md)·[사람 등록/토론 설계](docs/design/features/log-lifecycle/validation-issues-discussion.md)의 미확정 개념이다. 정본 명칭·화면 문구를 고르는 결정이 아니며 독립 용어 검토와 소유자 확인 전에는 확정 용어로 사용하지 않는다. 예외는 **사람 등록 항목** 하나다: 그 한국어 이름만 소유자가 2026-12-07에 정했고, 다른 후보와 이 항목의 남은 설계 질문은 후보 그대로다.
 
-**사람 등록 항목** (ValidationIssue, Candidate):
+**사람 등록 항목** (ValidationIssue, Candidate; 한국어 이름 Decided, 소유자 2026-12-07):
 사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점은 Open이며 Finding·Task·규칙 결과와 다른 객체다.
 
 **IssueOccurrence** · **LinkedEvidence** (Candidate):
