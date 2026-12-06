@@ -569,8 +569,8 @@ describe('VF after-save automation (#3426 part c — moved from part b)', () => 
     await waitFor(() => expect(drawer().getByText('결정을 기록했습니다. 이 시도에서 결정할 항목을 모두 처리했습니다.')).toBeVisible());
     expect(drawer().queryByRole('button', { name: '검토 묶음 적용' })).toBeNull();
     // Standing link in tab only; completion banner must not add a duplicate link (D4).
-    expect(drawer().queryByRole('link', { name: '내 VF 검토 대기로 돌아가기' })).toBeNull();
-    expect(panel().getAllByRole('link', { name: '내 VF 검토 대기로 돌아가기' })).toHaveLength(1);
+    expect(drawer().queryByRole('link', { name: '내 로그 검증 대기로 돌아가기' })).toBeNull();
+    expect(panel().getAllByRole('link', { name: '내 로그 검증 대기로 돌아가기' })).toHaveLength(1);
   });
 
   it('scans paginated pending pages after save to find the next item across cursor pages', async () => {

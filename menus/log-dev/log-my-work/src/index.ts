@@ -1,6 +1,6 @@
 /**
  * @ap/menu-log-my-work — logMyWork group manifests (표준 로그 개발 — 내 작업, #252, ADR-0065).
- * My VF review queue (`log-my-queue`, ADR-0181 decision 7); the planned recent-models menu stays declared and routable but leaves the navigation (#3689).
+ * My log validation queue (`log-my-queue`, ADR-0181 decision 7); the planned recent-models menu stays declared and routable but leaves the navigation (#3689).
  */
 import { lazy } from 'react';
 import { History, Inbox } from 'lucide-react';
@@ -13,7 +13,7 @@ const GROUP = groupId('logMyWork');
 export const manifests: MenuEntry[] = [
   {
     id: 'log-my-queue', primary: true, group: GROUP, label: copy.title,
-    description: { ko: '내가 결정할 수 있는 VF 검토 항목', en: 'VF review items I can decide' },
+    description: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items I can decide' },
     path: '/log/my-queue', icon: Inbox, permission: 'platform:view', requiresScope: false, pageType: 'overview',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
     linkTargets: { optional: ['log-model-round'] },

@@ -1,9 +1,9 @@
-/** UI copy for @ap/menu-log-cross (VF 결함 큐, #3427). */
+/** UI copy for @ap/menu-log-cross (로그 검증 결함 큐, #3427). */
 import type { VfApplyState, VfDefectsOrder, VfDefectsPeriod } from './endpoints';
 
 export const copy = {
-  title: 'VF 결함 큐',
-  scope: 'VF 검토에서 사람이 결함으로 확인한 항목을 조회합니다. 근거가 바뀐 결정은 다시 확인될 때까지 빠집니다.',
+  title: '로그 검증 결함 큐',
+  scope: '로그 검증에서 사람이 결함으로 확인한 항목을 조회합니다. 근거가 바뀐 결정은 다시 확인될 때까지 빠집니다.',
   loading: '불러오는 중…',
   denied: '읽기 권한이 없습니다. 관리자에게 요청해 주세요.',
   loadError: '데이터를 불러오지 못했습니다.',
@@ -14,7 +14,7 @@ export const copy = {
   unknownActor: '이름 확인 불가',
   noneValue: '—',
   round: '모델 · Round',
-  item: 'VF 항목',
+  item: '로그 검증 항목',
   reason: '사유',
   software: 'SW',
   applied: '적용',

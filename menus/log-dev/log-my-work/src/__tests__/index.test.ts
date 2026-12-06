@@ -5,7 +5,7 @@ import { manifests } from '../index';
 
 it('names the personal queue apart from the validation request queue in English (#3553)', () => {
   const queue = manifests.find(menu => menu.id === 'log-my-queue');
-  expect(queue?.label).toEqual({ ko: '내 VF 검토 대기', en: 'My VF review queue' });
+  expect(queue?.label).toEqual({ ko: '내 로그 검증 대기', en: 'My log validation queue' });
 });
 
 const GROUP: GroupDef = { id: groupId('logMyWork'), label: { ko: '내 작업', en: 'My work' }, icon: manifests[0]!.icon, space: spaceId('log-dev') };

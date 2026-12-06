@@ -102,8 +102,8 @@ const testInvalidateVf = defineAction<Record<string, unknown>, Record<string, un
 });
 
 const myQueueMenu: MenuEntry = {
-  id: 'log-my-queue', primary: false, group: groupId('logModels'), label: { ko: '내 VF 검토 대기', en: 'My VF review queue' },
-  description: { ko: '내 VF 검토 대기', en: 'My VF review queue' }, path: '/log/my-queue', icon: Inbox,
+  id: 'log-my-queue', primary: false, group: groupId('logModels'), label: { ko: '내 로그 검증 대기', en: 'My log validation queue' },
+  description: { ko: '내 로그 검증 대기', en: 'My log validation queue' }, path: '/log/my-queue', icon: Inbox,
   permission: 'platform:view', requiresScope: false, pageType: 'overview', context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
 };
 

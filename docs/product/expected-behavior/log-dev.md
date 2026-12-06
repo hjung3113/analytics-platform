@@ -7,10 +7,10 @@
 | 플랫폼 기능 | 견본과 가는 길 | 맞는 모습 | 근거 | 확인 |
 | --- | --- | --- | --- | --- |
 | 공간 진입 | 세 역할의 Home | 공간 권한이 없어 세 역할 모두 카드가 나온다 | [ADR-0065](../../adr/0065-log-dev-and-improvement-spaces-work-queue-first.md) | 화면 점검(실서버) |
-| 공간 첫 화면 | Home 카드를 처음 누르기 | `내 VF 검토 대기`로 간다 | ADR-0065, Registry `homeMenuId` | 화면 점검(실서버) |
+| 공간 첫 화면 | Home 카드를 처음 누르기 | `내 로그 검증 대기`로 간다 | ADR-0065, Registry `homeMenuId` | 화면 점검(실서버) |
 | 숨긴 예정 메뉴 | 주소로 직접 열기: `/log/recent-models`(최근 모델), `/log/partner-reviews`(협력사 검토 현황) | 사이드바와 팔레트에 나오지 않는다(#3689). 주소로 열면 선언만 보인다. 오류 화면이 아니다 | [§5](../../contract/kernel.md) `navHidden` | 화면 점검(실서버) |
-| 내 VF 검토 대기 | 내 작업 › 내 VF 검토 대기 | 내가 결정할 수 있는 «결정 필요» VF 항목만 오래된 순으로 보인다. 결정하고 목록으로 돌아오면 그 항목이 빠진다 | [ADR-0181](../../adr/0181-verification-item-decisions.md) 결정 7, [설계 §14](../../design/features/log-lifecycle/README.md) «화면 동작» | 화면 점검(mock) |
-| VF 결함 큐 | 전체 모아 보기 › VF 결함 큐 | 결함으로 확인된 VF 항목만 보인다 | [ADR-0181](../../adr/0181-verification-item-decisions.md) 결정 7, [설계 §14](../../design/features/log-lifecycle/README.md) «화면 동작» | 화면 점검(mock) |
+| 내 로그 검증 대기 | 내 작업 › 내 로그 검증 대기 | 내가 결정할 수 있는 «결정 필요» VF 항목만 오래된 순으로 보인다. 결정하고 목록으로 돌아오면 그 항목이 빠진다 | [ADR-0181](../../adr/0181-verification-item-decisions.md) 결정 7, [설계 §14](../../design/features/log-lifecycle/README.md) «화면 동작» | 화면 점검(mock) |
+| 로그 검증 결함 큐 | 전체 모아 보기 › 로그 검증 결함 큐 | 결함으로 확인된 VF 항목만 보인다 | [ADR-0181](../../adr/0181-verification-item-decisions.md) 결정 7, [설계 §14](../../design/features/log-lifecycle/README.md) «화면 동작» | 화면 점검(mock) |
 | Scope 숨김 | 공간 안 페이지 제목 줄 | Scope 칩과 빈 틈이 없다 | [ADR-0108](../../adr/0108-space-scope-presentation-field.md) | 화면 점검(실서버) |
 | 메뉴 권한 | Developer·User, 로그 지식 허브 › 카탈로그 관리 | 사이드바에 없고 주소 입력은 메뉴 권한 없음 화면이 된다. Admin은 열린다 | [ADR-0107](../../adr/0107-log-knowledge-catalog-authority-keys-and-edit-rights.md) 결정 3, [§9.1](../../contract/kernel.md) | 화면 점검(실서버) |
 | 동적 계층 사이드바 | 모델 › 모델 목록, 사이드바 `모델 계층` | 펼친 트리로 설비사, 공정, 모델, SW를 내려간다. 노드를 고르면 목록이 그 노드로 좁혀진다 | [ADR-0118](../../adr/0118-dynamic-hierarchy-navigation-sdk-piece.md) 결정 2·6 | 화면 점검(실서버) |

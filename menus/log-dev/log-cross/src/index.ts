@@ -1,6 +1,6 @@
 /**
  * @ap/menu-log-cross — logCross group manifests (표준 로그 개발 — 전체 모아 보기, #252, ADR-0065).
- * Confirmed VF defect queue (`log-defects`, ADR-0181 decision 7); the planned partner-reviews menu stays declared and routable but leaves the navigation (#3689).
+ * Confirmed log-validation defects (`log-defects`, ADR-0181 decision 7); the planned partner-reviews menu stays declared and routable but leaves the navigation (#3689).
  */
 import { lazy } from 'react';
 import { AlertTriangle, FileSpreadsheet } from 'lucide-react';
@@ -11,8 +11,8 @@ const GROUP = groupId('logCross');
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-defects', primary: true, group: GROUP, label: { ko: 'VF 결함 큐', en: 'VF defect queue' },
-    description: { ko: 'VF 검토에서 사람이 확인한 결함', en: 'Defects people confirmed in VF review' },
+    id: 'log-defects', primary: true, group: GROUP, label: { ko: '로그 검증 결함 큐', en: 'Log validation defects' },
+    description: { ko: '로그 검증에서 사람이 확인한 결함', en: 'Defects people confirmed in log validation' },
     path: '/log/defects', icon: AlertTriangle, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
     linkTargets: { optional: ['log-model-round'] },
