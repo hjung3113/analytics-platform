@@ -9,7 +9,14 @@ import {
 } from '../../../db/schema/log-lifecycle.js';
 import type { DrizzleTx, Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
+import type { VfDecisionInput } from '../domain/vf-item-decision.js';
+import type { VfReviewItem } from '../domain/vf-review-snapshot.js';
 import { attemptVisibleSql, requestVisibleSql, roundVisibleSql } from './access-visibility.js';
+import {
+  vfConfirmCandidateSql, vfConfirmedDefectSql, vfKeysetAfterSql, vfOrderBySql, vfPendingSql,
+  vfStaleReconfirmEligibleSql, vfUtcMsParamSql, vfUtcMsSql, type VfKeysetAfter, type VfQueueOrder,
+  type VfSqlDecisionRefs, type VfSqlItemRefs,
+} from './vf-review-predicates.js';
 
 type VfAttemptTarget = { roundId: string; requestId: string; attemptId: string };
 
@@ -122,7 +129,8 @@ function inVfRequests(requestId: SQLWrapper, requestIds: readonly string[]) {
   return sql`${requestId} = any(${sql.param(requestIds)}::uuid[])`;
 }
 
-function readWorkspaceVfTips(tx: Tx, viewer: Viewer, { openOnly }: { openOnly: boolean }) {
+/** The first statement fixes the visible requests, including time-limited ACLs, for the page's transaction. */
+export function readWorkspaceVfTips(tx: DrizzleTx, viewer: Viewer, { openOnly }: { openOnly: boolean }) {
   const modelId = sql<string>`coalesce(${rounds.ownerModelId}, ${projects.modelId})`;
   return tx.select({
     requestId: snapshots.requestId, verdictRevision: snapshots.verdictRevision, snapshotDigest: snapshots.snapshotDigest,
@@ -140,79 +148,571 @@ function readWorkspaceVfTips(tx: Tx, viewer: Viewer, { openOnly }: { openOnly: b
       openOnly ? eq(rounds.status, 'open') : undefined, vfTipSql()));
 }
 
-/** Each tip item has at most one current decision pointer. */
-function readWorkspaceVfTipItems(tx: Tx, workspaceId: string, requestIds: readonly string[]) {
-  return tx.select({
-    item: { requestId: items.requestId, ...classification },
-    decision: {
-      decisionId: decisions.decisionId, decisionVersion: decisions.decisionVersion, decisionDigest: decisions.decisionDigest,
-      verdictRevision: decisions.verdictRevision, itemId: decisions.itemId, choice: decisions.choice, reason: decisions.reason,
-      actorId: decisions.actorId, recordedAt: decisions.recordedAt, snapshotDigest: decisions.snapshotDigest,
-      claimDigest: decisions.claimDigest, membershipDigest: decisions.membershipDigest,
-      evidenceDigest: decisions.evidenceDigest, ruleDigest: decisions.ruleDigest,
-    },
-    displayName: actors.displayName,
-  }).from(snapshots)
-    .innerJoin(items, and(eq(items.workspaceId, snapshots.workspaceId), eq(items.requestId, snapshots.requestId),
-      eq(items.verdictRevision, snapshots.verdictRevision)))
-    .leftJoin(pointers, and(eq(pointers.workspaceId, items.workspaceId), eq(pointers.requestId, items.requestId),
-      eq(pointers.itemId, items.itemId)))
-    .leftJoin(decisions, and(eq(decisions.workspaceId, pointers.workspaceId), eq(decisions.decisionId, pointers.decisionId)))
-    .leftJoin(actors, and(eq(actors.workspaceId, decisions.workspaceId), eq(actors.id, decisions.actorId)))
-    .where(and(eq(snapshots.workspaceId, workspaceId), inVfRequests(snapshots.requestId, requestIds), vfTipSql()));
+export type WorkspaceVfTip = Awaited<ReturnType<typeof readWorkspaceVfTips>>[number];
+
+export interface WorkspaceVfItemClassification {
+  requestId: string;
+  itemId: string;
+  itemKind: VfReviewItem['itemKind'];
+  reviewKind: VfReviewItem['reviewKind'];
+  reviewState: VfReviewItem['reviewState'];
+  claimDigest: string;
+  membershipDigest: string;
+  evidenceDigest: string;
+  ruleDigest: string;
+  verdictRevision: string;
 }
 
-function readWorkspaceVfLastApplies(tx: Tx, workspaceId: string, requestIds: readonly string[]) {
+export interface WorkspaceVfDecisionRow {
+  decisionId: string;
+  decisionVersion: number;
+  decisionDigest: string;
+  verdictRevision: string;
+  itemId: string;
+  choice: VfDecisionInput['choice'];
+  reason: string;
+  actorId: string;
+  recordedAt: Date;
+  snapshotDigest: string;
+  claimDigest: string;
+  membershipDigest: string;
+  evidenceDigest: string;
+  ruleDigest: string;
+}
+
+export interface WorkspaceVfPendingPageRow {
+  item: WorkspaceVfItemClassification;
+  waitingSince: Date;
+  decision: WorkspaceVfDecisionRow | null;
+}
+
+export interface WorkspaceVfDefectPageRow {
+  item: WorkspaceVfItemClassification;
+  decision: WorkspaceVfDecisionRow;
+  displayName: string | null;
+}
+
+const itemAliasRefs: VfSqlItemRefs = {
+  reviewState: sql`i.review_state`,
+  reviewKind: sql`i.review_kind`,
+  claimDigest: sql`i.claim_digest`,
+  membershipDigest: sql`i.membership_digest`,
+  evidenceDigest: sql`i.evidence_digest`,
+  ruleDigest: sql`i.rule_digest`,
+};
+
+const decisionAliasRefs: VfSqlDecisionRefs = {
+  decisionId: sql`d.decision_id`,
+  choice: sql`d.choice`,
+  snapshotDigest: sql`d.snapshot_digest`,
+  claimDigest: sql`d.claim_digest`,
+  membershipDigest: sql`d.membership_digest`,
+  evidenceDigest: sql`d.evidence_digest`,
+  ruleDigest: sql`d.rule_digest`,
+};
+
+function toDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
+}
+
+interface RawPendingRow {
+  request_id: string;
+  item_id: string;
+  item_kind: VfReviewItem['itemKind'];
+  review_kind: VfReviewItem['reviewKind'];
+  review_state: VfReviewItem['reviewState'];
+  claim_digest: string;
+  membership_digest: string;
+  evidence_digest: string;
+  rule_digest: string;
+  verdict_revision: string;
+  waiting_since: Date | string;
+  decision_id: string | null;
+  decision_version: number | string | null;
+  decision_digest: string | null;
+  decision_verdict_revision: string | null;
+  decision_choice: VfDecisionInput['choice'] | null;
+  decision_reason: string | null;
+  decision_actor_id: string | null;
+  decision_recorded_at: Date | string | null;
+  decision_snapshot_digest: string | null;
+  decision_claim_digest: string | null;
+  decision_membership_digest: string | null;
+  decision_evidence_digest: string | null;
+  decision_rule_digest: string | null;
+}
+
+export interface WorkspaceVfPendingKey {
+  requestId: string;
+  verdictRevision: string;
+  itemId: string;
+  waitingSince: Date;
+  decisionId: string | null;
+}
+
+export async function readWorkspaceVfPendingPageAndCounts(
+  tx: DrizzleTx,
+  workspaceId: string,
+  tips: readonly WorkspaceVfTip[],
+  options: { order: VfQueueOrder; limit: number; after: VfKeysetAfter | null },
+): Promise<{
+  pageKeys: WorkspaceVfPendingKey[];
+  requestCounts: { requestId: string; pendingCount: number }[];
+}> {
+  if (tips.length === 0) return { pageKeys: [], requestCounts: [] };
+  const requestIds = tips.map(t => t.requestId);
+  const verdictRevisions = tips.map(t => t.verdictRevision);
+  const snapshotDigests = tips.map(t => t.snapshotDigest);
+  const { order, limit, after } = options;
+  const pageLimit = limit + 1;
+  const pendingPredicate = vfPendingSql(sql`t.snapshot_digest`, itemAliasRefs, decisionAliasRefs);
+  const cursorPredicate = vfKeysetAfterSql(sql`p.waiting_since`, sql`p.request_id`, sql`p.item_id`, order, after);
+  const pageOrderBy = vfOrderBySql(sql`p.waiting_since`, sql`p.request_id`, sql`p.item_id`, order);
+  const aggOrderBy = vfOrderBySql(sql`k."waitingSince"`, sql`k."requestId"`, sql`k."itemId"`, order);
+
+  const result = await tx.execute(sql`
+    with tips as (
+      select *
+      from unnest(
+        ${sql.param(requestIds)}::uuid[],
+        ${sql.param(verdictRevisions)}::text[],
+        ${sql.param(snapshotDigests)}::text[]
+      ) as t(request_id, verdict_revision, snapshot_digest)
+    ),
+    pending as materialized (
+      select
+        i.request_id,
+        i.verdict_revision,
+        i.item_id,
+        i.waiting_since,
+        d.decision_id
+      from tips t
+      join log_lifecycle.vf_review_item i
+        on i.workspace_id = ${workspaceId}::uuid
+       and i.request_id = t.request_id
+       and i.verdict_revision = t.verdict_revision
+      left join log_lifecycle.vf_item_decision_current ptr
+        on ptr.workspace_id = i.workspace_id
+       and ptr.request_id = i.request_id
+       and ptr.item_id = i.item_id
+      left join log_lifecycle.vf_item_decision d
+        on d.workspace_id = ptr.workspace_id
+       and d.decision_id = ptr.decision_id
+      where ${pendingPredicate}
+    ),
+    page_keys as (
+      select
+        p.request_id as "requestId",
+        p.verdict_revision as "verdictRevision",
+        p.item_id as "itemId",
+        p.waiting_since as "waitingSince",
+        p.decision_id as "decisionId"
+      from pending p
+      where ${cursorPredicate}
+      order by ${pageOrderBy}
+      limit ${pageLimit}
+    ),
+    counts as (
+      select p.request_id as "requestId", count(*)::int as "pendingCount"
+      from pending p
+      group by p.request_id
+    )
+    select
+      coalesce((select jsonb_agg(to_jsonb(k) order by ${aggOrderBy}) from page_keys k), '[]'::jsonb) as page_keys,
+      coalesce((select jsonb_agg(to_jsonb(c)) from counts c), '[]'::jsonb) as request_counts
+  `);
+
+  const row = result.rows[0] as unknown as {
+    page_keys: { requestId: string; verdictRevision: string; itemId: string; waitingSince: string; decisionId: string | null }[];
+    request_counts: { requestId: string; pendingCount: number }[];
+  };
+  return {
+    pageKeys: (row?.page_keys ?? []).map(entry => ({
+      requestId: entry.requestId,
+      verdictRevision: entry.verdictRevision,
+      itemId: entry.itemId,
+      waitingSince: toDate(entry.waitingSince),
+      decisionId: entry.decisionId,
+    })),
+    requestCounts: row?.request_counts ?? [],
+  };
+}
+
+export async function readWorkspaceVfPendingItemsByKey(
+  tx: DrizzleTx,
+  workspaceId: string,
+  keys: readonly WorkspaceVfPendingKey[],
+  order: VfQueueOrder,
+): Promise<WorkspaceVfPendingPageRow[]> {
+  if (keys.length === 0) return [];
+  const requestIds = keys.map(k => k.requestId);
+  const verdictRevisions = keys.map(k => k.verdictRevision);
+  const itemIds = keys.map(k => k.itemId);
+  const decisionIds = keys.map(k => k.decisionId);
+  const orderBy = vfOrderBySql(sql`i.waiting_since`, sql`i.request_id`, sql`i.item_id`, order);
+
+  const result = await tx.execute(sql`
+    with page_keys as (
+      select *
+      from unnest(
+        ${sql.param(requestIds)}::uuid[],
+        ${sql.param(verdictRevisions)}::text[],
+        ${sql.param(itemIds)}::text[],
+        ${sql.param(decisionIds)}::uuid[]
+      ) as k(request_id, verdict_revision, item_id, decision_id)
+    )
+    select
+      i.request_id,
+      i.item_id,
+      i.item_kind,
+      i.review_kind,
+      i.review_state,
+      i.claim_digest,
+      i.membership_digest,
+      i.evidence_digest,
+      i.rule_digest,
+      i.verdict_revision,
+      i.waiting_since,
+      d.decision_id,
+      d.decision_version,
+      d.decision_digest,
+      d.verdict_revision as decision_verdict_revision,
+      d.choice as decision_choice,
+      d.reason as decision_reason,
+      d.actor_id as decision_actor_id,
+      d.recorded_at as decision_recorded_at,
+      d.snapshot_digest as decision_snapshot_digest,
+      d.claim_digest as decision_claim_digest,
+      d.membership_digest as decision_membership_digest,
+      d.evidence_digest as decision_evidence_digest,
+      d.rule_digest as decision_rule_digest
+    from page_keys k
+    join log_lifecycle.vf_review_item i
+      on i.workspace_id = ${workspaceId}::uuid
+     and i.request_id = k.request_id
+     and i.verdict_revision = k.verdict_revision
+     and i.item_id = k.item_id
+    left join log_lifecycle.vf_item_decision d
+      on d.workspace_id = ${workspaceId}::uuid
+     and d.decision_id = k.decision_id
+    order by ${orderBy}
+  `);
+
+  return (result.rows as unknown as RawPendingRow[]).map(row => ({
+    item: {
+      requestId: row.request_id,
+      itemId: row.item_id,
+      itemKind: row.item_kind,
+      reviewKind: row.review_kind,
+      reviewState: row.review_state,
+      claimDigest: row.claim_digest,
+      membershipDigest: row.membership_digest,
+      evidenceDigest: row.evidence_digest,
+      ruleDigest: row.rule_digest,
+      verdictRevision: row.verdict_revision,
+    },
+    waitingSince: toDate(row.waiting_since),
+    decision: row.decision_id ? {
+      decisionId: row.decision_id,
+      decisionVersion: Number(row.decision_version),
+      decisionDigest: row.decision_digest as string,
+      verdictRevision: row.decision_verdict_revision as string,
+      itemId: row.item_id,
+      choice: row.decision_choice as VfDecisionInput['choice'],
+      reason: row.decision_reason as string,
+      actorId: row.decision_actor_id as string,
+      recordedAt: toDate(row.decision_recorded_at as Date | string),
+      snapshotDigest: row.decision_snapshot_digest as string,
+      claimDigest: row.decision_claim_digest as string,
+      membershipDigest: row.decision_membership_digest as string,
+      evidenceDigest: row.decision_evidence_digest as string,
+      ruleDigest: row.decision_rule_digest as string,
+    } : null,
+  }));
+}
+
+interface RawDefectJsonRow {
+  requestId: string;
+  itemId: string;
+  itemKind: VfReviewItem['itemKind'];
+  reviewKind: VfReviewItem['reviewKind'];
+  reviewState: VfReviewItem['reviewState'];
+  claimDigest: string;
+  membershipDigest: string;
+  evidenceDigest: string;
+  ruleDigest: string;
+  verdictRevision: string;
+  decisionId: string;
+  decisionVersion: number | string;
+  decisionDigest: string;
+  decisionVerdictRevision: string;
+  choice: VfDecisionInput['choice'];
+  reason: string;
+  actorId: string;
+  recordedAt: string;
+  decisionSnapshotDigest: string;
+  decisionClaimDigest: string;
+  decisionMembershipDigest: string;
+  decisionEvidenceDigest: string;
+  decisionRuleDigest: string;
+  displayName: string | null;
+}
+
+function mapRawDefectRow(raw: RawDefectJsonRow): WorkspaceVfDefectPageRow {
+  return {
+    item: {
+      requestId: raw.requestId,
+      itemId: raw.itemId,
+      itemKind: raw.itemKind,
+      reviewKind: raw.reviewKind,
+      reviewState: raw.reviewState,
+      claimDigest: raw.claimDigest,
+      membershipDigest: raw.membershipDigest,
+      evidenceDigest: raw.evidenceDigest,
+      ruleDigest: raw.ruleDigest,
+      verdictRevision: raw.verdictRevision,
+    },
+    decision: {
+      decisionId: raw.decisionId,
+      decisionVersion: Number(raw.decisionVersion),
+      decisionDigest: raw.decisionDigest,
+      verdictRevision: raw.decisionVerdictRevision,
+      itemId: raw.itemId,
+      choice: raw.choice,
+      reason: raw.reason,
+      actorId: raw.actorId,
+      recordedAt: toDate(raw.recordedAt),
+      snapshotDigest: raw.decisionSnapshotDigest,
+      claimDigest: raw.decisionClaimDigest,
+      membershipDigest: raw.decisionMembershipDigest,
+      evidenceDigest: raw.decisionEvidenceDigest,
+      ruleDigest: raw.decisionRuleDigest,
+    },
+    displayName: raw.displayName,
+  };
+}
+
+export async function readWorkspaceVfDefectsPageAndCounts(
+  tx: DrizzleTx,
+  workspaceId: string,
+  tips: readonly WorkspaceVfTip[],
+  options: {
+    modelId: string | undefined;
+    periodStartMs: number | null;
+    anchorMs: number;
+    order: VfQueueOrder;
+    limit: number;
+    afterConfirmed: VfKeysetAfter | null;
+    afterReconfirm: VfKeysetAfter | null;
+  },
+): Promise<{
+  confirmed: WorkspaceVfDefectPageRow[];
+  reconfirm: WorkspaceVfDefectPageRow[];
+  modelCounts: { modelId: string; count: number }[];
+  reconfirmTotal: number;
+  closedTotal: number;
+}> {
+  if (tips.length === 0) {
+    return { confirmed: [], reconfirm: [], modelCounts: [], reconfirmTotal: 0, closedTotal: 0 };
+  }
+  const requestIds = tips.map(t => t.requestId);
+  const verdictRevisions = tips.map(t => t.verdictRevision);
+  const snapshotDigests = tips.map(t => t.snapshotDigest);
+  const modelIds = tips.map(t => t.modelId);
+  const roundStatuses = tips.map(t => t.roundStatus);
+
+  const { modelId, periodStartMs, anchorMs, order, limit, afterConfirmed, afterReconfirm } = options;
+  const pageLimit = limit + 1;
+  const periodPredicate = periodStartMs === null
+    ? sql`true`
+    : sql`(${vfUtcMsSql(sql`d.recorded_at`)} >= ${vfUtcMsParamSql(periodStartMs)} and ${vfUtcMsSql(sql`d.recorded_at`)} <= ${vfUtcMsParamSql(anchorMs)})`;
+  const modelPredicate = modelId === undefined ? sql`true` : sql`b.model_id = ${modelId}::uuid`;
+  const confirmedCursor = vfKeysetAfterSql(sql`b.recorded_at`, sql`b.request_id`, sql`b.item_id`, order, afterConfirmed);
+  const reconfirmCursor = vfKeysetAfterSql(sql`b.recorded_at`, sql`b.request_id`, sql`b.item_id`, order, afterReconfirm);
+  const baseOrderBy = vfOrderBySql(sql`b.recorded_at`, sql`b.request_id`, sql`b.item_id`, order);
+  const aggOrderBy = vfOrderBySql(sql`r."recordedAt"`, sql`r."requestId"`, sql`r."itemId"`, order);
+
+  const candidateGate = vfConfirmCandidateSql(itemAliasRefs, decisionAliasRefs);
+  const isConfirmedExpr = vfConfirmedDefectSql(sql`t.snapshot_digest`, itemAliasRefs, decisionAliasRefs);
+  const isReconfirmExpr = vfStaleReconfirmEligibleSql(sql`t.snapshot_digest`, itemAliasRefs, decisionAliasRefs);
+
+  const result = await tx.execute(sql`
+    with tips as (
+      select *
+      from unnest(
+        ${sql.param(requestIds)}::uuid[],
+        ${sql.param(verdictRevisions)}::text[],
+        ${sql.param(snapshotDigests)}::text[],
+        ${sql.param(modelIds)}::uuid[],
+        ${sql.param(roundStatuses)}::text[]
+      ) as t(request_id, verdict_revision, snapshot_digest, model_id, round_status)
+    ),
+    base as materialized (
+      select
+        i.request_id,
+        i.verdict_revision,
+        i.item_id,
+        t.model_id,
+        t.round_status,
+        d.decision_id,
+        d.recorded_at,
+        ${isConfirmedExpr} as is_confirmed,
+        ${isReconfirmExpr} as is_reconfirm
+      from tips t
+      join log_lifecycle.vf_item_decision_current p
+        on p.workspace_id = ${workspaceId}::uuid
+       and p.request_id = t.request_id
+      join log_lifecycle.vf_item_decision d
+        on d.workspace_id = p.workspace_id
+       and d.decision_id = p.decision_id
+      join log_lifecycle.vf_review_item i
+        on i.workspace_id = ${workspaceId}::uuid
+       and i.request_id = t.request_id
+       and i.verdict_revision = t.verdict_revision
+       and i.item_id = p.item_id
+      where ${candidateGate}
+        and ${periodPredicate}
+    ),
+    confirmed_keys as (
+      select b.request_id, b.verdict_revision, b.item_id, b.decision_id
+      from base b
+      where b.is_confirmed
+        and ${modelPredicate}
+        and ${confirmedCursor}
+      order by ${baseOrderBy}
+      limit ${pageLimit}
+    ),
+    reconfirm_keys as (
+      select b.request_id, b.verdict_revision, b.item_id, b.decision_id
+      from base b
+      where b.is_reconfirm
+        and ${modelPredicate}
+        and ${reconfirmCursor}
+      order by ${baseOrderBy}
+      limit ${pageLimit}
+    ),
+    confirmed_rows as (
+      select
+        i.request_id as "requestId",
+        i.item_id as "itemId",
+        i.item_kind as "itemKind",
+        i.review_kind as "reviewKind",
+        i.review_state as "reviewState",
+        i.claim_digest as "claimDigest",
+        i.membership_digest as "membershipDigest",
+        i.evidence_digest as "evidenceDigest",
+        i.rule_digest as "ruleDigest",
+        i.verdict_revision as "verdictRevision",
+        d.decision_id as "decisionId",
+        d.decision_version as "decisionVersion",
+        d.decision_digest as "decisionDigest",
+        d.verdict_revision as "decisionVerdictRevision",
+        d.choice as "choice",
+        d.reason as "reason",
+        d.actor_id as "actorId",
+        d.recorded_at as "recordedAt",
+        d.snapshot_digest as "decisionSnapshotDigest",
+        d.claim_digest as "decisionClaimDigest",
+        d.membership_digest as "decisionMembershipDigest",
+        d.evidence_digest as "decisionEvidenceDigest",
+        d.rule_digest as "decisionRuleDigest",
+        a.display_name as "displayName"
+      from confirmed_keys k
+      join log_lifecycle.vf_review_item i
+        on i.workspace_id = ${workspaceId}::uuid
+       and i.request_id = k.request_id
+       and i.verdict_revision = k.verdict_revision
+       and i.item_id = k.item_id
+      join log_lifecycle.vf_item_decision d
+        on d.workspace_id = ${workspaceId}::uuid
+       and d.decision_id = k.decision_id
+      left join core.actors a
+        on a.workspace_id = d.workspace_id
+       and a.id = d.actor_id
+    ),
+    reconfirm_rows as (
+      select
+        i.request_id as "requestId",
+        i.item_id as "itemId",
+        i.item_kind as "itemKind",
+        i.review_kind as "reviewKind",
+        i.review_state as "reviewState",
+        i.claim_digest as "claimDigest",
+        i.membership_digest as "membershipDigest",
+        i.evidence_digest as "evidenceDigest",
+        i.rule_digest as "ruleDigest",
+        i.verdict_revision as "verdictRevision",
+        d.decision_id as "decisionId",
+        d.decision_version as "decisionVersion",
+        d.decision_digest as "decisionDigest",
+        d.verdict_revision as "decisionVerdictRevision",
+        d.choice as "choice",
+        d.reason as "reason",
+        d.actor_id as "actorId",
+        d.recorded_at as "recordedAt",
+        d.snapshot_digest as "decisionSnapshotDigest",
+        d.claim_digest as "decisionClaimDigest",
+        d.membership_digest as "decisionMembershipDigest",
+        d.evidence_digest as "decisionEvidenceDigest",
+        d.rule_digest as "decisionRuleDigest",
+        a.display_name as "displayName"
+      from reconfirm_keys k
+      join log_lifecycle.vf_review_item i
+        on i.workspace_id = ${workspaceId}::uuid
+       and i.request_id = k.request_id
+       and i.verdict_revision = k.verdict_revision
+       and i.item_id = k.item_id
+      join log_lifecycle.vf_item_decision d
+        on d.workspace_id = ${workspaceId}::uuid
+       and d.decision_id = k.decision_id
+      left join core.actors a
+        on a.workspace_id = d.workspace_id
+       and a.id = d.actor_id
+    ),
+    model_counts as (
+      select b.model_id as "modelId", count(*)::int as count
+      from base b
+      where b.is_confirmed
+      group by b.model_id
+    ),
+    reconfirm_agg as (
+      select
+        count(*)::int as total,
+        count(*) filter (where b.round_status = 'closed')::int as closed_total
+      from base b
+      where b.is_reconfirm
+        and ${modelPredicate}
+    )
+    select
+      coalesce((select jsonb_agg(to_jsonb(r) order by ${aggOrderBy}) from confirmed_rows r), '[]'::jsonb) as confirmed_rows,
+      coalesce((select jsonb_agg(to_jsonb(r) order by ${aggOrderBy}) from reconfirm_rows r), '[]'::jsonb) as reconfirm_rows,
+      coalesce((select jsonb_agg(to_jsonb(m)) from model_counts m), '[]'::jsonb) as model_counts,
+      (select total from reconfirm_agg) as reconfirm_total,
+      (select closed_total from reconfirm_agg) as closed_total
+  `);
+
+  const row = result.rows[0] as unknown as {
+    confirmed_rows: RawDefectJsonRow[];
+    reconfirm_rows: RawDefectJsonRow[];
+    model_counts: { modelId: string; count: number }[];
+    reconfirm_total: number;
+    closed_total: number;
+  };
+  return {
+    confirmed: (row?.confirmed_rows ?? []).map(mapRawDefectRow),
+    reconfirm: (row?.reconfirm_rows ?? []).map(mapRawDefectRow),
+    modelCounts: row?.model_counts ?? [],
+    reconfirmTotal: Number(row?.reconfirm_total ?? 0),
+    closedTotal: Number(row?.closed_total ?? 0),
+  };
+}
+
+export function readWorkspaceVfLastApplies(tx: DrizzleTx, workspaceId: string, requestIds: readonly string[]) {
+  if (requestIds.length === 0) return Promise.resolve([]);
   return tx.selectDistinctOn([followups.requestId], {
     requestId: followups.requestId, frozenDecisions: followups.frozenDecisions,
   }).from(followups).where(and(
     eq(followups.workspaceId, workspaceId), inVfRequests(followups.requestId, requestIds),
     eq(followups.kind, 'apply'), eq(followups.state, 'succeeded'),
   )).orderBy(asc(followups.requestId), desc(followups.createdAt), desc(followups.id));
-}
-
-type WorkspaceVfItemKey = { requestId: string; itemId: string };
-
-function readWorkspaceVfWaitingHistory(tx: Tx, workspaceId: string, pending: readonly WorkspaceVfItemKey[]) {
-  const requestIds = [...new Set(pending.map(({ requestId }) => requestId))];
-  const chain = sql`(
-    with recursive chain as (
-      select workspace_id, request_id, verdict_revision, predecessor_verdict_revision, recorded_at, snapshot_digest, 0 as distance
-      from log_lifecycle.vf_review_snapshot
-      where ${snapshots.workspaceId} = ${workspaceId}
-        and ${inVfRequests(snapshots.requestId, requestIds)} and ${vfTipSql()}
-      union all
-      select parent.workspace_id, parent.request_id, parent.verdict_revision, parent.predecessor_verdict_revision,
-        parent.recorded_at, parent.snapshot_digest, child.distance + 1
-      from log_lifecycle.vf_review_snapshot parent
-      join chain child on parent.workspace_id = child.workspace_id and parent.request_id = child.request_id
-        and parent.verdict_revision = child.predecessor_verdict_revision
-    )
-    select * from chain where distance > 0
-  ) as prior`;
-  const keys = sql`jsonb_to_recordset(${JSON.stringify(pending)}::jsonb) as pending("requestId" uuid, "itemId" text)`;
-  return tx.select({
-    requestId: items.requestId, ...classification, snapshotDigest: sql<string>`prior.snapshot_digest`,
-    distance: sql<number>`prior.distance`, recordedAt: sql`prior.recorded_at`.mapWith(snapshots.recordedAt),
-  }).from(items)
-    .innerJoin(chain, sql`prior.workspace_id = ${items.workspaceId} and prior.request_id = ${items.requestId}
-      and prior.verdict_revision = ${items.verdictRevision}`)
-    .innerJoin(keys, sql`pending."requestId" = ${items.requestId} and pending."itemId" = ${items.itemId}`)
-    .where(eq(items.workspaceId, workspaceId))
-    .orderBy(sql`prior.distance`);
-}
-
-/** The first statement fixes the visible requests, including time-limited ACLs, for the page's transaction. */
-export async function readWorkspaceVfQueue(tx: DrizzleTx, viewer: Viewer, options: { openOnly: boolean }) {
-  const { workspaceId } = viewer;
-  const tips = await readWorkspaceVfTips(tx, viewer, options);
-  const requestIds = new Set(tips.map(({ requestId }) => requestId));
-  const tipItems = await readWorkspaceVfTipItems(tx, workspaceId, [...requestIds]);
-  return {
-    tips, items: tipItems,
-    lastApplies: () => readWorkspaceVfLastApplies(tx, workspaceId, [...requestIds]),
-    waitingHistory: (pending: readonly WorkspaceVfItemKey[]) => readWorkspaceVfWaitingHistory(
-      tx, workspaceId, pending.filter(({ requestId }) => requestIds.has(requestId)),
-    ),
-  };
 }

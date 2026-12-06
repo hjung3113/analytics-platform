@@ -966,6 +966,7 @@ export const vfReviewItems = logLifecycleSchema.table('vf_review_item', {
   membersRef: jsonb('members_ref').$type<VfArtifactRef>().notNull(),
   evidenceRefs: jsonb('evidence_refs').$type<VfArtifactRef[]>().notNull(),
   ruleResultIds: uuid('rule_result_ids').array(),
+  waitingSince: timestamp('waiting_since', { withTimezone: true }),
 }, (t) => ({
   pk: primaryKey({ name: 'vf_review_item_pk', columns: [t.workspaceId, t.requestId, t.verdictRevision, t.itemId] }),
   snapshotFk: foreignKey({
@@ -974,6 +975,7 @@ export const vfReviewItems = logLifecycleSchema.table('vf_review_item', {
     foreignColumns: [vfReviewSnapshots.workspaceId, vfReviewSnapshots.requestId, vfReviewSnapshots.verdictRevision],
   }).onDelete('restrict'),
   ordinalUq: unique('vf_review_item_ordinal_uq').on(t.workspaceId, t.requestId, t.verdictRevision, t.ordinal),
+  // SQL-only covering index `vf_review_item_waiting_idx` (with INCLUDE columns, unsupported by drizzle-orm 0.38) lives in 0150.
   boundsCheck: check('vf_review_item_bounds_check', sql`
     ${t.ordinal} between 0 and 499
     and cardinality(${t.checkIds}) between 1 and 100
@@ -1013,6 +1015,9 @@ export const vfItemDecisions = logLifecycleSchema.table('vf_item_decision', {
   pk: primaryKey({ name: 'vf_item_decision_pk', columns: [t.workspaceId, t.decisionId] }),
   versionUnique: unique('vf_item_decision_version_uq').on(t.workspaceId, t.requestId, t.itemId, t.decisionVersion),
   pointerTarget: unique('vf_item_decision_pointer_uq').on(t.workspaceId, t.requestId, t.itemId, t.decisionVersion, t.decisionId),
+  confirmTimeIdx: index('vf_item_decision_confirm_time_idx')
+    .on(t.workspaceId, sql`date_trunc('milliseconds', ${t.recordedAt} at time zone 'UTC') desc`, t.requestId, sql`${t.itemId} collate "C"`)
+    .where(sql`${t.choice} = 'confirm'`),
   itemFk: foreignKey({
     name: 'vf_item_decision_item_fk',
     columns: [t.workspaceId, t.requestId, t.verdictRevision, t.itemId],

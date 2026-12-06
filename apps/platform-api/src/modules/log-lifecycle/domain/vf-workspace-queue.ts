@@ -1,19 +1,22 @@
 import { sameVfReviewBinding } from './vf-followup.js';
 
-type WaitingBinding = Parameters<typeof sameVfReviewBinding>[2] & { recordedAt: Date };
-type PriorWaitingBinding = WaitingBinding & { distance: number; reviewState: 'decidable' | 'hold' };
+type BindingDigests = Parameters<typeof sameVfReviewBinding>[2];
+export type WaitingItemBinding = BindingDigests & { reviewState: 'decidable' | 'hold' };
+export type PredecessorWaitingItem = WaitingItemBinding & { waitingSince: Date };
 
-/** Ancestors are nearest first. A missing item leaves a gap in chain distance. */
-export function vfWaitingSince(tip: WaitingBinding, ancestors: readonly PriorWaitingBinding[]): Date {
-  let since = tip.recordedAt;
-  let distance = 1;
-  for (const ancestor of ancestors) {
-    if (ancestor.distance !== distance || ancestor.reviewState !== 'decidable' ||
-        !sameVfReviewBinding(ancestor, ancestor, tip)) break;
-    since = ancestor.recordedAt;
-    distance++;
+/** O(1) waiting-run start at snapshot publication: inherit from the immediate predecessor when decidable and all five digests match. */
+export function vfNextWaitingSince(
+  current: WaitingItemBinding & { recordedAt: Date },
+  predecessor: PredecessorWaitingItem | null | undefined,
+): Date {
+  if (
+    current.reviewState === 'decidable' &&
+    predecessor?.reviewState === 'decidable' &&
+    sameVfReviewBinding(predecessor, predecessor, current)
+  ) {
+    return predecessor.waitingSince;
   }
-  return since;
+  return current.recordedAt;
 }
 
 export function vfQueueReconfirmation<D>(
