@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertProductionSignal, removeInHouseMenus, singleCopyPeers, tiptapOverrides } from './sdk-consumer-check.mjs';
+import { SDK_PACKAGES } from './sdk-exports.mjs';
+import { assertSdkReadmes, assertProductionSignal, removeInHouseMenus, singleCopyPeers, tiptapOverrides } from './sdk-consumer-check.mjs';
 
 const kit = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'out-of-repo-assembly', 'kit');
 
@@ -37,6 +38,23 @@ test('single-copy peers follow the installed tarballs, including a newly declare
     const peers = Object.fromEntries(singleCopyPeers(root));
     assert.deepEqual(peers['app-host'], ['contracts', 'ui', 'new-sibling']);
     assert.deepEqual(peers['mock-server'], []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('every installed SDK package must carry a README that reads without the repository', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ap-readme-test-'));
+  const write = (name, text) => {
+    const dir = join(root, 'node_modules', '@ap', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'README.md'), text);
+  };
+  try {
+    for (const name of SDK_PACKAGES.slice(1)) write(name, `# @ap/${name}\n\n패키지입니다.\n`);
+    assert.throws(() => assertSdkReadmes(root), /installed @ap\/contracts has no README\.md/);
+    write('contracts', '# @ap/contracts\n\n[규칙](AGENTS.md)\n');
+    assert.throws(() => assertSdkReadmes(root), /@ap\/contracts README\.md is not readable without the repository: link to "AGENTS\.md"/);
+    write('contracts', '# @ap/contracts\n\n계약 타입입니다.\n');
+    assert.doesNotThrow(() => assertSdkReadmes(root));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

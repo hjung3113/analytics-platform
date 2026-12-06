@@ -7,14 +7,15 @@
 // SHA256SUMS next to the tarballs and rejects archives that carry source, tests, tsconfigs or a loose @ap/* version.
 // `--out` must be absent or an empty directory (nothing in it is ever deleted); the nine tarballs + SHA256SUMS are built in
 // the temp directory and moved into `--out` only after every step passed.
+// The SDK five also ship their package README as `package/README.md`, readable without the repository (#1603).
 // Tracked files are never touched; the only repo writes are the git-ignored `packages/<...>/dist` folders.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { SDK_PACKAGES, distTarget, releasePackages, releaseSourceEntries } from './sdk-exports.mjs';
 import { fileURLToPath } from 'node:url';
-import { distTarget, releasePackages, releaseSourceEntries } from './sdk-exports.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SCOPE = '@ap/';
@@ -79,7 +80,8 @@ export function releaseManifest(name, source, version) {
     version,
     type: 'module',
     exports,
-    files: ['dist'],
+    // The SDK five ship their package README beside dist (#1603); the release unit 2 packages carry none.
+    files: SDK_PACKAGES.includes(name) ? ['dist', 'README.md'] : ['dist'],
   };
   // Keeps tree-shaking for consumers: without it a bundler keeps every module a barrel re-exports (@ap/ui, #706).
   if (source.sideEffects !== undefined) manifest.sideEffects = source.sideEffects;
@@ -102,8 +104,12 @@ function archiveRelativePath(path) {
   return normalized.slice('package/'.length);
 }
 
-export function validateArchive(name, paths, manifest, version) {
+export function validateArchive(name, paths, manifest, version, readmeText) {
   const files = paths.map(archiveRelativePath).filter(Boolean);
+  if (SDK_PACKAGES.includes(name)) {
+    if (!files.includes('README.md')) fail(`${name} tarball has no README.md`);
+    if (readmeText !== undefined) assertReadme(name, readmeText);
+  }
   const bad = (reason, test) => {
     const hit = files.find(test);
     if (hit) fail(`${name} tarball ${reason}: ${hit}`);
@@ -123,6 +129,34 @@ export function validateArchive(name, paths, manifest, version) {
   for (const target of Object.values(manifest.exports).flatMap(targets)) {
     if (!present.has(target.slice('./'.length))) fail(`${name} tarball is missing its exports target ${target}`);
   }
+}
+
+/**
+ * What keeps a package README from reading outside the repository (#1603). The README is the only text a consumer has next to
+ * `dist`: a relative link, or the repository's `docs/` and `AGENTS.md`, names a file the consumer cannot open. `http(s)` links
+ * and `#anchors` pass. Shared with the consumer check and the schemas bundle.
+ */
+export function readmeProblems(text) {
+  const allowed = /^(?:https?:\/\/|#)/i;
+  const problems = [];
+  for (const [pattern, kind] of [
+    [/!?\[[^\]]*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g, 'link'],
+    [/^\s*\[[^\]]+\]:\s*(\S+)/gm, 'reference link'],
+  ]) {
+    for (const match of text.matchAll(pattern)) {
+      if (!allowed.test(match[1])) problems.push(`${kind} to "${match[1]}"`);
+    }
+  }
+  // A bare name of a repository file is a pointer too; inside an allowed http(s) URL it is not.
+  for (const [, token] of text.replace(/https?:\/\/\S+/gi, '').matchAll(/(AGENTS\.md|docs\/)/g)) problems.push(`repository path "${token}"`);
+  return [...new Set(problems)];
+}
+
+/** A README that reads without the repository, or a failure naming the package and what points outside. */
+export function assertReadme(name, text) {
+  if (!text?.trim()) fail(`${name} README.md is empty`);
+  const problems = readmeProblems(text);
+  if (problems.length > 0) fail(`${name} README.md is not readable without the repository: ${problems.join(', ')}`);
 }
 
 /** `--out` is never cleaned: it must be absent or an empty directory, so a failed run cannot destroy an earlier release. */
@@ -219,6 +253,7 @@ function main() {
       const stage = join(staging, name);
       mkdirSync(stage);
       cpSync(join(packageRoot, 'dist'), join(stage, 'dist'), { recursive: true });
+      if (SDK_PACKAGES.includes(name)) cpSync(join(packageRoot, 'README.md'), join(stage, 'README.md'));
       writeFileSync(join(stage, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
       const packDir = join(staging, `pack-${name}`);
@@ -234,7 +269,7 @@ function main() {
       mkdirSync(extracted);
       run('tar', ['-xzf', join(packDir, packed[0]), '-C', extracted], staging);
       const extractedManifest = readJson(join(extracted, 'package', 'package.json'));
-      validateArchive(name, archivePaths, extractedManifest, version);
+      validateArchive(name, archivePaths, extractedManifest, version, SDK_PACKAGES.includes(name) ? readFileSync(join(extracted, 'package', 'README.md'), 'utf8') : undefined);
       validateImports(
         name,
         distTextFiles(join(extracted, 'package', 'dist')).map((path) => ({

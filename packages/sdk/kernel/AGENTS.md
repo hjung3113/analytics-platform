@@ -106,3 +106,7 @@ Behavior is pinned by `adapter.test.tsx` and `platform.*.test.tsx`: change the t
 ## Verification
 
 App integration tests (`@ap/platform-web`) verify Registry and URL with real menus.
+
+## Repository-side reading (not in the shipped README, #1603)
+
+- [First menu screen](../../../docs/guides/first-menu-screen.md); contract source [06 Kernel contract](../../../docs/contract/kernel.md); shell design [07 App Shell](../../../docs/design/app-shell.md).

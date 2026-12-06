@@ -27,3 +27,7 @@ Contract types and pure functions shared by the platform, server and menus. Keep
 ## Verification
 
 Run `lint` and `typecheck`; after `build`, run `check:pack` for the deployment bundle and the outside-repo consumer check.
+
+## Repository-side reading (not in the shipped README, #1603)
+
+- [First menu screen](../../../docs/guides/first-menu-screen.md); contract source [06 platform contract](../../../docs/contract/platform-ui-contract.md).
