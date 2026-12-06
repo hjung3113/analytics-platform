@@ -25,6 +25,7 @@ AuditTimelineProps | type | type AuditTimelineProps = { actorName?: (actor: stri
 AxisRange | type | type AxisRange = readonly [ number, number ]
 BoxPlotSpec | type | type BoxPlotSpec = ChartReferenceOptions & { groups: { id: string; label: string; stats: @ap/components#BoxStats | null; }[]; kind: 'boxPlot'; onGroupClick?: (id: string) => void; referenceLines?: { label: string; value: number; }[]; selectedId?: null | string; whisker: 'minMax' | 'tukey'; }
 BoxStats | type | type BoxStats = { max: number; median: number; min: number; n?: number; outliers?: number[]; q1: number; q3: number; }
+BrushCursor | type | type BrushCursor = { brushMode?: 'single'; brushType: 'lineX' | 'lineY' | 'rect' | false; silent?: boolean; }
 CategoryTopN | type | type CategoryTopN = { count: number; direction?: 'bottom' | 'top'; other?: boolean; sortBy?: 'original' | 'value'; }
 ChartBoundLabels | type | type ChartBoundLabels = { band?: string; lower?: string; upper?: string; }
 ChartBounds | type | type ChartBounds = ReadonlyMap<string, { lower?: number; upper?: number; }>
@@ -61,8 +62,8 @@ DrillPath | function | function DrillPath(props: @ap/components#DrillPathProps):
 DrillPathProps | type | type DrillPathProps = { siblings?: @ap/components#DrillSiblings; summary?: ReactNode; }
 DrillSibling | type | type DrillSibling = { hint?: string; value: string; }
 DrillSiblings | type | type DrillSiblings = Readonly<Record<string, readonly @ap/components#DrillSibling[]>>
-EChart | function | function EChart({ option, height, onEvents, onReady, onResize, ariaLabel, className }: @ap/components#EChartProps): import("react").JSX.Element
-EChartProps | type | type EChartProps = { ariaLabel: string; className?: string; height?: number; onEvents?: Record<string, (params: any, chart: ECharts) => void>; onReady?: (chart: ECharts) => void; onResize?: (width: number) => void; option: EChartsCoreOption; }
+EChart | function | function EChart({ option, height, onEvents, onReady, onResize, brushCursor, ariaLabel, className }: @ap/components#EChartProps): import("react").JSX.Element
+EChartProps | type | type EChartProps = { ariaLabel: string; brushCursor?: @ap/components#BrushCursor; className?: string; height?: number; onEvents?: Record<string, (params: any, chart: ECharts) => void>; onReady?: (chart: ECharts) => void; onResize?: (width: number) => void; option: EChartsCoreOption; }
 EmbeddedPane | function | function EmbeddedPane({ children }: { children: ReactNode; }): ReactElement
 FILTER_OP_LABELS | const | const FILTER_OP_LABELS: Readonly<Record<@ap/contracts#ColumnFilterOp, { en: string; ko: string; }>>
 FLOATING_MIN_SIZE | const | const FLOATING_MIN_SIZE: @ap/components#FloatingSize
@@ -389,7 +390,7 @@ ContextEditorRequest | type | type ContextEditorRequest = { key: string; opener:
 CopyLinkOptions | type | type CopyLinkOptions = { absolute?: boolean; failureText?: string; onFailure?: (link: string) => void; }
 DeclaredInput | type | type DeclaredInput = NonNullable<@ap/contracts#PanelDeclaration['queryInputs']['page']>[number]
 Density | type | type Density = 'compact' | 'regular'
-DetailDrawerProps | type | type DetailDrawerProps = { closeOnSuperseded?: boolean; context?: ReactNode; copyPage?: Readonly<Record<string, null | string>> | null | undefined; focusOnOpen?: boolean; footer?: ReactNode; fullPageHref?: string; headerActions?: ReactNode; identity?: number | string; isInList?: boolean; listFocusRef?: RefObject<HTMLElement | null>; onClose: () => void; onListLeave?: () => void; onTabChange?: (tab: string) => void; onTabRecover?: () => void; returnFocus?: () => boolean; returnFocusRef?: RefObject<HTMLElement | null>; subtitle?: ReactNode; tab?: string; titleLines?: @ap/ui#DetailPanelHeaderProps['titleLines']; } & ({ id: string; missing: true; tabs?: never; title?: never; } | { id?: string; missing?: false; tabs: @ap/components#DetailDrawerTab[]; title?: ReactNode; })
+DetailDrawerProps | type | type DetailDrawerProps = { closeOnSuperseded?: boolean; context?: ReactNode; copyPage?: Readonly<Record<string, null | string>> | null | undefined; focusOnOpen?: boolean; footer?: ReactNode; fullPageHref?: string; headerActions?: ReactNode; identity?: number | string; isInList?: boolean; listFocusRef?: RefObject<HTMLElement | null>; onClose: () => void; onListLeave?: () => void; onTabChange?: (tab: string) => void; onTabRecover?: () => void; returnFocus?: () => boolean; returnFocusRef?: RefObject<HTMLElement | null>; reveal?: unknown; subtitle?: ReactNode; tab?: string; titleLines?: @ap/ui#DetailPanelHeaderProps['titleLines']; } & ({ id: string; missing: true; tabs?: never; title?: never; } | { id?: string; missing?: false; tabs: @ap/components#DetailDrawerTab[]; title?: ReactNode; })
 EnumOptions | type | type EnumOptions = Extract<@ap/contracts#ColumnFilterSpec, { kind: 'enum'; }>['options']
 ExactTextFilterChoices | type | type ExactTextFilterChoices = { exactId?: boolean; fallbackLabel?: string; options: readonly { label: string; value: string; }[]; }
 Failure | type | type Failure = @ap/contracts#HierarchyFailure['kind']
