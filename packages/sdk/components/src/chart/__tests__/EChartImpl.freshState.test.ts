@@ -8,6 +8,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildChartOption, resolveChartPalette, type ChartOptionInput } from '../buildChartOption';
 import { applyOption, setOptionMode } from '../EChartImpl';
+import { isOptionObject } from '../chartDrawing';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import type { ChartSeries } from '../AnalysisChartFrame';
 
@@ -327,9 +328,9 @@ describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid mod
         const ma = s.markArea as Record<string, unknown> | undefined;
         if (!ma) return s;
         const { label, emphasis, ...rest } = ma;
-        const emptyLabel = (value: unknown) => typeof value === 'object' && value !== null && Object.keys(value).length === 0;
-        const emptyEmphasis = (value: unknown) => typeof value === 'object' && value !== null && Object.keys(value).length === 1
-          && emptyLabel((value as { label?: unknown }).label);
+        // Only the engine's own shells: a plain empty `label`, and an `emphasis` whose only key is such a `label`.
+        const emptyLabel = (value: unknown) => isOptionObject(value) && Object.keys(value).length === 0;
+        const emptyEmphasis = (value: unknown) => isOptionObject(value) && Object.keys(value).length === 1 && emptyLabel(value.label);
         return { ...s, markArea: { ...rest, ...(emptyLabel(label) ? {} : { label }), ...(emptyEmphasis(emphasis) ? {} : { emphasis }) } };
       }),
     });
