@@ -554,8 +554,19 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   });
 
   const peekTrigger = useRef<HTMLElement | null>(null);
+  const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
   const activePeek = !edgesNarrow && peek && state.panels?.[peek.panelId]?.place.at === 'edge' ? peek : null;
   const dismissPeek = useCallback(() => { setPeek(null); focusSoon(() => peekTrigger.current?.isConnected ? peekTrigger.current : null); }, []);
+  const rememberEdgeTooltipEscape = (event: globalThis.KeyboardEvent) => {
+    // Radix calls this before it prevents the native Escape event to dismiss the tooltip.
+    if (!event.defaultPrevented) edgeTooltipEscapes.add(event);
+  };
+  const dismissPeekOnEscape = useCallback((event: globalThis.KeyboardEvent) => {
+    if (event.key !== 'Escape' || (event.defaultPrevented && !edgeTooltipEscapes.has(event))
+      || document.querySelector('[role="menu"][data-state="open"]')) return false;
+    dismissPeek();
+    return true;
+  }, [dismissPeek, edgeTooltipEscapes]);
   useEffect(() => { if (edgesNarrow) setPeek(null); }, [edgesNarrow]);
   useEffect(() => {
     if (!activePeek) return;
@@ -567,13 +578,14 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       dismissPeek();
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="menu"][data-state="open"]')) return;
-      event.preventDefault(); event.stopPropagation(); dismissPeek();
+      if (!dismissPeekOnEscape(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
     };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
-  }, [activePeek, dismissPeek]);
+  }, [activePeek, dismissPeek, dismissPeekOnEscape]);
   const floatingPanels = edgesNarrow ? [] : [...Object.entries(state.panels ?? {}).flatMap(([panelId, { place }]) => place.at === 'float' && isFloating(panelId) ? [{ panelId, ...place.box }] : []), ...(activePeek ? [activePeek] : [])];
   const peekPanel = panels.find(panel => panel.id === activePeek?.panelId);
   const peekHeightFloor = Math.max(PEEK_BODY_FLOOR, peekPanel?.preferredHeight ?? 0, peekPanel?.minHeight ?? 0) + PEEK_HEADER_HEIGHT;
@@ -804,15 +816,23 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   return <WorkspaceDepthProvider value={depth}>
     <AnalysisPanelAddContext.Provider value={destinations}>
     <div ref={root} data-panel-workspace data-workspace-mode={rows ? 'stack' : 'fit'} data-workspace-compact={compact ? '' : undefined} data-workspace-density={densePage ? 'compact' : undefined} className={cn(rows ? 'flex w-full min-w-0 flex-col' : 'flex h-full min-h-0 w-full min-w-0 flex-col', densePage ? 'gap-1.5' : 'gap-2')}
-      onKeyDown={event => { if (event.key !== 'Escape' || event.defaultPrevented) return; if (activePeek) dismissPeek(); else if (maximizedId) requestMaximized(null); else return; event.preventDefault(); event.stopPropagation(); }}>
+      onKeyDown={event => {
+        if (activePeek) {
+          if (!dismissPeekOnEscape(event.nativeEvent)) return;
+        } else if (event.key === 'Escape' && !event.defaultPrevented && maximizedId) {
+          requestMaximized(null);
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}>
       {!hosted && <WorkspaceToolbar label={tx(label)} commands={commands} onShown={focusTab} actions={actions} />}
       {hosted && actions !== undefined && <div data-workspace-actions className="flex items-center justify-end gap-2">{actions}</div>}
       <div data-workspace-frame className={cn('flex min-w-0 flex-col', !rows && 'min-h-0 flex-1', hasTop && 'rounded-card border border-border-card')}>
-        <WorkspaceEdges edge="top" items={topItems} label={m('workspaceTopEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
+        <WorkspaceEdges edge="top" items={topItems} label={m('workspaceTopEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} />
         {/* The dock group edges share the frame's stroke and the chip row's divider. */}
         <div className={cn('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)]', !rows && 'min-h-0 flex-1', hasTop && '-m-px')}
           style={{ '--workspace-free-start': `${railPx}px` } as CSSProperties}>
-          <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
+          <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} />
           <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
             <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
               floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek }}

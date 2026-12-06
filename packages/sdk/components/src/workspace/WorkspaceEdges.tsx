@@ -12,9 +12,10 @@ const TOP_LABEL = 't-card-title truncate break-keep';
 const TOP_TOOLTIP_OFFSET = 48;
 
 /** One tab stop per toolbar; arrow keys change focus, Enter/Space open a non-modal peek. */
-export function WorkspaceEdges({ edge, items, label, peekId, onPeek, style }: {
+export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEscape, style }: {
   style?: CSSProperties;
   edge: PanelEdge; items: WorkspaceEdgeItem[]; label: string; peekId: string | null; onPeek: (id: string, trigger: HTMLElement) => void;
+  onTooltipEscape: (event: globalThis.KeyboardEvent) => void;
 }) {
   const [focused, setFocused] = useState<string | null>(null);
   const [compact, setCompact] = useState(false);
@@ -80,7 +81,8 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, style }: {
             {!iconOnly && <span className={TOP_LABEL}>{item.text}</span>}
           </Button>
         </TooltipTrigger>
-        {iconOnly && <TooltipContent side={vertical ? 'right' : 'bottom'} align={vertical ? undefined : 'start'} sideOffset={vertical ? undefined : TOP_TOOLTIP_OFFSET} portal={!vertical}>
+        {iconOnly && !open && <TooltipContent side={vertical ? 'right' : 'bottom'} align={vertical ? undefined : 'start'}
+          sideOffset={vertical ? undefined : TOP_TOOLTIP_OFFSET} portal={!vertical} onEscapeKeyDown={onTooltipEscape}>
           {vertical ? item.title : item.text}
         </TooltipContent>}
       </Tooltip>;

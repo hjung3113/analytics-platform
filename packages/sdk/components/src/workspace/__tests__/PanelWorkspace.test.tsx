@@ -2266,6 +2266,14 @@ describe('PanelWorkspace: toolbarActions (#2416)', () => {
 describe('PanelWorkspace: edges, peek and float (#2435)', () => {
   const edge = (id: string) => document.querySelector<HTMLElement>(`[data-workspace-edge-panel="${id}"]`)!;
   const floating = (id: string) => document.querySelector(`[data-dock-floating="${id}"]`);
+  const mockCompactTopChips = () => {
+    const realRect = HTMLElement.prototype.getBoundingClientRect;
+    return vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-workspace-edge-measure')) return new DOMRect(0, 0, 320, 32);
+      if (this.dataset.workspaceEdge === 'top') return new DOMRect(0, 0, 319, 36);
+      return realRect.call(this);
+    });
+  };
   it.each([
     { width: 800, compactBelow: undefined, expectedGroups: 1 },
     { width: 600, compactBelow: 0, expectedGroups: 4 },
@@ -2370,6 +2378,49 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
       observer.touch(target => target === toolbar, available);
       expect(chip).toHaveTextContent('선택기 · 조건');
       expect(chip).toHaveFocus();
+    } finally {
+      rect.mockRestore();
+    }
+  });
+  it.each([
+    { placement: 'top', collapse: '위로 접기', next: '{ArrowRight}' },
+    { placement: 'left', collapse: '왼쪽으로 접기', next: '{ArrowDown}' },
+  ])('closes peek and restores focus with one Escape while another $placement edge tooltip is open', async ({ collapse, next }) => {
+    const rect = mockCompactTopChips();
+    try {
+      mountWorkspace();
+      await ready();
+      await chooseFromMenu('선택기 동작', collapse);
+      await chooseFromMenu('상세 동작', collapse);
+      const chip = edge('selector');
+      await userEvent.click(chip);
+      expect(floating('selector')).not.toBeNull();
+      await userEvent.keyboard(next);
+      expect(edge('detail')).toHaveFocus();
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('상세');
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(floating('selector')).toBeNull();
+        expect(chip).toHaveFocus();
+      });
+    } finally {
+      rect.mockRestore();
+    }
+  });
+  it('keeps the tooltip hidden when the open icon-only top chip regains focus', async () => {
+    const rect = mockCompactTopChips();
+    try {
+      mountWorkspace();
+      await ready();
+      await chooseFromMenu('선택기 동작', '위로 접기');
+      const chip = edge('selector');
+      expect(chip).toHaveTextContent(/^선$/);
+      await userEvent.click(chip);
+      expect(floating('selector')).not.toBeNull();
+      act(() => chip.blur());
+      act(() => chip.focus());
+      expect(chip).toHaveFocus();
+      expect(screen.queryByRole('tooltip')).toBeNull();
     } finally {
       rect.mockRestore();
     }
