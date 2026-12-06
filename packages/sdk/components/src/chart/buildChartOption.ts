@@ -605,6 +605,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(rowGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(i.rightAxis)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
     dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: !i.brushMode }],
+    // A rowPitch chart is updated in place (`dataZoom: []` merges, #3669), and an update empties the series first, so its bars are drawn
+    // again. With the 120 ms entry animation they would grow from zero on every selection, and a click or the second press of a
+    // double-click on the bar misses until they are full again. Without it they stand at their place at once, as a rebuild drew them.
+    ...(horizontal && i.rowPitch !== undefined ? { animationDuration: 0 } : {}),
     // Selection and annotation fills keep echarts-native opacity.
     brush: { ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), brushType: horizontal ? 'lineY' : 'lineX', brushMode: 'single', throttleType: 'debounce', throttleDelay: 120,
       brushStyle: { color: palette.brushFill, borderColor: palette.brushBorder } },
