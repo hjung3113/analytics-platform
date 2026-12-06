@@ -50,6 +50,44 @@ it('does not parse an unchanged row again, and reads a changed row from storage'
   expect(cache.all()[0]?.row.usedAt).toBe(9);
 });
 
+it('forgets what it decoded when it is cleared (sign-out)', () => {
+  const cache = open();
+  cache.set(idOf(1), row(1));
+  const [key] = Object.keys(localStorage);
+  const raw = localStorage.getItem(key!)!;
+  cache.clear();
+  // The same text coming back is read as new: nothing of the cleared address is kept in the instance.
+  localStorage.setItem(key!, raw);
+  const parse = vi.spyOn(JSON, 'parse');
+  expect(cache.all()).toHaveLength(1);
+  expect(parse).toHaveBeenCalledTimes(1);
+});
+
+it('forgets a row another tab removed when it is cleared (sign-out)', () => {
+  const cache = open();
+  cache.set(idOf(1), row(1));
+  const [key] = Object.keys(localStorage);
+  const raw = localStorage.getItem(key!)!;
+  localStorage.removeItem(key!);
+  cache.clear();
+  localStorage.setItem(key!, raw);
+  const parse = vi.spyOn(JSON, 'parse');
+  expect(cache.all()).toHaveLength(1);
+  expect(parse).toHaveBeenCalledTimes(1);
+});
+
+it('forgets what it decoded when it evicts a row', () => {
+  const cache = open('evict-user', { entries: 1, bytes: 1024 * 1024 });
+  cache.set(idOf(1), row(1));
+  const [key] = Object.keys(localStorage);
+  const raw = localStorage.getItem(key!)!;
+  expect(cache.set(idOf(2), row(2))).toEqual([idOf(1)]);
+  localStorage.setItem(key!, raw);
+  const parse = vi.spyOn(JSON, 'parse');
+  expect(cache.all()).toHaveLength(2);
+  expect(parse).toHaveBeenCalledTimes(1);
+});
+
 /** A storage that implements only the interface (`key`, `length`), as the repo's `memoryStorage()` doubles do. */
 function stubKeyLengthStorage() {
   const data = new Map<string, string>();

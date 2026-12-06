@@ -56,6 +56,11 @@ export function createAddressStateCache(deployment: string, userId: string, limi
     return result;
   }
 
+  // Parsing a row and sizing it in UTF-8 are pure functions of its stored text, so a row whose text did not change since the last walk
+  // keeps its entry. The walk itself still reads every row, so another tab's write is always seen. Entries are shared with this memo:
+  // callers read them and never change them. A row that is removed or cleared leaves the memo with it: a signed-out instance keeps no address.
+  let decoded = new Map<string, { raw: string; entry: CacheEntry | null }>();
+
   function read(key: string) {
     try {
       return fallback.get(key) ?? localStorage.getItem(key);
@@ -66,15 +71,11 @@ export function createAddressStateCache(deployment: string, userId: string, limi
 
   function remove(key: string) {
     fallback.delete(key);
+    decoded.delete(key);
     try { localStorage.removeItem(key); } catch {
       // Browser storage can be disabled while the host is running.
     }
   }
-
-  // Parsing a row and sizing it in UTF-8 are pure functions of its stored text, so a row whose text did not change since the last walk
-  // keeps its entry. The walk itself still reads every row, so another tab's write is always seen. Entries are shared with this memo:
-  // callers read them and never change them.
-  let decoded = new Map<string, { raw: string; entry: CacheEntry | null }>();
 
   function all(): CacheEntry[] {
     const next = new Map<string, { raw: string; entry: CacheEntry | null }>();
@@ -123,6 +124,8 @@ export function createAddressStateCache(deployment: string, userId: string, limi
       }
       return evicted;
     },
-    clear() { for (const key of keys()) remove(key); },
+    clear() {
+      try { for (const key of keys()) remove(key); } finally { decoded = new Map(); }
+    },
   };
 }
