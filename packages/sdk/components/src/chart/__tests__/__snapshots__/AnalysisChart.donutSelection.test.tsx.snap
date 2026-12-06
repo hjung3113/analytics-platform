@@ -24,7 +24,7 @@ exports[`default donut keeps rendering, events, local selection and CSV unchange
   "events": [
     "click",
     "finished",
-    "takeglobalcursor",
+    "globalcursortaken",
     "brushselected",
     "brushEnd",
   ],
