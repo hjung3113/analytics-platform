@@ -41,11 +41,12 @@ export function matchRank(words: readonly string[], target: PaletteTarget): numb
 
 /** True when some part of `text` is within one insertion, deletion or substitution of `pattern`. */
 function nearSubstring(pattern: string, text: string): boolean {
-  let prev = Array.from({ length: text.length + 1 }, () => 0);
+  let prev = new Int32Array(text.length + 1);
   for (let i = 1; i <= pattern.length; i++) {
-    const row = [i];
+    const row = new Int32Array(text.length + 1);
+    row[0] = i;
     for (let j = 1; j <= text.length; j++) {
-      row[j] = Math.min(prev[j]! + 1, row[j - 1]! + 1, prev[j - 1]! + (pattern[i - 1] === text[j - 1] ? 0 : 1));
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (pattern[i - 1] === text[j - 1] ? 0 : 1));
     }
     prev = row;
   }

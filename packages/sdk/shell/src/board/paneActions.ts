@@ -145,8 +145,10 @@ export function applyContextToSheet(registry: Registry, canOpen: CanOpen, sheet:
   panes.forEach((pane, index) => {
     const global = globals[index];
     if (index === sourceIndex || pane === null || global === null) return;
+    const menu = menuOf(registry, pane);
+    if (menu === null) return;
     if (sameGlobal(global, source)) return;
-    const query = withContext(menuOf(registry, pane)!, pane.query, source);
+    const query = withContext(menu, pane.query, source);
     if (query !== null) edits.push({ index, paneId: sheet.panes[index].id, before: pane, after: { ...pane, query } });
   });
   return edits;
@@ -158,10 +160,13 @@ export function copyContextToSheet(registry: Registry, canOpen: CanOpen, from: S
   const edits: PaneEdit[] = [];
   screens(to).forEach((pane, index) => {
     const source = from.panes[index];
-    if (!source || pane === null || target[index] === null) return;
+    const globalTarget = target[index];
+    if (!source || pane === null || globalTarget === null) return;
     const global = readSource(from, source);
-    if (global === null || sameGlobal(target[index]!, global)) return;
-    const query = withContext(menuOf(registry, pane)!, pane.query, global);
+    if (global === null || sameGlobal(globalTarget, global)) return;
+    const menu = menuOf(registry, pane);
+    if (menu === null) return;
+    const query = withContext(menu, pane.query, global);
     if (query !== null) edits.push({ index, paneId: to.panes[index].id, before: pane, after: { ...pane, query } });
   });
   return edits;

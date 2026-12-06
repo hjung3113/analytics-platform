@@ -21,5 +21,7 @@ export function useSystemSections(): { sections: SystemSection[]; currentGroupId
 
 /** First menu a section button opens: the first visible one that needs no path parameter. */
 export function firstOpenableMenu(items: readonly MenuEntry[]): MenuEntry {
-  return items.find(menu => routeParamNames(menu.path).length === 0) ?? items[0]!;
+  const first = items.find(menu => routeParamNames(menu.path).length === 0) ?? items[0];
+  if (first === undefined) throw new Error('firstOpenableMenu: a section has at least one menu');
+  return first;
 }

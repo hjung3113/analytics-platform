@@ -24,7 +24,7 @@ export function ItemScreen({ params, host }: ModuleScreenProps) {
       <p data-testid="api">{host.config('apiBase')}</p>
       <button type="button" onClick={save}>save</button>
       <p data-testid="save-outcome">{result?.outcome ?? '-'}</p>
-      {result?.retry && <button type="button" onClick={() => result.retry!().then(setResult, () => { /* released or superseded */ })}>retry save</button>}
+      {result?.retry && <button type="button" onClick={() => { const retry = result?.retry; if (retry) retry().then(setResult, () => { /* released or superseded */ }); }}>retry save</button>}
     </section>
   );
 }

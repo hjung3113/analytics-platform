@@ -68,11 +68,12 @@ const branch = (dir: 'row' | 'column', ...children: LayoutNode[]): LayoutNode =>
  * of the last group, after pane 4 (no pane is dropped). `ids` are in pane-number order.
  */
 export function defaultTree(ids: readonly string[]): LayoutNode {
-  if (ids.length <= 1) return group(ids[0]!);
-  if (ids.length === 2) return branch('row', group(ids[0]!), group(ids[1]!));
-  if (ids.length === 3) return branch('row', group(ids[0]!), branch('column', group(ids[1]!), group(ids[2]!)));
-  const last: LayoutNode = ids.length > MAX_PANES ? { type: 'group', panes: ids.slice(MAX_PANES - 1), active: ids[MAX_PANES - 1]! } : group(ids[3]!);
-  return branch('row', branch('column', group(ids[0]!), group(ids[2]!)), branch('column', group(ids[1]!), last));
+  const pane = (index: number) => { const id = ids[index]; if (id === undefined) throw new RangeError(`defaultTree: no pane ${index + 1}`); return id; };
+  if (ids.length <= 1) return group(pane(0));
+  if (ids.length === 2) return branch('row', group(pane(0)), group(pane(1)));
+  if (ids.length === 3) return branch('row', group(pane(0)), branch('column', group(pane(1)), group(pane(2))));
+  const last: LayoutNode = ids.length > MAX_PANES ? { type: 'group', panes: ids.slice(MAX_PANES - 1), active: pane(MAX_PANES - 1) } : group(pane(3));
+  return branch('row', branch('column', group(pane(0)), group(pane(2))), branch('column', group(pane(1)), last));
 }
 
 /** The structure of a tree without sizes and active tabs: what "the same arrangement" means for an undo that must not undo a later resize. */
@@ -98,9 +99,12 @@ export function reinsertPane(before: LayoutNode, current: LayoutNode, slotId: st
       const own = node.children.findIndex(child => child.type === 'group' && child.panes.length === 1 && child.panes[0] === slotId);
       if (match.children.length === node.children.length) sizes = [...match.sizes];
       else if (own >= 0 && match.children.length === node.children.length - 1) {
-        const rest = 100 - node.sizes[own]!;
-        sizes = match.sizes.map(size => (size * rest) / 100);
-        sizes.splice(own, 0, node.sizes[own]!);
+        const share = node.sizes[own];
+        if (share !== undefined) {
+          const rest = 100 - share;
+          sizes = match.sizes.map(size => (size * rest) / 100);
+          sizes.splice(own, 0, share);
+        }
       }
     }
     return { ...node, sizes, children: node.children.map(adopt) };
@@ -119,8 +123,13 @@ export function largestGroup(tree: LayoutNode): { group: GroupNode; width: numbe
       if (!best || width * height > best.width * best.height + 1e-6) best = { group: node, width, height };
       return;
     }
-    node.children.forEach((child, i) => { walk(child, node.dir === 'row' ? (width * node.sizes[i]!) / 100 : width, node.dir === 'row' ? height : (height * node.sizes[i]!) / 100); });
+    node.children.forEach((child, i) => {
+      const size = node.sizes[i];
+      if (size === undefined) throw new RangeError('largestGroup: a branch has a size for every child');
+      walk(child, node.dir === 'row' ? (width * size) / 100 : width, node.dir === 'row' ? height : (height * size) / 100);
+    });
   };
   walk(tree, NOMINAL_BOARD.width, NOMINAL_BOARD.height);
-  return best!;
+  if (best === null) throw new RangeError('largestGroup: a layout tree has at least one group');
+  return best;
 }

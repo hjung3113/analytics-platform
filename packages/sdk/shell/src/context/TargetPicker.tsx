@@ -289,12 +289,11 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
   if (Object.keys(rule).length) text = `${m('targetRule', { count })} · ${summary}`;
   if (fixed) text = m('targetFixed', { count: m('targetCount', { count: fixed.length }) });
   if (compact && !fixed) {
-    const chosenFacets = facets.filter(facet => ownPicks(rule, facet.id)?.length);
+    const chosenFacets = facets.flatMap(facet => { const values = ownPicks(rule, facet.id); return values?.length ? [{ facet, values }] : []; });
     const prc = ownPicks(rule, globalFacet('prcGroups'));
     if (prc?.length && chosenFacets.length === 1) text = m('targetPrcSelected', { count: prc.length });
     else if (chosenFacets.length) {
-      const choices = chosenFacets.map(facet => {
-        const values = ownPicks(rule, facet.id)!;
+      const choices = chosenFacets.map(({ facet, values }) => {
         const first = facet.id === groupFacet ? optionsById.get(values[0])?.label ?? values[0] : values[0];
         return values.length === 1 ? first : m('targetMore', { first, count: values.length - 1 });
       });

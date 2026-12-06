@@ -439,8 +439,8 @@ const BUILD_OUTPUT = { ignores: ['dist/**'] };
 const IME_ENTER_GUARD = { files: ['**/*.{ts,tsx}'], ignores: TEST_ENTRY_FILES, rules: { 'ap/ime-enter-guard': 'error' } };
 
 // #2180: asserting existence hides the missing-value case. Enabled preset by preset as their sites are fixed (#2181: the
-// per-preset counts are in issue #2181); on in contracts, ui, kernel, app-host, http-adapter, the app, the feature bridge and
-// the bridge menus so far. Tests may assert fixture invariants, and so may a menu's `src/mock/**`: it is test data too (#2181).
+// per-preset counts are in issue #2181); on in contracts, ui, kernel, shell, app-host, http-adapter, the app, the feature bridge
+// and the bridge menus so far. Tests may assert fixture invariants, and so may a menu's `src/mock/**`: it is test data too (#2181).
 const NON_NULL = {
   files: ['**/*.{ts,tsx}'],
   ignores: [...TEST_ENTRY_FILES, 'src/mock/**'],
@@ -593,6 +593,7 @@ export const shell = [
   designSystem(),  LANG_COPY,
   IME_ENTER_GUARD,
   directLocaleFormat(),
+  NON_NULL,
 ];
 
 // Host assembly package (#1702, host-entry-contract §3): sits above the shell and is domain-free, so it sees exactly the SDK layers

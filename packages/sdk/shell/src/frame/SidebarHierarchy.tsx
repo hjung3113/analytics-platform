@@ -15,8 +15,9 @@ export function SidebarHierarchy({ menu }: { menu: MenuEntry }) {
   const { canOpen, session, revision } = useHostPlatform();
   if (!menu.navTree || !canOpen(menu.id)) return null;
   const Source = menu.navTree.Source;
+  const declaration = menu.navTree;
   // Menu code: a throwing Source shows a retry line in this menu's section only, never breaking the sidebar or the screen (#1876).
-  return <ShellBoundary><Source key={JSON.stringify([menu.id, session.user.id, revision])}>{source => <HierarchySection menu={menu} declaration={menu.navTree!} source={source} />}</Source></ShellBoundary>;
+  return <ShellBoundary><Source key={JSON.stringify([menu.id, session.user.id, revision])}>{source => <HierarchySection menu={menu} declaration={declaration} source={source} />}</Source></ShellBoundary>;
 }
 
 function HierarchySection({ menu, declaration, source }: { menu: MenuEntry; declaration: NonNullable<PlatformMenuEntry['navTree']>; source: HierarchySource }) {
