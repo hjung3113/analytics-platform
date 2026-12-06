@@ -30,9 +30,6 @@ concurrency:
   group: release-assets-${{ inputs.tag_sha }}
   cancel-in-progress: false
 
-env:
-  RELEASE_OUT: ${{ runner.temp }}/release-assets
-
 jobs:
   sdk:
     name: SDK release assets (dry run)
@@ -52,14 +49,15 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_SHA: ${{ inputs.tag_sha }}
+          RELEASE_OUT: ${{ runner.temp }}/release-assets
         run: node tooling/sdk/release-assets.mjs --version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --out "$RELEASE_OUT"
       - name: Keep the assets for inspection
         uses: actions/upload-artifact@v7
         with:
           name: sdk-v${{ inputs.version }}-assets
           path: |
-            ${{ env.RELEASE_OUT }}
-            ${{ env.RELEASE_OUT }}-schemas
+            ${{ runner.temp }}/release-assets
+            ${{ runner.temp }}/release-assets-schemas
           retention-days: 7
           if-no-files-found: error
 
@@ -86,4 +84,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_SHA: ${{ inputs.tag_sha }}
+          RELEASE_OUT: ${{ runner.temp }}/release-assets
         run: node tooling/sdk/release-assets.mjs --version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --out "$RELEASE_OUT" --upload
