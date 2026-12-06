@@ -15,7 +15,7 @@ import { dockTheme } from '../dock/dockPresentation';
 import { dockLayoutMenu } from '../dock/layoutMenu';
 import { clampFloatingPanel, readDockShare, roundDockInput, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { useRegisterWorkspaceCommands, useWorkspaceDepth, WorkspaceDepthProvider, type WorkspaceCommand } from '../dock/WorkspaceCommandsHost';
-import { InWorkspacePanelProvider, WorkspacePanelRemoveProvider } from './panelContext';
+import { InWorkspacePanelProvider, WorkspacePanelRemoveProvider, type WorkspacePanelRemove } from './panelContext';
 import { PanelBadge } from './PanelBadge';
 import { AnalysisPanelAddContext, hasCategorizedPanels, type AnalysisPanelAddition, type AnalysisPanelDestinations, type PanelAddItem } from './PanelAdd';
 import { PanelAddDragContext, usePanelAddDrag, type PanelAddPlacement } from './PanelAddDrag';
@@ -214,6 +214,13 @@ const PEEK_BODY_FLOOR = 200;
 const PEEK_HEADER_HEIGHT = 42;
 const validRemovedSeq = (request: PanelWorkspaceProps['removedPanels']): number | null =>
   request !== undefined && request !== null && Number.isFinite(request.seq) ? request.seq : null;
+
+/** Body remove action of one panel: the primary panel and a kept panel refuse and name why (panelContext `useWorkspacePanelRemove`). */
+const panelRemove = (id: string, primaryId: string, panel: PanelWorkspacePanel | undefined, removePanel: (id: string, onRemove?: () => void) => void): WorkspacePanelRemove => {
+  if (id === primaryId) return { remove: () => {}, blocked: COMPONENTS_MESSAGES.workspacePrimaryBlocked };
+  if (panel?.keep) return { remove: () => {}, blocked: panel.keep.reason };
+  return { remove: onRemove => removePanel(id, onRemove), blocked: null };
+};
 
 /** Development-only diagnostics; production renders on with the repair rules of the state. */
 function useDevChecks(props: PanelWorkspaceProps) {
@@ -659,7 +666,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     id: panel.id, title: tx(panel.title), minWidth: panel.minWidth, minHeight: panel.minHeight,
     analysisSelectionSourceId: panel.analysisSelectionSourceId,
     render: () => <InWorkspacePanelProvider value>
-      <WorkspacePanelRemoveProvider value={panel.id === primaryId ? null : onRemove => removePanel(panel.id, onRemove)}>
+      <WorkspacePanelRemoveProvider value={panelRemove(panel.id, primaryId, panel, removePanel)}>
         {panel.render()}
       </WorkspacePanelRemoveProvider>
     </InWorkspacePanelProvider>,

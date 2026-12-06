@@ -858,6 +858,7 @@ export const COMPONENTS_MESSAGES = {
   workspaceMoveToGroup: { ko: '{title} 묶음으로 옮기기', en: "Move into {title}'s group" },
   workspaceHide: { ko: '숨기기', en: 'Hide' },
   workspaceDelete: { ko: '삭제', en: 'Delete' },
+  workspacePrimaryBlocked: { ko: '기본 패널은 삭제할 수 없습니다.', en: 'The primary panel cannot be removed.' },
   workspaceCollapseLeft: { ko: '왼쪽으로 접기', en: 'Collapse to left' },
   workspaceCollapseTop: { ko: '위로 접기', en: 'Collapse to top' },
   workspaceFloat: { ko: '띄우기', en: 'Float' },

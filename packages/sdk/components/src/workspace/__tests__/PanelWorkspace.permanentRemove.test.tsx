@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider } from '@ap/kernel';
+import { I18nProvider, useI18n } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspacePanel, type PanelWorkspaceProps } from '../PanelWorkspace';
@@ -71,16 +71,24 @@ describe('#3466 permanent panel removal clears kept dock places', () => {
     view.unmount();
   });
 
-  it('clears kept place (including intent.slot) via useWorkspacePanelRemove and blocks when primary/outside/kept', async () => {
-    const blocked = vi.fn();
-    function CloseBody({ text, onClose }: { text: string; onClose?: () => void }) {
-      const removePanel = useWorkspacePanelRemove();
-      return <button onClick={() => removePanel ? removePanel(onClose) : onClose?.()}>{`${text}:${removePanel === null}`}</button>;
-    }
-    const outside = render(<I18nProvider><CloseBody text="outside" /></I18nProvider>);
-    expect(screen.getByRole('button', { name: 'outside:true' })).toBeInTheDocument();
-    outside.unmount();
+  it('useWorkspacePanelRemove: remove calls onRemove outside a panel, with no reason', async () => {
+    const onClose = vi.fn();
+    function CloseBody() { const { remove, blocked } = useWorkspacePanelRemove(); return <><button onClick={() => remove(onClose)}>outside</button>{blocked === null ? null : blocked.ko}</>; }
+    render(<I18nProvider><CloseBody /></I18nProvider>);
+    await userEvent.click(screen.getByRole('button', { name: 'outside' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 
+  it('clears kept place (including intent.slot) via useWorkspacePanelRemove and blocks when primary/kept', async () => {
+    function CloseBody({ text, onClose }: { text: string; onClose?: () => void }) {
+      const { remove, blocked } = useWorkspacePanelRemove();
+      const { tx } = useI18n();
+      return <>
+        <button disabled={blocked !== null} aria-describedby={blocked === null ? undefined : `${text}-reason`} onClick={() => remove(onClose)}>{text}</button>
+        {blocked !== null && <span id={`${text}-reason`}>{tx(blocked)}</span>}
+      </>;
+    }
+    const blocked = vi.fn();
     seed(['trend', 'chart', 'distribution', 'detail'], [
       { type: 'split', panelId: 'distribution', target: { panelId: 'trend', position: 'bottom' } },
       { type: 'split', panelId: 'detail', target: { panelId: 'trend', position: 'right' } },
@@ -100,14 +108,16 @@ describe('#3466 permanent panel removal clears kept dock places', () => {
     }
     const view = render(<Harness />);
     await ready();
-    expect(screen.getByRole('button', { name: 'primary:true' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'kept:false' }));
+    expect(screen.getByRole('button', { name: 'primary' })).toBeDisabled();
+    expect(document.getElementById('primary-reason')).toHaveTextContent('기본 패널은 삭제할 수 없습니다.');
+    expect(screen.getByRole('button', { name: 'kept' })).toBeDisabled();
+    expect(document.getElementById('kept-reason')).toHaveTextContent('유지 필요');
+    await userEvent.click(screen.getByRole('button', { name: 'kept' }));
     expect(blocked).not.toHaveBeenCalled();
     expect(screen.getByRole('tab', { name: '유지' })).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: 'dist:false' }));
+    await userEvent.click(screen.getByRole('button', { name: 'dist' }));
     await waitFor(() => expect(screen.queryByRole('tab', { name: '분포' })).toBeNull());
-    await userEvent.click(screen.getByRole('button', { name: 'detail:false' }));
+    await userEvent.click(screen.getByRole('button', { name: 'detail' }));
     await waitFor(() => expect(screen.queryByRole('tab', { name: '상세' })).toBeNull());
     const saved = preference();
     assertNoKeptPlace(saved, 'distribution');
@@ -119,7 +129,7 @@ describe('#3466 permanent panel removal clears kept dock places', () => {
     // Untouched workspace writes nothing on permanent body close; mount-time removedPanels is ignored.
     function Untouched() {
       const [open, setOpen] = useState(true);
-      function CloseBtn() { const removePanel = useWorkspacePanelRemove(); return <button onClick={() => removePanel?.(() => setOpen(false))}>Close untouched</button>; }
+      function CloseBtn() { const { remove } = useWorkspacePanelRemove(); return <button onClick={() => remove(() => setOpen(false))}>Close untouched</button>; }
       return <I18nProvider><PanelWorkspace {...workspaceProps('perm-untouched')} removedPanels={{ ids: ['distribution'], seq: 1 }} panels={[
         basePanel('trend', '추세'), basePanel('chart', '차트'), ...(open ? [basePanel('distribution', '분포', { render: () => <CloseBtn /> })] : []),
       ]} /></I18nProvider>;

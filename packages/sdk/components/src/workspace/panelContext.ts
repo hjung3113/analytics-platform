@@ -1,4 +1,5 @@
 import { createContext, createElement, useContext, type ReactElement, type ReactNode } from 'react';
+import type { Text } from '@ap/contracts';
 import type { TrustFooterText } from '../state/trustFormat';
 
 /** Effective visibility of the nearest dock panel, including any parent dock. */
@@ -37,11 +38,21 @@ export function EmbeddedPane({ children }: { children: ReactNode }): ReactElemen
   return createElement(InWorkspacePanelContext.Provider, { value: 'pane' }, children);
 }
 
-const WorkspacePanelRemoveContext = createContext<((onRemove?: () => void) => void) | null>(null);
+export type WorkspacePanelRemove = {
+  /** Permanently removes the enclosing `PanelWorkspace` panel and clears its kept dock place. */
+  remove: (onRemove?: () => void) => void;
+  /**
+   * Why `remove` does nothing: the primary panel or a panel the menu keeps (`PanelWorkspacePanel.keep.reason`), translated by the caller.
+   * Null when removal works: outside a workspace panel `remove` only calls `onRemove`.
+   */
+  blocked: Text | null;
+};
+const OUTSIDE: WorkspacePanelRemove = { remove: onRemove => onRemove?.(), blocked: null };
+const WorkspacePanelRemoveContext = createContext<WorkspacePanelRemove>(OUTSIDE);
 export const WorkspacePanelRemoveProvider = WorkspacePanelRemoveContext.Provider;
 /**
- * Permanently removes the enclosing `PanelWorkspace` panel and clears its kept dock place.
- * Pass `onRemove` when the panel does not declare `PanelWorkspacePanel.onRemove`; omit it to reuse `panel.onRemove`.
- * Returns `null` outside a `PanelWorkspace` panel or inside the primary panel.
+ * Body close action for the enclosing `PanelWorkspace` panel. `onClick={remove}`: pass `onRemove` when the panel does not declare
+ * `PanelWorkspacePanel.onRemove`; omit it to reuse `panel.onRemove`. When `blocked` is not null `remove` is a no-op: disable the button and
+ * show the reason, as header `⋯` does for `keep`.
  */
 export const useWorkspacePanelRemove = () => useContext(WorkspacePanelRemoveContext);

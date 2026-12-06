@@ -1,7 +1,7 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { X } from 'lucide-react';
 import { formatWallClock } from '@ap/contracts';
-import { useAnalysisSelectionInputs, useMenuQuery, useMessages, useQueryContext } from '@ap/kernel';
+import { useAnalysisSelectionInputs, useI18n, useMenuQuery, useMessages, useQueryContext } from '@ap/kernel';
 import { AnalysisChartFrame, LaneTimeline, LoadingBlock, QueryView, useWorkspacePanelRemove, type ChartSeries } from '@ap/components';
 import { Button, EmptyState } from '@ap/ui';
 import { configurationHistoryEndpoint, historyPeriod, HW_DAYS_KEY, type CompareParams, type ConfigHistory } from '../endpoints';
@@ -88,7 +88,10 @@ export function TrendPanel({ itemId, params, state, retryTarget, close }: {
   itemId: string; params: CompareParams; state: TargetState; retryTarget: (source: TargetSource) => void; close: () => void;
 }) {
   const m = useMessages(MESSAGES);
-  const removePanel = useWorkspacePanelRemove();
+  const { remove, blocked } = useWorkspacePanelRemove();
+  const { tx } = useI18n();
+  const reasonId = useId();
+  const disabled = blocked !== null;
   const period = historyPeriod(useQueryContext());
   const equipment = targetEquipment(state);
   const query = useMenuQuery(configurationHistoryEndpoint, { itemId, equipment: [...equipment] }, { enabled: period !== null && state.kind === 'ok' });
@@ -108,7 +111,8 @@ export function TrendPanel({ itemId, params, state, retryTarget, close }: {
         {state.kind === 'ok' && query.response?.data && typeof query.response.data.item === 'string' && <h2 className="t-card-title">{query.response.data.item}</h2>}
         {period && <p className="t-caption tabular text-text-secondary">{formatWallClock(period.from, 'minute')} → {formatWallClock(period.to, 'minute')}</p>}
       </div>
-      <Button variant="ghost" size="icon-sm" aria-label={m('closeTrend')} onClick={() => removePanel ? removePanel(close) : close()}><X aria-hidden /></Button>
+      {blocked !== null && <span id={reasonId} className="text-xs text-text-muted">{tx(blocked)}</span>}
+      <Button variant="ghost" size="icon-sm" aria-label={m('closeTrend')} disabled={disabled} aria-describedby={disabled ? reasonId : undefined} onClick={() => remove(close)}><X aria-hidden /></Button>
     </div>
     {body}
   </div>;
