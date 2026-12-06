@@ -812,7 +812,7 @@ _Avoid_: 칸, 패인 — 칸은 분석 보드 시트의 자리다. 상세 패널
 패널의 메뉴 선언, 사용한 SDK 부품과 호스트가 제공한 기능을 보여 주는 설명([Components §13](docs/contract/components.md#panel-recipe)).
 
 **패널 최소화** (`PanelWorkspacePanel.minimize`):
-호환용 이름(deprecated). 작업 영역의 «위로 접기»로 통합했으며 `minimize.summary`는 접힌 탭의 요약으로 쓰인다. 새 선언은 `collapse.summary`를 쓴다. 분석 보드의 최소화(칸이 마운트된 채 남는다)와 다르다.
+호환용 이름(deprecated). 작업 영역의 «위로 접기»로 통합했으며 `minimize.summary`는 위쪽 칩 줄의 요약으로 쓰인다. 새 선언은 `collapse.summary`를 쓴다. 분석 보드의 최소화(칸이 마운트된 채 남는다)와 다르다.
 _Avoid_: 최소화(단독) — 분석 보드 최소화와 섞인다.
 
 **패널 접기 / 펼쳐 보기 / 띄우기**:
