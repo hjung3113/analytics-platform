@@ -302,7 +302,7 @@ describe('DefectsPage', () => {
     expect(document.body.textContent).toContain('—');
     expect(document.querySelector('[title="두 이벤트의 순서가 명세와 다릅니다."]')).not.toBeNull();
     expect(document.querySelector('time[dateTime="2026-12-01T00:20:00Z"]')).not.toBeNull();
-    expect(document.body.textContent).toContain('검증 항목 열기');
+    expect(document.body.textContent).toContain('사람 등록 항목 열기');
   });
 
   it('builds Round and item links through resolveLink (item carries vfItem, Round does not, no returnTo) and falls back to plain text when target is absent', async () => {

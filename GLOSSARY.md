@@ -120,8 +120,8 @@ _Avoid_: 증거(화면 문구), 근거 위치를 첨부와 같은 이름으로 �
 
 아래는 [진단 리포트 설계](docs/design/features/log-lifecycle/diagnostic-report-parity.md)·[사람 등록/토론 설계](docs/design/features/log-lifecycle/validation-issues-discussion.md)의 미확정 개념이다. 정본 명칭·화면 문구를 고르는 결정이 아니며 독립 용어 검토와 소유자 확인 전에는 확정 용어로 사용하지 않는다.
 
-**ValidationIssue** (Candidate):
-사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점과 한국어 명칭은 Open이며 Finding·Task·규칙 결과와 다른 객체다.
+**사람 등록 항목** (ValidationIssue, Candidate):
+사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점은 Open이며 Finding·Task·규칙 결과와 다른 객체다.
 
 **IssueOccurrence** · **LinkedEvidence** (Candidate):
 사람 등록 항목이 특정 Round에서 관찰·재발·재검증된 기록과 그 기록에 연결된 근거 위치. 근거 위치 자체의 의미는 기존 EvidenceRef를 따른다.
@@ -141,7 +141,7 @@ _Avoid_: VF를 Validator 전체나 검증 실행 요청 큐와 같은 이름으�
 원 검증 실행 요청에서 검증 작업자가 제출한 병합 결과의 한 판(`verdict_revision`)을 사람이 검토할 수 있게 고정한 기록. VF 입력 매니페스트는 실행 입력·도구·설정을 고정하는 별도 기록이다.
 
 **VF 검토 항목**:
-VF 검토 스냅샷에 있는 단일 검사 또는 검사 그룹 단위의 검토 대상으로, 결함 후보와 기타 검토 후보를 포함한다. 보류 중에는 사람이 결정할 수 없으며, 사람이 직접 등록하는 검증 항목(ValidationIssue)은 별도 기록이다.
+VF 검토 스냅샷에 있는 단일 검사 또는 검사 그룹 단위의 검토 대상으로, 결함 후보와 기타 검토 후보를 포함한다. 보류 중에는 사람이 결정할 수 없으며, 사람 등록 항목(ValidationIssue)은 별도 기록이다.
 
 **VF 검토 항목 결정**:
 한 VF 검토 항목에 대해 사람이 사유와 함께 남긴 확인·거절·미확인 종료 기록. 결정의 효력은 판단할 때 본 항목의 내용과 근거에 매인다. Gate 결정은 개발 단계에 대한 승인이고, 의견은 검증 작업자가 시도에 덧붙이는 평가다.

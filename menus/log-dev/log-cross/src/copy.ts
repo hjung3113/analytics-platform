@@ -20,8 +20,8 @@ export const copy = {
   applied: '적용',
   confirmedBy: '확인한 사람',
   confirmedAt: '확인 시각',
-  issue: '검증 항목',
-  viewIssue: '검증 항목 열기',
+  issue: '사람 등록 항목',
+  viewIssue: '사람 등록 항목 열기',
   openItem: (itemId: string) => `${itemId} Round 항목 열기`,
   applyState: {
     applied: '적용됨',

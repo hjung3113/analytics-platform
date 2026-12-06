@@ -71,16 +71,16 @@ it.each([
   ['a loading read', () => state({ status: 'loading', data: null })],
 ] as const)('shows only «집계 불가» in the header for %s: page lengths are never a total (no server count yet)', (_, read) => {
   setup({ reads: { validationIssues: read } });
-  expect(screen.getByRole('button', { name: '검증 항목으로 이동 · 검증 항목 집계 불가' })).toBeVisible();
-  expect(screen.queryByText(/검증 항목 \d+건/)).toBeNull();
+  expect(screen.getByRole('button', { name: '사람 등록 항목으로 이동 · 사람 등록 항목 집계 불가' })).toBeVisible();
+  expect(screen.queryByText(/사람 등록 항목 \d+건/)).toBeNull();
   expect(screen.queryByText(/건 이상/)).toBeNull();
 });
 it('moves keyboard focus to the issue table from the header', async () => {
   setup();
-  screen.getByRole('button', { name: '검증 항목으로 이동 · 검증 항목 집계 불가' }).focus();
+  screen.getByRole('button', { name: '사람 등록 항목으로 이동 · 사람 등록 항목 집계 불가' }).focus();
   await userEvent.setup().keyboard('{Enter}');
-  expect(screen.getByRole('region', { name: '검증 항목' })).toHaveFocus();
-  expect(within(screen.getByRole('table', { name: '검증 항목' })).getByText('합성 관찰 항목')).toBeVisible();
+  expect(screen.getByRole('region', { name: '사람 등록 항목' })).toHaveFocus();
+  expect(within(screen.getByRole('table', { name: '사람 등록 항목' })).getByText('합성 관찰 항목')).toBeVisible();
 });
 it('opens the issue drawer with description, reference-only evidence, its own thread and history', async () => {
   const t = setup();
@@ -119,7 +119,7 @@ it('keeps Round discussion separate from issue threads and offers no compose act
   expect(list.getByText('Round 전체 의견')).toBeVisible();
   expect(screen.queryByText('항목 댓글 하나')).toBeNull();
   expect(screen.queryByRole('form', { name: 'Round 전체 댓글' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '검증 항목 등록' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '항목 등록' })).toBeNull();
   expect(t.calls.find(c => c.name === 'roundDiscussion')?.params).toMatchObject({ roundId: ROUND });
 });
 it('enforces the comment limit before submit and keeps the draft across tab visits', async () => {
@@ -187,10 +187,10 @@ it('locks the draft after an unknown answer and resends the same request on retr
 it('registers an issue without a rule and opens its thread', async () => {
   const t = setup({ canContribute: true, answers: { validationIssueRegister: () => Promise.resolve(ok({ id: ISSUE })) } });
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '검증 항목 등록' }));
-  const form = within(screen.getByRole('dialog', { name: '검증 항목 등록' }));
+  await user.click(screen.getByRole('button', { name: '항목 등록' }));
+  const form = within(screen.getByRole('dialog', { name: '항목 등록' }));
   // #2574 follow-up C1: a blank submit marks both required fields and focuses the first one instead of a disabled button.
-  await user.click(form.getByRole('button', { name: '검증 항목 등록' }));
+  await user.click(form.getByRole('button', { name: '항목 등록' }));
   const title = form.getByRole('textbox', { name: '제목' }), body = form.getByRole('textbox', { name: '설명' });
   expectFieldError(title, '제목을 입력해 주세요.');
   expectFieldError(body, '설명을 입력해 주세요.');
@@ -200,7 +200,7 @@ it('registers an issue without a rule and opens its thread', async () => {
   expect(title).not.toHaveAttribute('aria-invalid');
   expect(body).toHaveAttribute('aria-invalid', 'true');
   await user.type(body, '자유 설명');
-  await user.click(form.getByRole('button', { name: '검증 항목 등록' }));
+  await user.click(form.getByRole('button', { name: '항목 등록' }));
   expect(t.runs).toEqual([{ name: 'validationIssueRegister', input: { projectId: 'project', firstRoundId: ROUND, title: '규칙 밖 관찰', body: '자유 설명' } }]);
   expect(await screen.findByRole('dialog', { name: '합성 관찰 항목' })).toBeVisible();
   expect(t.calls.some(c => c.name === 'validationIssueDetail' && c.params.issueId === ISSUE)).toBe(true);
@@ -212,7 +212,7 @@ const evidenceInput = { occurrenceId: 'occ-new', refs: [{ fileRef: 'synthetic/sa
 async function openRuleAndPick(user: ReturnType<typeof userEvent.setup>, title = '합성 관찰 항목') {
   await user.click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
   const drawer = within(screen.getByRole('dialog'));
-  await user.click(within(drawer.getByRole('list', { name: '연결할 검증 항목' })).getByRole('button', { name: new RegExp(title) }));
+  await user.click(within(drawer.getByRole('list', { name: '연결할 사람 등록 항목' })).getByRole('button', { name: new RegExp(title) }));
   return drawer;
 }
 it('links the selected rule result and its evidence locations by reference only, with the link capability', async () => {
@@ -230,7 +230,7 @@ it('offers link candidates from the whole development project with «더 보기�
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
   const drawer = within(screen.getByRole('dialog'));
-  const list = within(drawer.getByRole('list', { name: '연결할 검증 항목' }));
+  const list = within(drawer.getByRole('list', { name: '연결할 사람 등록 항목' }));
   expect(list.queryByText('이전 Round 항목')).toBeNull();
   await user.click(list.getByRole('button', { name: '더 보기' }));
   await user.click(list.getByRole('button', { name: /이전 Round 항목/ }));
@@ -308,14 +308,14 @@ it('offers a restart from the first page when a later cursor page fails', async 
 it('omits the link section without the link capability', async () => {
   setup({ canContribute: true });
   await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
-  expect(within(screen.getByRole('dialog')).queryByText('검증 항목 연결')).toBeNull();
+  expect(within(screen.getByRole('dialog')).queryByText('사람 등록 항목 연결')).toBeNull();
 });
 
 
 it('MEN-50 validates the issue project before displaying its body or composer', async () => {
   const t = setup({ canContribute: true, reads: { validationIssueDetail: () => ({ ...detail, projectId: 'other-project' }) } });
   await userEvent.setup().click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  expect(screen.getByText('이 개발 건에 속한 검증 항목이 아닙니다.')).toBeVisible();
+  expect(screen.getByText('이 개발 건에 속한 사람 등록 항목이 아닙니다.')).toBeVisible();
   expect(screen.queryByText('합성 설명 본문')).toBeNull();
   expect(screen.queryByRole('form', { name: '항목 댓글' })).toBeNull();
   expect(t.calls.some(c => c.name === 'validationIssueThread')).toBe(false);

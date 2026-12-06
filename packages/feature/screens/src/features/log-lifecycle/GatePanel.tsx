@@ -215,7 +215,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
       {decisive ? <ReadView query={failing}>{data => <><p>{data.rows.length ? data.rows.map(rule => rule.ruleId).join(' · ') : failureCount === 0 ? '실패 규칙 없음' : GATE_VALUE_UNAVAILABLE}</p>{data.total > data.rows.length ? <p>실패 규칙 {data.total}건 중 {data.rows.length}건 표시</p> : null}</>}</ReadView> : null}
       <p>{ISSUE_TOTAL_UNAVAILABLE} · 이 Round 전체 · 사람 기록이며 판정에 쓰이지 않음</p>
       {vfSummary}
-      {issues.status === 'done' && issues.data?.rows.length ? <><p className="text-text-secondary">최근 활동 검증 항목{issues.data.nextCursor ? ` ${issues.data.rows.length}건만 표시` : ''}</p>{issues.data.rows.map(row => <p key={row.id}>{row.title}</p>)}</> : null}
+      {issues.status === 'done' && issues.data?.rows.length ? <><p className="text-text-secondary">최근 활동 사람 등록 항목{issues.data.nextCursor ? ` ${issues.data.rows.length}건만 표시` : ''}</p>{issues.data.rows.map(row => <p key={row.id}>{row.title}</p>)}</> : null}
       <Button type="button" variant="secondary" size="toolbar" className="min-w-0 max-w-full justify-between" aria-expanded={rawBasisOpen} aria-controls={rawBasisId} onClick={() => setRawBasisOpen(open => !open)}>
         <span>원시 근거 JSON</span><ChevronDown aria-hidden className={`size-4 transition-transform${rawBasisOpen ? ' rotate-180' : ''}`} />
       </Button>

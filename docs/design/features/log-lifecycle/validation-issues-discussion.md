@@ -1,4 +1,4 @@
-# 사람이 등록하는 검증 항목과 토론 (#1808)
+# 사람 등록 항목과 토론 (#1808)
 
 **저장(N1)·API(N2)·Round 등록/연결/토론 화면(N3)과 H3 상태·담당 서버 계약은 구현됐다(§6 As-built).** 남은 범위(상태 변경 화면·심각도·재검증/전달·첨부)는 Candidate·미구현이다. 논리 모델·권한 분리·후속 노드 설계이며 새 메뉴/역할 부여 승인이 아니다. #1815는 [진단 출력·근거 읽기](diagnostic-report-parity.md), #1809는 Round 결과 탐색·Drawer를 소유한다. UI 문구는 정하지 않는다.
 
@@ -65,7 +65,7 @@ occurrence/근거 연결은 같은 workspace·개발 건의 읽을 수 있는 Ro
 
 `ProgressNotesSection`은 댓글 작성/진행 메모·상태 사건 표시의 재사용 후보이며 현재 Finding/Task용 데이터 hook·권한을 그대로 호출하지 않는다. 어댑터로 토론 대상·읽기/쓰기 함수를 주입할 수 있는지 확인한다. domain-free 조각은 소비자 수와 관계없이 SDK에 두고, Issue 상태·저장·권한은 log-lifecycle에 둔다. rich editor는 H5, 첨부 upload는 H6 답 이후 연결한다. DetailDrawer·PlatformDataTable·EntityLink·Audit은 기존 부품/서비스를 재사용하고 새 전역 인증/포럼을 만들지 않는다.
 
-**Finding을 저장 모델로 재사용하지 않는다.** Finding은 VOC·설문 등의 근거를 종합해 업무 실행으로 넘기는 객체이고 Primary Managed System이 필수다([GLOSSARY](../../../../GLOSSARY.md)). 검증 항목은 개발 건/Round가 소유하며 Source ACL로 근거를 읽으므로 소유권·Scope가 맞지 않는다. Finding 댓글 UX는 재사용해도 그 권한·테이블에 Issue를 저장하지 않는다. Task도 Managed System의 실행 업무이므로 검증 상태를 Task 상태로 바꾸지 않는다.
+**Finding을 저장 모델로 재사용하지 않는다.** Finding은 VOC·설문 등의 근거를 종합해 업무 실행으로 넘기는 객체이고 Primary Managed System이 필수다([GLOSSARY](../../../../GLOSSARY.md)). 사람 등록 항목은 개발 건/Round가 소유하며 Source ACL로 근거를 읽으므로 소유권·Scope가 맞지 않는다. Finding 댓글 UX는 재사용해도 그 권한·테이블에 Issue를 저장하지 않는다. Task도 Managed System의 실행 업무이므로 검증 상태를 Task 상태로 바꾸지 않는다.
 
 Task/VOC/Finding/지식 초안으로의 전달은 H8 답 뒤 사용자가 명시적으로 실행하고 기존 대상 도메인 API·EntityLink 허용 쌍을 사용한다. 등록되지 않은 링크 쌍이나 Managed System 없는 Finding을 만들지 않는다. 대상 API 실패는 항목을 자동 해결하거나 댓글을 잃게 하지 않는다. Discourse 연동은 Round 내부의 권한·직접 링크 정본을 대체하지 않는다.
 

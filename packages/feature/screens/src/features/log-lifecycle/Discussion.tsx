@@ -96,7 +96,7 @@ export type DiscussionController = ReturnType<typeof useDiscussionController>;
  * `validationIssues` carries no visible total (N2 contract). Page lengths are never presented as one: until the server
  * supplies an ACL-filtered count the header says the total is unavailable (C7, blocker for N2).
  */
-export const ISSUE_TOTAL_UNAVAILABLE = '검증 항목 집계 불가';
+export const ISSUE_TOTAL_UNAVAILABLE = '사람 등록 항목 집계 불가';
 export function IssueCount() { return <span>{ISSUE_TOTAL_UNAVAILABLE}</span>; }
 
 /**
@@ -182,7 +182,7 @@ function CommentItem({ comment, actorId }: { comment: DiscussionComment; actorId
 
 /** Round-wide conversation: its own target and list, never issue comments and never their counts. */
 export function RoundDiscussion({ api, round, actorId, canContribute, controller }: { api: LifecycleApi; round: RoundDetail; actorId: string; canContribute: boolean; controller: DiscussionController }) {
-  return <Section title="Round 전체 토론"><p className="text-xs text-text-secondary">Round {round.seq} 전체에 대한 대화입니다. 검증 항목별 토론은 각 항목 상세에 따로 있습니다.</p>
+  return <Section title="Round 전체 토론"><p className="text-xs text-text-secondary">Round {round.seq} 전체에 대한 대화입니다. 사람 등록 항목별 토론은 각 항목 상세에 따로 있습니다.</p>
     <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label="Round 전체 댓글" empty="Round 전체 댓글 없음" render={c => <CommentItem comment={c} actorId={actorId} />} />
     {canContribute ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} action="roundDiscussionComment" input={{ roundId: round.id }} label="Round 전체 댓글" /> : null}
   </Section>;
@@ -212,8 +212,8 @@ export function IssueDetailBody({ api, round, issue, actorId, canContribute, con
 }
 export function IssueDrawer({ api, ui, round, issueId, actorId, canContribute, controller, returnFocusRef, onClose, onOpenSource }: Pick<ScreenProps, 'api' | 'ui'> & { round: RoundDetail; issueId: string; actorId: string; canContribute: boolean; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
   const detail = api.useRead<ValidationIssueDetail>('validationIssueDetail', { issueId, limit: ISSUE_LIMITS.pageDefault });
-  const title = detail.status === 'done' && detail.data?.projectId === round.projectId ? detail.data.title : '검증 항목 상세';
-  return ui.drawer({ title, subtitle: `검증 항목 · Round ${round.seq}`, returnFocusRef, requestClose: onClose, body: <ReadView query={detail} empty="선택한 검증 항목을 찾을 수 없거나 읽을 수 없습니다.">{issue => issue.projectId !== round.projectId ? <p role="alert" className="text-sm">이 개발 건에 속한 검증 항목이 아닙니다.</p> : <IssueDetailBody api={api} round={round} issue={issue} actorId={actorId} canContribute={canContribute} controller={controller} onOpenSource={onOpenSource} />}</ReadView> });
+  const title = detail.status === 'done' && detail.data?.projectId === round.projectId ? detail.data.title : '사람 등록 항목 상세';
+  return ui.drawer({ title, subtitle: `사람 등록 항목 · Round ${round.seq}`, returnFocusRef, requestClose: onClose, body: <ReadView query={detail} empty="선택한 사람 등록 항목을 찾을 수 없거나 읽을 수 없습니다.">{issue => issue.projectId !== round.projectId ? <p role="alert" className="text-sm">이 개발 건에 속한 사람 등록 항목이 아닙니다.</p> : <IssueDetailBody api={api} round={round} issue={issue} actorId={actorId} canContribute={canContribute} controller={controller} onOpenSource={onOpenSource} />}</ReadView> });
 }
 
 /** Registration without a rule: title and free description (optional expected/actual/repro). Saved → its thread opens. */
@@ -244,9 +244,9 @@ export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<
     <p className="text-xs text-text-secondary">규칙이 없어도 등록할 수 있습니다. 로그 원문은 붙여 넣지 말고, 등록 뒤 규칙 상세에서 근거 위치로 연결해 주세요. 등록은 규칙 결과·판정·Gate를 바꾸지 않습니다.</p>
     {field('title', '제목', ISSUE_LIMITS.title, true, false)}{field('body', '설명', ISSUE_LIMITS.body, true)}{field('expected', '기대', ISSUE_LIMITS.body)}{field('actual', '실제', ISSUE_LIMITS.body)}{field('repro', '재현 절차', ISSUE_LIMITS.body)}
     <WriteFeedback controller={controller} slotKey={key} />
-    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>닫기</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? '저장 중…' : '검증 항목 등록'}</Button></div>
+    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>닫기</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? '저장 중…' : '항목 등록'}</Button></div>
   </form>;
-  return ui.drawer({ title: '검증 항목 등록', subtitle: `Round ${round.seq}`, body, requestClose: onClose });
+  return ui.drawer({ title: '항목 등록', subtitle: `Round ${round.seq}`, body, requestClose: onClose });
 }
 
 /**
@@ -266,7 +266,7 @@ export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue
   const issueId = draft.issueId ?? '';
   const link = () => { if (!locked && issueId) void controller.link(key, { issueId, roundId: round.id, attemptId, ruleResultId: rule.id }, withEvidence ? refs : null); };
   // The candidate list stays outside the form: its «더 보기» and retry buttons must never submit a link.
-  return <Section title="검증 항목 연결"><CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label="연결할 검증 항목" empty="이 개발 건에 연결할 검증 항목이 없습니다. 먼저 검증 항목을 등록해 주세요." render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{row.firstRoundId === round.id ? '이 Round에서 등록' : '다른 Round에서 등록'} · 연결 {row.occurrenceCount}건 · Round {row.roundCount}개</span></span></Button>} />
+  return <Section title="사람 등록 항목 연결"><CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label="연결할 사람 등록 항목" empty="이 개발 건에 연결할 사람 등록 항목이 없습니다. 먼저 항목을 등록해 주세요." render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{row.firstRoundId === round.id ? '이 Round에서 등록' : '다른 Round에서 등록'} · 연결 {row.occurrenceCount}건 · Round {row.roundCount}개</span></span></Button>} />
     <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={e => { e.preventDefault(); link(); }}>
     {refs.length ? <label htmlFor={`link-evidence-${rule.id}`} className="flex items-center gap-2 text-xs"><Checkbox id={`link-evidence-${rule.id}`} checked={withEvidence} disabled={locked} onCheckedChange={value => controller.edit(key, 'evidence', String(value === true))} />근거 위치 {refs.length}개도 연결 (위치 참조만, 원문 복사 없음)</label> : <p className="text-xs text-text-secondary">이 규칙 결과에는 근거 위치가 없어 규칙 결과만 연결합니다.</p>}
     <WriteFeedback controller={controller} slotKey={key} />
