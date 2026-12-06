@@ -400,9 +400,9 @@ describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-358
       ariaLabel={ariaLabel}
     /></>);
 
-    expect(axes(chart, 'yAxis').map(axis => axis.id)).toEqual(['c', 'b']);
+    expect(axes(chart, 'yAxis').map(axis => axis.id)).toEqual(['b', 'c']);
     await changeTheme(chart);
-    const [c, b] = axes(chart, 'yAxis');
+    const [b, c] = axes(chart, 'yAxis');
     expect(c.axisLabel).toMatchObject({ fontSize: 14, color: 'rgb(55,65,81)' });
     expect(b.axisLabel).toMatchObject({ fontSize: 14, color: 'red' });
   });

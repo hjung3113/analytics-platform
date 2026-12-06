@@ -147,14 +147,82 @@ const ROOT_OBJECTS = new Set(['textStyle', 'color']);
 /** The grid's roam controller owns the current pan (#705), and the Brush component owns the current Brush drag (#808). */
 const DRAG_COMPONENTS = ['grid', 'brush'];
 const KEPT = ['dataZoom', ...DRAG_COMPONENTS];
-/** Entries and their keys: a merge cannot remove a key, so only the same keys may merge (orientation adds `containLabel` to the grid
- * and swaps `xAxisIndex`/`yAxisIndex` on the brush). */
-const keyShape = (component: unknown): string => JSON.stringify((Array.isArray(component) ? component : component ? [component] : []).map(entry => Object.keys(entry as object).sort()));
-type ZoomShape = { id?: unknown; type?: unknown; xAxisIndex?: unknown; yAxisIndex?: unknown };
+/** Explicit `dataZoom: []` (e.g. rowPitch bars, #3669) is a valid mergeable shape, distinct from an omitted `dataZoom` key. */
+const EMPTY_ZOOM_SHAPE = '[]';
+
+/** Matches ECharts' `convertOptionIdName` / `makeComparableKey`: strings stand, numbers stringify, everything else is unset. */
+function normalizeIdName(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number') return String(value);
+  return null;
+}
+
+function componentEntries(component: unknown): unknown[] {
+  if (component == null) return [];
+  return Array.isArray(component) ? component : [component];
+}
+
+/** Deep key paths through plain option objects only (arrays and class instances such as LinearGradient stay opaque). */
+function keyPaths(entry: unknown): string[] {
+  const paths: string[] = [];
+  const walk = (value: unknown, prefix: string) => {
+    if (!isOptionObject(value)) return;
+    for (const key of Object.keys(value).sort()) {
+      const path = prefix ? `${prefix}.${JSON.stringify(key)}` : JSON.stringify(key);
+      paths.push(path);
+      walk(value[key], path);
+    }
+  };
+  walk(entry, '');
+  return paths;
+}
+
+/** Entries and their deep key paths: a merge cannot remove a key at any plain-object depth (orientation adds `containLabel`
+ * to the grid and swaps `xAxisIndex`/`yAxisIndex` on the brush; #3644). */
+function deepKeyShape(component: unknown): string | null {
+  if (component == null) return null;
+  return JSON.stringify(componentEntries(component).map(entry => (isOptionObject(entry) ? keyPaths(entry) : null)));
+}
+
+/** Normal-merge components (grid, brush) match by id, then name, then index: per-slot `[id, name]` order must stay equal. */
+const slotIdentity = (component: unknown): string =>
+  JSON.stringify(componentEntries(component).map(entry => (isOptionObject(entry)
+    ? [normalizeIdName(entry.id), normalizeIdName(entry.name)]
+    : [null, null])));
+
 const zoomShape = (zoom: unknown): string | null => {
-  if (!Array.isArray(zoom) || zoom.length === 0) return null;
-  return JSON.stringify(zoom.map((z: ZoomShape) => [z.id, z.type, z.xAxisIndex, z.yAxisIndex]));
+  if (!Array.isArray(zoom)) return null;
+  if (zoom.length === 0) return EMPTY_ZOOM_SHAPE;
+  return JSON.stringify(zoom.map(entry => (isOptionObject(entry)
+    ? [normalizeIdName(entry.id), normalizeIdName(entry.name), entry.type, entry.xAxisIndex, entry.yAxisIndex]
+    : null)));
 };
+
+/** Whether a replace-merge component must be emptied first so retained same-id entries cannot keep stale keys or slot order (#3644). */
+function needsFreshComponent(previous: unknown, next: unknown): boolean {
+  const prevEntries = componentEntries(previous);
+  if (prevEntries.length === 0) return false;
+  const prevById = new Map<string, { index: number; entry: Record<string, unknown> }>();
+  prevEntries.forEach((entry, index) => {
+    if (!isOptionObject(entry)) return;
+    const id = normalizeIdName(entry.id);
+    if (id !== null && !prevById.has(id)) prevById.set(id, { index, entry });
+  });
+  if (prevById.size === 0) return false;
+  const nextEntries = componentEntries(next);
+  for (let index = 0; index < nextEntries.length; index++) {
+    const entry = nextEntries[index];
+    if (!isOptionObject(entry)) continue;
+    const id = normalizeIdName(entry.id);
+    if (id === null) continue;
+    const prev = prevById.get(id);
+    if (!prev) continue;
+    if (prev.index !== index) return true;
+    const nextPaths = new Set(keyPaths(entry));
+    if (keyPaths(prev.entry).some(path => !nextPaths.has(path))) return true;
+  }
+  return false;
+}
 
 /** A dataZoom merge keeps the live bound at an omitted end. Reset the zoom models to take the declaration's default there. */
 function zoomOmitsEnd(option: EChartsCoreOption): boolean {
@@ -164,25 +232,34 @@ function zoomOmitsEnd(option: EChartsCoreOption): boolean {
 
 /**
  * Keep the grid and Brush models during compatible redraws so active drags survive. Replace the other components, with
- * dataZoom merging by default. When its keys change or live bounds would survive at omitted ends, reset only dataZoom.
- * Changes to the root keys, zoom shape or grid and Brush keys require a full rebuild. Unrecognized object or array keys
- * also require one so components outside the replaceMerge list cannot linger.
+ * dataZoom merging by default; any replace-merge component whose retained id changes slot or drops a key path (and
+ * dataZoom when its deep keys change or live bounds would survive at omitted ends) is listed in `fresh` to be emptied first.
+ * Changes to root keys, root nullish resets, zoom shape, or grid/Brush deep keys or slot identities require a full rebuild.
+ * Unrecognized object or array keys also require one so components outside the replaceMerge list cannot linger.
  */
 export function setOptionMode(
   previous: EChartsCoreOption | null, next: EChartsCoreOption, { wasZoomed = false } = {},
-): { notMerge: true; resetZoom?: never } | { replaceMerge: string[]; resetZoom?: true } {
+): { notMerge: true; fresh?: never } | { replaceMerge: string[]; fresh?: string[] } {
   if (!previous) return { notMerge: true };
   // The option manager keeps its media list until a rebuild, so a merge would keep re-applying a dropped branch (#3658).
   if (previous.media != null && next.media == null) return { notMerge: true };
   const keys = Object.keys(next);
   const shape = zoomShape(next.dataZoom);
   if (shape === null || shape !== zoomShape(previous.dataZoom)) return { notMerge: true };
-  if (DRAG_COMPONENTS.some(key => keyShape(next[key]) !== keyShape(previous[key]))) return { notMerge: true };
+  if (DRAG_COMPONENTS.some(key => deepKeyShape(next[key]) !== deepKeyShape(previous[key]) || slotIdentity(next[key]) !== slotIdentity(previous[key]))) {
+    return { notMerge: true };
+  }
   if (keys.length !== Object.keys(previous).length || keys.some(key => !(key in previous))) return { notMerge: true };
-  if (keys.some(key => !KEPT.includes(key) && !COMPONENT_TYPES.has(key) && !ROOT_OBJECTS.has(key) && typeof next[key] === 'object' && next[key] !== null)) return { notMerge: true };
+  if (keys.some(key => !KEPT.includes(key) && !COMPONENT_TYPES.has(key) && (
+    (previous[key] != null && next[key] == null)
+    || (!ROOT_OBJECTS.has(key) && typeof next[key] === 'object' && next[key] !== null)
+  ))) return { notMerge: true };
   const replaceMerge = keys.filter(key => COMPONENT_TYPES.has(key));
-  const resetZoom = keyShape(next.dataZoom) !== keyShape(previous.dataZoom) || (wasZoomed && zoomOmitsEnd(next));
-  return resetZoom ? { replaceMerge, resetZoom: true } : { replaceMerge };
+  const fresh = replaceMerge.filter(key => key !== 'series' && needsFreshComponent(previous[key], next[key]));
+  if (deepKeyShape(next.dataZoom) !== deepKeyShape(previous.dataZoom) || (wasZoomed && zoomOmitsEnd(next))) {
+    fresh.push('dataZoom');
+  }
+  return fresh.length > 0 ? { replaceMerge, fresh } : { replaceMerge };
 }
 
 const BODY_DESTINATION = Symbol('appendToBody');
@@ -203,11 +280,6 @@ function tooltipDestinationChanged(a: EChartsCoreOption, b: EChartsCoreOption, d
   const right = tooltipDestinations(b, defaultHost);
   const same = left.length === right.length && left.every((value, i) => Object.is(value, right[i]));
   return !same && [...left, ...right].some(value => value !== undefined);
-}
-
-/** A matching id reuses the tooltip view under replaceMerge. The HTML tooltip selects its parent only on init. */
-function clearTooltip(instance: ECharts): void {
-  instance.setOption({ tooltip: [] }, { replaceMerge: ['tooltip'], silent: true, lazyUpdate: true });
 }
 
 type OptionEnvironment = {
@@ -273,7 +345,7 @@ function readLiveZooms(instance: ECharts): ZoomState[] {
   });
 }
 
-function applyOption(
+export function applyOption(
   instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
   { zoomed, defaultHost }: { zoomed: { current: boolean }; defaultHost: () => HTMLElement | null },
 ): boolean {
@@ -281,11 +353,13 @@ function applyOption(
   const sameZoom = previous !== null && wasZoomed
     && sameDrawing(zoomDeclaration(previous.resolved), zoomDeclaration(next), { compareFunctions: true });
   const live = sameZoom ? readLiveZooms(instance) : [];
-  const { resetZoom, ...mode } = setOptionMode(previous?.resolved ?? null, next, { wasZoomed });
-  // Matching ids still merge under replaceMerge. Empty the series and any zoom models that need a reset first.
+  const { fresh, ...mode } = setOptionMode(previous?.resolved ?? null, next, { wasZoomed });
+  // Matching ids still merge under replaceMerge. Empty series and any components that need a fresh model first.
   if ('replaceMerge' in mode) {
-    if (previous && tooltipDestinationChanged(previous.resolved, next, defaultHost)) clearTooltip(instance);
-    const empty = resetZoom ? { series: [], dataZoom: [] } : { series: [] };
+    const empty: Record<string, []> = { series: [] };
+    for (const key of fresh ?? []) empty[key] = [];
+    // A matching id reuses the tooltip view under replaceMerge; the HTML tooltip selects its parent only on init.
+    if (previous && tooltipDestinationChanged(previous.resolved, next, defaultHost)) empty.tooltip = [];
     instance.setOption(empty, { replaceMerge: Object.keys(empty), silent: true, lazyUpdate: true });
   }
   // Consume the snapshot before setOption so a zoom from an updated listener is kept for the next apply.
