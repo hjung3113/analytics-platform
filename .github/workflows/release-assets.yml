@@ -1,0 +1,89 @@
+name: Release assets
+
+# Builds and checks the assets of an `sdk-vX.Y.Z` Release from the tag SHA, dry run by default (#2964, ADR-0143).
+# `gh workflow run release-assets.yml -f tag_sha=<full SHA> -f version=X.Y.Z [-f upload=true]`.
+# The job `sdk` only reads the repository and keeps the built assets as a workflow artifact. The job `upload` runs only when
+# the input `upload` is true AND the repository variable `RELEASE_ASSET_UPLOAD` is `enabled`; it alone may write the Release,
+# and tooling/sdk/release-assets.mjs refuses an asset name that is already on the Release (never --clobber).
+on:
+  workflow_dispatch:
+    inputs:
+      tag_sha:
+        description: 'Full SHA of the tagged commit (the checkout is this SHA)'
+        required: true
+        type: string
+      version:
+        description: 'SDK version X.Y.Z (the Release is sdk-vX.Y.Z)'
+        required: true
+        type: string
+      upload:
+        description: 'Upload to the Release. Runs only when the repository variable RELEASE_ASSET_UPLOAD is `enabled`.'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # Two runs of one tag must not upload the same assets at once.
+  group: release-assets-${{ inputs.tag_sha }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_OUT: ${{ runner.temp }}/release-assets
+
+jobs:
+  sdk:
+    name: SDK release assets (dry run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag_sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build and check the assets (nothing is uploaded)
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ inputs.tag_sha }}
+        run: node tooling/sdk/release-assets.mjs --version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --out "$RELEASE_OUT"
+      - name: Keep the assets for inspection
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdk-v${{ inputs.version }}-assets
+          path: |
+            ${{ env.RELEASE_OUT }}
+            ${{ env.RELEASE_OUT }}-schemas
+          retention-days: 7
+          if-no-files-found: error
+
+  upload:
+    name: SDK release assets (upload)
+    needs: sdk
+    if: ${{ inputs.upload && vars.RELEASE_ASSET_UPLOAD == 'enabled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag_sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build, check and upload the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ inputs.tag_sha }}
+        run: node tooling/sdk/release-assets.mjs --version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --out "$RELEASE_OUT" --upload

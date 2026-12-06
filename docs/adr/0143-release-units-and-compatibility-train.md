@@ -24,13 +24,12 @@
 - **(B) 모두 한 묶음.** 서버 이미지와 마이그레이션이 준비되지 않아 v0.36.0을 막는다.
 - **(C) 호환 매트릭스와 협상.** 지원 조합이 늘고 시험 비용이 곱해진다. 소유자가 «N, N-1만»으로 정했다.
 
-**구현됨** — 코어 서버 이미지 묶음의 형식과 검사는 [ADR-0177](0177-core-server-release-unit-image-tarballs.md)을 따른다. 시작 키트의 `sbom.cdx.json`은 [#2893](https://github.com/hjung3113/analytics-platform/issues/2893)에서 추가했다. 이전 키트의 설치 검사 호환은 [반입 묶음 안내](../integration/approved-release-bundle.md#설치-검사)를 따른다.
+**구현됨** — 코어 서버 이미지 묶음의 형식과 검사는 [ADR-0177](0177-core-server-release-unit-image-tarballs.md)을 따른다. 시작 키트의 `sbom.cdx.json`은 [#2893](https://github.com/hjung3113/analytics-platform/issues/2893)에서 추가했다. 이전 키트의 설치 검사 호환은 [반입 묶음 안내](../integration/approved-release-bundle.md#설치-검사)를 따른다. `sdk-v*` Release의 SDK 자산 올리기는 [#2964](https://github.com/hjung3113/analytics-platform/issues/2964)에서 [`release-assets.yml`](../../.github/workflows/release-assets.yml)(수동 실행, 기본은 dry run)로 옮겼다. 태그 SHA의 checkout에서 tarball 아홉, 시작 키트와 `SHA256SUMS`, 스키마 묶음과 `SHA256SUMS-schemas`를 `ci.yml`과 같은 검사로 빌드한다. 실제 올리기는 입력 `upload=true`이고 저장소 변수 `RELEASE_ASSET_UPLOAD`가 `enabled`일 때만 돈다(소유자가 허용할 때까지 꺼 두었다). 태그와 Release 만들기, 코어 서버 이미지는 사람이 한다(이미지는 데스크톱 호스트, [`lead.md`](../../.agents/conductor/lead.md) §Slice close 4).
 
 ## Deferred (구현 안 함)
 
 - 서드파티 store 동봉, 사내 미러 규칙, 반입 묶음 provenance·서명. 이유는 사내 미러의 보유 범위와 반입 요건이 아직 확정되지 않았기 때문이다. 미러 누락이 보고되거나 사내 반입 절차가 서명을 요구하면 다시 검토한다([#1701](https://github.com/hjung3113/analytics-platform/issues/1701)). 이미지 provenance·서명의 보류 조건은 [ADR-0177](0177-core-server-release-unit-image-tarballs.md)을 따른다.
 - 사내 조립이 `platform/*` 기능 패키지를 그대로 쓰는지와 그 릴리스 단위. 이유: v0.36.0 범위 밖. 다시 여는 조건: 저장소 밖 조립 시험 뒤 첫 사내 조립이 기능 메뉴를 요구할 때.
-- 릴리스 workflow 자동화(태그·Release 올리기). 이유: 지금은 사람이 한다. 다시 여는 조건: `ci.yml`을 고치는 열린 PR이 정리된 뒤 [#1701](https://github.com/hjung3113/analytics-platform/issues/1701).
 
 ## 결과
 
