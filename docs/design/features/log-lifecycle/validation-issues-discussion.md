@@ -20,7 +20,7 @@ occurrence/근거 연결은 같은 workspace·개발 건의 읽을 수 있는 Ro
 
 ## 2. 상태 기계 후보와 재검증
 
-처리 상태·전이는 **Decided**이고 H3 서버 구현은 #1917이다. 코드값·허용 전이·담당/사유·권한·동시성은 [API의 Issue states](../../../architecture/platform-api/api/log-lifecycle.md#issue-states-1808-h3)가 소유한다. 사람의 처리 상태와 기계 판정은 별도 축이며 PASS/FAIL로 자동 전이하지 않는다. 상태 변경 화면·재검증 요청(N5)·심각도는 미구현이다. 닫힌 Round도 사람 기록을 허용한다(H4).
+처리 상태·전이는 **Decided**이고 H3 서버 구현은 #1917이다. 코드값·허용 전이·담당/사유·권한·동시성은 [API의 Issue states](../../../architecture/platform-api/api/log-lifecycle.md#issue-states-1808-h3)가 소유한다. 사람의 처리 상태와 기계 판정은 별도 축이며 PASS/FAIL로 자동 전이하지 않는다. 상태 변경 화면·재검증 실행 요청(N5)·심각도는 미구현이다. 닫힌 Round도 사람 기록을 허용한다(H4).
 
 재검증은 해당 Round의 기존 `lifecycle.round.manage`와 요청 등록 규칙을 그대로 따른다. Issue 상태를 바꿀 권한만으로 요청·Gate 권한을 얻지 않는다. 닫힌 Round에 댓글/Issue 등록을 허용할지는 H4이며 샘플·결과 불변 규칙은 어느 선택에서도 유지한다.
 

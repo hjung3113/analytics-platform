@@ -11,7 +11,7 @@ const GROUP = groupId('logCross');
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-defects', primary: true, group: GROUP, label: { ko: '결함 큐', en: 'Defect queue' },
+    id: 'log-defects', primary: true, group: GROUP, label: { ko: 'VF 결함 큐', en: 'VF defect queue' },
     description: { ko: 'VF 검토에서 사람이 확인한 결함', en: 'Defects people confirmed in VF review' },
     path: '/log/defects', icon: AlertTriangle, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],

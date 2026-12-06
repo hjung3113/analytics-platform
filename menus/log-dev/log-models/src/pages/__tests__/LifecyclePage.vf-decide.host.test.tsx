@@ -71,8 +71,8 @@ function review(overrides: Partial<VfReview> = {}): VfReview {
 }
 
 const myQueueMenu: MenuEntry = {
-  id: 'log-my-queue', primary: false, group: groupId('logModels'), label: { ko: '내 검증 대기', en: 'My VF review queue' },
-  description: { ko: '내 검증 대기', en: 'My VF review queue' }, path: '/log/my-queue', icon: Inbox,
+  id: 'log-my-queue', primary: false, group: groupId('logModels'), label: { ko: '내 VF 검토 대기', en: 'My VF review queue' },
+  description: { ko: '내 VF 검토 대기', en: 'My VF review queue' }, path: '/log/my-queue', icon: Inbox,
   permission: 'platform:view', requiresScope: false, pageType: 'overview', context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
 };
 const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
@@ -172,7 +172,7 @@ function activateTab(name: string) {
 }
 
 describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
-  it('shows 내 검증 대기로 돌아가기 when arrived via accepted log-my-queue returnTo and hides it for other returnTo', async () => {
+  it('shows 내 VF 검토 대기로 돌아가기 when arrived via accepted log-my-queue returnTo and hides it for other returnTo', async () => {
     let decided = false;
     const targetReturnTo = encodeURIComponent('/logDev/log-my-queue');
     mountRound(
@@ -203,19 +203,19 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
 
     // After the save the same item shows its decided summary (after-save automation is part c); the return link stays.
     await waitFor(() => expect(button('결정 바꾸기')).toBeTruthy());
-    const link = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(a => a.textContent?.trim() === '내 검증 대기로 돌아가기');
+    const link = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(a => a.textContent?.trim() === '내 VF 검토 대기로 돌아가기');
     expect(link).toBeTruthy();
     expect(link?.getAttribute('href')).toBe('/logDev/log-my-queue');
   });
 
-  it('hides 내 검증 대기로 돌아가기 when returnTo is another screen', async () => {
+  it('hides 내 VF 검토 대기로 돌아가기 when returnTo is another screen', async () => {
     mountRound(
       `&request=${ID}&attempt=${ID}&vfItem=VF-002&returnTo=${encodeURIComponent('/logDev/log-models')}`,
       q => ok(review({ selected: q.params.itemId ? detail('VF-002') : null })),
       () => ({ outcome: 'ok', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c1' }),
     );
     await waitFor(() => expect(button('결정 기록')).toBeTruthy());
-    expect(document.body.textContent).not.toContain('내 검증 대기로 돌아가기');
+    expect(document.body.textContent).not.toContain('내 VF 검토 대기로 돌아가기');
   });
 
   it('C2 (review 3): a conflict reply that arrives after the summary read withdrew access recreates no draft, conflict or write state', async () => {

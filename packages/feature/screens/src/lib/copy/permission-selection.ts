@@ -53,7 +53,7 @@ export const PERMISSION_DECLARATIONS: Record<Capability | TokenOnlyScope, { cate
   'eqv.dictionary.global_edit': { category: '설비 시각화', description: '모든 설비에 적용되는 전역 사전과 규칙을 편집합니다.' },
   'eqv.mapping.publish': { category: '설비 시각화', description: '설비 Mapping을 게시하고 Binding에 반영합니다.' },
   'eqv.window.import': { category: '설비 시각화', description: 'Sample Window를 가져오거나 교체·폐기하고 설비를 등록합니다.' },
-  'validation.worker': { category: '로그 개발·검증', description: '서비스 토큰으로 검증 요청을 점유하고 진행·결과를 보고합니다.' },
+  'validation.worker': { category: '로그 개발·검증', description: '서비스 토큰으로 검증 실행 요청을 점유하고 진행·결과를 보고합니다.' },
 };
 
 export function permissionSelectionItem(id: Capability | TokenOnlyScope): GroupedSelectionItem {

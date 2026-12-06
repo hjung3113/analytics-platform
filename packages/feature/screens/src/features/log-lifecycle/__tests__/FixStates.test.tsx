@@ -30,7 +30,7 @@ it('requires an explicit server-allowed Gate decision and a reason, and reconcil
 it.each([{ state: 'failed' }, { modelId: 'model' }, { priority: '1' }, { requestedFrom: '2026-11-01T12:00' }, { requestedTo: '2026-11-08T12:00' }])('explains filtered empty requests and clears every filter atomically: %o', async state => {
   // Queue settings are an independent read, so only the request empty state is asserted.
   const p = props(state); render(<RequestsScreen {...p} />);
-  expect(screen.getByText('조건에 맞는 검증 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toBeVisible();
+  expect(screen.getByText('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toBeVisible();
   await userEvent.setup().click(screen.getByRole('button', { name: '필터 해제' }));
   expect(p.setState).toHaveBeenCalledTimes(1);
   expect(p.setState).toHaveBeenCalledWith({ state: undefined, priority: undefined, modelId: undefined, requestedFrom: undefined, requestedTo: undefined, page: undefined });

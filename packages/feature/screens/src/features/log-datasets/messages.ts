@@ -16,6 +16,6 @@ export const datasetComparisonCopy = {
     const attempt = observed ? `시도 ${observed.attemptNo} 완료 · ${observed.ruleSetRevision ?? 'RuleSet 미확인'}` : '성공한 시도 없음';
     return `${name} · r${revision} · Baseline b${baseline} · 회귀 실행 ${runId} · ${attempt}`;
   },
-  requestState: '검증 요청:',
+  requestState: '검증 실행 요청:',
   noCoverage: '성공한 시도가 없어 실행 커버리지와 규칙 분류를 계산하지 않았습니다.',
 };

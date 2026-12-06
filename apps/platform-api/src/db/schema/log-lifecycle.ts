@@ -542,7 +542,7 @@ export const excerptReaders = logLifecycleSchema.table(
 
 // Gate decision (#1446 node e, design §3): the human business approval of a stage, append-only (a DB trigger refuses
 // UPDATE and DELETE for every role). `basis` freezes the evidence the decider saw; `self_approved` is stored, not derived
-// later (requester of the latest 검증 요청 of the Round = decider; the Round's opener when it has no request).
+// later (requester of the latest 검증 실행 요청 of the Round = decider; the Round's opener when it has no request).
 const GATE_DECISIONS = "('approved','rejected','exception')";
 const GATE_TARGET_STAGES = "('kickoff','alpha','beta','completed')";
 

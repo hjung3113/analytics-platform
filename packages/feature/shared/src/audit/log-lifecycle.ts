@@ -193,7 +193,7 @@ export const lifecycleGateDecidedDetailSchema = z
     decision: z.enum(['approved', 'rejected', 'exception']),
     from: OPEN_STAGE,
     targetStage: STAGE,
-    /** True when the decider is the requester of the latest 검증 요청 (or, with none, the opener of the Round). */
+    /** True when the decider is the requester of the latest 검증 실행 요청 (or, with none, the opener of the Round). */
     selfApproved: z.boolean(),
     attemptCount: z.number().int().min(0),
     evidenceLinkCount: z.number().int().min(0),

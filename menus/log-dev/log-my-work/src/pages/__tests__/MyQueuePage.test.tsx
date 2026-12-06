@@ -270,7 +270,7 @@ describe('MyQueuePage', () => {
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
     const text = document.body.textContent ?? '';
-    expect(text).toContain('내 검증 대기');
+    expect(text).toContain('내 VF 검토 대기');
     expect(text).toContain('ETCH-300');
     expect(text).toContain('Round 3');
     expect(text).toContain('3건');

@@ -290,7 +290,7 @@ describe('DefectsPage', () => {
     mount(() => ok(makeResponse({ rows: [row1, row2, row3], total: 3 })));
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-    expect(document.body.textContent).toContain('결함 큐');
+    expect(document.body.textContent).toContain('VF 결함 큐');
     expect(document.body.textContent).toContain('ETCH-300');
     expect(document.body.textContent).toContain('Round 3');
     expect(document.body.textContent).toContain('3.2.1');

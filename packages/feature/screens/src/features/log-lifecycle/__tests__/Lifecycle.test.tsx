@@ -52,7 +52,7 @@ describe('log lifecycle screens', () => {
   });
   it.each([['models', ModelsScreen], ['requests', RequestsScreen]] as const)('%s explains its empty state', (name, Component) => {
     render(<Component {...props({ [name]: { rows: [], total: 0 } })} />);
-    expect(screen.getByText(name === 'models' ? '등록된 모델이 없습니다.' : '검증 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBeVisible();
+    expect(screen.getByText(name === 'models' ? '등록된 모델이 없습니다.' : '검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBeVisible();
   });
   it.each([ModelsScreen, RequestsScreen, ProjectScreen])('shows read errors and permission denials', Component => {
     const p = props({}, { status: 'error', denied: true });

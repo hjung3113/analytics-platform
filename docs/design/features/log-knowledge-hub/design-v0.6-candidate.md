@@ -486,7 +486,7 @@ Human UI: GET Draft(DraftVersion+Digest), 편집/근거 Diff 확인
 
 - 위 권한 이름은 **제안**. 기존 플랫폼 capability 네임스페이스·grant metadata 및 Admin bypass 정책에 등록할 때 검토한다. `Publisher`/`Reviewer`라는 새 전역 Role Level을 추가하지 않는다.
 - `ActionResponse`의 `ok/invalid/conflict/forbidden/not_found/error/unknown`, replay/version/fieldErrors 규칙은 ADR-0054 소비. AI/Machine 전용 경로는 브라우저 액션 대체가 아니라 **서비스 Actor Draft 제출 어댑터**일 뿐.
-- Import 바이너리는 기존 플랫폼 Attachments 업로드 경로를 사용하고, `menuAction`에는 반환된 attachment ID 및 데이터 검증 요청만 실어 HTTP payload 제한을 회피.
+- Import 바이너리는 기존 플랫폼 Attachments 업로드 경로를 사용하고, `menuAction`에는 반환된 attachment ID 및 데이터 검증 실행 요청만 실어 HTTP payload 제한을 회피.
 
 ### 7.3 HTTP/에러·버전·보안
 

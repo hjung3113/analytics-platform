@@ -37,7 +37,7 @@ it('uses completed server counts while identifying the newer failed execution', 
   expect(screen.getByRole('button', { name: '실패 4' })).toBeVisible();
   expect(screen.getByRole('button', { name: '미검증 5' })).toBeVisible();
   expect(screen.getByLabelText('최신 실행 상태')).toHaveTextContent('시도 #3');
-  expect(screen.queryByRole('table', { name: 'Round 검증 요청' })).toBeNull();
+  expect(screen.queryByRole('table', { name: 'Round 검증 실행 요청' })).toBeNull();
 });
 it('shows no synthetic issue table or count when the server returns no issue list', () => {
   setup();

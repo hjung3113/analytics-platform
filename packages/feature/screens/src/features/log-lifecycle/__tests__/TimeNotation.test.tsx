@@ -45,7 +45,7 @@ describe('lifecycle instants use the host Kernel notation (#2587)', () => {
   });
   it('renders request detail lines in the summary notation without a KST suffix', () => {
     wrap(<RequestDrawer {...props({ requestDetail: detail })} requestId={ID} onClose={vi.fn()} />);
-    const drawer = screen.getByRole('dialog', { name: '검증 요청 상세' });
+    const drawer = screen.getByRole('dialog', { name: '검증 실행 요청 상세' });
     expect(within(drawer).getAllByText(`summary:${AT}`).map(node => node.closest('p, dd')?.textContent)).toEqual([`우선순위 1 · lease 만료 summary:${AT}`, `summary:${AT}`]);
     expect(within(drawer).getByText('시작').nextElementSibling?.textContent).toBe(`summary:${AT}`);
     expect(drawer.textContent).not.toMatch(/KST/);
@@ -55,7 +55,7 @@ describe('lifecycle instants use the host Kernel notation (#2587)', () => {
     ['no heartbeat yet', null, '하트비트 없음'],
   ] as const)('renders the request list progress with %s', (_, lastHeartbeatAt, text) => {
     wrap(<RequestsScreen {...props({ requests: { rows: [{ ...row, lastHeartbeatAt }], total: 1 }, queueStatus: queue('Asia/Seoul') })} />);
-    const table = screen.getByRole('table', { name: '검증 요청' });
+    const table = screen.getByRole('table', { name: '검증 실행 요청' });
     expect(within(table).getByText(/^하트비트/).textContent).toBe(text);
     expect(within(table).getByRole('columnheader', { name: '진행' })).toBeVisible();
     expect(table.textContent).not.toMatch(/KST/);
@@ -75,7 +75,7 @@ describe('lifecycle feeds and Round cells (#2587)', () => {
     ['no heartbeat yet', null, '없음'],
   ] as const)('renders the Round request table lease and %s in the list notation', (_, lastHeartbeatAt, heartbeat) => {
     wrap(<RoundScreen {...props({ roundDetail: round, requests: { rows: [{ ...row, lastHeartbeatAt }], total: 1 }, queueStatus: queue('Asia/Seoul') }, { view: 'history' })} project={project} roundId={ID} />);
-    const table = screen.getByRole('table', { name: 'Round 검증 요청' });
+    const table = screen.getByRole('table', { name: 'Round 검증 실행 요청' });
     const cells = within(table).getAllByRole('cell').map(cell => cell.textContent);
     expect(cells.slice(-2)).toEqual([`list:${AT}`, heartbeat]);
     expect(within(table).getByRole('columnheader', { name: 'lease 만료' })).toBeVisible();
