@@ -42,7 +42,7 @@ function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> 
   // the answer it accepted, so the gate decides here, as `classifyProtectedCursorRead` does for the cursor lists (#3565).
   const response = gated && (!ready || query.status === 'refreshing') ? undefined : query.response;
   const answered = response ? isAnswered(response.outcome) : false;
-  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: query.completedAt, data: response?.data as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
+  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: response?.data as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
 }
 function useAction(name: string): Action {
   const spec = actions[name];
