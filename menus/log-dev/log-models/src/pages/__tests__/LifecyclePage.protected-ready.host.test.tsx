@@ -34,6 +34,8 @@ const ROUND = '14470000-0000-4000-8000-000000000201';
 const REQUEST = '14470000-0000-4000-8000-000000000301';
 const ATTEMPT = '14470000-0000-4000-8000-000000000401';
 const EXCERPT = 'SYNTHETIC FIXTURE · 이벤트 형식 해석 실패';
+/** While set, the excerpt read waits for it: the test decides when the re-read's answer arrives (an immediate answer raced the assertion before it). */
+let heldExcerpt: Promise<void> | null = null;
 const registry = createRegistry({ permissions: [GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE], spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-models' }], groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }], menus: manifests });
 const ok = (data: unknown) => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
 function Slot() { const slot = useDetailPanelSlotHost(); return <aside ref={slot.ref} />; }
@@ -42,6 +44,7 @@ let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
   gate.closed = false;
+  heldExcerpt = null;
   restore = stubCompactTableGeometry();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', memoryStorage());
@@ -57,6 +60,7 @@ afterEach(() => { act(() => root.unmount()); container.remove(); restore(); });
 function treeOf() {
   const session = testSession(['platform:view', GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE], { user: { id: 'admin' } });
   const adapter = testAdapter({ session: () => session, menuQuery: async q => {
+    if (q.endpoint === 'logLifecycle.excerpt') await heldExcerpt;
     const endpoint = logLifecycleMock.find(e => e.spec.id === q.endpoint);
     return ok(endpoint ? await endpoint.handle({ params: q.params, actor: 'admin' } as never) : null);
   } });
@@ -89,10 +93,13 @@ describe('protected reads follow the screen read gate (#3565)', () => {
     await act(async () => { root.render(tree()); await settleQueries(); });
     expect(document.body.textContent).not.toContain(EXCERPT);
 
+    // The reopened gate reads again; the answer is held back, so until it is released nothing from the earlier answer shows.
+    let release!: () => void;
+    heldExcerpt = new Promise<void>(resolve => { release = resolve; });
     gate.closed = false;
-    await act(async () => { root.render(tree()); });
-    // The reopened gate reads again; until that answer arrives nothing from the earlier answer shows.
+    await act(async () => { root.render(tree()); await settleQueries(); });
     expect(document.body.textContent).not.toContain(EXCERPT);
+    release();
     await waitFor(() => expect(document.body.textContent).toContain(EXCERPT));
   });
 });
