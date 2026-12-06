@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// #2181: a report, never a gate. Counts what knip finds unused (files, exports, types, dependencies) across the workspace and what
+// #2181: a report, with one gate: the runtime cycle count may not rise above RUNTIME_CYCLE_LIMIT (exit 3). Counts what knip finds unused (files, exports, types, dependencies) across the workspace and what
 // madge finds circular inside the SDK (packages/sdk), once with type-only imports and once without (the runtime cycles).
 // CI runs it on main pushes and manual runs only (the `static-report` job); a PR never waits on it. The counts feed the
 // decision in #2181 whether knip or the cycle count becomes a check step; until then a rising number is a signal, not a failure.
@@ -8,7 +8,8 @@
 //   node tooling/scripts/static-report.mjs [--out <dir>]   writes knip.json, cycles.json, cycles-runtime.json and summary.md to <dir>
 //                                                         (default: a temp dir), prints the summary, appends it to $GITHUB_STEP_SUMMARY
 //   node tooling/scripts/static-report.mjs --self-test
-// Exit status: 0 = report written (whatever the counts), 1 = a tool could not run or its output was not JSON, 2 = usage.
+// Exit status: 0 = report written, 1 = a tool could not run or its output was not JSON, 2 = usage, 3 = report written but the
+// runtime (type imports excluded) cycle count is above RUNTIME_CYCLE_LIMIT. Only 3 fails the CI job (owner 2026-12-07).
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,6 +33,9 @@ const MADGE_ARGS = ['--circular', '--json', '--no-spinner', '--extensions', 'ts,
 // madge reads its options through `rc`, which takes `madge_<path>` variables: skip `import type` edges for the runtime count.
 const RUNTIME_ONLY = { madge_detectiveOptions__ts__skipTypeImports: 'true', madge_detectiveOptions__tsx__skipTypeImports: 'true' };
 
+// Ratchet, not a target: the count on main when the owner chose it (2026-12-07, #2181). Lower it in the PR that removes a cycle; raising it needs the owner.
+export const RUNTIME_CYCLE_LIMIT = 11;
+
 export const KNIP_TYPES = ['files', 'exports', 'types', 'dependencies', 'devDependencies', 'unlisted', 'binaries', 'unresolved', 'duplicates', 'enumMembers'];
 
 /** Counts per knip issue type, from `knip --reporter json` output. */
@@ -51,7 +55,11 @@ export function cyclesByPackage(cycles) {
   return byPackage;
 }
 
+/** True when the runtime cycle list is longer than the ratchet allows. */
+export const overRuntimeLimit = (runtimeCycles) => runtimeCycles.length > RUNTIME_CYCLE_LIMIT;
+
 export function summary({ sha, knip, cycles, runtimeCycles }) {
+  const overLimit = overRuntimeLimit(runtimeCycles);
   const perPackage = (list) => Object.entries(cyclesByPackage(list)).sort(([a], [b]) => a.localeCompare(b)).map(([name, n]) => `${name} ${n}`).join(', ') || '—';
   return [
     `## Static report${sha ? ` (${sha.slice(0, 9)})` : ''}`,
@@ -62,7 +70,7 @@ export function summary({ sha, knip, cycles, runtimeCycles }) {
     '| --- | --- |',
     ...KNIP_TYPES.map((type) => `| ${type} | ${knip[type]} |`),
     '',
-    `madge (${MADGE}, circular imports in packages/sdk): ${cycles.length} cycles (${perPackage(cycles)}); without type-only imports ${runtimeCycles.length} (${perPackage(runtimeCycles)}).`,
+    `madge (${MADGE}, circular imports in packages/sdk): ${cycles.length} cycles (${perPackage(cycles)}); without type-only imports ${runtimeCycles.length} (${perPackage(runtimeCycles)}); limit ${RUNTIME_CYCLE_LIMIT}${overLimit ? ' — OVER THE LIMIT: a new runtime cycle fails this job' : ''}.`,
     '',
   ].join('\n');
 }
@@ -98,6 +106,10 @@ function main(args) {
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
     console.log(text);
     console.log(`static-report: files in ${out}`);
+    if (overRuntimeLimit(runtimeCycles)) {
+      console.error(`static-report: ${runtimeCycles.length} runtime cycles, limit ${RUNTIME_CYCLE_LIMIT} (see cycles-runtime.json)`);
+      return 3;
+    }
     return 0;
   } catch (error) {
     console.error(`static-report: ${error.message}`);
@@ -120,7 +132,11 @@ function selfTest() {
   check('madge: groups cycles by first-path package', cyclesByPackage([['kernel/src/a.ts', 'kernel/src/b.ts'], ['ui/src/c.tsx', 'kernel/src/d.ts'], ['kernel/x.ts', 'kernel/y.ts']]), { kernel: 2, ui: 1 });
   const text = summary({ sha: '0123456789abcdef', knip, cycles: [['ui/a.ts', 'ui/b.ts']], runtimeCycles: [] });
   check('summary: short SHA in the heading', text.split('\n')[0], '## Static report (012345678)');
-  check('summary: cycle line with per-package counts and an empty runtime list', text.includes('1 cycles (ui 1); without type-only imports 0 (—)'), true);
+  check('summary: cycle line with per-package counts and an empty runtime list', text.includes('1 cycles (ui 1); without type-only imports 0 (—); limit 11.'), true);
+  const runtimeAtLimit = Array.from({ length: RUNTIME_CYCLE_LIMIT }, (_, i) => [`kernel/a${i}.ts`, `kernel/b${i}.ts`]);
+  check('summary: at the limit is not over it', summary({ knip, cycles: [], runtimeCycles: runtimeAtLimit }).includes('OVER THE LIMIT'), false);
+  check('verdict: the limit passes, one above fails (exit 3)', [overRuntimeLimit(runtimeAtLimit), overRuntimeLimit([...runtimeAtLimit, ['ui/a.ts', 'ui/b.ts']])], [false, true]);
+  check('summary: one above the limit says so', summary({ knip, cycles: [], runtimeCycles: [...runtimeAtLimit, ['ui/a.ts', 'ui/b.ts']] }).includes('OVER THE LIMIT'), true);
   check('env stubs: database targets pass the throwaway-database shape (localhost:5439, platform_<name>)', [KNIP_ENV.DATABASE_URL, KNIP_ENV.DATABASE_URL_MIGRATE].every((url) => /^postgres:\/\/platform_(app|migrate):stub@localhost:5439\/platform_[a-z_]+$/.test(url)), true);
   if (bad) { console.error(`static-report self-test: ${bad} failing`); return 1; }
   console.log('static-report self-test passed');
