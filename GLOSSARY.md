@@ -70,7 +70,7 @@ _Avoid_: 과제 — «과제» 단독은 Quest 전용이다. 모델 카탈로그
 개발 건이 놓인 닫힌 단계 집합 `registered → kickoff → alpha → beta → completed`와 어느 단계에서든 `cancelled`. 되돌림은 reopen 한 동작만, 이력에 남긴다.
 
 **Round** (검증 Round, 코드 `validation_round`):
-한 개발 건 안에서 샘플 목록과 명세 고정값(`spec_pin`)을 고정하고 검증 요청을 거는 한 회차. Round를 열 때 샘플 목록과 명세 고정값이 고정되고(삽입 뒤 불변), 바꾸려면 새 Round를 연다. Round는 만들 때 개발 건의 모델·SW(`owner_model_id`·`owner_software_id`)를 불변으로 기록하고, 읽기·쓰기·Gate 권한은 개발 건의 현재 SW가 아니라 이 기록으로 판정한다. 소유를 알 수 없는 옛 Round는 관리자만 본다([log-lifecycle API](docs/architecture/platform-api/api/log-lifecycle.md#immutable-round-ownership-2111)).
+한 개발 건 안에서 샘플 목록과 명세 고정값(`spec_pin`)을 고정하고 검증 실행 요청을 거는 한 회차. Round를 열 때 샘플 목록과 명세 고정값이 고정되고(삽입 뒤 불변), 바꾸려면 새 Round를 연다. Round는 만들 때 개발 건의 모델·SW(`owner_model_id`·`owner_software_id`)를 불변으로 기록하고, 읽기·쓰기·Gate 권한은 개발 건의 현재 SW가 아니라 이 기록으로 판정한다. 소유를 알 수 없는 옛 Round는 관리자만 본다([log-lifecycle API](docs/architecture/platform-api/api/log-lifecycle.md#immutable-round-ownership-2111)).
 
 **샘플 목록** (코드 `sample_set`):
 순서 있는 파일 참조(`fileRef`)·순서·해시와 Source 소유자. 사용자가 확정한 순서를 시간순으로 다시 정렬하지 않는다. 모양 정의는 log-lifecycle 설계 §3 한 곳이고 다른 설계는 링크한다.
@@ -85,11 +85,12 @@ _Avoid_: 수집 Source — 이 말은 데이터 수집 원천이며 이 항목�
 _Avoid_: 검사 프로파일, validator_profile
 
 **검증 작업자**:
-서비스 토큰의 `validation.worker` scope로 검증 요청을 가져가 Validator를 돌리고 결과를 제출하는 외부 프로세스. `validation.worker`는 서비스 토큰 전용 scope다.
+서비스 토큰의 `validation.worker` scope로 검증 실행 요청을 가져가 Validator를 돌리고 결과를 제출하는 외부 프로세스. `validation.worker`는 서비스 토큰 전용 scope다.
 
-**검증 요청** (`execution_request`) · **시도** (`execution_attempt`) · **lease**:
-검증 요청은 Round(또는 회귀 실행 항목) 하나에 대한 한 번의 실행 의뢰다. 작업자가 요청을 가져가면(claim) 시도가 하나 생기고, 시도는 lease(기한 있는 점유)를 하트비트로 연장한다. lease가 끊기면 요청은 대기로 돌아가 다음 시도가 생긴다.
-_Avoid_: 단독 «Run» — 의미에 따라 시도·검증 요청·회귀 실행으로 쓴다.
+**검증 실행 요청** (`execution_request`) · **시도** (`execution_attempt`) · **lease**:
+검증 실행 요청은 Round(또는 회귀 실행 항목) 하나에 대한 한 번의 실행 의뢰다. 작업자가 요청을 가져가면(claim) 시도가 하나 생기고, 시도는 lease(기한 있는 점유)를 하트비트로 연장한다. lease가 끊기면 요청은 대기로 돌아가 다음 시도가 생긴다.
+_Avoid_: 단독 «Run» — 의미에 따라 시도·검증 실행 요청·회귀 실행으로 쓴다.
+_Avoid_: «검증 요청» — 이 항목의 옛 이름이다. 메뉴·화면 이름은 «검증 실행 요청»으로 쓴다.
 
 **실행 시간대**:
 서버가 판단하는, 작업자가 요청을 가져갈 수 있는 시간대(Workspace 설정). `즉시` 요청은 요청자 권한 안에서 시간대 밖에서도 가져가게 한다.
@@ -117,10 +118,10 @@ _Avoid_: 증거(화면 문구), 근거 위치를 첨부와 같은 이름으로 �
 
 #### 검증 설계의 후보 용어 (Candidate)
 
-아래는 [진단 리포트 설계](docs/design/features/log-lifecycle/diagnostic-report-parity.md)·[사람 등록/토론 설계](docs/design/features/log-lifecycle/validation-issues-discussion.md)의 미확정 개념이다. 정본 명칭·화면 문구를 고르는 결정이 아니며 독립 용어 검토와 소유자 확인 전에는 확정 용어로 사용하지 않는다.
+아래는 [진단 리포트 설계](docs/design/features/log-lifecycle/diagnostic-report-parity.md)·[사람 등록/토론 설계](docs/design/features/log-lifecycle/validation-issues-discussion.md)의 미확정 개념이다. 정본 명칭·화면 문구를 고르는 결정이 아니며 독립 용어 검토와 소유자 확인 전에는 확정 용어로 사용하지 않는다. 예외는 **사람 등록 항목** 하나다: 그 한국어 이름만 소유자가 2026-12-07에 정했고, 다른 후보와 이 항목의 남은 설계 질문은 후보 그대로다.
 
-**ValidationIssue** (Candidate):
-사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점과 한국어 명칭은 Open이며 Finding·Task·규칙 결과와 다른 객체다.
+**사람 등록 항목** (ValidationIssue, Candidate; 한국어 이름 Decided, 소유자 2026-12-07):
+사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점은 Open이며 Finding·Task·규칙 결과와 다른 객체다.
 
 **IssueOccurrence** · **LinkedEvidence** (Candidate):
 사람 등록 항목이 특정 Round에서 관찰·재발·재검증된 기록과 그 기록에 연결된 근거 위치. 근거 위치 자체의 의미는 기존 EvidenceRef를 따른다.
@@ -133,20 +134,21 @@ Round 전체를 대상으로 하는 대화와 사람 등록 항목 하나를 대
 아래 용어는 [ADR-0181](docs/adr/0181-verification-item-decisions.md)(Decided)의 개념이다. 이름은 소유자가 확인했다(2026-12-01).
 
 **VF** (검증 프레임워크):
-사내 검증 엔진(Validator)의 한 구현으로, 검증 작업자로서 검증 요청을 가져가 실행하고 병합한 결과를 VF 검토 스냅샷으로 제출한다. 사람의 항목 결정은 플랫폼이 보관한다(ADR-0181).
-_Avoid_: VF를 Validator 전체나 검증 요청 큐와 같은 이름으로 부르는 것.
+사내 검증 엔진(Validator)의 한 구현으로, 검증 작업자로서 검증 실행 요청을 가져가 실행하고 병합한 결과를 VF 검토 스냅샷으로 제출한다. 사람의 항목 결정은 플랫폼이 보관한다(ADR-0181).
+_Avoid_: VF를 Validator 전체나 검증 실행 요청 큐와 같은 이름으로 부르는 것.
+VF는 내부 용어이고 화면 이름은 «로그 검증»이다: «내 로그 검증 대기»(My log validation queue)·«로그 검증 결함 큐»(Log validation defects)(소유자 2026-12-07). 두 화면 안에서 VF 검토 항목은 «로그 검증 항목»으로 쓴다.
 
 **VF 검토 스냅샷**:
-원 검증 요청에서 검증 작업자가 제출한 병합 결과의 한 판(`verdict_revision`)을 사람이 검토할 수 있게 고정한 기록. VF 입력 매니페스트는 실행 입력·도구·설정을 고정하는 별도 기록이다.
+원 검증 실행 요청에서 검증 작업자가 제출한 병합 결과의 한 판(`verdict_revision`)을 사람이 검토할 수 있게 고정한 기록. VF 입력 매니페스트는 실행 입력·도구·설정을 고정하는 별도 기록이다.
 
 **VF 검토 항목**:
-VF 검토 스냅샷에 있는 단일 검사 또는 검사 그룹 단위의 검토 대상으로, 결함 후보와 기타 검토 후보를 포함한다. 보류 중에는 사람이 결정할 수 없으며, 사람이 직접 등록하는 검증 항목(ValidationIssue)은 별도 기록이다.
+VF 검토 스냅샷에 있는 단일 검사 또는 검사 그룹 단위의 검토 대상으로, 결함 후보와 기타 검토 후보를 포함한다. 보류 중에는 사람이 결정할 수 없으며, 사람 등록 항목(ValidationIssue)은 별도 기록이다.
 
 **VF 검토 항목 결정**:
 한 VF 검토 항목에 대해 사람이 사유와 함께 남긴 확인·거절·미확인 종료 기록. 결정의 효력은 판단할 때 본 항목의 내용과 근거에 매인다. Gate 결정은 개발 단계에 대한 승인이고, 의견은 검증 작업자가 시도에 덧붙이는 평가다.
 
 **VF 후속 처리 요청**:
-원 검증 요청에 대해 사람이 검증 작업자에게 검토 묶음 적용 또는 재병합을 의뢰한 기록. 검증 요청의 시도는 규칙 실행 작업을 전달하는 단위다.
+원 검증 실행 요청에 대해 사람이 검증 작업자에게 검토 묶음 적용 또는 재병합을 의뢰한 기록. 검증 실행 요청의 시도는 규칙 실행 작업을 전달하는 단위다.
 
 **검토 묶음 적용**:
 사람의 명시적 요청 시점에 결정 가능한 VF 검토 항목의 유효한 현재 결정 집합을 작업자가 내보내기 산출물과 보고서에 반영하는 작업.
@@ -198,7 +200,7 @@ Validator가 요구사항 ID를 줄 때, 실효 명세의 요구사항마다 어
 Dataset은 목적·범위·시나리오 태그를 가진 샘플 목록의 이름 붙은 묶음이고 revision마다 불변이다. Baseline은 한 Dataset revision에 대해 사람이 승인한 Rule별 기대 결과와 적용 버전 고정값이며, 실행 결과로 자동 갱신하지 않는다. 고정값이나 원본이 바뀌면 `기준 낡음`으로 표시한다. 지표 Baseline과 다른 객체다.
 
 **회귀 실행** (코드 `suite_run`):
-Dataset 묶음을 고정 실행 프로파일로 다시 돌리도록 거는 한 번의 의뢰. 각 항목은 검증 요청이 되고 결과는 Baseline과 읽을 때 비교한다.
+Dataset 묶음을 고정 실행 프로파일로 다시 돌리도록 거는 한 번의 의뢰. 각 항목은 검증 실행 요청이 되고 결과는 Baseline과 읽을 때 비교한다.
 _Avoid_: 단독 «Run»
 
 **결과 검토 라벨** (코드 `suite_review_label`):
@@ -1196,8 +1198,8 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 
 ## Relationships
 
-- 개발 건 하나는 여러 Round를 갖고, Round는 샘플 목록 하나와 여러 검증 요청을 가지며, 검증 요청은 시도마다 규칙 결과를 남긴다. Gate 결정은 최근 시도의 verdict를 근거로 개발 단계를 옮긴다.
-- Dataset revision은 Baseline과 회귀 실행의 대상이다. 회귀 실행 항목은 Round 없이 검증 요청이 된다.
+- 개발 건 하나는 여러 Round를 갖고, Round는 샘플 목록 하나와 여러 검증 실행 요청을 가지며, 검증 실행 요청은 시도마다 규칙 결과를 남긴다. Gate 결정은 최근 시도의 verdict를 근거로 개발 단계를 옮긴다.
+- Dataset revision은 Baseline과 회귀 실행의 대상이다. 회귀 실행 항목은 Round 없이 검증 실행 요청이 된다.
 - 규칙 결과와 로그 탐색은 같은 근거 위치 타입을 쓴다. 근거 위치는 원본을 가리킬 뿐 Finding·지식 근거와 같은 객체가 아니다.
 
 - A **Workspace** contains many **Managed Systems** via its **Managed System Registry**.

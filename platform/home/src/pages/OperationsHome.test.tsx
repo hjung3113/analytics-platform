@@ -4,7 +4,7 @@ import { createHomeComponent } from '../launcher';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, type PlatformSlots } from '@ap/kernel';
-import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { memoryStorage, testAdapter, testScreen, testSession } from '@ap/kernel/testing';
 import OperationsHome from './OperationsHome';
 import { groupId, menuPermission, spaceId, type Permission, type PlatformAdapter, type Session } from '@ap/contracts';
 
@@ -13,7 +13,7 @@ const noFeatures = { export: false, savedView: false, annotate: false, compare: 
 const purpose = { ko: '목적', en: 'Purpose' };
 
 function menu(id: string, group: 'overview' | 'equipment' | 'metrics' | 'noticeVoc' | 'admin' | 'dashboard', path: string, permission: Permission, label: { ko: string; en: string }, primary = false, pageKeys: string[] = []) {
-  return { id, group: groupId(group), path, permission, primary, label, description: { ko: '', en: '' }, icon: House, requiresScope: false, context: none, pageType: 'overview' as const, features: noFeatures, pageKeys };
+  return { id, group: groupId(group), path, permission, primary, label, description: { ko: '', en: '' }, icon: House, requiresScope: false, context: none, pageType: 'overview' as const, features: noFeatures, pageKeys, component: testScreen };
 }
 
 const registry = createRegistry({

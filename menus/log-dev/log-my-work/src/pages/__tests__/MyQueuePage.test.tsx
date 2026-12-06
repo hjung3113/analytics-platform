@@ -226,6 +226,18 @@ async function selectOption(ariaLabel: string, optionText: string) {
 }
 
 describe('MyQueuePage', () => {
+
+  it('names the screen after the menu label in the session language (#3690)', async () => {
+    const storage = memoryStorage();
+    storage.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', storage);
+    createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })], total: 1 })));
+
+    await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
+    expect(document.querySelector('h1')?.textContent).toBe('My log validation queue');
+    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('My log validation queue');
+  });
+
   it('renders Round pending count, kind, waiting reason (with binding_changed mark) and waiting time columns', async () => {
     const row1 = makeRow({
       itemId: 'VF-002',
@@ -258,7 +270,7 @@ describe('MyQueuePage', () => {
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
     const text = document.body.textContent ?? '';
-    expect(text).toContain('내 검증 대기');
+    expect(text).toContain('내 로그 검증 대기');
     expect(text).toContain('ETCH-300');
     expect(text).toContain('Round 3');
     expect(text).toContain('3건');
@@ -380,14 +392,14 @@ describe('MyQueuePage', () => {
 
   it('shows both empty copy lines without a table when there are no waiting items', async () => {
     createHarness(() => ok(makeResponse({ rows: [], total: 0 })));
-    await waitFor(() => expect(document.body.textContent).toContain('결정할 VF 검토 항목이 없습니다.'));
+    await waitFor(() => expect(document.body.textContent).toContain('결정할 로그 검증 항목이 없습니다.'));
     expect(document.body.textContent).toContain('보류 중인 항목은 결정할 수 없어 여기 나오지 않습니다.');
     expect(document.querySelector('[role="table"]')).toBeNull();
 
     act(() => root.unmount());
     root = createRoot(container);
     createHarness(() => ({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>);
-    await waitFor(() => expect(document.body.textContent).toContain('결정할 VF 검토 항목이 없습니다.'));
+    await waitFor(() => expect(document.body.textContent).toContain('결정할 로그 검증 항목이 없습니다.'));
     expect(document.body.textContent).toContain('보류 중인 항목은 결정할 수 없어 여기 나오지 않습니다.');
     expect(document.querySelector('[role="table"]')).toBeNull();
   });
@@ -395,8 +407,8 @@ describe('MyQueuePage', () => {
   it('shows the denied panel (never empty) on initial forbidden and withdraws rows/counts when forbidden follows ok', async () => {
     createHarness(() => forbidden);
     await waitFor(() => expect(document.body.textContent).toContain('VF 검토 항목 결정'));
-    expect(document.body.textContent).toContain('내가 결정할 수 있는 VF 검토 항목');
-    expect(document.body.textContent).not.toContain('결정할 VF 검토 항목이 없습니다.');
+    expect(document.body.textContent).toContain('내가 결정할 수 있는 로그 검증 항목');
+    expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
 
     act(() => root.unmount());
     root = createRoot(container);
@@ -420,7 +432,7 @@ describe('MyQueuePage', () => {
     expect(document.body.textContent).not.toContain('VF-002');
     expect(document.body.textContent).not.toContain('ETCH-300');
     expect(document.body.textContent).not.toContain('5건');
-    expect(document.body.textContent).not.toContain('결정할 VF 검토 항목이 없습니다.');
+    expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
 
     denied = false;
     click(button('다시 시도'));
@@ -479,7 +491,7 @@ describe('MyQueuePage', () => {
     mode = 'timeout';
     click(button('다음'));
     await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다.'));
-    expect(document.body.textContent).not.toContain('결정할 VF 검토 항목이 없습니다.');
+    expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
     expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2']);
 
     mode = 'ok';

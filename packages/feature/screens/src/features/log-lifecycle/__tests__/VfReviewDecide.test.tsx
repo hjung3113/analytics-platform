@@ -146,7 +146,7 @@ describe('VF item decisions (#3426 part b)', () => {
       read: params => done(makeReview({ selected: params.itemId ? detail : null })),
     });
     const d = drawer();
-    expect(d.getByText('결함이 맞음(결함 큐에 표시)')).toBeVisible();
+    expect(d.getByText('결함이 맞음(로그 검증 결함 큐에 표시)')).toBeVisible();
     expect(d.getByText('결함 아님')).toBeVisible();
     expect(d.getByText('판단하지 않고 닫음')).toBeVisible();
 
@@ -754,14 +754,14 @@ describe('VF item decisions — review 3 (#3426 part b: Round-owned drafts, afte
     expect(drawer().getByText('결정을 기록했습니다. 다음 항목입니다.')).toBeVisible();
   });
 
-  it('shows the host-validated return link to «내 검증 대기» in the VF tab', () => {
+  it('shows the host-validated return link to «내 로그 검증 대기» in the VF tab', () => {
     const detail = makeDetail('VF-002');
     setup({
       sessionGeneration: 'gen-r3-return',
       QueueReturnLink: ({ children }) => <a href="/log-dev/log-my-queue">{children}</a>,
       read: params => done(makeReview({ selected: params.itemId ? detail : null })),
     });
-    expect(panel().getByRole('link', { name: '내 검증 대기로 돌아가기' })).toHaveAttribute('href', '/log-dev/log-my-queue');
+    expect(panel().getByRole('link', { name: '내 로그 검증 대기로 돌아가기' })).toHaveAttribute('href', '/log-dev/log-my-queue');
   });
 });
 

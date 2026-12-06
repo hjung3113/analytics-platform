@@ -290,7 +290,7 @@ describe('DefectsPage', () => {
     mount(() => ok(makeResponse({ rows: [row1, row2, row3], total: 3 })));
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-    expect(document.body.textContent).toContain('결함 큐');
+    expect(document.body.textContent).toContain('로그 검증 결함 큐');
     expect(document.body.textContent).toContain('ETCH-300');
     expect(document.body.textContent).toContain('Round 3');
     expect(document.body.textContent).toContain('3.2.1');
@@ -302,7 +302,7 @@ describe('DefectsPage', () => {
     expect(document.body.textContent).toContain('—');
     expect(document.querySelector('[title="두 이벤트의 순서가 명세와 다릅니다."]')).not.toBeNull();
     expect(document.querySelector('time[dateTime="2026-12-01T00:20:00Z"]')).not.toBeNull();
-    expect(document.body.textContent).toContain('검증 항목 열기');
+    expect(document.body.textContent).toContain('사람 등록 항목 열기');
   });
 
   it('builds Round and item links through resolveLink (item carries vfItem, Round does not, no returnTo) and falls back to plain text when target is absent', async () => {

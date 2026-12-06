@@ -115,7 +115,7 @@ describe('log dataset captured states', () => {
     expect(screen.getByText(/r3 · Baseline b2/)).toBeVisible();
     expect(screen.getByText(/사용자당 동시 회귀 실행 한도 3건/)).toBeVisible();
     await userEvent.setup().click(screen.getByRole('button', { name: '회귀 실행 요청 등록' }));
-    expect(await screen.findByText(state === 'queued' ? '검증 요청: 대기' : /동시 실행 한도 3건에 도달했습니다/)).toBeVisible();
+    expect(await screen.findByText(state === 'queued' ? '검증 실행 요청: 대기' : /동시 실행 한도 3건에 도달했습니다/)).toBeVisible();
   });
 });
 
@@ -137,8 +137,8 @@ it('renders visible run request details alongside a minimal restricted item (#21
   render(<RunsPanel {...props({ suites: { rows: [suite], total: 1 }, suiteDetail: suite, suiteRuns: { rows: [run], total: 1 } })} dataset={{ ...dataset, revisions: [] }} />);
   expect(screen.getByText('visible-run')).toBeVisible();
   expect(screen.getByText(/r3 · Baseline b2 · 프로파일 미지정 고정 · 시도 2/)).toBeVisible();
-  expect(screen.getByText(/검증 요청이 실패했습니다/)).toBeVisible();
-  expect(screen.getAllByText(/검증 요청:/)).toHaveLength(1);
+  expect(screen.getByText(/검증 실행 요청이 실패했습니다/)).toBeVisible();
+  expect(screen.getAllByText(/검증 실행 요청:/)).toHaveLength(1);
 });
 
 // Exercise server-sized histories and a pinned Suite outside the list page.

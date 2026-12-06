@@ -203,7 +203,12 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   const serverScope = preferences ? decodeScopeId(preferences.get('lastScope')) ?? null : null;
   // Server mode: a favorite toggled before the account's list is known is an ordered edit on the account lane of the controller (it survives a controller replacement of the same account) and is applied to the delivered list.
   // A stored retired menu id reads as its successor (#2330); the stored list is rewritten at the next edit.
-  const favorites = useMemo(() => favoritesWithSuccessors(registry, serverFavorites ?? localFavorites), [registry, serverFavorites, localFavorites]);
+  // A hidden menu (`navHidden`) stored before it was hidden is not offered (#3689): filtered here only. The stored list keeps the id, so the
+  // preference survives a later unhide, and an id the Registry does not know stays as is.
+  const favorites = useMemo(
+    () => favoritesWithSuccessors(registry, serverFavorites ?? localFavorites).filter(id => !(registry.has(id) && registry.menuById(id).navHidden)),
+    [registry, serverFavorites, localFavorites],
+  );
   const recent = useMemo(() => recentWithSuccessors(registry, serverRecent ?? localRecent), [registry, serverRecent, localRecent]);
   const lastScope = preferences ? serverScope : localLastScope;
   // Tab-scoped usage session id (docs/05): sessionStorage, never localStorage — tabs must not share it.

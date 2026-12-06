@@ -1,6 +1,6 @@
 # Log Test Datasets & Golden Baseline — 검증 테스트 데이터셋·기대 결과 설계 (v0.31.0, 소유자 답 반영, 노드 a–e 구현)
 
-> **Status: ADR-0120 Decided, 노드 a–f 구현.** 소유자 답(2026-11-07)과 탭 상세 variant A 컨펌(2026-11-08)을 반영했다. 노드 f의 실서버 통합 시험은 작성됐고 실행은 conductor 몫이다. 근거는 [#1345](https://github.com/hjung3113/analytics-platform/issues/1345)이고, [#1330](https://github.com/hjung3113/analytics-platform/issues/1330) Epic과 v0.30.0 [`log-lifecycle`](../log-lifecycle/README.md)(Round·샘플 목록·`rule_result`·검증 요청 큐)을 **재사용**한다(중복 설계 금지). 같은 릴리스의 [`log-explorer`](../log-explorer/README.md)의 `SourceReadPort`를 원본 존재·해시 확인에 쓴다. [ADR-0120](../../../adr/0120-regression-runs-reuse-validation-queue-dataset-identity-separate-from-round.md)은 Decided이고, 실제 코드와 Decided ADR이 이 문서보다 우선한다. 결정마다 «소유자 2026-11-07»로 표시한다.
+> **Status: ADR-0120 Decided, 노드 a–f 구현.** 소유자 답(2026-11-07)과 탭 상세 variant A 컨펌(2026-11-08)을 반영했다. 노드 f의 실서버 통합 시험은 작성됐고 실행은 conductor 몫이다. 근거는 [#1345](https://github.com/hjung3113/analytics-platform/issues/1345)이고, [#1330](https://github.com/hjung3113/analytics-platform/issues/1330) Epic과 v0.30.0 [`log-lifecycle`](../log-lifecycle/README.md)(Round·샘플 목록·`rule_result`·검증 실행 요청 큐)을 **재사용**한다(중복 설계 금지). 같은 릴리스의 [`log-explorer`](../log-explorer/README.md)의 `SourceReadPort`를 원본 존재·해시 확인에 쓴다. [ADR-0120](../../../adr/0120-regression-runs-reuse-validation-queue-dataset-identity-separate-from-round.md)은 Decided이고, 실제 코드와 Decided ADR이 이 문서보다 우선한다. 결정마다 «소유자 2026-11-07»로 표시한다.
 >
 > 검증 스크립트·사내 LLM은 별도 개발 중이고 플랫폼에서 다시 쓰지 않는다. 실제 API가 확정되기 전에는 **합성 Dataset과 어댑터 stub만** 쓰고 운영 연동 완료로 표시하지 않는다.
 
@@ -36,7 +36,7 @@ Round에 묶이지 않고 여러 모델·Round·Validator 버전에서 되풀이
 1. **Dataset**: 목적·소유·공유 범위·모델 범위·시나리오 태그(정상·예외·경계·회귀·파일 경계·carryover·일부 Rule 미지원)를 가진 이름 붙은 묶음.
 2. **DatasetRevision**: 순서 있는 파일 참조·해시·매니페스트 digest를 **불변**으로 고정. 원본은 복제하지 않는다.
 3. **ExpectedBaseline**: 한 DatasetRevision에 대해 적용 Spec·RuleSet·Parser 버전·실행 프로파일(`engine_profile_ref`) 버전, 예상 검사 범위, Rule별 기대 결과·예외, 검수자·시각. **실행 결과(`rule_result`)로 자동 덮어쓰지 않는다.**
-4. **RegressionSuite**: Dataset 집합 + 고정 실행 프로파일(`engine_profile_ref`). 재실행을 **요청**하고 실행은 외부 작업자(기존 검증 요청 큐)가 한다.
+4. **RegressionSuite**: Dataset 집합 + 고정 실행 프로파일(`engine_profile_ref`). 재실행을 **요청**하고 실행은 외부 작업자(기존 검증 실행 요청 큐)가 한다.
 5. **Comparison**: Baseline 대비 새 회귀 실행의 fixed·new·regressed·unchanged와 실행 커버리지(실행 vs 미검사), false-positive/negative를 사람이 붙이는 결과 검토 라벨. 공식 확정은 사람.
 6. **회귀 자산화**: 새 Defect·Round 근거 위치에서 Dataset **후보(draft)**를 만들고 사람이 검토·승인한다.
 
@@ -100,7 +100,7 @@ Round에 묶이지 않고 여러 모델·Round·Validator 버전에서 되풀이
 
 - `regression_suite`: `id`, `workspace_id`, `name`, `items`(jsonb 배열 `{ datasetId, datasetRevisionId?, baselineId? }` — revision 생략 시 실행 시점에 최신 approved를 해석해 **`suite_run`에 고정**), `engine_profile_ref`, `required_pin`(jsonb: 요구 pin), `row_version`.
 - `suite_run`: `id`, `suite_id`, `requested_by_actor_id`, `idempotency_key`, `resolved_items`(jsonb: 고정된 revision·baseline ID와 digest), `state`(파생: 하위 요청 상태에서 계산 — 별도 저장 상태 없음), 생성 시각.
-- 각 항목은 기존 **검증 요청 큐**의 요청이 된다(§4, [ADR-0120](../../../adr/0120-regression-runs-reuse-validation-queue-dataset-identity-separate-from-round.md)). 실행·`claim`·lease·결과 수신은 [ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md) 그대로다.
+- 각 항목은 기존 **검증 실행 요청 큐**의 요청이 된다(§4, [ADR-0120](../../../adr/0120-regression-runs-reuse-validation-queue-dataset-identity-separate-from-round.md)). 실행·`claim`·lease·결과 수신은 [ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md) 그대로다.
 
 ### 3.6 comparison (조회 때 계산) + 결과 검토 라벨 (추가 전용)
 
@@ -123,7 +123,7 @@ Round에 묶이지 않고 여러 모델·Round·Validator 버전에서 되풀이
 
 `id`, `workspace_id`, `origin`(`manual`·`round_evidence`), `source_ref`(Round ID, 근거 위치 `EvidenceRef` 목록), `proposed_by`(사람), `status`(`draft`·`approved`·`rejected`), `reviewer`, `reason`. 승인하면 `dataset` + 첫 revision을 만든다. **LLM이 제안한 후보나 실행 가능한 코드·쉘 필드는 없다**(후보는 데이터 참조뿐). Defect에서의 생성은 §9.
 
-## 4. 검증 요청 큐 재사용 — 핵심 설계 결정
+## 4. 검증 실행 요청 큐 재사용 — 핵심 설계 결정
 
 [log-lifecycle](../log-lifecycle/README.md) `execution_request.round_id`는 **필수**이고 Round는 `development_project`에 속한다. 회귀 실행은 개발 건도 Round도 없다. 대안(상세는 ADR-0120):
 

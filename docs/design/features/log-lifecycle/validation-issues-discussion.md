@@ -1,10 +1,10 @@
-# 사람이 등록하는 검증 항목과 토론 (#1808)
+# 사람 등록 항목과 토론 (#1808)
 
 **저장(N1)·API(N2)·Round 등록/연결/토론 화면(N3)과 H3 상태·담당 서버 계약은 구현됐다(§6 As-built).** 남은 범위(상태 변경 화면·심각도·재검증/전달·첨부)는 Candidate·미구현이다. 논리 모델·권한 분리·후속 노드 설계이며 새 메뉴/역할 부여 승인이 아니다. #1815는 [진단 출력·근거 읽기](diagnostic-report-parity.md), #1809는 Round 결과 탐색·Drawer를 소유한다. UI 문구는 정하지 않는다.
 
 ## 1. 도메인 경계
 
-`ValidationIssue`는 사람이 규칙 밖 관찰·검토 필요 사항도 적을 수 있는 논리 객체 후보명이다. `ruleId`가 없어도 생성하며 정식 결함으로 확정하는 시점은 Open H1이다. 규칙 결과·작업자 의견·사람 등록 항목·Gate 결정은 별도 상태 축이다. 등록·댓글·상태 변경으로 RuleResult/verdict/opinion/Gate/Knowledge 상태·회귀 비교를 고치지 않는다. 이유: 사람이 토론했다는 사실은 기계 재실행이나 승인 근거가 아니다.
+`ValidationIssue`는 사람이 규칙 밖 관찰·검토 필요 사항도 적을 수 있는 논리 객체다(한국어 이름 «사람 등록 항목», 소유자 2026-12-07; 객체의 후보 지위는 아래 표와 같다). `ruleId`가 없어도 생성하며 정식 결함으로 확정하는 시점은 Open H1이다. 규칙 결과·작업자 의견·사람 등록 항목·Gate 결정은 별도 상태 축이다. 등록·댓글·상태 변경으로 RuleResult/verdict/opinion/Gate/Knowledge 상태·회귀 비교를 고치지 않는다. 이유: 사람이 토론했다는 사실은 기계 재실행이나 승인 근거가 아니다.
 
 | 논리 객체 후보 | 필드와 관계 | 경계·이유 |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ occurrence/근거 연결은 같은 workspace·개발 건의 읽을 수 있는 Ro
 
 ## 2. 상태 기계 후보와 재검증
 
-처리 상태·전이는 **Decided**이고 H3 서버 구현은 #1917이다. 코드값·허용 전이·담당/사유·권한·동시성은 [API의 Issue states](../../../architecture/platform-api/api/log-lifecycle.md#issue-states-1808-h3)가 소유한다. 사람의 처리 상태와 기계 판정은 별도 축이며 PASS/FAIL로 자동 전이하지 않는다. 상태 변경 화면·재검증 요청(N5)·심각도는 미구현이다. 닫힌 Round도 사람 기록을 허용한다(H4).
+처리 상태·전이는 **Decided**이고 H3 서버 구현은 #1917이다. 코드값·허용 전이·담당/사유·권한·동시성은 [API의 Issue states](../../../architecture/platform-api/api/log-lifecycle.md#issue-states-1808-h3)가 소유한다. 사람의 처리 상태와 기계 판정은 별도 축이며 PASS/FAIL로 자동 전이하지 않는다. 상태 변경 화면·재검증 실행 요청(N5)·심각도는 미구현이다. 닫힌 Round도 사람 기록을 허용한다(H4).
 
 재검증은 해당 Round의 기존 `lifecycle.round.manage`와 요청 등록 규칙을 그대로 따른다. Issue 상태를 바꿀 권한만으로 요청·Gate 권한을 얻지 않는다. 닫힌 Round에 댓글/Issue 등록을 허용할지는 H4이며 샘플·결과 불변 규칙은 어느 선택에서도 유지한다.
 
@@ -65,13 +65,13 @@ occurrence/근거 연결은 같은 workspace·개발 건의 읽을 수 있는 Ro
 
 `ProgressNotesSection`은 댓글 작성/진행 메모·상태 사건 표시의 재사용 후보이며 현재 Finding/Task용 데이터 hook·권한을 그대로 호출하지 않는다. 어댑터로 토론 대상·읽기/쓰기 함수를 주입할 수 있는지 확인한다. domain-free 조각은 소비자 수와 관계없이 SDK에 두고, Issue 상태·저장·권한은 log-lifecycle에 둔다. rich editor는 H5, 첨부 upload는 H6 답 이후 연결한다. DetailDrawer·PlatformDataTable·EntityLink·Audit은 기존 부품/서비스를 재사용하고 새 전역 인증/포럼을 만들지 않는다.
 
-**Finding을 저장 모델로 재사용하지 않는다.** Finding은 VOC·설문 등의 근거를 종합해 업무 실행으로 넘기는 객체이고 Primary Managed System이 필수다([GLOSSARY](../../../../GLOSSARY.md)). 검증 항목은 개발 건/Round가 소유하며 Source ACL로 근거를 읽으므로 소유권·Scope가 맞지 않는다. Finding 댓글 UX는 재사용해도 그 권한·테이블에 Issue를 저장하지 않는다. Task도 Managed System의 실행 업무이므로 검증 상태를 Task 상태로 바꾸지 않는다.
+**Finding을 저장 모델로 재사용하지 않는다.** Finding은 VOC·설문 등의 근거를 종합해 업무 실행으로 넘기는 객체이고 Primary Managed System이 필수다([GLOSSARY](../../../../GLOSSARY.md)). 사람 등록 항목은 개발 건/Round가 소유하며 Source ACL로 근거를 읽으므로 소유권·Scope가 맞지 않는다. Finding 댓글 UX는 재사용해도 그 권한·테이블에 Issue를 저장하지 않는다. Task도 Managed System의 실행 업무이므로 검증 상태를 Task 상태로 바꾸지 않는다.
 
 Task/VOC/Finding/지식 초안으로의 전달은 H8 답 뒤 사용자가 명시적으로 실행하고 기존 대상 도메인 API·EntityLink 허용 쌍을 사용한다. 등록되지 않은 링크 쌍이나 Managed System 없는 Finding을 만들지 않는다. 대상 API 실패는 항목을 자동 해결하거나 댓글을 잃게 하지 않는다. Discourse 연동은 Round 내부의 권한·직접 링크 정본을 대체하지 않는다.
 
 ## 6. #1815·#1809 경계와 구현 노드
 
-결과 상세에서 규칙 없는 사람 항목 등록/기존 항목 연결로 이어지고 저장 뒤 해당 thread를 열 수 있어야 한다. Round 전체 대화와 두 개 이상의 항목 thread는 대상이 분명히 구별되어야 한다. 결과 우선 배치·Gate 상세 슬롯·규칙/항목 UUID 선택은 [#1809 수정 A](README.md#121-결과-중심-round-workbench-1809)로 확정했다. 사람 항목 등록·연결·토론 UI는 이 문서의 후속 노드와 별도 시안 승인을 따른다. 의견 0건도 규칙 상세 탐색을 막지 않는다. 이 문서는 화면 시안 승인으로 간주하지 않는다.
+결과 상세에서 규칙 없이 사람 등록 항목을 작성하거나 기존 항목을 연결하는 흐름으로 이어지고 저장 뒤 해당 thread를 열 수 있어야 한다. Round 전체 대화와 두 개 이상의 항목 thread는 대상이 분명히 구별되어야 한다. 결과 우선 배치·Gate 상세 슬롯·규칙/항목 UUID 선택은 [#1809 수정 A](README.md#121-결과-중심-round-workbench-1809)로 확정했다. 사람 항목 등록·연결·토론 UI는 이 문서의 후속 노드와 별도 시안 승인을 따른다. 의견 0건도 규칙 상세 탐색을 막지 않는다. 이 문서는 화면 시안 승인으로 간주하지 않는다.
 
 | 노드 | 선행 / 게이트 | 위치·stack |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ Task/VOC/Finding/지식 초안으로의 전달은 H8 답 뒤 사용자가 명시
 
 | ID / 상태 | 선택지·질문 | 추천과 이유 |
 | --- | --- | --- |
-| H1 Decided (소유자 2026-11-12, 추천안; 한국어 대표명은 Open) | 보고 즉시 결함인가, 검토 후 확정인가? 관찰과 결함을 별도 종류로 둘까? 동일 항목의 식별 범위는 개발 건인가? | 중립 ValidationIssue로 등록하고 검토 후 결함 확인, 우선 개발 건 범위. 관찰을 공식 FAIL과 혼동하지 않음. 명칭도 용어 검토 필요 |
+| H1 Decided (소유자 2026-11-12, 추천안; 한국어 이름 «사람 등록 항목», 소유자 2026-12-07) | 보고 즉시 결함인가, 검토 후 확정인가? 관찰과 결함을 별도 종류로 둘까? 동일 항목의 식별 범위는 개발 건인가? | 중립 ValidationIssue로 등록하고 검토 후 결함 확인, 우선 개발 건 범위. 관찰을 공식 FAIL과 혼동하지 않음. 이름 «사람 등록 항목»은 소유자가 2026-12-07에 정했다(이름만; 나머지 질문은 각 상태 그대로) |
 | H2 Decided (소유자 2026-11-12, 추천안; 능력 이름 `lifecycle.issue.contribute`·`lifecycle.issue.link`, 팀장 2026-11-13) | read/comment/register/change state/link 각각 누가 하는가? round.manage만, 좁은 contribute, 별도 역할 중 선택 | User 참여용 comment/register와 처리·연결 권한 분리. 요청/Gate는 기존 권한 유지 |
 | H3 Decided (자문, 소유자 위임, 2026-11-13; #1917 구현. 심각도 열은 미생성) | 단순 open/resolved/reopened 또는 조사·수정요청·재검증 포함 다단계? 담당·심각도 필수/값은? | 상태 9개·담당·추가 전용 전이 구현. 심각도 값·필수 여부는 결정 전. 자동 PASS 해결은 금지 |
 | H4 Decided (소유자 2026-11-12, 추천안) | 열린 Round만 작성, 닫힌 Round도 토론/항목 등록 허용? | 과거 결과 검토를 위해 닫힌 Round도 사람 기록 허용 추천. 샘플/규칙 결과는 불변 |

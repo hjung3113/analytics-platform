@@ -155,7 +155,7 @@ describe('MEN-8 dataset menu assertions', () => {
       const drawer = await screen.findByRole('dialog', { name: '회귀 실행 요청' });
       expect(await within(drawer).findByText('r3 · Baseline b2', { exact: true })).toBeTruthy();
       fireEvent.click(within(drawer).getByRole('button', { name: '회귀 실행 요청 등록' }));
-      await waitFor(() => expect(within(drawer).getByRole(i < 3 ? 'status' : 'alert').textContent).toContain(i < 3 ? '검증 요청: 대기' : '동시 실행 한도 3건에 도달했습니다.'));
+      await waitFor(() => expect(within(drawer).getByRole(i < 3 ? 'status' : 'alert').textContent).toContain(i < 3 ? '검증 실행 요청: 대기' : '동시 실행 한도 3건에 도달했습니다.'));
       close();
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(document.activeElement).toBe(screen.getByRole('button', { name: '회귀 실행 요청' }));

@@ -1,7 +1,7 @@
 import { incompleteMetricPair, isAppRelativePath, isWellFormedText, parseQuery, RETURN_TO_KEY, type ParsedQuery, type SpaceId } from '@ap/contracts';
 import { hasDotSegment } from '../context/location';
 import { stripDetailExpansion } from '../links/detail-expansion';
-import { withPagePreset, type Registry } from '../registry/registry';
+import { isImplementedMenu, withPagePreset, type Registry } from '../registry/registry';
 import { sameParams } from './preferences';
 import type { LinkOptions } from './types';
 
@@ -40,6 +40,8 @@ export function resolveStoredResume(
   if (!matched) return null;
   if (isRecent ? matched.menu.id !== target.menuId : registry.spaceOf(matched.menu)?.id !== target.spaceId) return null;
   if (!canOpen(matched.menu.id)) return null;
+  // The rule that writes no visit and no space-last for a menu without a screen (#1944) holds when an older stored value is read (#3689).
+  if (!isImplementedMenu(matched.menu)) return null;
   let parsed: ParsedQuery;
   try {
     // Recent follows Registry alias redirects. Space resume parses the query as read by readSpaceLast.

@@ -1279,7 +1279,7 @@ describe('recent links from stored values (#1967)', () => {
     groups: [{ id: groupId('equipment'), label: { ko: '설비관리', en: '설비관리' }, icon: House, space: spaceId('mars') }],
     menus: [
       { ...menu('m-a', groupId('equipment'), '/m-a', 'platform:view'), label: { ko: '메뉴 1', en: 'Menu 1' }, primary: true },
-      { ...menu('m-b', groupId('equipment'), '/m-b', 'platform:view'), label: { ko: '메뉴 2', en: 'Menu 2' }, primary: false, pageKeys: ['page'] },
+      { ...menu('m-b', groupId('equipment'), '/m-b', 'platform:view'), label: { ko: '메뉴 2', en: 'Menu 2' }, primary: false, pageKeys: ['page'], component: testScreen },
     ],
   });
   function mountRecent(stored: string, base?: string) {

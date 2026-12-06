@@ -10,7 +10,7 @@ import { ModelHierarchySource, modelHierarchyCurrentNode, modelHierarchyIcon } f
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-models', primary: true, group: groupId('logModels'), label: { ko: '모델 목록', en: 'Models' },
+    id: 'log-models', primary: true, group: groupId('logModels'), label: { ko: '모델 목록', en: 'Model stages' },
     description: { ko: '설비 모델별 개발 단계·검증 Round·Gate 결정', en: 'Development stages, validation rounds and human Gate decisions' },
     path: '/log/models', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['q', 'stage', 'validation', 'vendorId', 'processId', 'modelId', 'active', 'page', 'sort'],
@@ -18,20 +18,20 @@ export const manifests: MenuEntry[] = [
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {
-    id: 'log-model-project', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: '개발 건 상세', en: '개발 건 상세' },
+    id: 'log-model-project', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: '개발 건 상세', en: 'Development project detail' },
     description: { ko: '모델 개발 단계·Round·변경 이력', en: 'Model development stages, rounds and change history' }, path: '/log/models/:projectId', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['node', 'tab', 'page', 'requestsPage', 'rulesPage', 'request', 'attempt', 'result', 'required', 'sort'],
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {
-    id: 'log-model-round', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: 'Round 상세', en: 'Round 상세' },
+    id: 'log-model-round', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: 'Round 상세', en: 'Round detail' },
     description: { ko: '샘플·검증 결과와 사람의 Gate 결정', en: 'Samples, validation results and human Gate decisions' }, path: '/log/models/:projectId/rounds/:roundId', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['node', 'tab', 'page', 'requestsPage', 'rulesPage', 'request', 'attempt', 'result', 'required', 'sort', 'rule', 'issue', 'view', 'sourceTab', 'sourceFocus', 'sourceDrawer', 'sourceLogType', 'sourceModule', 'sourceEvent', 'sourceContextKey', 'sourceContextValue', 'sourceText', 'diagnostic', 'diagnosticRule', 'vfItem', 'returnTo'],
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {
-    id: 'log-validation-requests', group: groupId('logModels'), label: { ko: '검증 요청', en: 'Validation requests' },
-    description: { ko: 'Round 검증 요청·시도·결과와 취소 이력', en: 'Round validation requests, attempts and results' },
+    id: 'log-validation-requests', group: groupId('logModels'), label: { ko: '검증 실행 요청', en: 'Validation requests' },
+    description: { ko: 'Round 검증 실행 요청·시도·결과와 취소 이력', en: 'Round validation requests, attempts and results' },
     path: '/log/validation-requests', icon: ListChecks, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['request', 'state', 'page', 'priority', 'modelId', 'requestedFrom', 'requestedTo'],
     component: lazy(() => import('./pages/LifecyclePage')),

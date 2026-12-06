@@ -37,12 +37,12 @@ it('uses completed server counts while identifying the newer failed execution', 
   expect(screen.getByRole('button', { name: '실패 4' })).toBeVisible();
   expect(screen.getByRole('button', { name: '미검증 5' })).toBeVisible();
   expect(screen.getByLabelText('최신 실행 상태')).toHaveTextContent('시도 #3');
-  expect(screen.queryByRole('table', { name: 'Round 검증 요청' })).toBeNull();
+  expect(screen.queryByRole('table', { name: 'Round 검증 실행 요청' })).toBeNull();
 });
 it('shows no synthetic issue table or count when the server returns no issue list', () => {
   setup();
-  expect(screen.queryByRole('table', { name: '검증 항목' })).toBeNull();
-  expect(screen.getByText('검증 항목 집계 불가')).toBeVisible();
+  expect(screen.queryByRole('table', { name: '사람 등록 항목' })).toBeNull();
+  expect(screen.getByText('사람 등록 항목 집계 불가')).toBeVisible();
 });
 it('fills the read-only server Gate basis and preserves the reason through rule replacement and tab visits', async () => {
   setup(); const user = userEvent.setup();

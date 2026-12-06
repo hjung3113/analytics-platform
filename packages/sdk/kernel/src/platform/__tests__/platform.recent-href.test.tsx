@@ -129,7 +129,7 @@ describe('HostPlatform.recentHref (shared resume rule, #3504)', () => {
     const menuRegistry = createRegistry({
       spaces: [testSpace()],
       groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
-      menus: [testMenu({ path: '/home', pageKeys: ['constructor'] })],
+      menus: [testMenu({ path: '/home', pageKeys: ['constructor'], component: testScreen })],
     });
     mountAt('/mars/home?v=1', ['platform:view'], menuRegistry);
 

@@ -12,6 +12,15 @@ it('registers table and request menus with hidden stable-ID project/Round childr
   expect(manifests.every(m => m.requiresScope === false && m.component)).toBe(true);
 });
 
+it('gives every menu an English name of its own, hidden details included (#3690)', () => {
+  expect(manifests.map(m => [m.id, m.label.en])).toEqual([
+    ['log-models', 'Model stages'],
+    ['log-model-project', 'Development project detail'],
+    ['log-model-round', 'Round detail'],
+    ['log-validation-requests', 'Validation requests'],
+  ]);
+});
+
 it('declares a valid tree consumer with four menu-owned icons and stable object page keys', () => {
   const menu = manifests.find(m => m.id === 'log-models')!;
   expect(menu.navTree).toMatchObject({ mode: 'tree', label: { ko: '모델 계층', en: 'Model hierarchy' } });

@@ -103,7 +103,7 @@ export async function succeededAttempts(tx: Tx, workspaceId: string, roundId: st
   }));
 }
 
-/** The newest 검증 요청 of the Round: who asked for it and its digest. Null = the Round has no request. */
+/** The newest 검증 실행 요청 of the Round: who asked for it and its digest. Null = the Round has no request. */
 export async function latestRequest(tx: Tx, workspaceId: string, roundId: string, viewer: Viewer): Promise<{ requesterId: string; requestDigest: string } | null> {
   const [row] = await tx
     .select({ requesterId: executionRequests.requestedByActorId, requestDigest: executionRequests.requestDigest })

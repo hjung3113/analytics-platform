@@ -59,7 +59,7 @@ export function judgeTarget(from: string, target: string, softwareId: string | n
 }
 
 /**
- * Self approval: the decider is the requester of the Round's latest 검증 요청, or, when the Round has none, its opener.
+ * Self approval: the decider is the requester of the Round's latest 검증 실행 요청, or, when the Round has none, its opener.
  * The mark is stored with the decision and shown in the history; it never blocks.
  */
 export function isSelfApproved(deciderId: string, latestRequesterId: string | null, roundOpenerId: string): boolean {

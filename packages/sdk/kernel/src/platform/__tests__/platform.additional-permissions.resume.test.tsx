@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n';
 import { PlatformProvider, useHostPlatform } from '../platform';
 import { createRegistry, type MenuEntry, type PlatformMenuEntry } from '../../registry/registry';
-import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { memoryStorage, noContext, testAdapter, testScreen, testSession, testSpace } from '../../testing';
 import { groupId, spaceId, type Permission, type Session } from '@ap/contracts';
 
 // `dual` sits in an UNGATED space (no `permission` on the space) and needs C (`console:access`, primary) AND F (`features:access`, additional):
 // no space gate masks the extra grant, so resume, entry and return-origin admission are decided by the menu predicate alone.
 const noFeatures = { export: false, savedView: false, annotate: false, compare: false };
-const base = { icon: House, requiresScope: false, context: noContext, pageType: 'management', features: noFeatures, description: { ko: '', en: '' } } as const;
+const base = { component: testScreen, icon: House, requiresScope: false, context: noContext, pageType: 'management', features: noFeatures, description: { ko: '', en: '' } } as const;
 const menu = (over: Partial<PlatformMenuEntry> & Pick<PlatformMenuEntry, 'id' | 'path' | 'permission' | 'group' | 'pageKeys'>): MenuEntry => ({ label: { ko: over.id, en: over.id }, ...base, ...over });
 const registry = createRegistry({
   spaces: [testSpace({ id: spaceId('mars'), homeMenuId: 'mars-home' })],

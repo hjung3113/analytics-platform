@@ -108,7 +108,7 @@ async function waitFor(assertion: () => void) {
 }
 function activateRoundTab(name: string) { const node = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(n => n.textContent?.startsWith(name)); if (!node) throw new Error('Missing tab ' + name); act(() => { node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); }); }
 const rulesRegion = () => element('section[aria-label="규칙 결과"]');
-const requestsRegion = () => element('section[aria-label="Round 검증 요청"]');
+const requestsRegion = () => element('section[aria-label="Round 검증 실행 요청"]');
 const query = () => new URLSearchParams(window.location.search);
 const ready = () => waitFor(() => expect(text('R-002')).toBe(true));
 function change(selector: string, value: string) {
@@ -307,7 +307,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     activateRoundTab('설정·이력');
     // Page 1 holds the decisive request: it is shown in 결과·결함 but not chosen, so no row reads as active.
     await waitFor(() => expect(text(ID.slice(0, 8), requestsRegion())).toBe(true));
-    expect(document.querySelector('section[aria-label="Round 검증 요청"] [aria-current="true"]')).toBeNull();
+    expect(document.querySelector('section[aria-label="Round 검증 실행 요청"] [aria-current="true"]')).toBeNull();
     click(button('다음', requestsRegion()));
     await waitFor(() => expect(query().get('requestsPage')).toBe('2'));
     await waitFor(() => expect(text('cccccccc', requestsRegion())).toBe(true));
@@ -315,7 +315,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     expect(head()).toContain('시도 #7');
     expect(head()).toContain(`요청 ${ID.slice(0, 8)}`);
     expect(queries.filter(q => q.endpoint === 'logLifecycle.ruleResults').every(q => q.params.attemptId === ID)).toBe(true);
-    expect(document.querySelector('section[aria-label="Round 검증 요청"] [aria-current="true"]')).toBeNull();
+    expect(document.querySelector('section[aria-label="Round 검증 실행 요청"] [aria-current="true"]')).toBeNull();
     click(button('cccccccc', requestsRegion()));
     await waitFor(() => expect(query().get('request')).toBe(OTHER));
     await waitFor(() => expect(head()).toContain('시도 #2'));
@@ -594,8 +594,8 @@ describe('review-final regressions (#1809)', () => {
       const t = mount('', 0, 'project');
       await waitFor(() => expect(document.body.textContent).toContain('완료 시도 없음'));
       expect(document.body.textContent).toContain('규칙 결과 없음');
-      await waitFor(() => expect(document.body.textContent).toContain('검증 항목 집계 불가'));
-      expect(document.body.textContent).not.toMatch(/검증 항목 \d+건/);
+      await waitFor(() => expect(document.body.textContent).toContain('사람 등록 항목 집계 불가'));
+      expect(document.body.textContent).not.toMatch(/사람 등록 항목 \d+건/);
       expect(document.body.textContent).not.toContain('불러오는 중');
       expect(t.queries.some(q => q.endpoint === 'logLifecycle.requestDetail')).toBe(false);
     } finally { extraRead = null; }
@@ -605,7 +605,7 @@ describe('review-final regressions (#1809)', () => {
       extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 결함')] }) : q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 결함', '합성 결함 설명')) : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
       mount(); await ready();
       await waitFor(() => expect(text('합성 결함')).toBe(true));
-      const region = element('[role="region"][aria-label="검증 항목"]');
+      const region = element('[role="region"][aria-label="사람 등록 항목"]');
       const opener = button('합성 결함', region);
       click(opener);
       await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('합성 결함 설명'));
@@ -694,12 +694,12 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
 
   it('registers without a rule, comments as another person, keeps the draft across tabs and pages the thread', async () => {
     const t = mountIssues();
-    await waitFor(() => expect(text('검증 항목 없음')).toBe(true));
-    click(button('검증 항목 등록'));
+    await waitFor(() => expect(text('사람 등록 항목 없음')).toBe(true));
+    click(button('항목 등록'));
     await waitFor(() => expect(document.querySelector('#issue-title')).not.toBeNull());
     change('#issue-title', '규칙 밖 관찰');
     change('#issue-body', '합성 자유 설명');
-    click(button('검증 항목 등록', dialog()));
+    click(button('항목 등록', dialog()));
     await waitFor(() => expect(dialog().textContent).toContain('합성 자유 설명'));
     expect(query().get('issue')).toBe(B);
     expect(t.server.actions[0]).toMatchObject({ action: 'logLifecycle.validationIssueRegister', input: { projectId: ID, firstRoundId: ID, title: '규칙 밖 관찰', body: '합성 자유 설명' } });
@@ -751,7 +751,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
         : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
       const t = mount(); await ready();
       const reads = () => t.queries.filter(q => q.endpoint === 'logLifecycle.validationIssueDetail').length;
-      const region = () => element('[role="region"][aria-label="검증 항목"]');
+      const region = () => element('[role="region"][aria-label="사람 등록 항목"]');
       await waitFor(() => expect(text('합성 항목', region())).toBe(true));
       click(button('합성 항목', region()));
       await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('합성 보호 댓글'));
@@ -817,7 +817,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
         return q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
       };
       const t = mount('', 1, 'round', [ISSUE_CONTRIBUTE]); await ready();
-      const region = () => element('[role="region"][aria-label="검증 항목"]');
+      const region = () => element('[role="region"][aria-label="사람 등록 항목"]');
       const retry = () => button('같은 요청 다시 확인', dialog());
       await waitFor(() => expect(text('항목 B', region())).toBe(true));
       click(button('항목 A', region()));
@@ -951,7 +951,7 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
     mount(`&request=${ID}&attempt=${ID}&diagnostic=synthetic-validator:timing:segment:1&diagnosticRule=${rules[1]!.id}`, 26, 'round', diagnosticRead);
     await ready();
     activateRoundTab('설정·이력');
-    await waitFor(() => expect(document.querySelector('section[aria-label="Round 검증 요청"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('section[aria-label="Round 검증 실행 요청"]')).not.toBeNull());
     if (key === 'request') click(button(B.slice(0, 8), requestsRegion()));
     else if (key === 'requestsPage') click(button('다음', requestsRegion()));
     else {
@@ -1054,7 +1054,7 @@ describe('F-1 lifecycle page head', () => {
     mount('', 1, route);
     await waitFor(() => expect(document.querySelectorAll('[data-platform-page]')).toHaveLength(1));
     const detailTitle = route === 'round' ? 'ETCH-300 · Round 3' : 'ETCH-300 · 개발 건';
-    await waitFor(() => expect(document.querySelector('h1')?.textContent).toContain(route === 'requests' ? '검증 요청' : detailTitle));
+    await waitFor(() => expect(document.querySelector('h1')?.textContent).toContain(route === 'requests' ? '검증 실행 요청' : detailTitle));
   });
   it('keeps blocked overflow reasons visible and returns form focus to more', async () => {
     mount('', 1, 'project');

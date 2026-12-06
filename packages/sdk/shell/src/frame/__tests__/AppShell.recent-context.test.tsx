@@ -100,6 +100,7 @@ describe('sidebar recent visits follow current global Context (#3504)', () => {
         group: groupId('analytics'),
         primary: id === 'current',
         path: id === 'detail' ? '/detail/:equipmentId' : `/${id}`,
+        component: testScreen,
         ...(id === 'detail' ? { navHidden: true, parent: 'current' } : {}),
       })),
     });

@@ -11,3 +11,7 @@ describe('deep-link page keys (#1196 e/f)', () => {
     expect(keys('log-knowledge-item')).toEqual(['rev', 'returnTo', 'drawer']);
   });
 });
+
+it('names the model browser apart from the other Models menus in English (#3690)', () => {
+  expect(manifests.find(m => m.id === 'log-knowledge-models')?.label).toEqual({ ko: '모델 탐색', en: 'Model browser' });
+});

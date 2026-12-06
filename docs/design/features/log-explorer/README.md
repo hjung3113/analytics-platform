@@ -187,7 +187,7 @@ POST /api/v1/log-explorer/export   { investigationId | sampleSet, query, range, 
 
 ```text
 log-dev
-├─ logModels (기존)       모델 목록 · 검증 요청
+├─ logModels (기존)       모델 목록 · 검증 실행 요청
 └─ logAnalysis (신설)     「로그 분석」
    ├─ 로그 탐색           log-explorer       /log/explorer                     [Analysis Workspace, 신규]
    └─ (navHidden)         log-explorer-view  /log/explorer/:investigationId
