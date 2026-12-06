@@ -381,24 +381,27 @@ function runJscpd(files) {
 
 // --- ternary-depth --------------------------------------------------------------------------------------------------
 
-/** Depth of a conditional expression: 1 for a plain `a ? b : c`, one more for each conditional it sits in. */
-const ternaryDepth = (node) => {
-  let depth = 1;
-  for (let parent = node.parent; parent; parent = parent.parent) {
-    if (ts.isConditionalExpression(parent)) depth += 1;
-  }
-  return depth;
+/** The conditional a branch is (through parentheses), or undefined: only a direct branch nests, never an expression inside a callback, array or call. */
+const branchConditional = (node) => {
+  const inner = ts.skipParentheses(node);
+  return ts.isConditionalExpression(inner) ? inner : undefined;
 };
 
-/** Ternaries nested `TERNARY_DEPTH` levels or deeper: one row per outermost site, with its depth (the inner levels are not rows). */
+/** Depth of a conditional chain: 1 for a plain `a ? b : c`, one more for each conditional that is a direct branch of the one above (the relation of ESLint `no-nested-ternary`). */
+const ternaryDepth = (node) => {
+  const inner = [node.whenTrue, node.whenFalse].map(branchConditional).filter(Boolean);
+  return 1 + Math.max(0, ...inner.map(ternaryDepth));
+};
+
+/** Ternary chains `TERNARY_DEPTH` levels or deeper: one row per chain root (a conditional that is not itself a branch of another), with its depth. A chain inside a callback is its own root. */
 export function findDeepTernaries(sf) {
   const found = [];
   const visit = (node) => {
-    if (ts.isConditionalExpression(node) && !ts.isConditionalExpression(ts.skipParentheses(node.parent))) {
-      let depth = 1;
-      const descend = (child) => { if (ts.isConditionalExpression(child)) depth = Math.max(depth, ternaryDepth(child)); ts.forEachChild(child, descend); };
-      descend(node);
-      if (depth >= TERNARY_DEPTH) found.push({ line: lineOf(sf, node), depth });
+    if (ts.isConditionalExpression(node)) {
+      const parent = node.parent && ts.isParenthesizedExpression(node.parent) ? ts.walkUpParenthesizedExpressions(node.parent).parent : node.parent;
+      const isBranch = parent && ts.isConditionalExpression(parent) && (branchConditional(parent.whenTrue) === node || branchConditional(parent.whenFalse) === node);
+      const depth = ternaryDepth(node);
+      if (!isBranch && depth >= TERNARY_DEPTH) found.push({ line: lineOf(sf, node), depth });
     }
     ts.forEachChild(node, visit);
   };

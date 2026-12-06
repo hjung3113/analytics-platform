@@ -214,6 +214,11 @@ test('findDeepTernaries lists each outermost ternary nested three levels or deep
   ]);
 });
 
+test('findDeepTernaries counts direct branches only: a callback, array or call breaks the chain', () => {
+  assert.deepEqual(findDeepTernaries(sf(`const x = a ? items.map(() => b ? 1 : c ? 2 : 3) : [];\nconst y = a ? [b ? 1 : c ? 2 : 3] : 4;\n`)), []);
+  assert.deepEqual(findDeepTernaries(sf(`const z = a ? items.map(() => b ? 1 : c ? 2 : d ? 3 : 4) : [];\n`)), [{ line: 1, depth: 3 }]);
+});
+
 test('ternary-depth rows sort deepest first and markdown counts sites per package', () => {
   const source = (depth) => `const v = ${Array.from({ length: depth }, (_, i) => `p${i} ? ${i} : `).join('')}9;\n`;
   const result = analyse(
@@ -256,8 +261,8 @@ test('findLongParams lists functions, methods, constructors and arrows with more
 
 test('findLongFunctions lists functions over 300 lines, not one of exactly 300 or a short arrow', () => {
   const lines = (count) => Array.from({ length: count }, (_, i) => `  x${i};`).join('\n');
-  const hits = findLongFunctions(sf(`function over() {\n${lines(299)}\n}\nconst atLimit = () => {\n${lines(298)}\n};\nconst short = (a, b) => a + b;\n`));
-  assert.deepEqual(hits, [{ line: 1, name: 'over', lines: 301 }]);
+  const hits = findLongFunctions(sf(`function over() {\n${lines(299)}\n}\nconst atLimit = () => {\n${lines(298)}\n};\nconst short = (a, b) => a + b;\nconst overArrow = () => {\n${lines(299)}\n};\n`));
+  assert.deepEqual(hits, [{ line: 1, name: 'over', lines: 301 }, { line: 603, name: 'overArrow', lines: 301 }]);
   const md = toMarkdown({ 'long-functions': [{ file: 'a.ts', ...hits[0] }] }, { commit: 'abc1234', date: '2026-11-28', files: 1 });
   assert.match(md, /^- `a\.ts:1` over \(301 lines\)$/m);
 });
