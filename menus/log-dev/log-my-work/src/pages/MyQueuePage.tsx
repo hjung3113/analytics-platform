@@ -3,6 +3,7 @@ import { AlertTriangle, Clock3, Inbox, LockKeyhole } from 'lucide-react';
 import { PlatformDataTable, PlatformPage, StateMessage, type PlatformColumn } from '@ap/components';
 import {
   PlatformLink,
+  useI18n,
   usePlatform,
   useProtectedCursorList,
   useTimeNotation,
@@ -82,6 +83,8 @@ const rowId = (row: Pick<VfMyQueueRow, 'requestId' | 'itemId'>) => `${row.reques
 
 export default function MyQueuePage(_props: PageProps) {
   const { resolveLink } = usePlatform();
+  const { tx } = useI18n();
+  const title = tx(copy.title);
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
   const list = useProtectedCursorList(vfMyQueue, {
     stacks: STACKS,
@@ -194,7 +197,7 @@ export default function MyQueuePage(_props: PageProps) {
     }
 
     const controls = (
-      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={copy.title}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={title}>
         <OrderSelect value={order} options={orderOptions} onChange={handleOrderChange} />
       </div>
     );
@@ -202,9 +205,9 @@ export default function MyQueuePage(_props: PageProps) {
     return (
       <div className="grid min-w-0 grid-cols-1" data-testid="vf-my-queue-table">
         <PlatformDataTable
-          title={copy.title}
+          title={title}
           hideTitle
-          ariaLabel={copy.title}
+          ariaLabel={title}
           getRowId={rowId}
           rows={data.rows}
           columns={columns}
@@ -242,7 +245,7 @@ export default function MyQueuePage(_props: PageProps) {
   }
 
   return (
-    <PlatformPage title={copy.title} description={copy.scope} layout="flow">
+    <PlatformPage title={title} description={copy.scope} layout="flow">
       {list.status === 'denied' ? (
         <StateMessage
           icon={<LockKeyhole className="size-4" aria-hidden />}

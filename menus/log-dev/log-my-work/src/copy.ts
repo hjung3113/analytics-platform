@@ -1,8 +1,10 @@
 /** UI copy for @ap/menu-log-my-work (내 검증 대기, #3428). */
+import type { Text } from '@ap/kernel';
 import type { VfMyQueueOrder, VfReviewKind, VfWaitingReason } from './endpoints';
 
 export const copy = {
-  title: '내 검증 대기',
+  /** The screen name; the menu label reads this too, so the two cannot drift (#3690). */
+  title: { ko: '내 검증 대기', en: 'My VF review queue' } satisfies Text,
   scope: '내가 결정할 수 있는 VF 검토 항목',
   loading: '불러오는 중…',
   deniedTitle: 'VF 검토 항목 결정 권한이 없습니다.',

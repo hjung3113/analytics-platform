@@ -17,7 +17,7 @@ export const manifests: MenuEntry[] = [
     component: lazy(() => import('./pages/search/KnowledgeSearch')),
   },
   {
-    id: 'log-knowledge-models', group: groupId('logKnowledge'), label: { ko: '모델 탐색', en: 'Models' },
+    id: 'log-knowledge-models', group: groupId('logKnowledge'), label: { ko: '모델 탐색', en: 'Model browser' },
     description: { ko: '설비 모델을 설비사·공정으로 좁혀 찾고 모델 공통 프로파일을 엽니다', en: 'Find equipment models by vendor and process and open the model profile' },
     path: '/log/knowledge/models', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['q', 'filter', 'sort', 'page'], repeatedPageKeys: ['filter'], hiddenPageKeys: ['filter'], contextResetKeys: ['page'],

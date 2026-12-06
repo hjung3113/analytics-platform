@@ -226,6 +226,18 @@ async function selectOption(ariaLabel: string, optionText: string) {
 }
 
 describe('MyQueuePage', () => {
+
+  it('names the screen after the menu label in the session language (#3690)', async () => {
+    const storage = memoryStorage();
+    storage.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', storage);
+    createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })], total: 1 })));
+
+    await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
+    expect(document.querySelector('h1')?.textContent).toBe('My VF review queue');
+    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('My VF review queue');
+  });
+
   it('renders Round pending count, kind, waiting reason (with binding_changed mark) and waiting time columns', async () => {
     const row1 = makeRow({
       itemId: 'VF-002',
