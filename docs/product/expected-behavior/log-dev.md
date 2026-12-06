@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | 공간 진입 | 세 역할의 Home | 공간 권한이 없어 세 역할 모두 카드가 나온다 | [ADR-0065](../../adr/0065-log-dev-and-improvement-spaces-work-queue-first.md) | 화면 점검(실서버) |
 | 공간 첫 화면 | Home 카드를 처음 누르기 | `내 검증 대기`로 간다 | ADR-0065, Registry `homeMenuId` | 화면 점검(실서버) |
-| 예정 메뉴 | 내 작업 › 최근 모델, 전체 모아 보기 › 협력사 검토 현황 | 사이드바와 팔레트에 `예정`으로 나오고 눌러도 선언만 보인다. 오류 화면이 아니다 | [§5](../../contract/kernel.md) | 화면 점검(실서버) |
+| 숨긴 예정 메뉴 | 주소로 직접 열기: `/log/recent-models`(최근 모델), `/log/partner-reviews`(협력사 검토 현황) | 사이드바와 팔레트에 나오지 않는다(#3689). 주소로 열면 선언만 보인다. 오류 화면이 아니다 | [§5](../../contract/kernel.md) `navHidden` | 화면 점검(실서버) |
 | 내 검증 대기 | 내 작업 › 내 검증 대기 | 내가 결정할 수 있는 «결정 필요» VF 항목만 오래된 순으로 보인다. 결정하고 목록으로 돌아오면 그 항목이 빠진다 | [ADR-0181](../../adr/0181-verification-item-decisions.md) 결정 7, [설계 §14](../../design/features/log-lifecycle/README.md) «화면 동작» | 화면 점검(mock) |
 | 결함 큐 | 전체 모아 보기 › 결함 큐 | 결함으로 확인된 VF 항목만 보인다 | [ADR-0181](../../adr/0181-verification-item-decisions.md) 결정 7, [설계 §14](../../design/features/log-lifecycle/README.md) «화면 동작» | 화면 점검(mock) |
 | Scope 숨김 | 공간 안 페이지 제목 줄 | Scope 칩과 빈 틈이 없다 | [ADR-0108](../../adr/0108-space-scope-presentation-field.md) | 화면 점검(실서버) |
