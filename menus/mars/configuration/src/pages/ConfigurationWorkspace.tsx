@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { formatWallClock, isAnswered, type Text } from '@ap/contracts';
 import { formatText, HeldAnalysisSelections, LentPanel, PlatformLink, useI18n, useLentPanel, useMenuQuery, useMessages, usePlatform, useQueryContext, type HeldAnalysisSelection, type LinkResolution } from '@ap/kernel';
 import { LoadingBlock, PANEL_RECIPE_ITEM, PanelRecipeBack, PanelRecipeFrame, PanelWorkspace, StateMessage, focusPageFallback, panelRecipe, useWorkspacePanelRemove, type AnalysisPanelDraft, type PanelWorkspacePanel, type PanelWorkspacePreset } from '@ap/components';
@@ -20,9 +20,15 @@ const TREND_HEIGHT = 420;
 const TREND_ROW = { row: 'trends' };
 const COMPARISON_ROW = { row: 'hw-time-comparison' };
 
-function ClosePanelButton({ label, onClose }: { label: string; onClose: () => void }) {
-  const removePanel = useWorkspacePanelRemove();
-  return <Button variant="ghost" size="icon-sm" aria-label={label} onClick={() => removePanel ? removePanel(onClose) : onClose()}><X className="size-4" aria-hidden /></Button>;
+export function ClosePanelButton({ label, onClose }: { label: string; onClose: () => void }) {
+  const { tx } = useI18n();
+  const { remove, blocked } = useWorkspacePanelRemove();
+  const reasonId = useId();
+  const disabled = blocked !== null;
+  return <>
+    <Button variant="ghost" size="icon-sm" aria-label={label} disabled={disabled} aria-describedby={disabled ? reasonId : undefined} onClick={() => remove(onClose)}><X className="size-4" aria-hidden /></Button>
+    {blocked !== null && <span id={reasonId} className="text-xs text-text-muted">{tx(blocked)}</span>}
+  </>;
 }
 
 function HwTimeComparison({ values, time, badge, waiting, reason, state, retryTarget, follow, close }: {
