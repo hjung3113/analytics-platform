@@ -4,7 +4,7 @@ import { runAsToken } from '../../../lib/auth-context.js';
 import { defined } from '../../../test-support/defined.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import { deriveVfReviewItem } from '../domain/vf-review-derive.js';
-import { vfQueueReconfirmation, vfWaitingSince } from '../domain/vf-workspace-queue.js';
+import { vfNextWaitingSince, vfQueueReconfirmation } from '../domain/vf-workspace-queue.js';
 import { vfWorkspaceQueueEndpoints } from '../vf-workspace-queue-endpoints.js';
 
 const binding = { snapshotDigest: 's', claimDigest: 'c', membershipDigest: 'm', evidenceDigest: 'e', ruleDigest: 'r' };
@@ -12,6 +12,18 @@ const tip = { ...binding, itemId: 'a', itemKind: 'single', reviewKind: 'defect_c
   verdictRevision: 'tip', recordedAt: new Date('2026-11-03') } as const;
 const parent = { ...tip, verdictRevision: 'parent', recordedAt: new Date('2026-11-01'), distance: 1 };
 const root = { ...tip, verdictRevision: 'root', recordedAt: new Date('2026-11-02'), distance: 2 };
+
+type HistoryEntry = Omit<typeof parent, 'reviewState'> & { reviewState: 'decidable' | 'hold' };
+function vfWaitingSince(current: typeof tip, ancestors: readonly HistoryEntry[]): Date {
+  const byDistance = new Map(ancestors.map(entry => [entry.distance, entry]));
+  const maxDistance = ancestors.reduce((max, entry) => Math.max(max, entry.distance), 0);
+  let predecessor: (HistoryEntry & { waitingSince: Date }) | null = null;
+  for (let distance = maxDistance; distance >= 1; distance--) {
+    const entry = byDistance.get(distance);
+    predecessor = entry ? { ...entry, waitingSince: vfNextWaitingSince(entry, predecessor) } : null;
+  }
+  return vfNextWaitingSince(current, predecessor);
+}
 
 describe('VF queue waiting time', () => {
   it.each(['snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const)(
@@ -36,6 +48,11 @@ describe('VF queue waiting time', () => {
     const changedParent = { ...parent, ruleDigest: 'changed' };
     expect(deriveVfReviewItem(changed, changed, confirm, 'open')).toMatchObject({ pending: true, waitingReason: 'binding_changed' });
     expect(vfWaitingSince(changed, [changedParent, root])).toBe(parent.recordedAt);
+  });
+
+  it('starts a fresh waiting_since for a hold item or when no predecessor exists', () => {
+    expect(vfNextWaitingSince(tip, null)).toBe(tip.recordedAt);
+    expect(vfNextWaitingSince({ ...tip, reviewState: 'hold' }, { ...parent, waitingSince: root.recordedAt })).toBe(tip.recordedAt);
   });
 });
 

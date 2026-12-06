@@ -7,10 +7,14 @@ import type { EndpointResult, MenuEndpointDeclaration } from '../menu-dispatch/t
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { vfRowId } from './domain/vf-human-input.js';
-import { compareVfItemId, deriveVfReviewItem } from './domain/vf-review-derive.js';
-import { vfQueueReconfirmation, vfWaitingSince } from './domain/vf-workspace-queue.js';
+import { deriveVfReviewItem } from './domain/vf-review-derive.js';
+import { vfQueueReconfirmation } from './domain/vf-workspace-queue.js';
 import { actorIsHuman } from './repositories/gate.js';
-import { readWorkspaceVfQueue } from './repositories/vf-review-read.js';
+import {
+  readWorkspaceVfDefectsPageAndCounts, readWorkspaceVfLastApplies, readWorkspaceVfPendingItemsByKey,
+  readWorkspaceVfPendingPageAndCounts, readWorkspaceVfTips,
+  type WorkspaceVfDecisionRow, type WorkspaceVfItemClassification, type WorkspaceVfTip,
+} from './repositories/vf-review-read.js';
 import { VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
 import { createVfReviewCursorCodec, VF_CURSOR_MAX_LENGTH, vfReviewCursorExpiry, vfReviewCursorSchema } from './vf-review-cursor.js';
 
@@ -33,52 +37,35 @@ const timedCursorSchema = vfReviewCursorSchema.extend({
 const invalidParams = { outcome: 'error', data: null, message: 'invalid VF queue params' } as const;
 const invalidCursor = { outcome: 'error', data: null, message: 'cursor_invalid' } as const;
 
-type Order = z.infer<typeof orderSchema>;
 type Cursor = z.infer<typeof timedCursorSchema>;
 type CursorCodec = ReturnType<typeof createVfReviewCursorCodec<Cursor>>;
 type RowKey = Omit<Cursor['after'], 'time'>;
 type TimedRow<Row extends RowKey> = { row: Row; time: number };
-type WorkspaceQueue = Awaited<ReturnType<typeof readWorkspaceVfQueue>>;
-type Tip = WorkspaceQueue['tips'][number];
-type TipItem = WorkspaceQueue['items'][number];
-type Decision = NonNullable<TipItem['decision']>;
 
-function compareKey(a: Cursor['after'], b: Cursor['after'], direction: number) {
-  const timeOrder = (a.time - b.time) * direction;
-  if (timeOrder !== 0) return timeOrder;
-  if (a.requestId !== b.requestId) return a.requestId < b.requestId ? -1 : 1;
-  return compareVfItemId(a, b);
-}
-
-function pageRows<Row extends RowKey>(
-  entries: TimedRow<Row>[], params: { limit: number; order: Order },
-  cursors: CursorCodec, binding: readonly unknown[], prior: Cursor | null, anchor: number,
+function slicePage<Row extends RowKey>(
+  window: TimedRow<Row>[], limit: number, total: number,
+  cursors: CursorCodec, binding: readonly unknown[], anchor: number,
 ) {
-  const direction = params.order === 'newest' ? -1 : 1;
-  const key = ({ time, row: { requestId, itemId } }: TimedRow<Row>) => ({ time, requestId, itemId });
-  const window = entries
-    .filter(entry => prior === null || compareKey(key(entry), prior.after, direction) > 0)
-    .sort((a, b) => compareKey(key(a), key(b), direction))
-    .slice(0, params.limit + 1);
-  const hasMore = window.length > params.limit;
-  if (hasMore) window.pop();
-  const last = window.at(-1);
+  const hasMore = window.length > limit;
+  const rows = hasMore ? window.slice(0, limit) : window;
+  const last = rows.at(-1);
   return {
-    rows: window.map(({ row }) => row), total: entries.length,
+    rows: rows.map(({ row }) => row), total,
     nextCursor: hasMore && last ? cursors.encode(binding, {
-      after: key(last), anchor, expires: vfReviewCursorExpiry(anchor),
+      after: { time: last.time, requestId: last.row.requestId, itemId: last.row.itemId },
+      anchor, expires: vfReviewCursorExpiry(anchor),
     }) : null,
   };
 }
 
-function rowFields(tip: Tip, item: TipItem['item']) {
+function rowFields(tip: WorkspaceVfTip, item: WorkspaceVfItemClassification) {
   const { requestId, projectId, roundId, attemptId, modelId, modelCode, softwareId, softwareLabel, roundSeq } = tip;
   const { itemId, itemKind, reviewKind, reviewState } = item;
   return { requestId, projectId, roundId, attemptId, modelId, modelCode, softwareId, softwareLabel, roundSeq,
     itemId, itemKind, reviewKind, reviewState };
 }
 
-function decisionSummary(decision: Decision, displayName: string | null) {
+function decisionSummary(decision: WorkspaceVfDecisionRow, displayName: string | null) {
   return {
     decisionId: decision.decisionId, choice: decision.choice, version: decision.decisionVersion,
     actor: { id: decision.actorId, displayName: displayName ?? '' }, recordedAt: decision.recordedAt.toISOString(),
@@ -126,44 +113,76 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
     if ((cursor && !prior) || (reconfirmCursor && !priorReconfirm) ||
         (prior && priorReconfirm && prior.anchor !== priorReconfirm.anchor)) return invalidCursor;
     const anchor = prior?.anchor ?? priorReconfirm?.anchor ?? Date.now();
-    const inPeriod = (time: number) => period === 'all' || (time >= anchor - periodDays[period] * DAY_MS && time <= anchor);
+    const periodStartMs = period === 'all' ? null : anchor - periodDays[period] * DAY_MS;
 
-    const queue = await readWorkspaceVfQueue(tx, viewer, { openOnly: false });
-    const tips = new Map(queue.tips.map(tip => [tip.requestId, tip]));
-    const lastApplies = await queue.lastApplies();
+    const tipList = await readWorkspaceVfTips(tx, viewer, { openOnly: false });
+    if (tipList.length === 0) {
+      return { outcome: 'ok', data: {
+        rows: [], nextCursor: null, total: 0, modelCounts: [],
+        reconfirm: { rows: [], nextCursor: null, total: 0, closedTotal: 0 },
+      } };
+    }
+    const tips = new Map(tipList.map(tip => [tip.requestId, tip]));
+    const modelCodes = new Map(tipList.map(tip => [tip.modelId, tip.modelCode]));
+    const snapshot = await readWorkspaceVfDefectsPageAndCounts(tx, viewer.workspaceId, tipList, {
+      modelId, periodStartMs, anchorMs: anchor, order, limit,
+      afterConfirmed: prior?.after ?? null, afterReconfirm: priorReconfirm?.after ?? null,
+    });
+    const pageRequestIds = [...new Set([
+      ...snapshot.confirmed.slice(0, limit).map(({ item }) => item.requestId),
+      ...snapshot.reconfirm.slice(0, limit).map(({ item }) => item.requestId),
+    ])];
+    const lastApplies = pageRequestIds.length > 0
+      ? await readWorkspaceVfLastApplies(tx, viewer.workspaceId, pageRequestIds)
+      : [];
     const frozen = new Map(lastApplies.map(apply =>
       [apply.requestId, new Map(apply.frozenDecisions?.map(decision => [decision.itemId, decision]))]));
 
     type DefectRow = ReturnType<typeof rowFields> & { reason: string; applyState: ReturnType<typeof deriveVfReviewItem>['applyState']; validationIssueId: null };
     type Summary = ReturnType<typeof decisionSummary>;
     const confirmed: TimedRow<DefectRow & { confirmation: Summary }>[] = [];
-    const stale: TimedRow<DefectRow & { previousDecision: Summary; roundClosed: boolean }>[] = [];
-    const modelCounts = new Map<string, { modelId: string; modelCode: string; count: number }>();
-    for (const { item, decision, displayName } of queue.items) {
+    for (const { item, decision, displayName } of snapshot.confirmed) {
       const tip = tips.get(item.requestId);
-      if (!tip || !decision) continue;
-      const time = decision.recordedAt.getTime();
-      if (!inPeriod(time)) continue;
-      const { roundStatus } = tip;
-      const matchesModel = modelId === undefined || modelId === tip.modelId;
-      const derived = deriveVfReviewItem(item, tip, decision, roundStatus, frozen.get(tip.requestId)?.get(item.itemId));
-      const row = { ...rowFields(tip, item), reason: decision.reason, applyState: derived.applyState, validationIssueId: null };
-      if (derived.confirmedDefect) {
-        const count = modelCounts.get(tip.modelId) ?? { modelId: tip.modelId, modelCode: tip.modelCode, count: 0 };
-        count.count++;
-        modelCounts.set(tip.modelId, count);
-        if (matchesModel) confirmed.push({ time, row: { ...row, confirmation: decisionSummary(decision, displayName) } });
-      } else if (matchesModel) {
-        const reconfirm = vfQueueReconfirmation(derived, roundStatus);
-        if (reconfirm) stale.push({ time, row: { ...row, previousDecision: decisionSummary(reconfirm.decision, displayName), roundClosed: reconfirm.roundClosed } });
-      }
+      if (!tip) continue;
+      const derived = deriveVfReviewItem(item, tip, decision, tip.roundStatus, frozen.get(tip.requestId)?.get(item.itemId));
+      if (!derived.confirmedDefect) continue;
+      confirmed.push({
+        time: decision.recordedAt.getTime(),
+        row: {
+          ...rowFields(tip, item), reason: decision.reason, applyState: derived.applyState,
+          validationIssueId: null, confirmation: decisionSummary(decision, displayName),
+        },
+      });
     }
+    const stale: TimedRow<DefectRow & { previousDecision: Summary; roundClosed: boolean }>[] = [];
+    for (const { item, decision, displayName } of snapshot.reconfirm) {
+      const tip = tips.get(item.requestId);
+      if (!tip) continue;
+      const derived = deriveVfReviewItem(item, tip, decision, tip.roundStatus, frozen.get(tip.requestId)?.get(item.itemId));
+      const reconfirm = vfQueueReconfirmation(derived, tip.roundStatus);
+      if (!reconfirm) continue;
+      stale.push({
+        time: decision.recordedAt.getTime(),
+        row: {
+          ...rowFields(tip, item), reason: decision.reason, applyState: derived.applyState,
+          validationIssueId: null, previousDecision: decisionSummary(reconfirm.decision, displayName),
+          roundClosed: reconfirm.roundClosed,
+        },
+      });
+    }
+    const modelCounts = snapshot.modelCounts
+      .map(({ modelId: id, count }) => ({ modelId: id, modelCode: modelCodes.get(id) ?? '', count }))
+      .sort((a, b) => a.modelId.localeCompare(b.modelId));
+    const confirmedTotal = modelId === undefined
+      ? modelCounts.reduce((sum, entry) => sum + entry.count, 0)
+      : (modelCounts.find(entry => entry.modelId === modelId)?.count ?? 0);
+
     return { outcome: 'ok', data: {
-      ...pageRows(confirmed, params, cursors, defectsBinding, prior, anchor),
-      modelCounts: [...modelCounts.values()].sort((a, b) => a.modelId.localeCompare(b.modelId)),
+      ...slicePage(confirmed, limit, confirmedTotal, cursors, defectsBinding, anchor),
+      modelCounts,
       reconfirm: {
-        ...pageRows(stale, params, cursors, reconfirmBinding, priorReconfirm, anchor),
-        closedTotal: stale.filter(({ row }) => row.roundClosed).length,
+        ...slicePage(stale, limit, snapshot.reconfirmTotal, cursors, reconfirmBinding, anchor),
+        closedTotal: snapshot.closedTotal,
       },
     } };
   });
@@ -178,36 +197,39 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
     if (cursor && !prior) return invalidCursor;
     const anchor = prior?.anchor ?? Date.now();
 
-    const queue = await readWorkspaceVfQueue(tx, viewer, { openOnly: true });
-    const tips = new Map(queue.tips.map(tip => [tip.requestId, tip]));
-    const pending = [];
+    const tipList = await readWorkspaceVfTips(tx, viewer, { openOnly: true });
+    if (tipList.length === 0) return { outcome: 'ok', data: { rows: [], nextCursor: null, total: 0 } };
+    const tips = new Map(tipList.map(tip => [tip.requestId, tip]));
+
+    const { pageKeys, requestCounts } = await readWorkspaceVfPendingPageAndCounts(tx, viewer.workspaceId, tipList, {
+      order, limit, after: prior?.after ?? null,
+    });
     const roundCounts = new Map<string, number>();
-    for (const { item, decision } of queue.items) {
+    let total = 0;
+    for (const { requestId, pendingCount } of requestCounts) {
+      total += pendingCount;
+      const tip = tips.get(requestId);
+      if (tip) roundCounts.set(tip.roundId, (roundCounts.get(tip.roundId) ?? 0) + pendingCount);
+    }
+    const pageEntries = await readWorkspaceVfPendingItemsByKey(tx, viewer.workspaceId, pageKeys, order);
+
+    const rows = [];
+    for (const { item, waitingSince, decision } of pageEntries) {
       const tip = tips.get(item.requestId);
       if (!tip) continue;
       const { waitingReason } = deriveVfReviewItem(item, tip, decision, tip.roundStatus);
       if (waitingReason === null) continue;
-      pending.push({ tip, item, waitingReason });
-      roundCounts.set(tip.roundId, (roundCounts.get(tip.roundId) ?? 0) + 1);
+      rows.push({
+        time: waitingSince.getTime(),
+        row: {
+          ...rowFields(tip, item),
+          waitingSince: waitingSince.toISOString(),
+          waitingReason,
+          roundPendingCount: roundCounts.get(tip.roundId),
+        },
+      });
     }
-    if (pending.length === 0) return { outcome: 'ok', data: { rows: [], nextCursor: null, total: 0 } };
-
-    const key = ({ requestId, itemId }: RowKey) => `${requestId}:${itemId}`;
-    const ancestors = await queue.waitingHistory(pending.map(({ item: { requestId, itemId } }) => ({ requestId, itemId })));
-    const history = new Map<string, typeof ancestors>();
-    for (const ancestor of ancestors) {
-      const id = key(ancestor);
-      const entries = history.get(id);
-      if (entries) entries.push(ancestor);
-      else history.set(id, [ancestor]);
-    }
-    const rows = pending.map(({ tip, item, waitingReason }) => {
-      const since = vfWaitingSince({ ...tip, ...item }, history.get(key(item)) ?? []);
-      return { time: since.getTime(), row: {
-        ...rowFields(tip, item), waitingSince: since.toISOString(), waitingReason, roundPendingCount: roundCounts.get(tip.roundId),
-      } };
-    });
-    return { outcome: 'ok', data: pageRows(rows, params, cursors, binding, prior, anchor) };
+    return { outcome: 'ok', data: slicePage(rows, limit, total, cursors, binding, anchor) };
   }, { humanOnly: true });
 }
 
