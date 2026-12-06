@@ -622,15 +622,15 @@ jobs:
         run: node tooling/sdk/sdk-upgrade-gate.mjs --self-test
 
   # #2181: knip (unused files, exports, dependencies) and madge (SDK import cycles) counts, as a report in the run summary and an artifact.
-  # Never a gate and never on a PR (PR CI stays at about 10 minutes, #1931): main push and manual runs only, beside the other jobs (no `needs`), so
-  # it adds no wait to the run (an install plus about 20 s of tools, measured locally; E2E runs longer). `continue-on-error`: a tool or network failure (pnpm dlx) marks this job
-  # failed but never the run or main. Whether a count becomes a check is open in #2181.
+  # Never on a PR (PR CI stays at about 10 minutes, #1931): main push and manual runs only, beside the other jobs (no `needs`), so
+  # it adds no wait to the run (an install plus about 20 s of tools, measured locally; E2E runs longer). One gate (owner 2026-12-07): the runtime
+  # cycle count (type imports excluded) may not exceed RUNTIME_CYCLE_LIMIT in tooling/scripts/static-report.mjs, which exits 3 then and fails this job.
+  # A tool or network failure of the report itself (exit 1) is reported but never fails the run. knip stays a report.
   static-report:
     name: Static report (knip, SDK cycles)
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -642,7 +642,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: |
           node tooling/scripts/static-report.mjs --self-test
-          node tooling/scripts/static-report.mjs --out "$RUNNER_TEMP/static-report"
+          code=0
+          node tooling/scripts/static-report.mjs --out "$RUNNER_TEMP/static-report" || code=$?
+          # 3 = runtime cycles above the limit: fail. 1 = a tool or the network failed: say so, do not fail main for it.
+          if [ "$code" = 1 ]; then echo "::warning::static report could not run (tool or network failure)"; fi
+          if [ "$code" != 0 ] && [ "$code" != 1 ]; then exit "$code"; fi
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
