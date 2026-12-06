@@ -292,6 +292,13 @@ function deletePanel(state: WorkspaceState, id: string, declared: boolean): Work
   return setIntent(next, id, declared ? { place: { at: 'hidden' } } : undefined);
 }
 
+/** True when permanently deleting any non-primary ID changes `state` (layout, intents, or placement memory). */
+export function hasDeletedPanelEntries(state: WorkspaceState, ids: readonly string[], primaryId: string): boolean {
+  const after = ids.reduce((current, panelId) =>
+    panelId === primaryId ? current : deletePanel(current, panelId, false), state);
+  return after !== state;
+}
+
 export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {
   const id = 'panelId' in command ? command.panelId : undefined;
   const primary = id === ctx.spec.primaryId;

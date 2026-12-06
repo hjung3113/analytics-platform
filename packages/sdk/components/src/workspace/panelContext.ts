@@ -37,11 +37,11 @@ export function EmbeddedPane({ children }: { children: ReactNode }): ReactElemen
   return createElement(InWorkspacePanelContext.Provider, { value: 'pane' }, children);
 }
 
+const WorkspacePanelRemoveContext = createContext<((onRemove?: () => void) => void) | null>(null);
+export const WorkspacePanelRemoveProvider = WorkspacePanelRemoveContext.Provider;
 /**
  * Permanently removes the enclosing `PanelWorkspace` panel and clears its kept dock place.
  * Pass `onRemove` when the panel does not declare `PanelWorkspacePanel.onRemove`; omit it to reuse `panel.onRemove`.
  * Returns `null` outside a `PanelWorkspace` panel or inside the primary panel.
  */
-const WorkspacePanelRemoveContext = createContext<((onRemove?: () => void) => void) | null>(null);
-export const WorkspacePanelRemoveProvider = WorkspacePanelRemoveContext.Provider;
 export const useWorkspacePanelRemove = () => useContext(WorkspacePanelRemoveContext);

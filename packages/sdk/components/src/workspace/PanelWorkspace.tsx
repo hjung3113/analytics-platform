@@ -27,7 +27,7 @@ import { WorkspaceGroupActions } from './WorkspaceGroupActions';
 import { WorkspaceSelectionDrag } from './WorkspaceSelectionDrag';
 import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdges } from './WorkspaceEdges';
-import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, workspaceStorageKeys, type PanelWorkspaceStorage, type PreferenceWrite, type WorkspaceStorageTarget } from './state/storage';
+import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage, type PreferenceWrite, type WorkspaceStorageTarget } from './state/storage';
 import { applyCommand } from './state/commands';
 import { normalizeWorkspace } from './state/read';
 import { layoutForDisplay, type RowCaps } from './state/rows';
@@ -166,9 +166,10 @@ export type PanelWorkspaceProps = {
    */
   revealRequest?: { panelId: string; seq: number; restoreHidden?: boolean; exitMaximize?: boolean } | null;
   /**
-   * Panels permanently removed by the consumer (for example a bulk reset dropping un-pinned extra panels) when `seq` changes.
-   * Clears kept dock places (`departures`, `marked`, `receivers`, and per-panel intents) for non-primary IDs absent from `panels`,
-   * while panels omitted without this signal keep their place for step-time absence. Ignored on mount and on `persistenceScope` change.
+   * Panels permanently removed by the consumer (for example a bulk reset dropping un-pinned extra panels) when a finite `seq` changes.
+   * Clears kept dock places (`departures`, `marked`, `receivers`, and per-panel intents, including records already normalised out of memory)
+   * as well as maximize/peek for non-primary IDs absent from `panels`, while panels omitted without this signal keep their place for step-time absence.
+   * Non-finite `seq`, mount values, and `persistenceScope` transitions are ignored.
    */
   removedPanels?: { ids: readonly string[]; seq: number } | null;
   /**
@@ -212,6 +213,8 @@ const PEEK_TOP = 48;
 /** Body fallback for fill-height content, plus the workspace's single panel header. */
 const PEEK_BODY_FLOOR = 200;
 const PEEK_HEADER_HEIGHT = 42;
+const validRemovedSeq = (request: PanelWorkspaceProps['removedPanels']): number | null =>
+  request !== undefined && request !== null && Number.isFinite(request.seq) ? request.seq : null;
 
 /** Development-only diagnostics; production renders on with the repair rules of the state. */
 function useDevChecks(props: PanelWorkspaceProps) {
@@ -336,7 +339,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const panelIdentity = JSON.stringify([primaryId, spec.panelIds, initialPreset, initialMode, stackPreset, below, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight]), presets.map(preset => [preset.id, preset.layout])]);
   const [seenPanels, setSeenPanels] = useState({ identity: panelIdentity, ids: spec.panelIds });
-  const [seenRemovedSeq, setSeenRemovedSeq] = useState<number | null>(() => removedPanels?.seq ?? null);
+  const removedSeq = validRemovedSeq(removedPanels);
+  const [seenRemovedSeq, setSeenRemovedSeq] = useState<number | null>(() => removedSeq);
   // Width of the workspace: under `compactBelow` with a compact preset the arrangement is the preset's, in memory.
   // Only the side of `compactBelow` is state: a resize that stays on one side re-renders nothing (#823).
   const [narrow, setNarrow] = useState(false);
@@ -359,7 +363,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const [maximized, setMaximized] = useState<string | null>(null);
   const [peek, setPeek] = useState<DockFloatingPanel | null>(null);
 
-  const removing = removedPanels !== undefined && removedPanels !== null && removedPanels.seq !== seenRemovedSeq;
+  const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
   if (session.scope !== persistenceScope) {
     const next = openScope(persistenceScope, ctx, read, {
       session, state: storedState, edit, declaredIds: seenPanels.ids,
@@ -368,17 +372,19 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     setSession(next);
     setLocal({ state: next.opened.state, edit: null, caps: null });
     setSeenPanels({ identity: panelIdentity, ids: spec.panelIds });
-    setSeenRemovedSeq(removedPanels?.seq ?? null);
+    setSeenRemovedSeq(removedSeq);
     setCompactState(null);
     setMaximized(null);
     setPeek(null);
   } else if (removing || seenPanels.identity !== panelIdentity) {
     const declarationChanged = seenPanels.identity !== panelIdentity;
-    if (removing) setSeenRemovedSeq(removedPanels.seq);
+    if (removing) setSeenRemovedSeq(removedSeq);
     if (declarationChanged) setSeenPanels({ identity: panelIdentity, ids: spec.panelIds });
-    const deleteIds = removing
+    const deleteIds = removing && removedPanels
       ? [...new Set(removedPanels.ids)].filter(id => id !== primaryId && !spec.panelIds.includes(id))
       : [];
+    if (maximized !== null && deleteIds.includes(maximized)) setMaximized(null);
+    if (peek !== null && deleteIds.includes(peek.panelId)) setPeek(null);
     const deleteCommand: Command | null = deleteIds.length > 0
       ? { type: 'delete', panelId: deleteIds[0]!, panelIds: deleteIds.slice(1) }
       : null;
@@ -389,7 +395,11 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       ? reconcileWorkspaceDeclaration(afterDeletes, ctx)
       : afterDeletes;
     const deletedChange = afterDeletes.state !== storedState;
-    const shouldWrite = (deletedChange && (edit !== null || session.opened.hasStoredState))
+    const memoryDeleteWrite = deletedChange && (edit !== null || session.opened.hasStoredState);
+    const pendingDeparture = session.departure && !session.departure.edit.consumed ? session.departure : null;
+    const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && keys !== null && !readOnly
+      && storedWorkspaceDeletesPanels(read(pendingDeparture), deleteIds, ctx);
+    const shouldWrite = memoryDeleteWrite || storedDeleteWrite
       || (edit !== null && reconciled.state !== storedState);
     // Even a consumed token marks this opening as edited.
     const nextEdit = shouldWrite ? { consumed: false } : edit;
@@ -400,7 +410,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       const compactDeleted = deleteCommand
         ? applyCommand(compactState, deleteCommand, { spec, viewport: null })
         : compactState;
-      setCompactState(declarationChanged ? normalizeWorkspace(compactDeleted, { spec, viewport: null }) : compactDeleted);
+      const nextCompact = declarationChanged ? normalizeWorkspace(compactDeleted, { spec, viewport: null }) : compactDeleted;
+      if (nextCompact !== compactState) setCompactState(nextCompact);
     }
   } else if (!session.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
     const { state, opened, caps } = settleOpeningRows(storedState, session.opened, { spec, viewport });

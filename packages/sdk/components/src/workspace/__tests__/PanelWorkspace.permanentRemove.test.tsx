@@ -170,4 +170,200 @@ describe('#3466 permanent panel removal clears kept dock places', () => {
     await waitFor(() => assertNoKeptPlace(preference(), 'previous'));
     view.unmount();
   });
+
+  it.each(['float', 'collapse', 'popout'] as const)('clears stored intent.slot when an already-absent %s panel is permanently removed by removedPanels', async mode => {
+    const commandByMode = (): Command => {
+      switch (mode) {
+        case 'float': return { type: 'float', panelId: 'distribution', box: { x: 8, y: 8, width: 400, height: 300 } };
+        case 'collapse': return { type: 'collapse', panelId: 'distribution', edge: 'left' };
+        case 'popout': return { type: 'popout', panelId: 'distribution' };
+      }
+    };
+    const seedIntent = () => seedWorkspacePreference(
+      {
+        panelIds: ['trend', 'chart', 'distribution'], primaryId: 'trend', presets: splitPreset, initialPreset: 'base',
+        ...(mode === 'popout' ? { features: { panels: { distribution: { popout: true } } } } : {}),
+      },
+      { mode: 'fit', commands: [commandByMode()] },
+      { key: KEY, storage },
+    );
+
+    // Case 1: leaves without signal (normalised out of memory), then permanently removed by removedPanels.
+    seedIntent();
+    expect(preference()?.panels?.distribution?.slot).toBeDefined();
+    function AbsentThenPurge({ startWithDistribution }: { startWithDistribution: boolean }) {
+      const [hasDist, setHasDist] = useState(startWithDistribution);
+      const [removed, setRemoved] = useState<{ ids: readonly string[]; seq: number } | null>(null);
+      const panels = [
+        basePanel('trend', '추세'), basePanel('chart', '차트'),
+        ...(hasDist ? [basePanel('distribution', '분포')] : []),
+      ];
+      return <I18nProvider>
+        <button onClick={() => setHasDist(false)}>Leave quietly</button>
+        <button onClick={() => setRemoved(c => ({ ids: ['distribution'], seq: (c?.seq ?? 0) + 1 }))}>Purge distribution</button>
+        <button onClick={() => setRemoved(c => ({ ids: ['never-stored'], seq: (c?.seq ?? 0) + 1 }))}>Purge unknown</button>
+        <PanelWorkspace {...workspaceProps(`perm-absent-${mode}`)} panels={panels} removedPanels={removed} />
+      </I18nProvider>;
+    }
+    const first = render(<AbsentThenPurge startWithDistribution />);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave quietly' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: '분포' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Purge distribution' }));
+    await waitFor(() => expect(preference()?.panels?.distribution).toBeUndefined());
+    assertNoKeptPlace(preference(), 'distribution');
+    // A subsequent purge naming an id absent from both memory and storage performs no write.
+    const writeSpy = vi.spyOn(storage, 'setItem');
+    fireEvent.click(screen.getByRole('button', { name: 'Purge unknown' }));
+    fireEvent(window, new Event('pagehide'));
+    expect(writeSpy).not.toHaveBeenCalled();
+    writeSpy.mockRestore();
+    first.unmount();
+
+    // Case 2: already absent on mount (normalised during openScope), then permanently removed.
+    storage = memoryStorage();
+    seedIntent();
+    expect(preference()?.panels?.distribution?.slot).toBeDefined();
+    const second = render(<AbsentThenPurge startWithDistribution={false} />);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Purge distribution' }));
+    await waitFor(() => expect(preference()?.panels?.distribution).toBeUndefined());
+    assertNoKeptPlace(preference(), 'distribution');
+    second.unmount();
+
+    // Case 3: untouched workspace with no stored state writes nothing when removedPanels arrives.
+    storage = memoryStorage();
+    const untouchedSpy = vi.spyOn(storage, 'setItem');
+    const third = render(<AbsentThenPurge startWithDistribution={false} />);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Purge distribution' }));
+    expect(preference()).toBeNull();
+    expect(untouchedSpy).not.toHaveBeenCalled();
+    untouchedSpy.mockRestore();
+    third.unmount();
+  });
+
+  it('clears maximize when removedPanels deletes the maximized id while keeping unrelated maximize', async () => {
+    function MaxHarness() {
+      const [ids, setIds] = useState(['trend', 'chart', 'distribution']);
+      const [removed, setRemoved] = useState<{ ids: readonly string[]; seq: number } | null>(null);
+      const all = [basePanel('trend', '추세'), basePanel('chart', '차트'), basePanel('distribution', '분포')];
+      return <I18nProvider>
+        <button onClick={() => { setIds(['trend', 'chart']); setRemoved(c => ({ ids: ['distribution'], seq: (c?.seq ?? 0) + 1 })); }}>Bulk drop</button>
+        <button onClick={() => setIds(['trend', 'chart', 'distribution'])}>Re-add</button>
+        <PanelWorkspace {...workspaceProps('perm-max')} panels={all.filter(p => ids.includes(p.id))} removedPanels={removed} />
+      </I18nProvider>;
+    }
+    const maxView = render(<MaxHarness />);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '분포 최대화' }));
+    expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Bulk drop' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: '분포' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Re-add' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: '분포' })).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: '원래 크기로' })).toBeNull();
+    // Maximize an unrelated panel ('chart') and drop 'distribution': 'chart' stays maximized.
+    const chartTab = screen.getByRole('tab', { name: '차트' });
+    chartTab.focus();
+    fireEvent.keyDown(chartTab, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('button', { name: '차트 최대화' }));
+    expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Bulk drop' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: '분포' })).toBeNull());
+    expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument();
+    maxView.unmount();
+  });
+
+  it('clears collapsed peek when removedPanels deletes the peeking id', async () => {
+    function PeekHarness() {
+      const [ids, setIds] = useState(['trend', 'chart', 'distribution']);
+      const [removed, setRemoved] = useState<{ ids: readonly string[]; seq: number } | null>(null);
+      const all = [basePanel('trend', '추세'), basePanel('chart', '차트'), basePanel('distribution', '분포')];
+      return <I18nProvider>
+        <button onClick={() => { setIds(['trend', 'chart']); setRemoved(c => ({ ids: ['distribution'], seq: (c?.seq ?? 0) + 1 })); }}>Bulk drop</button>
+        <button onClick={() => setIds(['trend', 'chart', 'distribution'])}>Re-add</button>
+        <PanelWorkspace {...workspaceProps('perm-peek')} panels={all.filter(p => ids.includes(p.id))} removedPanels={removed} />
+      </I18nProvider>;
+    }
+    const peekView = render(<PeekHarness />);
+    await ready();
+    fireEvent.keyDown(screen.getByRole('tab', { name: '분포' }), { key: 'F10', shiftKey: true });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '왼쪽으로 접기' }));
+    const edgeButton = await waitFor(() => {
+      const button = document.querySelector<HTMLElement>('[data-workspace-edge-panel="distribution"]');
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    fireEvent.click(edgeButton);
+    await waitFor(() => expect(edgeButton.getAttribute('aria-expanded')).toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: 'Bulk drop' }));
+    await waitFor(() => expect(document.querySelector('[data-workspace-edge-panel="distribution"]')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Re-add' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: '분포' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('tab', { name: '분포' }));
+    fireEvent.keyDown(screen.getByRole('tab', { name: '분포' }), { key: 'F10', shiftKey: true });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '왼쪽으로 접기' }));
+    const recollapsedEdge = await waitFor(() => {
+      const button = document.querySelector<HTMLElement>('[data-workspace-edge-panel="distribution"]');
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    expect(recollapsedEdge.getAttribute('aria-expanded')).toBe('false');
+    peekView.unmount();
+  });
+
+  it('clears narrow-width compactState placement when removedPanels deletes an id', async () => {
+    const presets = [...splitPreset, { id: 'compact', label: label('Compact'), layout: group(['trend', 'chart', 'distribution']) }];
+    function CompactHarness() {
+      const [ids, setIds] = useState(['trend', 'chart', 'distribution']);
+      const [removed, setRemoved] = useState<{ ids: readonly string[]; seq: number } | null>(null);
+      const all = [basePanel('trend', '추세'), basePanel('chart', '차트'), basePanel('distribution', '분포')];
+      return <I18nProvider>
+        <button onClick={() => { setIds(['trend', 'chart']); setRemoved(c => ({ ids: ['distribution'], seq: (c?.seq ?? 0) + 1 })); }}>Bulk drop</button>
+        <button onClick={() => setIds(['trend', 'chart', 'distribution'])}>Re-add</button>
+        <PanelWorkspace {...workspaceProps('perm-compact')} presets={presets} compactPreset="compact" compactBelow={900} panels={all.filter(p => ids.includes(p.id))} removedPanels={removed} />
+      </I18nProvider>;
+    }
+    observer.resize(750, 600);
+    try {
+      const compactView = render(<CompactHarness />);
+      await ready();
+      await waitFor(() => expect(document.querySelector('[data-panel-workspace]')?.hasAttribute('data-workspace-compact')).toBe(true));
+      fireEvent.click(screen.getByRole('tab', { name: '분포' }));
+      fireEvent.keyDown(screen.getByRole('tab', { name: '분포' }), { key: 'F10', shiftKey: true });
+      fireEvent.click(await screen.findByRole('menuitem', { name: '아래로 나누기' }));
+      await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
+      fireEvent.click(screen.getByRole('button', { name: 'Bulk drop' }));
+      await waitFor(() => expect(groups()).toEqual([['chart', 'trend']]));
+      fireEvent.click(screen.getByRole('button', { name: 'Re-add' }));
+      await waitFor(() => expect(groups()).toEqual([['chart', 'distribution', 'trend']]));
+      compactView.unmount();
+    } finally {
+      observer.resize(1200, 600);
+    }
+  });
+
+  it('ignores non-finite removedPanels seq values without looping', async () => {
+    seed(['trend', 'chart', 'distribution'], [{ type: 'split', panelId: 'distribution', target: { panelId: 'trend', position: 'bottom' } }]);
+    function NanHarness() {
+      const [ids, setIds] = useState(['trend', 'chart']);
+      const [removed, setRemoved] = useState<{ ids: readonly string[]; seq: number } | null>({ ids: ['distribution'], seq: Number.NaN });
+      const all = [basePanel('trend', '추세'), basePanel('chart', '차트'), basePanel('distribution', '분포')];
+      return <I18nProvider>
+        <button onClick={() => setRemoved({ ids: ['distribution'], seq: Number.POSITIVE_INFINITY })}>Send inf</button>
+        <button onClick={() => setRemoved({ ids: ['distribution'], seq: 1 })}>Send finite</button>
+        <button onClick={() => setIds(['trend', 'chart', 'distribution'])}>Add back</button>
+        <PanelWorkspace {...workspaceProps('perm-nan')} panels={all.filter(p => ids.includes(p.id))} removedPanels={removed} />
+      </I18nProvider>;
+    }
+    const view = render(<NanHarness />);
+    await ready();
+    expect(preference()?.memory?.marked ?? []).toContain('distribution');
+    fireEvent.click(screen.getByRole('button', { name: 'Send inf' }));
+    expect(preference()?.memory?.marked ?? []).toContain('distribution');
+    fireEvent.click(screen.getByRole('button', { name: 'Send finite' }));
+    await waitFor(() => assertNoKeptPlace(preference(), 'distribution'));
+    view.unmount();
+  });
 });

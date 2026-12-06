@@ -177,6 +177,98 @@ describe('HW Time saved view panels', () => {
     expect((state.memory?.departures ?? []).some(record => record.panelId === 'donut')).toBe(false);
   });
 
+  it.each(['flushed', 'unflushed'] as const)('clears kept dock place of un-pinned extra panels on query period change (%s, #3466)', async timing => {
+    await real(createFakeSavedViewStore([]), <PeriodControls />);
+    const picker = within(await openPanelPicker(screen.getByRole('button', { name: /패널 추가/ })));
+    fireEvent.click(picker.getByRole('checkbox', { name: '추가하면 고정', checked: true }));
+    fireEvent.click(picker.getByRole('button', { name: donutTitle }));
+    await settle();
+    expect(visible(donutTitle)).toBe(true);
+    await command(donutTitle, '오른쪽으로 나누기');
+    const unboundLayout = () => {
+      const entries: [string, string][] = JSON.parse(layoutStorage.getItem('platform:workspace:v2:u1:hw-time:hw-time-v2:scopes') ?? '[]');
+      return entries.find(([scope]) => scope === JSON.stringify(['MEM', undefined]))?.[1];
+    };
+    if (timing === 'flushed') {
+      flushLayout();
+      expect(JSON.parse(unboundLayout()!).memory?.marked ?? []).toContain('donut');
+    }
+    const beforeWorkspace = document.querySelector('[data-panel-workspace]');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply another period' }));
+    await waitFor(() => expect(visible(donutTitle)).toBe(false));
+    await settle();
+    expect(document.querySelector('[data-panel-workspace]')).not.toBe(beforeWorkspace);
+    flushLayout();
+    const state = JSON.parse(unboundLayout()!) as {
+      panels?: Record<string, unknown>;
+      memory?: { marked?: string[]; receivers?: Record<string, string[]>; departures?: { panelId: string }[] };
+    };
+    expect(state.panels?.donut).toBeUndefined();
+    expect(state.memory?.marked ?? []).not.toContain('donut');
+    expect(state.memory?.receivers?.donut).toBeUndefined();
+    expect((state.memory?.departures ?? []).some(record => record.panelId === 'donut')).toBe(false);
+  });
+
+  it('clears trend memory and preserves default-trend memory when drilling back from a step-4 saved view (#3466)', async () => {
+    const step4Page: MenuView['page'] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']];
+    const step4Saved = saved({
+      id: 'A',
+      page: step4Page,
+      panels: { version: 1, instances: [makeInstance('trend')] },
+    });
+    const seededStep4 = {
+      version: 2,
+      preset: 'step',
+      layout: {
+        mode: 'fit',
+        root: {
+          type: 'branch',
+          dir: 'column',
+          sizes: [600000, 400000],
+          children: [
+            {
+              type: 'branch',
+              dir: 'row',
+              sizes: [200000, 800000],
+              children: [
+                { type: 'group', panels: ['tree'], active: 'tree' },
+                {
+                  type: 'branch',
+                  dir: 'row',
+                  sizes: [340000, 660000],
+                  children: [
+                    { type: 'group', panels: ['previous'], active: 'previous' },
+                    { type: 'group', panels: ['current'], active: 'current' },
+                  ],
+                },
+              ],
+            },
+            { type: 'group', panels: ['default-trend'], active: 'default-trend' },
+          ],
+        },
+      },
+      memory: { marked: ['trend', 'default-trend'] },
+    };
+    layoutStorage.setItem(
+      'platform:workspace:v2:u1:hw-time:hw-time-v2:scopes',
+      JSON.stringify([[JSON.stringify(['MEM', 'A']), JSON.stringify(seededStep4)]]),
+    );
+    await real(createFakeSavedViewStore([step4Saved]));
+    await open('A');
+    await settle();
+    fireEvent.click(node('PM'));
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull());
+    await settle();
+    flushLayout();
+    const state = JSON.parse(savedLayout('A')!) as {
+      memory?: { marked?: string[]; receivers?: Record<string, string[]>; departures?: { panelId: string }[] };
+    };
+    expect(state.memory?.marked ?? []).not.toContain('trend');
+    expect(state.memory?.marked ?? []).toContain('default-trend');
+    expect((state.memory?.departures ?? []).some(record => record.panelId === 'trend')).toBe(false);
+    expect((state.memory?.departures ?? []).some(record => record.panelId === 'default-trend')).toBe(true);
+  });
+
   // What views C and D save (#3080 C6); the first half checks it and the second half starts from it.
   const c6Search = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105';
   const c6Page: [string, string][] = [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM']];

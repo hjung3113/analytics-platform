@@ -96,14 +96,18 @@ export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowH
   return normal;
 }
 
-export function restoreWorkspace(input: unknown, ctx: Ctx): { state: WorkspaceState; hasStoredState: boolean } {
+export function parseStoredWorkspace(input: unknown, ctx: Ctx): WorkspaceState | null {
   const { spec } = ctx;
   const defaultPreset = presetOf(spec, spec.initialPreset)?.id ?? spec.initialPreset;
-  const saved = migrate(input, (id, mode) => {
+  return migrate(input, (id, mode) => {
     const preset = presetOf(spec, id);
     const root = presetRoot(preset, spec.panelIds, spec.primaryId);
     return mode === 'fit' ? { mode, root } : { mode, rows: fitRows(root) };
   }, defaultPreset);
+}
+
+export function restoreWorkspace(input: unknown, ctx: Ctx): { state: WorkspaceState; hasStoredState: boolean } {
+  const saved = parseStoredWorkspace(input, ctx);
   if (!saved) return { state: initializedWorkspace(ctx), hasStoredState: false };
   return { state: normalizeWorkspace(saved, ctx, 'stored'), hasStoredState: true };
 }
