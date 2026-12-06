@@ -9,13 +9,24 @@ import { AnalysisChart, type ScatterSpec } from '../AnalysisChart';
 import { scatterData } from '../analysisChartKinds';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
+// The chunk behind `EChart` is loaded with the file, outside any test's wait (#3597).
+await import('../EChartImpl');
+
 echarts.use([SVGRenderer]);
+
+/**
+ * The one mount that still suspends on the chunk (see `beforeEach`). React holds a suspended boundary 300 ms after its fallback shows, and that
+ * wait stretched to 2.1 s beside another vitest run on the 16-core WSL2 host (#3597). Under 2× the slowest measured.
+ */
+const FIRST_CHART_MOUNT_WAIT = { timeout: 4000 } as const;
+/** The warm-up mount's wait plus the test's own: the default 5 s was reached (5.4 s) beside another vitest run and a saturated CPU (#3597). */
+const CHART_TEST_TIMEOUT = 10_000;
 
 type ChartLike = {
   setOption: (option: object, opts?: unknown) => void;
   renderToSVGString: () => string;
   convertToPixel: (finder: string, value: number[]) => number[];
-  getZr: () => { handler: { dispatch: (name: string, event: object) => void } };
+  getZr: () => { flush: () => void; handler: { dispatch: (name: string, event: object) => void } };
   dispose: () => void;
 };
 
@@ -92,13 +103,22 @@ const hoverPoint = (chart: ChartLike, coord: number[]) => {
 };
 
 let prevNode = env.node;
+let chartChunkMounted = false;
 
-beforeEach(() => {
+beforeEach(async () => {
   prevNode = env.node;
   env.node = false;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  // The first chart mount of a file suspends on the chunk and waits out React's fallback throttle (300 ms): 0.75–2.1 s to the plot beside
+  // another vitest run on this host, over Testing Library's 1 s default (#3597). Mount once here, so a test's own chart draws in its first commit.
+  if (!chartChunkMounted) {
+    render(declared(specOf('Rack')));
+    await screen.findByRole('img', { name: 'Scatter' }, FIRST_CHART_MOUNT_WAIT);
+    cleanup();
+    chartChunkMounted = true;
+  }
   state.charts = [];
   state.setOptionCalls = 0;
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -113,6 +133,8 @@ describe('scatter category groups keep tooltips and labels current after renames
     const plot = await screen.findByRole('img', { name: 'Scatter' });
     await waitFor(() => expect(state.setOptionCalls).toBeGreaterThan(0));
     const chart = state.charts[0]!;
+    // A chart drawn in its first commit is not hit-testable until its display list is updated (as `EChartImpl` does after a redraw).
+    chart.getZr().flush();
 
     expect(drawnTexts(plot)).toEqual(expect.arrayContaining(['EQ-0103', 'EQ-0104', 'PM1', 'PM2']));
     act(() => hoverPoint(chart, [0, 4]));
@@ -135,7 +157,7 @@ describe('scatter category groups keep tooltips and labels current after renames
     const callsBeforeEqual = state.setOptionCalls;
     await act(async () => { view.rerender(declared(specOf('장비', 'EQ-0999'))); });
     expect(state.setOptionCalls).toBe(callsBeforeEqual);
-  });
+  }, CHART_TEST_TIMEOUT);
 
   it('reads hovered point tooltip and axis group text from option data rather than stale closures', () => {
     type Datum = { value: number[]; tooltipText?: string; name?: string; header?: string };

@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { downloadChartCsv } from '../analysisChartCsv';
+// Loaded with the file, not awaited inside a test: the first load of the chart kinds took 0.75–2.5 s on this host under load, inside the 5 s test timeout (#3597).
+import { scatterData, boxPlotData, paretoData } from '../analysisChartKinds';
+import { topNData } from '../topNBar';
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it('uses a safe filename and keeps its blob URL alive until the download settles (#2028 SHE-19)', () => {
   vi.useFakeTimers();
@@ -15,8 +18,6 @@ it('uses a safe filename and keeps its blob URL alive until the download settles
 });
 
 it('keeps numeric chart projections numeric, including negative coordinates (#2028 SHE-19)', async () => {
-  const { scatterData, boxPlotData, paretoData } = await import('../analysisChartKinds');
-  const { topNData } = await import('../topNBar');
   const scatter = scatterData({ kind: 'scatter', points: [{ id: 'a', x: -3.2, y: 2 }], xLabel: 'X', yLabel: 'Y', xUnit: 's' }, 'en', 'ea');
   expect(scatter.csvValues[0].slice(-2)).toEqual([-3.2, 2]);
   const box = boxPlotData({ kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'A', stats: { min: -5, q1: -4, median: -3, q3: -2, max: -1 } }] }, 'en', 's');
