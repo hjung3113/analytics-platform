@@ -3,7 +3,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { memoryStorage, noContext, testAdapter, testScreen, testSession, testSpace } from '@ap/kernel/testing';
 import { AppShell } from '../../frame/AppShell';
 import { AppSidebar } from '../../frame/AppSidebar';
 import { RouteOutlet } from '../../routing/RouteOutlet';
@@ -22,7 +22,7 @@ const features = { export: false, savedView: false, annotate: false, compare: fa
 const apply = { ...noContext, time: 'apply' as const };
 const entry = (id: string, path: string, over: Record<string, unknown> = {}) => ({
   id, group: groupId('equipment'), label: { ko: id, en: id }, description: { ko: '', en: '' }, path, icon: House, permission: 'platform:view' as const,
-  requiresScope: false, context: apply, pageType: 'analysis' as const, features, pageKeys: ['tab'], ...over,
+  requiresScope: false, context: apply, pageType: 'analysis' as const, features, pageKeys: ['tab'], component: testScreen, ...over,
 });
 // No menu `ghost` exists anywhere in this registry.
 const registry = createRegistry({
