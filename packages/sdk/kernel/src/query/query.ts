@@ -497,7 +497,9 @@ export function useMenuFetch<P, T>(spec: EndpointSpec<P, T>): MenuFetch<P, T> {
 /**
  * The refresh epoch of the listed endpoints (ADR-0054): the sum of their bump counts, so it changes exactly when a write
  * whose `invalidates` names one of them succeeded (or conflicted or was unknown). A component that reads through
- * a caller-driven `fetch` (PlatformDataTable `refreshOn`) folds it into its request identity to read again.
+ * a caller-driven `fetch` folds it into its request identity to read again: for one endpoint, or where a repeated sum
+ * cannot matter. A read key over several endpoints uses `useEndpointWatchSnapshot` (host), as a sum can repeat across
+ * different write sets.
  */
 export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number {
   const { refreshEpochs } = useHostPlatform();

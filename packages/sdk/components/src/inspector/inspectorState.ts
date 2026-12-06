@@ -3,7 +3,7 @@ import { readLocalStorage, writeLocalStorage } from '@ap/ui';
 /** A section id and a `persistKey` are static identifiers (same rule as `WORKSPACE_ID`). */
 export const INSPECTOR_ID = /^[a-z][a-z0-9._-]{0,63}$/;
 
-/** `platform:inspector-expanded:v1:<user>:<menu>:<persistKey>`: the identity scope of `workspaceStorageKey` (`persistKey` is a static id; user and menu come from the session and the registry). */
+/** `platform:inspector-expanded:v1:<user>:<menu>:<persistKey>`: the identity scope of `workspaceStorageKeys` (`workspace/state/storage.ts`) (`persistKey` is a static id; user and menu come from the session and the registry). */
 export const inspectorStorageKey = (userId: string, menuId: string, persistKey: string) => `platform:inspector-expanded:v1:${userId}:${menuId}:${persistKey}`;
 
 /** `ids` kept in declaration order, unknown and repeated ids dropped. */

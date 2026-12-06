@@ -17,7 +17,7 @@
 3. `@ap/components/dock`은 **호스트 전용 진입점**이다: 제어형 `DockLayout`, 레이아웃 스키마와 정규화기, `WorkspaceCommandsHost`. 메뉴·모듈 패키지는 import하지 않는다(lint 게이트). 공개 API에는 Dockview 타입과 엔진 JSON이 없다.
 
 ### 레이아웃 스키마와 동작
-4. 스키마 v1은 재귀 트리 `branch{dir, children, sizes(비율)}` | `group{panels, active}` + (작업 영역 전용) `hidden`·`preset`. 최대화는 저장하지 않는다. 엔진 JSON·패널 params는 저장하지 않는다. #3548 이후 작업 영역 저장 계약은 결정 20의 O-1을 따른다.
+4. 스키마 v1은 재귀 트리 `branch{dir, children, sizes(비율)}` | `group{panels, active}` + (작업 영역 전용) `hidden`·`preset`. 최대화는 저장하지 않는다. 엔진 JSON·패널 params는 저장하지 않는다. #3548 이후 작업 영역 저장 계약은 결정 20의 v2 형식을 따른다.
 5. 정규화: 모르는 id·중복 id는 버리고, 빠진 id는 기본 그룹에 붙인다. 비율이 틀리면 기본값. 좁은 폭에서의 표시 clamp는 저장값에 쓰지 않는다.
 6. 패널은 모두 `renderer:'always'`(이동·합치기·프리셋의 상태 유지, 재조회 0). 보이지 않는 배경 탭에는 `inert`와 `TransientOverlayScope`를 단다. 숨김·접기는 결정 19대로 언마운트한다. 중첩 레이아웃은 다시 보일 때 다시 잰다. Amended 2026-11-17 (#2435, 사용자 c3 확인): 메뉴 작업 영역은 컨테이너 안의 Dockview floating group으로 임시 peek와 지속 띄우기를 제공한다. 보드에는 적용하지 않고 브라우저 popout은 없다.
 7. **엔진 닫기를 막는다**(탭 Delete/Backspace, `close()` 경로 포함). 제거·숨김·이동·합치기·최대화는 플랫폼 명령이고, 칸 `⋯` 메뉴의 배치 묶음(탭에서 Shift+F10·오른쪽 클릭, 2c에서 그룹 `⋯`를 흡수)이 끌기와 같은 키보드 경로다. Amended 2026-11-17 (#2435): 작업 영역의 지속 띄우기 X는 원래 가장자리(없으면 위)로 «접기»이며, 띄우기 `⋯`에 위치·크기 키보드 명령을 둔다. primary는 접기·띄우기를 할 수 없다.
@@ -37,7 +37,7 @@
 ### 메뉴 작업 영역 (opt-in)
 18. 메뉴 façade(이름은 06 §12.2 "Analysis Workspace" 아키타입과 겹치지 않게 `PanelWorkspace` 계열로 정한다): `panels{id, title:Text, render, primary?, minWidth?, minHeight?}`, `presets`, `initialPreset`, `compactPreset`, `persistKey`. 툴바는 `프리셋 · 숨긴 패널 n · 기본 배치`. 보드 칸 안에서는 툴바 대신 명령을 칸 `⋯`에 등록한다. Amended 2026-11-17 (#2435, 사용자): 모든 메뉴 작업 영역에서 왼쪽 아이콘 레일·위 탭·peek·띄우기를 기본 제공한다. 처음에는 접힌 패널이 없다. opt-out·아이콘·요약·접근성은 [공통 컴포넌트 §13 PanelWorkspace](../contract/components.md#panelworkspace-edge-collapse-peek-and-float)가 소유한다.
 19. 프리셋 전환과 기본 배치는 있는 패널을 재배치만 한다(리마운트 0회). 숨긴 패널의 하위 트리는 언마운트될 수 있으므로 남아야 할 상태는 façade 위(메뉴·Kernel)에 둔다.
-20. 로컬 선호는 `@ap/components`가 소유한다. 변경은 debounce하고 복원은 조회를 일으키지 않는다. #2435는 v1에 `collapsed`와 `floating`을 추가했다. **#3548 개정 (O-1 owner decision)** 작업 영역은 새 v2 키에서만 읽고 쓴다. 플랫폼 키는 `platform:workspace:v2:<userId>:<menuId>:<persistKey>`, 범위 인덱스는 같은 키의 `:scopes`, 독립 앱 키는 `<key>:v2`다. v1 저장값은 읽지 않으며, 첫 실행은 메뉴가 선언한 기본 배치를 사용한다. v2는 맞춤의 상대 정수 가중치, 쌓기의 순서 있는 줄과 선택적 정수 px, 패널별 위치를 저장한다. 최대화·peek·compact 상태는 메모리에 둔다. 보드는 기존 퍼센트 저장 형식을 쓴다(O-4). 세부 키와 줄 규칙은 [§12.8](../contract/layout.md#128-panelworkspace-decided-adr-0067-결정-391822)을 따른다.
+20. 로컬 선호는 `@ap/components`가 소유한다. 변경은 debounce하고 복원은 조회를 일으키지 않는다. #2435는 v1에 `collapsed`와 `floating`을 추가했다. **#3548 개정 (소유자 결정, 2026-12-03):** 작업 영역은 새 v2 키에서만 읽고 쓴다. 플랫폼 키는 `platform:workspace:v2:<userId>:<menuId>:<persistKey>`, 범위 인덱스는 같은 키의 `:scopes`, 독립 앱 키는 `<key>:v2`다. v1 저장값은 읽지 않으며, 첫 실행은 메뉴가 선언한 기본 배치를 사용한다. v2는 맞춤의 상대 정수 가중치, 쌓기의 순서 있는 줄과 선택적 정수 px, 패널별 위치를 저장한다. 최대화·peek·compact 상태는 메모리에 둔다. 보드는 기존 퍼센트 저장 형식을 유지한다. 세부 키와 줄 규칙은 [§12.8](../contract/layout.md#128-panelworkspace-decided-adr-0067-결정-391822)을 따른다.
 21. 높이: `PlatformPage layout="fill"`과 차트 `size: 'fill'`(최소 320px)을 opt-in으로 둔다. 작업 영역은 접힌 조회 바 아래 남은 높이를 채우고 primary 패널이 남는 공간을 받는다. dock 안 카드 제목은 시각적으로만 숨긴다.
 22. 공개 API는 두 번째 실제 소비자(#586 HW Time)가 쓰기 전까지 Candidate로 둔다(06 §24).
 
