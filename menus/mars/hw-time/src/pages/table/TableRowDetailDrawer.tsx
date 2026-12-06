@@ -56,10 +56,12 @@ export type TableRowDetail =
   | { kind: 'missing' }
   | { kind: 'row'; data: HwTimeLevelData; row: HwTimeRow };
 
-export function TableRowDetailDrawer({ focus, level, detail, onClose }: {
+export function TableRowDetailDrawer({ focus, level, detail, reveal, onClose }: {
   focus: string;
   level: TableLevel;
   detail: TableRowDetail;
+  /** Changes on each user open: brings the detail in front again when another drawer (panel settings) holds the slot (#3662). */
+  reveal?: number;
   onClose: () => void;
 }) {
   const m = useMessages(HW_TIME_MESSAGES);
@@ -76,6 +78,6 @@ export function TableRowDetailDrawer({ focus, level, detail, onClose }: {
     };
     content = <TableRowDetailBody block={block} row={row} level={level} />;
   }
-  return <DetailDrawer id={rowIdLabel(focus)} subtitle={m('tablePageRowDetailsSyntheticData')} onClose={onClose}
+  return <DetailDrawer id={rowIdLabel(focus)} subtitle={m('tablePageRowDetailsSyntheticData')} reveal={reveal} onClose={onClose}
     tabs={[{ id: 'summary', label: m('tablePageBreakdown'), content }]} />;
 }

@@ -375,3 +375,43 @@ it('changing only a parked portal\'s scope neither re-registers nor takes the sl
   view.rerender(<Pair scope="p2" third />);
   expect(b).toHaveBeenCalledWith({ sameScope: false });
 });
+
+// #3662 S3: `reveal` is decided by the slot at request time, and every real takeover reaches the registrant it displaces.
+function Revealing({ name, reveal, superseded }: { name: string; reveal: number; superseded: (name: string) => void }) {
+  const host = useDetailPanelSlot({ reveal, onSuperseded: () => superseded(name) });
+  return host ? createPortal(<button>{name}</button>, host) : null;
+}
+function ActivationHost() {
+  const slot = useDetailPanelSlotHost();
+  return <aside ref={slot.ref} aria-label="Detail slot" data-activation={slot.activation} />;
+}
+function RevealFixture({ a = 0, b = 0, showB = true, superseded }: { a?: number; b?: number; showB?: boolean; superseded: (name: string) => void }) {
+  return <DetailPanelSlotProvider>
+    <Revealing name="A" reveal={a} superseded={superseded} />
+    {showB && <Revealing name="B" reveal={b} superseded={superseded} />}
+    <ActivationHost />
+  </DetailPanelSlotProvider>;
+}
+
+it('tells a registrant each time the same winner takes the slot from it again through reveal (#3662 S3)', () => {
+  const superseded = vi.fn();
+  const view = render(<StrictMode><RevealFixture superseded={superseded} /></StrictMode>);
+  expect(screen.getByRole('button', { name: 'B' })).toBeTruthy();
+  expect(superseded.mock.calls.map(([name]) => name)).toEqual(['A']);
+  view.rerender(<StrictMode><RevealFixture a={1} superseded={superseded} /></StrictMode>);
+  expect(screen.getByRole('button', { name: 'A' })).toBeTruthy();
+  view.rerender(<StrictMode><RevealFixture a={1} b={1} superseded={superseded} /></StrictMode>);
+  expect(screen.getByRole('button', { name: 'B' })).toBeTruthy();
+  expect(superseded.mock.calls.map(([name]) => name)).toEqual(['A', 'B', 'A']);
+});
+
+it('does nothing for a reveal of the registrant that comes back in front in the same commit (#3662 S3)', () => {
+  const superseded = vi.fn();
+  const view = render(<RevealFixture superseded={superseded} />);
+  const host = screen.getByRole('complementary', { name: 'Detail slot' });
+  const activation = host.getAttribute('data-activation');
+  view.rerender(<RevealFixture a={1} showB={false} superseded={superseded} />);
+  expect(screen.getByRole('button', { name: 'A' })).toBeTruthy();
+  expect(host.getAttribute('data-activation')).toBe(activation);
+  expect(superseded.mock.calls.map(([name]) => name)).toEqual(['A']);
+});

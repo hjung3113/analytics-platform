@@ -378,3 +378,94 @@ it('closes keyboard-opened heatmap detail on Escape and returns focus to its tri
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
+
+// #3662: panel settings borrow the shared detail slot; the open equipment detail waits behind them and comes back.
+it('keeps the open equipment detail, its URL and history while panel settings borrow the slot (#3662)', async () => {
+  await renderOverview(heatmapLink + '&focus=PHOTO0103', respond, {
+    realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix',
+  });
+  expect(await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' })).toBeTruthy();
+  const search = window.location.search;
+  const historyLength = window.history.length;
+
+  const tab = await screen.findByRole('tab', { name: '설비 × Module 히트맵' });
+  fireEvent.keyDown(tab, { key: 'F10', shiftKey: true });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '패널 설정' }));
+  await screen.findByRole('dialog', { name: '설비 × Module 히트맵' });
+  expect(screen.queryByRole('dialog', { name: /PHOTO0103/ })).toBeNull();
+  expect(window.location.search).toBe(search);
+
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '설비 × Module 히트맵' })).toBeNull());
+  expect(await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' })).toBeTruthy();
+  expect(window.location.search).toBe(search);
+  expect(window.history.length).toBe(historyLength);
+});
+
+async function openPanelSettings(name = '설비 × Module 히트맵') {
+  const tab = await screen.findByRole('tab', { name });
+  fireEvent.keyDown(tab, { key: 'F10', shiftKey: true });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '패널 설정' }));
+  return screen.findByRole('dialog', { name });
+}
+
+it.each(['heatmap', 'table'] as const)('brings the same equipment detail in front of panel settings when the %s opens it again (#3662 review F2)', async source => {
+  await renderOverview(heatmapLink + '&pins=table&focus=PHOTO0103', respond, { realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix' });
+  await drawer('PHOTO0103');
+  const heatmap = await revealPanel('설비 × Module 히트맵');
+  const reopen = source === 'heatmap' ? await heatmapDetailTrigger(heatmap) : undefined;
+  await openPanelSettings();
+
+  if (reopen) fireEvent.click(reopen);
+  else {
+    const table = await revealPanel('원본 표');
+    fireEvent.click(await table.findByRole('button', { name: 'PHOTO0103 보기' }));
+  }
+  expect(await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' })).toBeTruthy();
+  expect(screen.queryByRole('dialog', { name: '설비 × Module 히트맵' })).toBeNull();
+  expect(page().get('focus')).toBe('PHOTO0103');
+});
+
+it('brings the second table\'s own detail in front of panel settings when that row opens again (#3662 review F2 sibling)', async () => {
+  const instances: PanelInstance[] = ['table', 'table-2'].map(id =>
+    ({ id, source: { kind: 'declared', panel: 'table' }, inputs: [], outputs: [] }));
+  const savedViews = createFakeSavedViewStore([testSavedView({
+    id: 'two-tables', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
+    context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' },
+    page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']],
+    chartOptions: {}, layout: null, panels: { version: 1, instances },
+  })]);
+  let views: SavedViews;
+  function Controls() {
+    views = useSavedViews();
+    return null;
+  }
+  await renderOverview(heatmapLink, respond, { realWorkspace: true, showDetail: true, savedViews, children: <Controls /> });
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await act(async () => { expect(await views.select('two-tables')).toMatchObject({ ok: true }); });
+  const second = await revealPanel('원본 표 2');
+  const view = await second.findByRole('button', { name: 'PHOTO0105 보기' });
+  fireEvent.click(view);
+  await drawer('PHOTO0105');
+  await openPanelSettings('원본 표 2');
+
+  fireEvent.click(view);
+  expect(await drawer('PHOTO0105')).toBeTruthy();
+  expect(screen.queryByRole('dialog', { name: '원본 표 2' })).toBeNull();
+});
+
+it.each(['heatmap', 'table'] as const)('keeps the equipment detail already in front when the %s opens it again, without reading it again (#3662 R3)', async source => {
+  await renderOverview(heatmapLink + '&pins=table&focus=PHOTO0103', respond, { realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix' });
+  const legend = await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' });
+  const heatmap = await revealPanel('설비 × Module 히트맵');
+  const reopen = source === 'heatmap' ? await heatmapDetailTrigger(heatmap) : undefined;
+  const table = source === 'table' ? await revealPanel('원본 표') : undefined;
+  await settle();
+  const reads = requests.filter(request => request.endpoint === hwTime.trend.id || request.endpoint === hwTime.levelRows.id).length;
+
+  if (reopen) fireEvent.click(reopen);
+  else fireEvent.click(await table!.findByRole('button', { name: 'PHOTO0103 보기' }));
+  await settle();
+  expect(within(screen.getByRole('dialog', { name: /PHOTO0103/ })).getByRole('list', { name: '구성 범례' })).toBe(legend);
+  expect(requests.filter(request => request.endpoint === hwTime.trend.id || request.endpoint === hwTime.levelRows.id)).toHaveLength(reads);
+});

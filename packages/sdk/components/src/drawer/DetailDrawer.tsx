@@ -37,6 +37,8 @@ type DetailDrawerProps = {
   returnFocusRef?: RefObject<HTMLElement | null>;
   /** Restore a trigger that can move or remount. Return false to use the normal drawer fallback. */
   returnFocus?: () => boolean;
+  /** A changed value brings this detail in front again while another drawer holds the slot (the user opened the same detail again); nothing while it is in front (#3662). */
+  reveal?: unknown;
   /** Settled membership in the applied list. While unknown, omit it. False closes the drawer. */
   isInList?: boolean;
   /** The focusable list destination for automatic closure, separate from the manual opener. */
@@ -72,11 +74,11 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const handedOff = useRef(false);
   // The trigger focused when this detail first opened; it outlives content remounts after a handoff, so a resumed detail still returns there.
   const opener = useRef<HTMLElement | null | undefined>(undefined);
-  const host = useDetailPanelSlot(paneId != null || props.closeOnSuperseded ? { localExpansion: paneId != null, scope: paneId, onSuperseded: ({ sameScope }) => {
+  const host = useDetailPanelSlot({ reveal: props.reveal, ...(paneId != null || props.closeOnSuperseded ? { localExpansion: paneId != null, scope: paneId, onSuperseded: ({ sameScope }: { sameScope: boolean }) => {
     superseded.current = true;
     if (props.closeOnSuperseded || !sameScope) closeLatest.current();
     else handedOff.current = true;
-  } } : undefined);
+  } } : {}) });
   // Back in the slot after a handoff: a fresh content lifetime again owns focus return and list closure. Insertion runs before the content's effects.
   useInsertionEffect(() => {
     if (host && handedOff.current) { handedOff.current = false; superseded.current = false; }
