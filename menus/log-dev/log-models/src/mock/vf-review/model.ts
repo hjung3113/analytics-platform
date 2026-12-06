@@ -3,7 +3,7 @@ import {
   isUuid, isVfItemId, VF_BINDING_KEYS, VF_EXCEPTIONS, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
   type VfFollowup, type VfFrozenDecision, type VfReview, type VfRow,
 } from '../../endpoints';
-import { ATTEMPT_ID, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture } from '../fixtures';
+import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture } from '../fixtures';
 
 type Params = Record<string, unknown>;
 type VfCommand = 'itemDecide' | 'vfFollowupCreate' | 'vfFollowupCancel';
@@ -32,10 +32,19 @@ const binding: VfBinding = {
 
 // Synthetic equality token for mock projections, as wide as the server's SHA-256 hex. Requests to the server use the real SHA-256.
 const mockDigest = (value: unknown): string => mockDigestOf(value, 64);
-const seededDecision = (id: number, choice: VfChoice, reason: string): StoredDecision => ({
-  decisionId: fixtureId(id), choice, actor: { id: fixtureId(342641), displayName: '검토자 A' },
-  version: 1, recordedAt: AT, reason, digest: mockDigest(id),
+const seededDecision = (id: number, choice: VfChoice, reason: string, by: { actor: number; name: string; version: number; at: string } = { actor: 342641, name: '검토자 A', version: 1, at: AT }): StoredDecision => ({
+  decisionId: fixtureId(id), choice, actor: { id: fixtureId(by.actor), displayName: by.name },
+  version: by.version, recordedAt: by.at, reason, digest: mockDigest(id),
 });
+const reviewerB = { actor: 342642, name: '검토자 B', version: 1 };
+/** The items behind the log-cross defect queue's mock rows (#3481), one request each, in `DEFECT_QUEUE_TARGETS` order. */
+function defectQueueItems(): Item[][] {
+  return [
+    [{ id: 'VF-007', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'duplicate_event', decisions: [seededDecision(342707, 'confirm', '동일한 이벤트가 두 번 기록됐습니다.', { ...reviewerB, at: '2026-11-21T09:32:00Z' })] }],
+    [{ id: 'VF-012', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'end_event_late', decisions: [seededDecision(342712, 'confirm', '센서 종료 이벤트가 기준 시각을 초과했습니다.', { actor: 342641, name: '검토자 A', version: 2, at: '2026-10-15T04:10:00Z' })] }],
+    [{ id: 'VF-009', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'evidence_changed', seedStale: true, decisions: [seededDecision(342709, 'confirm', '닫힌 Round에서 재병합 뒤 이전 확인 근거가 변경되었습니다.', { ...reviewerB, at: '2026-11-28T06:00:00Z' })] }],
+  ];
+}
 function seedItems(): Item[] {
   return [
     { id: 'VF-001', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'event_order_mismatch', decisions: [seededDecision(342651, 'confirm', '두 이벤트의 순서가 명세와 다릅니다.')] },
@@ -63,6 +72,7 @@ export function resetVfReview() {
     createdAt: AT, verdictRevision: 'synthetic-v1', decisionSetDigest: mockDigest([]),
   });
   snapshots.set(REQUEST_ID, { attemptId: ATTEMPT_ID, items: seedItems(), followups: [applied] });
+  defectQueueItems().forEach((items, i) => snapshots.set(DEFECT_QUEUE_TARGETS[i]!.requestId, { attemptId: DEFECT_QUEUE_TARGETS[i]!.attemptId, items, followups: [] }));
 }
 resetVfReview();
 
