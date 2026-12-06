@@ -292,6 +292,13 @@ function deletePanel(state: WorkspaceState, id: string, declared: boolean): Work
   return setIntent(next, id, declared ? { place: { at: 'hidden' } } : undefined);
 }
 
+/** True when permanently deleting any non-primary ID changes `state` (layout, intents, or placement memory). */
+export function hasDeletedPanelEntries(state: WorkspaceState, ids: readonly string[], primaryId: string): boolean {
+  const after = ids.reduce((current, panelId) =>
+    panelId === primaryId ? current : deletePanel(current, panelId, false), state);
+  return after !== state;
+}
+
 export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {
   const id = 'panelId' in command ? command.panelId : undefined;
   const primary = id === ctx.spec.primaryId;
@@ -328,11 +335,17 @@ export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, 
       break;
     case 'show': next = show(state, command.panelId, ctx, { pin: false }); break;
     case 'dock': case 'pinOpen': next = show(state, command.panelId, ctx, { pin: true }); break;
-    case 'delete':
-      if (primary) return state;
-      next = deletePanel(state, command.panelId, ctx.spec.panelIds.includes(command.panelId));
-      if (next === state) return normalizeWorkspace(restore(state), ctx);
+    case 'delete': {
+      if (primary && !command.panelIds) return state;
+      const ids = command.panelIds ? [command.panelId, ...command.panelIds] : [command.panelId];
+      next = ids.reduce((current, panelId) =>
+        panelId === ctx.spec.primaryId
+          ? current
+          : deletePanel(current, panelId, ctx.spec.panelIds.includes(panelId)),
+        state);
+      if (next === state) return command.panelIds ? state : normalizeWorkspace(restore(state), ctx);
       break;
+    }
     case 'move': case 'split':
       if (!command.added && !ctx.spec.panelIds.includes(command.panelId)) return state;
       next = move(state, [command.panelId], command.target, ctx, undefined, { onRowMove });

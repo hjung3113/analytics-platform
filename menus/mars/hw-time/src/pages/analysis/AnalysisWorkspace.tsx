@@ -331,21 +331,65 @@ function resetConfig(state: { owner: string; query: string; config: PanelConfigu
   return keepPinned(state.config);
 }
 
+function droppedWorkspaceSlots(previous: PanelConfiguration, next: PanelConfiguration): string[] {
+  if (previous.kind !== 'custom') return [];
+  const kept = new Set(next.kind === 'custom' ? next.added.map(panel => panel.slot) : []);
+  return [...new Set(previous.added
+    .filter(panel => panel.slot !== 'current' && !kept.has(panel.slot))
+    .map(panel => panel.slot))];
+}
+
+type PendingWorkspaceRemoval = {
+  owner: string;
+  viewId: string | undefined;
+  ids: readonly string[];
+};
+
 function useWorkspacePanels(owner: string, query: string, step: Step, {
   pinned, publisherFor, unpin,
 }: { pinned: readonly string[]; publisherFor: (config: PanelConfiguration, at?: Step) => ReturnType<typeof selectionPublisher>; unpin: (id: string) => void }) {
   const population = JSON.stringify([step, query]);
-  const [state, setState] = useState(() => ({ owner, query, population, config: defaultPanels, opening: false, clearTablePin: false, lifetime: {} }));
+  const [state, setState] = useState<{
+    owner: string;
+    query: string;
+    population: string;
+    config: PanelConfiguration;
+    opening: boolean;
+    clearTablePin: boolean;
+    lifetime: object;
+    pendingRemoval: PendingWorkspaceRemoval | null;
+    removed: { ids: readonly string[]; seq: number } | null;
+  }>(() => ({ owner, query, population, config: defaultPanels, opening: false, clearTablePin: false, lifetime: {}, pendingRemoval: null, removed: null }));
   const samePopulation = state.population === population;
   const reset = resetConfig(state, owner, query, samePopulation);
   const next = reset ?? state.config;
   const config = withFollowingTable(next, pinned.includes('table'));
   const lifetime = reset ? {} : state.lifetime;
+  const sameLayoutScope = state.owner === owner && state.config.viewId === config.viewId;
+  const dropped = reset && sameLayoutScope ? droppedWorkspaceSlots(state.config, next) : [];
+  const existingPending = sameLayoutScope && state.pendingRemoval?.owner === owner && state.pendingRemoval.viewId === config.viewId
+    ? state.pendingRemoval.ids : [];
+  const pendingIds = dropped.length > 0 ? [...new Set([...existingPending, ...dropped])] : existingPending;
+  const pendingRemoval: PendingWorkspaceRemoval | null = pendingIds.length > 0 ? { owner, viewId: config.viewId, ids: pendingIds } : null;
   if (state.owner !== owner || !samePopulation || state.opening || config !== next) {
     // A following-table allocation alone keeps a pending address-pin clear.
     const clearTablePin = state.owner === owner && samePopulation && !state.opening && state.clearTablePin;
-    setState({ owner, query, population, config, opening: false, clearTablePin, lifetime });
+    setState({ owner, query, population, config, opening: false, clearTablePin, lifetime, pendingRemoval, removed: state.removed });
   }
+  const deliverRemoved = useCallback((expectedOwner: string, expectedViewId: string | undefined) => {
+    setState(current => {
+      const pending = current.pendingRemoval;
+      if (!pending || pending.owner !== expectedOwner || pending.viewId !== expectedViewId) return current;
+      if (current.owner !== expectedOwner || current.config.viewId !== expectedViewId) {
+        return { ...current, pendingRemoval: null };
+      }
+      return {
+        ...current,
+        pendingRemoval: null,
+        removed: { ids: pending.ids, seq: (current.removed?.seq ?? 0) + 1 },
+      };
+    });
+  }, []);
   useLayoutEffect(() => {
     if (!state.clearTablePin) return;
     // Clear the address pin only after the hold plan commits successfully.
@@ -390,10 +434,10 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
           next = { kind: 'custom', added, sources };
         }
       }
-      setState(current => ({ ...current, config: { ...next, viewId }, opening: true, lifetime: {} }));
+      setState(current => ({ ...current, config: { ...next, viewId }, opening: true, lifetime: {}, pendingRemoval: null }));
     },
     onViewIdChange: viewId => setState(current => current.config.viewId === (viewId ?? undefined) ? current
-      : { ...current, config: { ...current.config, viewId: viewId ?? undefined } }),
+      : { ...current, config: { ...current.config, viewId: viewId ?? undefined }, pendingRemoval: null }),
   });
   /** Every add path: refused as a whole when the saved panels would pass the v1 limit (R C2); `slot` is what it opened or reveals. */
   const add = (id: string, intent?: AddIntent, options?: { materialize?: boolean; pin?: boolean; targetSlot?: string }): { ok: boolean; slot: string } => {
@@ -452,7 +496,7 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
     const kept = followingTable && instanceSlot(followingTable) !== slot ? followingTable : undefined;
     return { ...current, config: { ...plan.config, viewId, followingTable: kept, pinSlots }, clearTablePin: current.clearTablePin || options.clearPin };
   });
-  return { config, add, addChart, setSaveBlocked, remove, follow, forgetPin, editConnections, project, holdTable,
+  return { config, removed: state.removed, pendingRemoval, deliverRemoved, add, addChart, setSaveBlocked, remove, follow, forgetPin, editConnections, project, holdTable,
     planHold: (slot: string, chip: AnalysisSelectionChip, from?: string) => planHold(config, slot, chip, from),
     additionOverflows: (id: string) => overflows(planAdd(config, id, step)) };
 }
@@ -568,7 +612,7 @@ export function AnalysisWorkspace() {
   const required = step <= 2 ? typeIds : [typeId!];
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     <DrillLayout fill>
-      <DetailOpenContext value={detailOpened}><MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
+      <DetailOpenContext value={detailOpened}><MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
         onDrill={id => {
           const [type, motion, module] = id.split('/');
           const sameMotion = !!motion && type === typeId && motion === motionId;
@@ -747,11 +791,20 @@ function selectionPublisher(config: PanelConfiguration, catalog: ReturnType<type
 }
 
 function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onOpenTrend' | 'analysisSelectionOutput' | 'highlightedValues'> & {
+  owner: string;
   step: Step; trend: string | null; pins: ReturnType<typeof usePinnedPanels>; onDrill: (id: string) => void;
   catalog: ReturnType<typeof panelCatalog>; publisher: ReturnType<typeof selectionPublisher>;
   savedPanels: ReturnType<typeof useWorkspacePanels>;
 }) {
-  const { step, queries, filter, typeId, motionId, moduleId, trend, pins, onDrill, savedPanels, catalog, publisher } = props;
+  const { owner, step, queries, filter, typeId, motionId, moduleId, trend, pins, onDrill, savedPanels, catalog, publisher } = props;
+  const { pendingRemoval, deliverRemoved } = savedPanels;
+  const currentViewId = savedPanels.config.viewId;
+  useLayoutEffect(() => {
+    if (!pendingRemoval) return;
+    if (pendingRemoval.owner === owner && pendingRemoval.viewId === currentViewId) {
+      deliverRemoved(owner, currentViewId);
+    }
+  }, [pendingRemoval, owner, currentViewId, deliverRemoved]);
   // The Module step's automatic row has its own dock identity. The catalog and saved panel instances still use the trend declaration.
   const workspaceSlot = (id: string) => step === 4 && id === 'trend' ? DEFAULT_TREND_SLOT : id;
   const common = useMessages(HW_TIME_MESSAGES);
@@ -1173,6 +1226,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       ]}
       panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
       revealRequest={reveal && { ...reveal, panelId: workspaceSlot(reveal.panelId) }}
+      removedPanels={savedPanels.removed}
       toolbarActions={<PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
         const next = toolbarRequirements.get(item.id as CatalogId);
         return next ? { label: hierarchyChoice[next], onSelect: () => chooseInput(next) } : undefined;

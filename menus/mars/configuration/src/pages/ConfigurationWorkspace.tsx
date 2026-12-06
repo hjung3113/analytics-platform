@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { formatWallClock, isAnswered, type Text } from '@ap/contracts';
 import { formatText, HeldAnalysisSelections, LentPanel, PlatformLink, useI18n, useLentPanel, useMenuQuery, useMessages, usePlatform, useQueryContext, type HeldAnalysisSelection, type LinkResolution } from '@ap/kernel';
-import { LoadingBlock, PANEL_RECIPE_ITEM, PanelRecipeBack, PanelRecipeFrame, PanelWorkspace, StateMessage, focusPageFallback, panelRecipe, type AnalysisPanelDraft, type PanelWorkspacePanel, type PanelWorkspacePreset } from '@ap/components';
+import { LoadingBlock, PANEL_RECIPE_ITEM, PanelRecipeBack, PanelRecipeFrame, PanelWorkspace, StateMessage, focusPageFallback, panelRecipe, useWorkspacePanelRemove, type AnalysisPanelDraft, type PanelWorkspacePanel, type PanelWorkspacePreset } from '@ap/components';
 import { manifests } from '../index';
 import { configurationLendingEndpoint, historyPeriod, HW_TREND_CLOSED, HW_TREND_ITEM_KEY, TREND_ITEM_KEY, type CompareParams, type LinkedMotion } from '../endpoints';
 import { TriangleAlert, X } from 'lucide-react';
@@ -20,6 +20,11 @@ const TREND_HEIGHT = 420;
 const TREND_ROW = { row: 'trends' };
 const COMPARISON_ROW = { row: 'hw-time-comparison' };
 
+function ClosePanelButton({ label, onClose }: { label: string; onClose: () => void }) {
+  const removePanel = useWorkspacePanelRemove();
+  return <Button variant="ghost" size="icon-sm" aria-label={label} onClick={() => removePanel ? removePanel(onClose) : onClose()}><X className="size-4" aria-hidden /></Button>;
+}
+
 function HwTimeComparison({ values, time, badge, waiting, reason, state, retryTarget, follow, close }: {
   values: LinkedMotion | undefined;
   time?: HeldAnalysisSelection;
@@ -37,7 +42,7 @@ function HwTimeComparison({ values, time, badge, waiting, reason, state, retryTa
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-border-subtle px-4 py-2">
       {badge && <StatusBadge tone="neutral" className="mr-auto min-w-0 whitespace-normal break-keep">{tx(badge)}</StatusBadge>}
       {follow && <Button variant="secondary" size="sm" onClick={follow}>{m('hwTimeFollowAgain')}</Button>}
-      <Button variant="ghost" size="icon-sm" aria-label={m('closeHwTimeComparison')} onClick={close}><X className="size-4" aria-hidden /></Button>
+      <ClosePanelButton label={m('closeHwTimeComparison')} onClose={close} />
     </div>
     <div className="min-h-0 flex-1">
       {reason ? <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={reason} />
@@ -205,7 +210,7 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
       case 'too_large':
         return <div data-configuration-lent-hwtime className="flex h-full min-h-0 min-w-0 flex-col break-keep">
           <div className="flex shrink-0 justify-end border-b border-border-subtle px-4 py-2">
-            <Button size="icon-sm" variant="ghost" aria-label={m('closeHwTime')} onClick={closeHwTrend}><X className="size-4" /></Button>
+            <ClosePanelButton label={m('closeHwTime')} onClose={closeHwTrend} />
           </div>
           <div className="min-h-0 flex-1 overflow-auto p-3"><TargetStateView state={state} m={m} retry={retryTarget} /></div>
         </div>;
@@ -218,7 +223,7 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
         return <div data-configuration-lent-hwtime className="h-full min-h-0 min-w-0 break-keep">
           <LentPanel key={state.identity} source={HW_TIME_TREND} values={values} actions={<>
             <OpenHwTimeLink link={link} />
-            <Button size="icon-sm" variant="ghost" aria-label={m('closeHwTime')} onClick={closeHwTrend}><X className="size-4" aria-hidden /></Button>
+            <ClosePanelButton label={m('closeHwTime')} onClose={closeHwTrend} />
           </>} />
         </div>;
       }

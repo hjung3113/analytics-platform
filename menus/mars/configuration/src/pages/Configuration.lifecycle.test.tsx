@@ -6,7 +6,7 @@ import { Settings } from 'lucide-react';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, parseQuery, spaceId, type AnalysisSelection, type ApiResponse, type GlobalContext } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useAnalysisSelectionChips, useAnalysisSelectionOutput, useMenuQuery, usePlatform, useQueryDraft, type LentPanelProps } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { createFakeSavedViewStore, registerLentPanel, settleQueries, testAdapter, testMenu, testSavedView, testSession, testSpace, testViewCapabilities, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
+import { createFakeSavedViewStore, memoryStorage, registerLentPanel, settleQueries, testAdapter, testMenu, testSavedView, testSession, testSpace, testViewCapabilities, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
 import type { PageFilterField } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { CONFIGURATION_CONTEXT, CONFIGURATION_CONTEXT_KEYS, CONFIGURATION_TARGET_KEYS, configurationDetailEndpoint, configurationExportEndpoint, configurationHistoryEndpoint, configurationPivotEndpoint, configurationTreeEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, REF_OUTSIDE_CONTEXT, SAVED_VIEW_SUPPORT, TREE_WINDOW, filterDeclarations, configurationLendingEndpoint, type ConfigHistory, type ConfigurationLending, type HistoryParams, type LendingParams, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
@@ -1275,6 +1275,39 @@ it('keeps the comparison target when closing the original returns focus to anoth
   expect(document.activeElement).toBe(previousSelection);
   expect(new URLSearchParams(window.location.search).get('hwTrendItem')).toBe('cfg-000001');
   expectSlotRequest(copySlot, heldPeriod, 'LK2');
+});
+
+it('clears kept dock places when closing trend, HW Time trend, and comparison from their bodies (#3466)', async () => {
+  const key = 'platform:workspace:v2:u1:configuration:configuration-analysis';
+  const storage = memoryStorage();
+  vi.stubGlobal('localStorage', storage);
+  storage.setItem(key, JSON.stringify({
+    version: 2, preset: 'comparison',
+    layout: { mode: 'stack', rows: [
+      { node: { type: 'group', panels: ['matrix'], active: 'matrix' } },
+      { node: { type: 'branch', dir: 'row', sizes: [500000, 500000], children: [
+        { type: 'group', panels: ['trend'], active: 'trend' },
+        { type: 'group', panels: ['hw-time-trend'], active: 'hw-time-trend' },
+      ] } },
+      { node: { type: 'group', panels: ['hw-time-trend-comparison'], active: 'hw-time-trend-comparison' } },
+    ] },
+    memory: {
+      marked: ['trend', 'hw-time-trend', 'hw-time-trend-comparison'],
+      receivers: { trend: ['matrix'], 'hw-time-trend': ['matrix'], 'hw-time-trend-comparison': ['matrix'] },
+    },
+  }));
+  await mountHwTimeComparison();
+  await addHeldTrend();
+  await clickWorkspaceButton('추세 닫기');
+  await clickWorkspaceButton('HW Time 추세 닫기');
+  await clickWorkspaceButton('HW Time 비교 닫기');
+  await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+  const saved = JSON.parse(storage.getItem(key)!) as { memory?: { marked?: string[]; receivers?: Record<string, string[]>; departures?: { panelId: string }[] } };
+  for (const id of ['trend', 'hw-time-trend', 'hw-time-trend-comparison']) {
+    expect(saved.memory?.marked ?? []).not.toContain(id);
+    expect(saved.memory?.receivers?.[id]).toBeUndefined();
+    expect((saved.memory?.departures ?? []).some(record => record.panelId === id)).toBe(false);
+  }
 });
 
 it('blocks an unreadable comparison query and reopens both slots after following again and saving', async () => {

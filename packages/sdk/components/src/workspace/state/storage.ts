@@ -1,4 +1,6 @@
-import type { WorkspaceState } from './types';
+import { hasDeletedPanelEntries } from './commands';
+import { parseStoredWorkspace } from './read';
+import type { Ctx, WorkspaceState } from './types';
 
 export type PanelWorkspaceStorage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
@@ -183,4 +185,11 @@ export function writeWorkspacePreference(
       if (entry) entry.base = serialized;
     }
   }
+}
+
+/** True when a stored v2 preference record still holds layout, intent, or memory entries for any non-primary deleted ID. */
+export function storedWorkspaceDeletesPanels(input: unknown, ids: readonly string[], ctx: Ctx): boolean {
+  if (!ids.length) return false;
+  const saved = parseStoredWorkspace(input, ctx);
+  return saved !== null && hasDeletedPanelEntries(saved, ids, ctx.spec.primaryId);
 }
