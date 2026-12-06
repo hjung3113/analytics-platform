@@ -1,7 +1,7 @@
 // Exercise workflow verdicts and ordering without services or builds; the inventory guard reads tracked paths.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, matchesGlob } from 'node:path';
 import { parse } from 'yaml';
@@ -384,4 +384,22 @@ test('static-extra lists every tracked ops and real-server Node test exactly onc
   const tracked = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
   assert.ok(tracked.length > 0, 'tracked test discovery must be nonempty');
   assert.deepEqual(listed, tracked);
+});
+
+// GitHub rejects a whole workflow file (a push run with no jobs, "workflow file issue") when an `env` block uses a
+// context that scope does not offer: workflow-level env has no `runner`, `job` or `steps`; job-level env has no `runner`.
+test('workflow-level and job-level env blocks only use contexts GitHub offers there', () => {
+  const dir = new URL('../workflows/', import.meta.url);
+  const bad = (env, forbidden) => Object.entries(env ?? {})
+    .filter(([, value]) => [...String(value).matchAll(/\$\{\{([^}]*)\}\}/g)].some(([, expr]) => forbidden.test(expr)))
+    .map(([name]) => name);
+  const found = [];
+  for (const file of readdirSync(dir).filter((name) => /\.ya?ml$/.test(name))) {
+    const doc = parse(readFileSync(new URL(file, dir), 'utf8'));
+    for (const name of bad(doc.env, /\b(runner|job|steps)\./)) found.push(`${file}: env.${name}`);
+    for (const [id, job] of Object.entries(doc.jobs ?? {})) {
+      for (const name of bad(job.env, /\b(runner|steps)\./)) found.push(`${file}: jobs.${id}.env.${name}`);
+    }
+  }
+  assert.deepEqual(found, []);
 });
