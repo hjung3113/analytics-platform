@@ -75,7 +75,16 @@ function useVfReport(query: ReadState<VfReview>, onWithdraw: (reason: VfBlock) =
   return blocked;
 }
 
-type Browse = { itemId: string; filter: VfFilter; exceptions: VfException[]; cursors: string[]; read: number };
+export type Browse = { itemId: string; filter: VfFilter; exceptions: VfException[]; cursors: string[]; read: number };
+
+/**
+ * The restart an expired cursor asks for, bound to the browse generation (`read`) whose read reported it. A browse step
+ * since then (filter, chip, page, linked item, or an earlier restart) already ended that generation, so its late report
+ * changes nothing; the same holds when React replays the report's effect.
+ */
+export function restartBrowse(old: Browse, generation: number): Browse {
+  return old.read === generation ? { ...old, cursors: [], read: old.read + 1 } : old;
+}
 
 /**
  * The VF tab panel owns its list read: it mounts with the tab, so every entry reads afresh. Each browse step (filter, chip,
@@ -94,7 +103,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   // A newly linked item restarts on «결정 필요»; opening one from the table sets `itemId` first and keeps the browse.
   if (browse.itemId !== itemId) setBrowse({ itemId, filter: itemId ? 'pending' : browse.filter, exceptions: [], cursors: [], read: browse.read + 1 });
   const step = useCallback((patch: Partial<Omit<Browse, 'read'>>) => setBrowse(old => ({ ...old, ...patch, read: old.read + 1 })), []);
-  const restart = useCallback(() => step({ cursors: [] }), [step]);
+  const restart = useCallback((generation: number) => setBrowse(old => restartBrowse(old, generation)), []);
   const { filter, exceptions, cursors } = browse;
   const cursor = cursors.at(-1);
   const filtered = filter !== 'all' || exceptions.length > 0 || cursor !== undefined;
@@ -149,7 +158,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
       onError={() => writes.scanFailed(scanning.scanId)}
       onWithdraw={onWithdraw}
     /> : null}
-    <VfListRead key={`${browse.read}:${writes.reads}`} api={api} params={{ ...target, limit: VF_REVIEW_PAGE_SIZE, filter, exceptions, ...(cursor ? { cursor } : {}) }}
+    <VfListRead key={`${browse.read}:${writes.reads}`} generation={browse.read} api={api} params={{ ...target, limit: VF_REVIEW_PAGE_SIZE, filter, exceptions, ...(cursor ? { cursor } : {}) }}
       paged={cursor !== undefined} onAnswer={handleListAnswer} onWithdraw={onWithdraw} onRestart={restart}>{data => {
       if (data.verdictRevision === null) return !linked ? <p role="status" className="text-sm text-text-secondary">{copy.noSnapshot}</p> : null;
       const { counts, nextCursor } = data;
@@ -278,15 +287,15 @@ function VfNextPendingScan({ api, target, fromItemId, onFound, onEmpty, onError,
 }
 
 /** One browse step's list read. Its answer feeds the badge and summaries while the tab is open. */
-function VfListRead({ api, params, paged, onAnswer, onWithdraw, onRestart, children }: {
-  api: LifecycleApi; params: Record<string, unknown>; paged: boolean; onAnswer(overview: VfOverview | null): void;
-  onWithdraw(reason: VfBlock): void; onRestart(): void; children(data: VfReview): ReactNode;
+function VfListRead({ api, params, paged, generation, onAnswer, onWithdraw, onRestart, children }: {
+  api: LifecycleApi; params: Record<string, unknown>; paged: boolean; generation: number; onAnswer(overview: VfOverview | null): void;
+  onWithdraw(reason: VfBlock): void; onRestart(generation: number): void; children(data: VfReview): ReactNode;
 }) {
   const query = api.useRead<VfReview>('vfReviewItems', params);
   const blocked = useVfReport(query, onWithdraw, onAnswer);
   // Only an expired cursor restarts, once, at page one. A timeout, 429 or other failure keeps the page and its retry.
   const expired = paged && query.status === 'error' && query.code === CURSOR_INVALID;
-  useEffect(() => { if (expired) onRestart(); }, [expired, onRestart]);
+  useEffect(() => { if (expired) onRestart(generation); }, [expired, generation, onRestart]);
   if (blocked || expired) return null;
   return <ReadView query={query}>{children}</ReadView>;
 }
