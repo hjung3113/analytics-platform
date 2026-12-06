@@ -71,8 +71,8 @@ function review(overrides: Partial<VfReview> = {}): VfReview {
 }
 
 const myQueueMenu: MenuEntry = {
-  id: 'log-my-queue', primary: false, group: groupId('logModels'), label: { ko: '내 검증 대기', en: 'My validation queue' },
-  description: { ko: '내 검증 대기', en: 'My validation queue' }, path: '/log/my-queue', icon: Inbox,
+  id: 'log-my-queue', primary: false, group: groupId('logModels'), label: { ko: '내 검증 대기', en: 'My VF review queue' },
+  description: { ko: '내 검증 대기', en: 'My VF review queue' }, path: '/log/my-queue', icon: Inbox,
   permission: 'platform:view', requiresScope: false, pageType: 'overview', context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
 };
 const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;

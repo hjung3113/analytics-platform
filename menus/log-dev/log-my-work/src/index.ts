@@ -1,6 +1,6 @@
 /**
  * @ap/menu-log-my-work — logMyWork group manifests (표준 로그 개발 — 내 작업, #252, ADR-0065).
- * My validation queue (`log-my-queue`, ADR-0181 decision 7); recent models remain planned.
+ * My VF review queue (`log-my-queue`, ADR-0181 decision 7); recent models remain planned.
  */
 import { lazy } from 'react';
 import { History, Inbox } from 'lucide-react';
@@ -11,7 +11,7 @@ const GROUP = groupId('logMyWork');
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-my-queue', primary: true, group: GROUP, label: { ko: '내 검증 대기', en: 'My validation queue' },
+    id: 'log-my-queue', primary: true, group: GROUP, label: { ko: '내 검증 대기', en: 'My VF review queue' },
     description: { ko: '내가 결정할 수 있는 VF 검토 항목', en: 'VF review items I can decide' },
     path: '/log/my-queue', icon: Inbox, permission: 'platform:view', requiresScope: false, pageType: 'overview',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
