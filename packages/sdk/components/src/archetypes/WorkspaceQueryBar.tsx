@@ -156,20 +156,30 @@ function ContextLine(props: LineProps & {
   const moreContent = useRef<HTMLDivElement>(null);
   const visibleChips = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<{ from: HTMLElement; kind: 'chip' | 'overflow'; index: number; expectedFit: number } | null>(null);
-  // Where focus was when React detached the +n trigger or one live item of its list, and +n's place then (the lane's last
-  // child): read while the node is still in the document (React detaches a ref before it removes the node, and the list after
+  // Where focus was when React detached the +n trigger, one live item of its list or a visible chip, and +n's place then (the lane's
+  // last child): read while the node is still in the document (React detaches a ref before it removes the node, and the list after
   // the trigger). It lives for that one commit: the restore effect clears it.
-  const overflowLoss = useRef<{ from: HTMLElement; index: number; node: HTMLElement } | null>(null);
+  const overflowLoss = useRef<{ from: HTMLElement; kind: 'chip' | 'overflow'; index: number; node: HTMLElement } | null>(null);
   // The trigger takes its list with it, so focus anywhere in the list counts; an item counts only focus inside itself.
-  const noteOverflowDetach = useCallback((node: HTMLElement, withList: boolean) => {
+  const noteOverflowDetach = useCallback((node: HTMLElement, withList: boolean, kind: 'chip' | 'overflow' = 'overflow') => {
     const active = document.activeElement;
     if (overflowLoss.current || !(active instanceof HTMLElement)) return;
     if (!node.contains(active) && !(withList && moreContent.current?.contains(active))) return;
-    overflowLoss.current = { from: active, index: (visibleChips.current?.children.length ?? 1) - 1, node };
+    overflowLoss.current = { from: active, kind, index: (visibleChips.current?.children.length ?? 1) - 1, node };
   }, []);
   const setMoreTrigger = useCallback((node: HTMLButtonElement | null) => {
     if (!node && moreTrigger.current) noteOverflowDetach(moreTrigger.current, true);
     moreTrigger.current = node;
+  }, [noteOverflowDetach]);
+  // A menu can drop a visible chip from the applied summary. React detaches the chip's ref before it removes the node, while the node is
+  // still in the lane and still holds focus; the measurement that reads focus afterwards sees only `body`. The cleanup closes over its own
+  // chip, so Strict Mode's detach of another chip (development, after the commit's passive effects) never claims this chip's focus, and
+  // a chip that is attached again withdraws what its detach noted.
+  const visibleChip = useCallback((chip: HTMLButtonElement) => {
+    if (overflowLoss.current?.node === chip) overflowLoss.current = null;
+    return () => {
+      if (visibleChips.current?.contains(chip)) noteOverflowDetach(chip, false, 'chip');
+    };
   }, [noteOverflowDetach]);
   // A count drop can remove the focused item while +n stays. Removing the whole list detaches `moreContent` first, so only an item
   // that leaves a still-mounted list is noted (a list closed as a whole keeps no claim on focus), and only focus inside the item counts.
@@ -181,6 +191,24 @@ function ContextLine(props: LineProps & {
       if (moreContent.current?.contains(item)) noteOverflowDetach(item, false);
     };
   }, [noteOverflowDetach]);
+  // The last notice can leave while its trigger or its open list has focus: the whole popover root unmounts, so no close path has a
+  // trigger to return to. The list is portaled and React nulls the trigger's ref before it removes either node, so focus is read
+  // there from both.
+  const noticeTrigger = useRef<HTMLButtonElement>(null);
+  const noticeContent = useRef<HTMLDivElement>(null);
+  // The element that held focus when the notice popover was detached: read while it is still in the document. The restore effect clears it.
+  const noticeLoss = useRef<HTMLElement | null>(null);
+  const setNoticeTrigger = useCallback((node: HTMLButtonElement | null) => {
+    if (!node && noticeTrigger.current) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && (noticeTrigger.current.contains(active) || noticeContent.current?.contains(active))) {
+        noticeLoss.current = active;
+      }
+    }
+    noticeTrigger.current = node;
+  }, []);
+  // The page conditions trigger, or the line's first button, when the line has no page editor.
+  const lineFallbackTarget = () => pageTrigger.current ?? lane.current?.parentElement?.querySelector('button');
   const hasPageEditor = Boolean(page.extension);
   const hasNotes = page.notes.length > 0;
   const noticeLabel = t('pageNotesCount', { count: page.notes.length });
@@ -190,8 +218,8 @@ function ContextLine(props: LineProps & {
     const active = document.activeElement;
     const lost = overflowLoss.current;
     if (lost && !lost.from.isConnected && active === document.body) {
-      // A shorter chip list drops +n in the commit that renders it, before any measurement can see the focus there.
-      pendingFocus.current = { ...lost, kind: 'overflow', expectedFit };
+      // A shorter chip list drops +n or a visible chip in the commit that renders it, before any measurement can see the focus there.
+      pendingFocus.current = { ...lost, expectedFit };
       return;
     }
     if (!changed || !(active instanceof HTMLElement)) return;
@@ -205,6 +233,15 @@ function ContextLine(props: LineProps & {
   const fit = Math.min(chips.length, measuredFit);
   useLayoutEffect(() => {
     overflowLoss.current = null;
+    const lostNotice = noticeLoss.current;
+    noticeLoss.current = null;
+    if (lostNotice) {
+      // Another element took focus in the same commit: nothing to restore.
+      if (lostNotice.isConnected || document.activeElement !== document.body) return;
+      if (previewGestures) focusPageFallback(lane.current);
+      else lineFallbackTarget()?.focus({ preventScroll: true });
+      return;
+    }
     const previous = pendingFocus.current;
     // A key change can schedule the new fit during this commit's layout effects.
     if (!previous || previous.expectedFit !== measuredFit) return;
@@ -216,8 +253,7 @@ function ContextLine(props: LineProps & {
     }
     const exposed = visibleChips.current?.children[previous.index];
     const next = previous.kind === 'overflow' && exposed instanceof HTMLButtonElement ? exposed : moreTrigger.current;
-    const fallback = pageTrigger.current ?? lane.current?.parentElement?.querySelector('button');
-    (next ?? fallback)?.focus({ preventScroll: true });
+    (next ?? lineFallbackTarget())?.focus({ preventScroll: true });
   });
   const remaining = chips.length - fit;
   const overflowClass = cn(chip.query, 'shrink-0 tabular-nums', FOCUS);
@@ -321,7 +357,7 @@ function ContextLine(props: LineProps & {
             const label = `${item.label} ${item.value}`;
             const queryChip = item.tone === 'query';
             if (!queryChip && !hasPageEditor) return <span key={key} role="group" aria-label={label} title={label} className={chipClass(item)}><ChipText item={item} /></span>;
-            return <button key={key} data-context-chip type="button" className={chipClass(item)} title={label}
+            return <button key={key} ref={visibleChip} data-context-chip type="button" className={chipClass(item)} title={label}
               aria-label={!queryChip && pageState ? `${label} · ${pageState}` : label}
               aria-haspopup="dialog" aria-expanded={queryChip ? queryExpanded : pageEditor.shown}
               aria-controls={queryChip ? queryId : pageEditor.id}
@@ -348,11 +384,11 @@ function ContextLine(props: LineProps & {
       <div ref={setToolbarTarget} data-workspace-toolbar-slot className="flex shrink-0 items-center empty:hidden" />
       {hasNotes && <Popover>
         <PopoverTrigger asChild>
-          <button type="button" className={cn(chip.query, 'shrink-0', FOCUS)} title={noticeLabel} aria-label={noticeLabel}>
+          <button ref={setNoticeTrigger} type="button" className={cn(chip.query, 'shrink-0', FOCUS)} title={noticeLabel} aria-label={noticeLabel}>
             <Info className="size-4" aria-hidden />{page.notes.length}
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" aria-label={noticeLabel} className="w-auto max-w-md max-h-[var(--radix-popover-content-available-height)] overflow-y-auto">
+        <PopoverContent ref={noticeContent} align="end" aria-label={noticeLabel} className="w-auto max-w-md max-h-[var(--radix-popover-content-available-height)] overflow-y-auto">
           {page.noticeStatus}
           <ul data-page-notes className="space-y-2">{page.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
         </PopoverContent>

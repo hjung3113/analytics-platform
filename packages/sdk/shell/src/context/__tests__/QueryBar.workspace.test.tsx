@@ -566,6 +566,74 @@ it('moves focus to the page conditions when fewer applied chips remove +n with i
   expect(pageConditions()).toHaveFocus();
 });
 
+// #3600 (a): a menu drops a focused visible chip from the applied summary. Its keyed DOM is gone before the lane is measured again.
+it.each([
+  { from: ['A', 'B'], to: ['B'], left: null, target: () => pageConditions() },
+  { from: ['A', 'B', 'C', 'D'], to: ['B', 'C', 'D'], left: '+2', target: () => screen.getByRole('button', { name: '+2' }) },
+])('moves focus from a visible chip at $from to the line fallback when fewer applied chips become $to', ({ from, to, left, target }) => {
+  const { setValues } = mountAppliedChips(from);
+  const chip = screen.getByRole('button', { name: '설비 A' });
+  chip.focus();
+
+  setValues(to);
+
+  expect(chip).not.toBeInTheDocument();
+  if (left) expect(screen.getByRole('button', { name: left })).toBeInTheDocument();
+  expect(document.activeElement).toBe(target());
+});
+
+// #3600 (a) under Strict Mode: another chip's development-time detach must not leave a note that claims the focus of a chip that was
+// blurred before it was removed.
+it('keeps focus on the body when a chip blurred earlier is removed after Strict Mode re-attached another chip', () => {
+  const { setValues } = mountAppliedChips(['A', 'B'], 600, true);
+  const chip = screen.getByRole('button', { name: '설비 A' });
+  chip.focus();
+  setValues(['A', 'C']);
+  chip.blur();
+  expect(document.body).toHaveFocus();
+
+  setValues(['C']);
+
+  expect(chip).not.toBeInTheDocument();
+  expect(document.body).toHaveFocus();
+});
+
+// #3600 (b): the last notice leaves while the trigger or the open list has focus; the whole popover root unmounts.
+function mountLeavingNotes() {
+  let setNotes!: (notes: string[]) => void;
+  function Page() {
+    const [notes, update] = useState(['첫 안내']);
+    setNotes = update;
+    return <PlatformPage layout="fill" contextExtension={<button>Parameters</button>} contextNotes={notes}
+      queryBarExtension={{ pageSummary: summary, appliedPageSummary: summary }}><Workspace /></PlatformPage>;
+  }
+  mount({ page: <Page /> });
+  return { setNotes: (notes: string[]) => act(() => setNotes(notes)) };
+}
+
+it('moves focus to the page conditions when the last notice removes its focused trigger', () => {
+  const { setNotes } = mountLeavingNotes();
+  const notice = screen.getByRole('button', { name: '안내 1' });
+  notice.focus();
+
+  setNotes([]);
+
+  expect(notice).not.toBeInTheDocument();
+  expect(document.activeElement).toBe(pageConditions());
+});
+
+it('moves focus to the page conditions when the last notice removes its focused list', async () => {
+  const { setNotes } = mountLeavingNotes();
+  await userEvent.click(screen.getByRole('button', { name: '안내 1' }));
+  const dialog = await screen.findByRole('dialog', { name: '안내 1' });
+  expect(dialog).toHaveFocus();
+
+  setNotes([]);
+
+  expect(dialog).not.toBeInTheDocument();
+  expect(document.activeElement).toBe(pageConditions());
+});
+
 it('moves focus to the new +n when fewer applied chips remove +n and then fold again after measuring', () => {
   const { setValues } = mountAppliedChips(['A', 'B', 'C']);
   screen.getByRole('button', { name: '+2' }).focus();

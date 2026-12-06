@@ -648,7 +648,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
             else rows.find(row => row.key === plotKey(params.seriesIndex, params.dataIndex))?.drill?.();
           } } : {}),
           finished: (_, instance) => measureGrid(instance),
-          takeglobalcursor: params => { if (brushable) setBrushMode(params.key === 'brush' && params.brushOption?.brushType === 'rect'); },
+          globalcursortaken: params => { if (brushable) setBrushMode(params.key === 'brush' && params.brushOption?.brushType === 'rect'); },
           brushselected: params => { if (!brushable) return; const selections: { seriesIndex: number; dataIndex: number[] }[] = params.batch?.[0]?.selected ?? []; brushedKeys.current = [...new Set(selections.flatMap(s => s.dataIndex.flatMap(i => { const key = extended ? extended.seriesKeys[s.seriesIndex]?.[i] : s.seriesIndex === 0 ? rows[i]?.key : undefined; return key ? [key] : []; })))]; },
           brushEnd: () => {
             if (!brushable) return;

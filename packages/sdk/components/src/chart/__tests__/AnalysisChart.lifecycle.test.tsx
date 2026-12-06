@@ -31,7 +31,7 @@ const instance = {
     if (action.type === 'takeGlobalCursor') {
       armed = action.key === 'brush' && action.brushOption?.brushType === 'rect';
       if (!options?.silent) {
-        emit('takeglobalcursor', action);
+        emit('globalcursortaken', action);
         selected([]);
       }
     }
@@ -126,4 +126,22 @@ it('restores scatter rectangle cursor after lazy readiness, replacement and repe
   expect(props.option).toBe(final);
   act(() => instance.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: false } }));
   expect(armed).toBe(false);
+});
+it('an outside cursor grab presses the Brush button and rectangle mode survives an option replacement (#3630)', async () => {
+  const view = mount(); await screen.findByRole('img');
+  const button = () => screen.getByRole('button', { name: '구간 선택' });
+  expect(button()).toHaveAttribute('aria-pressed', 'false');
+  const before = props.option;
+  act(() => instance.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'rect' } }));
+  await waitFor(() => expect(button()).toHaveAttribute('aria-pressed', 'true'));
+  view.update({ kind: 'heatmap', xLabels: ['09', '10', '11'], yLabels: ['A', 'B'], cells: [{ x: '09', y: 'A', value: 1 }, { x: '11', y: 'B', value: 3 }] });
+  await waitFor(() => expect(props.option).not.toBe(before));
+  // The replacement resets the engine's cursor; the chart puts the rectangle mode back.
+  await waitFor(() => expect(armed).toBe(true));
+  expect(button()).toHaveAttribute('aria-pressed', 'true');
+  // The chart's own silent dispatch emits nothing, so the handler does not run for it.
+  fireEvent.click(button());
+  expect(button()).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(button());
+  expect(button()).toHaveAttribute('aria-pressed', 'true');
 });
