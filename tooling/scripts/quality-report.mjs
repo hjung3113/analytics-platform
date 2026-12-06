@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Quality report (#2181): one command lists every site of six code-quality patterns as `path:line` rows, so a
+// Quality report (#2181): one command lists every site of nine code-quality patterns as `path:line` rows, so a
 // review-quality round cites the whole list and the model judges each row instead of sampling the codebase.
 // Hand runs and main-push only, never PR CI (#2181 "PR CI에 jscpd … 하지 않기로").
 //
@@ -7,8 +7,9 @@
 //
 // Sections: duplicates (jscpd), unions (string-literal unions declared more than once), catch-defaults (catches that
 // return a default value or swallow the error), storage-keys (Web Storage keys and SDK storage helper keys), locale (`toLocale*` calls),
-// long-files (files over 500 lines). Scope: tracked source files under SOURCE_ROOTS, tests, fixtures, stories and
-// generated and declaration files excluded.
+// long-files (files over 500 lines), ternary-depth (ternaries nested three levels or deeper), long-params (functions with more than
+// four parameters), long-functions (functions over 300 lines). Scope: tracked source files under SOURCE_ROOTS, tests, fixtures,
+// stories and generated and declaration files excluded.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,6 +33,9 @@ const EXCLUDED = [
   /^tooling\/storybook\//,
 ];
 export const LONG_FILE_LINES = 500;
+export const TERNARY_DEPTH = 3;
+export const MAX_PARAMS = 4;
+export const LONG_FUNCTION_LINES = 300;
 
 export const SECTIONS = {
   duplicates: 'Duplicate code (jscpd)',
@@ -40,6 +44,9 @@ export const SECTIONS = {
   'storage-keys': 'Web Storage keys (direct calls and SDK storage helpers)',
   locale: '`toLocale*` calls',
   'long-files': `Files over ${LONG_FILE_LINES} lines`,
+  'ternary-depth': `Ternaries nested ${TERNARY_DEPTH} levels or deeper`,
+  'long-params': `Functions with more than ${MAX_PARAMS} parameters`,
+  'long-functions': `Functions over ${LONG_FUNCTION_LINES} lines`,
 };
 
 export function isSourceFile(file) {
@@ -372,6 +379,63 @@ function runJscpd(files) {
   }
 }
 
+// --- ternary-depth --------------------------------------------------------------------------------------------------
+
+/** Depth of a conditional expression: 1 for a plain `a ? b : c`, one more for each conditional it sits in. */
+const ternaryDepth = (node) => {
+  let depth = 1;
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (ts.isConditionalExpression(parent)) depth += 1;
+  }
+  return depth;
+};
+
+/** Ternaries nested `TERNARY_DEPTH` levels or deeper: one row per outermost site, with its depth (the inner levels are not rows). */
+export function findDeepTernaries(sf) {
+  const found = [];
+  const visit = (node) => {
+    if (ts.isConditionalExpression(node) && !ts.isConditionalExpression(ts.skipParentheses(node.parent))) {
+      let depth = 1;
+      const descend = (child) => { if (ts.isConditionalExpression(child)) depth = Math.max(depth, ternaryDepth(child)); ts.forEachChild(child, descend); };
+      descend(node);
+      if (depth >= TERNARY_DEPTH) found.push({ line: lineOf(sf, node), depth });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+// --- long-params / long-functions -----------------------------------------------------------------------------------
+
+/** A function with a body: a function, method, constructor or arrow (a signature without a body is a type). */
+const isBodyFunction = (node) => ts.isFunctionLike(node) && node.body !== undefined;
+
+/** Functions, methods and arrow functions with more than `MAX_PARAMS` parameters (a destructured object parameter is one). */
+export function findLongParams(sf) {
+  const found = [];
+  const visit = (node) => {
+    if (isBodyFunction(node) && node.parameters.length > MAX_PARAMS) found.push({ line: lineOf(sf, node), name: functionName(node) ?? '<anonymous>', params: node.parameters.length });
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+/** Functions, methods and arrow functions whose own span is over `LONG_FUNCTION_LINES` lines (`const f = () => {}` counts from the arrow). */
+export function findLongFunctions(sf) {
+  const found = [];
+  const visit = (node) => {
+    if (isBodyFunction(node)) {
+      const lines = sf.getLineAndCharacterOfPosition(node.end).line - sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+      if (lines > LONG_FUNCTION_LINES) found.push({ line: lineOf(sf, node), name: functionName(node) ?? '<anonymous>', lines });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
 // --- report ---------------------------------------------------------------------------------------------------------
 
 export function analyse(sources, only) {
@@ -382,12 +446,13 @@ export function analyse(sources, only) {
   if (want('storage-keys')) result['storage-keys'] = [];
   if (want('locale')) result.locale = [];
   if (want('long-files')) result['long-files'] = [];
+  for (const id of ['ternary-depth', 'long-params', 'long-functions']) if (want(id)) result[id] = [];
   for (const { file, text } of sources) {
     if (want('long-files')) {
       const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
       if (lines > LONG_FILE_LINES) result['long-files'].push({ file, lines });
     }
-    if (!(want('unions') || want('catch-defaults') || want('storage-keys') || want('locale'))) continue;
+    if (!(want('unions') || want('catch-defaults') || want('storage-keys') || want('locale') || want('ternary-depth') || want('long-params') || want('long-functions'))) continue;
     const sf = parse(file, text);
     if (want('unions')) {
       for (const hit of findStringUnions(sf)) {
@@ -398,6 +463,9 @@ export function analyse(sources, only) {
     if (want('catch-defaults')) result['catch-defaults'].push(...findCatchDefaults(sf).map((hit) => ({ file, ...hit })));
     if (want('storage-keys')) result['storage-keys'].push(...findStorageKeys(sf).map((hit) => ({ file, ...hit })));
     if (want('locale')) result.locale.push(...findLocaleCalls(sf).map((hit) => ({ file, ...hit })));
+    if (want('ternary-depth')) result['ternary-depth'].push(...findDeepTernaries(sf).map((hit) => ({ file, ...hit })));
+    if (want('long-params')) result['long-params'].push(...findLongParams(sf).map((hit) => ({ file, ...hit })));
+    if (want('long-functions')) result['long-functions'].push(...findLongFunctions(sf).map((hit) => ({ file, ...hit })));
   }
   if (want('unions')) {
     result.unions = [...unions]
@@ -406,10 +474,29 @@ export function analyse(sources, only) {
       .sort((x, y) => y.sites.length - x.sites.length || x.members.localeCompare(y.members));
   }
   if (want('long-files')) result['long-files'].sort((x, y) => y.lines - x.lines || x.file.localeCompare(y.file));
+  if (want('ternary-depth')) result['ternary-depth'].sort((x, y) => y.depth - x.depth || x.file.localeCompare(y.file) || x.line - y.line);
+  if (want('long-params')) result['long-params'].sort((x, y) => y.params - x.params || x.file.localeCompare(y.file) || x.line - y.line);
+  if (want('long-functions')) result['long-functions'].sort((x, y) => y.lines - x.lines || x.file.localeCompare(y.file) || x.line - y.line);
   return result;
 }
 
 const at = (file, line) => `\`${file}:${line}\``;
+
+/**
+ * The package a path belongs to: three segments under `packages/` and `menus/` (`packages/sdk/kernel`, `menus/log-dev/log-models`),
+ * else two (`apps/platform-web`, `tooling/scripts`), or the whole path when it has fewer.
+ */
+export const packageOf = (file) => {
+  const segments = file.split('/');
+  return segments.slice(0, segments[0] === 'packages' || segments[0] === 'menus' ? 3 : 2).join('/');
+};
+
+/** A two-column table, one row per package of `rows`, most sites first. */
+function packageTable(rows) {
+  const counts = new Map();
+  for (const row of rows) counts.set(packageOf(row.file), (counts.get(packageOf(row.file)) ?? 0) + 1);
+  return ['| Package | Sites |', '|---|---|', ...[...counts].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).map(([pkg, n]) => `| ${pkg} | ${n} |`)];
+}
 
 export function toMarkdown(result, meta) {
   const out = [`# Quality report`, '', `Commit ${meta.commit}, ${meta.date}. ${meta.files} source files (${SOURCE_ROOTS.join(', ')}; tests, fixtures, stories, generated and .d.ts files excluded).`, ''];
@@ -423,6 +510,7 @@ export function toMarkdown(result, meta) {
       out.push(`${s.clones} clones, ${s.duplicatedLines} of ${s.lines} lines (${s.percentage}%). Largest first.`, '');
       for (const c of rows.clones) out.push(`- \`${c.a.file}:${c.a.start}-${c.a.end}\` = \`${c.b.file}:${c.b.start}-${c.b.end}\` (${c.lines} lines, ${c.tokens} tokens)`);
     } else if (id === 'unions') {
+      out.push(`${rows.length} groups, ${rows.reduce((n, u) => n + u.sites.length, 0)} declaration sites.`, '');
       for (const u of rows) {
         out.push(`- ${u.members} — ${u.sites.length} sites`);
         for (const s of u.sites) out.push(`  - ${at(s.file, s.line)}${s.name ? ` type ${s.name}` : ''}`);
@@ -444,6 +532,13 @@ export function toMarkdown(result, meta) {
       for (const r of rows) out.push(`- ${at(r.file, r.line)} ${r.method}`);
     } else if (id === 'long-files') {
       for (const r of rows) out.push(`- \`${r.file}\` ${r.lines} lines`);
+    } else if (id === 'ternary-depth') {
+      out.push(...packageTable(rows), '');
+      for (const r of rows) out.push(`- ${at(r.file, r.line)} depth ${r.depth}`);
+    } else if (id === 'long-params') {
+      for (const r of rows) out.push(`- ${at(r.file, r.line)} ${r.name} (${r.params} parameters)`);
+    } else if (id === 'long-functions') {
+      for (const r of rows) out.push(`- ${at(r.file, r.line)} ${r.name} (${r.lines} lines)`);
     }
     out.push('');
   }
