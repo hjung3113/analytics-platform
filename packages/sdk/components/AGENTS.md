@@ -68,7 +68,7 @@ Reject invalid URL values; never repair them (06 §6).
 - Keep no module-global annotation store (06 §16).
 - Do not re-create the renderer from an effect dependency.
 - Memoize the overlay array (a new array redraws the overlay layer once).
-- Empty ECharts series first: same-id series merge even under `replaceMerge`, leaving stale keys. The merge order keeps the inside-dataZoom pan controller and an in-progress Brush alive during mid-drag redraws.
+- Empty ECharts series first: same-id series merge even under `replaceMerge`, leaving stale keys. Any other replace-merge component whose retained id shifts slot or drops a key path—plus `dataZoom` on reset and `tooltip` on destination change—is emptied in the same `fresh` payload before the main `setOption` (#3644). The merge order keeps the inside-dataZoom pan controller and an in-progress Brush alive during mid-drag redraws (including `rowPitch` charts declaring `dataZoom: []`, #3669).
 
 ## Hierarchy navigation (`hierarchy/`)
 - Never cache hierarchy navigation state globally; never serialize expansion/search into URLs.
