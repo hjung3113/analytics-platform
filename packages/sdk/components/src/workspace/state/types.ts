@@ -89,7 +89,8 @@ export type Ctx = { spec: WorkspaceSpec; viewport: Viewport | null };
 export type Command =
   | { type: 'stage' | 'measure' | 'constraints' | 'restore' | 'reset' }
   | { type: 'restoreRows' }
-  | { type: 'show' | 'pinOpen' | 'hide' | 'delete' | 'activate' | 'moveBelow' | 'dock' | 'maximize' | 'peek' | 'dismiss' | 'popout' | 'popin' | 'dockEdge'; panelId: string }
+  | { type: 'show' | 'pinOpen' | 'hide' | 'activate' | 'moveBelow' | 'dock' | 'maximize' | 'peek' | 'dismiss' | 'popout' | 'popin' | 'dockEdge'; panelId: string }
+  | { type: 'delete'; panelId: string; panelIds?: readonly string[] }
   | { type: 'collapse'; panelId: string; edge: Edge }
   | { type: 'float' | 'moveFloat'; panelId: string; box: Box }
   | { type: 'move' | 'split'; panelId: string; target: import('../../dock/engine/edit').Target; added?: true }

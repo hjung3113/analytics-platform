@@ -36,3 +36,12 @@ export function useEmbeddedChrome() {
 export function EmbeddedPane({ children }: { children: ReactNode }): ReactElement {
   return createElement(InWorkspacePanelContext.Provider, { value: 'pane' }, children);
 }
+
+/**
+ * Permanently removes the enclosing `PanelWorkspace` panel and clears its kept dock place.
+ * Pass `onRemove` when the panel does not declare `PanelWorkspacePanel.onRemove`; omit it to reuse `panel.onRemove`.
+ * Returns `null` outside a `PanelWorkspace` panel or inside the primary panel.
+ */
+const WorkspacePanelRemoveContext = createContext<((onRemove?: () => void) => void) | null>(null);
+export const WorkspacePanelRemoveProvider = WorkspacePanelRemoveContext.Provider;
+export const useWorkspacePanelRemove = () => useContext(WorkspacePanelRemoveContext);

@@ -331,20 +331,40 @@ function resetConfig(state: { owner: string; query: string; config: PanelConfigu
   return keepPinned(state.config);
 }
 
+function droppedWorkspaceSlots(previous: PanelConfiguration, next: PanelConfiguration, previousStep: Step): string[] {
+  if (previous.kind !== 'custom') return [];
+  const kept = new Set(next.kind === 'custom' ? next.added.map(panel => panel.slot) : []);
+  return [...new Set(previous.added
+    .filter(panel => !kept.has(panel.slot))
+    .map(panel => (previousStep === 4 && panel.slot === 'trend' ? DEFAULT_TREND_SLOT : panel.slot)))];
+}
+
 function useWorkspacePanels(owner: string, query: string, step: Step, {
   pinned, publisherFor, unpin,
 }: { pinned: readonly string[]; publisherFor: (config: PanelConfiguration, at?: Step) => ReturnType<typeof selectionPublisher>; unpin: (id: string) => void }) {
   const population = JSON.stringify([step, query]);
-  const [state, setState] = useState(() => ({ owner, query, population, config: defaultPanels, opening: false, clearTablePin: false, lifetime: {} }));
+  const [state, setState] = useState<{
+    owner: string;
+    query: string;
+    step: Step;
+    population: string;
+    config: PanelConfiguration;
+    opening: boolean;
+    clearTablePin: boolean;
+    lifetime: object;
+    removed: { ids: readonly string[]; seq: number } | null;
+  }>(() => ({ owner, query, step, population, config: defaultPanels, opening: false, clearTablePin: false, lifetime: {}, removed: null }));
   const samePopulation = state.population === population;
   const reset = resetConfig(state, owner, query, samePopulation);
   const next = reset ?? state.config;
   const config = withFollowingTable(next, pinned.includes('table'));
   const lifetime = reset ? {} : state.lifetime;
+  const dropped = reset && state.owner === owner ? droppedWorkspaceSlots(state.config, next, state.step) : [];
+  const removed = dropped.length > 0 ? { ids: dropped, seq: (state.removed?.seq ?? 0) + 1 } : state.removed;
   if (state.owner !== owner || !samePopulation || state.opening || config !== next) {
     // A following-table allocation alone keeps a pending address-pin clear.
     const clearTablePin = state.owner === owner && samePopulation && !state.opening && state.clearTablePin;
-    setState({ owner, query, population, config, opening: false, clearTablePin, lifetime });
+    setState({ owner, query, step, population, config, opening: false, clearTablePin, lifetime, removed });
   }
   useLayoutEffect(() => {
     if (!state.clearTablePin) return;
@@ -452,7 +472,7 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
     const kept = followingTable && instanceSlot(followingTable) !== slot ? followingTable : undefined;
     return { ...current, config: { ...plan.config, viewId, followingTable: kept, pinSlots }, clearTablePin: current.clearTablePin || options.clearPin };
   });
-  return { config, add, addChart, setSaveBlocked, remove, follow, forgetPin, editConnections, project, holdTable,
+  return { config, removed, add, addChart, setSaveBlocked, remove, follow, forgetPin, editConnections, project, holdTable,
     planHold: (slot: string, chip: AnalysisSelectionChip, from?: string) => planHold(config, slot, chip, from),
     additionOverflows: (id: string) => overflows(planAdd(config, id, step)) };
 }
@@ -1173,6 +1193,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       ]}
       panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
       revealRequest={reveal && { ...reveal, panelId: workspaceSlot(reveal.panelId) }}
+      removedPanels={savedPanels.removed}
       toolbarActions={<PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
         const next = toolbarRequirements.get(item.id as CatalogId);
         return next ? { label: hierarchyChoice[next], onSelect: () => chooseInput(next) } : undefined;

@@ -164,6 +164,19 @@ describe('HW Time saved view panels', () => {
     expect(document.activeElement?.getAttribute('data-tab-panel-id')).toBe('current');
   });
 
+  it('clears kept dock place of un-pinned extra panels dropped by resetConfig on drill (#3466)', async () => {
+    await real(createFakeSavedViewStore([saved({ id: 'A', panels: { version: 1, instances: [donut] } })]));
+    await open('A');
+    await command(donutTitle, '오른쪽으로 나누기');
+    fireEvent.click(node('PM'));
+    await waitFor(() => expect(visible(donutTitle)).toBe(false));
+    flushLayout();
+    const state = JSON.parse(savedLayout('A')!) as { memory?: { marked?: string[]; receivers?: Record<string, string[]>; departures?: { panelId: string }[] } };
+    expect(state.memory?.marked ?? []).not.toContain('donut');
+    expect(state.memory?.receivers?.donut).toBeUndefined();
+    expect((state.memory?.departures ?? []).some(record => record.panelId === 'donut')).toBe(false);
+  });
+
   // What views C and D save (#3080 C6); the first half checks it and the second half starts from it.
   const c6Search = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105';
   const c6Page: [string, string][] = [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM']];

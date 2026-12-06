@@ -328,11 +328,17 @@ export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, 
       break;
     case 'show': next = show(state, command.panelId, ctx, { pin: false }); break;
     case 'dock': case 'pinOpen': next = show(state, command.panelId, ctx, { pin: true }); break;
-    case 'delete':
-      if (primary) return state;
-      next = deletePanel(state, command.panelId, ctx.spec.panelIds.includes(command.panelId));
-      if (next === state) return normalizeWorkspace(restore(state), ctx);
+    case 'delete': {
+      if (primary && !command.panelIds) return state;
+      const ids = command.panelIds ? [command.panelId, ...command.panelIds] : [command.panelId];
+      next = ids.reduce((current, panelId) =>
+        panelId === ctx.spec.primaryId
+          ? current
+          : deletePanel(current, panelId, ctx.spec.panelIds.includes(panelId)),
+        state);
+      if (next === state) return command.panelIds ? state : normalizeWorkspace(restore(state), ctx);
       break;
+    }
     case 'move': case 'split':
       if (!command.added && !ctx.spec.panelIds.includes(command.panelId)) return state;
       next = move(state, [command.panelId], command.target, ctx, undefined, { onRowMove });
