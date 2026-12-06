@@ -1,11 +1,23 @@
 # @ap/ui
 
-UI primitive 층과 디자인 시스템 CSS입니다. 버튼, 입력, 표시 요소 같은 기본 부품과 색·글자 토큰을 담습니다. 플랫폼 개념(Context, Scope, 메뉴)은 알지 못합니다.
+UI primitive 층과 디자인 시스템 CSS입니다. 버튼, 입력, 표시 요소 같은 기본 부품과 색·글자 토큰을 담습니다.
 
-- **공개 진입점:** `.`(부품), `./styles.css`와 `./styles/*.css`(토큰과 테마), `./theme`·`./theme-tokens.json`(생성된 테마 값)
-- **의존 방향:** 다른 `@ap/*`에 기대지 않는 가장 아래 층입니다(외부 라이브러리만). `@ap/components`가 이 위에 있습니다. Radix를 import하는 곳은 이 패키지뿐입니다.
-- **주의:** 토큰 파일 일부는 생성물입니다. 직접 고치지 않고 AGENTS.md의 절차를 따릅니다.
+| 진입점 | 내용 |
+| --- | --- |
+| `.` | 기본 부품 |
+| `./styles.css` | 앱이 import하는 CSS 진입점(아래 토큰·테마 파일의 순서를 지킵니다) |
+| `./styles/tokens.css` | 토큰 |
+| `./styles/semantic.css` | 의미 토큰 |
+| `./styles/themes.css` | 강조 테마 |
+| `./styles/theme.css` | 테마 |
+| `./styles/compat.css` | 호환용 |
+| `./styles/sources.css` | 소스 스캔 |
+| `./theme` | 테마 값과 훅(생성된 테마 값을 읽습니다) |
+| `./theme-tokens.json` | 생성된 테마 값 |
 
-처음이면 [첫 메뉴 화면 만들기](../../../docs/guides/first-menu-screen.md)부터 읽습니다. 파일별 설명과 작업 규칙은 [AGENTS.md](AGENTS.md), 시각 규칙은 [DESIGN.md](../../../DESIGN.md)입니다.
+- **의존 방향:** 다른 `@ap/*`에 기대지 않는 가장 아래 층입니다(외부 라이브러리만). `@ap/components`가 이 위에 있고, Radix를 import하는 곳은 이 패키지뿐입니다.
+- **가져가는 것:** 메뉴는 `.`의 부품과 토큰 클래스를 가져다 쓰고, 앱은 `./styles.css`를 Tailwind 다음에 import합니다.
+- **알아서는 안 되는 것:** 플랫폼 개념(Context, Scope, 메뉴), 조회, 권한 판단, 라우팅.
+- **주의:** 토큰과 테마 파일 일부는 생성물입니다. 설치본에서는 직접 고치지 않습니다.
 
-되돌릴 수 있는 작업, 판단 기록, 되돌릴 수 없는 작업에 선택 적용하는 부품은 [의사결정 규칙 문서](docs/decision-rules.md)를 참고합니다(ADR-0174).
+**어디서 시작하나:** 저장소 밖에서 메뉴를 만들 때는 시작 키트 `ap-start-kit-<버전>.tgz`가 시작점이고, 그 안의 `README.md`가 설치부터 첫 화면까지의 순서를 안내합니다.

@@ -81,3 +81,7 @@ App Shell (06 §8–9, screen design [07](../../../docs/design/app-shell.md)). R
 ## Verification
 
 Check by hand with `pnpm dev`: sidebar, rail, Context bar, and menu exposure after a role switch.
+
+## Repository-side reading (not in the shipped README, #1603)
+
+- [First menu screen](../../../docs/guides/first-menu-screen.md); shell design [07 App Shell](../../../docs/design/app-shell.md).

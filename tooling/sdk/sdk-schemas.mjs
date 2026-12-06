@@ -13,6 +13,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertReadme } from './sdk-pack.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const packageRoot = join(repoRoot, 'packages', 'sdk', 'contract-schemas');
@@ -51,19 +52,28 @@ function assertOutDirFree(outDir) {
   if (readdirSync(outDir).length > 0) fail(`--out ${outDir} is not empty; pass a new or empty directory (nothing is deleted)`);
 }
 
-export function readme(version) {
-  return `# contract-schemas ${version}
+const PACKAGE_TITLE = '# @ap/contract-schemas';
 
-Platform wire contracts for a server outside this workspace (ADR-0096). Generated; do not edit.
+/** What the archive adds to the package README: its members and checksum. Generated; do not edit. */
+const BUNDLE = `## 묶음 안의 파일
 
-- \`schemas/*.json\` — JSON Schema 2020-12: Outcome, AssessmentKind, Assessment, Trust, ApiResponse (\`data\` is any value or null),
-  MenuQueryContext, MenuQuery, EndpointDeclaration.
-- \`endpoints.json\` — every menu endpoint declaration (\`paramKeys\` is the list of allowed params keys), sorted by \`id\`.
-- \`vocab.json\` — the closed vocabularies (kernel permissions, usage vias, audit actions, outcomes).
+- \`schemas/*.json\` — JSON Schema 2020-12 산출물
+- \`endpoints.json\` — 메뉴 엔드포인트 선언 사본(\`id\` 순)
+- \`vocab.json\` — \`@ap/contracts\`의 닫힌 어휘 목록(수정하지 않은 사본)
 
-Format rules: https://github.com/hjung3113/analytics-platform/blob/main/packages/sdk/contract-schemas/AGENTS.md#artifact-format-rules
-Verify the archive with \`SHA256SUMS-schemas\`.
+압축 파일은 \`SHA256SUMS-schemas\`로 확인합니다. 산출물 형식 규칙은 묶음에 들어 있지 않습니다. 저장소에 닿으면 https://github.com/hjung3113/analytics-platform/blob/main/packages/sdk/contract-schemas/AGENTS.md#artifact-format-rules 에서 볼 수 있습니다.
 `;
+
+/**
+ * The bundle README is the package README under the bundle's title, plus the member list (#1603): one hand-written source, so
+ * the two cannot drift. `assertReadme` holds it to the same rule as the SDK tarballs' READMEs.
+ */
+export function readme(version) {
+  const [title, ...body] = readFileSync(join(packageRoot, 'README.md'), 'utf8').split('\n');
+  if (title !== PACKAGE_TITLE) fail(`packages/sdk/contract-schemas/README.md must start with the line "${PACKAGE_TITLE}"`);
+  const text = `# contract-schemas ${version}\n${body.join('\n').trim()}\n\n${BUNDLE}`;
+  assertReadme('contract-schemas', text);
+  return text;
 }
 
 /** The archive members, relative to its root, in listing order. */

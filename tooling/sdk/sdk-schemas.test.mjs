@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { assertReadme } from './sdk-pack.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -62,8 +63,26 @@ test('a non-empty --out and a loose version are refused, and nothing in --out is
   }
 });
 
-test('the README names the version', () => {
-  assert.match(readme('4.5.6'), /^# contract-schemas 4\.5\.6/);
+test('the bundle README is the package README under the bundle title, plus the archive member list', () => {
+  const [packageTitle, ...packageBody] = readFileSync(join(repoRoot, 'packages/sdk/contract-schemas/README.md'), 'utf8').split('\n');
+  const text = readme('4.5.6');
+  assert.match(text, /^# contract-schemas 4\.5\.6/);
+  assert.ok(!text.includes(packageTitle), 'the package title is replaced, not kept beside the bundle title');
+  assert.ok(text.includes(packageBody.join('\n').trim()), 'every package README line is in the bundle README');
+  for (const member of ['schemas/*.json', 'endpoints.json', 'vocab.json', 'SHA256SUMS-schemas']) assert.ok(text.includes(member), member);
+  assert.doesNotThrow(() => assertReadme('contract-schemas', text));
+  assert.match(readme('0.0.0-ci'), /^# contract-schemas 0\.0\.0-ci\n/);
+});
+
+test('the packed README is the one in the archive', () => {
+  const parent = tmp();
+  try {
+    assert.equal(spawnSync('node', [script, '--version', '7.0.0', '--out', join(parent, 'out')], { encoding: 'utf8' }).status, 0);
+    const packed = spawnSync('tar', ['-xzOf', join(parent, 'out/contract-schemas-7.0.0.tgz'), 'README.md'], { encoding: 'utf8' }).stdout;
+    assert.equal(packed, readme('7.0.0'));
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
 });
 
 // endpoints.json is generated from the menu sources, which turbo's cache for the package `test` cannot see; this is its gate (P3).

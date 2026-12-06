@@ -86,3 +86,7 @@ Reject invalid URL values; never repair them (06 §6).
 
 ### `workspace/` — menu façade `PanelWorkspace` (root export, **Decided**, 06 §12.8, ADR-0067 decisions 18–22)
 - Before changing edge collapse, peek or floating (#2435), read [components §13](../../../docs/contract/components.md#panelworkspace-edge-collapse-peek-and-float) for defaults, opt-outs, narrow projection and query ownership. `WorkspaceEdges` owns edge focus/tooltip; the internal `DockLayoutBase` floating capability leaves BoardDock unchanged.
+
+## Repository-side reading (not in the shipped README, #1603)
+
+- [First menu screen](../../../docs/guides/first-menu-screen.md); contract sources [common components](../../../docs/contract/components.md) and [chart contract](../../../docs/contract/chart.md); TopN·Lane chart usage [docs/charts.md](docs/charts.md).

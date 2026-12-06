@@ -59,3 +59,8 @@ Check token and style changes on screen with `pnpm dev`.
 
 - When feature UI part behavior changes, narrow with `pnpm --filter @ap/feature-ui exec vitest run`.
 - Keep the `@formkit/auto-animate@0.10.0` patch while `useListMotion` exists (`patches/@formkit__auto-animate@0.10.0.patch`, `patchedDependencies` in root `pnpm-workspace.yaml`). Without it two `useListMotion` tests fail (polling timer after destroy). After changing the patch, check the `pnpm install` result and workspace state.
+
+## Repository-side reading (not in the shipped README, #1603)
+
+- [First menu screen](../../../docs/guides/first-menu-screen.md); visual rules [DESIGN.md](../../../DESIGN.md).
+- Components that apply a choice to reversible work, recorded judgment or irreversible work follow the [decision rules](docs/decision-rules.md) (ADR-0174).

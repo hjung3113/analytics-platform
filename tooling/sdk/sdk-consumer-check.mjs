@@ -15,9 +15,10 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releasePackages } from './sdk-exports.mjs';
+import { SDK_PACKAGES, releasePackages } from './sdk-exports.mjs';
 import { hasCssSelector, selectCssProbes } from './sdk-css-probes.mjs';
 import { readAutoAnimatePatch, readWorkspaceBlock } from './sdk-pnpm-config.mjs';
+import { assertReadme } from './sdk-pack.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const KIT_FIXTURE = join(repoRoot, 'tooling', 'sdk', 'fixtures', 'out-of-repo-assembly', 'kit');
@@ -217,6 +218,15 @@ function writeProject(root, tarballDir, base, options = {}) {
   }
 }
 
+/** The five SDK packages install with a README that reads without the repository (#1603); unit 2 carries none. */
+export function assertSdkReadmes(root) {
+  for (const name of SDK_PACKAGES) {
+    const path = join(root, 'node_modules', '@ap', name, 'README.md');
+    if (!existsSync(path)) fail(`installed @ap/${name} has no README.md`);
+    assertReadme(`@ap/${name}`, readFileSync(path, 'utf8'));
+  }
+}
+
 /** One copy of react and of every @ap package, whichever package resolves it. */
 function assertSingleCopies(root) {
   // Node lookup from `dir` upward; package.json is not an exported subpath of the SDK packages, so walk node_modules by hand.
@@ -311,6 +321,7 @@ async function main() {
     runStep('write consumer project (kit fixture: Host assembly, public + in-house-role synthetic menus)', () => writeProject(root, tarballDir, base));
     await runStepAsync('pnpm install (nine tarballs over http://127.0.0.1, no @ap overrides, tiptap overrides, auto-animate patch)', () => runAsync('pnpm', ['install', '--no-frozen-lockfile'], root));
     runStep('single copy of react and @ap/* packages (nine release packages)', () => assertSingleCopies(root));
+    runStep('installed SDK packages carry a README that reads without the repository (five release packages)', () => assertSdkReadmes(root));
     runStep('browser tsc self-test: a Node-only declaration is rejected', () => assertBrowserCheckRejectsNode(root));
     runStep('tsc --noEmit (app source only, strict, Bundler, no @types/node)', () => run('pnpm', ['exec', 'tsc', '--noEmit', '-p', 'tsconfig.browser.json'], root));
     runStep("kit script 'check' (tsc vite config + tests, then vitest render of both roles)", () => run('pnpm', ['run', 'check'], root));
