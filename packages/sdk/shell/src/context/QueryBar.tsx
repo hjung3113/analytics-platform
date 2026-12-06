@@ -189,11 +189,13 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     setInvalidDates(period ? null : { source, dates: next });
     if (period) write(period);
   };
-  const cap = route!.menu.context;
+  // GlobalContextBar mounts the bar only for a route whose query mode is `apply`.
+  if (route === null) throw new Error('QueryBar is drawn only on a menu route');
+  const cap = route.menu.context;
   // A chosen custom group the query will refuse (ADR-0164): resolved here, where it outlives the folding editor, and said with the other reasons before Apply.
   const groups = useCustomGroupOptions({ scopeId: g.scopeId, selectedGroupIds: g.condition?.[CUSTOM_GROUP_AXIS] ?? NO_GROUPS, canEditCondition: cap.condition === 'apply' });
   const reasons = missing.map(item => ({ key: item.key, reason: item.key === 'customGroupMembershipBasis' ? m('customGroupCurrentOnly') : queryMissingSentence(lang, item.label) }));
-  if (route!.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m('queryScopeRequired') });
+  if (route.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m('queryScopeRequired') });
   if (applying || pendingDefault) reasons.push({ key: 'commit', reason: m('queryApplying') });
   const periodInputInvalid = invalidDates?.source === source;
   if (periodInputInvalid) reasons.push({ key: 'period-input', reason: m('queryInvalidPeriodInput') });
@@ -208,7 +210,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const changes = new Set(dirty.map(key => key === 'from' || key === 'to' ? 'time' : key)).size;
   const notApplied = global.from === null && g.from !== null;
   const editing = dirty.length > 0 || notApplied;
-  const querySpec = route!.menu.query;
+  const querySpec = route.menu.query;
   const targetRequired = querySpec?.mode === 'apply'
     && querySpec.required?.anyContext?.some(key => TARGET_KEYS.some(target => target === key));
   const conditionEditorKeys = pendingDefault ? [] : [

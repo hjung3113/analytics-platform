@@ -240,9 +240,10 @@ export function normalizeBoard(board: Board): Board | null {
 export function restoreSheet(board: Board, removed: RemovedSheet): Board | null {
   if (board.sheets.some(s => s.id === removed.sheet.id)) return null;
   let sheets = board.sheets;
-  if (removed.replacement !== null) {
-    const blank = sheets.find(s => s.id === removed.replacement!.id);
-    if (!blank || !sameSheet(blank, removed.replacement)) return null;
+  const { replacement } = removed;
+  if (replacement !== null) {
+    const blank = sheets.find(s => s.id === replacement.id);
+    if (!blank || !sameSheet(blank, replacement)) return null;
     sheets = sheets.filter(s => s !== blank);
   }
   if (sheets.length >= MAX_SHEETS) return null;

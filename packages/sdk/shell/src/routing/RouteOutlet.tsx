@@ -180,8 +180,9 @@ function MenuPermissionCard({ heading, state }: { heading: string; state: Access
 function ContractErrorView() {
   const { contractError, resetContext, url } = useHostPlatform();
   const { t, lang } = useI18n();
+  if (contractError === null) throw new Error('ContractErrorView is shown only while a contract error is set');
   return <KernelStatePage title={t('contractError')}><StateMessage tone="danger" icon={<Link2Off className="size-4" aria-hidden />} title={t('contractError')}
-    body={<><p>{contractErrorSentence(lang, contractError!)}</p><p className="t-mono mt-2 break-all">{url}</p></>}
+    body={<><p>{contractErrorSentence(lang, contractError)}</p><p className="t-mono mt-2 break-all">{url}</p></>}
     action={<Button size="sm" variant="secondary" onClick={event => { focusPageFallback(event.currentTarget); resetContext(); }}>{t('resetContext')}</Button>} /></KernelStatePage>;
 }
 
@@ -190,7 +191,8 @@ function PlannedPage() {
   const { route, registry, canOpen, linkTo } = useHostPlatform();
   const { tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const menu = route!.menu;
+  if (route === null) throw new Error('PlannedPage is shown only on a route');
+  const menu = route.menu;
   const space = registry.spaceOf(menu);
   const siblings = registry.menus.filter(candidate =>
     (candidate.group === menu.group || (space !== null && registry.spaceOf(candidate) === space))

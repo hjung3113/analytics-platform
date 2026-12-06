@@ -17,7 +17,7 @@ import {
   BOARD_LAYOUTS, canCollapse, defaultArrangement, getArrangement, setArrangement, addPane, addPaneInGroup, addSheet, applyPaneEdits, closePane, droppedPaneCount, editPane, goBackPane, indexOfPane, layoutOf, layoutShape, moveSheet, previousAt, removeSheet, renameSheet,
   resetTree, restoreClosedPane, restoreLayout, restorePane, restoreSheet, revertPaneEdits, samePane, screens, selectedIndex, selectPane, selectPaneActive, setLayout, setPane, type Board, type BoardLayout, type LayoutChange, type PaneEdit,
 } from './boardModel';
-import { MAX_PANES, MAX_TABS } from './boardTypes';
+import { MAX_PANES, MAX_TABS, type PaneSlot } from './boardTypes';
 import { readLayoutEngine } from './layoutEngine';
 import { boardWithSuccessors, canMountPaneScreen } from './boardMenus';
 import { applyContextToSheet, copyContextToSheet, defaultQuery, firstEmptyPane, paneGlobal, paneNumbers, paneSignals, replacementScreen, type ReadPaneCopySource } from './paneActions';
@@ -295,12 +295,12 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
       if (!live || !source || !from || readPaneSource(live, source) === null) return b;
       let to = firstEmptyPane(live);
       let next = b;
-      let slot = live.panes[to];
+      let slot: PaneSlot | undefined = live.panes[to];
       if (to === -1 && dock && live.panes.length < MAX_TABS) {
         next = addPane(b, sheetId, false);
         if (next === b) return b;
         to = live.panes.length;
-        slot = next.sheets.find(s => s.id === sheetId)!.panes[to];
+        slot = next.sheets.find(s => s.id === sheetId)?.panes[to];
       }
       if (!slot) return b;
       made.grew = next !== b;
@@ -515,7 +515,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     const previous = focusPresentation.current;
     const stackingRestore = stacked && previous?.owner === owner && previous.trigger === lastGridFocus.current
       && document.activeElement === document.body;
-    const index = maximized ?? (previous?.identity === identity || stackingRestore ? previous!.index : null);
+    const index = maximized ?? (previous !== null && (previous.identity === identity || stackingRestore) ? previous.index : null);
     if (index !== null) {
       const trigger = grid.current?.querySelector<HTMLElement>(`[data-pane-index="${index}"] [data-pane-maximize]`);
       if (trigger && !trigger.closest('[inert], [hidden]')) trigger.focus({ preventScroll: true });

@@ -67,6 +67,8 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
   const sheetId = sheet.id;
   const selected = selectedIndex(sheet);
   const numberOf = (paneId: string) => indexOfPane(sheet, paneId) + 1;
+  /** Pane number of a separator side (the last row separator has no panes after it). */
+  const side = (paneIds: readonly string[]) => { const first = paneIds[0]; return first === undefined ? 0 : numberOf(first); };
   const nameOf = (screen: PaneScreen | null): string | null => {
     if (screen === null) return null;
     const menu = registry.menus.find(m => m.id === screen.menuId);
@@ -169,13 +171,14 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
       return <DockMenuItem onSelect={() => { afterMenuClose.current = () => { focusSoon(() => toggleOfPane(paneId)); }; onMaximizedChange(null); }}>{text.restoreSize}</DockMenuItem>;
     }
     const move = (build: Parameters<typeof command>[0]) => { afterMenuClose.current = () => { focusTabSoon(paneId); }; command(build); };
+    const split = menu.split;
     return <>
       <DockMenuItem onSelect={() => onMaximizedChange(paneId)}>{text.maximizePane(n)}</DockMenuItem>
-      {menu.split !== null && <>
+      {split !== null && <>
         <DockMenuSeparator />
         {/* A split makes a new display group; at `MAX_GROUPS` it is offered off, with the reason (the sheet's tab total is another limit). */}
-        <DockMenuItem disabled={groupsFull} aria-describedby={groupsFull ? groupLimitId : undefined} onSelect={() => { move(dock => movePanel(dock, paneId, { panelId: menu.split!, position: 'right' })); }}>{text.splitRight}</DockMenuItem>
-        <DockMenuItem disabled={groupsFull} aria-describedby={groupsFull ? groupLimitId : undefined} onSelect={() => { move(dock => movePanel(dock, paneId, { panelId: menu.split!, position: 'bottom' })); }}>{text.splitDown}</DockMenuItem>
+        <DockMenuItem disabled={groupsFull} aria-describedby={groupsFull ? groupLimitId : undefined} onSelect={() => { move(dock => movePanel(dock, paneId, { panelId: split, position: 'right' })); }}>{text.splitRight}</DockMenuItem>
+        <DockMenuItem disabled={groupsFull} aria-describedby={groupsFull ? groupLimitId : undefined} onSelect={() => { move(dock => movePanel(dock, paneId, { panelId: split, position: 'bottom' })); }}>{text.splitDown}</DockMenuItem>
         {groupsFull && <div id={groupLimitId} role="note" className="px-2 py-1 text-tiny text-text-muted">{text.groupLimit}</div>}
       </>}
       {menu.moves.length > 0 && <DockMenuSeparator />}
@@ -244,7 +247,7 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
       renderGroupTabsEnd={group => <Button type="button" variant="ghost" size="icon-sm" data-group-add={group.panels.join(' ')} aria-label={text.addInGroup} title={text.addInGroup}
         aria-describedby={groupAddOff ? GROUP_ADD_OFF : undefined} onClick={event => { onAddInGroup(group.active, event.currentTarget); }}><Plus className="size-3.5" aria-hidden /></Button>}
       renderGroupActions={(group, { stripWidth }) => <HeadSlot key={group.active} paneId={group.active} stripWidth={stripWidth} tabs={group.panels.length} setHead={setHead} />}
-      separatorLabel={info => (info.dir === 'row' ? text.columnSizeBetween : text.rowSize)(numberOf(info.before[0]!), numberOf(info.after[0]!))}
+      separatorLabel={info => (info.dir === 'row' ? text.columnSizeBetween : text.rowSize)(side(info.before), side(info.after))}
       currentPanelId={sheet.selectedPaneId} tabA11y={tabA11y}
       canDropAt={({ panelId, position }) => !splitExceedsCap(tree, panelId, position)}
       minPanelSize={MIN_PANEL_SIZE} stackBelow={STACK_BELOW} mergeChartHead />

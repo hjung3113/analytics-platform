@@ -13,7 +13,11 @@ export const legacySheet = (id: string, over: Partial<SheetV1> = {}): SheetV1 =>
 export const legacyBoard = (sheets: SheetV1[], active = sheets[0].id): BoardV1 => ({ v: 1, activeSheetId: active, sheets });
 
 /** The V2 board a V1 description migrates to. */
-export const v2Board = (board: BoardV1): Board => migrateV1(board)!;
+export const v2Board = (board: BoardV1): Board => {
+  const migrated = migrateV1(board);
+  if (migrated === null) throw new Error('fixture: a V1 board description always migrates');
+  return migrated;
+};
 /** One V2 sheet from a V1 sheet description. */
 export const v2Sheet = (id: string, over: Partial<SheetV1> = {}): Sheet => v2Board(legacyBoard([legacySheet(id, over)])).sheets[0];
 
@@ -32,6 +36,7 @@ export const seedLegacy = (board: unknown) => { dropIdleBoardSessionsForTests();
 /** The board as stored now, as V1 terms: the V2 value if the screen wrote one, else the migrated V1 value. The raw selection is kept (a load resets it to pane 1). */
 export function storedLegacy(): BoardV1 {
   const v2 = localStorage.getItem(V2_KEY);
-  const board = v2 !== null ? parseBoardV2(JSON.parse(v2)) : migrateV1(JSON.parse(localStorage.getItem(V1_KEY)!));
-  return toLegacy(board!);
+  const board = v2 !== null ? parseBoardV2(JSON.parse(v2)) : migrateV1(JSON.parse(localStorage.getItem(V1_KEY) ?? 'null'));
+  if (board === null) throw new Error('fixture: the stored board is a V1 or V2 value that parses');
+  return toLegacy(board);
 }

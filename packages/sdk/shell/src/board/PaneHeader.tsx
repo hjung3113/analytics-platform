@@ -99,7 +99,8 @@ export function tabRoom(floors: readonly TabFloor[], width: number, count: numbe
   let left = count;
   let used = 0;
   for (let i = floors.length - 1; i >= 0; i--) {
-    const tab = floors[i]!;
+    const tab = floors[i];
+    if (tab === undefined) continue;
     if (!tab.active && left > 0) { left--; used += tab.badge; } else used += tab.full;
   }
   return width - used;
@@ -121,7 +122,8 @@ export function markCompactTabs(strip: HTMLElement | null, count: number) {
   let left = count;
   const tabs = dockTabElements(strip);
   for (let i = tabs.length - 1; i >= 0; i--) {
-    const tab = tabs[i]!;
+    const tab = tabs[i];
+    if (tab === undefined) continue;
     const mark = !isActiveDockTab(tab) && left > 0;
     if (mark) left--;
     tab.toggleAttribute(COMPACT_TAB, mark);
@@ -439,12 +441,12 @@ function WorkspaceCommandItems({ commands, label, id }: { commands: readonly Wor
     {groupLabel(label)}
     {radioGroups.map((group, at) => {
       // A group the workspace names (its `groupLabel`) gets a visible label of its own; the first, unnamed one sits under `화면 배치`.
-      const named = group[0]!.groupLabel;
+      const named = group[0]?.groupLabel;
       // Every command off at a narrow width: the reason (§12.8) is drawn once under the group.
       const offReason = group.every(command => command.disabled) ? group.find(command => command.description)?.description : undefined;
       const labelledBy = named ? `${id}-group-${at}` : undefined;
       const describedBy = offReason ? `${id}-group-${at}-reason` : undefined;
-      return <Fragment key={group[0]!.group ?? 'preset'}>
+      return <Fragment key={group[0]?.group ?? 'preset'}>
         {at > 0 && <DockMenuSeparator />}
         {named && groupLabel(named, labelledBy)}
         {inline
