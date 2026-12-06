@@ -33,7 +33,7 @@
     "@ap/ui": "workspace:*",
     "@ap/feature-screens": "workspace:*",
     "@tanstack/react-query": "5.62.7",
-    "lucide-react": "^1.82.0"
+    "lucide-react": "^1.87.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",
@@ -46,7 +46,7 @@
     "@types/node": "^26.6.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "eslint": "^10.15.0",
+    "eslint": "^10.16.0",
     "jsdom": "^26.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
