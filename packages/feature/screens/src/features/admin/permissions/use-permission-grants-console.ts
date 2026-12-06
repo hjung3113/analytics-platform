@@ -1,0 +1,192 @@
+import {
+  canReadAdminLists,
+  readAdminList,
+  useWorkspaceAdmin,
+  writeAdminList,
+} from '../../../lib/api/admin-read-denial';
+import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
+import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
+import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import * as React from 'react';
+
+import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
+import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
+import {
+  type PermissionGrantTab,
+  validatePermissionGrantsSearch,
+} from './permission-grants-search.js';
+import {
+  carryReturnedGrant,
+  dropReturnedGrant,
+  permissionDeniesListKey,
+  permissionGrantsListKey,
+  permissionGrantsListQuery,
+} from './useRevokePermission.js';
+
+export type ActivePermission =
+  | { kind: 'grants'; item: PermissionGrantAdminItem }
+  | { kind: 'denies'; item: PermissionDenyAdminItem };
+
+const GRANTS_PATH = '/admin/permissions/grants';
+
+/**
+ * `autoSelect` (default `true`) keeps the standalone rule: the first item of a tab is selected on that tab's first
+ * reconcile and on a tab change. The platform bridge passes `false`: selection comes from the URL only, a stale one is
+ * still dropped.
+ */
+export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?: boolean } = {}): {
+  grants: PermissionGrantAdminItem[];
+  denies: PermissionDenyAdminItem[];
+  visiblePermissions: ActivePermission[];
+  activeTab: PermissionGrantTab;
+  selected: ActivePermission | null;
+  selectedId: string | null;
+  actorNames: Record<string, string>;
+  managedSystemNames: Record<string, string>;
+  cacheReturnedGrant: (item: PermissionGrantAdminItem) => void;
+  discardReturnedGrant: (id: string) => void;
+  handleCreatedGrant: (id: string) => void;
+  admin: ReturnType<typeof useWorkspaceAdmin>;
+  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
+  grantCountKnown: boolean;
+  denyCountKnown: boolean;
+  handleTabChange: (next: PermissionGrantTab) => void;
+  handleSelect: (id: string) => void;
+  handleClose: () => void;
+} {
+  const { search, write } = useHostSearchWriter(GRANTS_PATH, validatePermissionGrantsSearch);
+  const queryClient = useQueryClient();
+  const grantsQuery = useQuery(permissionGrantsListQuery(queryClient));
+  const deniesQuery = useQuery({
+    queryKey: permissionDeniesListKey,
+    queryFn: ({ signal }) =>
+      readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, () =>
+        fetchPermissionDenies(signal),
+      { signal }),
+    retry: false,
+  });
+  const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
+  const actorNames = Object.fromEntries(
+    (actors.actors ?? []).map((actor) => [actor.id, actor.display_name]),
+  );
+  const managedSystemsQuery = useQuery({ ...managedSystemsCatalogQuery(), retry: false });
+  const managedSystemNames = Object.fromEntries(
+    (managedSystemsQuery.data?.items ?? []).map((managedSystem) => [
+      managedSystem.id,
+      managedSystem.name,
+    ]),
+  );
+
+  const admin = useWorkspaceAdmin();
+  const activeTab: PermissionGrantTab = search.tab ?? 'grants';
+  const selectedId = search.selected ?? null;
+  const activeQuery = activeTab === 'grants' ? grantsQuery : deniesQuery;
+  const grants = admin.allowed ? (grantsQuery.data ?? []) : [];
+  const denies = admin.allowed ? (deniesQuery.data ?? []) : [];
+  const visiblePermissions: ActivePermission[] =
+    activeTab === 'grants'
+      ? grants.map((item) => ({ kind: 'grants', item }))
+      : denies.map((item) => ({ kind: 'denies', item }));
+  const selected = visiblePermissions.find(({ item }) => item.id === selectedId) ?? null;
+  const initializedTabs = React.useRef(new Set<PermissionGrantTab>());
+
+  function cacheReturnedGrant(item: PermissionGrantAdminItem): void {
+    // A grant that settles after a denied read must not repopulate the list before an authorized read.
+    if (!canReadAdminLists(queryClient)) return;
+    carryReturnedGrant(queryClient, item);
+    writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) => [
+      item,
+      ...(current ?? []).filter((grant) => grant.id !== item.id),
+    ]);
+  }
+
+  function discardReturnedGrant(id: string): void {
+    dropReturnedGrant(queryClient, id);
+    writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) =>
+      current?.filter((grant) => grant.id !== id),
+    );
+  }
+
+  function handleTabChange(next: PermissionGrantTab): void {
+    const nextVisible = next === 'grants' ? grants : denies;
+    const selectionIsVisible =
+      selectedId !== null && nextVisible.some((permission) => permission.id === selectedId);
+    const nextSelectedId = selectionIsVisible
+      ? selectedId
+      : autoSelect
+        ? (nextVisible[0]?.id ?? null)
+        : null;
+    write((prev) => {
+      const { tab: _tab, selected: _selected, ...rest } = prev;
+      return {
+        ...rest,
+        ...(next === 'denies' ? { tab: 'denies' as const } : {}),
+        ...(nextSelectedId !== null ? { selected: nextSelectedId } : {}),
+      };
+    });
+  }
+
+  function handleSelect(id: string): void {
+    write((prev) => ({ ...prev, selected: id }));
+  }
+
+  function handleCreatedGrant(id: string): void {
+    if (!canReadAdminLists(queryClient)) return;
+    initializedTabs.current.add('grants');
+    write((prev) => {
+      const { tab: _tab, selected: _selected, ...rest } = prev;
+      return { ...rest, selected: id };
+    });
+  }
+
+  function handleClose(): void {
+    write(({ selected: _selected, ...rest }) => rest);
+  }
+
+  React.useEffect(() => {
+    if (!activeQuery.isSuccess || !admin.allowed) return;
+
+    const isFirstTabReconcile = !initializedTabs.current.has(activeTab);
+    if (selectedId !== null && !visiblePermissions.some(({ item }) => item.id === selectedId)) {
+      const fallbackId =
+        autoSelect && isFirstTabReconcile ? (visiblePermissions[0]?.item.id ?? null) : null;
+      initializedTabs.current.add(activeTab);
+      write(
+        ({ selected: _selected, ...rest }) =>
+          fallbackId === null ? rest : { ...rest, selected: fallbackId },
+        { replace: true },
+      );
+      return;
+    }
+
+    if (isFirstTabReconcile) {
+      initializedTabs.current.add(activeTab);
+      const firstVisibleId = visiblePermissions[0]?.item.id;
+      if (autoSelect && selectedId === null && firstVisibleId !== undefined) {
+        write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
+      }
+    }
+  }, [activeQuery.isSuccess, activeTab, autoSelect, admin.allowed, selectedId, visiblePermissions, write]);
+
+  return {
+    grants,
+    denies,
+    visiblePermissions,
+    activeTab,
+    selected,
+    selectedId,
+    actorNames,
+    managedSystemNames,
+    cacheReturnedGrant,
+    discardReturnedGrant,
+    handleCreatedGrant,
+    admin,
+    listQuery: activeQuery,
+    grantCountKnown: admin.allowed && grantsQuery.isSuccess,
+    denyCountKnown: admin.allowed && deniesQuery.isSuccess,
+    handleTabChange,
+    handleSelect,
+    handleClose,
+  };
+}

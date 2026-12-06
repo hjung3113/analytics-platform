@@ -1,0 +1,24 @@
+{
+  "name": "@ap/platform-e2e",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "ap-tsc --noEmit",
+    "e2e": "playwright test",
+    "e2e:base-path": "playwright test --config playwright.base-path.config.ts",
+    "e2e:real": "rc=0; playwright test --config playwright.real.config.ts || rc=1; playwright test --config playwright.real-down.config.ts || rc=1; exit $rc",
+    "e2e:merge": "playwright merge-reports --config playwright.merge.config.ts ./blob-report",
+    "e2e:install": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@ap/eslint-config": "workspace:*",
+    "@ap/platform-web": "workspace:*",
+    "@ap/tsconfig": "workspace:*",
+    "@playwright/test": "1.65.1",
+    "@types/node": "^26.6.3",
+    "eslint": "^10.15.0",
+    "typescript": "^5.9.3"
+  }
+}

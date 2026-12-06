@@ -1,0 +1,5 @@
+{
+  "extends": "@ap/tsconfig/base.json",
+  "compilerOptions": { "types": ["node"], "paths": { "@/*": ["../../packages/feature/screens/src/*"] } },
+  "include": ["src"]
+}

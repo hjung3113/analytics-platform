@@ -1,0 +1,458 @@
+// /admin/managed-systems route tests (issue #87 registry rebuild).
+// Verifies admin sees the registry + header actions, non-admin sees the
+// PermissionGate fallback, the registry renders rows with owner chips +
+// analytics-area pills, the requests panel shows the live count, and the
+// register dialog surfaces backend envelopes.
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+
+import { readAdminList } from '../../../lib/api/admin-read-denial';
+import { ApiError } from '../../../lib/api/types';
+import { useManagedSystemsRequestsCount } from '../../../features/admin/managed-systems/useManagedSystemsRegistry';
+import { type HostSeam, HostSeamProvider } from '../../../lib/host/host-seam';
+import { ManagedSystemsAdminPage } from '../screens';
+import { tanstackHost } from '../../host-adapters/lib/host/tanstack-host';
+import { WORKSPACE_ADMIN_CHECK_KEY } from '../../workspace-admin';
+
+function buildHarness({ initialPath }: { initialPath: string }) {
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/admin/managed-systems',
+    component: ManagedSystemsAdminPage,
+  });
+  // Stub target for the review-console link.
+  const reqRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/admin/permissions/requests',
+    component: () => <div>requests console</div>,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute, reqRoute]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+  });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return { router, qc };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function holdResponse() {
+  let release!: () => void;
+  const promise = new Promise<void>(resolve => { release = resolve; });
+  return { promise, release };
+}
+
+interface FetchCase {
+  permissionState: 'approved' | 'request_access' | 'blocked_non_requestable';
+  managedSystems: Array<Record<string, unknown>>;
+  analyticsAreas?: Array<Record<string, unknown>>;
+  resolve?: { actors: unknown[]; teams: unknown[] };
+  requestsCount?: number;
+  createResponse?: { status: number; body: unknown };
+  requests?: string[];
+}
+
+function installFetch(c: FetchCase) {
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    c.requests?.push(url);
+    if (url.includes('/me/permissions/check')) {
+      return jsonResponse({
+        state: c.permissionState,
+        decision: {
+          allow: c.permissionState === 'approved',
+          reason: c.permissionState === 'approved' ? undefined : 'no_grant',
+          via: c.permissionState === 'approved' ? 'role' : undefined,
+          requestable: c.permissionState === 'request_access' ? [{ workspace_id: 'ws' }] : null,
+        },
+      });
+    }
+    if (url.includes('/actors/resolve')) {
+      return jsonResponse(c.resolve ?? { actors: [], teams: [] });
+    }
+    if (url.includes('/analytics-areas')) {
+      return jsonResponse({
+        items: c.analyticsAreas ?? [],
+        total: (c.analyticsAreas ?? []).length,
+      });
+    }
+    if (url.endsWith('/permissions/requests') && (!init?.method || init.method === 'GET')) {
+      return jsonResponse({ requests: [], count: c.requestsCount ?? 0 });
+    }
+    if (url.endsWith('/managed-systems/default-diagnostics')) {
+      return jsonResponse({ items: [] });
+    }
+    if (url.includes('/managed-systems/default-candidates')) {
+      return jsonResponse({ owners: [], reviewers: [] });
+    }
+    if (url.includes('/managed-systems') && init?.method === 'POST') {
+      const r = c.createResponse ?? { status: 201, body: c.managedSystems[0] };
+      return jsonResponse(r.body, r.status);
+    }
+    if (url.includes('/managed-systems')) {
+      const items =
+        new URL(url, 'http://localhost').searchParams.get('include_archived') === 'true'
+          ? c.managedSystems
+          : c.managedSystems.filter((system) => system.archived_at === null);
+      return jsonResponse({ items, total: items.length });
+    }
+    return new Response('not mocked', { status: 500 });
+  }) as typeof globalThis.fetch;
+}
+
+const TABLEAU = {
+  id: 'ms-1',
+  workspace_id: 'ws',
+  slug: 'tableau',
+  name: 'Tableau',
+  external_key: null,
+  default_owner_actor_id: 'actor-1',
+  default_owner_team_id: null,
+  archived_at: null,
+  archived_by_actor_id: null,
+  created_at: '2026-05-17T00:00:00Z',
+  updated_at: '2026-05-17T00:00:00Z',
+};
+const ARCHIVED_LOOKER = {
+  ...TABLEAU,
+  id: 'ms-archived',
+  slug: 'looker',
+  name: 'Looker',
+  archived_at: '2026-06-01T00:00:00Z',
+};
+
+describe('/admin/managed-systems route', () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  function renderRoute(host?: HostSeam) {
+    const { router, qc } = buildHarness({ initialPath: '/admin/managed-systems' });
+    return render(
+      <QueryClientProvider client={qc}>
+        {host ? (
+          <HostSeamProvider value={host}>
+            <RouterProvider router={router} />
+          </HostSeamProvider>
+        ) : (
+          <RouterProvider router={router} />
+        )}
+      </QueryClientProvider>,
+    );
+  }
+
+  test('bounds count recovery when the gate reopens after a persistent count refusal', async () => {
+    installFetch({ permissionState: 'approved', managedSystems: [TABLEAU] });
+    const fetchRegistry = globalThis.fetch;
+    const approval = { state: 'approved', decision: { allow: true } };
+    const firstRecheck = holdResponse();
+    const secondRecheck = holdResponse();
+    const unexpectedRead = holdResponse();
+    const rechecks = [firstRecheck, secondRecheck];
+    let countReads = 0;
+    let pointChecks = 0;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/me/permissions/check')) {
+        if (pointChecks++ > 0) {
+          await rechecks.shift()?.promise;
+        }
+        return jsonResponse(approval);
+      }
+      if (url.endsWith('/permissions/requests')) {
+        countReads += 1;
+        if (countReads > 2) await unexpectedRead.promise;
+        return jsonResponse({ code: 'permission.denied', message: 'denied' }, 403);
+      }
+      return fetchRegistry(input, init);
+    };
+    const { unmount } = renderRoute();
+    try {
+      await waitFor(() => {
+        expect(pointChecks).toBe(2);
+        expect(screen.queryByRole('heading', { name: '레지스트리' })).not.toBeInTheDocument();
+      });
+      await act(async () => firstRecheck.release());
+      await waitFor(() => {
+        expect(pointChecks).toBe(3);
+        expect(screen.queryByRole('heading', { name: '레지스트리' })).not.toBeInTheDocument();
+      });
+      await act(async () => secondRecheck.release());
+      await waitFor(() => {
+        expect(screen.getByTestId('managed-systems-registry')).toBeInTheDocument();
+        expect(countReads).toBe(2);
+        expect(pointChecks).toBe(3);
+      });
+      expect(screen.queryByTestId('ms-requests-count')).not.toBeInTheDocument();
+    } finally {
+      unmount();
+      await act(async () => {
+        firstRecheck.release();
+        secondRecheck.release();
+        unexpectedRead.release();
+      });
+    }
+  });
+
+  test('cancels an admin-only diagnostics read on confirmed loss so its late answer never reaches reapproval', async () => {
+    const system = { ...TABLEAU, id: '00000000-0000-4000-8000-0000000000a1' };
+    installFetch({ permissionState: 'approved', managedSystems: [system] });
+    const fetchRegistry = globalThis.fetch;
+    const staleWarning = {
+      managed_system_id: system.id,
+      workflow: 'voc',
+      responsibility: 'owner',
+      rule: 'managed_system_owner',
+      category: 'missing',
+      origin: 'configuration',
+      count: 1,
+      last_failed_at: null,
+    };
+    const lateAnswer = holdResponse();
+    const freshAnswer = holdResponse();
+    const diagnosticsSignals: Array<AbortSignal | undefined> = [];
+    let allow = true;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/me/permissions/check')) {
+        return jsonResponse(allow
+          ? { state: 'approved', decision: { allow: true } }
+          : { state: 'blocked_non_requestable', decision: { allow: false, reason: 'no_grant' } });
+      }
+      if (url.endsWith('/managed-systems/default-diagnostics')) {
+        diagnosticsSignals.push(init?.signal ?? undefined);
+        const first = diagnosticsSignals.length === 1;
+        await (first ? lateAnswer : freshAnswer).promise;
+        return jsonResponse({ items: first ? [staleWarning] : [] });
+      }
+      return fetchRegistry(input, init);
+    };
+    const { router, qc } = buildHarness({ initialPath: '/admin/managed-systems' });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    try {
+      await waitFor(() => {
+        expect(screen.getByTestId('managed-systems-registry')).toBeInTheDocument();
+        expect(diagnosticsSignals).toHaveLength(1);
+      });
+
+      allow = false;
+      await act(async () => {
+        await expect(readAdminList(qc, ['permission-grants', 'admin'], () =>
+          Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
+        )).rejects.toBeInstanceOf(ApiError);
+      });
+      await waitFor(() => expect(screen.queryByTestId('managed-systems-registry')).not.toBeInTheDocument());
+      expect(diagnosticsSignals[0]?.aborted).toBe(true);
+
+      await act(async () => lateAnswer.release());
+      await waitFor(() =>
+        expect(qc.getQueryState(['managed-system-default-diagnostics'])?.fetchStatus ?? 'idle').toBe('idle'));
+      expect(qc.getQueryData(['managed-system-default-diagnostics'])).toBeUndefined();
+
+      allow = true;
+      await act(async () => {
+        await qc.invalidateQueries({ queryKey: WORKSPACE_ADMIN_CHECK_KEY });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('managed-systems-registry')).toBeInTheDocument();
+        expect(diagnosticsSignals).toHaveLength(2);
+      });
+      expect(screen.queryByRole('button', { name: 'Tableau 설정 열기' })).not.toBeInTheDocument();
+    } finally {
+      unmount();
+      await act(async () => {
+        lateAnswer.release();
+        freshAnswer.release();
+      });
+    }
+  });
+
+  test('hides a cached registry count after another admin list returns 403 and the permission check denies access', async () => {
+    const response: FetchCase = { permissionState: 'approved', managedSystems: [TABLEAU], requestsCount: 3 };
+    installFetch(response);
+    const client = new QueryClient();
+    await client.fetchQuery({
+      queryKey: WORKSPACE_ADMIN_CHECK_KEY,
+      queryFn: async () => ({ state: response.permissionState, decision: { allow: response.permissionState === 'approved' } }),
+    });
+    const { result } = renderHook(() => useManagedSystemsRequestsCount(), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(result.current).toBe(3));
+
+    response.permissionState = 'blocked_non_requestable';
+    await act(async () => {
+      await expect(readAdminList(client, ['permission-grants', 'admin'], () =>
+        Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' })),
+      )).rejects.toBeInstanceOf(ApiError);
+    });
+    await waitFor(() => expect(result.current).toBeUndefined());
+  });
+
+  test('admin sees the registry, owner chip, area pill, and requests count', async () => {
+    installFetch({
+      permissionState: 'approved',
+      managedSystems: [TABLEAU],
+      analyticsAreas: [
+        {
+          id: 'aa-1',
+          workspace_id: 'ws',
+          managed_system_id: 'ms-1',
+          slug: 'revenue',
+          name: 'Revenue',
+          owner_team_id: null,
+          archived_at: null,
+          archived_by_actor_id: null,
+          created_at: '2026-05-17T00:00:00Z',
+          updated_at: '2026-05-17T00:00:00Z',
+        },
+      ],
+      resolve: { actors: [{ id: 'actor-1', display_name: '김지원', email: 'k@x.com' }], teams: [] },
+      requestsCount: 3,
+    });
+    renderRoute();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('managed-systems-registry')).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(
+        '시스템은 권한과 집계의 기준 단위입니다. 기본 담당자·검토자, 분석 영역 매핑, 활성 상태를 관리합니다.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByTestId('managed-system-row-tableau')).toBeInTheDocument();
+    expect(screen.getByText('managed-system/tableau')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('김지원')).toBeInTheDocument());
+    expect(screen.getByText('Revenue')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-requests-count')).toHaveTextContent('결정 대기 중인 요청 3건'),
+    );
+    const reviewConsoleLinks = screen
+      .getAllByRole('link')
+      .filter((link) => link.getAttribute('href') === '/admin/permissions/requests');
+    expect(reviewConsoleLinks).toHaveLength(1);
+    expect(reviewConsoleLinks[0]).toHaveTextContent('검토 콘솔 열기');
+    expect(screen.getByTestId('ms-register-button')).toBeInTheDocument();
+  });
+
+  test.each([
+    { label: 'mapped host route', available: true, visible: true },
+    { label: 'unmapped host route', available: false, visible: false },
+  ])(
+    'uses the host link only when the review route is available ($label)',
+    async ({ available, visible }) => {
+      const canLink = vi.fn((_to: string) => available);
+      const host: HostSeam = {
+        ...tanstackHost,
+        canLink,
+        Link: ({ to, children, ...props }) => (
+          <a href={to} {...props}>
+            {children}
+          </a>
+        ),
+        notifyError: () => undefined,
+        notifySuccess: () => undefined,
+      };
+      installFetch({ permissionState: 'approved', managedSystems: [TABLEAU] });
+
+      renderRoute(host);
+
+      await waitFor(() =>
+        expect(screen.getByTestId('managed-systems-registry')).toBeInTheDocument(),
+      );
+      expect(canLink).toHaveBeenCalledWith('/admin/permissions/requests');
+      if (visible) {
+        expect(screen.getByTestId('ms-open-review-console')).toHaveAttribute(
+          'href',
+          '/admin/permissions/requests',
+        );
+      } else {
+        expect(screen.queryByTestId('ms-open-review-console')).not.toBeInTheDocument();
+      }
+    },
+  );
+
+  test('filters archived managed systems through the request and clears back to the active list', async () => {
+    const requests: string[] = [];
+    installFetch({
+      permissionState: 'approved',
+      managedSystems: [TABLEAU, ARCHIVED_LOOKER],
+      requests,
+    });
+    renderRoute();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('managed-system-row-tableau')).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId('managed-system-row-looker')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ms-filter-button'));
+    fireEvent.click(screen.getByTestId('ms-filter-include-archived'));
+
+    await waitFor(() => {
+      expect(requests).toContain('/managed-systems?include_archived=true');
+      expect(screen.getByTestId('managed-system-row-looker')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('ms-filter-include-archived'));
+    await waitFor(() => {
+      expect(requests.filter((url) => url === '/managed-systems').length).toBeGreaterThanOrEqual(2);
+      expect(screen.queryByTestId('managed-system-row-looker')).not.toBeInTheDocument();
+    });
+  });
+
+  test('non-admin sees the gate, no registry rendered', async () => {
+    installFetch({ permissionState: 'request_access', managedSystems: [] });
+    renderRoute();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '권한 요청' })).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('managed-systems-registry')).not.toBeInTheDocument();
+  });
+
+  test('register dialog surfaces the duplicate-slug envelope', async () => {
+    installFetch({
+      permissionState: 'approved',
+      managedSystems: [],
+      createResponse: {
+        status: 409,
+        body: { code: 'conflict.duplicate_slug', message: 'slug already in use' },
+      },
+    });
+    renderRoute();
+
+    await waitFor(() => expect(screen.getByTestId('ms-register-button')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ms-register-button'));
+    await waitFor(() =>
+      expect(screen.getByTestId('create-managed-system-form')).toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByTestId('create-slug'), { target: { value: 'tableau' } });
+    fireEvent.change(screen.getByTestId('create-name'), { target: { value: 'dup' } });
+    fireEvent.click(screen.getByTestId('create-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('create-error')).toHaveTextContent('이미 사용 중인 식별자입니다.');
+    });
+  });
+});

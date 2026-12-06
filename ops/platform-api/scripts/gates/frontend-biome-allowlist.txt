@@ -1,0 +1,68 @@
+# Exception list, grown only deliberately: add only documented, pre-existing diagnostic identities (one `<path> <category> -- <reason>` per line).
+# Added for the deep-link contract branch (#279 et al). Every identity below was
+# measured on develop with the gate's own invocation --
+#   pnpm exec biome check --reporter=json --max-diagnostics=500 <same file list>
+# -- and reproduced identically, counts included. Note that `biome check <file>`
+# in text mode under-reports (it omits the file-level `format` diagnostic), so
+# comparing with that command will wrongly look like the branch introduced them.
+# Added for the permission-state branch (#284 #283 #261). Each identity below was
+# measured on develop with the gate's own invocation over the same file list and
+# reproduced exactly. Every identity this branch actually introduced was fixed
+# rather than allowlisted.
+docs/design/history/feedbackops-prototype/screen-voc.jsx format -- pre-existing on develop; the prototype is a design reference, not shipped code
+docs/design/history/feedbackops-prototype/screen-voc.jsx lint/a11y/useButtonType -- pre-existing on develop (10x, unchanged); prototype reference, not shipped code
+docs/design/history/feedbackops-prototype/screen-voc.jsx lint/a11y/useKeyWithClickEvents -- pre-existing on develop (2x, unchanged); prototype reference, not shipped code
+docs/design/history/feedbackops-prototype/screen-voc.jsx lint/correctness/noUnusedVariables -- pre-existing on develop (2x, unchanged); prototype reference, not shipped code
+docs/design/history/feedbackops-prototype/screen-voc.jsx lint/security/noDangerouslySetInnerHtml -- pre-existing on develop (3x, unchanged); prototype reference, not shipped code
+docs/design/history/feedbackops-prototype/screen-voc-create.jsx format -- pre-existing on develop (1x, unchanged); the whole prototype predates biome formatting and this branch only rewrites one map callback
+docs/design/history/feedbackops-prototype/screen-voc-create.jsx lint/a11y/useButtonType -- pre-existing on develop (14x, unchanged; measured against `git show develop:` of the same file); the prototype's other buttons omit type=, and the button this branch adds does carry type="button"
+docs/design/history/feedbackops-prototype/screen-voc-create.jsx lint/a11y/noLabelWithoutControl -- pre-existing on develop (1x, unchanged); prototype form labels are not wired to controls
+docs/design/history/feedbackops-prototype/screen-voc-create.jsx lint/a11y/useKeyWithClickEvents -- pre-existing on develop (1x, unchanged); an unrelated clickable div in the same file
+docs/design/history/feedbackops-prototype/screen-voc-create.jsx lint/complexity/noForEach -- pre-existing on develop (1x, unchanged); the attachment accept/reject loop
+docs/design/history/feedbackops-prototype/screen-voc-create.jsx lint/correctness/noUnusedVariables -- pre-existing on develop (2x, unchanged)
+docs/design/history/feedbackops-prototype/shell.jsx format -- pre-existing on develop (1x, unchanged; measured against `git show develop:` of the same file)
+docs/design/history/feedbackops-prototype/shell.jsx lint/a11y/useButtonType -- pre-existing on develop (11x, unchanged); the avatar trigger this branch adds does carry type="button"
+docs/design/history/feedbackops-prototype/shell.jsx lint/complexity/useOptionalChain -- pre-existing on develop (1x, unchanged)
+docs/design/history/feedbackops-prototype/shell.jsx lint/suspicious/noArrayIndexKey -- pre-existing on develop (1x, unchanged)
+docs/design/history/feedbackops-prototype/affordances.jsx format -- pre-existing on develop (1x, unchanged)
+docs/design/history/feedbackops-prototype/affordances.jsx lint/a11y/useKeyWithClickEvents -- pre-existing on develop (8x, unchanged); the filter/sort popovers' div items predate this branch
+docs/design/history/feedbackops-prototype/affordances.jsx lint/a11y/useButtonType -- pre-existing on develop (4x, unchanged)
+docs/design/history/feedbackops-prototype/affordances.jsx lint/complexity/useOptionalChain -- pre-existing on develop (2x, unchanged)
+docs/design/history/feedbackops-prototype/affordances.jsx lint/correctness/noUnusedVariables -- pre-existing on develop (2x, unchanged)
+# Added for the re-triage deep-link branch (#383). Both files were already in
+# this state on develop; this branch adds a comment block plus one hook call to
+# TriageRoute.tsx and one new exported function to repo-read.ts, and touching a
+# file pulls its whole pre-existing diagnostic set into the gate's scope. Counts
+# were measured on develop 24c49c8 per file and reproduce exactly:
+# TriageRoute.tsx 6 = 6, repo-read.ts 17 = 17. This branch's own diagnostic
+# count on every file it touches is 0.
+# Added for wave2 (#473/#475/#478/#479/#485/#490/#492). Counts measured on
+# develop e57326b per file with the gate's own invocation, one file at a time
+# (biome check --reporter=json --max-diagnostics=500 <file>) and reproduce
+# exactly against this branch.
+# #513 touched these files. The identities below are whole-file format/import-order
+# or assertions whose blame is f1c06725 (2026-05-19), before this branch.
+# develop's dashboard/repo.ts is already unfixed under `biome check --stdin-file-path`.
+
+# #517 Phase 1 (test-support extraction / hook + import-path relocation) touched only
+# import lines or moved content verbatim in the files below; the diagnostics are on
+# untouched pre-existing content that the import-line change exposed to the changed-files
+# biome scope for the first time. Verified against origin/develop per-file diffs before
+# allowlisting; backend integration suite (183 files, real DB) and frontend suite (176
+# files) both green after this branch's safe `biome check --write` formatting pass.
+# #519 (VOC detail nav overflow + unified footer). Originally measured
+# with the gate's own --reporter=json --max-diagnostics=500 invocation against origin/develop's
+# real tracked file content (checked out in place, not a scratch copy elsewhere in the tree —
+# an untracked copy under a different filename silently under-reports lint diagnostics here).
+# NextActionFooter's useLiteralKeys is unchanged by later slices. The two DetailPanelSectionNav
+# noForEach lines were removed after forEach became for…of. useExhaustiveDependencies was
+# remeasured 2026-10-09 (6x): the firstSection reset effect (extra sectionKey),
+# updateAnchorScrollMargins (omits sections, extra sectionKey), and the IntersectionObserver
+# effect (omits sections — reported on sections.map and sections.length — and extra sectionKey).
+# #743 (Tailwind v4). The identity below was measured against the develop copy
+# (2026-10-03) with the gate's own invocation; the upgrade-tool commit f5f625b8
+# carried it and this branch only reverts one test title string in the file.
+# #743 (Tailwind v4). All three identities below measured identical on the
+# develop copy of the file (2026-10-03, gate's own invocation); this branch
+# only swaps the tailwindcss/resolveConfig import for a theme.css parse and
+# rewrites the preset-resolvability describe block.

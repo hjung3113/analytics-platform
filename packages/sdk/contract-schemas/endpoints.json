@@ -1,0 +1,2556 @@
+[
+  {
+    "id": "analytics.chartCatalog",
+    "menuId": "chart-catalog",
+    "paramKeys": [
+      "kind"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply"
+    },
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.cycle.dist",
+    "menuId": "cycle-time",
+    "paramKeys": [
+      "tableEquipment"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "lot": "apply",
+      "ppid": "apply",
+      "recipe": "apply",
+      "metric": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "roomNames"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 744
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.cycle.export",
+    "menuId": "cycle-time",
+    "paramKeys": [
+      "tail",
+      "granularity",
+      "bucket",
+      "bin",
+      "ids",
+      "sorting"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "lot": "apply",
+      "ppid": "apply",
+      "recipe": "apply",
+      "metric": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "roomNames"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 744,
+      "maxRows": 50000
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.cycle.kpi",
+    "menuId": "cycle-time",
+    "paramKeys": [],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "lot": "apply",
+      "ppid": "apply",
+      "recipe": "apply",
+      "metric": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "roomNames"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 744
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.cycle.slow",
+    "menuId": "cycle-time",
+    "paramKeys": [
+      "tail",
+      "granularity",
+      "bucket",
+      "bin",
+      "page",
+      "pageSize",
+      "sorting"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "lot": "apply",
+      "ppid": "apply",
+      "recipe": "apply",
+      "metric": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "roomNames"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 744
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.cycle.trend",
+    "menuId": "cycle-time",
+    "paramKeys": [
+      "granularity"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "lot": "apply",
+      "ppid": "apply",
+      "recipe": "apply",
+      "metric": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "roomNames"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 744
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.execution.occurrence",
+    "menuId": "execution-detail",
+    "paramKeys": [
+      "equipmentId",
+      "entityType",
+      "anchor",
+      "metricVersion"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {},
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "analytics.productivity.attention",
+    "menuId": "productivity-overview",
+    "paramKeys": [],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "ppid": "apply",
+      "recipe": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 2160
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.productivity.breakdown",
+    "menuId": "productivity-overview",
+    "paramKeys": [
+      "axis"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "ppid": "apply",
+      "recipe": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 2160
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.productivity.drill",
+    "menuId": "productivity-overview",
+    "paramKeys": [
+      "level",
+      "room",
+      "stgroup"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "ppid": "apply",
+      "recipe": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 2160
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.productivity.kpis",
+    "menuId": "productivity-overview",
+    "paramKeys": [],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "ppid": "apply",
+      "recipe": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage",
+      "time_domain"
+    ],
+    "limits": {
+      "maxHours": 2160
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "analytics.productivity.trend",
+    "menuId": "productivity-overview",
+    "paramKeys": [
+      "kpi",
+      "granularity"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "condition": "apply",
+      "selection": "apply",
+      "ppid": "apply",
+      "recipe": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 2160
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "clas.operationTime",
+    "menuId": "operation-time",
+    "paramKeys": [
+      "eqp",
+      "days"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply"
+    },
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "limits": {
+      "maxHours": 2160
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "configuration.detail",
+    "menuId": "configuration",
+    "paramKeys": [
+      "mode",
+      "ref",
+      "status",
+      "q",
+      "asOf",
+      "coreOnly",
+      "filters",
+      "levels",
+      "expanded",
+      "offset",
+      "limit",
+      "focus"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "configuration.export",
+    "menuId": "configuration",
+    "paramKeys": [
+      "mode",
+      "ref",
+      "status",
+      "q",
+      "asOf",
+      "coreOnly",
+      "filters",
+      "levels",
+      "expanded",
+      "offset",
+      "limit"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "limits": {
+      "maxRows": 10000
+    },
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "configuration.history",
+    "menuId": "configuration",
+    "paramKeys": [
+      "itemId",
+      "equipment"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "configuration.lending",
+    "menuId": "configuration",
+    "paramKeys": [
+      "itemId"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "configuration.pivot",
+    "menuId": "configuration",
+    "paramKeys": [
+      "mode",
+      "ref",
+      "status",
+      "q",
+      "asOf",
+      "coreOnly",
+      "filters",
+      "levels"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "configuration.tree",
+    "menuId": "configuration",
+    "paramKeys": [
+      "mode",
+      "ref",
+      "status",
+      "q",
+      "asOf",
+      "coreOnly",
+      "filters",
+      "levels",
+      "expanded",
+      "offset",
+      "limit"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "configuration.tree-navigation",
+    "menuId": "configuration",
+    "paramKeys": [
+      "mode",
+      "ref",
+      "status",
+      "q",
+      "asOf",
+      "coreOnly",
+      "filters",
+      "levels",
+      "expanded",
+      "offset",
+      "limit",
+      "focus",
+      "direction"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "equipment.master.export",
+    "menuId": "equipment-master",
+    "paramKeys": [
+      "q",
+      "ids",
+      "sorting",
+      "filters",
+      "excludedIds"
+    ],
+    "permission": "equipment:view",
+    "requiresScope": true,
+    "context": {
+      "roomNames": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxRows": 50000
+    },
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "equipment.master.makers",
+    "menuId": "equipment-master",
+    "paramKeys": [],
+    "permission": "equipment:view",
+    "requiresScope": true,
+    "context": {
+      "roomNames": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "equipment.master.page",
+    "menuId": "equipment-master",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters",
+      "groupBy"
+    ],
+    "permission": "equipment:view",
+    "requiresScope": true,
+    "context": {
+      "roomNames": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.aliasRules",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [
+      "level",
+      "vendorId",
+      "modelId",
+      "equipmentId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.baselineInventory",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [
+      "equipmentId",
+      "mappingHash"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.bindings",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [
+      "equipmentId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.bundledTemplates",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.equipment-options",
+    "menuId": "eqv:focus",
+    "paramKeys": [],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.equipmentScopes",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [
+      "equipmentId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.fleet",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.layoutDraft",
+    "menuId": "eqv-studio",
+    "paramKeys": [
+      "layoutId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.layoutRevision",
+    "menuId": "eqv-studio",
+    "paramKeys": [
+      "layoutId",
+      "revision"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.layoutRevisions",
+    "menuId": "eqv-studio",
+    "paramKeys": [
+      "layoutId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.layouts",
+    "menuId": "eqv-studio",
+    "paramKeys": [],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.mappingVersion",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [
+      "equipmentId",
+      "hash"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.mappingVersions",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [
+      "equipmentId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.observedInventory",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [
+      "equipmentId",
+      "windowHash"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.sampleWindows",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [
+      "equipmentId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.template",
+    "menuId": "eqv-studio",
+    "paramKeys": [
+      "templateId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.templates",
+    "menuId": "eqv-studio",
+    "paramKeys": [],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.topview-context",
+    "menuId": "eqv:focus",
+    "paramKeys": [
+      "equipmentId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {
+      "time": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage",
+      "time_domain"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.topview-events",
+    "menuId": "eqv:focus",
+    "paramKeys": [
+      "equipmentId",
+      "continuationToken"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {
+      "time": "apply"
+    },
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage",
+      "time_domain"
+    ],
+    "limits": {
+      "maxHours": 8
+    },
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "eqv.typeDictionary",
+    "menuId": "eqv-onboarding",
+    "paramKeys": [
+      "level",
+      "vendorId",
+      "modelId"
+    ],
+    "permission": "eqv:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "home.notices",
+    "menuId": "home",
+    "paramKeys": [
+      "targetScopeId"
+    ],
+    "permission": "notice:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "hwTime.boundHistory",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "drillModule",
+      "drillMotion"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "hwTime.distribution",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "drillModule",
+      "drillMotion",
+      "verdict",
+      "date"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "hwTime.equipmentDays",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "drillModule",
+      "drillMotion"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "hwTime.exportRows",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "drillModule",
+      "drillMotion",
+      "motionEquipment",
+      "ids",
+      "sorting"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "limits": {
+      "maxRows": 120
+    },
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "hwTime.hierarchy",
+    "menuId": "hw-time",
+    "paramKeys": [],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "hwTime.levelRows",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "drillModule",
+      "drillMotion",
+      "motionEquipment"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "hwTime.matrix",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "hwTime.motionStats",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "drillModule"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "hwTime.runs",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "drillModule",
+      "drillMotion",
+      "verdict",
+      "date",
+      "equipmentId",
+      "equipmentIds"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "hwTime.tableRows",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "drillModule",
+      "drillMotion",
+      "motionEquipment",
+      "page",
+      "pageSize",
+      "sorting"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "hwTime.trend",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "rowIds"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "improvement.itemDetail",
+    "menuId": "improvement-items",
+    "paramKeys": [
+      "itemId",
+      "itemNo"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "improvement.itemEvents",
+    "menuId": "improvement-items",
+    "paramKeys": [
+      "itemId",
+      "page",
+      "pageSize",
+      "order"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "improvement.items",
+    "menuId": "improvement-items",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters",
+      "targetKind",
+      "targetKey"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "improvement.quest",
+    "menuId": "improvement-items",
+    "paramKeys": [
+      "id"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "improvement.questSearch",
+    "menuId": "improvement-items",
+    "paramKeys": [
+      "query",
+      "status",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logDataset.baselineDetail",
+    "menuId": "log-datasets",
+    "paramKeys": [
+      "baselineId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logDataset.baselines",
+    "menuId": "log-datasets",
+    "paramKeys": [
+      "datasetRevisionId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logDataset.comparison",
+    "menuId": "log-datasets",
+    "paramKeys": [
+      "suiteRunId",
+      "ordinal",
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logDataset.datasetDetail",
+    "menuId": "log-datasets",
+    "paramKeys": [
+      "datasetId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logDataset.datasets",
+    "menuId": "log-datasets",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logDataset.rerunDiff",
+    "menuId": "log-datasets",
+    "paramKeys": [
+      "fromRunId",
+      "toRunId",
+      "page",
+      "pageSize",
+      "kinds"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logDataset.suiteDetail",
+    "menuId": "log-datasets",
+    "paramKeys": [
+      "suiteId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logDataset.suiteRuns",
+    "menuId": "log-datasets",
+    "paramKeys": [
+      "suiteId",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logDataset.suites",
+    "menuId": "log-datasets",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters",
+      "datasetId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.handoffCheck",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "investigationId"
+    ],
+    "permission": "explorer:handoff",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.handoffDrafts",
+    "menuId": "log-explorer",
+    "paramKeys": [],
+    "permission": "explorer:handoff",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.handoffModels",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize"
+    ],
+    "permission": "explorer:handoff",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.handoffSoftware",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "modelId"
+    ],
+    "permission": "explorer:handoff",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.investigationDetail",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "investigationId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.investigations",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "status",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.parsed",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "sourceOwner",
+      "fileRef",
+      "line"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.periods",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "sampleSet",
+      "query",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.records",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "sampleSet",
+      "query",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logExplorer.window",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "sourceOwner",
+      "fileRef",
+      "line",
+      "before",
+      "after",
+      "roundId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.conceptMappings",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "modelId",
+      "conceptId",
+      "reviewState",
+      "kind",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.conceptSuggestions",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "modelId",
+      "kind",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.exploreModels",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.importDetail",
+    "menuId": "log-knowledge-catalog",
+    "paramKeys": [
+      "jobId",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.itemDetail",
+    "menuId": "log-knowledge-items",
+    "paramKeys": [
+      "itemId",
+      "revisionNo"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.items",
+    "menuId": "log-knowledge-items",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.modelProfile",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "modelId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.modelSpec",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "modelId",
+      "softwareId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.modelSpecRevisions",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "modelId",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.modelTopView",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "modelId",
+      "softwareId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.models",
+    "menuId": "log-knowledge-catalog",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.processes",
+    "menuId": "log-knowledge-catalog",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.search",
+    "menuId": "log-knowledge-search",
+    "paramKeys": [
+      "q",
+      "ownerFilter",
+      "relation",
+      "kind",
+      "includeOpposite",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.searchSuggest",
+    "menuId": "log-knowledge-search",
+    "paramKeys": [
+      "q",
+      "ownerFilter"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.softwareVersions",
+    "menuId": "log-knowledge-catalog",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.specChanges",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "modelId",
+      "softwareId",
+      "needsRevalidation",
+      "status",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.specCoverage",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "modelId",
+      "softwareId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.specDraft",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "revisionId"
+    ],
+    "permission": "knowledge:spec-publish",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.specSubjectItems",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [
+      "modelId",
+      "targetKey",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.topViewRevisionOptions",
+    "menuId": "log-knowledge-models",
+    "paramKeys": [],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logKnowledge.vendors",
+    "menuId": "log-knowledge-catalog",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.diagnosticItem",
+    "menuId": "log-validation-requests",
+    "paramKeys": [
+      "attemptId",
+      "producer",
+      "itemKey",
+      "tableKey",
+      "rowOffset"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.diagnostics",
+    "menuId": "log-validation-requests",
+    "paramKeys": [
+      "attemptId",
+      "ruleResultId",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.evidenceStates",
+    "menuId": "log-validation-requests",
+    "paramKeys": [
+      "ruleResultId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.excerpt",
+    "menuId": "log-validation-requests",
+    "paramKeys": [
+      "ruleResultId",
+      "evidenceIndex"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.hierarchy",
+    "menuId": "log-models",
+    "paramKeys": [
+      "op",
+      "parentId",
+      "nodeId",
+      "query",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.models",
+    "menuId": "log-models",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters",
+      "includeClosedProjects"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.opinionScale",
+    "menuId": "log-validation-requests",
+    "paramKeys": [],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.opinions",
+    "menuId": "log-validation-requests",
+    "paramKeys": [
+      "attemptId",
+      "ruleResultId",
+      "itemKey",
+      "unlinked",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.projectDetail",
+    "menuId": "log-models",
+    "paramKeys": [
+      "projectId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.projectEvents",
+    "menuId": "log-models",
+    "paramKeys": [
+      "projectId",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.queueStatus",
+    "menuId": "log-validation-requests",
+    "paramKeys": [],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.requestDetail",
+    "menuId": "log-validation-requests",
+    "paramKeys": [
+      "requestId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.requests",
+    "menuId": "log-validation-requests",
+    "paramKeys": [
+      "page",
+      "pageSize",
+      "states",
+      "priority",
+      "immediate",
+      "roundId",
+      "modelId",
+      "from",
+      "to"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.roundDetail",
+    "menuId": "log-models",
+    "paramKeys": [
+      "roundId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.roundDiscussion",
+    "menuId": "log-models",
+    "paramKeys": [
+      "roundId",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.roundEvidence",
+    "menuId": "log-models",
+    "paramKeys": [
+      "roundId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.rounds",
+    "menuId": "log-models",
+    "paramKeys": [
+      "projectId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.ruleResults",
+    "menuId": "log-validation-requests",
+    "paramKeys": [
+      "attemptId",
+      "page",
+      "pageSize",
+      "results",
+      "required",
+      "sorting",
+      "opinionGrade"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.validationIssueDetail",
+    "menuId": "log-models",
+    "paramKeys": [
+      "issueId",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.validationIssueHistory",
+    "menuId": "log-models",
+    "paramKeys": [
+      "issueId",
+      "of",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.validationIssueThread",
+    "menuId": "log-models",
+    "paramKeys": [
+      "issueId",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.validationIssues",
+    "menuId": "log-models",
+    "paramKeys": [
+      "projectId",
+      "roundId",
+      "states",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.vfDefects",
+    "menuId": "log-defects",
+    "paramKeys": [
+      "limit",
+      "cursor",
+      "modelId",
+      "period",
+      "order",
+      "reconfirmCursor"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.vfMyQueue",
+    "menuId": "log-my-queue",
+    "paramKeys": [
+      "limit",
+      "cursor",
+      "order"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.vfReviewItems",
+    "menuId": "log-model-round",
+    "paramKeys": [
+      "roundId",
+      "requestId",
+      "attemptId",
+      "itemId",
+      "filter",
+      "exceptions",
+      "limit",
+      "cursor"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logRules.catalogStatus",
+    "menuId": "log-rules",
+    "paramKeys": [],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logRules.coverage",
+    "menuId": "log-rules",
+    "paramKeys": [
+      "modelId",
+      "softwareId",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logRules.coverageSummary",
+    "menuId": "log-rules",
+    "paramKeys": [
+      "modelIds"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logRules.modelOptions",
+    "menuId": "log-rules",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logRules.ruleDetail",
+    "menuId": "log-rules",
+    "paramKeys": [
+      "ruleSetKey",
+      "ruleKey"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logRules.ruleSetDetail",
+    "menuId": "log-rules",
+    "paramKeys": [
+      "ruleSetKey"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logRules.ruleSets",
+    "menuId": "log-rules",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logRules.rules",
+    "menuId": "log-rules",
+    "paramKeys": [
+      "q",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters",
+      "targetQ"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logRules.softwareOptions",
+    "menuId": "log-rules",
+    "paramKeys": [
+      "modelId"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "metrics.catalog.export",
+    "menuId": "metric-catalog",
+    "paramKeys": [
+      "q",
+      "lang",
+      "ids",
+      "sorting",
+      "filters"
+    ],
+    "permission": "metrics:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [
+      "processing_delay"
+    ],
+    "limits": {
+      "maxRows": 50000
+    },
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "metrics.catalog.list",
+    "menuId": "metric-catalog",
+    "paramKeys": [
+      "lang"
+    ],
+    "permission": "metrics:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [
+      "processing_delay"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "metrics.catalog.page",
+    "menuId": "metric-catalog",
+    "paramKeys": [
+      "q",
+      "lang",
+      "page",
+      "pageSize",
+      "sorting",
+      "filters",
+      "groupBy"
+    ],
+    "permission": "metrics:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [
+      "processing_delay"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "metrics.definition",
+    "menuId": "metric-detail",
+    "paramKeys": [
+      "metricId",
+      "version"
+    ],
+    "permission": "metrics:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [
+      "processing_delay"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "metrics.pair",
+    "menuId": "metric-catalog",
+    "paramKeys": [
+      "viewedId",
+      "pageVersion"
+    ],
+    "permission": "metrics:view",
+    "requiresScope": false,
+    "context": {
+      "metric": "apply"
+    },
+    "kinds": [
+      "processing_delay"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "metrics.usage",
+    "menuId": "metric-detail",
+    "paramKeys": [
+      "metricId",
+      "version"
+    ],
+    "permission": "metrics:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [
+      "processing_delay"
+    ],
+    "mergeTimeDomain": false
+  }
+]

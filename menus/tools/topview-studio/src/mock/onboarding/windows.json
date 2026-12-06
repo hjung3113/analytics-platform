@@ -1,0 +1,40 @@
+{
+  "eqsynth01": [
+    {
+      "hash": "sha256:b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6",
+      "from": "2026-01-01T10:00:00.000",
+      "to": "2026-01-01T10:30:00.000",
+      "dataGeneration": "g1",
+      "timeDomain": "site-synth",
+      "occurrences": 29,
+      "state": "active",
+      "counterpart": null,
+      "mappingCount": 2
+    },
+    {
+      "hash": "sha256:e26e53e8bd7d956bd51371f8a15c4eb869c54adc918ca77352408bb2a93511ff",
+      "from": "2026-01-01T10:00:00.000",
+      "to": "2026-01-01T10:30:00.000",
+      "dataGeneration": "g2",
+      "timeDomain": "site-synth",
+      "occurrences": 29,
+      "state": "staged",
+      "counterpart": "sha256:b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6",
+      "mappingCount": 0
+    }
+  ],
+  "eqsynth02": [
+    {
+      "hash": "sha256:3f3cd4f75373461a0740bd306c153acdb3a2018af6ee7722f433c8e1a9718bc0",
+      "from": "2026-01-01T10:00:00.000",
+      "to": "2026-01-01T10:30:00.000",
+      "dataGeneration": "g1",
+      "timeDomain": "site-synth",
+      "occurrences": 29,
+      "state": "active",
+      "counterpart": null,
+      "mappingCount": 0
+    }
+  ],
+  "eqsynth03": []
+}

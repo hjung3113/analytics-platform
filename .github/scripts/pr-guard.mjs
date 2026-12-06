@@ -1,0 +1,580 @@
+// CI `PR guard` job (#2643): the mechanical caps. Rules: .agents/conductor/PROFILE.md §Size and path, «Mechanical caps».
+//
+//   size    more than MAX_LINES changed lines (additions + deletions) or MAX_FILES files, tests included, generated files (the
+//           contract-schemas JSON Schema artifacts, whose drift the package test catches, and drizzle-kit migration snapshots), snapshots,
+//           lockfiles (EXCLUDED) and release
+//           mechanical changes (isReleaseMechanical: package.json changing only its version or ap.sdk line, deleted SDK or menu change fragments)
+//           excluded → fails unless the PR body has a `Size: <who> — <reason>` line (the lane's or lead's judgment that the change is simple
+//           or low regression risk) or the PR carries the owner's `owner-ok:size` label.
+//   rounds  the PR's branch has had more than MAX_PUSHES pull_request runs of ci.yml (open + two fix rounds; superseded and cancelled runs
+//           count, a force-push does not erase them) → fails unless the PR body has a `Round cap: <who> — <rewrite | revert | split | fix | 질문 #n>` line.
+//           A commit whose title fixes review round 2 or later (`리뷰 2회차`, `review round 2`) is an unreviewed third round at any push
+//           count → fails unless that line is the lane's, the lead's or the owner's (`Round cap: lane|lead|owner — …`).
+//   scope   every issue the PR closes (`Closes|Fixes|Resolves #n` in the body, or `type(#n)` in the title) must be listed in `## 범위` of
+//           an open release: any `.planning/releases/v<semver>.md` on the base branch whose `v<semver>` tag does not exist yet (#3377; two
+//           releases overlap until the older one is tagged, so the scope is the union of their sections) → fails unless the PR carries
+//           `owner-ok:scope`. A PR whose head adds numbers to any open release's section needs the same label. No untagged release file or
+//           no `## 범위` section in any of them → fails (the owner picks the scope first).
+//   budget  raising either number in .github/ci-budget.json requires the ci-budget-ok label; deletion or invalid values always fail.
+//   menu    editing a menus/<system>/<group> or platform/<feature> "version" line or CHANGELOG.md fails unless that PR also deletes one
+//           changes/<issue>.md of the same menu (the release fold). An added, removed or unedited moved menu and an ap.sdk-only
+//           package.json change pass. The FAIL line names the menu and points at menus/AGENTS.md.
+//   docs    the PR body has a `고친 문서: <documents>` or `고친 문서: 없음 — <reason>` line (#2284). It applies only to PRs created after
+//           DOCS_LINE_FROM_PR merged, so PRs open before the rule existed keep passing. The row always shows whether the rule is on; if
+//           DOCS_LINE_FROM_PR is closed unmerged the rule could never start, so every PR fails until the constant names the PR that merged.
+// Fail-closed: an API error fails the job (rerun it); a guard that skips on error would be the lead's exception by another name.
+// Node builtins only (sparse checkout, no install). Needs GITHUB_TOKEN with pull-requests: read and actions: read.
+//
+//   node .github/scripts/pr-guard.mjs              reads GITHUB_TOKEN, REPO (owner/name), PR_NUMBER; writes GITHUB_STEP_SUMMARY when set
+//   node .github/scripts/pr-guard.mjs --self-test  pure decisions only, no network
+//   node .github/scripts/pr-guard.mjs --local [--base <ref>] [--body-file <path>] [--title <text>] [--labels <a,b>]
+//       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
+//       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the untagged release files on <ref>, and the title from
+//       the last commit unless given. Rounds counts no pushes (only the review-round fix commits); labels are the ones you expect the PR to carry.
+//       Inputs CI has and git lacks: open releases are judged by the local tags (`git fetch --tags` when a release was just tagged); the docs line rule is applied as to a PR opened now (an older PR may be exempt in CI), and the CI
+//       budget compares against the merge-base, not the PR's recorded base SHA. A difference there is decided by the CI run.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, readFileSync } from 'node:fs';
+
+export const MAX_LINES = 400;
+export const MAX_FILES = 40;
+export const MAX_PUSHES = 3;
+export const SIZE_LABEL = 'owner-ok:size';
+export const SCOPE_LABEL = 'owner-ok:scope';
+export const EXCLUDED = /((^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|\/__snapshots__\/|\.snap$|^tooling\/sdk\/api\/|^packages\/sdk\/CHANGELOG\.md$|^packages\/sdk\/contract-schemas\/schemas\/[^/]+\.json$|^apps\/platform-api\/migrations\/meta\/\d+_snapshot\.json$)/;
+const ROUND_LINE = /^[ \t]*Round cap:[ \t]*(\S.*)$/m;
+// Fix commits name the review round they answer; round 2 is the last reviewed one (PROFILE §Review rounds).
+const LATE_FIX = /리뷰\s*(\d+)\s*회차|\breview round (\d+)\b/i;
+const DECIDER = /^(?:lane|lead|owner)\s*—/;
+const SIZE_LINE = /^[ \t]*Size:[ \t]*(\S.*)$/m;
+// The PR that introduced the docs line; its merge time is when the rule starts.
+export const DOCS_LINE_FROM_PR = 3135;
+const DOCS_LINE = /^[ \t]*고친 문서:[ \t]*(\S.*)$/m;
+const DOCS_NONE = /^없음\s*—\s*\S/;
+const RELEASE_FILE = /^v(\d+)\.(\d+)\.(\d+)\.md$/;
+const BUDGET_FILE = '.github/ci-budget.json';
+const BUDGET_LABEL = 'ci-budget-ok';
+const INITIAL_BUDGET = { maxParallelPrJobs: 9, maxJobMinutes: 10 };
+
+export function budgetVerdict(base, head, labels) {
+  const valid = (budget) => budget && Object.keys(INITIAL_BUDGET).every((key) => Object.hasOwn(budget, key))
+    && typeof budget.reason === 'string' && /^[^\r\n]+$/.test(budget.reason.trim())
+    && Object.entries(budget).every(([key, value]) => key === 'reason' || (Number.isSafeInteger(value) && value > 0));
+  if (!valid(head) || (base !== null && !valid(base))) return { ok: false, detail: 'missing or invalid CI budget' };
+  const previous = base ?? INITIAL_BUDGET;
+  const raised = Object.keys(head).filter((key) => key !== 'reason')
+    .filter((key) => !Object.hasOwn(previous, key) || head[key] > previous[key])
+    .map((key) => Object.hasOwn(previous, key) ? `${key} ${previous[key]} → ${head[key]}` : `${key} added at ${head[key]}`);
+  if (raised.length === 0) return { ok: true, detail: 'no budget increase' };
+  const approved = labels.includes(BUDGET_LABEL);
+  return { ok: approved, detail: `${raised.join(', ')} · ${approved ? 'approved by' : 'requires'} \`${BUDGET_LABEL}\`` };
+}
+
+// The release-docs PR bumps either line in every consumer package (lead.md §Slice close step 1).
+const RELEASE_LINE = /^[-+]\s*("version":\s*"[^"]*"|"ap":\s*\{\s*"sdk":\s*"[^"]*"\s*\}),?\s*$/;
+const SDK_FRAGMENT = /^packages\/sdk\/changes\/[^/]+\.md$/;
+// Menu packages: menus/<system>/<group> and platform/<feature> (tooling/changes/menus.mjs).
+const MENU_ROOT = String.raw`(menus\/[^/]+\/[^/]+|platform\/[^/]+)`;
+const MENU_FRAGMENT = new RegExp(`^${MENU_ROOT}\\/changes\\/[^/]+\\.md$`);
+const MENU_RELEASE_FILE = new RegExp(`^${MENU_ROOT}\\/(package\\.json|CHANGELOG\\.md)$`);
+const VERSION_DIFF = /^[-+]\s*"version":\s*"/;
+
+/** Release mechanical change (#2654): a `package.json` whose only change is its `version` or `ap.sdk` range line, or a deleted SDK or menu change fragment. */
+export function isReleaseMechanical(f) {
+  if (f.status === 'removed' && (SDK_FRAGMENT.test(f.filename) || MENU_FRAGMENT.test(f.filename))) return true;
+  if (!/(^|\/)package\.json$/.test(f.filename) || f.additions !== 1 || f.deletions !== 1 || typeof f.patch !== 'string') return false;
+  const changed = f.patch.split('\n').filter((l) => /^[-+]/.test(l));
+  return changed.length === 2 && changed.every((l) => RELEASE_LINE.test(l)) && changed[0].replace(/^-\s*"(\w+)".*/, '$1') === changed[1].replace(/^\+\s*"(\w+)".*/, '$1');
+}
+
+function versionLineTouched(file) {
+  // GitHub omits the patch on a large diff. A version change we cannot see still fails.
+  if (typeof file.patch !== 'string') return true;
+  return file.patch.split('\n').some((line) => VERSION_DIFF.test(line));
+}
+
+/** A menu PR must not edit `version` or CHANGELOG.md unless it deletes one fragment of that same menu. A rename or move
+ *  without content changes (no added or deleted lines) is not an edit. */
+export function menuChangelogVerdict(files) {
+  const folded = new Set();
+  for (const file of files) {
+    const match = file.status === 'removed' && MENU_FRAGMENT.exec(file.filename);
+    if (match) folded.add(match[1]);
+  }
+  const menus = new Set();
+  for (const file of files) {
+    if (file.status === 'added' || file.status === 'removed') continue;
+    const match = MENU_RELEASE_FILE.exec(file.filename);
+    if (!match || folded.has(match[1])) continue;
+    if (file.status === 'renamed' && (file.additions ?? 0) + (file.deletions ?? 0) === 0) continue;
+    if (match[2] === 'package.json' && !versionLineTouched(file)) continue;
+    menus.add(match[1]);
+  }
+  const list = [...menus].sort();
+  return { ok: list.length === 0, menus: list };
+}
+
+/** Changed lines and files after exclusions; `over` is true when either cap is exceeded. An over-cap PR passes with the owner label or a `Size:` body line. */
+export function sizeVerdict(files, labels, body = '') {
+  const counted = files.filter((f) => !EXCLUDED.test(f.filename) && !(f.previous_filename && EXCLUDED.test(f.previous_filename)) && !isReleaseMechanical(f));
+  const lines = counted.reduce((n, f) => n + (f.additions ?? 0) + (f.deletions ?? 0), 0);
+  const over = lines > MAX_LINES || counted.length > MAX_FILES;
+  const answer = (body ?? '').match(SIZE_LINE)?.[1]?.trim() ?? null;
+  const waived = over && (labels.includes(SIZE_LABEL) || answer !== null);
+  return { lines, files: counted.length, excluded: files.length - counted.length, over, answer, waived, ok: !over || waived };
+}
+
+/** Pushes = pull_request runs of ci.yml on the head branch; past MAX_PUSHES the body must carry a Round cap line.
+ *  A commit fixing review round 2 or later needs that line from the lead or the owner whatever the push count. */
+export function roundsVerdict(pushes, body, commitTitles = []) {
+  const answer = (body ?? '').match(ROUND_LINE)?.[1]?.trim() ?? null;
+  const over = pushes > MAX_PUSHES;
+  const lateFixes = commitTitles.filter((title) => {
+    const m = LATE_FIX.exec(title);
+    return m !== null && Number(m[1] ?? m[2]) >= 2;
+  });
+  const decided = answer !== null && DECIDER.test(answer);
+  return { pushes, over, answer, lateFixes, ok: (!over || answer !== null) && (lateFixes.length === 0 || decided) };
+}
+
+/** Issue numbers a PR closes: closing keywords in the body (comma/and lists too) and the conventional `type(#n …)` title scope. */
+export function closingIssues(title, body) {
+  const out = new Set();
+  for (const m of (body ?? '').matchAll(/(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s+((?:#\d+(?:\s*(?:,|and)?\s*)?)+)/gi)) {
+    for (const n of m[1].matchAll(/#(\d+)/g)) out.add(Number(n[1]));
+  }
+  const scope = (title ?? '').match(/^\w+\(((?:#\d+[\s,]*)+)\)/);
+  if (scope) for (const n of scope[1].matchAll(/#(\d+)/g)) out.add(Number(n[1]));
+  return [...out].sort((a, b) => a - b);
+}
+
+/** Issue numbers under the `## 범위` heading (to the next `## `), or null when the section is missing. */
+export function scopeIssues(markdown) {
+  if (markdown === null || markdown === undefined) return null;
+  const lines = markdown.split('\n');
+  const start = lines.findIndex((l) => l.trim() === '## 범위');
+  if (start < 0) return null;
+  const out = new Set();
+  for (const l of lines.slice(start + 1)) {
+    if (/^## /.test(l)) break;
+    for (const n of l.matchAll(/#(\d+)/g)) out.add(Number(n[1]));
+  }
+  return out;
+}
+
+/**
+ * Release files still taking merges, newest first: every `v<semver>.md` in the listing whose exact `v<semver>` tag is not among `tags` (#3377).
+ * A release closes when its tag is pushed (lead.md §Slice close), and the next release's file is often written before that, so two
+ * releases overlap; reading only the newest file blocked the older release's open PRs.
+ */
+export function openReleaseFiles(names, tags) {
+  const tagged = new Set(tags);
+  const parsed = names.map((n) => ({ n, v: n.match(RELEASE_FILE) })).filter((x) => x.v && !tagged.has(x.n.slice(0, -'.md'.length)));
+  parsed.sort((a, b) => Number(b.v[1]) - Number(a.v[1]) || Number(b.v[2]) - Number(a.v[2]) || Number(b.v[3]) - Number(a.v[3]));
+  return parsed.map((x) => x.n);
+}
+
+/** Union of the `## 범위` issues of the given release texts (null entries skipped), or null when none of them has the section. */
+export function unionScope(texts) {
+  let out = null;
+  for (const text of texts) {
+    const issues = scopeIssues(text);
+    if (issues) out = new Set([...(out ?? []), ...issues]);
+  }
+  return out;
+}
+
+/**
+ * The ref the scope check reads the base release file at: the base branch's tip, never `pr.base.sha`. GitHub sets `base.sha`
+ * when the PR opens and does not move it on a push or a job rerun, so a PR opened before a scope addition kept failing.
+ */
+export function scopeBaseRef(pr) {
+  return pr.base.ref;
+}
+
+export function scopeVerdict({ closes, baseScope, headScope, labels }) {
+  const waived = labels.includes(SCOPE_LABEL);
+  if (baseScope === null) return { closes, missing: closes, grew: [], noSection: true, waived, ok: waived };
+  const missing = closes.filter((n) => !baseScope.has(n));
+  const grew = headScope ? [...headScope].filter((n) => !baseScope.has(n)) : [];
+  return { closes, missing, grew, noSection: false, waived, ok: waived || (missing.length === 0 && grew.length === 0) };
+}
+
+function labelsNote(size) {
+  return size.answer ? `, Size: ${size.answer}` : `, waived by \`${SIZE_LABEL}\``;
+}
+
+/** `since` is DOCS_LINE_FROM_PR's merge time, or null while it is unmerged; `startClosed` is true when that PR is closed. */
+export function docsVerdict({ body, createdAt, since, startClosed = false }) {
+  if (!since) return startClosed ? { ok: false, applies: false, state: 'dead' } : { ok: true, applies: false, state: 'pending' };
+  if (createdAt < since) return { ok: true, applies: false, state: 'before' };
+  // The template's placeholder is an HTML comment; a line left at the placeholder is no answer.
+  const answer = (body ?? '').replace(/<!--[\s\S]*?-->/g, '').match(DOCS_LINE)?.[1]?.trim() ?? null;
+  const ok = answer !== null && (!answer.startsWith('없음') || DOCS_NONE.test(answer));
+  return { ok, applies: true, answer };
+}
+
+export function summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs }) {
+  const releases = releaseFiles?.length ? releaseFiles.join(' + ') : null;
+  const mark = (ok) => (ok ? 'ok' : 'FAIL');
+  const rows = [
+    `| size | ${mark(size.ok)} | ${size.lines} lines, ${size.files} files (cap ${MAX_LINES}/${MAX_FILES}; ${size.excluded} generated/snapshot/lockfile/release-mechanical excluded)${size.waived ? (labelsNote(size)) : ''} |`,
+    `| rounds | ${mark(rounds.ok)} | ${rounds.pushes} pushes (cap ${MAX_PUSHES} without an answer)${rounds.answer ? `, Round cap: ${rounds.answer}` : rounds.over ? ', no `Round cap:` line in the PR body' : ''}${rounds.lateFixes?.length ? `; fix after review round 2${DECIDER.test(rounds.answer ?? '') ? '' : ' needs \`Round cap: lane|lead — …\`'}: ${rounds.lateFixes.map((t) => `«${t.replaceAll('|', '\\|')}»`).join(', ')}` : ''} |`,
+    `| scope | ${mark(scope.ok)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.noSection ? `no \`## 범위\` in ${releases ?? 'any untagged release file'} on the base branch` : `missing from ${releases}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''} |`,
+  ];
+  if (docs) {
+    const off = {
+      pending: `off until #${DOCS_LINE_FROM_PR} merges`,
+      dead: `#${DOCS_LINE_FROM_PR} closed unmerged, so the rule can never start: set DOCS_LINE_FROM_PR to the PR that merged it`,
+      before: `off: this PR was opened before #${DOCS_LINE_FROM_PR} merged`,
+    }[docs.state];
+    const detail = off ?? (docs.answer === null
+      ? 'no `고친 문서:` line at the line start of the PR body'
+      : `고친 문서: ${docs.answer.replaceAll('|', '\\|')}${docs.ok ? '' : ' (없음 needs `— <reason>`)'}`);
+    rows.push(`| docs | ${mark(docs.ok)} | ${detail} |`);
+  }
+  if (budget) rows.push(`| CI budget | ${mark(budget.ok)} | ${budget.detail} |`);
+  if (menuChangelog) {
+    const detail = menuChangelog.ok
+      ? 'version and CHANGELOG change only when that menu deletes a fragment'
+      : `${menuChangelog.menus.join(', ')} changes version or CHANGELOG without a deleted fragment (menus/AGENTS.md)`;
+    rows.push(`| menu changelog | ${mark(menuChangelog.ok)} | ${detail} |`);
+  }
+  const events = labelEvents.length ? labelEvents.map((e) => `- \`${e.label}\` applied by ${e.actor} at ${e.at}`).join('\n') : '- none';
+  return `## PR guard\n\n| check | verdict | detail |\n| --- | --- | --- |\n${rows.join('\n')}\n\nOwner labels:\n${events}\n`;
+}
+
+/** The PR files API shape from `git diff -z --name-status -M` and `git diff -z --numstat -M` over the same range (same order).
+ *  NUL-separated output keeps paths unquoted. Binary files count zero lines, as GitHub reports them. `patches` maps a path to its
+ *  unified diff when the caller has it (see `hunks`). */
+export function gitFiles(nameStatus, numstat, patches = {}) {
+  const kind = { A: 'added', D: 'removed', M: 'modified', T: 'modified', R: 'renamed', C: 'copied' };
+  const names = nameStatus.split('\0');
+  const statuses = [];
+  for (let i = 0; i < names.length && names[i] !== '';) {
+    const code = names[i];
+    const two = code[0] === 'R' || code[0] === 'C';
+    statuses.push(two ? { code, previous: names[i + 1], filename: names[i + 2] } : { code, filename: names[i + 1] });
+    i += two ? 3 : 2;
+  }
+  const nums = numstat.split('\0');
+  const counts = [];
+  for (let i = 0; i < nums.length && nums[i] !== '';) {
+    const [additions, deletions, path] = nums[i].split('\t');
+    counts.push([additions, deletions].map((n) => (n === '-' ? 0 : Number(n))));
+    i += path === '' ? 3 : 1; // a rename lists its two paths as the next two fields
+  }
+  assert.equal(statuses.length, counts.length, 'name-status and numstat list different files');
+  return statuses.map(({ code, previous, filename }, i) => {
+    const file = { filename, status: kind[code[0]] ?? 'modified', additions: counts[i][0], deletions: counts[i][1] };
+    if (previous !== undefined) file.previous_filename = previous;
+    if (Object.hasOwn(patches, filename)) file.patch = patches[filename];
+    return file;
+  });
+}
+
+/** The hunks of a `git diff` text, without the `diff --git`/`---`/`+++` headers: the `patch` the PR files API returns. */
+export function hunks(diff) {
+  const lines = diff.split('\n');
+  const start = lines.findIndex((line) => line.startsWith('@@'));
+  return start < 0 ? '' : lines.slice(start).filter((line) => !line.startsWith('\\ ')).join('\n').replace(/\n$/, '');
+}
+
+function selfTest() {
+  const currentBudget = { maxParallelPrJobs: 9, maxJobMinutes: 10, reason: 'Fixture budget.' };
+  assert.equal(budgetVerdict(currentBudget, currentBudget, []).ok, true);
+  assert.equal(budgetVerdict(null, currentBudget, []).ok, true);
+  assert.equal(budgetVerdict(currentBudget, { ...currentBudget, maxParallelPrJobs: 8 }, []).ok, true);
+  assert.equal(budgetVerdict(currentBudget, { ...currentBudget, maxParallelPrJobs: 10 }, []).ok, false);
+  assert.equal(budgetVerdict(currentBudget, { ...currentBudget, maxJobMinutes: 11 }, ['ci-budget-ok']).ok, true);
+  assert.equal(budgetVerdict(currentBudget, null, ['ci-budget-ok']).ok, false);
+  const extended = { ...currentBudget, maxRunnerMinutes: 90 };
+  assert.equal(budgetVerdict(currentBudget, extended, []).ok, false);
+  assert.equal(budgetVerdict(currentBudget, extended, ['ci-budget-ok']).ok, true);
+  assert.equal(budgetVerdict(null, extended, []).ok, false);
+  assert.equal(budgetVerdict(extended, { ...extended, maxRunnerMinutes: 80 }, []).ok, true);
+  assert.equal(budgetVerdict({ ...extended, maxRunnerMinutes: '90' }, extended, ['ci-budget-ok']).ok, false);
+  assert.equal(budgetVerdict(currentBudget, { ...extended, maxRunnerMinutes: 0 }, ['ci-budget-ok']).ok, false);
+  const f = (filename, additions, deletions, previous_filename) => ({ filename, additions, deletions, previous_filename });
+  // size
+  assert.deepEqual(sizeVerdict([f('a.ts', 10, 5), f('pnpm-lock.yaml', 900, 0), f('x/__snapshots__/a.snap', 50, 0), f('tooling/sdk/api/ui.md', 70, 0), f('packages/sdk/CHANGELOG.md', 20, 0), f('packages/sdk/contract-schemas/schemas/chartConfig.json', 130, 0), f('apps/platform-api/migrations/meta/0024_snapshot.json', 28729, 0)], []), { lines: 15, files: 1, excluded: 6, over: false, answer: null, waived: false, ok: true });
+  assert.equal(sizeVerdict([f('apps/platform-api/migrations/meta/_journal.json', 8, 0), f('apps/platform-api/migrations/0024_x.sql', 30, 0)], []).files, 2, 'the migration SQL and journal count');
+  assert.equal(sizeVerdict([f('a.ts', 401, 0)], []).ok, false);
+  assert.equal(sizeVerdict([f('a.ts', 400, 0)], []).ok, true);
+  assert.equal(sizeVerdict([f('a.test.ts', 300, 101)], []).ok, false, 'tests count');
+  assert.equal(sizeVerdict(Array.from({ length: 41 }, (_, i) => f(`f${i}.ts`, 1, 0)), []).ok, false);
+  assert.equal(sizeVerdict(Array.from({ length: 40 }, (_, i) => f(`f${i}.ts`, 1, 0)), []).ok, true);
+  assert.deepEqual(sizeVerdict([f('a.ts', 401, 0)], [SIZE_LABEL]), { lines: 401, files: 1, excluded: 0, over: true, answer: null, waived: true, ok: true });
+  assert.deepEqual(sizeVerdict([f('a.ts', 401, 0)], [], 'x\nSize: lead — one surface, tests are half\ny'), { lines: 401, files: 1, excluded: 0, over: true, answer: 'lead — one surface, tests are half', waived: true, ok: true });
+  assert.equal(sizeVerdict([f('a.ts', 401, 0)], [], 'Size:   ').ok, false, 'an empty size answer is no answer');
+  assert.equal(sizeVerdict([f('a.ts', 401, 0)], [], 'Page size: 25').ok, false, 'the line must start with Size:');
+  assert.equal(sizeVerdict([f('b.ts', 1, 0, 'tooling/sdk/api/old.md')], []).files, 0, 'a rename out of an excluded path stays excluded');
+  // release mechanical changes (#2654): a version-only package.json bump and a deleted SDK change fragment
+  const bump = (filename, patch) => ({ filename, additions: 1, deletions: 1, status: 'modified', patch });
+  const versionOnly = '@@ -2,3 +2,3 @@\n   "name": "@ap/x",\n-  "version": "0.44.0",\n+  "version": "0.45.0",\n   "private": true,';
+  const fragment = (n) => ({ filename: `packages/sdk/changes/${n}.md`, additions: 0, deletions: 4, status: 'removed' });
+  const release = [...Array.from({ length: 34 }, (_, i) => bump(`menus/s/m${i}/package.json`, versionOnly)), ...Array.from({ length: 20 }, (_, i) => fragment(i)), f('.planning/README.md', 30, 10)];
+  assert.deepEqual(sizeVerdict(release, []), { lines: 40, files: 1, excluded: 54, over: false, answer: null, waived: false, ok: true }, 'release-docs PR fits the caps');
+  assert.equal(sizeVerdict([bump('menus/s/m/package.json', '@@ -5 +5 @@\n-    "react": "18.2.0"\n+    "react": "18.3.1"')], []).files, 1, 'a dependency change counts');
+  assert.equal(sizeVerdict([{ ...bump('menus/s/m/package.json', versionOnly.replace('+  "version"', '+  "ap": {},\n+  "version"')), additions: 2 }], []).files, 1, 'a version bump mixed with another change counts');
+  assert.equal(sizeVerdict([{ ...bump('menus/s/m/package.json', versionOnly), patch: undefined }], []).files, 1, 'no patch (GitHub omits large diffs) counts');
+  assert.equal(sizeVerdict([bump('menus/s/m/package.json', '@@ -2,3 +2,3 @@\n   "version": "0.1.1",\n-  "ap": { "sdk": ">=0.43.0 <0.44.0" },\n+  "ap": { "sdk": ">=0.44.0 <0.45.0" },\n   "type": "module",')], []).files, 0, 'an ap.sdk range bump is mechanical (#2636)');
+  assert.equal(sizeVerdict([bump('menus/s/m/package.json', '@@ -2 +2 @@\n-  "version": "0.1.1",\n+  "ap": { "sdk": ">=0.44.0 <0.45.0" },')], []).files, 1, 'swapping one release line for another counts');
+  assert.equal(sizeVerdict([{ ...fragment(1), status: 'added', additions: 4, deletions: 0 }], []).files, 1, 'an added change fragment counts');
+  assert.equal(sizeVerdict([{ ...fragment(1), filename: 'packages/sdk/changes/sub/1.md' }], []).files, 1, 'only top-level fragments');
+  // rounds
+  assert.equal(roundsVerdict(3, '').ok, true);
+  assert.equal(roundsVerdict(4, 'body without a line').ok, false);
+  assert.deepEqual(roundsVerdict(4, 'x\nRound cap: lead — split, PR-2 follows\ny'), { pushes: 4, over: true, answer: 'lead — split, PR-2 follows', lateFixes: [], ok: true });
+  assert.equal(roundsVerdict(5, 'Round cap:   ').ok, false, 'an empty answer is no answer');
+  assert.equal(roundsVerdict(9, '  Round cap: owner — 질문 #3 answered: revert').ok, true);
+  // A fix after the final review round is an unreviewed third round: it needs the lead's (or owner's) Round cap line at any push count (#3102).
+  const late = ['feat(#1): x', 'fix(#1): 리뷰 1회차 — a', 'fix(#1): 리뷰 2회차 — b'];
+  assert.equal(roundsVerdict(2, '', late).ok, false, 'a round-2 fix commit without a Round cap line fails');
+  assert.deepEqual(roundsVerdict(2, '', late).lateFixes, ['fix(#1): 리뷰 2회차 — b']);
+  assert.equal(roundsVerdict(2, 'Round cap: lead — split: #9', late).ok, true);
+  assert.equal(roundsVerdict(2, 'Round cap: owner — 질문 #3 answered: keep', late).ok, true);
+  assert.equal(roundsVerdict(2, 'Round cap: lane — rewrite: placement module', late).ok, true, 'the lane answers a late fix');
+  assert.equal(roundsVerdict(2, 'Round cap: worker — fixed it', late).ok, false, 'only the lane, the lead or the owner answers a late fix');
+  assert.equal(roundsVerdict(2, '', ['fix(#1): 리뷰 3회차 — c']).ok, false);
+  assert.equal(roundsVerdict(2, '', ['fix(#1): 리뷰2회차 c']).ok, false, 'spacing varies');
+  assert.equal(roundsVerdict(2, '', ['fix(#1): review round 2 — c']).ok, false);
+  assert.equal(roundsVerdict(2, '', ['fix(#1): 리뷰 1회차 — a', 'docs: 리뷰 12회 기록 정리']).ok, true, 'round 1 fixes and other numbers pass');
+  // closing refs
+  assert.deepEqual(closingIssues('fix(#2632): x', 'Closes #2632'), [2632]);
+  assert.deepEqual(closingIssues('feat(ui): x', 'Closes #2619 #2621\n\nFixes #7, #8 and #9'), [7, 8, 9, 2619, 2621]);
+  assert.deepEqual(closingIssues('fix(#2619 #2621): x', ''), [2619, 2621]);
+  assert.deepEqual(closingIssues('fix(main): x', 'Part of #2643. See #2534.'), []);
+  assert.deepEqual(closingIssues('chore: x', 'closes: #12'), [12]);
+  // scope section
+  assert.equal(scopeIssues('# t\n\n## 소유자 결정\n- #1'), null);
+  assert.equal(scopeIssues(null), null);
+  assert.deepEqual([...scopeIssues('## 범위\n\n- #2553\n- 표: #2529 #2530\n\n## 범위 밖에서 병합된 것\n#2554')].sort(), [2529, 2530, 2553]);
+  // open releases (#3377): every release file without its tag, newest first
+  assert.deepEqual(openReleaseFiles(['v0.44.0.md', 'v0.45.0.md', 'v0.9.0.md', 'notes.md'], []), ['v0.45.0.md', 'v0.44.0.md', 'v0.9.0.md']);
+  assert.deepEqual(openReleaseFiles(['v0.44.0.md', 'v0.44.10.md', 'v0.44.9.md'], ['v0.44.9']), ['v0.44.10.md', 'v0.44.0.md'], 'a tagged release is closed');
+  assert.deepEqual(openReleaseFiles(['v0.55.0.md', 'v0.56.0.md'], ['v0.55.0', 'v0.56.0']), [], 'every release tagged: none open');
+  assert.deepEqual(openReleaseFiles(['README.md'], []), []);
+  assert.deepEqual(openReleaseFiles(['v0.55.0.md'], ['sdk-v0.55.0', 'v0.55.0-rc.1']), ['v0.55.0.md'], 'only the exact v<semver> tag closes a release');
+  assert.equal(unionScope([null, '# t']), null, 'no open file has the section');
+  assert.deepEqual([...unionScope(['## 범위\n- #1 #2', null, '## 범위\n- #3'])].sort(), [1, 2, 3]);
+  {
+    // Two releases overlap: v0.55.0 (untagged) and v0.56.0 both take merges; v0.54.0 is tagged.
+    const files = { 'v0.54.0.md': '## 범위\n- #10', 'v0.55.0.md': '## 범위\n- #20', 'v0.56.0.md': '## 범위\n- #30' };
+    const open = openReleaseFiles(Object.keys(files), ['v0.54.0']);
+    const scope = unionScope(open.map((name) => files[name]));
+    const closing = (n) => scopeVerdict({ closes: [n], baseScope: scope, headScope: scope, labels: [] }).ok;
+    assert.equal(closing(20), true, 'an issue of the older open release passes');
+    assert.equal(closing(30), true, 'an issue of the newer open release passes');
+    assert.equal(closing(10), false, 'an issue only in a tagged release fails');
+    const grown = unionScope(['## 범위\n- #20 #21', files['v0.56.0.md']]);
+    assert.deepEqual(scopeVerdict({ closes: [20], baseScope: scope, headScope: grown, labels: [] }).grew, [21], 'adding to any open release needs the label');
+  }
+  // scope verdict
+  const guardBaseFor = (releaseFiles) => ({ size: sizeVerdict([], []), rounds: roundsVerdict(1, ''), labelEvents: [], releaseFiles });
+  assert.equal(scopeBaseRef({ base: { ref: 'main', sha: '5f443aeff4ab' } }), 'main', 'scope reads the base branch tip, not the base.sha frozen at PR open');
+  const base = new Set([2553, 2529]);
+  assert.equal(scopeVerdict({ closes: [2529], baseScope: base, headScope: base, labels: [] }).ok, true);
+  assert.equal(scopeVerdict({ closes: [], baseScope: base, headScope: base, labels: [] }).ok, true, 'a PR without an issue is not scope-checked');
+  assert.deepEqual(scopeVerdict({ closes: [2529, 2600], baseScope: base, headScope: base, labels: [] }).missing, [2600]);
+  assert.equal(scopeVerdict({ closes: [2600], baseScope: base, headScope: base, labels: [SCOPE_LABEL] }).ok, true);
+  assert.equal(scopeVerdict({ closes: [2529], baseScope: base, headScope: new Set([2553, 2529, 2600]), labels: [] }).ok, false, 'growing the list needs the label');
+  assert.equal(scopeVerdict({ closes: [2529], baseScope: base, headScope: new Set([2553]), labels: [] }).ok, true, 'shrinking the list is free');
+  assert.equal(scopeVerdict({ closes: [2529], baseScope: null, headScope: null, labels: [] }).ok, false, 'no section fails closed');
+  assert.equal(scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [] }).ok, false, 'no section fails even without an issue');
+  assert.equal(scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [SCOPE_LABEL] }).ok, true);
+  // summary renders every row
+  const text = summarize({ size: sizeVerdict([f('a.ts', 401, 0)], []), rounds: roundsVerdict(4, ''), scope: scopeVerdict({ closes: [1], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] });
+  assert.match(text, /\| size \| FAIL \| 401 lines/);
+  assert.match(summarize({ size: sizeVerdict([f('a.ts', 401, 0)], [], 'Size: lead — simple'), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }), /\| size \| ok \| 401 lines.*Size: lead — simple \|/);
+  assert.match(text, /\| rounds \| FAIL \| 4 pushes/);
+  assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(2, '', ['fix(#1): 리뷰 2회차 — a|b']), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }),
+    /\| rounds \| FAIL \| 2 pushes .*; fix after review round 2 needs `Round cap: lane\\|lead — …`: «fix\(#1\): 리뷰 2회차 — a\\\|b» \|/);
+  assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(2, 'Round cap: lead — split: #9', ['fix(#1): 리뷰 2회차 — a']), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }),
+    /\| rounds \| ok \| .*Round cap: lead — split: #9; fix after review round 2: «fix\(#1\): 리뷰 2회차 — a» \|/);
+  assert.match(text, /\| scope \| FAIL \| closes #1; missing from v0\.44\.0\.md: #1/);
+  assert.match(summarize({ ...guardBaseFor(['v0.56.0.md', 'v0.55.0.md']), scope: scopeVerdict({ closes: [9], baseScope: new Set([1]), headScope: new Set([1]), labels: [] }) }), /missing from v0\.56\.0\.md \+ v0\.55\.0\.md: #9/, 'every open release is named');
+  assert.match(summarize({ ...guardBaseFor([]), scope: scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [] }) }), /no `## 범위` in any untagged release file/);
+  const menuFragment = (n) => ({ filename: `menus/mars/hw-time/changes/${n}.md`, additions: 0, deletions: 3, status: 'removed' });
+  const versionPatch = '@@ -3 +3 @@\n-  "version": "0.11.34",\n+  "version": "0.11.35",\n';
+  const row = (filename, status, patch, additions = 1, deletions = 1) => ({ filename, status, patch, additions, deletions });
+  const menuOk = (files) => menuChangelogVerdict(files).ok;
+  assert.equal(sizeVerdict([menuFragment(3113)], []).files, 0, 'a deleted menu change fragment is release-mechanical');
+  assert.equal(sizeVerdict([{ ...menuFragment(1), filename: 'menus/mars/changes/1.md' }], []).files, 1, 'only fragments inside a menu package');
+  assert.equal(sizeVerdict([{ ...menuFragment(1), status: 'added', additions: 3, deletions: 0 }], []).files, 1, 'an added menu fragment counts');
+  assert.deepEqual(menuChangelogVerdict([row('menus/mars/hw-time/package.json', 'modified', versionPatch)]).menus, ['menus/mars/hw-time']);
+  assert.equal(menuOk([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]), false);
+  assert.equal(menuOk([row('menus/mars/hw-time/package.json', 'modified', versionPatch), row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n'), menuFragment(3113)]), true, 'a deleted fragment marks the release fold');
+  assert.equal(menuOk([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n'), { filename: 'menus/bravo/metrics/changes/1.md', status: 'removed', additions: 0, deletions: 2 }]), false, 'another menu fragment does not cover this one');
+  assert.equal(menuOk([row('menus/mars/hw-time/package.json', 'added', versionPatch, 20, 0), row('menus/mars/hw-time/CHANGELOG.md', 'added', '@@\n+## 0.1.0\n', 10, 0)]), true, 'an added menu');
+  assert.equal(menuOk([row('menus/mars/hw-time/package.json', 'removed', versionPatch, 0, 20), row('menus/mars/hw-time/CHANGELOG.md', 'removed', '@@\n-## 0.1.0\n', 0, 10)]), true, 'a removed menu');
+  assert.equal(menuOk([row('menus/mars/hw-time/package.json', 'modified', '@@ -5 +5 @@\n-  "ap": { "sdk": ">=0.49.0 <0.50.0" },\n+  "ap": { "sdk": ">=0.50.0 <0.51.0" },\n')]), true, 'an ap.sdk-only package.json change');
+  assert.equal(menuOk([row('menus/mars/hw-time/package.json', 'modified', '@@ -20 +20 @@\n-    "react": "19.0.0"\n+    "react": "19.1.0"\n')]), true, 'a dependency change is not a version bump');
+  assert.equal(menuOk([{ filename: 'menus/mars/hw-time/package.json', status: 'modified', additions: 1, deletions: 1 }]), false, 'no patch fails closed');
+  const moved = (filename) => ({ filename, previous_filename: filename.replace('mars', 'bravo'), status: 'renamed', additions: 0, deletions: 0 });
+  assert.equal(menuOk([moved('menus/mars/hw-time/package.json'), moved('menus/mars/hw-time/CHANGELOG.md')]), true, 'moving a menu without edits');
+  assert.equal(menuOk([{ ...moved('menus/mars/hw-time/package.json'), additions: 1, deletions: 1, patch: versionPatch }]), false, 'a move that bumps the version');
+  assert.deepEqual(menuChangelogVerdict([row('platform/home/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]).menus, ['platform/home']);
+  assert.equal(menuOk([row('platform/home/CHANGELOG.md', 'modified', '@@\n-a\n+b\n'), { filename: 'platform/home/changes/2.md', status: 'removed', additions: 0, deletions: 2 }]), true);
+  assert.equal(sizeVerdict([{ filename: 'platform/home/changes/2.md', status: 'removed', additions: 0, deletions: 2 }], []).files, 0);
+  assert.match(summarize({ size: sizeVerdict([], []), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'], menuChangelog: menuChangelogVerdict([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]) }), /\| menu changelog \| FAIL \| menus\/mars\/hw-time .*menus\/AGENTS\.md/);
+  const guardBase = { size: sizeVerdict([], []), rounds: roundsVerdict(1, ''), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] };
+  const docsAt = (body, createdAt = '2026-12-02T00:00:00Z', since = '2026-12-01T00:00:00Z') => docsVerdict({ body, createdAt, since });
+  assert.equal(docsAt('no line', '2026-12-02T00:00:00Z', null).ok, true, 'rule off until DOCS_LINE_FROM_PR merges');
+  assert.equal(docsAt('no line', '2026-11-30T00:00:00Z').ok, true, 'a PR opened before the rule passes');
+  assert.equal(docsAt('no line').ok, false);
+  assert.equal(docsAt('고친 문서: docs/contract/layout.md').ok, true);
+  assert.equal(docsAt('x\n  고친 문서: 없음 — 테스트만 바꿈\n').ok, true);
+  assert.equal(docsAt('고친 문서: 없음').ok, false, '없음 needs a reason');
+  assert.equal(docsAt('고친 문서: <!-- 고친 소유 문서들 -->\n').ok, false, 'the template placeholder is no answer');
+  assert.equal(docsAt('- 고친 문서: docs/a.md').ok, false, 'the line starts the line, not a bullet');
+  assert.match(summarize({ ...guardBase, docs: docsAt('고친 문서: 없음') }), /\| docs \| FAIL \| 고친 문서: 없음 \(없음 needs/);
+  assert.match(summarize({ ...guardBase, docs: docsAt('', '2026-11-30T00:00:00Z') }), /\| docs \| ok \| off: this PR was opened before #3135 merged \|/);
+  assert.match(summarize({ ...guardBase, docs: docsAt('', undefined, null) }), /\| docs \| ok \| off until #3135 merges \|/, 'the off state is visible');
+  const dead = docsVerdict({ body: '고친 문서: docs/a.md', createdAt: '2026-12-02T00:00:00Z', since: null, startClosed: true });
+  assert.equal(dead.ok, false, 'a start PR closed unmerged fails every PR');
+  assert.match(summarize({ ...guardBase, docs: dead }), /\| docs \| FAIL \| #3135 closed unmerged/);
+  assert.match(summarize({ ...guardBase, docs: docsAt('- 고친 문서: docs/a.md') }), /no `고친 문서:` line at the line start/);
+  // --local reads the same file shape from git (#3355).
+  const local = gitFiles('M\0packages/sdk/ui/src/a.ts\0A\0menus/x/y/src/__tests__/b.test.ts\0D\0packages/sdk/changes/12.md\0R090\0old/c.png\0new/c.png\0',
+    '10\t2\tpackages/sdk/ui/src/a.ts\x005\t0\tmenus/x/y/src/__tests__/b.test.ts\x000\t3\tpackages/sdk/changes/12.md\x00-\t-\t\x00old/c.png\x00new/c.png\x00', { 'packages/sdk/ui/src/a.ts': '@@\n-a\n+b' });
+  assert.deepEqual(local, [
+    { filename: 'packages/sdk/ui/src/a.ts', status: 'modified', additions: 10, deletions: 2, patch: '@@\n-a\n+b' },
+    { filename: 'menus/x/y/src/__tests__/b.test.ts', status: 'added', additions: 5, deletions: 0 },
+    { filename: 'packages/sdk/changes/12.md', status: 'removed', additions: 0, deletions: 3 },
+    { filename: 'new/c.png', status: 'renamed', additions: 0, deletions: 0, previous_filename: 'old/c.png' },
+  ]);
+  assert.equal(sizeVerdict(local, []).lines, 17, 'the deleted SDK fragment is release-mechanical');
+  assert.throws(() => gitFiles('M\0a\0', ''), /different files/);
+  assert.deepEqual(gitFiles('M\0menus/한글 x/package.json\0', '1\t1\tmenus/한글 x/package.json\0').map((f) => f.filename), ['menus/한글 x/package.json'], 'NUL output keeps paths unquoted');
+  // Real `git diff` text: the headers are not changed lines, so a one-line version bump stays release-mechanical (review C2).
+  const gitBump = 'diff --git a/menus/x/y/package.json b/menus/x/y/package.json\nindex 1..2 100644\n--- a/menus/x/y/package.json\n+++ b/menus/x/y/package.json\n@@ -2,3 +2,3 @@\n   "name": "@ap/y",\n-  "version": "0.1.0",\n+  "version": "0.1.1",\n   "private": true\n';
+  assert.equal(isReleaseMechanical({ filename: 'menus/x/y/package.json', status: 'modified', additions: 1, deletions: 1, patch: hunks(gitBump) }), true);
+  assert.equal(isReleaseMechanical({ filename: 'menus/x/y/package.json', status: 'modified', additions: 1, deletions: 1, patch: gitBump }), false, 'raw headers would count');
+  assert.equal(hunks('diff --git a/x b/x\nnew mode 100755\n'), '', 'a mode-only change has no hunk');
+  console.log('pr-guard self-test passed');
+}
+
+async function api(path, { raw = false } = {}) {
+  const url = path.startsWith('https://') ? path : `https://api.github.com${path}`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
+  if (res.status === 404 && raw) return null;
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${await res.text()}`);
+  return raw ? res.text() : res.json();
+}
+
+async function paged(path) {
+  const out = [];
+  for (let page = 1; page <= 50; page++) {
+    const chunk = await api(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+    const items = Array.isArray(chunk) ? chunk : chunk.workflow_runs;
+    out.push(...items);
+    if (items.length < 100) break;
+  }
+  return out;
+}
+
+async function main() {
+  const repo = process.env.REPO;
+  const n = process.env.PR_NUMBER;
+  if (!repo || !n || !process.env.GITHUB_TOKEN) throw new Error('REPO, PR_NUMBER and GITHUB_TOKEN are required');
+  const pr = await api(`/repos/${repo}/pulls/${n}`);
+  const labels = pr.labels.map((l) => l.name);
+  const files = await paged(`/repos/${repo}/pulls/${n}/files`);
+  let budget;
+  if (files.some((file) => file.filename === BUDGET_FILE || file.previous_filename === BUDGET_FILE)) {
+    const readBudget = async (ref) => JSON.parse(await api(`/repos/${repo}/contents/${BUDGET_FILE}?ref=${ref}`, { raw: true }));
+    const [baseBudget, headBudget] = await Promise.all([readBudget(pr.base.sha), readBudget(pr.head.sha)]);
+    budget = budgetVerdict(baseBudget, headBudget, labels);
+  }
+  const runs = (await paged(`/repos/${repo}/actions/workflows/ci.yml/runs?event=pull_request&branch=${encodeURIComponent(pr.head.ref)}`))
+    .filter((r) => r.head_repository?.full_name === pr.head.repo?.full_name && r.created_at >= pr.created_at);
+  const baseRef = encodeURIComponent(scopeBaseRef(pr));
+  const dir = await api(`/repos/${repo}/contents/.planning/releases?ref=${baseRef}`).catch(() => []);
+  const tags = (await paged(`/repos/${repo}/git/matching-refs/tags/v`)).map((r) => r.ref.replace(/^refs\/tags\//, ''));
+  const releaseFiles = openReleaseFiles((Array.isArray(dir) ? dir : []).map((e) => e.name), tags);
+  const releaseText = (name, ref) => api(`/repos/${repo}/contents/.planning/releases/${name}?ref=${ref}`, { raw: true });
+  const baseTexts = await Promise.all(releaseFiles.map((name) => releaseText(name, baseRef)));
+  const headTexts = await Promise.all(releaseFiles.map((name) => releaseText(name, pr.head.sha)));
+  const labelEvents = (await paged(`/repos/${repo}/issues/${n}/events`))
+    .filter((e) => e.event === 'labeled' && (e.label?.name?.startsWith('owner-ok:') || e.label?.name === BUDGET_LABEL))
+    .map((e) => ({ label: e.label.name, actor: e.actor?.login ?? '?', at: e.created_at }));
+
+  const commits = await paged(`/repos/${repo}/pulls/${n}/commits`);
+  const docsFrom = await api(`/repos/${repo}/pulls/${DOCS_LINE_FROM_PR}`);
+  const docs = docsVerdict({ body: pr.body, createdAt: pr.created_at, since: docsFrom.merged_at, startClosed: docsFrom.state === 'closed' });
+  const size = sizeVerdict(files, labels, pr.body);
+  const rounds = roundsVerdict(runs.length, pr.body, commits.map((c) => c.commit.message.split('\n')[0]));
+  const scope = scopeVerdict({ closes: closingIssues(pr.title, pr.body), baseScope: unionScope(baseTexts), headScope: unionScope(headTexts), labels });
+  const menuChangelog = menuChangelogVerdict(files);
+  const text = summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs });
+  console.log(text);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
+  if (!(size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok)) {
+    const menuFail = menuChangelog.ok ? '' : ` ${menuChangelog.menus.join(', ')} (menus/AGENTS.md).`;
+    console.error(`pr-guard: FAIL (size=${size.ok} rounds=${rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok}).${menuFail} Rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
+    process.exit(1);
+  }
+}
+
+function git(args) {
+  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr.trim()}`);
+  return result.stdout;
+}
+
+function option(argv, name) {
+  const i = argv.indexOf(name);
+  if (i < 0) return undefined;
+  if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new Error(`${name} needs a value`);
+  return argv[i + 1];
+}
+
+/** --local: the CI verdicts (rounds without the push count) from git and a body file, before anything is pushed. */
+function local(argv) {
+  const base = option(argv, '--base') ?? 'origin/main';
+  const bodyFile = option(argv, '--body-file');
+  const body = bodyFile ? readFileSync(bodyFile, 'utf8') : '';
+  const labels = (option(argv, '--labels') ?? '').split(',').map((l) => l.trim()).filter(Boolean);
+  const from = git(['merge-base', base, 'HEAD']).trim();
+  const title = option(argv, '--title') ?? git(['log', '-1', '--format=%s', 'HEAD']).trim();
+  const files = gitFiles(git(['diff', '-z', '--name-status', '-M', from, 'HEAD']), git(['diff', '-z', '--numstat', '-M', from, 'HEAD']));
+  // Patches only where a verdict reads them (package.json); a rename diffs both paths so git pairs them as GitHub does.
+  for (const file of files) {
+    if (!/(^|\/)package\.json$/.test(file.filename) || file.status === 'removed') continue;
+    const paths = file.previous_filename ? [file.previous_filename, file.filename] : [file.filename];
+    file.patch = hunks(git(['diff', '-M', from, 'HEAD', '--', ...paths]));
+  }
+  const show = (ref, path) => {
+    const result = spawnSync('git', ['show', `${ref}:${path}`], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    return result.status === 0 ? result.stdout : null;
+  };
+  const tags = git(['tag', '--list', 'v*']).split('\n').filter(Boolean);
+  const releaseFiles = openReleaseFiles(git(['ls-tree', '--name-only', base, '.planning/releases/']).split('\n').map((p) => p.replace(/^.*\//, '')), tags);
+  const releaseTexts = (ref) => releaseFiles.map((name) => show(ref, `.planning/releases/${name}`));
+  let budget;
+  if (files.some((file) => file.filename === BUDGET_FILE || file.previous_filename === BUDGET_FILE)) {
+    const read = (ref) => { const text = show(ref, BUDGET_FILE); return text === null ? null : JSON.parse(text); };
+    budget = budgetVerdict(read(from), read('HEAD'), labels);
+  }
+  const titles = git(['log', '--format=%s', `${from}..HEAD`]).split('\n').filter(Boolean);
+  // The PR does not exist yet, so the docs rule applies as it will to a PR opened now.
+  const docs = docsVerdict({ body, createdAt: new Date().toISOString(), since: '1970-01-01T00:00:00Z' });
+  const size = sizeVerdict(files, labels, body);
+  const rounds = roundsVerdict(0, body, titles);
+  const scope = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts('HEAD')), labels });
+  const menuChangelog = menuChangelogVerdict(files);
+  console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFiles, menuChangelog, docs }));
+  if (!bodyFile) console.error('pr-guard --local: no --body-file, so the Size, Round cap and 고친 문서 lines were read from an empty body');
+  const ok = size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok;
+  if (!ok) console.error('pr-guard --local: FAIL. Fix the PR body or the diff before the push; rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.');
+  return ok ? 0 : 1;
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/^.*\//, ''))) {
+  if (process.argv.includes('--self-test')) selfTest();
+  else if (process.argv.includes('--local')) {
+    try { process.exitCode = local(process.argv.slice(2)); } catch (e) { console.error(`pr-guard --local: ${e.message}`); process.exitCode = 2; }
+  } else main().catch((e) => { console.error(`pr-guard: ${e.message}`); process.exit(1); });
+}

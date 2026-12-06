@@ -1,0 +1,30 @@
+[
+  {
+    "name": "ASCII",
+    "href": "/mars/report?v=1&tag=equipment-A",
+    "suffix": "",
+    "count": 0,
+    "id": "H2qGaBiLVP88uJcM"
+  },
+  {
+    "name": "Korean",
+    "href": "/mars/report?v=1&tag=설비-가",
+    "suffix": "",
+    "count": 0,
+    "id": "5ZxG2Wm7pDnXdO02"
+  },
+  {
+    "name": "repeated",
+    "href": "/mars/report?v=1&tag=B&tag=A&tag=B",
+    "suffix": "",
+    "count": 0,
+    "id": "aQGCCn4IMyk5Li2i"
+  },
+  {
+    "name": "64 KiB",
+    "href": "/mars/report?v=1&tag=",
+    "suffix": "a",
+    "count": 65515,
+    "id": "KDauHeppU90ukkaK"
+  }
+]

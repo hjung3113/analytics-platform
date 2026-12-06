@@ -1,0 +1,78 @@
+/* Consumers import Tailwind first: its theme/base layer order lets the shared base tokens win.
+ * ADR-0058 owns shared mappings and parity rules; ADR-0011 owns the platform extension.
+ */
+@import "./tokens.css" layer(base);
+@import "./semantic.css" layer(base);
+@import "./theme.css";
+@import "./compat.css";
+@import "./platform-tokens.css" layer(base);
+@import "./themes.css" layer(base);
+
+@theme inline {
+  --color-surface-sunken: rgb(var(--surface-sunken));
+  --color-border-control: rgb(var(--border-control));
+  --color-accent-primary-hover: rgb(var(--accent-primary-hover));
+  --color-accent-primary-soft: rgb(var(--accent-primary-soft));
+  --color-accent-success-soft: rgb(var(--accent-success-soft));
+  --color-accent-warn-soft: rgb(var(--accent-warn-soft));
+  --color-accent-danger-soft: rgb(var(--accent-danger-soft));
+  --color-accent-neutral: rgb(var(--accent-neutral));
+  --color-accent-neutral-soft: rgb(var(--accent-neutral-soft));
+  --color-cat-purple: rgb(var(--cat-purple));
+  --color-cat-teal: rgb(var(--cat-teal));
+  --color-cat-amber: rgb(var(--cat-amber));
+  --color-chart-blue: rgb(var(--chart-blue));
+  --color-chart-teal: rgb(var(--chart-teal));
+  --color-chart-green: rgb(var(--chart-green));
+  --color-chart-series-1: rgb(var(--chart-series-1));
+  --color-chart-series-2: rgb(var(--chart-series-2));
+  --color-chart-series-3: rgb(var(--chart-series-3));
+  --color-chart-series-4: rgb(var(--chart-series-4));
+  --color-chart-series-5: rgb(var(--chart-series-5));
+  --color-chart-no-data: rgb(var(--chart-no-data));
+  --color-chart-status-good: rgb(var(--chart-status-good));
+  --color-chart-status-warn: rgb(var(--chart-status-warn));
+  --color-chart-status-critical: rgb(var(--chart-status-critical));
+  --color-chart-remainder: rgb(var(--chart-remainder));
+  --color-chart-grid: rgb(var(--chart-grid));
+  --color-icon-blue-soft: rgb(var(--icon-blue-soft));
+  --color-icon-teal-soft: rgb(var(--icon-teal-soft));
+  --radius-xs: var(--radius-sm);
+}
+
+@theme {
+  --breakpoint-wide: 90rem;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    @apply ap-query-loading-frame;
+    background-color: rgb(var(--surface-canvas));
+    font-family: var(--font-sans);
+    line-height: var(--leading-normal);
+    -webkit-font-smoothing: antialiased;
+  }
+  body, .t-body { font-size: var(--text-body); font-weight: 400; color: rgb(var(--text-primary)); }
+  :focus-visible { outline: 2px solid rgb(var(--focus-ring)); outline-offset: 2px; }
+}
+
+@layer utilities {
+  .tabular { font-variant-numeric: tabular-nums lining-nums; }
+  .shell-scroll { @apply scrollbar-panel; }
+  .t-section-title:where(:not(h1)) { font-size: var(--text-section-title); line-height: 22px; font-weight: 600; color: rgb(var(--text-primary)); }
+  /* Existing page headers use h1 with the older section-title class. */
+  .t-page-title, h1:where(.t-section-title) { font-size: var(--text-page-title); line-height: 24px; font-weight: 700; letter-spacing: -0.3px; color: rgb(var(--text-primary)); }
+  .t-card-title { font-size: var(--text-body); line-height: 20px; font-weight: 600; color: rgb(var(--text-primary)); }
+  :where(.t-stat, .t-stat-2) { font-size: var(--text-stat); line-height: 32px; font-weight: 700; letter-spacing: -0.5px; font-variant-numeric: tabular-nums lining-nums; color: rgb(var(--text-primary)); }
+  .t-delta { font-size: var(--text-caption); line-height: 1.4; font-weight: 600; font-variant-numeric: tabular-nums lining-nums; }
+  :where(.t-caption) { font-size: var(--text-caption); line-height: 16px; font-weight: 400; color: rgb(var(--text-secondary)); }
+  .t-table-header { font-size: var(--text-caption); line-height: 1.3; font-weight: 600; letter-spacing: 0.3px; color: rgb(var(--text-secondary)); }
+  .t-chart-tool { font-size: var(--text-caption); line-height: 16px; font-weight: 500; color: rgb(var(--text-secondary)); }
+  .t-badge { font-size: var(--text-tiny); line-height: 1.3; font-weight: 600; letter-spacing: 0.2px; }
+  .t-nav-group { font-size: var(--text-tiny); line-height: 1.3; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
+  :where(.t-mono) { font-family: var(--font-mono); font-size: var(--text-mono); line-height: 1.4; font-weight: 500; color: rgb(var(--text-primary)); }
+  :where(:is(td, [role="cell"], [role="gridcell"]) .t-mono) { color: inherit; }
+}
+
+@source "../";

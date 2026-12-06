@@ -1,0 +1,4 @@
+@source "./";
+
+/* Preferred width is clamped against the chart workspace when the panel is docked. */
+.catalog-support-panel { width: var(--catalog-support-width); }

@@ -1,0 +1,56 @@
+/* Tailwind scans this package's components (they live outside the consuming app's root). Import after @ap/ui/styles.css. */
+@source "./";
+
+[data-workspace-edge="top"] {
+  --dv-tabs-and-actions-container-height: var(--spacing-36);
+  height: var(--dv-tabs-and-actions-container-height);
+  /* Keep the chip row at tab height even if all icon buttons need to scroll. */
+  scrollbar-width: none;
+}
+
+/* Match dock tabs' inset focus outline so the scrolling row cannot clip it. */
+[data-workspace-edge="top"] > [data-workspace-edge-panel]:focus-visible {
+  outline: 2px solid rgb(var(--focus-ring));
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+[data-workspace-edge="top"] > [data-workspace-edge-panel][aria-pressed="true"] {
+  box-shadow: inset 0 -2px 0 rgb(var(--accent-primary));
+}
+
+/* QueryView inherits its frame from the nearest painted surface. Chart spacing utilities take precedence. */
+@layer components {
+  .ap-query-view-loading {
+    background-color: var(--ap-query-loading-background, transparent);
+    border: var(--ap-query-loading-border, 0);
+    border-radius: var(--ap-query-loading-radius, 0);
+    box-shadow: var(--ap-query-loading-shadow, none);
+    padding: var(--ap-query-loading-inset, 0);
+  }
+}
+
+@utility stat-card-selected {
+  box-shadow: inset 0 0 0 1.5px var(--color-accent-primary);
+}
+
+/* Two shared rows per chart pair: all heading/legend content precedes the plot. */
+[data-analysis-chart-grid] > [data-analysis-kind="chart"] {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+[data-analysis-chart-grid] [data-analysis-chart] {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  min-width: 0;
+}
+/* The card grid's one implicit column is sized by its items' min-content, and the plot canvas owns a fixed
+   px width — without min-width:0 a canvas initialized during a wider transient layout would pin that column
+   wider than the card and push the summary/confirm rows past the right border. min-width:0 lets the column
+   follow the card, and the plot's ResizeObserver then shrinks the canvas to fit (#307 UX1). */
+[data-analysis-chart] > * { min-width: 0; }
+[data-analysis-chart-body] > footer { margin-top: auto; }

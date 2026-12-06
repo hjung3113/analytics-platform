@@ -1,0 +1,34 @@
+import { GLOSSARY } from './glossary';
+
+export const VOC_TRIAGE_TAB_LABELS = {
+  unassigned: GLOSSARY.unassigned,
+  high: GLOSSARY.high,
+  waiting: '보류',
+} as const;
+
+export const VOC_TRIAGE_QUEUE_TOTAL_LABELS = {
+  loading: '전체 대기열 불러오는 중',
+  unavailable: '전체 대기열 알 수 없음',
+} as const;
+
+/** #922: shown when the active tab has no rows but the queue total is greater than zero. */
+export const VOC_TRIAGE_EMPTY_LABEL = '큐가 비었습니다';
+export const VOC_TRIAGE_EMPTY_DESCRIPTION =
+  '현재 범위에 분류할 VOC가 없습니다. 새 VOC가 들어오면 자동으로 추가됩니다.';
+export const VOC_TRIAGE_TAB_EMPTY_LABEL = '이 탭에 해당하는 VOC가 없습니다';
+
+export const VOC_INBOX_NO_LINK_TAB_LABEL = GLOSSARY.noLink;
+export const VOC_INBOX_LABEL = 'VOC 처리함';
+
+export const VOC_POSTPONE_INVALID_STATE_LABEL = '미분류 VOC만 보류할 수 있습니다.';
+export const VOC_ALREADY_POSTPONED_LABEL = '이미 보류된 VOC입니다.';
+
+export const VOC_OWNER_FAILURE_PREFIX = '담당자를 배정할 수 없습니다.';
+
+export const VOC_TRIAGE_PAGING_COPY = {
+  partial: (count: number) => `${count}건 표시 중 · 더 있습니다.`,
+  more: '더 보기',
+  loading: '불러오는 중…',
+  error: 'VOC 목록을 불러오지 못했습니다.',
+  retry: '다시 시도',
+} as const;

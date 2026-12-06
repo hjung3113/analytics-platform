@@ -1,0 +1,108 @@
+import { beforeEach, expect, it } from 'vitest';
+import { contextCapabilities, emptyGlobal, NO_FEATURES } from '@ap/contracts';
+import { ITEM_DECIDE } from '../../../endpoints';
+import { ATTEMPT_ID, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, REQUEST_ID, ROUND_ID, requests, rounds } from '../../fixtures';
+import { logLifecycleMock, logModelsActionsMock, resetLifecycle } from '../../index';
+import { logModelsWriteSamples } from '../../write-samples';
+
+const target = { roundId: ROUND_ID, requestId: REQUEST_ID, attemptId: ATTEMPT_ID };
+const query = (params: Record<string, unknown> = {}, actor: 'admin' | 'viewer' = 'admin') =>
+  logLifecycleMock.find(entry => entry.spec.id === 'logLifecycle.vfReviewItems')?.handle({ params: { ...target, ...params }, actor, context: emptyGlobal, equipment: [] });
+const action = (name: string) => logModelsActionsMock.find(entry => entry.spec.id === `logLifecycle.${name}`)!;
+const sample = (name: string) => logModelsWriteSamples[`logLifecycle.${name}`]!();
+const write = (name: string, input: Record<string, unknown>) => action(name).handle({ input, actor: 'admin', scopeId: null });
+const invalid = (name: string, input: Record<string, unknown>, path: string, code: string) =>
+  expect(() => write(name, input)).toThrow(expect.objectContaining({ fieldErrors: [{ path: [path], code }] }));
+beforeEach(resetLifecycle);
+
+it('counts before filters and pagination, with independent selected detail', () => {
+  const all = query();
+  const filtered = query({ filter: 'pending', exceptions: ['stale', 'hold'], itemId: 'VF-003', limit: 1 });
+  expect(all).toMatchObject({ counts: { all: 6, pending: 3, stale: 1, hold: 1, missing: 1 } });
+  expect(filtered).toMatchObject({ counts: all.counts, rows: [{ itemId: 'VF-004' }], selected: { itemId: 'VF-003', reviewState: 'hold' }, nextCursor: null });
+});
+
+it('pages in ID order and rejects a cursor reused with other filters', () => {
+  const first = query({ limit: 1 });
+  expect(first.rows).toMatchObject([{ itemId: 'VF-001' }]);
+  const second = query({ limit: 1, cursor: first.nextCursor });
+  expect(second.rows).toMatchObject([{ itemId: 'VF-002' }]);
+  expect(second.nextCursor).toEqual(expect.any(String));
+  expect(() => query({ limit: 1, cursor: second.nextCursor, filter: 'pending' })).toThrow('cursor_invalid');
+});
+
+it('keeps visibility, no snapshot and capability states distinct', () => {
+  expect(query({ attemptId: OPINION_ATTEMPT_ID })).toBeNull();
+  expect(query({ requestId: OPINION_REQUEST_ID, attemptId: OPINION_ATTEMPT_ID })).toMatchObject({ verdictRevision: null, rows: [], selected: null });
+  expect(query({ itemId: 'unknown' }, 'viewer')).toMatchObject({ canDecide: false, canRequestFollowup: false, selected: null });
+});
+
+it('judges item state, binding and expected version in order and saves valid input', () => {
+  const input = sample('itemDecide');
+  invalid('itemDecide', { ...input, itemId: 'VF-003', claimDigest: '0'.repeat(64), expectedVersion: 4 }, 'itemId', 'item_not_decidable');
+  invalid('itemDecide', { ...input, claimDigest: '0'.repeat(64), expectedVersion: 4 }, 'verdictRevision', 'binding_stale');
+  invalid('itemDecide', { ...input, expectedVersion: 4 }, 'expectedVersion', 'supersedes_mismatch');
+  expect(write('itemDecide', input)).toMatchObject({ version: null, data: { itemId: input.itemId, decisionVersion: 1 } });
+  invalid('itemDecide', input, 'expectedVersion', 'supersedes_mismatch');
+  expect(write('itemDecide', sample('itemDecide'))).toMatchObject({ data: { decisionVersion: 1 } });
+});
+
+it('distinguishes follow-up admissibility, projection and transition errors', () => {
+  const input = sample('vfFollowupCreate');
+  invalid('vfFollowupCreate', { ...input, requestId: OPINION_REQUEST_ID }, 'verdictRevision', 'proposal_pending');
+  invalid('vfFollowupCreate', { ...input, verdictRevision: 'old' }, 'verdictRevision', 'projection_changed');
+  const staged = requests.find(request => request.id === input.requestId)!;
+  const empty = query({ roundId: staged.roundId, requestId: staged.id, attemptId: staged.attempts[0]?.id });
+  const apply = { ...input, kind: 'apply', decisionSetDigest: empty.decisionSetDigest };
+  invalid('vfFollowupCreate', { ...apply, decisionSetDigest: '0'.repeat(64) }, 'decisionSetDigest', 'projection_changed');
+  invalid('vfFollowupCreate', apply, 'decisionSetDigest', 'no_applicable_decisions');
+  expect(write('vfFollowupCreate', input)).toMatchObject({ version: null, data: { state: 'queued' } });
+  invalid('vfFollowupCreate', input, 'kind', 'followup_already_open');
+  rounds.find(round => round.id === staged.roundId)!.status = 'closed';
+  invalid('vfFollowupCreate', { ...input, verdictRevision: 'old' }, 'requestId', 'round_closed');
+  const cancel = sample('vfFollowupCancel');
+  expect(write('vfFollowupCancel', cancel)).toMatchObject({ version: null, data: { state: 'cancelled' } });
+  invalid('vfFollowupCancel', cancel, 'followupId', 'illegal_transition');
+});
+
+it('rejects a reused Workspace decision ID before assessing a different item', async () => {
+  const { createMockAdapter, getRole, setRole } = await import('@ap/mock-server');
+  const label = { ko: 'Round', en: 'Round' };
+  const adapter = createMockAdapter({
+    endpoints: logLifecycleMock.filter(entry => entry.spec.id === 'logLifecycle.vfReviewItems'),
+    actions: [action('itemDecide')], permissions: [ITEM_DECIDE], latency: 0,
+    registry: { menus: [{
+      id: 'log-model-round', path: '/test/round', label, description: label, pageType: 'management',
+      permission: 'platform:view', requiresScope: false, context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
+    }] },
+  });
+  const previous = getRole();
+  setRole('admin');
+  try {
+    const key = 'e551ee45-fc2d-449b-8000-ff0000000001';
+    const input = sample('itemDecide');
+    const request = { action: 'logLifecycle.itemDecide', input, context: {}, idempotencyKey: key };
+    const saved = await adapter.menuAction!(request);
+    expect(saved).toMatchObject({ outcome: 'ok', data: { decisionId: key } });
+    expect(await adapter.menuAction!(request)).toMatchObject({ outcome: 'ok', replayed: true });
+    setRole('engineer');
+    const reused = await adapter.menuAction!({ ...request, input: { ...input, itemId: 'VF-003', claimDigest: '0'.repeat(64), expectedVersion: 4 } });
+    expect(reused).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['idempotencyKey'], code: 'decision_id_reused' }] });
+  } finally { setRole(previous); }
+});
+
+it('keys follow-up creation on the Workspace command ID, refusing another Actor\'s reuse', () => {
+  const key = 'e551ee45-fc2d-449b-8000-ff0000000002';
+  const create = (actor: 'admin' | 'engineer', input: Record<string, unknown>) =>
+    action('vfFollowupCreate').handle({ input, actor, scopeId: null, idempotencyKey: key });
+  const first = sample('vfFollowupCreate');
+  const saved = create('admin', first);
+  expect(saved).toMatchObject({ data: { state: 'queued', requestId: first.requestId } });
+  expect(create('admin', first)).toEqual(saved);
+  const other = sample('vfFollowupCreate');
+  expect(() => create('engineer', other)).toThrow(expect.objectContaining({ fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }] }));
+  expect(() => create('engineer', first)).toThrow(expect.objectContaining({ fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }] }));
+  expect(() => create('admin', { ...first, kind: 'apply', decisionSetDigest: '0'.repeat(64) })).toThrow(expect.objectContaining({ fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }] }));
+  const staged = requests.find(request => request.id === other.requestId)!;
+  expect(query({ roundId: staged.roundId, requestId: staged.id, attemptId: staged.attempts[0]?.id }).followups.open).toBeNull();
+});

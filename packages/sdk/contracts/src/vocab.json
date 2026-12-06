@@ -1,0 +1,63 @@
+{
+  "kernelPermissions": [
+    "platform:view",
+    "notice:view",
+    "voc:view",
+    "console:access",
+    "features:access"
+  ],
+  "siteBoundContextKeys": [
+    "roomNames",
+    "line",
+    "prcGroup",
+    "condition",
+    "selection",
+    "lot",
+    "recipe",
+    "ppid"
+  ],
+  "usageVias": [
+    "sidebar",
+    "my-menus",
+    "switcher",
+    "palette",
+    "board",
+    "return",
+    "crossLink",
+    "drill",
+    "history",
+    "direct",
+    "link",
+    "paneOpen",
+    "paneReplace"
+  ],
+  "auditActions": [
+    "create",
+    "update",
+    "retire",
+    "sync",
+    "delete"
+  ],
+  "outcomes": [
+    "ok",
+    "empty",
+    "error",
+    "forbidden",
+    "too_large",
+    "timeout"
+  ],
+  "portInputPatterns": {
+    "auditType": {
+      "source": "^[A-Za-z][A-Za-z0-9_.:-]{0,79}$",
+      "flags": ""
+    },
+    "menuId": {
+      "source": "^[^\\s?#&/=\\p{C}]{1,80}$",
+      "flags": "u"
+    },
+    "filterText": {
+      "source": "^[^?#&\\s]{1,80}(?![\\s\\S])",
+      "flags": ""
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "group": "hwTime",
+  "folder": "hw-time",
+  "space": "mars",
+  "menuId": "hw-time",
+  "page": "HwTime",
+  "path": "/hw-time",
+  "pageType": "analysis",
+  "labelKo": "HW Time",
+  "labelEn": "HW Time",
+  "binding": "hwTime"
+}

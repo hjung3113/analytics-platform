@@ -1,0 +1,40 @@
+import { ADMIN_PERMISSIONS_COPY } from './admin-permissions';
+
+export const EVIDENCE_COPY = {
+  title: '근거',
+  panelLabel: '근거 상세',
+  closePanel: ADMIN_PERMISSIONS_COPY.closePanel,
+  close: ADMIN_PERMISSIONS_COPY.close,
+  sourceTabs: '근거 출처',
+  identityProtected: '응답자 보호',
+  loading: '근거 확인 중…',
+  description: 'Finding에 저장된 근거를 찾습니다.',
+  search: '근거 검색…',
+  withheld: '원본 접근 권한 또는 승인 상태가 변경되어 내용을 표시할 수 없습니다.',
+  empty: '표시할 근거가 없습니다.',
+  filteredEmpty: '조건에 맞는 근거가 없습니다.',
+  missing: '선택한 근거를 찾을 수 없습니다.',
+  mismatch: '선택한 근거가 현재 조건에 맞지 않습니다.',
+  blocked: '근거 목록을 볼 권한이 없습니다.',
+  error: '근거를 불러오지 못했습니다.',
+  moreError: '다음 근거를 불러오지 못했습니다.',
+  retry: '다시 시도',
+  more: '더 보기',
+  startOver: '처음부터 보기',
+  parent: 'Finding 보기',
+  clear: '조건 초기화',
+  searchAll: '전체에서 검색',
+} as const;
+
+export const EVIDENCE_SNAPSHOT_TEXT = {
+  finding: { ko: 'Finding', en: 'Finding' },
+  source: { ko: '출처', en: 'Source' },
+  summary: { ko: '요약', en: 'Summary' },
+  sentiment: { ko: '의견 방향', en: 'Sentiment' },
+  importance: { ko: '중요도', en: 'Importance' },
+  recordedAt: { ko: '기록 일시', en: 'Recorded at' },
+  withheld: { ko: EVIDENCE_COPY.withheld, en: 'Access or approval for the source has changed. The content is unavailable.' },
+  sourceType: { voc: 'VOC', survey_response: 'Survey response', note: 'Manual note' },
+  sentimentValue: { negative: 'Negative', neutral: 'Neutral', positive: 'Positive' },
+  importanceValue: { low: 'Low', medium: 'Medium', high: 'High' },
+} as const;

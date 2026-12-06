@@ -1,0 +1,190 @@
+{
+  "$schema": "./node_modules/turbo/schema.json",
+  "concurrency": "2",
+  "globalDependencies": [
+    "package.json",
+    "pnpm-workspace.yaml",
+    ".nvmrc"
+  ],
+  "globalPassThroughEnv": [
+    "VITEST_MAX_WORKERS",
+    "FEATURE_LINT_BASE"
+  ],
+  "tasks": {
+    "transit": {
+      "dependsOn": [
+        "^transit"
+      ]
+    },
+    "typecheck": {
+      "dependsOn": [
+        "transit"
+      ],
+      "env": [
+        "AP_TSC"
+      ]
+    },
+    "lint": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/components.json",
+        "$TURBO_ROOT$/apps/platform-web/src/style.css",
+        "$TURBO_ROOT$/tooling/eslint/src/**",
+        "$TURBO_ROOT$/packages/*/*/package.json",
+        "$TURBO_ROOT$/menus/*/*/package.json",
+        "$TURBO_ROOT$/platform/*/package.json"
+      ],
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": [
+        "transit"
+      ]
+    },
+    "build": {
+      "dependsOn": [
+        "transit",
+        "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tooling/sdk/sdk-finalize-dist.mjs"
+      ],
+      "outputs": [
+        "dist/**"
+      ]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "@ap/platform-api-ops#lint": {
+      "dependsOn": ["transit"],
+      "cache": false
+    },
+    "@ap/contract-schemas#build": {
+      "dependsOn": ["transit", "^build"],
+      "outputs": ["dist/**"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/globals.d.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/guards.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/well-formed-text.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/app-relative-path.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/result.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/share-snapshot-policy.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/address-state.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/values/sha256.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/links/saved-view-policy.ts"
+      ]
+    },
+    "@ap/platform-api#typecheck": {
+      "dependsOn": [
+        "transit",
+        "@ap/contract-schemas#build"
+      ]
+    },
+    "@ap/platform-api#lint": {
+      "dependsOn": [
+        "transit",
+        "@ap/contract-schemas#build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/components.json",
+        "$TURBO_ROOT$/apps/platform-web/src/style.css",
+        "$TURBO_ROOT$/tooling/eslint/src/**",
+        "$TURBO_ROOT$/packages/*/*/package.json",
+        "$TURBO_ROOT$/menus/*/*/package.json",
+        "$TURBO_ROOT$/platform/*/package.json"
+      ],
+      "outputs": []
+    },
+    "@ap/platform-api#test": {
+      "dependsOn": [
+        "transit",
+        "@ap/contract-schemas#build"
+      ]
+    },
+    "@eqv/core#test": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/eqv/assets/**",
+        "$TURBO_ROOT$/packages/eqv/fixtures/**"
+      ]
+    },
+    "@eqv/renderer#test": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/eqv/assets/**",
+        "$TURBO_ROOT$/packages/eqv/fixtures/**"
+      ]
+    },
+    "@eqv/replay#test": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/eqv/fixtures/**"
+      ]
+    },
+    "@eqv/views#test": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/eqv/fixtures/**"
+      ]
+    },
+    "@eqv/editor#typecheck": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/eqv/assets/templates/**"
+      ]
+    },
+    "@eqv/editor#test": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/eqv/assets/**",
+        "$TURBO_ROOT$/packages/eqv/fixtures/**"
+      ]
+    },
+    "@ap/menu-topview-studio#test": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/eqv/assets/**"
+      ]
+    },
+    "@ap/menu-topview#test": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/eqv/fixtures/**",
+        "$TURBO_ROOT$/menus/log-dev/log-knowledge/src/mock/**",
+        "$TURBO_ROOT$/menus/tools/topview-studio/src/mock/**"
+      ]
+    }
+  }
+}

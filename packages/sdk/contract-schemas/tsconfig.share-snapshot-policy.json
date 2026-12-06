@@ -1,0 +1,10 @@
+{
+  // The server imports this small compiled policy through contract-schemas (ADR-0097).
+  // Compile the canonical contracts source as-is without linking the SDK at runtime.
+  "extends": "./tsconfig.runtime.json",
+  "compilerOptions": {
+    "rootDir": "../contracts/src",
+    "outDir": "dist/share-snapshot-policy"
+  },
+  "include": ["../contracts/src/globals.d.ts", "../contracts/src/links/share-snapshot-policy.ts", "../contracts/src/links/address-state.ts"]
+}

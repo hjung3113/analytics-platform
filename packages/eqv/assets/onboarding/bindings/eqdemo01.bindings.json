@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "0.4",
+  "equipmentId": "eqdemo01",
+  "bindings": [
+    {
+      "layoutId": "eqdemo01-layout",
+      "mappingHash": "sha256:2d530a63797432908a8c64ab580ff4495238e93f066af246a1059b6a198a5aa1",
+      "layoutRevision": "sha256:790e121ced1731a637ac90101d45c6858b72118873de556696b00c493997d1a5",
+      "effectiveFrom": "2026-01-02T08:00:00.000"
+    }
+  ]
+}

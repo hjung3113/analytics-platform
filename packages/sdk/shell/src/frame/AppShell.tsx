@@ -1,0 +1,279 @@
+import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
+import { SavedViewPreview, useHostPlatform, useToastList } from '@ap/kernel/host';
+import { ApprovalReviewPanel, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
+import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
+import { CommandPalette } from '../routing/CommandPalette';
+import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
+import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
+import { PlatformSidebar } from './PlatformSidebar';
+import { ScreenLoading } from './ScreenLoading';
+import { AppRail } from './AppRail';
+import { UndeclaredProvider } from './undeclared';
+import { useVocDrawer, VocDrawer, VocDrawerContext } from '../voc/VocDrawer';
+import { BoardRestoreChip } from '../board/BoardRestoreChip';
+import { useBoardPresentation } from '../board/boardPresentation';
+import { useDocumentTitle } from './useDocumentTitle';
+import { expandedDetailClass } from './expandedDetailClass';
+import { useSessionKey } from './sessionKey';
+import { SHELL_MESSAGES } from '../messages';
+import { ApprovalReviewFrame } from '../saved-view/ApprovalReviewFrame';
+import { ScreenOutlet } from '../routing/RouteOutlet';
+import { OpenApprovalReview, type ApprovalReview } from '../saved-view/approvalReview';
+import type { ToastBottom } from '../board/windowLayout';
+
+const TOAST_TONE_TEXT: Record<Toast['tone'], Text> = {
+  info: SHELL_MESSAGES.toastToneInfo,
+  warning: SHELL_MESSAGES.toastToneWarning,
+  danger: SHELL_MESSAGES.toastToneDanger,
+};
+
+const COLLAPSE_KEY = 'platform:sidebar-collapsed';
+/** Below this window width the sidebar starts collapsed when the user has not chosen: rail 52px + open sidebar 240px leaves ≥ 908px for the page body at 1200px (#1944). */
+const SIDEBAR_OPEN_MIN_WIDTH = 1200;
+const DOCKED_ASIDE_WIDTH = 'w-[clamp(360px,var(--detail-panel-width,440px),520px)]';
+
+/** The analytics Scope selector a main screen draws at the start of its title row (#2727). */
+const SCOPE_CHIP = <PageScopeChip />;
+
+/** Application Shell (§7): 52px rail, a 240px sidebar the rail opens and closes, page-owned 50px header; pages render into content and the registered detail slot. */
+export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
+  const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatform();
+  const inBoard = platformScreen === 'board';
+  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><ShellLayout productName={productName}>{children}</ShellLayout></DetailPanelSlotProvider>;
+}
+
+function ShellLayout({ children, productName }: { children: ReactNode; productName: string | undefined }) {
+  useDocumentTitle(productName);
+  const detail = useDetailPanelSlotHost();
+  const { lang, t, tx } = useI18n();
+  const m = useMessages(SHELL_MESSAGES);
+  const { route, registry, sidebarSpace, platformScreen, slots, global, page, absoluteUrl, appliedUrl, isCurrentGeneration, scope, session, canOpen } = useHostPlatform();
+  const [active, setActive] = useState<{ review: ApprovalReview; entry: string; generation: typeof isCurrentGeneration; approved: boolean } | null>(null);
+  const openReview = useCallback((review: ApprovalReview) => {
+    if (isCurrentGeneration()) setActive({ review, entry: appliedUrl, generation: isCurrentGeneration, approved: false });
+  }, [appliedUrl, isCurrentGeneration]);
+  const review = active && active.entry === appliedUrl && active.generation === isCurrentGeneration && (!route?.menu.requiresScope || scope.status === 'valid') ? active.review : null;
+  if (active && !review) setActive(null);
+  const copy = active?.approved ? review?.approved : review?.proposal;
+  const closeReview = () => {
+    setActive(current => current?.review === review ? null : current);
+    requestAnimationFrame(() => document.getElementById('platform-main')?.focus({ preventScroll: true }));
+  };
+  const approverSpaceId = review?.request?.approverSpace;
+  const approverSpace = registry.spaces.find(space => space.id === approverSpaceId);
+  const metric = review?.proposal.view.chartOptions.metricVersion;
+  // A pending edit keeps the official visibility even when the approved copy cannot be opened.
+  const proposalMode = review?.proposal.view.visibility.kind === 'official' ? 'edit' : 'publication';
+  const reviewMode = review?.approved ? 'comparison' : proposalMode;
+
+  // Platform screens and the global utilities have no business-system sidebar (docs/16 §4).
+  const globalScreen = platformScreen !== null || (route !== null && registry.spaceOf(route.menu) === null);
+  const showSidebar = sidebarSpace !== null && !globalScreen;
+  // Registry screens outside every space (home, 내 활동, 공지) draw the platform sidebar; the board and unmatched paths do not (ADR-0070).
+  const showPlatformSidebar = route !== null && registry.spaceOf(route.menu) === null;
+  const { collapsed, toggle: setCollapsed } = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
+  // The VOC drawer and the detail aside share one right position; a newly visible detail (activation) takes it from the drawer (06 §13).
+  const axes = useEquipmentAxes();
+  const voc = useVocDrawer(slots.vocCompose, () => ({ route, platformScreen, global, page, absoluteUrl, registry, lang, axes, asOf: t('membershipAsOf') }), detail.activation, session, canOpen);
+  const detailShown = !review && detail.open && !voc?.visible;
+  const surfaceOpen = detailShown || (!review && voc?.visible === true);
+  const expanded = surfaceOpen && detail.expanded;
+  const fullscreen = useMemo(() => ({ expanded, toggle: detail.toggle }), [expanded, detail.toggle]);
+  const { expanded: slotExpanded, toggle: toggleExpanded, setSurfaceVisible } = detail;
+  // The VOC drawer registers no detail, so the slot learns its visibility here (in-memory expansion on the board).
+  const vocVisible = !review && voc?.visible === true;
+  useLayoutEffect(() => { setSurfaceVisible(vocVisible); }, [setSurfaceVisible, vocVisible]);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (!review && wasOpen.current && !surfaceOpen && slotExpanded) toggleExpanded();
+    wasOpen.current = surfaceOpen;
+  }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
+  const mainArea = useRef<HTMLDivElement>(null);
+  const expandedStyle = useExpandedDetailArea(mainArea, expanded);
+  const board = useBoardPresentation();
+  // Collapsing unmounts the sidebar: when focus was in it (its «사이드바 접기», a menu row), it moves to the rail button that reopens it (#2727).
+  const refocusRail = useRef(false);
+  const toggle = useCallback(() => {
+    refocusRail.current = !collapsed && (document.getElementById(SIDEBAR_ID)?.contains(document.activeElement) ?? false);
+    setCollapsed(!collapsed);
+  }, [collapsed, setCollapsed]);
+  useLayoutEffect(() => {
+    if (!collapsed || !refocusRail.current) return;
+    refocusRail.current = false;
+    document.querySelector<HTMLElement>('[data-sidebar-toggle]')?.focus();
+  }, [collapsed]);
+  const railSidebar = useMemo(() => (showSidebar || showPlatformSidebar ? { collapsed, setCollapsed, platform: showPlatformSidebar } : undefined), [showSidebar, showPlatformSidebar, collapsed, setCollapsed]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (e.key === '[' && !e.metaKey && !e.ctrlKey && !['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) && !target.isContentEditable) toggle();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggle]);
+
+  // The provider wraps the whole layout (not only the rail), so a screen's error view can open the drawer too (#606).
+  return <UndeclaredProvider><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
+    <a href="#platform-main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
+    {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
+    {(showSidebar || showPlatformSidebar) && !collapsed && <a href="#platform-nav" onClick={e => { const first = document.querySelector<HTMLElement>('#platform-nav a[href]'); if (first) { e.preventDefault(); first.focus(); } }} className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToMenu')}</a>}
+    <AppRail sidebar={railSidebar} />
+    {/* Collapsed leaves the rail alone (#2727); the open sidebar pushes the page, it never overlays it. */}
+    {showSidebar && !collapsed && <AppSidebar onToggle={toggle} />}
+    {showPlatformSidebar && !collapsed && <PlatformSidebar onToggle={toggle} />}
+    {/* The column stays unpositioned: a `relative` column would become the containing block of every `absolute` element inside main (sr-only text, popovers) and let them overflow it unclipped. */}
+    <div className={review ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>
+    {review && <ApprovalReviewFrame name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
+      activeCopy={copy && 'href' in copy ? (active?.approved ? 'approved' : 'proposal') : undefined} onClose={closeReview} />}
+    <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
+    <div data-shell-content className="flex min-w-0 flex-1 flex-col">
+      {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
+      <div ref={mainArea} data-board-window-area className="relative min-h-0 min-w-0 flex-1 [contain:paint]">
+        <main id="platform-main" tabIndex={-1} className="h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><Suspense fallback={<ScreenLoading />}>
+            <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review}>
+              <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{children}</div>
+            </TransientOverlayScope></OpenApprovalReview.Provider>
+            {copy && <section aria-label={m('savedViewReviewBody')} className="h-full">
+              {'href' in copy
+                ? <SavedViewPreview view={copy.view} href={copy.href} readOnly>
+                  <DetailPanelSlotProvider><TransientOverlayScope active={false}><ScreenOutlet /></TransientOverlayScope></DetailPanelSlotProvider>
+                </SavedViewPreview>
+                : <p role="status" className="p-4 text-sm text-text-muted">{copy.reason}</p>}
+            </section>}
+          </Suspense></PlatformPageTitleLead.Provider>
+        </main>
+      </div>
+      <BoardRestoreChip />
+      {/* The toast anchor: a zero-height positioned strip at the column's bottom edge, so the stack centres on the content column and never reaches the detail aside or the VOC drawer (06 Toast). */}
+      <div data-toast-anchor className="relative h-0"><Toasts bottom={platformScreen === 'board' ? 'bottom-14' : board.minimized ? 'bottom-16' : 'bottom-4'} /></div>
+    </div>
+    <aside ref={detail.ref} hidden={!detailShown} aria-label={m('detailPanel')} data-open={detailShown} data-expanded={detailShown && expanded} style={expanded && detailShown ? { '--detail-left': expandedStyle['--detail-left'], '--detail-top': expandedStyle['--detail-top'], '--detail-width': expandedStyle['--detail-width'], '--detail-height': expandedStyle['--detail-height'] } as CSSProperties : undefined}
+      className={expanded && detailShown ? expandedDetailClass : cn('h-full max-w-[520px] shrink-0 overflow-hidden border-border-subtle bg-surface-detail',
+        detailShown ? cn(DOCKED_ASIDE_WIDTH, 'relative z-30 min-w-[360px] border-l shadow-xl') : 'w-0 min-w-0 border-l-0')} />
+    {review && <aside aria-label={m('savedViewReview')} className={cn(DOCKED_ASIDE_WIDTH, 'shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-detail p-4')}>
+      <ApprovalReviewPanel requester={review.requester} requestedAt={review.request?.requestedAt} audience={{ kind: 'official' }}
+        changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
+        metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
+        approverSpaceName={approverSpace && tx(approverSpace.label)}
+        approved={review.approved && { shown: active?.approved === true, toggle: () => setActive(current => current && { ...current, approved: !current.approved }) }} />
+    </aside>}
+    {voc && <VocDrawer voc={review ? { ...voc, visible: false } : voc} lang={lang} expandedStyle={expandedStyle} />}
+    </div>
+    </div>
+    <CommandPalette />
+    <LeaveConfirmDialog />
+  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></UndeclaredProvider>;
+}
+
+/** Measure the actual header and content box; the page owns inert below its header. */
+type DetailAreaStyle = Record<'--detail-left' | '--detail-top' | '--detail-width' | '--detail-height', string>;
+
+function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expanded: boolean): DetailAreaStyle {
+  const [area, setArea] = useState({ left: 0, top: 0, width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const areaNode = areaRef.current;
+    if (!expanded || !areaNode) return;
+    let header: HTMLElement | null = null;
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure());
+    const measure = () => {
+      const nextHeader = areaNode.querySelector<HTMLElement>('[data-page-sticky-header] > header') ?? areaNode.querySelector('[data-board-heading]')?.closest('header') ?? null;
+      if (nextHeader !== header) { if (header) observer?.unobserve(header); header = nextHeader; if (header) observer?.observe(header); }
+      const rect = areaNode.getBoundingClientRect();
+      const top = Math.min(rect.bottom, Math.max(rect.top, header?.getBoundingClientRect().bottom ?? rect.top));
+      const next = { left: rect.left, top, width: rect.width, height: Math.max(0, rect.bottom - top) };
+      setArea(previous => Object.keys(next).every(key => previous[key as keyof typeof next] === next[key as keyof typeof next]) ? previous : next);
+    };
+    measure(); observer?.observe(areaNode);
+    const mutation = new MutationObserver(measure);
+    mutation.observe(areaNode, { childList: true, subtree: true });
+    window.addEventListener('resize', measure); window.addEventListener('scroll', measure, true);
+    return () => { observer?.disconnect(); mutation.disconnect(); window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true); };
+  }, [areaRef, expanded]);
+  return { '--detail-left': `${area.left}px`, '--detail-top': `${area.top}px`, '--detail-width': `${area.width}px`, '--detail-height': `${area.height}px` };
+}
+
+/**
+ * One persistent stack in the content column, newest at the bottom whatever the tone. The visible list carries no liveness; announcement
+ * lives in two persistent visually-hidden regions (polite for info/warning, assertive for danger) that receive a toast's text once, when it
+ * is raised — a layout change or a dismissal announces nothing.
+ */
+/** `bottom` clears the strip under main: the board's sheet strip (56px) or the minimized board's chip row (64px, so its focus ring is not clipped). */
+function Toasts({ bottom }: { bottom: ToastBottom }) {
+  const toasts = useToastList();
+  const heard = useRef<Set<number> | null>(null);
+  // Announcements are frozen strings: a later language switch must not rewrite (and so re-announce) what was already said.
+  const [polite, setPolite] = useState<{ id: number; said: string }[]>([]);
+  const [assertive, setAssertive] = useState<{ id: number; said: string }[]>([]);
+  const { lang } = useI18n();
+  const m = useMessages(SHELL_MESSAGES);
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  // The sr-only copies are this session generation's too (#2075): a new generation empties both regions in the same render the Kernel drops
+  // its toasts, so nothing the previous session was told stays in the DOM. The regions themselves stay mounted (persistent live regions).
+  const sessionKey = useSessionKey();
+  const [saidFor, setSaidFor] = useState(sessionKey);
+  if (saidFor !== sessionKey) {
+    setSaidFor(sessionKey);
+    setPolite([]);
+    setAssertive([]);
+  }
+  // The first render only records what is already there; later renders announce the ids not yet heard.
+  useEffect(() => {
+    const seen = heard.current ?? new Set<number>();
+    const fresh = toasts.filter(tst => !seen.has(tst.id));
+    heard.current = new Set(toasts.map(tst => tst.id));
+    if (fresh.length === 0) return;
+    // The tone is not visible to a screen reader (an icon), so the announcement names it first, in the language of the moment it is raised.
+    const toneWord = (tone: Toast['tone']) => formatText(TOAST_TONE_TEXT[tone], langRef.current);
+    const entry = (tst: Toast) => ({ id: tst.id, said: `${toneWord(tst.tone)}: ${tst.text}${tst.detail ? ` ${tst.detail}` : ''}` });
+    setPolite(list => [...list, ...fresh.filter(tst => tst.tone !== 'danger').map(entry)].slice(-4));
+    setAssertive(list => [...list, ...fresh.filter(tst => tst.tone === 'danger').map(entry)].slice(-4));
+  }, [toasts]);
+  const said = (item: { id: number; said: string }) => <p key={item.id}>{item.said}</p>;
+  // Toasts sit above the command palette scrim (z-60) so their dismiss stays clickable (#310), and above the board's dock sashes (z-99, #886).
+  // The board keeps its 41px sheet strip at the column bottom: the stack sits above it (06 Toast, bottom bars).
+  return <div data-toast-stack role="region" aria-label={m('toastRegion')} className={cn('pointer-events-none absolute inset-x-4 z-[100] mx-auto max-w-[420px]', bottom)}>
+    <div className="flex flex-col gap-2">
+      {toasts.map(tst => <ToastItem key={tst.id} toast={tst} />)}
+    </div>
+    <div aria-live="polite" aria-atomic="false" className="sr-only">{polite.map(said)}</div>
+    <div aria-live="assertive" aria-atomic="false" className="sr-only">{assertive.map(said)}</div>
+  </div>;
+}
+
+function ToastItem({ toast: tst }: { toast: Toast }) {
+  const { dismissToast, holdToast } = useHostPlatform();
+  const { t } = useI18n();
+  const m = useMessages(SHELL_MESSAGES);
+  const { id, action } = tst;
+  // Every toast waits while focus or the pointer is inside it (WCAG 2.2.1) and restarts its timer once both have left.
+  const inside = useRef({ focus: false, pointer: false });
+  const hold = (key: 'focus' | 'pointer', on: boolean) => {
+    inside.current[key] = on;
+    holdToast(id, inside.current.focus || inside.current.pointer);
+  };
+  // Unmounting while held (cap eviction, shell remount) releases the hold; a retired id has no duration, so it is a no-op.
+  useEffect(() => () => {
+    if (inside.current.focus || inside.current.pointer) holdToast(id, false);
+  }, [id, holdToast]);
+  const Icon = tst.tone === 'danger' ? XCircle : tst.tone === 'warning' ? AlertTriangle : Info;
+  // A toast that leaves with focus inside hands focus to main, not to <body>; an action that moves focus itself runs after and wins (#886).
+  const root = useRef<HTMLDivElement>(null);
+  const leave = () => { if (root.current?.contains(document.activeElement)) document.getElementById('platform-main')?.focus({ preventScroll: true }); };
+  return <div ref={root} data-toast-item
+    onFocus={() => hold('focus', true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) hold('focus', false); }}
+    onPointerEnter={() => hold('pointer', true)} onPointerLeave={() => hold('pointer', false)}
+    className={cn('pointer-events-auto flex items-start gap-2 rounded-md border bg-surface-card px-3 py-2.5 text-xs shadow-lg',
+      tst.tone === 'danger' ? 'border-accent-danger' : tst.tone === 'warning' ? 'border-accent-warn' : 'border-border-strong')}>
+    <Icon className={cn('mt-0.5 size-4 shrink-0', tst.tone === 'danger' ? 'text-accent-danger' : tst.tone === 'warning' ? 'text-accent-warn' : 'text-accent-primary')} aria-hidden />
+    <span className="flex-1 break-keep">{tst.text}
+      {/* Same named detail as StateMessage's server detail (#304 F2): the original stays visible, outside the body. */}
+      {tst.detail && <span role="note" aria-label={t('serverDetail')} className="mt-0.5 block max-w-full break-all text-tiny">{tst.detail}</span>}
+    </span>
+    {action && <button type="button" onClick={() => { leave(); action.onAction(); dismissToast(id); }} className="font-medium text-accent-primary hover:underline">{action.label}</button>}
+    <button type="button" aria-label={m('dismissToast')} onClick={() => { leave(); dismissToast(id); }} className="text-text-muted hover:text-text-primary"><X className="size-3.5" aria-hidden /></button>
+  </div>;
+}

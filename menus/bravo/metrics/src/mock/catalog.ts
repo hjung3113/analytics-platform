@@ -1,0 +1,502 @@
+/**
+ * Synthetic metric catalog — the server half of the metric endpoints (#129). Definitions are fabricated; they are
+ * not registered production metrics. `publishedPointer` and `catalogVersion` are stored on the record — the
+ * client does not pick a max version number (13 §3.2, Open policy).
+ */
+import type { AuditEvent } from '@ap/contracts';
+import { CYCLE_TIME_VERSION_DEFINITIONS } from '@ap/mock-server';
+import {
+  PERIOD_BASIS as WALL, versionDiff,
+  type CatalogRow, type DefinitionPayload, type Lang, type MetricDef, type MetricVersion,
+  type PairVerdict, type PopulationRule, type Text, type UsagePayload,
+} from '../endpoints';
+
+function coverage(populationRef: Text, included: Text, excluded: Text, denominator: Text, sourceRef: string | null): MetricVersion['coverage'] {
+  return { populationRef, includedBasis: included, excludedBasis: excluded, denominatorBasis: denominator, sourceRef };
+}
+
+function ratio(p: Omit<MetricVersion, 'numeratorAgg' | 'denominatorAgg' | 'reaggregationRule' | 'averageOfRatiosAllowed' | 'averageOfQuantilesAllowed'> & { numerator: string; denominator: string }): MetricVersion {
+  return { ...p, numeratorAgg: 'sum', denominatorAgg: 'sum', reaggregationRule: 'ratioOfSums', averageOfRatiosAllowed: false, averageOfQuantilesAllowed: null };
+}
+
+function additive(p: Omit<MetricVersion, 'numeratorAgg' | 'denominatorAgg' | 'reaggregationRule' | 'averageOfRatiosAllowed' | 'averageOfQuantilesAllowed' | 'denominator'> & { numerator: string; rule: 'sum' }): MetricVersion {
+  return { ...p, denominator: null, numeratorAgg: 'sum', denominatorAgg: null, reaggregationRule: 'sum', averageOfRatiosAllowed: false, averageOfQuantilesAllowed: null };
+}
+
+function quantile(p: Omit<MetricVersion, 'numerator' | 'denominator' | 'numeratorAgg' | 'denominatorAgg' | 'reaggregationRule' | 'averageOfRatiosAllowed' | 'averageOfQuantilesAllowed'>): MetricVersion {
+  return { ...p, numerator: null, denominator: null, numeratorAgg: null, denominatorAgg: null, reaggregationRule: 'recomputeFromDistribution', averageOfRatiosAllowed: false, averageOfQuantilesAllowed: false };
+}
+
+const OCC_COV = coverage(
+  { ko: '유효한 관측 시간', en: 'Valid observed time' },
+  { ko: '원천이 확인한 관측 구간', en: 'Intervals the source confirmed' },
+  { ko: '원천 미확인 구간', en: 'Intervals the source did not confirm' },
+  { ko: '대상 관측 시간 (지표 분모와 별개 필드)', en: 'In-population observed time (separate from the metric denominator)' },
+  'occupancy-basis',
+);
+const JOB_COV = coverage(
+  { ko: '완료된 Job 실행', en: 'Completed job executions' },
+  { ko: 'anchor가 있는 완료 실행', en: 'Completed executions with an anchor' },
+  { ko: '미완료·anchor 없음', en: 'Incomplete or missing anchor' },
+  { ko: '해당 없음 · Job 모집단의 분위수', en: 'Not applicable · quantiles over the job population' },
+  null,
+);
+const COUNT_COV = coverage(
+  { ko: '정의 grain의 가산 관측', en: 'Additive observations at the stated grain' },
+  { ko: '상태가 확인된 관측', en: 'Observations with a confirmed status' },
+  { ko: '상태 미확인', en: 'Unconfirmed status' },
+  { ko: '해당 없음', en: 'Not applicable' },
+  null,
+);
+
+type CatalogSearchRow = CatalogRow & { aliases?: string[] };
+
+const OWN = {
+  prod: { ownerId: 'productivity-analyst', owner: { ko: '생산성 분석 담당', en: 'Productivity analyst' }, organizationRef: 'ORG-PRODUCTIVITY' },
+  time: { ownerId: 'time-analyst', owner: { ko: '시간 분석 담당', en: 'Time analyst' }, organizationRef: 'ORG-TIME' },
+  move: { ownerId: 'move-analyst', owner: { ko: '이송 분석 담당', en: 'Move analyst' }, organizationRef: null },
+  qual: { ownerId: 'quality-analyst', owner: { ko: '품질 분석 담당', en: 'Quality analyst' }, organizationRef: 'ORG-QUALITY' },
+  maint: { ownerId: 'maint-analyst', owner: { ko: '보전 분석 담당', en: 'Maintenance analyst' }, organizationRef: null },
+};
+
+export const METRICS: MetricDef[] = [
+  {
+    metricId: 'cycle_time', name: { ko: '사이클타임', en: 'Cycle time' }, domain: 'time', kind: 'quantile',
+    description: { ko: 'Job 실행 분포의 분위수 · P50/P95는 같은 지표 버전 사용', en: 'Quantiles of the job-execution distribution · P50/P95 use the same metric version' },
+    ...OWN.time, publishedPointer: '4', catalogVersion: '4', draftVersion: '5', catalogStatus: 'published', populationRule: 'etch', updatedAt: '2026-09-24T09:00:00',
+    usage: [
+      { menuId: 'productivity-overview', place: { ko: '사이클 P50/P95 KPI', en: 'Cycle P50/P95 KPI' }, versions: ['4'] },
+      { menuId: 'cycle-time', place: { ko: '사이클타임 분포', en: 'Cycle-time distribution' }, versions: ['3', '4'] },
+    ],
+    versions: [
+      quantile({
+        version: '1', state: 'deprecated', unit: 's', grain: { ko: 'Job 실행', en: 'Job execution' },
+        formula: { ko: '완료 Job의 wall-clock 길이 분포를 재계산.', en: 'Recompute the wall-clock length distribution of completed jobs.' },
+        filters: [{ ko: '완료 Job', en: 'Completed jobs' }], sourceContractRef: 'cycle-time-basis-v1', coverage: JOB_COV,
+        changeReason: { ko: '최초 등록', en: 'Initial registration' }, registeredAt: '2026-06-02T09:00:00', publishedAt: '2026-06-03T09:00:00', deprecatedAt: '2026-08-01T09:00:00', updatedAt: '2026-08-01T09:00:00', updatedBy: 'kim.hana',
+      }),
+      quantile({
+        version: '2', state: 'published', unit: 's', grain: { ko: 'Job 실행', en: 'Job execution' },
+        formula: { ko: 'v1과 같은 분포. 폐기된 v1을 대체하지 않는 별도 발행본.', en: 'Same distribution as v1. A separate release; it does not replace deprecated v1 references.' },
+        filters: [{ ko: '완료 Job', en: 'Completed jobs' }], sourceContractRef: 'cycle-time-basis-v1', coverage: JOB_COV,
+        changeReason: { ko: '계약 참조만 명시', en: 'Contract reference made explicit' }, registeredAt: '2026-07-01T09:00:00', publishedAt: '2026-07-02T09:00:00', deprecatedAt: null, updatedAt: '2026-07-02T09:00:00', updatedBy: 'kim.hana',
+      }),
+      quantile({
+        version: '3', state: 'published', unit: 's', grain: { ko: 'Job 실행', en: 'Job execution' },
+        formula: { ko: `분포 재계산. ${CYCLE_TIME_VERSION_DEFINITIONS['3'].ko}.`, en: `Recompute from the distribution. ${CYCLE_TIME_VERSION_DEFINITIONS['3'].en}.` },
+        filters: [{ ko: '완료 Job', en: 'Completed jobs' }, { ko: 'anchor 보유', en: 'Has an anchor' }, CYCLE_TIME_VERSION_DEFINITIONS['3']], sourceContractRef: 'cycle-time-basis-v2', coverage: JOB_COV,
+        changeReason: CYCLE_TIME_VERSION_DEFINITIONS['3'], registeredAt: '2026-08-12T09:00:00', publishedAt: '2026-08-13T09:00:00', deprecatedAt: null, updatedAt: '2026-08-13T09:00:00', updatedBy: 'park.seo',
+      }),
+      quantile({
+        version: '4', state: 'published', unit: 's', grain: { ko: 'Job 실행', en: 'Job execution' },
+        formula: { ko: `분포 재계산. ${CYCLE_TIME_VERSION_DEFINITIONS['4'].ko}. averageOfQuantilesAllowed=false.`, en: `Recompute from the distribution. ${CYCLE_TIME_VERSION_DEFINITIONS['4'].en}. averageOfQuantilesAllowed=false.` },
+        filters: [{ ko: '완료 Job', en: 'Completed jobs' }, CYCLE_TIME_VERSION_DEFINITIONS['4']], sourceContractRef: 'cycle-time-basis-v3', coverage: JOB_COV,
+        changeReason: { ko: `${CYCLE_TIME_VERSION_DEFINITIONS['4'].ko}. 발행 포인터.`, en: `${CYCLE_TIME_VERSION_DEFINITIONS['4'].en}. Released pointer.` }, registeredAt: '2026-09-18T09:00:00', publishedAt: '2026-09-20T11:00:00', deprecatedAt: null, updatedAt: '2026-09-20T11:00:00', updatedBy: 'park.seo',
+      }),
+      quantile({
+        version: '5', state: 'draft', unit: 's', grain: { ko: 'Job 실행', en: 'Job execution' },
+        formula: { ko: 'v4 복사 · 필터 문구 초안 · 분석 기본값은 발행된 버전', en: 'Copy of v4 · draft filter wording · released version used by default for analysis' },
+        filters: [{ ko: '완료 Job (초안 문구)', en: 'Completed jobs (draft wording)' }], sourceContractRef: 'cycle-time-basis-v3', coverage: JOB_COV,
+        changeReason: { ko: '필터 문구 초안. 발행 아님.', en: 'Draft filter wording. Not released.' }, registeredAt: '2026-09-24T09:00:00', publishedAt: null, deprecatedAt: null, updatedAt: '2026-09-24T09:00:00', updatedBy: 'park.seo',
+      }),
+    ],
+  },
+  {
+    metricId: 'occupancy_physical', name: { ko: '물리 점유율', en: 'Physical occupancy' }, domain: 'productivity', kind: 'ratio',
+    description: { ko: '점유 시간 합 / 대상 시간 합', en: 'Sum of occupied time over sum of eligible time' },
+    ...OWN.prod, publishedPointer: '3', catalogVersion: '3', draftVersion: '4', catalogStatus: 'published', populationRule: 'not-retired', updatedAt: '2026-09-24T09:00:00',
+    usage: [{ menuId: 'productivity-overview', place: { ko: '물리 점유율 KPI', en: 'Physical occupancy KPI' }, versions: ['3'] }],
+    versions: [
+      ratio({
+        version: '1', state: 'published', unit: '%', grain: { ko: 'EquipmentID × 기간', en: 'EquipmentID × period' },
+        formula: { ko: 'occupied_duration 합 / eligible_duration 합.', en: 'Sum of occupied_duration / sum of eligible_duration.' },
+        numerator: 'occupied_duration', denominator: 'eligible_duration', filters: [{ ko: '유효 관측', en: 'Valid observation' }],
+        sourceContractRef: 'occupancy-basis-v1', coverage: OCC_COV, changeReason: { ko: '최초 발행', en: 'Initial release' },
+        registeredAt: '2026-05-04T09:00:00', publishedAt: '2026-05-06T09:00:00', deprecatedAt: null, updatedAt: '2026-05-06T09:00:00', updatedBy: 'kim.hana',
+      }),
+      ratio({
+        version: '2', state: 'published', unit: '%', grain: { ko: 'EquipmentID × 기간', en: 'EquipmentID × period' },
+        formula: { ko: '분자·분모 각각 합산. 중첩 절단은 원천 계약에 위임.', en: 'Sum numerator and denominator separately. Overlap cutting stays in the source contract.' },
+        numerator: 'occupied_duration', denominator: 'eligible_duration', filters: [{ ko: '유효 관측', en: 'Valid observation' }],
+        sourceContractRef: 'occupancy-basis-v2', coverage: OCC_COV, changeReason: { ko: '합산 규칙 명시', en: 'Summation rule made explicit' },
+        registeredAt: '2026-07-11T09:00:00', publishedAt: '2026-07-12T09:00:00', deprecatedAt: null, updatedAt: '2026-07-12T09:00:00', updatedBy: 'kim.hana',
+      }),
+      ratio({
+        version: '3', state: 'published', unit: '%', grain: { ko: 'EquipmentID × 기간', en: 'EquipmentID × period' },
+        formula: { ko: 'ratioOfSums. averageOfRatiosAllowed=false. 발행 포인터.', en: 'ratioOfSums. averageOfRatiosAllowed=false. Released pointer.' },
+        numerator: 'occupied_duration', denominator: 'eligible_duration',
+        filters: [{ ko: '유효 관측', en: 'Valid observation' }, { ko: '미확인 구간 제외', en: 'Exclude unconfirmed intervals' }],
+        sourceContractRef: 'occupancy-basis-v3', coverage: OCC_COV, changeReason: { ko: '제외 기준을 정의에 기록', en: 'Exclusion basis recorded on the definition' },
+        registeredAt: '2026-09-01T09:00:00', publishedAt: '2026-09-10T16:00:00', deprecatedAt: null, updatedAt: '2026-09-10T16:00:00', updatedBy: 'kim.hana',
+      }),
+      ratio({
+        version: '4', state: 'draft', unit: '%', grain: { ko: 'EquipmentID × 기간', en: 'EquipmentID × period' },
+        formula: { ko: 'v3 복사 · 단위 표기 초안 · 분석 대상은 발행된 버전', en: 'Copy of v3 · draft unit wording · analysis uses the released version' },
+        numerator: 'occupied_duration', denominator: 'eligible_duration', filters: [{ ko: '유효 관측', en: 'Valid observation' }],
+        sourceContractRef: 'occupancy-basis-v3', coverage: OCC_COV, changeReason: { ko: '단위 표기 초안', en: 'Draft unit wording' },
+        registeredAt: '2026-09-24T09:00:00', publishedAt: null, deprecatedAt: null, updatedAt: '2026-09-24T09:00:00', updatedBy: 'kim.hana',
+      }),
+    ],
+  },
+  {
+    metricId: 'non_process_dwell', name: { ko: '비Process 체류', en: 'Non-process dwell' }, domain: 'time', kind: 'duration',
+    description: { ko: '공정 밖 체류 시간의 합.', en: 'Sum of dwell outside the process interval.' },
+    ...OWN.time, publishedPointer: '2', catalogVersion: '2', draftVersion: null, catalogStatus: 'published', populationRule: 'etch', updatedAt: '2026-09-12T10:00:00',
+    usage: [{ menuId: 'productivity-overview', place: { ko: '비Process 체류 KPI', en: 'Non-process dwell KPI' }, versions: ['2'] }],
+    versions: [
+      additive({
+        version: '1', state: 'published', unit: 's', rule: 'sum', grain: { ko: 'Job 실행', en: 'Job execution' },
+        formula: { ko: 'non_process_dwell_duration 합.', en: 'Sum of non_process_dwell_duration.' }, numerator: 'non_process_dwell_duration',
+        filters: [{ ko: '완료 Job', en: 'Completed jobs' }], sourceContractRef: 'dwell-basis-v1', coverage: JOB_COV,
+        changeReason: { ko: '최초 발행', en: 'Initial release' }, registeredAt: '2026-06-20T09:00:00', publishedAt: '2026-06-21T09:00:00', deprecatedAt: null, updatedAt: '2026-06-21T09:00:00', updatedBy: 'park.seo',
+      }),
+      additive({
+        version: '2', state: 'published', unit: 's', rule: 'sum', grain: { ko: 'Job 실행', en: 'Job execution' },
+        formula: { ko: '체류 합. 사이클 분위수와 섞지 않음. 발행 포인터.', en: 'Sum of dwell. Not mixed into cycle quantiles. Released pointer.' }, numerator: 'non_process_dwell_duration',
+        filters: [{ ko: '완료 Job', en: 'Completed jobs' }, { ko: 'PRC 구간 제외', en: 'Exclude the process interval' }], sourceContractRef: 'dwell-basis-v2', coverage: JOB_COV,
+        changeReason: { ko: 'PRC 구간 제외를 필터에 명시', en: 'Process-interval exclusion added to filters' }, registeredAt: '2026-09-11T09:00:00', publishedAt: '2026-09-12T10:00:00', deprecatedAt: null, updatedAt: '2026-09-12T10:00:00', updatedBy: 'park.seo',
+      }),
+    ],
+  },
+  {
+    metricId: 'job_throughput', name: { ko: 'Job 처리량', en: 'Job throughput' }, domain: 'productivity', kind: 'count',
+    description: { ko: '완료 Job 건수.', en: 'Count of completed jobs.' },
+    ...OWN.prod, publishedPointer: '1', catalogVersion: '1', draftVersion: null, catalogStatus: 'published', populationRule: 'not-retired', updatedAt: '2026-08-02T09:00:00',
+    usage: [{ menuId: 'productivity-overview', place: { ko: 'Job 처리량 KPI', en: 'Job throughput KPI' }, versions: ['1'] }],
+    versions: [
+      additive({
+        version: '1', state: 'published', unit: 'job', rule: 'sum', grain: { ko: 'EquipmentID × 기간', en: 'EquipmentID × period' },
+        formula: { ko: 'completed_job_count 합.', en: 'Sum of completed_job_count.' }, numerator: 'completed_job_count',
+        filters: [{ ko: '완료 Job', en: 'Completed jobs' }], sourceContractRef: 'throughput-basis-v1', coverage: COUNT_COV,
+        changeReason: { ko: '최초 발행. 발행 포인터.', en: 'Initial release. Released pointer.' }, registeredAt: '2026-08-01T09:00:00', publishedAt: '2026-08-02T09:00:00', deprecatedAt: null, updatedAt: '2026-08-02T09:00:00', updatedBy: 'kim.hana',
+      }),
+    ],
+  },
+  {
+    metricId: 'wafer_move_count', name: { ko: '웨이퍼 이송 건수', en: 'Wafer move count' }, domain: 'movement', kind: 'count',
+    description: { ko: '이송 이벤트 건수. 소비자 선언 없음.', en: 'Count of move events. No consumer declaration.' },
+    ...OWN.move, publishedPointer: '2', catalogVersion: '2', draftVersion: null, catalogStatus: 'published', populationRule: 'active-only', updatedAt: '2026-09-05T09:00:00',
+    usage: [],
+    versions: [
+      additive({
+        version: '1', state: 'deprecated', unit: 'wafer', rule: 'sum', grain: { ko: '이송 이벤트', en: 'Move event' },
+        formula: { ko: 'move_event_count 합.', en: 'Sum of move_event_count.' }, numerator: 'move_event_count',
+        filters: [{ ko: '이송 이벤트', en: 'Move events' }], sourceContractRef: 'move-basis-v1', coverage: COUNT_COV,
+        changeReason: { ko: '최초 발행 후 폐기', en: 'Released, then deprecated' }, registeredAt: '2026-04-01T09:00:00', publishedAt: '2026-04-02T09:00:00', deprecatedAt: '2026-09-05T09:00:00', updatedAt: '2026-09-05T09:00:00', updatedBy: 'choi.min',
+      }),
+      additive({
+        version: '2', state: 'published', unit: 'wafer', rule: 'sum', grain: { ko: '이송 이벤트', en: 'Move event' },
+        formula: { ko: '설비 경계 안의 이송만 합산. 발행 포인터.', en: 'Sum moves inside the equipment boundary. Released pointer.' }, numerator: 'move_event_count',
+        filters: [{ ko: '설비 경계 안 이송', en: 'Moves inside the equipment boundary' }], sourceContractRef: 'move-basis-v2', coverage: COUNT_COV,
+        changeReason: { ko: '경계 조건 추가', en: 'Boundary condition added' }, registeredAt: '2026-09-04T09:00:00', publishedAt: '2026-09-05T09:00:00', deprecatedAt: null, updatedAt: '2026-09-05T09:00:00', updatedBy: 'choi.min',
+      }),
+    ],
+  },
+  {
+    metricId: 'queue_time', name: { ko: '대기 시간', en: 'Queue time' }, domain: 'time', kind: 'duration',
+    description: { ko: '초안만 있습니다. 발행 포인터가 없습니다.', en: 'Draft only. No released pointer.' },
+    ...OWN.time, publishedPointer: null, catalogVersion: '1', draftVersion: '1', catalogStatus: 'draft', populationRule: 'etch', updatedAt: '2026-09-22T09:00:00',
+    usage: [],
+    versions: [
+      additive({
+        version: '1', state: 'draft', unit: 's', rule: 'sum', grain: { ko: 'Job 실행', en: 'Job execution' },
+        formula: { ko: 'queue_duration 합 · 초안 · 발행 초기화 대상 제외', en: 'Sum of queue_duration · draft · excluded from release initialization' }, numerator: 'queue_duration',
+        filters: [{ ko: '대기 구간', en: 'Queue interval' }], sourceContractRef: 'queue-basis-draft', coverage: JOB_COV,
+        changeReason: { ko: '초안 등록. 발행하지 않음.', en: 'Draft registered. Not released.' }, registeredAt: '2026-09-22T09:00:00', publishedAt: null, deprecatedAt: null, updatedAt: '2026-09-22T09:00:00', updatedBy: 'park.seo',
+      }),
+    ],
+  },
+  {
+    metricId: 'availability_scheduled', name: { ko: '계획 가동률', en: 'Scheduled availability' }, domain: 'productivity', kind: 'ratio',
+    description: { ko: '가동 가능 시간 합 / 계획 시간 합.', en: 'Sum of available time over sum of scheduled time.' },
+    ...OWN.prod, publishedPointer: '2', catalogVersion: '2', draftVersion: null, catalogStatus: 'published', populationRule: 'not-retired', updatedAt: '2026-08-19T09:00:00',
+    usage: [],
+    versions: [
+      ratio({
+        version: '1', state: 'deprecated', unit: '%', grain: { ko: 'EquipmentID × 기간', en: 'EquipmentID × period' },
+        formula: { ko: 'available_duration 합 / scheduled_duration 합.', en: 'Sum of available_duration / sum of scheduled_duration.' },
+        numerator: 'available_duration', denominator: 'scheduled_duration', filters: [{ ko: '계획 구간', en: 'Scheduled interval' }],
+        sourceContractRef: 'availability-basis-v1', coverage: OCC_COV, changeReason: { ko: '폐기된 초기 정의', en: 'Deprecated initial definition' },
+        registeredAt: '2026-03-01T09:00:00', publishedAt: '2026-03-02T09:00:00', deprecatedAt: '2026-08-19T09:00:00', updatedAt: '2026-08-19T09:00:00', updatedBy: 'kim.hana',
+      }),
+      ratio({
+        version: '2', state: 'published', unit: '%', grain: { ko: 'EquipmentID × 기간', en: 'EquipmentID × period' },
+        formula: { ko: 'ratioOfSums. 보전 창은 분모에 포함. 발행 포인터.', en: 'ratioOfSums. Maintenance windows stay in the denominator. Released pointer.' },
+        numerator: 'available_duration', denominator: 'scheduled_duration', filters: [{ ko: '계획 구간', en: 'Scheduled interval' }],
+        sourceContractRef: 'availability-basis-v2', coverage: OCC_COV, changeReason: { ko: '보전 창을 분모에 유지', en: 'Maintenance windows kept in the denominator' },
+        registeredAt: '2026-08-18T09:00:00', publishedAt: '2026-08-19T09:00:00', deprecatedAt: null, updatedAt: '2026-08-19T09:00:00', updatedBy: 'kim.hana',
+      }),
+    ],
+  },
+  {
+    metricId: 'alarm_count', name: { ko: '알람 건수', en: 'Alarm count' }, domain: 'quality', kind: 'count',
+    description: { ko: '확인된 알람 건수.', en: 'Count of confirmed alarms.' },
+    ...OWN.qual, publishedPointer: '1', catalogVersion: '1', draftVersion: null, catalogStatus: 'published', populationRule: 'active-only', updatedAt: '2026-07-15T09:00:00',
+    usage: [],
+    versions: [
+      additive({
+        version: '1', state: 'published', unit: 'alarm', rule: 'sum', grain: { ko: 'EquipmentID × 기간', en: 'EquipmentID × period' },
+        formula: { ko: 'confirmed_alarm_count 합. 발행 포인터.', en: 'Sum of confirmed_alarm_count. Released pointer.' }, numerator: 'confirmed_alarm_count',
+        filters: [{ ko: '확인된 알람', en: 'Confirmed alarms' }], sourceContractRef: 'alarm-basis-v1', coverage: COUNT_COV,
+        changeReason: { ko: '최초 발행', en: 'Initial release' }, registeredAt: '2026-07-14T09:00:00', publishedAt: '2026-07-15T09:00:00', deprecatedAt: null, updatedAt: '2026-07-15T09:00:00', updatedBy: 'lee.jun',
+      }),
+    ],
+  },
+  {
+    metricId: 'recipe_changeover', name: { ko: '레시피 전환 시간', en: 'Recipe changeover' }, domain: 'time', kind: 'duration',
+    description: { ko: '레시피 전환에 걸린 시간의 합.', en: 'Sum of time spent changing recipe.' },
+    ...OWN.time, publishedPointer: '1', catalogVersion: '1', draftVersion: '2', catalogStatus: 'published', populationRule: 'active-only', updatedAt: '2026-09-21T09:00:00',
+    usage: [],
+    versions: [
+      additive({
+        version: '1', state: 'published', unit: 's', rule: 'sum', grain: { ko: '전환 이벤트', en: 'Changeover event' },
+        formula: { ko: 'changeover_duration 합. 발행 포인터.', en: 'Sum of changeover_duration. Released pointer.' }, numerator: 'changeover_duration',
+        filters: [{ ko: '레시피 변경이 있는 이벤트', en: 'Events with a recipe change' }], sourceContractRef: 'changeover-basis-v1', coverage: COUNT_COV,
+        changeReason: { ko: '최초 발행', en: 'Initial release' }, registeredAt: '2026-08-08T09:00:00', publishedAt: '2026-08-09T09:00:00', deprecatedAt: null, updatedAt: '2026-08-09T09:00:00', updatedBy: 'park.seo',
+      }),
+      additive({
+        version: '2', state: 'draft', unit: 's', rule: 'sum', grain: { ko: '전환 이벤트', en: 'Changeover event' },
+        formula: { ko: '동일 합. 필터 초안.', en: 'Same sum. Draft filter.' }, numerator: 'changeover_duration',
+        filters: [{ ko: 'PPID가 바뀐 이벤트 (초안)', en: 'Events whose PPID changed (draft)' }], sourceContractRef: 'changeover-basis-v1', coverage: COUNT_COV,
+        changeReason: { ko: 'PPID 조건 초안', en: 'Draft PPID condition' }, registeredAt: '2026-09-21T09:00:00', publishedAt: null, deprecatedAt: null, updatedAt: '2026-09-21T09:00:00', updatedBy: 'park.seo',
+      }),
+    ],
+  },
+  {
+    metricId: 'lot_hold_dwell', name: { ko: 'Lot 보류 체류', en: 'Lot hold dwell' }, domain: 'time', kind: 'duration',
+    description: { ko: '보류 상태 Lot의 체류 시간 합.', en: 'Sum of dwell while a lot is on hold.' },
+    ...OWN.time, publishedPointer: '3', catalogVersion: '3', draftVersion: null, catalogStatus: 'published', populationRule: 'not-retired', updatedAt: '2026-09-08T09:00:00',
+    usage: [],
+    versions: [
+      additive({
+        version: '1', state: 'deprecated', unit: 's', rule: 'sum', grain: { ko: 'Lot 보류 구간', en: 'Lot hold interval' },
+        formula: { ko: 'hold_duration 합.', en: 'Sum of hold_duration.' }, numerator: 'hold_duration',
+        filters: [{ ko: '보류 구간', en: 'Hold interval' }], sourceContractRef: 'hold-basis-v1', coverage: JOB_COV,
+        changeReason: { ko: '폐기된 초기 정의', en: 'Deprecated initial definition' }, registeredAt: '2026-02-01T09:00:00', publishedAt: '2026-02-02T09:00:00', deprecatedAt: '2026-06-01T09:00:00', updatedAt: '2026-06-01T09:00:00', updatedBy: 'park.seo',
+      }),
+      additive({
+        version: '2', state: 'published', unit: 's', rule: 'sum', grain: { ko: 'Lot 보류 구간', en: 'Lot hold interval' },
+        formula: { ko: '보류 합. v1 참조를 바꾸지 않음.', en: 'Sum of hold. Does not rewrite v1 references.' }, numerator: 'hold_duration',
+        filters: [{ ko: '보류 사유가 있는 구간', en: 'Intervals with a hold reason' }], sourceContractRef: 'hold-basis-v2', coverage: JOB_COV,
+        changeReason: { ko: '사유 필터 추가', en: 'Reason filter added' }, registeredAt: '2026-06-02T09:00:00', publishedAt: '2026-06-03T09:00:00', deprecatedAt: null, updatedAt: '2026-06-03T09:00:00', updatedBy: 'park.seo',
+      }),
+      additive({
+        version: '3', state: 'published', unit: 's', rule: 'sum', grain: { ko: 'Lot 보류 구간', en: 'Lot hold interval' },
+        formula: { ko: '보류 합. 발행 포인터. 엔지니어 해제 전만.', en: 'Sum of hold. Released pointer. Only until an engineer releases it.' }, numerator: 'hold_duration',
+        filters: [{ ko: '해제 전 보류', en: 'Hold before release' }], sourceContractRef: 'hold-basis-v3', coverage: JOB_COV,
+        changeReason: { ko: '해제 시점 필터', en: 'Release-time filter' }, registeredAt: '2026-09-07T09:00:00', publishedAt: '2026-09-08T09:00:00', deprecatedAt: null, updatedAt: '2026-09-08T09:00:00', updatedBy: 'park.seo',
+      }),
+    ],
+  },
+  {
+    metricId: 'chamber_utilization', name: { ko: '챔버 가동률', en: 'Chamber utilization' }, domain: 'productivity', kind: 'ratio',
+    description: { ko: '챔버 점유 합 / 챔버 대상 시간 합.', en: 'Sum of chamber occupied time over sum of chamber eligible time.' },
+    ...OWN.prod, publishedPointer: '1', catalogVersion: '1', draftVersion: null, catalogStatus: 'published', populationRule: 'etch', updatedAt: '2026-09-02T09:00:00',
+    usage: [],
+    versions: [
+      ratio({
+        version: '1', state: 'published', unit: '%', grain: { ko: 'Chamber × 기간', en: 'Chamber × period' },
+        formula: { ko: 'chamber_occupied_duration 합 / chamber_eligible_duration 합. 발행 포인터.', en: 'Sum of chamber_occupied_duration / sum of chamber_eligible_duration. Released pointer.' },
+        numerator: 'chamber_occupied_duration', denominator: 'chamber_eligible_duration', filters: [{ ko: '챔버 관측', en: 'Chamber observations' }],
+        sourceContractRef: 'chamber-basis-v1', coverage: OCC_COV, changeReason: { ko: '최초 발행', en: 'Initial release' },
+        registeredAt: '2026-09-01T09:00:00', publishedAt: '2026-09-02T09:00:00', deprecatedAt: null, updatedAt: '2026-09-02T09:00:00', updatedBy: 'kim.hana',
+      }),
+    ],
+  },
+  {
+    metricId: 'rework_rate', name: { ko: '재작업 비율', en: 'Rework rate' }, domain: 'quality', kind: 'ratio',
+    description: { ko: '재작업 웨이퍼 합 / 완료 웨이퍼 합.', en: 'Sum of rework wafers over sum of completed wafers.' },
+    ...OWN.qual, publishedPointer: '2', catalogVersion: '2', draftVersion: null, catalogStatus: 'published', populationRule: 'active-only', updatedAt: '2026-09-15T09:00:00',
+    usage: [],
+    versions: [
+      ratio({
+        version: '1', state: 'published', unit: '%', grain: { ko: 'Lot × 기간', en: 'Lot × period' },
+        formula: { ko: 'rework_wafer_count 합 / completed_wafer_count 합.', en: 'Sum of rework_wafer_count / sum of completed_wafer_count.' },
+        numerator: 'rework_wafer_count', denominator: 'completed_wafer_count', filters: [{ ko: '완료 Lot', en: 'Completed lots' }],
+        sourceContractRef: 'rework-basis-v1', coverage: COUNT_COV, changeReason: { ko: '최초 발행', en: 'Initial release' },
+        registeredAt: '2026-07-20T09:00:00', publishedAt: '2026-07-21T09:00:00', deprecatedAt: null, updatedAt: '2026-07-21T09:00:00', updatedBy: 'lee.jun',
+      }),
+      ratio({
+        version: '2', state: 'published', unit: '%', grain: { ko: 'Lot × 기간', en: 'Lot × period' },
+        formula: { ko: 'ratioOfSums. 부분 재작업 포함. 발행 포인터.', en: 'ratioOfSums. Partial rework included. Released pointer.' },
+        numerator: 'rework_wafer_count', denominator: 'completed_wafer_count', filters: [{ ko: '완료 Lot', en: 'Completed lots' }, { ko: '부분 재작업 포함', en: 'Include partial rework' }],
+        sourceContractRef: 'rework-basis-v2', coverage: COUNT_COV, changeReason: { ko: '부분 재작업 포함', en: 'Partial rework included' },
+        registeredAt: '2026-09-14T09:00:00', publishedAt: '2026-09-15T09:00:00', deprecatedAt: null, updatedAt: '2026-09-15T09:00:00', updatedBy: 'lee.jun',
+      }),
+    ],
+  },
+  {
+    metricId: 'energy_per_wafer', name: { ko: '웨이퍼당 에너지', en: 'Energy per wafer' }, domain: 'maintenance', kind: 'ratio',
+    description: { ko: '에너지 합 / 웨이퍼 합. 조직 미정.', en: 'Sum of energy over sum of wafers. Organization unset.' },
+    ...OWN.maint, publishedPointer: '1', catalogVersion: '1', draftVersion: null, catalogStatus: 'published', populationRule: 'maintenance-or-active', updatedAt: '2026-09-03T09:00:00',
+    usage: [],
+    versions: [
+      ratio({
+        version: '1', state: 'published', unit: 'kWh/wafer', grain: { ko: 'EquipmentID × 기간', en: 'EquipmentID × period' },
+        formula: { ko: 'energy_kwh 합 / wafer_count 합. 발행 포인터.', en: 'Sum of energy_kwh / sum of wafer_count. Released pointer.' },
+        numerator: 'energy_kwh', denominator: 'wafer_count', filters: [{ ko: '계측이 확인된 구간', en: 'Intervals with a confirmed meter reading' }],
+        sourceContractRef: 'energy-basis-v1', coverage: COUNT_COV, changeReason: { ko: '최초 발행', en: 'Initial release' },
+        registeredAt: '2026-09-02T09:00:00', publishedAt: '2026-09-03T09:00:00', deprecatedAt: null, updatedAt: '2026-09-03T09:00:00', updatedBy: 'han.yuri',
+      }),
+    ],
+  },
+  {
+    metricId: 'setup_time', name: { ko: '셋업 시간', en: 'Setup time' }, domain: 'maintenance', kind: 'duration',
+    description: { ko: '발행본이 없습니다. 폐기 버전만 남아 있습니다.', en: 'No release. Only a deprecated version remains.' },
+    ...OWN.maint, publishedPointer: null, catalogVersion: '1', draftVersion: null, catalogStatus: 'deprecated', populationRule: 'maintenance-or-active', updatedAt: '2026-09-01T09:00:00',
+    usage: [],
+    versions: [
+      additive({
+        version: '1', state: 'deprecated', unit: 's', rule: 'sum', grain: { ko: '셋업 이벤트', en: 'Setup event' },
+        formula: { ko: 'setup_duration 합. 폐기. 최신 대체 없음.', en: 'Sum of setup_duration. Deprecated. No substitution with a latest version.' }, numerator: 'setup_duration',
+        filters: [{ ko: '셋업 이벤트', en: 'Setup events' }], sourceContractRef: 'setup-basis-v1', coverage: COUNT_COV,
+        changeReason: { ko: '정의 폐기. 후속 발행 없음.', en: 'Definition deprecated. No successor release.' }, registeredAt: '2026-01-10T09:00:00', publishedAt: '2026-01-11T09:00:00', deprecatedAt: '2026-09-01T09:00:00', updatedAt: '2026-09-01T09:00:00', updatedBy: 'han.yuri',
+      }),
+    ],
+  },
+];
+
+export function metricById(metricId: string): MetricDef | null {
+  return METRICS.find(m => m.metricId === metricId) ?? null;
+}
+
+export function versionOf(metric: MetricDef, version: string): MetricVersion | null {
+  return metric.versions.find(v => v.version === version) ?? null;
+}
+
+export function previousVersion(metric: MetricDef, version: string): MetricVersion | null {
+  const idx = metric.versions.findIndex(v => v.version === version);
+  return idx > 0 ? metric.versions[idx - 1] : null;
+}
+
+export function catalogRows(lang: Lang): CatalogSearchRow[] {
+  return METRICS.map(m => {
+    const v = versionOf(m, m.catalogVersion);
+    if (!v) throw new Error(`catalogVersion ${m.catalogVersion} missing on ${m.metricId}`);
+    const row: CatalogRow = {
+      metricId: m.metricId,
+      nameKo: m.name.ko,
+      nameEn: m.name.en,
+      nameSort: m.name[lang],
+      domain: m.domain,
+      grain: v.grain[lang],
+      numerator: v.numerator ?? '—',
+      denominator: v.denominator ?? '—',
+      publishedPointer: m.publishedPointer,
+      catalogVersion: m.catalogVersion,
+      draftVersion: m.draftVersion,
+      status: m.catalogStatus,
+      ownerId: m.ownerId,
+      owner: m.owner[lang],
+      updatedAt: m.updatedAt,
+    };
+    return m.metricId === 'cycle_time' ? { ...row, aliases: ['P50', 'P95'] } : row;
+  });
+}
+
+/** The quick search (URL page key `q`) narrows the rows; the wire conditions are applied by `mock/index.ts` through the shared `filterRows`. */
+export function filterCatalog(rows: CatalogSearchRow[], q: string | null): CatalogSearchRow[] {
+  const needle = q?.trim().toLowerCase() ?? '';
+  if (!needle) return rows;
+  return rows.filter(r => r.metricId.toLowerCase().includes(needle) || r.nameKo.toLowerCase().includes(needle) || r.nameEn.toLowerCase().includes(needle)
+    || r.aliases?.some(alias => alias.toLowerCase().includes(needle)) === true);
+}
+
+/** Catalog wall-clock (Asia/Seoul, no DST, 06 §6.3) → the recorded instant, canonical `Z`. */
+const recordedAt = (wallClock: string): string => new Date(`${wallClock}+09:00`).toISOString();
+
+/**
+ * One metric's audit events — seeds for the shared mock audit store (ADR-0048), not a menu endpoint. Reason and
+ * diff values are the recorded Korean strings (an audit record is not translated); `at` is the recorded instant.
+ * The destination triple is 06 §22's: a metric has no site.
+ */
+function metricAuditEvents(metric: MetricDef): AuditEvent[] {
+  const events: AuditEvent[] = [];
+  const target = { type: 'metric', id: metric.metricId, scopeId: null };
+  let prev: MetricVersion | null = null;
+  for (const v of metric.versions) {
+    const changes: Record<string, [string | null, string | null]> = { metricVersion: [prev?.version ?? null, v.version] };
+    for (const row of versionDiff(v, prev, 'ko')) changes[row.field] = [row.before, row.after];
+    events.push({
+      id: `${metric.metricId}-v${v.version}-draft`,
+      at: recordedAt(v.registeredAt),
+      actor: v.updatedBy,
+      action: 'create',
+      source: 'user',
+      target,
+      reason: v.changeReason.ko,
+      changes,
+    });
+    if (v.publishedAt) {
+      events.push({
+        id: `${metric.metricId}-v${v.version}-publish`,
+        at: recordedAt(v.publishedAt),
+        actor: v.updatedBy,
+        action: 'update',
+        source: 'user',
+        target,
+        reason: '정의 발행 확정 · mart 재계산은 별도',
+        changes: { metricVersion: [v.version, v.version], publicationState: ['draft', 'published'] },
+      });
+    }
+    if (v.deprecatedAt) {
+      events.push({
+        id: `${metric.metricId}-v${v.version}-deprecate`,
+        at: recordedAt(v.deprecatedAt),
+        actor: v.updatedBy,
+        action: 'retire',
+        source: 'user',
+        target,
+        reason: '폐기 · 기존 버전 참조 유지',
+        changes: { metricVersion: [v.version, v.version], publicationState: ['published', 'deprecated'] },
+      });
+    }
+    prev = v;
+  }
+  return events;
+}
+
+/** Every catalog metric's audit events, handed to `createMockAdapter({ auditEvents })` by the app's mock assembly (ADR-0048). */
+export const METRIC_AUDIT_EVENTS: readonly AuditEvent[] = METRICS.flatMap(metricAuditEvents);
+
+export function buildDefinition(metricId: string, requestedVersion: string | null): DefinitionPayload {
+  const metric = metricById(metricId);
+  if (!metric) return { problem: 'unknown-metric', requestedVersion, metric: null, version: null, previous: null };
+  if (!requestedVersion) return { problem: 'need-version', requestedVersion, metric, version: null, previous: null };
+  const version = versionOf(metric, requestedVersion);
+  if (!version) return { problem: 'version-not-member', requestedVersion, metric, version: null, previous: null };
+  return { problem: null, requestedVersion, metric, version, previous: previousVersion(metric, requestedVersion) };
+}
+
+export function buildUsage(metricId: string, requestedVersion: string | null): UsagePayload {
+  const metric = metricById(metricId);
+  if (!metric) return { problem: 'unknown-metric', rows: [] };
+  if (!requestedVersion || !versionOf(metric, requestedVersion)) return { problem: 'version-not-member', rows: [] };
+  const rows = metric.usage
+    .filter(u => u.versions.includes(requestedVersion))
+    .map(u => ({ menuId: u.menuId, place: u.place, version: requestedVersion, evidenceSource: 'declared-dependency' as const, observedAt: null }));
+  return { problem: null, rows };
+}
+
+/**
+ * Global pair vs destination. Membership failures win over "other metric".
+ * A different metric is preserved, never rewritten here. Same-metric version
+ * disagreement is a conflict with no implicit winner (06 §6.1).
+ */
+export function judgeGlobalPair(globalId: string | null, globalVersion: string | null, viewedId: string | null, pageVersion: string | null): PairVerdict {
+  if (!globalId && globalVersion) return { kind: 'version-not-member', metricId: '', metricVersion: globalVersion };
+  if (!globalId) return { kind: 'absent' };
+  const metric = metricById(globalId);
+  if (globalVersion) {
+    if (!metric) return { kind: 'unknown-metric', metricId: globalId, metricVersion: globalVersion };
+    if (!versionOf(metric, globalVersion)) return { kind: 'version-not-member', metricId: globalId, metricVersion: globalVersion };
+  } else if (!metric) {
+    return { kind: 'unknown-metric', metricId: globalId, metricVersion: null };
+  }
+  if (viewedId && globalId !== viewedId) return { kind: 'other-metric', metricId: globalId, metricVersion: globalVersion, viewedId };
+  if (viewedId && globalId === viewedId && globalVersion && pageVersion && globalVersion !== pageVersion) {
+    return { kind: 'conflict', metricId: globalId, globalVersion, pageVersion };
+  }
+  if (!globalVersion) return { kind: 'id-only', metricId: globalId, known: true };
+  return { kind: 'valid', metricId: globalId, metricVersion: globalVersion };
+}

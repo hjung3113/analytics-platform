@@ -1,0 +1,133 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { emptyGlobal, type HierarchyNode, type HierarchyPage } from '@ap/contracts';
+import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId } from './index';
+import { models } from './fixtures';
+import type { RequestDetail, RuleResult, RoundDetail } from '../endpoints';
+import type { PageSort } from '@ap/contracts';
+
+type Params = Record<string, unknown>;
+const read = (name: string, params: Params = {}) => logLifecycleMock.find(e => e.spec.id === `logLifecycle.${name}`)?.handle({ params, context: emptyGlobal, equipment: [], actor: 'admin' });
+const readAs = (actor: string, name: string, params: Params = {}) => logLifecycleMock.find(e => e.spec.id === `logLifecycle.${name}`)?.handle({ params, context: emptyGlobal, equipment: [], actor: actor as 'admin' });
+const write = (name: string, input: Params) => logLifecycleActionsMock.find(a => a.spec.id === `logLifecycle.${name}`)?.handle({ input, actor: 'admin', scopeId: null });
+beforeEach(resetLifecycle);
+describe('synthetic lifecycle screen fixture', () => {
+  it('serves the assembled hierarchy with four levels, two paths, unassigned models and paging', () => {
+    const children = (parentId: string | null, extra: Params = {}) => read('hierarchy', { op: 'children', parentId, ...extra }) as HierarchyPage;
+    const vendor = `v/${fixtureId(11)}`;
+    const processes = children(vendor).nodes;
+    expect(processes).toHaveLength(3);
+    expect(processes.find(n => n.id === `${vendor}/p/none`)?.label).toBe('미분류');
+    expect(read('projectDetail', { projectId: PROJECT_ID })).toMatchObject({ softwareLabel: '3.2.1' });
+    const p = children(vendor, { limit: 1 });
+    expect(children(vendor, { limit: 1, cursor: p.nextCursor }).nodes[0]?.id).not.toBe(p.nodes[0]?.id);
+    const model = children(`${vendor}/p/${fixtureId(21)}`).nodes[0]!;
+    expect(model.target).toEqual({ menuId: 'log-model-project', params: { projectId: PROJECT_ID }, page: { node: model.id } });
+    expect(children(`${vendor}/p/${fixtureId(23)}`).nodes[0]?.id).not.toBe(model.id);
+    const sw = children(model.id).nodes[0]!;
+    expect(sw).toMatchObject({ kind: 'software', hasChildren: false, target: { ...model.target, page: { node: sw.id } } });
+    expect((read('hierarchy', { op: 'ancestors', nodeId: sw.id }) as HierarchyNode[]).map(n => n.id)).toEqual([vendor, model.parentId, model.id]);
+    expect(children(`${vendor}/p/none`).nodes[0]).toMatchObject({ label: '연마 모델', target: { menuId: 'log-models', page: { vendorId: fixtureId(11), processId: 'none', modelId: fixtureId(3) } } });
+    expect((read('hierarchy', { op: 'search', query: '식각' }) as HierarchyPage).nodes.filter(n => n.kind === 'model')).toHaveLength(2);
+    expect(read('hierarchy', { op: 'ancestors', nodeId: 'missing' })).toEqual({ failure: 'deleted' });
+  });
+  it('pages and filters rule results without exposing excerpt bodies', () => {
+    const data = read('ruleResults', { attemptId: ATTEMPT_ID, results: ['ERROR'], pageSize: 1, sorting: [{ id: 'ruleId', desc: false }] satisfies PageSort[] });
+    expect(data).toMatchObject({ total: 1, rows: [{ ruleId: 'TIME-001', hasExcerpt: true }] });
+    expect(JSON.stringify(data)).not.toContain('SYNTHETIC FIXTURE');
+  });
+  it('derives evidence states from the manifest, the stored excerpts and the Source owner right', () => {
+    type Row = { evidenceIndex: number; excerptState: string; sourceState: string };
+    const rows = (n: number, actor = 'admin') => (readAs(actor, 'evidenceStates', { ruleResultId: fixtureId(501 + n) }) as { rows: Row[] }).rows.map(r => [r.evidenceIndex, r.excerptState, r.sourceState]);
+    // Same pinned hash as the Round manifest → not_checked; a stored excerpt → not_loaded; no submitted excerpt → not_submitted.
+    expect(rows(0)).toEqual([[0, 'not_loaded', 'not_checked'], [1, 'not_submitted', 'not_checked']]);
+    // A different pinned hash for the manifest file → hash_mismatch; an erased excerpt → unknown (no provenance).
+    expect(rows(1)).toEqual([[0, 'unknown', 'hash_mismatch']]);
+    expect(rows(2)).toEqual([[0, 'not_loaded', 'not_checked']]);
+    // Without the right for the Round's Source owner every rule of that Round reads no_permission (not_submitted stays).
+    expect([0, 1, 2].map(n => rows(n, 'viewer'))).toEqual([[[0, 'no_permission', 'no_permission'], [1, 'not_submitted', 'no_permission']], [[0, 'no_permission', 'no_permission']], [[0, 'no_permission', 'no_permission']]]);
+    expect(read('evidenceStates', { ruleResultId: fixtureId(999) })).toBeNull();
+    expect(JSON.stringify(rows(0))).not.toContain('SYNTHETIC FIXTURE');
+  });
+  it('serves an excerpt body only from the same fixture: stored, erased, not submitted, no right', () => {
+    expect(read('excerpt', { ruleResultId: fixtureId(501), evidenceIndex: 0 })).toMatchObject({ deleted: false, excerpt: 'SYNTHETIC FIXTURE · 이벤트 형식 해석 실패' });
+    expect(read('excerpt', { ruleResultId: fixtureId(502), evidenceIndex: 0 })).toMatchObject({ deleted: true, excerpt: null });
+    expect(read('excerpt', { ruleResultId: fixtureId(501), evidenceIndex: 1 })).toBeNull();
+    expect(readAs('viewer', 'excerpt', { ruleResultId: fixtureId(501), evidenceIndex: 0 })).toBeNull();
+  });
+  it('records a human rejection independently from the machine verdict', () => {
+    const saved = write('gateDecide', { roundId: ROUND_ID, targetStage: 'beta', decision: 'rejected', reason: '필수 규칙 재확인' });
+    expect(saved?.version).toBe('2');
+    expect(read('projectDetail', { projectId: PROJECT_ID })).toMatchObject({ stage: 'alpha', gate: { latest: { decision: 'rejected' } } });
+    expect(read('requestDetail', { requestId: REQUEST_ID })).toMatchObject({ latestVerdict: 'incomplete' });
+  });
+  it('registers and cancels a queued request while preserving its reason', () => {
+    const saved = write('requestCreate', { roundId: ROUND_ID, priority: 1, immediate: false });
+    const id = saved?.data.requestId;
+    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'queued', attempts: [], roundId: ROUND_ID });
+    write('requestCancel', { id, reason: '샘플 교체' });
+    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'cancelled', cancelReason: '샘플 교체', version: '2' });
+  });
+});
+
+
+it('keeps the real Gate basis identities when a new queued request has no attempt', () => {
+  const before = read('roundDetail', { roundId: ROUND_ID }) as RoundDetail;
+  const created = write('requestCreate', { roundId: ROUND_ID, priority: 1, immediate: false });
+  const after = read('roundDetail', { roundId: ROUND_ID }) as RoundDetail;
+  expect(after.gateAvailability.basis).toMatchObject({
+    version: 1,
+    decisiveAttemptId: fixtureId(1778401),
+    decisiveVerdict: 'fail',
+    attempts: [
+      { attemptId: ATTEMPT_ID, requestId: REQUEST_ID, attemptNo: 1, verdict: 'incomplete', ruleSetRevision: 'synthetic-v1', inputManifestDigest: 'a'.repeat(64), endedAt: '2026-11-07T00:30:00Z' },
+      { attemptId: fixtureId(1778401), requestId: fixtureId(1778301), verdict: 'fail' },
+    ],
+    evidenceLinks: [],
+  });
+  expect(after.gateAvailability.basis).toEqual(before.gateAvailability.basis);
+  const basis = after.gateAvailability.basis as { decisiveAttemptId: string; attempts: { attemptId: string; requestId: string }[] };
+  const reference = basis.attempts.find(a => a.attemptId === basis.decisiveAttemptId)!;
+  const detail = read('requestDetail', { requestId: reference.requestId }) as RequestDetail;
+  expect(detail.attempts.find(a => a.id === reference.attemptId)).toMatchObject({ outcome: 'succeeded', counts: { FAIL: 1 }, ruleCount: 5 });
+  const failing = read('ruleResults', { attemptId: reference.attemptId, results: ['FAIL'], page: 0, pageSize: 25 }) as { rows: RuleResult[]; total: number };
+  expect(failing).toMatchObject({ total: 1, rows: [{ ruleId: 'RULE-005', result: 'FAIL' }] });
+  expect(read('requestDetail', { requestId: created?.data.requestId })).toMatchObject({ state: 'queued', attempts: [] });
+});
+
+describe('minor mock parity (#2056)', () => {
+  it('filters active models and sorts before paging', () => {
+    models[0]!.active = false; models[1]!.active = true;
+    const all = read('models', { pageSize: 200 }) as { rows: { code: string; active: boolean }[] };
+    expect(all.rows.length).toBeGreaterThan(1);
+    expect(read('models', { filters: [{ id: 'active', op: 'in', value: ['false'] }], pageSize: 200 })).toMatchObject({ rows: all.rows.filter(m => m.active === false) });
+    const sorted = [...all.rows].sort((a, b) => a.code.localeCompare(b.code));
+    expect(read('models', { sorting: [{ id: 'code', desc: false }], pageSize: 1 })).toMatchObject({ rows: sorted.slice(0, 1) });
+  });
+  it('applies both request time boundaries using instants', () => {
+    const all = read('requests', { pageSize: 200 }) as { rows: { createdAt: string }[] };
+    expect(all.rows.length).toBeGreaterThan(0);
+    expect(read('requests', { from: '2099-01-01T00:00:00Z' })).toMatchObject({ rows: [], total: 0 });
+    expect(read('requests', { to: all.rows[0]!.createdAt })).toMatchObject({ rows: all.rows.filter(r => Date.parse(r.createdAt) < Date.parse(all.rows[0]!.createdAt)) });
+  });
+});
+
+describe('synthetic attempt diagnostics (#1815 B2)', () => {
+  it('preserves shape and locations after erasure and hides titles for a Source-denied reader', () => {
+    const list = read('diagnostics', { attemptId: ATTEMPT_ID }) as { rows: { producer: string; itemKey: string; bodyState: string; title: string | null }[] };
+    expect(list.rows).toHaveLength(4);
+    for (const row of list.rows.filter(r => r.bodyState !== 'live')) {
+      expect(row.title).toBeNull();
+      expect(read('diagnosticItem', { attemptId: ATTEMPT_ID, producer: row.producer, itemKey: row.itemKey })).toMatchObject({ item: { title: null, explanation: null, evidenceRefs: [{ line: 184 }], tables: [{ totalRows: 3, rows: [] }] } });
+    }
+    expect(readAs('viewer', 'diagnostics', { attemptId: ATTEMPT_ID })).toMatchObject({ access: 'no_permission', rows: list.rows.map(r => ({ producer: r.producer, itemKey: r.itemKey, title: null })) });
+    expect(readAs('viewer', 'diagnosticItem', { attemptId: ATTEMPT_ID, producer: 'synthetic-validator', itemKey: 'synthetic-timing' })).toBeNull();
+  });
+  it('filters by ruleResultId, supplies 16 columns and never substitutes an unknown item', () => {
+    expect(read('diagnostics', { attemptId: ATTEMPT_ID, ruleResultId: fixtureId(501) })).toMatchObject({ total: 1, rows: [{ itemKey: 'synthetic-timing' }] });
+    expect(read('diagnostics', { attemptId: ATTEMPT_ID, ruleResultId: fixtureId(999) })).toMatchObject({ total: 0, rows: [] });
+    const detail = read('diagnosticItem', { attemptId: ATTEMPT_ID, producer: 'synthetic-validator', itemKey: 'synthetic-long' }) as { item: { tables: { columns: unknown[] }[] } };
+    expect(detail.item.tables[0]!.columns).toHaveLength(16);
+    expect(read('diagnosticItem', { attemptId: ATTEMPT_ID, producer: 'synthetic-validator', itemKey: 'unknown' })).toBeNull();
+    expect(read('diagnostics', { attemptId: fixtureId(999) })).toBeNull();
+  });
+});

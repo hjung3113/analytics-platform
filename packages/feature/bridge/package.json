@@ -1,0 +1,56 @@
+{
+  "name": "@ap/feature-bridge",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./feature-api": "./src/feature-api.ts",
+    "./home-todo-slot": "./src/home-todo-slot.tsx",
+    "./notifications-slot": "./src/notifications-slot.tsx",
+    "./voc-compose-slot": "./src/voc-compose-slot.tsx",
+    "./access-request-slot": "./src/access-request-slot.tsx",
+    "./scope-control": "./src/scope-control.tsx",
+    "./nav-counts": "./src/nav-counts.tsx",
+    "./saved-views": "./src/saved-views.tsx",
+    "./home-todo-page": "./src/pages/HomeTodo.tsx",
+    "./voc-compose-page": "./src/pages/VocCompose.tsx",
+    "./testing": "./src/testing.tsx",
+    "./styles.css": "./src/styles.css"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "ap-tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ap/components": "workspace:*",
+    "@ap/contracts": "workspace:*",
+    "@ap/kernel": "workspace:*",
+    "@ap/ui": "workspace:*",
+    "@ap/feature-screens": "workspace:*",
+    "@tanstack/react-query": "5.62.7",
+    "lucide-react": "^1.82.0"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@ap/eslint-config": "workspace:*",
+    "@ap/tsconfig": "workspace:*",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^10.15.0",
+    "jsdom": "^26.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

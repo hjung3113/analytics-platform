@@ -1,0 +1,12 @@
+{
+  "testRunner": "vitest",
+  "vitest": { "configFile": "vitest.config.ts", "related": false },
+  "mutate": ["src/dock/engine/shares.ts"],
+  "testFiles": ["src/dock/engine/__tests__/shares.test.ts"],
+  "coverageAnalysis": "perTest",
+  "reporters": ["clear-text", "json"],
+  "jsonReporter": { "fileName": "../../../.review/3548-stryker-shares.json" },
+  "tempDirName": "../../../.review/3548-stryker-shares-tmp",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "thresholds": { "break": 95 }
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": [
+    "//"
+  ],
+  "tasks": {
+    "test": {
+      "env": [
+        "GEN_MENU_PROBE"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/menus/*/*/src/**",
+        "$TURBO_ROOT$/menus/*/*/package.json",
+        "$TURBO_ROOT$/apps/platform-web/package.json",
+        "$TURBO_ROOT$/apps/platform-web/src/menus.ts",
+        "$TURBO_ROOT$/apps/platform-web/src/dev/mock-assembly.tsx",
+        "$TURBO_ROOT$/apps/platform-web/src/style.css",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/menu/menu.ts",
+        "$TURBO_ROOT$/packages/*/*/src/**",
+        "$TURBO_ROOT$/packages/*/*/package.json",
+        "$TURBO_ROOT$/.github/CODEOWNERS",
+        "$TURBO_ROOT$/menus/*/*/CHANGELOG.md",
+        "$TURBO_ROOT$/platform/*/src/**",
+        "$TURBO_ROOT$/platform/*/package.json",
+        "$TURBO_ROOT$/platform/*/CHANGELOG.md"
+      ]
+    }
+  }
+}

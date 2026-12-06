@@ -1,0 +1,45 @@
+{
+  "name": "@ap/menu-tasks",
+  "private": true,
+  "version": "0.2.1",
+  "ap": { "sdk": ">=0.58.0 <0.59.0" },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles.css"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "ap-tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ap/components": "workspace:*",
+    "@ap/contracts": "workspace:*",
+    "@ap/feature-bridge": "workspace:*",
+    "@ap/kernel": "workspace:*",
+    "@ap/ui": "workspace:*",
+    "@ap/feature-screens": "workspace:*",
+    "lucide-react": "^1.82.0"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@ap/eslint-config": "workspace:*",
+    "@ap/tsconfig": "workspace:*",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
+    "@types/node": "^26.6.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^10.15.0",
+    "jsdom": "^26.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

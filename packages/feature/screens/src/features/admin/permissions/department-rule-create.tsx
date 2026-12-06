@@ -1,0 +1,192 @@
+import { useId, useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, FieldLabel, GroupedSelectionList, Input, PanelSectionTitle, useImeEnterGuard } from '@ap/ui';
+import { isCapability, isSensitiveCapability, type DeclaredCapabilityItem } from '@ap/feature-shared';
+import { PermissionScopeTargetFields, scopeTargetMissing, type PermissionScopeTargetDraft } from '../../../components/PermissionScopeTargetFields';
+import { canAcceptAdminWrite } from '../../../lib/api/admin-read-denial';
+import { declaredCapabilitiesKey, fetchDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
+import { createDepartmentRule, useDepartmentRuleWrite } from '../../../lib/api/department-rules';
+import { mapUnknownError } from '../../../lib/api/errorMapper';
+import { usePermissionGroups } from '../../../lib/api/permission-groups';
+import { ApiError } from '../../../lib/api/types';
+import { DEPARTMENT_RULE_COPY as COPY } from '../../../lib/copy/department-rules';
+import { PERMISSION_SCOPE_COPY } from '../../../lib/copy/permission-scope';
+import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
+import { DepartmentRuleCapabilities, type DrawerProps } from './department-rule-parts';
+import { PermissionGrantScopeSelect } from './permission-grant-scope-selects';
+
+const NO_SYSTEM = 'none';
+const INITIAL_SCOPE: PermissionScopeTargetDraft = { kind: 'site_room', site: '', room: '' };
+const SITE_SCOPE_CHOICES = [
+  { value: 'site_room', label: PERMISSION_SCOPE_COPY.kindSiteRoom },
+  { value: 'site', label: COPY.site },
+] as const;
+
+function groupRestriction(capabilities: readonly string[], declared: readonly DeclaredCapabilityItem[]) {
+  if (capabilities.includes('workspace.admin')) return COPY.admin;
+  if (capabilities.some(capability => isCapability(capability)
+    ? isSensitiveCapability(capability)
+    : declared.some(item => item.id === capability && item.sensitive))) return COPY.sensitive;
+  if (capabilities.some(capability => !isCapability(capability) && !declared.some(item => item.id === capability))) return COPY.unavailable;
+  return undefined;
+}
+
+/** Usable groups first, restricted ones (with their reason) after, each keeping the server order (owner V2). */
+function groupChoices(groups: readonly { id: string; name: string; capabilities: readonly string[] }[], declared: readonly DeclaredCapabilityItem[]) {
+  const items = groups.map(group => {
+    const reason = groupRestriction(group.capabilities, declared);
+    return { id: group.id, label: group.name, ...(reason ? { disabledReason: reason } : {}) };
+  });
+  return [...items.filter(item => !item.disabledReason), ...items.filter(item => item.disabledReason)];
+}
+
+function createError(error: unknown) {
+  if (!(error instanceof ApiError) || error.code !== 'validation.failed') return mapUnknownError(error).message;
+  const fields = error.detail?.fields;
+  if (Array.isArray(fields)) {
+    for (const field of fields) {
+      if (!Array.isArray(field?.path)) continue;
+      if (field.path[0] === 'department' && field.code === 'duplicate') return COPY.duplicate;
+      if (field.path[0] !== 'permission_group_id') continue;
+      switch (field.code) {
+        case 'forbidden_workspace_admin': return COPY.admin;
+        case 'sensitive_capability': return COPY.sensitive;
+        case 'unknown_capability': return COPY.unavailable;
+      }
+    }
+    const names: unknown[] = fields.flatMap(field => Array.isArray(field?.path) ? field.path.slice(0, 1) : []);
+    if (names.some(name => name === 'scope_kind' || name === 'scope_site' || name === 'scope_room' || name === 'managed_system_id')) return COPY.invalidScope;
+    if (names.includes('permission_group_id')) return COPY.invalidGroup;
+    if (names.includes('department')) return COPY.departmentInvalid;
+  }
+  return mapUnknownError(error).message;
+}
+
+export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
+  const client = useQueryClient();
+  const id = useId();
+  const ime = useImeEnterGuard();
+  const [department, setDepartment] = useState('');
+  const [departmentError, setDepartmentError] = useState<string>();
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const [groupError, setGroupError] = useState(false);
+  const [system, setSystem] = useState(NO_SYSTEM);
+  const [systemError, setSystemError] = useState(false);
+  const [scope, setScope] = useState(INITIAL_SCOPE);
+  const [scopeError, setScopeError] = useState<'site' | 'room' | null>(null);
+  const groups = usePermissionGroups({ kind: 'operator' });
+  const declared = useQuery({ queryKey: declaredCapabilitiesKey, queryFn: ({ signal }) => fetchDeclaredCapabilities(signal), retry: false });
+  const systems = useQuery(managedSystemsCatalogQuery());
+  const operatorGroups = (groups.data ?? []).filter(group => group.kind === 'operator');
+  const selected = operatorGroups.find(group => group.id === groupId);
+  const capabilities = selected?.capabilities ?? [];
+  const hasSiteScope = capabilities.includes('scope.read');
+  const hasSystemScope = capabilities.some(capability => capability !== 'scope.read');
+  const activeSystems = (systems.data?.items ?? []).filter(item => item.archived_at === null);
+  const writes = useDepartmentRuleWrite(createDepartmentRule);
+  const groupReady = groups.isSuccess && declared.isSuccess;
+  // With no group the rule can link to, saving can only fail; say why next to the disabled button.
+  const noGroupNotice = !groupReady ? null
+    : operatorGroups.length === 0 ? COPY.groupEmpty
+      : operatorGroups.every(group => groupRestriction(group.capabilities, declared.data) !== undefined) ? COPY.groupNoneUsable
+        : null;
+  const isPending = writes.isPending;
+
+  function selectGroup(nextId: string) {
+    setGroupId(nextId);
+    setGroupError(false);
+    setSystem(NO_SYSTEM);
+    setSystemError(false);
+    setScope(INITIAL_SCOPE);
+    setScopeError(null);
+    writes.reset();
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isPending || !groupReady) return;
+    const name = department.trim();
+    const nameError = !name ? COPY.departmentRequired : undefined;
+    const invalidName = name.includes('\u0000') ? COPY.departmentInvalid : nameError;
+    const missingGroup = !selected || groupRestriction(capabilities, declared.data) !== undefined;
+    const missingScope = hasSiteScope ? scopeTargetMissing(scope) : null;
+    setDepartmentError(invalidName);
+    setGroupError(missingGroup);
+    // A catalog refresh can archive the chosen system; keep the draft and ask for an explicit choice.
+    const systemGone = hasSystemScope && systems.isSuccess && system !== NO_SYSTEM && !activeSystems.some(item => item.id === system);
+    setScopeError(missingScope);
+    setSystemError(systemGone);
+    if (invalidName || missingGroup || missingScope || systemGone) return;
+    if (hasSystemScope && !systems.isSuccess) return;
+    writes.mutate({
+      department: name,
+      permission_group_id: selected.id,
+      scope_kind: hasSiteScope ? scope.kind : 'managed_system',
+      managed_system_id: hasSystemScope && system !== NO_SYSTEM ? system : null,
+      scope_site: hasSiteScope ? scope.site : null,
+      scope_room: hasSiteScope && scope.kind === 'site_room' ? scope.room : null,
+    }, {
+      onSuccess: (_result, _args, boundary) => {
+        if (canAcceptAdminWrite(client, boundary)) onClose();
+      },
+    });
+  }
+
+  const body = (
+    <form id={id} onSubmit={submit} noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="flex flex-col gap-4 break-keep">
+      <div className="flex flex-col gap-2">
+        <FieldLabel htmlFor={`${id}-department`} required requiredMark="text">
+          <span id={`${id}-department-label`}>{COPY.department}</span>
+        </FieldLabel>
+        <Input id={`${id}-department`} value={department} disabled={isPending}
+          aria-labelledby={`${id}-department-label`}
+          aria-required="true"
+          aria-invalid={departmentError !== undefined}
+          aria-describedby={departmentError ? `${id}-department-error` : undefined}
+          onChange={event => { setDepartment(event.target.value); setDepartmentError(undefined); writes.reset(); }} />
+        {departmentError ? <p id={`${id}-department-error`} role="alert" className="text-xs text-text-danger-label">{departmentError}</p> : null}
+      </div>
+      {groups.isError || declared.isError ? <div role="alert">{COPY.groupError} <Button type="button" variant="secondary" size="sm" onClick={() => {
+        if (groups.isError) void groups.refetch();
+        if (declared.isError) void declared.refetch();
+      }}>{COPY.retry}</Button></div> : null}
+      {groups.isPending || declared.isPending ? <p role="status">{COPY.groupLoading}</p> : null}
+      {noGroupNotice ? <p id={`${id}-no-group`}>{noGroupNotice}</p> : null}
+      {groupReady && operatorGroups.length > 0 ? (
+        <fieldset disabled={isPending}>
+          <GroupedSelectionList mode="single" header="field" density="compact" aria-label={COPY.group} required
+            aria-invalid={groupError} aria-describedby={groupError ? `${id}-group-error` : undefined}
+            groups={[{ id: 'operator', label: COPY.group, items: groupChoices(operatorGroups, declared.data) }]}
+            value={groupId} onChange={selectGroup} />
+          {groupError ? <p id={`${id}-group-error`} role="alert" className="text-xs text-text-danger-label">{COPY.groupRequired}</p> : null}
+        </fieldset>
+      ) : null}
+      {selected ? (
+        <section className="flex flex-col gap-2">
+          <PanelSectionTitle>{COPY.scope}</PanelSectionTitle>
+          <div className="grid grid-cols-2 gap-3">
+            {hasSystemScope ? <PermissionGrantScopeSelect label={COPY.system} value={system}
+              choices={[{ value: NO_SYSTEM, label: COPY.none }, ...activeSystems.map(item => ({ value: item.id, label: item.name }))]}
+              disabled={isPending || !systems.isSuccess} error={systemError ? COPY.systemGone : undefined}
+              onChange={next => { setSystem(next); setSystemError(false); writes.reset(); }} /> : null}
+            {hasSiteScope ? <PermissionGrantScopeSelect label={COPY.siteScope} value={scope.kind} choices={SITE_SCOPE_CHOICES}
+              disabled={isPending} onChange={kind => { setScope({ ...INITIAL_SCOPE, kind }); setScopeError(null); writes.reset(); }} /> : null}
+          </div>
+          {hasSystemScope && systems.isError ? <div role="alert">{COPY.systemError} <Button type="button" variant="secondary" size="sm" onClick={() => void systems.refetch()}>{COPY.retry}</Button></div> : null}
+          {hasSiteScope ? <PermissionScopeTargetFields idPrefix={id} mode="grant" draft={scope}
+            onChange={next => { setScope(next); setScopeError(null); writes.reset(); }} disabled={isPending}
+            siteError={scopeError === 'site' ? PERMISSION_SCOPE_COPY.siteMissing : null}
+            roomError={scopeError === 'room' ? PERMISSION_SCOPE_COPY.roomMissing : null} /> : null}
+        </section>
+      ) : null}
+      {selected ? <DepartmentRuleCapabilities capabilities={capabilities} declared={declared.data ?? []} /> : null}
+      {writes.isError ? <p role="alert" className="text-sm text-text-danger-label">{createError(writes.error)}</p> : null}
+    </form>
+  );
+  const footer = <div className="flex justify-end gap-2">
+    <Button size="toolbar" variant="secondary" disabled={isPending} onClick={onClose}>{COPY.cancel}</Button>
+    <Button size="toolbar" type="submit" form={id} aria-describedby={noGroupNotice ? `${id}-no-group` : undefined}
+      disabled={isPending || !groupReady || noGroupNotice !== null || (hasSystemScope && !systems.isSuccess)}>{COPY.save}</Button>
+  </div>;
+  return renderDetail({ title: COPY.add, body, footer, requestClose: () => { if (!isPending) onClose(); } });
+}

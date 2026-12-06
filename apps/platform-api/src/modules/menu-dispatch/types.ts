@@ -1,0 +1,234 @@
+import type { RequestReads } from '../platform-port/permissions.js';
+// Server-side declarations of the menu ports (`menuQuery` / `menuAction`). The shapes mirror
+// `EndpointSpec` / `ActionSpec` of `@ap/contracts` (packages/sdk/contracts/src/menu/menu-query.ts,
+// adapter/action.ts) as plain data: platform-api source may not import that package at runtime
+// (check-boundaries rule 11, ADR-0073). A module contributes declarations; the dispatch engine
+// owns the judgment order (docs/integration/real-server-checklist.md §3) and never any business write.
+
+import type { apiResponseSchema } from '@ap/contract-schemas';
+import type { CapabilityName } from '@ap/feature-shared';
+import type { z } from 'zod/v4';
+import type { CapabilityRegistry } from '../permissions/check-service.js';
+import type { ScopeGrant } from './scope-resolver.js';
+import type { Tx } from '../../db/tx.js';
+import type { PlatformActor } from '../platform-port/permissions.js';
+
+/** `ContextKey` of the contract: the capability names a manifest/endpoint declares. */
+export const CONTEXT_KEYS = [
+  'time',
+  'roomNames',
+  'line',
+  'prcGroup',
+  'condition',
+  'selection',
+  'lot',
+  'ppid',
+  'recipe',
+  'metric',
+] as const;
+export type ContextKey = (typeof CONTEXT_KEYS)[number];
+
+export interface EndpointDeclarationSpec {
+  /** '<group>.<name>', globally unique transport key. */
+  id: string;
+  /** Owning menu manifest id. */
+  menuId: string;
+  /** Runtime allow-list of `params` keys; list every key, including optional ones. */
+  paramKeys: readonly string[];
+  /** The endpoint's own data permission name (declared; never read from the request). */
+  permission: string;
+  /** Requires an injected Scope resolver at startup. */
+  requiresScope: boolean;
+  /** Applied Context keys. A key that is absent is unsupported; `reference` is carried, not a filter. */
+  context: Partial<Record<ContextKey, 'apply' | 'reference'>>;
+  /** Applied Context keys that must be non-null (empty sets stay present). */
+  requiredContext?: readonly ContextKey[];
+  requiredAnyContext?: readonly ContextKey[];
+  limits?: { maxHours?: number; maxRows?: number };
+  /**
+   * Merges several equipment on one wall-clock axis (kernel §6.3): step 7 needs a server-owned proof before the handler.
+   * Registered only with `requiresScope`, an applied time and the deployment's Site guarantees (ADR-0172).
+   */
+  mergeTimeDomain: boolean;
+}
+
+export type EndpointOutcome = 'ok' | 'empty' | 'error' | 'forbidden' | 'too_large' | 'timeout';
+type QueryRecovery = NonNullable<z.output<ReturnType<typeof apiResponseSchema>>['recovery']>;
+
+export interface EndpointResult {
+  /** Internal read count, including rows discarded by Scope enforcement; never serialized. */
+  rowsRead?: number;
+  outcome: EndpointOutcome;
+  data: unknown;
+  /** One per kind the endpoint declares (06 §19); the module owns them. Default `[]`. */
+  assessments?: readonly unknown[];
+  /** Mart trust, or `null` for a non-mart source. Default `null`. */
+  trust?: unknown;
+  message?: string;
+  recovery?: QueryRecovery;
+}
+
+export type ParamsJudgment = { ok: true } | { ok: false; message: string };
+
+export interface EndpointHandlerArgs {
+  /** Request arrival epoch milliseconds, before authentication and Scope resolution. */
+  arrivedAtMs?: number;
+  /** Absolute core deadline shared by routed authorization, Scope and connector work. */
+  deadlineAtMs?: number;
+  actor: PlatformActor;
+  /** Full grant set resolved for this request; scope-free endpoints receive an empty set. */
+  scopes: readonly ScopeGrant[];
+  /** Lazy bootstrap-equivalent revision. Available when the host injects a session reader. */
+  sessionVersion(): Promise<string>;
+  /** Only the applied Context keys, by their wire names (`from`, `to`, `lineNames`, …). */
+  context: Record<string, unknown>;
+  params: Record<string, unknown>;
+  correlationId: string;
+  /** The `timeDomainId` step 7 proved for `[from, to)`; present only on a `mergeTimeDomain` endpoint. */
+  timeDomainId?: string;
+  /** Fires when the client abandons the request (connection closed before the answer was sent). Absent for a caller that cannot cancel. */
+  signal?: AbortSignal;
+}
+
+export interface MenuEndpointDeclaration {
+  /** Routed core budget; absent for legacy string forwarding and module-owned handlers. */
+  upstreamTimeoutMs?: number;
+  spec: EndpointDeclarationSpec;
+  /** Maps the declared permission to a platform permission or a capability check. */
+  authorize(actor: PlatformActor, tx?: Tx, reads?: RequestReads): Promise<boolean>;
+  /** Value check of `params` (keys are already judged). A refusal is an `error`, not an empty result. */
+  validate(params: Record<string, unknown>): ParamsJudgment;
+  handle(args: EndpointHandlerArgs): Promise<EndpointResult>;
+}
+
+export interface FieldError {
+  path: readonly string[];
+  code: string;
+}
+
+export interface ActionDeclarationSpec {
+  id: string;
+  menuId: string;
+  /** Runtime allow-list of `input` keys; list every key, including optional ones. */
+  inputKeys: readonly string[];
+  permission: string;
+  /** Requires an injected Scope resolver at startup. */
+  requiresScope: boolean;
+  /** `version`: the request carries `expectedVersion`; a mismatch answers `conflict`. */
+  concurrency: 'none' | 'version';
+  /** Opt in when the action publishes the Kernel-generated key as a UUIDv4 domain ID. */
+  idempotencyKeyFormat?: 'uuid-v4';
+  /** Endpoint ids of the same menu the Kernel reads again after the write. */
+  invalidates: readonly string[];
+}
+
+/**
+ * Thrown by `currentVersion` or `handle` for a refusal only the database can judge (a duplicate key, an
+ * unknown or inactive parent). The engine catches it outside the transaction: the throw rolls the write
+ * back, and the answer is `invalid` with these field errors (nothing is recorded for replay).
+ */
+export class MenuActionInvalidError extends Error {
+  readonly fieldErrors: readonly FieldError[];
+  constructor(fieldErrors: readonly FieldError[]) {
+    super(`invalid: ${fieldErrors.map((e) => `${e.path.join('.')}/${e.code}`).join(', ')}`);
+    this.name = 'MenuActionInvalidError';
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+/**
+ * Thrown by `handle` when a lock it waited on let the actor's permission lapse (it re-judged on the same transaction). The engine
+ * catches it outside the transaction like `MenuActionInvalidError`: nothing is written or recorded, and the answer is `forbidden`.
+ */
+export class MenuActionForbiddenError extends Error {
+  constructor() {
+    super('forbidden');
+    this.name = 'MenuActionForbiddenError';
+  }
+}
+
+export interface ActionHandlerResult {
+  data: unknown;
+  /** Version after the write; required for `concurrency: 'version'`. */
+  version: string | null;
+}
+
+export interface ActionHandlerContext {
+  correlationId: string;
+  /** Validated lowercase dispatcher key; correlationId is tracing metadata, not command identity. */
+  idempotencyKey: string;
+  /** Validated requested site; null for scope-free actions. Never inferred from the grants. */
+  scopeId: string | null;
+  scopes: readonly ScopeGrant[];
+  signal?: AbortSignal;
+}
+
+export interface MenuActionDeclaration {
+  spec: ActionDeclarationSpec;
+  /** Current object visibility before returning a matched saved answer; false answers not_found without replaying or rewriting. */
+  canReplay?(tx: Tx, actor: PlatformActor, input: Record<string, unknown>, saved: ActionAnswer): Promise<boolean>;
+  /**
+   * Judged before replay, and again on the transaction after the idempotency lock. `input` is the raw request input (not yet
+   * validated: read it defensively) for a right that depends on it, e.g. the receiver of a handoff, so a cached replay is judged too.
+   */
+  authorize(actor: PlatformActor, tx: Tx, input?: Record<string, unknown>): Promise<boolean>;
+  /** Value check of `input` (keys are already judged); an empty list means valid. */
+  validate(input: Record<string, unknown>): readonly FieldError[];
+  /** Required for `concurrency: 'version'`. `null` = the target does not exist (`not_found`). Lock the target here. */
+  currentVersion?(tx: Tx, actor: PlatformActor, input: Record<string, unknown>, ctx: ActionHandlerContext): Promise<string | null>;
+  /** The write. Same transaction as the idempotency record; the handler writes its own audit rows. */
+  handle(
+    tx: Tx,
+    actor: PlatformActor,
+    input: Record<string, unknown>,
+    ctx: ActionHandlerContext,
+  ): Promise<ActionHandlerResult>;
+  /**
+   * Pre-commit judgment (#3431). When declared, the engine calls it as the LAST statement of the write transaction: after `handle`,
+   * its audit rows and the idempotency record. `actor` is re-read from the database on `tx`. `false` answers `forbidden`; a throw of
+   * `MenuActionInvalidError` / `MenuActionForbiddenError` answers as it does from `handle`. Either way the transaction rolls back.
+   * It states the action's full right as it must hold AFTER the write, so it must not read state the action itself changes.
+   */
+  authorizeAtCommit?(actor: PlatformActor, tx: Tx, input: Record<string, unknown>): Promise<boolean>;
+}
+
+/**
+ * A menu permission a module declares (#1667): bootstrap and the access directory list `permission` for exactly the actors who hold
+ * `capability` by the module's write decision — the capability check, then the Admin bypass declared once in
+ * `CAPABILITY_META.adminModuleBypass`. A User who may never hold the capability is already refused by the check service
+ * (`NOT_FOR_USER_ROLE`), so neither rule is repeated here. Data, not a callback, so the platform port can resolve every
+ * declared permission of an actor from one batched read.
+ */
+export interface MenuPermissionDeclaration {
+  /** The menu permission name the endpoints/actions declare (`<namespace>:<name>`). Unique across the registry and never a kernel permission. */
+  permission: string;
+  /** A platform capability or one the deployment bundle declares (ADR-0157); the server's registry must hold it. */
+  capability: CapabilityName;
+}
+
+/** What one module contributes to the dispatch registry. */
+export interface MenuDispatchContribution {
+  endpoints?: readonly MenuEndpointDeclaration[];
+  actions?: readonly MenuActionDeclaration[];
+  /** The menu permissions this module's declarations use; a new menu permission is added here, not in `platform-port/permissions.ts`. */
+  permissions?: readonly MenuPermissionDeclaration[];
+  /**
+   * The capability registry this contribution's declarations judge with (ADR-0157): only the declaration-bundle contribution
+   * carries one. The server adopts it as its single registry, so its check, token and permission services and this
+   * contribution's own check service read the same vocabulary.
+   */
+  capabilities?: CapabilityRegistry;
+}
+
+export type ActionOutcome = 'ok' | 'invalid' | 'conflict' | 'forbidden' | 'not_found' | 'error';
+
+/** The write envelope on the wire (`ActionResponse`, packages/sdk/contracts/src/adapter/action.ts). */
+export interface ActionAnswer {
+  outcome: ActionOutcome;
+  data: unknown;
+  version: string | null;
+  fieldErrors: readonly FieldError[];
+  replayed: boolean;
+  correlationId: string;
+  message?: string;
+}

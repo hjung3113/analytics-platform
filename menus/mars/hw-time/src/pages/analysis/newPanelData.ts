@@ -1,0 +1,90 @@
+import type { HeatmapCategory, HeatmapCell } from '@ap/components';
+import { HTM_STATUSES, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
+import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
+import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
+import { modulesForMotion } from '../../shared/hierarchy';
+import { excludedChecks, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { matrixRows } from './matrixRows';
+import { checkedSum } from './stepped';
+
+type Checks = ReturnType<HwTimeFilter['selectionFor']>;
+
+export const VERDICT_CATEGORIES: readonly HeatmapCategory[] = [
+  { id: 'normal', label: N.normal, tone: 'success' },
+  { id: 'over', label: N.over, tone: 'danger' },
+  { id: 'under', label: N.under, tone: 'warning' },
+  { id: 'unjudgeable', label: N.unjudgeable, tone: 'neutral' },
+];
+
+function selectedJudgements(matrices: Readonly<Record<string, HwTimeMatrix>>, selection: (type: string) => Checks) {
+  return Object.entries(matrices).flatMap(([typeId, matrix]) => {
+    const checks = selection(typeId);
+    return matrix.cells.flatMap(cell => (checks.motionsByModule.get(cell.moduleId) ?? []).map(motion => ({
+      id: `${cell.moduleId}/${motion}`, label: `${cell.moduleId} · ${motion}`, judgement: cell.motions[motion],
+    })));
+  });
+}
+export function verdictCounts(matrices: Readonly<Record<string, HwTimeMatrix>>, selection: (type: string) => Checks): Record<HtmStatus, number> {
+  const counts = Object.fromEntries(HTM_STATUSES.map(status => [status, 0])) as Record<HtmStatus, number>;
+  for (const { judgement } of selectedJudgements(matrices, selection)) counts[judgement?.status ?? 'unjudgeable']++;
+  return counts;
+}
+/** Counts equipment–Module–Motion aggregate judgements, never sampled raw runs. */
+export function paretoItems(matrices: Readonly<Record<string, HwTimeMatrix>>, selection: (type: string) => Checks) {
+  const counts = new Map<string, { id: string; label: string; value: number }>();
+  for (const item of selectedJudgements(matrices, selection)) {
+    const entry = counts.get(item.id) ?? { id: item.id, label: item.label, value: 0 };
+    if (item.judgement?.status === 'over') entry.value++;
+    counts.set(item.id, entry);
+  }
+  return [...counts.values()].sort((a, b) => b.value - a.value || a.id.localeCompare(b.id));
+}
+/** A display exclusion is recoverable only when a returned cell belongs to a hidden applicable pair. */
+export function hiddenMatrixPopulation(matrices: Readonly<Record<string, HwTimeMatrix>>, filter: HwTimeFilter, motion: string | null = null): FilterExclusion[] {
+  const exclusions: FilterExclusion[] = [];
+  for (const [typeId, matrix] of Object.entries(matrices)) {
+    const type = filter.types.find(item => item.id === typeId);
+    if (!type || matrix.cells.length === 0) continue;
+    const checks = filter.selectionFor(typeId);
+    const hasVisibleCell = matrix.cells.some(cell => {
+      const motions = checks.motionsByModule.get(cell.moduleId);
+      return motion ? motions?.includes(motion) : motions?.length;
+    });
+    if (hasVisibleCell) return [];
+    const observedModules = new Set(matrix.cells.map(cell => cell.moduleId));
+    const modules = new Set<string>();
+    const motions = new Set<string>();
+    for (const id of motion ? [motion] : type.motions) {
+      for (const module of modulesForMotion(type, id)) {
+        if (!observedModules.has(module)) continue;
+        modules.add(module);
+        motions.add(id);
+      }
+    }
+    const hidden = excludedChecks(typeId, { modules: [...modules], motions: [...motions] }, checks);
+    if (hidden) exclusions.push(hidden);
+  }
+  return exclusions;
+}
+
+export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: HtmStatus | null, lang: 'ko' | 'en') {
+  if (!verdict) return htmEmphasisStatus(htmStatusView(judgement, lang));
+  if (judgement?.status !== verdict) return undefined;
+  return htmStatusView(judgement, lang) ?? { tone: 'neutral' as const, label: `${N.verdict[lang]}: ${htmStatusText(judgement, lang)}` };
+}
+export function heatmapValues(data: HwTimeMatrix, checks: Checks, motion: string | null, verdict: HtmStatus | null, lang: 'ko' | 'en'): HeatmapCell[] {
+  const modules = new Set<string>();
+  for (const [id, checked] of checks.motionsByModule) {
+    if (!motion || checked.includes(motion)) modules.add(id);
+  }
+  return matrixRows(data, modules).map(({ equipmentId, moduleId, observation: cell }) => {
+    if (!cell) return { x: moduleId, y: equipmentId, value: null, actionable: false };
+    const checked = checks.motionsByModule.get(moduleId)!;
+    const picked = motion ? cell.motions[motion] : undefined;
+    const value = motion ? picked?.value ?? null : checkedSum(cell, checked);
+    const statuses = checked.map(id => cell.motions[id]).filter((item): item is HtmJudgement => !!item);
+    const worst = statuses.find(item => item.status === 'over') ?? statuses.find(item => item.status === 'under') ?? cell.module;
+    const judgement = motion ? picked : worst;
+    return { x: moduleId, y: equipmentId, value, category: judgement?.status ?? 'unjudgeable', status: verdictEmphasis(judgement, verdict, lang) };
+  });
+}

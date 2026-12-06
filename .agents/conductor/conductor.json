@@ -1,0 +1,314 @@
+{
+  "engine_api": 2,
+  "review_plan": {
+    "base": "origin/main",
+    "test": {
+      "regex": "(__tests__/|\\.test\\.|\\.spec\\.|^apps/platform-e2e/|test-support/|/fixtures/)"
+    },
+    "docs_only": {
+      "doc": {
+        "any": [
+          {
+            "suffix": [
+              ".md"
+            ]
+          },
+          {
+            "prefix": [
+              "docs/",
+              ".planning/"
+            ]
+          }
+        ]
+      },
+      "also_allowed": [],
+      "require_doc": false
+    },
+    "reviewed_tests": "non_test",
+    "product_paths": [
+      "apps/",
+      "packages/",
+      "menus/",
+      "platform/"
+    ],
+    "skip_imports": true,
+    "reason_flags": false,
+    "ux": {
+      "required": [
+        {
+          "match": {
+            "any": [
+              {
+                "regex": "^(packages/sdk/(ui|components|shell)/src|menus/[^/]+/[^/]+/src|platform/[^/]+/src|apps/platform-web/src|packages/feature/screens/src|packages/feature/screens/src/ui|packages/eqv/[^/]+/src)/",
+                "suffix": [
+                  ".tsx",
+                  ".css"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "optional": [
+        {
+          "regex": "^(packages/sdk/(ui|components|shell)/src|menus/[^/]+/[^/]+/src|platform/[^/]+/src|apps/platform-web/src)/"
+        },
+        {
+          "regex": "^packages/(sdk/(kernel|contracts)|host/mock-server)/src/"
+        }
+      ]
+    },
+    "perf": {
+      "path_rules": [
+        {
+          "match": {
+            "any": [
+              {
+                "regex": "^packages/sdk/kernel/src/(query/|platform/|registry/|context/drill)[\\w.-]*\\.tsx?$"
+              },
+              {
+                "regex": "(^|/)use[A-Z][\\w-]*\\.tsx?$"
+              }
+            ]
+          },
+          "reason": "query/navigation path: {file}"
+        },
+        {
+          "match": {
+            "regex": "^(apps|packages|packages/sdk|packages/host|packages/eqv|packages/feature)/[^/]+/package\\.json$"
+          },
+          "reason": "dependency change: {file}"
+        }
+      ],
+      "line_rules": [
+        {
+          "regex": "\\b(useMenuQuery|useMenuFetch|usePlatformQuery|useEntityQuery|useAdapterRequest|menuQuery|getEntity|staleTime|refetchInterval|pollInterval)\\b|\\bfetch\\(",
+          "reason": "query calls or options changed: {files}"
+        }
+      ]
+    },
+    "flags": [
+      {
+        "name": "permission",
+        "scope": "reviewed",
+        "match": {
+          "prefix": [
+            "apps/",
+            "packages/",
+            "menus/",
+            "platform/"
+          ],
+          "regex": "(?i)(permission|scope|role|(?<![a-z])auth|grant)"
+        },
+        "line": {
+          "regex": "\\b(permission|scopeId|safeReturnTo|returnTo|allowedRoles|canAccess)\\b"
+        }
+      },
+      {
+        "name": "e2e",
+        "scope": "reviewed",
+        "match": {
+          "regex": "^packages/(sdk/(kernel|shell|components)|host/mock-server)/src/"
+        }
+      },
+      {
+        "name": "contract",
+        "match": {
+          "any": [
+            {
+              "prefix": [
+                "docs/contract/",
+                "docs/adr/",
+                "packages/sdk/contracts/"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "submodule",
+        "match": {
+          "prefix": [
+            "docs/product/features/",
+            "docs/architecture/platform-api/",
+            "docs/design/features/",
+            "docs/design/history/feedbackops-prototype/",
+            "docs/user-guide/features/",
+            "docs/user-guide/history/feedbackops/",
+            "docs/adr/history/feedbackops/",
+            "docs/agents/feature-implementation.md",
+            "docs/integration/feature-",
+            "apps/platform-api/",
+            "packages/feature/screens/",
+            "packages/feature/shared/",
+            "packages/feature/bridge/",
+            "ops/platform-api/"
+          ]
+        }
+      },
+      {
+        "name": "instructions",
+        "match": {
+          "any": [
+            {
+              "prefix": [
+                ".agents/",
+                ".claude/"
+              ]
+            },
+            {
+              "suffix": [
+                "AGENTS.md",
+                "CLAUDE.md"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "worker_hygiene": {
+    "base": "origin/main",
+    "product_paths": [
+      "apps",
+      "packages",
+      "menus",
+      "platform"
+    ],
+    "tracked_excludes": [],
+    "forbidden_pattern": "eslint-disable",
+    "forbidden_header": "NEW eslint-disable without a reason (forbidden; fix the code or use the token the lint error suggests):",
+    "reason_allowed": true,
+    "suppressions_no_growth": "*eslint-suppressions.json",
+    "churn_paths": [
+      "apps",
+      "packages",
+      "menus",
+      "platform"
+    ],
+    "pass_line": "worker-hygiene: no new eslint-disable, suppressions did not grow"
+  },
+  "wave_status": {
+    "preview_mode": "app-preview",
+    "docker_containers": false
+  },
+  "app_preview": {
+    "ports": [
+      5180,
+      5199
+    ],
+    "marker": "apps/platform-web/vite.config.ts",
+    "ready_file": "node_modules/.modules.yaml",
+    "ready_hint": "node_modules missing: pnpm install --frozen-lockfile first",
+    "command": [
+      "pnpm",
+      "--filter",
+      "@ap/platform-web",
+      "exec",
+      "vite",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "{port}",
+      "--strictPort"
+    ]
+  },
+  "launch": {
+    "main_env": "AP_MAIN",
+    "base": "origin/main",
+    "branch_prefix": "feat/",
+    "orca_setup": "skip",
+    "install": [
+      {
+        "run": [
+          "pnpm",
+          "install",
+          "--frozen-lockfile",
+          "--config.optimistic-repeat-install=false"
+        ],
+        "log": ".review/install.log",
+        "fail": "pnpm install failed (see .review/install.log)"
+      }
+    ],
+    "first_line": "Read {rules} first and follow it.",
+    "templates": [
+      {
+        "dest": ".review/00-IMPL-RULES.md",
+        "shared": "impl-rules.md",
+        "addendum": "addenda/impl-rules.md",
+        "in_rules": true
+      },
+      {
+        "dest": ".review/00-REVIEW-RULES.md",
+        "shared": "review-rules.md",
+        "addendum": "addenda/review-rules.md"
+      }
+    ],
+    "modes": {
+      "feature": {
+        "templates": [
+          {
+            "dest": ".review/00-IMPL-RULES-FEATURE.md",
+            "addendum": "addenda/impl-rules-feature.md",
+            "in_rules": true
+          }
+        ],
+        "hook": "scripts/feature-prepare.sh",
+        "hook_args": [
+          "{issue}",
+          "{worktree}"
+        ],
+        "hook_log": ".review/feature-prepare.log",
+        "hook_fail": "Feature issue DB failed (see {worktree}/.review/feature-prepare.log; is the verify container up? PROFILE §Launch mode feature)",
+        "skip_if_state": "env.verify.{issue}",
+        "copy_from_state": "env.verify.{issue}",
+        "copy_to": ".review/env.verify",
+        "task_lines": [
+          "Feature work: run commands from the repository root (installed for you; the tools are in `ops/platform-api/`). Your own throwaway database (port 5439, never 5434): run only the integration files you added or touched, from the repository root, with",
+          "`PLATFORM_API_ENV_FILE={worktree}/.review/env.verify pnpm --filter @ap/platform-api test:integration <paths relative to apps/platform-api>`."
+        ]
+      }
+    }
+  },
+  "lanes": {
+    "shared_paths_regex": "^(package\\.json$|packages/sdk/(contracts|kernel|components|shell)/package\\.json$|pnpm-lock\\.yaml$|turbo\\.json$|\\.github/workflows/)",
+    "small_unit_regex": "^(packages/(sdk|host|adapters|eqv|feature)/[^/]+|packages/[^/]+|menus/[^/]+/[^/]+|platform/[^/]+|apps/[^/]+)/",
+    "small_exclude_regex": "^(packages/sdk/(kernel|contracts)/|tooling/sdk/api/|apps/platform-api/|packages/host/(mock-server|http-adapter|server-conformance)/|packages/feature/bridge/|ops/|\\.github/)",
+    "tier_full_regex": "^(packages/sdk/(kernel|components|shell|ui|contracts)/|packages/host/(mock-server|http-adapter|server-conformance)/|packages/feature/bridge/|apps/platform-web/|apps/platform-api/|packages/feature/screens/|packages/feature/shared/|packages/eqv/)",
+    "verify": {
+      "light": [
+        {
+          "name": "lint",
+          "run": "pnpm lint"
+        },
+        {
+          "name": "typecheck",
+          "run": "pnpm typecheck"
+        }
+      ],
+      "heavy": [
+        {
+          "name": "test",
+          "run": "pnpm test"
+        },
+        {
+          "name": "build",
+          "run": "pnpm build"
+        }
+      ]
+    },
+    "e2e_ports": [
+      4190,
+      4390,
+      4490,
+      4590,
+      4690,
+      4790,
+      4890,
+      4990
+    ],
+    "reserved_ports": [
+      5173
+    ]
+  }
+}

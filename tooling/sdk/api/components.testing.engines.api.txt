@@ -1,0 +1,7 @@
+CanvasProbe | type | type CanvasProbe = { dispose: Mock<() => void>; init: Mock<(...args: unknown[]) => void>; options: unknown[]; }
+DockEngineApi | type | type DockEngineApi = { panels: { api: { setSize: (size: { width: number; }) => void; }; }[]; }
+DockEngineProbe | type | type DockEngineProbe = { api: @ap/components/testing/engines#DockEngineApi | undefined; beforeRender?: () => void; }
+EngineEventHandler | type | type EngineEventHandler = (params: unknown) => void
+mockEchartsCanvas | function | function mockEchartsCanvas(): @ap/components/testing/engines#CanvasProbe & { handlers: Map<HTMLElement, Map<string, @ap/components/testing/engines#EngineEventHandler>>; }
+probeDockEngine | function | function probeDockEngine(): @ap/components/testing/engines#DockEngineProbe
+# reachable types

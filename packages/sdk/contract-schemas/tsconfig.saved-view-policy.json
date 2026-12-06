@@ -1,0 +1,11 @@
+{
+  // The server imports the saved-view change summary and audience projection, and the app-relative path rule, through
+  // contract-schemas (#3294). Like the share policy leaf, it compiles the canonical contracts source as-is and links no SDK
+  // at runtime (ADR-0097). The policy module imports nothing; `saved-view.ts` re-exports from it, never the reverse.
+  "extends": "./tsconfig.runtime.json",
+  "compilerOptions": {
+    "rootDir": "../contracts/src",
+    "outDir": "dist/saved-view-policy"
+  },
+  "include": ["../contracts/src/globals.d.ts", "../contracts/src/links/saved-view-policy.ts", "../contracts/src/links/app-relative-path.ts"]
+}

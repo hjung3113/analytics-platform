@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { MenuQuery } from '@ap/contracts';
+import { useRegisterContextEditorFocus } from '@ap/components';
+import { I18nProvider } from '@ap/kernel';
+import { memoryStorage } from '@ap/kernel/testing';
+import { DistributionPanel } from '../DistributionPanel';
+import { fixtureHierarchy } from '../hierarchy.fixtures';
+import { answer, openPanelPicker, renderOverview } from '../test-support';
+import { panelCatalog } from '../stepped';
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+
+const emptyDistribution = { bins: [], total: 0, equipment: 0, bounds: { lower: null, upper: null } };
+const respondWithDistribution = (query: MenuQuery) => query.endpoint === 'hwTime.distribution'
+  ? { ...answer(query), data: emptyDistribution } : answer(query);
+function EditorProbe({ open }: { open: () => void }) {
+  useRegisterContextEditorFocus(open);
+  return null;
+}
+
+const drilled = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
+const panel = (id: string) => within(screen.getByRole('region', { name: `panel ${id}` }));
+
+it.each([
+  [1, null, null, null, 'Module 타입 필요'],
+  [2, 'PM', null, null, 'Module·Motion 필요'],
+  [2, 'PM', null, 'PM1', 'Motion 필요'],
+  [3, 'PM', 'Chuck', null, 'Module 필요'],
+] as const)('shows the next selection on the distribution row at step %s (%s/%s/%s)', (step, typeId, motionId, moduleId, reason) => {
+  const inputs = { step, typeId, motionId, moduleId, trend: null };
+  expect(panelCatalog(inputs).find(item => item.id === 'distribution')?.shortDisabledReason?.ko).toBe(reason);
+});
+
+it('shows a full preview reason, transfers focus to the hierarchy, and keeps the already-shown row', async () => {
+  await renderOverview('&pins=donut');
+  const dialog = within(await openPanelPicker());
+  expect(dialog.getByRole('button', { name: '판정 비율 도넛' }).textContent).toContain('이미 있음');
+  const row = dialog.getByRole('button', { name: /히스토그램/ });
+  expect(row.textContent).toContain('Module 타입 필요');
+  act(() => row.focus());
+  expect(dialog.getByRole('complementary').textContent).toContain('Module 타입, Motion, Module을 차례로 고르면 볼 수 있음');
+  fireEvent.click(dialog.getByRole('button', { name: 'Module 타입 고르기' }));
+  await waitFor(() => expect(screen.getByRole('tree').contains(document.activeElement)).toBe(true));
+  expect(screen.queryByRole('dialog', { name: '패널 추가' })).toBeNull();
+});
+
+it.each(['trend', 'scatter', 'distribution'])('keeps a pinned %s visible without Module or Motion and offers hierarchy recovery', async id => {
+  await renderOverview(`&moduleType=PM&pins=${id}`);
+  const body = panel(id);
+  expect(body.getByText('Motion이 필요합니다')).toBeTruthy();
+  expect(body.getByText("막대의 'HTM 추세 열기'로도 열 수 있음")).toBeTruthy();
+  fireEvent.click(body.getByRole('button', { name: 'Motion 고르기' }));
+  await waitFor(() => expect(screen.getByRole('tree').contains(document.activeElement)).toBe(true));
+});
+
+it('shows the selection notice without an alternate-path line when just Motion is missing', () => {
+  const filter = { types: fixtureHierarchy, moduleType: fixtureHierarchy[0], selectionFor: () => ({ modules: [], motions: [], motionsByModule: new Map() }) };
+  render(<I18nProvider><DistributionPanel input={{ drillModule: 'PM1' }} filter={filter} choose={vi.fn()} /></I18nProvider>);
+  expect(screen.getByText('Motion이 필요합니다')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Motion 고르기' })).toBeTruthy();
+  expect(screen.queryByText(/HTM 추세 열기/)).toBeNull();
+});
+
+it('offers conditions for the short daily trend', async () => {
+  const open = vi.fn();
+  await renderOverview('&moduleType=PM&trend=PM1%2FChuck', answer, { slots: { contextBar: <EditorProbe open={open} /> } });
+  expect(panel('trend').getByText('일 평균 추세는 2일 이상 기간에서 보임')).toBeTruthy();
+  fireEvent.click(panel('trend').getByRole('button', { name: '조건 열기' }));
+  expect(open).toHaveBeenCalledOnce();
+});
+
+const hidden = '&module=PM2';
+it('shows a local recovery card for one hidden panel', async () => {
+  await renderOverview(`&moduleType=PM&trend=PM1%2FChuck${hidden}`);
+  const body = panel('trend');
+  expect(body.getByText('PM1이 표시 조건에서 빠져 있음')).toBeTruthy();
+  fireEvent.click(body.getByRole('button', { name: '필터에서 다시 표시' }));
+  await waitFor(() => expect(body.queryByText('PM1이 표시 조건에서 빠져 있음')).toBeNull());
+});
+
+it('shares one recovery band between panels hidden by the same value', async () => {
+  await renderOverview(`&moduleType=PM&trend=PM1%2FChuck${hidden}&pins=scatter&pins=distribution`, respondWithDistribution);
+  const band = within(screen.getByRole('group', { name: '필터로 가려진 결과' }));
+  expect(band.getByRole('button', { name: '필터에서 다시 표시' })).toBeTruthy();
+  for (const id of ['trend', 'scatter', 'distribution']) {
+    expect(panel(id).getByText('PM1이 표시 조건에서 빠져 있음')).toBeTruthy();
+    expect(panel(id).queryByRole('button', { name: '필터에서 다시 표시' })).toBeNull();
+  }
+});
+
+it('uses inline reasons and scoped actions when hidden panels have different exclusions', async () => {
+  await renderOverview(`${drilled}&trend=PM2%2FPump&module=TR1&pins=scatter`);
+  const bands = screen.getAllByRole('group', { name: '필터로 가려진 결과' });
+  expect(bands).toHaveLength(2);
+  const trend = panel('default-trend');
+  const scatter = panel('scatter');
+  expect(trend.getByText('PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(scatter.getByText('PM1이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(trend.queryByRole('button', { name: '필터에서 다시 표시' })).toBeNull();
+  expect(scatter.queryByRole('button', { name: '필터에서 다시 표시' })).toBeNull();
+  const band = bands.find(node => within(node).queryByText('PM2이 표시 조건에서 빠져 있음'))!;
+  fireEvent.click(within(band).getByRole('button', { name: '필터에서 다시 표시' }));
+  await waitFor(() => expect(trend.queryByText('PM2이 표시 조건에서 빠져 있음')).toBeNull());
+  expect(scatter.getByRole('button', { name: '필터에서 다시 표시' })).toBeTruthy();
+});
+
+it.each(['empty', 'ok'] as const)('renders the SDK empty state for a histogram response of %s', async outcome => {
+  const respond = (query: MenuQuery) => query.endpoint !== 'hwTime.distribution' ? answer(query) : {
+    ...answer(query), outcome, data: outcome === 'ok' ? emptyDistribution : null,
+  };
+  const open = vi.fn();
+  await renderOverview(`${drilled}&pins=distribution`, respond, {
+    realChart: 'hw-overview-distribution', slots: { contextBar: <EditorProbe open={open} /> },
+  });
+  const body = panel('distribution');
+  expect(body.getByText('조건에 맞는 결과가 없습니다')).toBeTruthy();
+  expect(body.getByText(/조회는 성공했고 결과가 0건입니다/)).toBeTruthy();
+  fireEvent.click(body.getByRole('button', { name: '조건 열기' }));
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it('shows the confirmed lack of selectable Motion in the row and body without a recovery button', async () => {
+  const respond = (query: MenuQuery) => query.endpoint !== 'hwTime.hierarchy' ? answer(query) : {
+    ...answer(query), data: [{ id: 'PM', modules: ['PM1'], motions: [], modulesByMotion: {} }],
+  };
+  await renderOverview('&moduleType=PM&pins=distribution', respond);
+  expect(panel('distribution').getByText('선택할 Motion 없음')).toBeTruthy();
+  expect(panel('distribution').queryByRole('button', { name: 'Motion 고르기' })).toBeNull();
+  const dialog = within(await openPanelPicker());
+  expect(dialog.getByRole('button', { name: '분포' }).textContent).toContain('선택할 Motion 없음');
+});
+
+it.each(['body', 'preview'])('exits maximize and focuses the hierarchy from the %s action', async entry => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  await renderOverview('&moduleType=PM&pins=distribution', answer, { realWorkspace: true });
+  if (entry === 'body') {
+    const tab = await screen.findByRole('tab', { name: /분포/ });
+    fireEvent.keyDown(tab, { key: 'F10', shiftKey: true });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /최대화/ }));
+  } else {
+    fireEvent.click(await screen.findByRole('button', { name: 'PM · 설비–Module별 Motion 최대화' }));
+  }
+  const dockTree = document.querySelector('[data-dock-panel="tree"]')!;
+  expect(dockTree.hasAttribute('inert')).toBe(true);
+
+  let actions = within(document.querySelector('[data-dock-panel="distribution"]') as HTMLElement);
+  if (entry === 'preview') {
+    actions = within(await openPanelPicker(screen.getByText('패널 추가').closest('button')!));
+    act(() => actions.getByRole('button', { name: '분포' }).focus());
+  }
+  fireEvent.click(actions.getByRole('button', { name: 'Motion 고르기' }));
+  await waitFor(() => {
+    expect(dockTree.hasAttribute('inert')).toBe(false);
+    expect(dockTree.contains(document.activeElement)).toBe(true);
+  });
+});
+
+const deadEnd = { id: 'PM', modules: ['PM1'], motions: ['Pump'], modulesByMotion: { Pump: [] } };
+const deadEndFact = '선택할 Module·Motion 조합 없음';
+
+it('shows the dead-end pair fact in the pinned panel and focused unplaced preview', async () => {
+  await renderOverview('&moduleType=PM&pins=distribution', query => query.endpoint === 'hwTime.hierarchy'
+    ? { ...answer(query), data: [deadEnd] } : answer(query));
+  const dialog = within(await openPanelPicker());
+  const row = dialog.getByRole('button', { name: '분포' });
+  act(() => row.focus());
+  expect.soft(panel('distribution').queryByText(deadEndFact)).toBeTruthy();
+  expect.soft(row.textContent).toContain(deadEndFact);
+  expect.soft(within(dialog.getByRole('complementary')).queryByText(deadEndFact)).toBeTruthy();
+  expect(dialog.queryByRole('button', { name: 'Motion 고르기' })).toBeNull();
+});
+
+it('shows a fact on a direct histogram when registered Motions have no applicable pair', () => {
+  const filter = { types: [deadEnd], moduleType: deadEnd, selectionFor: () => ({ modules: [], motions: [], motionsByModule: new Map() }) };
+  render(<I18nProvider><DistributionPanel input={{ moduleType: 'PM' }} filter={filter} choose={vi.fn()} /></I18nProvider>);
+  expect(screen.getByText(deadEndFact)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Motion 고르기' })).toBeNull();
+});
+
+it('focuses a Motion that can complete the pair when the first branch has no Module', async () => {
+  await renderOverview('&moduleType=PM&pins=distribution', query => query.endpoint === 'hwTime.hierarchy'
+    ? { ...answer(query), data: [{ ...deadEnd, motions: ['Pump', 'Vent'], modulesByMotion: { Pump: [], Vent: ['PM1'] } }] }
+    : answer(query));
+  fireEvent.click(panel('distribution').getByRole('button', { name: 'Motion 고르기' }));
+  await waitFor(() => expect((document.activeElement as HTMLElement)?.dataset.id).toBe('PM/Vent'));
+});

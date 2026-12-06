@@ -1,0 +1,423 @@
+ADDRESS_STATE_ID_PATTERN | const | const ADDRESS_STATE_ID_PATTERN: RegExp
+ADDRESS_STATE_KEY | const | const ADDRESS_STATE_KEY: "s"
+ADDRESS_STATE_TTL_MS | const | const ADDRESS_STATE_TTL_MS: number
+APPROVAL_TRANSITIONS | const | const APPROVAL_TRANSITIONS: Readonly<Record<@ap/contracts#ApprovalAction, { from: readonly @ap/contracts#ViewApproval[]; to: readonly @ap/contracts#ViewApproval[]; }>>
+AUDIT_ACTIONS | const | const AUDIT_ACTIONS: readonly [ "create", "update", "retire", "sync", "delete" ]
+AUDIT_TYPE_TOKEN | const | const AUDIT_TYPE_TOKEN: RegExp
+AccessDirectoryPage | type | type AccessDirectoryPage = { items: readonly @ap/contracts#AccessPrincipal[]; total: number; }
+AccessDirectoryQuery | type | type AccessDirectoryQuery = { page?: number; pageSize?: number; permission?: @ap/contracts#Permission; role?: string; sort?: { desc: boolean; field: @ap/contracts#AccessSortField; }; }
+AccessPrincipal | type | type AccessPrincipal = { id: string; name: string; permissions: readonly @ap/contracts#Permission[]; role: string; sites: readonly @ap/contracts#SiteGrant[]; title: @ap/contracts#Text; }
+AccessSortField | type | type AccessSortField = 'grantCount' | 'name' | 'permissionCount' | 'role'
+ActionOutcome | type | type ActionOutcome = 'conflict' | 'error' | 'forbidden' | 'invalid' | 'not_found' | 'ok' | 'unknown'
+ActionResponse | type | type ActionResponse<T> = { correlationId: string; data: T | null; fieldErrors: readonly @ap/contracts#FieldError[]; message?: string; outcome: @ap/contracts#ActionOutcome; replayed: boolean; version: null | string; }
+ActionResult | type | type ActionResult<T> = @ap/contracts#ActionResponse<T> & { retry?: () => Promise<@ap/contracts#ActionResult<T>>; }
+ActionSpec | type | type ActionSpec<I, T> = { readonly _types?: { data: T; input: I; }; concurrency: 'none' | 'version'; id: string; inputKeys: Readonly<Record<keyof I & string, true>>; invalidates: readonly @ap/contracts#AnyEndpointSpec[]; menuId: string; permission: @ap/contracts#Permission; requiresScope: boolean; }
+AddressMode | type | type AddressMode = 'state' | 'v1'
+AddressStateOpenResult | type | type AddressStateOpenResult = { ok: false; reason: 'unavailable'; } | { ok: true; value: @ap/contracts#AddressStateOpened; }
+AddressStateOpened | type | type AddressStateOpened = { href: string; }
+AddressStateStore | type | type AddressStateStore = { open(id: string, signal?: AbortSignal): Promise<@ap/contracts#AddressStateOpenResult>; put(href: string, options?: { id?: string; signal?: AbortSignal; }): Promise<@ap/contracts#Result<{ id: string; }>>; }
+AnalysisSelection | type | type AnalysisSelection = { readonly from: string; readonly shape: 'range'; readonly to: string; } | { readonly shape: 'set'; readonly values: readonly string[]; }
+AnalysisSelectionShape | type | type AnalysisSelectionShape = 'range' | 'set'
+AnalysisSelectionUse | type | type AnalysisSelectionUse = 'filter' | 'highlight'
+AnnotationInput | type | type AnnotationInput = @ap/contracts#AnnotationRef & { from: string; text: string; to: string; }
+AnnotationQuery | type | type AnnotationQuery = @ap/contracts#AnnotationRef & { axisKind?: 'category' | 'time'; from?: null | string; to?: null | string; }
+AnnotationRef | type | type AnnotationRef = { chartId: string; scopeId: null | string; }
+AnyActionSpec | type | type AnyActionSpec = @ap/contracts#ActionSpec<any, unknown>
+AnyEndpointSpec | type | type AnyEndpointSpec = @ap/contracts#EndpointSpec<any, unknown>
+ApiResponse | type | type ApiResponse<T> = { assessments: @ap/contracts#Assessment[]; correlationId: string; data: T | null; message?: string; outcome: @ap/contracts#Outcome; recovery?: @ap/contracts#QueryRecovery; trust: @ap/contracts#Trust | null; }
+ApprovalAction | type | type ApprovalAction = 'approve' | 'reject' | 'request' | 'revoke' | 'withdraw'
+ApprovalRequestInfo | type | type ApprovalRequestInfo = { approvedCopy?: Extract<@ap/contracts#SavedView, { kind: 'menu-view'; }>; approverSpace?: string; changes: readonly string[]; rejectReason?: string; requestedAt: number; requestedBy: string; targetVersion: number; viewId: string; }
+Assessment | type | type Assessment = { detail?: string; explainsEmpty?: boolean; kind: @ap/contracts#AssessmentKind; observedAt?: string; reason?: 'check_failed' | 'source_unavailable'; state: 'clear' | 'confirmed' | 'unknown'; statusSource?: string; }
+AssessmentKind | type | type AssessmentKind = 'collection' | 'coverage' | 'processing_delay' | 'respondent_history' | 'time_domain'
+AuditAction | type | type AuditAction = (typeof @ap/contracts#AUDIT_ACTIONS)[number]
+AuditEvent | type | type AuditEvent = { action: @ap/contracts#AuditAction; actor: string; actorLabel?: string; at: string; changes?: Record<string, [ null | string, null | string ]>; id: string; reason?: string; source: @ap/contracts#AuditSource; target: @ap/contracts#AuditTarget; }
+AuditSortField | type | type AuditSortField = 'action' | 'actor' | 'at' | 'source' | 'targetType'
+AuditSource | type | type AuditSource = 'system' | 'user'
+AuditTarget | type | type AuditTarget = { id: string; label?: string; scopeId: null | string; type: string; }
+AuditTrailPage | type | type AuditTrailPage = { items: readonly @ap/contracts#AuditEvent[]; total: number; }
+AuditTrailQuery | type | type AuditTrailQuery = { action?: @ap/contracts#AuditAction; actor?: string; fromAt?: string; includeLabels?: true; page?: number; pageSize?: number; sort?: { desc: boolean; field: @ap/contracts#AuditSortField; }; source?: @ap/contracts#AuditSource; targetId?: string; toAt?: string; type?: string; }
+AxisOption | type | type AxisOption = { id: string; label: string; }
+AxisOptionsInput | type | type AxisOptionsInput = { axisId: string; cursor?: null | string; limit: number; membershipBasis?: 'asOf' | null; parents?: Readonly<Record<string, readonly string[]>>; period?: @ap/contracts#MembershipPeriod | null; query?: string; scopeId: string; }
+AxisOptionsPage | type | type AxisOptionsPage = { items: @ap/contracts#AxisOption[]; nextCursor: null | string; }
+BeforeAfterPeriods | interface | interface BeforeAfterPeriods { after: null | { from: string; to: string; }; before: { from: string; to: string; }; }
+CHART_CONFIG_COLORS | const | const CHART_CONFIG_COLORS: readonly [ "chart-series-1", "chart-series-2", "chart-series-3", "chart-series-4" ]
+CHART_CONFIG_DECIMALS_MAX | const | const CHART_CONFIG_DECIMALS_MAX: 6
+CHART_CONFIG_FIELD_MAX | const | const CHART_CONFIG_FIELD_MAX: 200
+CHART_CONFIG_MEASURES_MAX | const | const CHART_CONFIG_MEASURES_MAX: 8
+CHART_PANEL_DECIMALS | const | const CHART_PANEL_DECIMALS: readonly [ 0, 1, 2, 3, 4, 5, 6 ]
+CHART_PANEL_KINDS | const | const CHART_PANEL_KINDS: readonly [ "line", "bar" ]
+CHART_PANEL_OUTPUT_KEY | const | const CHART_PANEL_OUTPUT_KEY: "selection"
+CONTEXT_FIELDS | const | const CONTEXT_FIELDS: Readonly<Record<@ap/contracts#ContextKey, readonly (keyof @ap/contracts#GlobalContext)[]>>
+CUSTOM_GROUP_AXIS | const | const CUSTOM_GROUP_AXIS: "customGroup"
+CUSTOM_GROUP_FIXED_MAX | const | const CUSTOM_GROUP_FIXED_MAX: 5000
+Capability | type | type Capability = 'apply' | 'reference' | 'unsupported'
+CarrySetDef | type | type CarrySetDef = { id: @ap/contracts#CarrySetId; pageKeys: readonly string[]; }
+CarrySetId | type | type CarrySetId = Brand<'CarrySetId'>
+ChangeLine | type | type ChangeLine = { after: @ap/contracts#JsonValue; before: @ap/contracts#JsonValue; key: string; note?: string; }
+ChartAnnotation | type | type ChartAnnotation = { at: string; chartId: string; from: string; id: string; mine: boolean; scopeId: string; text: string; to: string; }
+ChartBreakdownDeclaration | type | type ChartBreakdownDeclaration = { readonly dimension: string; readonly id: string; readonly label: @ap/contracts#Text; }
+ChartConfig | type | type ChartConfig = { areaFill?: boolean; kind: 'bar' | 'line'; measures: @ap/contracts#ChartConfigMeasure[]; orientation?: 'horizontal' | 'vertical'; split?: { field: string; }; stack?: 'none' | 'percent' | 'stack'; valueFormat?: @ap/contracts#ChartValueFormat; version: 1; x: { field: string; type: 'category' | 'time'; }; }
+ChartConfigColor | type | type ChartConfigColor = (typeof @ap/contracts#CHART_CONFIG_COLORS)[number]
+ChartConfigMeasure | type | type ChartConfigMeasure = { axis?: 'left' | 'right'; color?: @ap/contracts#ChartConfigColor; field: string; }
+ChartMeasureDeclaration | type | type ChartMeasureDeclaration = { readonly breakdowns?: readonly string[]; readonly id: string; readonly label: @ap/contracts#Text; readonly metricVersion?: string; readonly permission?: @ap/contracts#Permission; readonly reaggregation: @ap/contracts#Reaggregation; readonly unit: string; }
+ChartPanelDecimals | type | type ChartPanelDecimals = (typeof @ap/contracts#CHART_PANEL_DECIMALS)[number]
+ChartPanelDraft | type | type ChartPanelDraft = { areaFill?: boolean; breakdown?: string; color?: @ap/contracts#ChartConfigColor; decimals?: @ap/contracts#ChartPanelDecimals; kind: @ap/contracts#ChartPanelKind; measure?: string; orientation?: 'horizontal' | 'vertical'; stack?: 'none' | 'stack'; }
+ChartPanelKind | type | type ChartPanelKind = (typeof @ap/contracts#CHART_PANEL_KINDS)[number]
+ChartPanelProblem | type | type ChartPanelProblem = { code: @ap/contracts#ChartPanelProblemCode; reason: @ap/contracts#Text; }
+ChartPanelProblemCode | type | type ChartPanelProblemCode = 'breakdown-not-offered' | 'changed' | 'incomplete' | 'measure-denied' | 'needs-time' | 'not-additive' | 'stack-needs-series' | 'unknown-breakdown' | 'unknown-measure'
+ChartPermissionCheck | type | type ChartPermissionCheck = (permission: @ap/contracts#Permission) => boolean
+ChartValueFormat | type | type ChartValueFormat = { decimals?: number; kind: 'number' | 'percent'; }
+ClientErrorReport | type | type ClientErrorReport = { correlationId: string; menuId: string; name: string; path: string; spaceId: @ap/contracts#SpaceId | null; }
+ColumnFilter | type | type ColumnFilter = { id: string; op: 'after' | 'before'; value: string; } | { id: string; op: 'between'; value: [ number, number ]; } | { id: string; op: 'between'; value: { from?: string; to?: string; }; } | { id: string; op: 'contains' | 'endsWith' | 'equals' | 'notContains' | 'notEquals' | 'startsWith'; value: string; } | { id: string; op: 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'neq'; value: number; } | { id: string; op: 'in' | 'notIn'; value: string[]; } | { id: string; op: 'isEmpty' | 'isNotEmpty'; }
+ColumnFilterOp | type | type ColumnFilterOp = @ap/contracts#DateOp | @ap/contracts#EnumOp | @ap/contracts#InstantOp | @ap/contracts#NumberOp | @ap/contracts#TextOp
+ColumnFilterSpec | type | type ColumnFilterSpec = (SpecBase & { caseSensitive?: true; kind: 'text'; ops?: readonly @ap/contracts#TextOp[]; }) | (SpecBase & { cell?: 'many' | 'scalar'; kind: 'enum'; multiple?: false; ops?: readonly @ap/contracts#EnumOp[]; options: { label: string; value: string; }[]; }) | (SpecBase & { kind: 'date'; ops?: readonly @ap/contracts#DateOp[]; }) | (SpecBase & { kind: 'instant'; ops?: readonly @ap/contracts#InstantOp[]; }) | (SpecBase & { kind: 'number'; ops?: readonly @ap/contracts#NumberOp[]; })
+Condition | type | type Condition = Readonly<Record<string, readonly string[]>>
+ConditionOptions | type | type ConditionOptions = { makerModel: { maker: string; model: string; }[]; stgroup: string[]; team: string[]; }
+ConditionPreset | type | type ConditionPreset = { axes: readonly string[]; id: string; label: @ap/contracts#Text; }
+ConditionSetDraft | type | type ConditionSetDraft = { context: @ap/contracts#SavedViewContext; kind: 'condition-set'; name: string; savedScopeId?: string; schemaVersion: 1; }
+ConditionSetView | type | type ConditionSetView = @ap/contracts#SavedViewBase & { context: @ap/contracts#SavedViewContext; kind: 'condition-set'; savedScopeId?: string; }
+ContextKey | type | type ContextKey = 'condition' | 'line' | 'lot' | 'metric' | 'ppid' | 'prcGroup' | 'recipe' | 'roomNames' | 'selection' | 'time'
+ContractError | class | class ContractError extends Error { code: string; field?: string | undefined; raw?: string | undefined; constructor(code: string, message: string, field?: string | undefined, raw?: string | undefined); }
+CreateNoticeInput | type | type CreateNoticeInput = @ap/contracts#NoticeDraft & { idempotencyKey: string; }
+CustomGroupDraft | type | type CustomGroupDraft = Omit<@ap/contracts#CustomGroupView, 'id' | 'ownerId' | 'updatedAt' | 'version'>
+CustomGroupTarget | type | type CustomGroupTarget = { fixed: readonly string[]; } | { rule: Readonly<Record<string, readonly string[]>>; }
+CustomGroupView | type | type CustomGroupView = @ap/contracts#SavedViewBase & { kind: 'custom-group'; savedScopeId: string; target: @ap/contracts#CustomGroupTarget; }
+DATE_OPS | const | const DATE_OPS: readonly [ "between", "before", "after", "isEmpty", "isNotEmpty" ]
+DEFAULT_PLATFORM_DESTINATIONS | const | const DEFAULT_PLATFORM_DESTINATIONS: readonly @ap/contracts#PlatformDestination[]
+DateOp | type | type DateOp = (typeof @ap/contracts#DATE_OPS)[number]
+DeleteNoticeInput | type | type DeleteNoticeInput = { expectedVersion: string; id: string; idempotencyKey: string; }
+DeniedSavedView | type | type DeniedSavedView = { denied: true; id: string; reason: string; }
+DrillBasis | type | type DrillBasis = { id: string; label: ((lang: keyof @ap/contracts#Text) => string) | string; }
+DrillLevel | type | type DrillLevel = { bases?: readonly @ap/contracts#DrillBasis[]; basisKey?: string; key: string; label: @ap/contracts#Text; valueLabel?: (value: string, lang: keyof @ap/contracts#Text) => string; }
+EMPTY_GROUP_LABEL | const | const EMPTY_GROUP_LABEL: "(값 없음)"
+ENTITY_AUDIT_PAGE_MAX | const | const ENTITY_AUDIT_PAGE_MAX: 50
+ENUM_OPS | const | const ENUM_OPS: readonly [ "in", "notIn", "isEmpty", "isNotEmpty" ]
+EQUIPMENT_ID_MAX | const | const EQUIPMENT_ID_MAX: 10
+EQUIPMENT_ID_PATTERN | const | const EQUIPMENT_ID_PATTERN: RegExp
+EQUIPMENT_SELECTION_DIMENSION | const | const EQUIPMENT_SELECTION_DIMENSION: "equipmentId"
+EndpointId | type | type EndpointId = string
+EndpointSpec | type | type EndpointSpec<P, T> = { readonly _types?: { data: T; params: P; }; context: Partial<Record<@ap/contracts#ContextKey, Exclude<@ap/contracts#Capability, 'unsupported'>>>; id: string; kinds: readonly @ap/contracts#AssessmentKind[]; limits?: { maxHours?: number; maxRows?: number; }; menuId: string; mergeTimeDomain: boolean; paramKeys: Readonly<Record<keyof P & string, true>>; permission: @ap/contracts#Permission; requiredAnyContext?: readonly @ap/contracts#ContextKey[]; requiredContext?: readonly @ap/contracts#ContextKey[]; requiresScope: boolean; }
+EntityAuditPage | type | type EntityAuditPage = { events: readonly @ap/contracts#AuditEvent[]; nextCursor?: null | string; }
+EntityAuditRequest | type | type EntityAuditRequest = @ap/contracts#EntityRef & { cursor?: string; }
+EntityRef | type | type EntityRef = { id: string; scopeId: null | string; type: string; }
+EnumOp | type | type EnumOp = (typeof @ap/contracts#ENUM_OPS)[number]
+EquipmentAxisDescriptor | type | type EquipmentAxisDescriptor = { dependsOn?: string; id: string; label: @ap/contracts#Text; membershipHistory: boolean; }
+EquipmentFacts | type | type EquipmentFacts = { items: @ap/contracts#EquipmentSummary[]; version: string; }
+EquipmentOption | type | type EquipmentOption = { equipmentId: string; model: string; room: string; }
+EquipmentSearchInput | type | type EquipmentSearchInput = { condition: @ap/contracts#Condition | null; cursor?: null | string; limit: number; lineNames: @ap/contracts#IdSet; membershipBasis: 'asOf' | null; period?: @ap/contracts#MembershipPeriod | null; prcGroups: @ap/contracts#IdSet; query?: string; roomNames: @ap/contracts#IdSet; scopeId: string; }
+EquipmentSearchPage | type | type EquipmentSearchPage = { items: @ap/contracts#EquipmentSummary[]; nextCursor: null | string; total?: number; }
+EquipmentSummary | type | type EquipmentSummary = { axes: Readonly<Record<string, readonly string[]>>; equipmentId: string; room: string; }
+ExpectedVersion | type | type ExpectedVersion = { expectedVersion: number; }
+FILTER_OPS_BY_KIND | const | const FILTER_OPS_BY_KIND: { readonly date: readonly [ "between", "before", "after", "isEmpty", "isNotEmpty" ]; readonly enum: readonly [ "in", "notIn", "isEmpty", "isNotEmpty" ]; readonly instant: readonly [ "between", "isEmpty", "isNotEmpty" ]; readonly number: readonly [ "eq", "neq", "gt", "gte", "lt", "lte", "between", "isEmpty", "isNotEmpty" ]; readonly text: readonly [ "contains", "notContains", "startsWith", "endsWith", "equals", "notEquals", "isEmpty", "isNotEmpty" ]; }
+FILTER_PARAM_LIMITS | const | const FILTER_PARAM_LIMITS: { readonly conditions: 20; readonly encodedLength: 2400; readonly listValues: 50; }
+FILTER_TEXT_PATTERN | const | const FILTER_TEXT_PATTERN: RegExp
+FieldError | type | type FieldError = { code: string; path: readonly string[]; }
+FilterParamRejection | type | type FilterParamRejection = 'malformed' | 'too-long' | 'too-many-conditions' | 'too-many-values' | @ap/contracts#FilterRejection
+FilterParamsResult | type | type FilterParamsResult = { filters: @ap/contracts#ColumnFilter[]; ok: true; } | { ok: false; reason: @ap/contracts#FilterParamRejection; value: string; }
+FilterRejection | type | type FilterRejection = 'bad-value' | 'duplicate-field' | 'invalid-id' | 'multiple-not-allowed' | 'op-not-allowed' | 'requires-unmet' | 'undeclared-field'
+FilterRowsOptions | type | type FilterRowsOptions = { specs?: Readonly<Record<string, @ap/contracts#ColumnFilterSpec>>; }
+FilterValidation | type | type FilterValidation = { filter: @ap/contracts#ColumnFilter; ok: false; reason: @ap/contracts#FilterRejection; } | { ok: true; }
+FormatNumberOptions | interface | interface FormatNumberOptions { decimals?: number; maximumFractionDigits?: number; minimumFractionDigits?: number; }
+GLOBAL_KEYS | const | const GLOBAL_KEYS: Set<string>
+GlobalContext | type | type GlobalContext = { condition: @ap/contracts#Condition | null; from: null | string; lineNames: @ap/contracts#IdSet; lotIds: @ap/contracts#IdSet; membershipBasis: 'asOf' | null; metricId: null | string; metricVersion: null | string; ppid: null | string; prcGroups: @ap/contracts#IdSet; recipeIds: @ap/contracts#IdSet; roomNames: @ap/contracts#IdSet; scopeId: null | string; selection: @ap/contracts#IdSet; to: null | string; }
+Grain | type | type Grain = 'day' | 'hour' | 'week'
+GroupCapabilities | type | type GroupCapabilities = { canDelete: boolean; canEditMembers: boolean; canRename: boolean; canView: boolean; }
+GroupId | type | type GroupId = Brand<'GroupId'>
+GroupMember | type | type GroupMember = { affiliation: string; displayName: string; userId: string; }
+GroupedPageResult | type | type GroupedPageResult<T> = @ap/contracts#PageResult<T> & { groups?: @ap/contracts#PageGroup[]; }
+HOST_CONTRACTS | const | const HOST_CONTRACTS: readonly [ 1 ]
+HierarchyFailure | class | class HierarchyFailure extends Error { readonly kind: 'deleted' | 'error' | 'forbidden'; constructor(kind: 'deleted' | 'error' | 'forbidden', message?: string); }
+HierarchyNode | type | type HierarchyNode = { hasChildren: boolean; id: string; kind: string; label: string; parentId?: null | string; target?: { menuId: string; page?: Record<string, string>; params?: Record<string, string>; }; }
+HierarchyPage | type | type HierarchyPage = { nextCursor?: string; nodes: @ap/contracts#HierarchyNode[]; totalCount?: number; }
+HierarchySource | type | type HierarchySource = { listChildren(args: { cursor?: string; limit?: number; parentId: null | string; signal?: AbortSignal; }): Promise<@ap/contracts#HierarchyPage>; resolveAncestors(nodeId: string, signal?: AbortSignal): Promise<@ap/contracts#HierarchyNode[]>; searchNodes?: (args: { cursor?: string; limit?: number; query: string; signal?: AbortSignal; }) => Promise<@ap/contracts#HierarchyPage>; }
+HostContract | type | type HostContract = 1
+HostFeature | type | type HostFeature = 'detailSlot' | 'query' | 'write'
+INSTANT_OPS | const | const INSTANT_OPS: readonly [ "between", "isEmpty", "isNotEmpty" ]
+IdSet | type | type IdSet = null | string[]
+InboundDestinationSource | type | type InboundDestinationSource = { id: string; opensObject?: Readonly<Record<string, { pageKey?: string; param?: string; }>>; pageKeys?: readonly string[]; path: string; }
+InstantForm | type | type InstantForm = 'minute' | 'monthDayMinute' | 'short'
+InstantOp | type | type InstantOp = (typeof @ap/contracts#INSTANT_OPS)[number]
+JsonValue | type | type JsonValue = @ap/contracts#JsonValue[] | boolean | null | number | string | { [key: string]: @ap/contracts#JsonValue; }
+KERNEL_PERMISSIONS | const | const KERNEL_PERMISSIONS: readonly [ "platform:view", "notice:view", "voc:view", "console:access", "features:access" ]
+KernelPermission | type | type KernelPermission = (typeof @ap/contracts#KERNEL_PERMISSIONS)[number]
+MAX_COLUMN_GROUPS | const | const MAX_COLUMN_GROUPS: 200
+MAX_GROUP_BASIS_LENGTH | const | const MAX_GROUP_BASIS_LENGTH: 16384
+MAX_GROUP_ID_LENGTH | const | const MAX_GROUP_ID_LENGTH: 200
+MAX_GROUP_LABEL_LENGTH | const | const MAX_GROUP_LABEL_LENGTH: 60
+MAX_GROUP_MEMBERS | const | const MAX_GROUP_MEMBERS: 500
+MAX_TABLE_KEY_LENGTH | const | const MAX_TABLE_KEY_LENGTH: 200
+MAX_VIEW_TABLES | const | const MAX_VIEW_TABLES: 20
+MENU_ID_PATTERN | const | const MENU_ID_PATTERN: RegExp
+MIN_GROUP_WIDTH | const | const MIN_GROUP_WIDTH: 60
+MainUsageVia | type | type MainUsageVia = Exclude<@ap/contracts#UsageVia, (typeof @ap/contracts#PANE_USAGE_VIAS)[number]>
+MappingChip | type | type MappingChip = { id: string; kind: @ap/contracts#MappingSlot; }
+MappingSlot | type | type MappingSlot = 'breakdown' | 'measure'
+MatrixCell | type | type MatrixCell = { column: string; row: string; }
+MatrixColumn | type | type MatrixColumn = { alwaysVisible?: boolean; headerNote?: string; id: string; label: string; pin?: 'left' | 'right'; width?: 'compact' | 'identity' | 'value' | 'wide'; }
+MatrixEmphasisRule | type | type MatrixEmphasisRule = { match: { kind: 'range'; max?: number; min?: number; } | { kind: 'values'; values: (number | string)[]; }; row: string; }
+MatrixNode | type | type MatrixNode = { count?: number; expanded: boolean; hasChildren: boolean; id: string; kind: 'group' | 'leaf'; label: string; level: number; }
+MatrixWindow | type | type MatrixWindow<N extends @ap/contracts#MatrixNode = @ap/contracts#MatrixNode> = { nodes: N[]; offset: number; totalVisible: number; }
+MatrixWindowQuery | type | type MatrixWindowQuery = { expanded: string[]; filters?: @ap/contracts#ColumnFilter[]; levels: string[]; limit: number; offset: number; }
+MeasureMeta | type | type MeasureMeta = { metricVersion?: string; reaggregation: @ap/contracts#Reaggregation; unit: string; }
+MembershipPeriod | type | type MembershipPeriod = { from: string; to: string; }
+MenuAction | type | type MenuAction<I = unknown> = { action: string; context: { scopeId?: null | string; }; expectedVersion?: string; idempotencyKey: string; input: I; }
+MenuChartFields | type | type MenuChartFields = { readonly breakdowns: readonly @ap/contracts#ChartBreakdownDeclaration[]; readonly measures: readonly @ap/contracts#ChartMeasureDeclaration[]; readonly time?: { readonly field: string; readonly label: @ap/contracts#Text; }; }
+MenuMeta | type | type MenuMeta = { additionalPermissions?: readonly @ap/contracts#Permission[]; aliases?: readonly string[]; analysisSelectionInbound?: readonly { dimension: string; key: string; label?: @ap/contracts#Text; shape: @ap/contracts#AnalysisSelectionShape; }[]; carrySet?: @ap/contracts#CarrySetId; chartFields?: @ap/contracts#MenuChartFields; conditionPreset?: { default: string; key: string; }; conditionPresets?: readonly @ap/contracts#ConditionPreset[]; context: Record<@ap/contracts#ContextKey, @ap/contracts#Capability>; contextResetKeys?: readonly string[]; defaultPeriodHours?: number; description: @ap/contracts#Text; drill?: { isBasisAvailable?: (levelKey: string, basisId: string, context: @ap/contracts#GlobalContext, can: (permission: @ap/contracts#ModuleScopedId | @ap/contracts#Permission) => boolean, page: readonly @ap/contracts#Pair[]) => boolean; levels: readonly @ap/contracts#DrillLevel[]; resetKeys?: readonly string[]; }; features: { annotate: boolean; board?: boolean; compare: boolean; export: boolean; savedView?: boolean; }; group: @ap/contracts#GroupId; hiddenPageKeys?: readonly string[]; id: string; initializesMetric?: boolean; keywords?: { en?: readonly string[]; ko?: readonly string[]; }; label: @ap/contracts#Text; lentPanels?: readonly @ap/contracts#PanelBinding[]; linkTargets?: { optional?: readonly string[]; required?: readonly string[]; }; navHidden?: boolean; navViews?: readonly @ap/contracts#NavView[]; opensObject?: Readonly<Record<string, { pageKey: string; param?: never; } | { pageKey?: never; param: string; }>>; pageConditions?: @ap/contracts#PageConditions; pageKeys: readonly string[]; pageType: @ap/contracts#PageType; paletteDescription?: @ap/contracts#Text; panels?: readonly @ap/contracts#PanelDeclaration[]; parent?: string; path: string; permission: @ap/contracts#Permission; primary?: boolean; query?: { applyPeriodOnLegacyEntry?: boolean; autoApplyDefault?: boolean; mode: 'apply'; required?: { anyContext?: readonly @ap/contracts#ContextKey[]; context?: readonly @ap/contracts#ContextKey[]; page?: readonly { key: string; label: @ap/contracts#Text; }[]; }; } | { mode: 'live'; }; repeatedPageKeys?: readonly string[]; requiredCapability?: { readonly id: string; readonly requestOnMenuDenial?: { readonly label: @ap/contracts#Text; readonly roleRequired: @ap/contracts#Text; }; readonly scopePicker?: 'page'; }; requiresScope: boolean; savedViews?: 'screen'; searchAliases?: readonly string[]; subjectLinks?: Readonly<Record<string, true | { param: string; }>>; subjectPageKeys?: Readonly<Record<string, string>>; }
+MenuPermission | type | type MenuPermission = Brand<'MenuPermission'>
+MenuQuery | type | type MenuQuery<P = unknown> = { context: @ap/contracts#MenuQueryContext; endpoint: string; params: P; }
+MenuQueryContext | type | type MenuQueryContext = Partial<@ap/contracts#GlobalContext>
+MenuView | type | type MenuView = @ap/contracts#SavedViewBase & { chartOptions: Record<string, @ap/contracts#JsonValue>; context: @ap/contracts#SavedViewContext; kind: 'menu-view'; layout: @ap/contracts#JsonValue; menuId: string; menuSchemaVersion: number; myMenu?: true; page: @ap/contracts#Pair[] | Record<string, string[]>; panels: @ap/contracts#MenuViewPanels | null; panelsUnreadable?: true; savedScopeId?: string; tables?: Record<string, @ap/contracts#TableViewState>; }
+MenuViewDraft | type | type MenuViewDraft = Omit<@ap/contracts#MenuView, 'id' | 'ownerId' | 'panelsUnreadable' | 'updatedAt' | 'version'>
+MenuViewPanels | type | type MenuViewPanels = { instances: @ap/contracts#PanelInstance[]; version: 1; }
+MigrateResult | type | type MigrateResult = { ok: false; reason: string; } | { ok: true; preview: @ap/contracts#ChangeLine[]; view: @ap/contracts#MenuViewDraft; }
+ModuleHost | type | type ModuleHost = { act?<I, T>(spec: @ap/contracts#ActionSpec<I, T>, input: I, options?: { expectedVersion?: string; }): Promise<@ap/contracts#ActionResult<T>>; can(permission: string): boolean; config(key: string): null | string; context(): { unsupported: readonly @ap/contracts#ContextKey[]; values: Partial<@ap/contracts#GlobalContext>; }; contract: @ap/contracts#HostContract; detail?: { clear(): void; show(node: unknown, label: string): void; }; focusTarget(el: unknown): void; href(target: @ap/contracts#ModuleTarget): null | { allowed: boolean; href: string; }; lang(): 'en' | 'ko'; navigate(target: @ap/contracts#ModuleTarget, options?: { replace?: boolean; }): boolean; notify(text: string, tone?: 'danger' | 'info' | 'warning'): void; page(key: string): null | string; pages?(key: string): string[]; params(): Readonly<Record<string, string>>; query?<P, T>(spec: @ap/contracts#EndpointSpec<P, T>, params: P, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<T>>; reportError(error: unknown): string; returnTarget(): string; session(): { generation: number; user: null | { id: string; name: string; }; }; setPage(patch: Record<string, null | readonly string[] | string>, options?: { replace?: boolean; }): void; setTime?(range: { from: string; to: string; }): void; signal: AbortSignal; status(next: @ap/contracts#ModuleStatus): void; subscribe(onChange: () => void): () => void; }
+ModuleManifest | type | type ModuleManifest = { config?: readonly string[]; groups: readonly { id: @ap/contracts#ModuleScopedId; label: @ap/contracts#Text; }[]; module: { contract: @ap/contracts#HostContract; id: string; label: @ap/contracts#Text; languages: readonly ('en' | 'ko')[]; }; optional?: readonly @ap/contracts#HostFeature[]; requires: readonly @ap/contracts#HostFeature[]; screens: readonly @ap/contracts#ModuleScreenMeta[]; }
+ModuleScopedId | type | type ModuleScopedId = `${string}:${string}`
+ModuleScreenMeta | type | type ModuleScreenMeta = Omit<@ap/contracts#MenuMeta, 'group' | 'path' | 'permission' | 'savedViews'> & { group: @ap/contracts#ModuleScopedId; path: string; permission: @ap/contracts#ModuleScopedId; savedViews?: undefined; }
+ModuleScreenProps | type | type ModuleScreenProps = { host: @ap/contracts#ModuleHost; params: Readonly<Record<string, string>>; }
+ModuleStatus | type | type ModuleStatus = 'auth_required' | 'identity_mismatch' | 'ready' | 'unavailable'
+ModuleTarget | type | type ModuleTarget = { menuId: string; page?: Record<string, string>; params?: Record<string, string>; returnTo?: boolean; } | { page?: Record<string, string>; params?: Record<string, string>; returnTo?: boolean; screen: string; }
+NO_FEATURES | const | const NO_FEATURES: Readonly<{ annotate: false; compare: false; export: false; }>
+NUMBER_OPS | const | const NUMBER_OPS: readonly [ "eq", "neq", "gt", "gte", "lt", "lte", "between", "isEmpty", "isNotEmpty" ]
+NavView | type | type NavView = { id: string; label: @ap/contracts#Text; page: Readonly<Record<string, string>>; }
+Notice | type | type Notice = { content: @ap/contracts#Text; id: string; scopeId: null | string; title: @ap/contracts#Text; until: string; version: string; }
+NoticeDraft | type | type NoticeDraft = { content: @ap/contracts#Text; scopeId: null | string; title: @ap/contracts#Text; until: string; }
+NoticeListPage | type | type NoticeListPage = { items: readonly @ap/contracts#Notice[]; }
+NumberOp | type | type NumberOp = (typeof @ap/contracts#NUMBER_OPS)[number]
+OUTCOMES | const | const OUTCOMES: readonly [ "ok", "empty", "error", "forbidden", "too_large", "timeout" ]
+OfficialViewSummarySource | type | type OfficialViewSummarySource = { chartOptions?: unknown; context?: unknown; kind: @ap/contracts#SavedViewKind; layout?: unknown; menuSchemaVersion?: number; name: string; page?: unknown; panels?: unknown; tables?: unknown; }
+Outcome | type | type Outcome = (typeof @ap/contracts#OUTCOMES)[number]
+PANEL_INSTANCES_MAX | const | const PANEL_INSTANCES_MAX: 24
+PANEL_INSTANCE_INPUTS_MAX | const | const PANEL_INSTANCE_INPUTS_MAX: 16
+PANEL_INSTANCE_TOKEN_MAX | const | const PANEL_INSTANCE_TOKEN_MAX: 200
+PANE_USAGE_VIAS | const | const PANE_USAGE_VIAS: readonly [ "paneOpen", "paneReplace" ]
+PEOPLE_LOOKUP_MAX | const | const PEOPLE_LOOKUP_MAX: 200
+PORT_ERROR_CODES | const | const PORT_ERROR_CODES: readonly [ "invalid_input", "unknown_axis", "invalid_cursor", "invalid_period", "membership_basis_unsupported", "unknown_scope", "scope_forbidden", "room_forbidden" ]
+PORT_INPUT_PATTERNS | const | const PORT_INPUT_PATTERNS: { readonly auditType: { readonly flags: ""; readonly source: "^[A-Za-z][A-Za-z0-9_.:-]{0,79}$"; }; readonly filterText: { readonly flags: ""; readonly source: string; }; readonly menuId: { readonly flags: "u"; readonly source: string; }; }
+PREFERENCE_KEYS_MAX | const | const PREFERENCE_KEYS_MAX: 200
+PREFERENCE_KEY_PATTERN | const | const PREFERENCE_KEY_PATTERN: RegExp
+PREFERENCE_REQUEST_MAX_BYTES | const | const PREFERENCE_REQUEST_MAX_BYTES: 262144
+PREFERENCE_VALUE_MAX_BYTES | const | const PREFERENCE_VALUE_MAX_BYTES: 65536
+PageConditionCategory | type | type PageConditionCategory = { disabled?: { reason: @ap/contracts#Text; }; id: string; kind: { absent?: 'all'; key: string; options: @ap/contracts#PageConditionOptionSource; type: 'multi'; } | { absent?: 'all'; lists: { id: string; key: string; label: @ap/contracts#Text; }[]; source: @ap/contracts#EndpointId; type: 'groupedChecks'; } | { default?: string; key: string; options: @ap/contracts#PageConditionOptionSource; type: 'select'; } | { from: string; to: string; type: 'date'; } | { key: string; max?: number; min?: number; step?: number; type: 'range'; unit?: @ap/contracts#Text; } | { key: string; source: @ap/contracts#EndpointId; type: 'tree'; value: 'leaves' | 'nodes'; } | { key: string; type: 'search'; }; label: @ap/contracts#Text; required?: true; }
+PageConditionGroupedOptionsResponse | type | type PageConditionGroupedOptionsResponse = { groups: { id: string; label: @ap/contracts#Text; lists: Record<string, @ap/contracts#PageConditionOption[]>; }[]; }
+PageConditionOption | type | type PageConditionOption = { disabledReason?: @ap/contracts#Text; label: @ap/contracts#Text; value: string; }
+PageConditionOptionSource | type | type PageConditionOptionSource = { endpoint: @ap/contracts#EndpointId; } | { static: { label: @ap/contracts#Text; value: string; }[]; }
+PageConditionOptionsResponse | type | type PageConditionOptionsResponse = { options: @ap/contracts#PageConditionOption[]; truncated?: boolean; }
+PageConditionTreeSource | type | type PageConditionTreeSource = @ap/contracts#HierarchySource
+PageConditions | type | type PageConditions = { categories: @ap/contracts#PageConditionCategory[]; sections?: { categories: string[]; id: string; label: @ap/contracts#Text; }[]; }
+PageGroup | type | type PageGroup = { continued?: boolean; count: number; key: string; label: string; subtotals?: Record<string, null | number>; }
+PageQuery | type | type PageQuery = { page: number; pageSize: number; sorting: @ap/contracts#PageSort[]; }
+PageResult | type | type PageResult<T> = { rows: T[]; total: number; }
+PageSort | type | type PageSort = { desc: boolean; id: string; }
+PageType | type | type PageType = 'analysis' | 'catalog' | 'management' | 'overview' | 'workflow'
+Pair | type | type Pair = [ string, string ]
+PanelBinding | type | type PanelBinding<K extends string = string> = { readonly context?: Readonly<Partial<Record<@ap/contracts#PanelContextKey, @ap/contracts#PanelInputBinding<K>>>>; readonly display?: Readonly<Record<string, Extract<@ap/contracts#PanelInputBinding<K>, { kind: 'value'; }>>>; readonly outputs?: Readonly<Record<string, @ap/contracts#PanelOutputBinding<K>>>; readonly page?: Readonly<Record<string, @ap/contracts#PanelInputBinding<K>>>; readonly source: `${string}/${string}`; }
+PanelContextKey | type | type PanelContextKey = 'scopeId' | @ap/contracts#ContextKey
+PanelDeclaration | type | type PanelDeclaration<K extends string = string> = { readonly availability?: { readonly disabledReason: @ap/contracts#Text; readonly requires: readonly { readonly anyOf: readonly string[]; }[]; }; readonly display?: readonly { readonly key: string; }[]; readonly displayInputs: @ap/contracts#PanelInputs<K>; readonly endpoints: readonly (Pick<@ap/contracts#AnyEndpointSpec, 'id' | 'menuId' | 'permission'> & Partial<Pick<@ap/contracts#AnyEndpointSpec, 'context' | 'requiredAnyContext' | 'requiredContext' | 'requiresScope'>>)[]; readonly grain: string; readonly id: string; readonly outputs: readonly { readonly action: string; readonly key: K; readonly selection?: { readonly dimension: string; readonly drillLevel?: string; readonly label?: @ap/contracts#Text; readonly objectKind?: string; readonly shape: @ap/contracts#AnalysisSelectionShape; }; }[]; readonly pieces?: readonly string[]; readonly queryInputs: @ap/contracts#PanelInputs<K>; readonly title: @ap/contracts#Text; readonly version?: unknown; }
+PanelInputBinding | type | type PanelInputBinding<K extends string = string> = { readonly key: @ap/contracts#PanelContextKey; readonly kind: 'context'; } | { readonly key: K; readonly kind: 'page'; } | { readonly key: string; readonly kind: 'value'; }
+PanelInputs | type | type PanelInputs<K extends string = string> = { readonly context?: readonly @ap/contracts#PanelContextKey[]; readonly page?: readonly { readonly key: K; readonly label?: @ap/contracts#Text; readonly required?: boolean; readonly selection?: @ap/contracts#AnalysisSelectionUse; }[]; }
+PanelInstance | type | type PanelInstance = { id: string; inputs: @ap/contracts#PanelInstanceInput[]; outputs: @ap/contracts#PanelInstanceOutput[]; source: @ap/contracts#PanelInstanceSource; }
+PanelInstanceInput | type | type PanelInstanceInput = { use?: 'filter' | 'highlight'; } & ({ from: string; key: string; mode: 'follow'; } | { from: string; key: string; mode: 'hold'; value: @ap/contracts#AnalysisSelection; })
+PanelInstanceOutput | type | type PanelInstanceOutput = { dimension: string; key: string; shape: @ap/contracts#AnalysisSelectionShape; }
+PanelInstanceSource | type | type PanelInstanceSource = { config: @ap/contracts#ChartConfig; kind: 'chart'; } | { kind: 'declared'; panel: string; }
+PanelOutputBinding | type | type PanelOutputBinding<K extends string = string> = { readonly key: K; readonly kind: 'page'; }
+ParsedQuery | type | type ParsedQuery = { extras: @ap/contracts#Pair[]; global: @ap/contracts#GlobalContext; page: @ap/contracts#Pair[]; }
+PeriodLength | type | type PeriodLength = { days: number; hours?: never; } | { days?: never; hours: number; }
+Permission | type | type Permission = @ap/contracts#KernelPermission | @ap/contracts#MenuPermission
+PermissionRequestTarget | type | type PermissionRequestTarget = { kind: 'permission'; permission: @ap/contracts#Permission; } | { kind: 'site'; site: string; } | { kind: 'site_room'; room: string; site: string; }
+PlatformAdapter | type | type PlatformAdapter = { accessDirectory(query: @ap/contracts#AccessDirectoryQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#AccessDirectoryPage>>; auditTrail(query: @ap/contracts#AuditTrailQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#AuditTrailPage>>; contextOptions(scopeId: string, signal?: AbortSignal): Promise<@ap/contracts#ConditionOptions>; defaultRangeTo(): null | string; deleteAnnotation(ref: @ap/contracts#AnnotationRef & { id: string; }, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<{ id: string; }>>; deleteNotice(input: @ap/contracts#DeleteNoticeInput, signal?: AbortSignal): Promise<@ap/contracts#ActionResponse<{ id: string; }>>; entityAudit(req: @ap/contracts#EntityAuditRequest, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#EntityAuditPage>>; evaluateSelection(input: @ap/contracts#SelectionInput, signal?: AbortSignal): Promise<@ap/contracts#SelectionEvaluation>; getEntity(ref: @ap/contracts#EntityRef, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<unknown>>; importPreferences(input: @ap/contracts#PreferencesImport, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#PreferencesSnapshot>>; listAnnotations(ref: @ap/contracts#AnnotationQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<{ items: readonly @ap/contracts#ChartAnnotation[]; }>>; listAxisOptions(input: @ap/contracts#AxisOptionsInput, signal?: AbortSignal): Promise<@ap/contracts#AxisOptionsPage>; listEquipmentFacts?(input: { scopeId: string; }, signal?: AbortSignal): Promise<@ap/contracts#EquipmentFacts>; listNotices(signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#NoticeListPage>>; lookupPeople(ids: readonly string[], signal?: AbortSignal): Promise<readonly @ap/contracts#GroupMember[]>; menuAction(req: @ap/contracts#MenuAction, signal?: AbortSignal): Promise<@ap/contracts#ActionResponse<unknown>>; menuQuery(req: @ap/contracts#MenuQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<unknown>>; patchPreferences(patch: @ap/contracts#PreferencesPatch, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#PreferencesSnapshot>>; publishedMetrics(): readonly @ap/contracts#PublishedMetric[]; readPreferences(signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#PreferencesSnapshot>>; recordUsage(events: readonly @ap/contracts#UsageEvent[]): Promise<{ accepted: number; }>; reportClientError(report: @ap/contracts#ClientErrorReport): Promise<{ accepted: boolean; }>; resolveSelection(input: @ap/contracts#SelectionResolveInput, signal?: AbortSignal): Promise<@ap/contracts#SelectionResolveResult>; saveAnnotation(input: @ap/contracts#AnnotationInput, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#ChartAnnotation>>; saveNotice(input: @ap/contracts#SaveNoticeInput, signal?: AbortSignal): Promise<@ap/contracts#ActionResponse<@ap/contracts#Notice>>; searchEquipment(input: @ap/contracts#EquipmentSearchInput, signal?: AbortSignal): Promise<@ap/contracts#EquipmentSearchPage>; session(): @ap/contracts#Session; subscribe(onChange: () => void): () => void; uploadFile?(input: @ap/contracts#UploadFileInput, signal?: AbortSignal): Promise<@ap/contracts#ActionResponse<@ap/contracts#UploadedFile>>; usageNextScreens(query: @ap/contracts#UsageNextQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#UsageNextScreens>>; usageSummary(range: @ap/contracts#UsageRange, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#UsageSummary>>; validateScope(scopeId: string, signal?: AbortSignal): Promise<@ap/contracts#ScopeCheck>; }
+PlatformDestination | interface | interface PlatformDestination { acceptsReturnTo?: boolean; idField?: string; menuId: string; path: string; }
+PlatformHop | type | type PlatformHop = { equipmentId: string; menuId: 'equipment-detail'; } | { menuId: 'cycle-time'; } | { menuId: 'equipment-master'; }
+PlatformInboundHop | type | type PlatformInboundHop = { menuId: string; } & { [field: string]: string; }
+PortError | class | class PortError extends Error { readonly code: @ap/contracts#PortErrorCode; readonly field?: string | undefined; constructor(code: @ap/contracts#PortErrorCode, message: string, field?: string | undefined); }
+PortErrorCode | type | type PortErrorCode = (typeof @ap/contracts#PORT_ERROR_CODES)[number]
+PreferencesImport | type | type PreferencesImport = { values: Record<string, @ap/contracts#JsonValue>; }
+PreferencesPatch | type | type PreferencesPatch = { remove?: readonly string[]; set?: Record<string, @ap/contracts#JsonValue>; }
+PreferencesSnapshot | type | type PreferencesSnapshot = { importedAt: null | string; values: Record<string, @ap/contracts#JsonValue>; }
+PublishedMetric | type | type PublishedMetric = { metricId: string; publishedVersion: null | string; }
+QueryHistoryEntry | type | type QueryHistoryEntry = { count: number; id: string; lastAppliedAt: number; query: string; schemaVersion: 1; }
+QueryHistoryKey | type | type QueryHistoryKey = { menuId: string; scopeId: null | string; userId: string; }
+QueryHistoryStore | type | type QueryHistoryStore = { clear(key: @ap/contracts#QueryHistoryKey): Promise<void>; list(key: @ap/contracts#QueryHistoryKey): Promise<readonly @ap/contracts#QueryHistoryEntry[]>; record(key: @ap/contracts#QueryHistoryKey, entry: @ap/contracts#QueryHistoryEntry): Promise<void>; remove(key: @ap/contracts#QueryHistoryKey, id: string): Promise<void>; }
+QueryRecovery | type | type QueryRecovery = { affectedEquipmentIds?: string[]; authorizedEquipmentIds?: string[]; deniedScope?: Exclude<@ap/contracts#PermissionRequestTarget, { kind: 'permission'; }>; maxHours?: number; retryable?: boolean; }
+RESULT_FAILURE_REASONS | const | const RESULT_FAILURE_REASONS: readonly [ "conflict", "forbidden", "unavailable", "invalid" ]
+RETURN_TO_KEY | const | const RETURN_TO_KEY: "returnTo"
+ReadChartPanel | type | type ReadChartPanel = { breakdown: @ap/contracts#ChartBreakdownDeclaration; kind: @ap/contracts#ChartPanelKind; measure: @ap/contracts#ChartMeasureDeclaration; status: 'ok'; title: @ap/contracts#Text; } | { problem: @ap/contracts#ChartPanelProblem; status: 'problem'; }
+Reaggregation | type | type Reaggregation = 'none' | 'ratioOfSums' | 'recomputeFromDistribution' | 'sum'
+Result | type | type Result<T> = { detail?: string; ok: false; reason: (typeof @ap/contracts#RESULT_FAILURE_REASONS)[number]; } | { ok: true; value: T; }
+SAVED_SCOPE_ID_MAX | const | const SAVED_SCOPE_ID_MAX: 200
+SHARE_SNAPSHOT_HREF_MAX_BYTES | const | const SHARE_SNAPSHOT_HREF_MAX_BYTES: number
+SHARE_SNAPSHOT_ID_PATTERN | const | const SHARE_SNAPSHOT_ID_PATTERN: RegExp
+SHARE_SNAPSHOT_LIVE_LIMIT | const | const SHARE_SNAPSHOT_LIVE_LIMIT: 10000
+SHARE_SNAPSHOT_TTL_MS | const | const SHARE_SNAPSHOT_TTL_MS: number
+SITE_BOUND_CONTEXT_KEYS | const | const SITE_BOUND_CONTEXT_KEYS: readonly @ap/contracts#ContextKey[]
+SaveNoticeInput | type | type SaveNoticeInput = @ap/contracts#CreateNoticeInput | @ap/contracts#UpdateNoticeInput
+SavedView | type | type SavedView = (@ap/contracts#ConditionSetView | @ap/contracts#CustomGroupView | @ap/contracts#MenuView) & @ap/contracts#ViewSharing
+SavedViewBase | type | type SavedViewBase = { id: string; kind: @ap/contracts#SavedViewKind; name: string; ownerId: string; schemaVersion: 1; updatedAt: number; version: number; }
+SavedViewContext | type | type SavedViewContext = Partial<Pick<@ap/contracts#GlobalContext, 'condition' | 'from' | 'lineNames' | 'membershipBasis' | 'prcGroups' | 'roomNames' | 'selection' | 'to'>> & { relativePeriod?: { hours: number; }; }
+SavedViewDraft | type | type SavedViewDraft = @ap/contracts#ConditionSetDraft | @ap/contracts#CustomGroupDraft | @ap/contracts#MenuViewDraft
+SavedViewEntry | type | type SavedViewEntry = { capabilities: @ap/contracts#ViewCapabilities; denied?: false; view: @ap/contracts#SavedView; }
+SavedViewKey | type | type SavedViewKey = { kind?: 'custom-group'; menuId: null | string; userId: string; }
+SavedViewKind | type | type SavedViewKind = 'condition-set' | 'custom-group' | 'menu-view'
+SavedViewListItem | type | type SavedViewListItem = @ap/contracts#DeniedSavedView | @ap/contracts#SavedViewEntry
+SavedViewPatch | type | type SavedViewPatch = { chartOptions?: @ap/contracts#MenuView['chartOptions']; context?: @ap/contracts#SavedViewContext; layout?: @ap/contracts#JsonValue; menuSchemaVersion?: number; myMenu?: boolean; name?: string; page?: @ap/contracts#MenuView['page']; panels?: @ap/contracts#MenuView['panels']; savedScopeId?: null | string; tables?: @ap/contracts#MenuView['tables']; target?: @ap/contracts#CustomGroupTarget; }
+SavedViewStore | type | type SavedViewStore = { createGroup(input: { memberIds: string[]; name: string; }): Promise<@ap/contracts#Result<@ap/contracts#ViewGroupEntry>>; decide(id: string, decision: 'approve' | 'reject', note: string | undefined, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; get(id: string): Promise<@ap/contracts#SavedViewListItem | null>; getDefaultId(key: @ap/contracts#SavedViewKey): Promise<null | string>; list(key: @ap/contracts#SavedViewKey): Promise<readonly @ap/contracts#SavedViewListItem[]>; listApprovalRequests(key: @ap/contracts#SavedViewKey): Promise<readonly @ap/contracts#ApprovalRequestInfo[]>; listGroups(): Promise<readonly @ap/contracts#ViewGroupEntry[]>; listMyMenus?(userId: string): Promise<readonly @ap/contracts#SavedViewEntry[]>; remove(id: string): Promise<@ap/contracts#Result<null>>; requestOfficial(id: string, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; revoke(id: string, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; save(input: @ap/contracts#SavedViewDraft): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; searchPeople(query: string, signal: AbortSignal): Promise<readonly @ap/contracts#GroupMember[]>; setDefault(key: @ap/contracts#SavedViewKey, id: null | string): Promise<@ap/contracts#Result<null>>; setVisibility(id: string, visibility: @ap/contracts#ViewVisibility, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; update(id: string, patch: @ap/contracts#SavedViewPatch, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; updateGroup(id: string, patch: { addMembers?: string[]; name?: string; removeMembers?: string[]; }): Promise<@ap/contracts#Result<@ap/contracts#ViewGroupEntry>>; withdraw?(id: string, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; }
+SavedViewSupport | type | type SavedViewSupport = { contextKeys: readonly string[]; menuId: string; menuSchemaVersion: number; migrate?(from: number, view: @ap/contracts#MenuViewDraft): @ap/contracts#MigrateResult; pageKeys: readonly string[]; serialize?(page: Record<string, unknown>): Record<string, @ap/contracts#JsonValue>; }
+ScopeCheck | type | type ScopeCheck = { grantedRooms: string[]; status: 'forbidden' | 'unknown_scope' | 'valid'; }
+ScopeOption | type | type ScopeOption = { grantedRooms: number; id: string; label: string; totalRooms: number; }
+SelectionEvaluation | type | type SelectionEvaluation = { inCondition: @ap/contracts#EquipmentOption[]; outOfCondition: string[]; }
+SelectionInput | type | type SelectionInput = { condition: @ap/contracts#Condition | null; lineNames: @ap/contracts#IdSet; membershipBasis: 'asOf' | null; prcGroups: @ap/contracts#IdSet; roomNames: @ap/contracts#IdSet; scopeId: null | string; selection: @ap/contracts#IdSet; }
+SelectionResolution | type | type SelectionResolution = { id: string; status: 'forbidden' | 'not_found'; } | { id: string; status: 'ok'; summary: @ap/contracts#EquipmentSummary; }
+SelectionResolveInput | type | type SelectionResolveInput = { ids: readonly string[]; scopeId: string; }
+SelectionResolveResult | type | type SelectionResolveResult = { items: @ap/contracts#SelectionResolution[]; }
+Session | type | type Session = { requestableScopes?: readonly { id: string; label: string; totalRooms: number; }[]; scopes: readonly @ap/contracts#ScopeOption[]; user: @ap/contracts#SessionUser; }
+SessionUser | type | type SessionUser = { id: string; name: string; permissions: readonly (@ap/contracts#ModuleScopedId | @ap/contracts#Permission)[]; title: @ap/contracts#Text; }
+ShareSnapshotInput | type | type ShareSnapshotInput = { href: string; menuId: string; }
+ShareSnapshotIssued | type | type ShareSnapshotIssued = { expiresAt: number; id: string; }
+ShareSnapshotOpenFailure | type | type ShareSnapshotOpenFailure = { ok: false; reason: 'unavailable'; }
+ShareSnapshotOpenResult | type | type ShareSnapshotOpenResult = @ap/contracts#ShareSnapshotOpenFailure | { ok: true; value: @ap/contracts#ShareSnapshotOpened; }
+ShareSnapshotOpened | type | type ShareSnapshotOpened = @ap/contracts#ShareSnapshotInput & { expiresAt: number; issuedAt: number; }
+ShareSnapshotStore | type | type ShareSnapshotStore = { issue(input: @ap/contracts#ShareSnapshotInput): Promise<@ap/contracts#Result<@ap/contracts#ShareSnapshotIssued>>; open(id: string, signal?: AbortSignal): Promise<@ap/contracts#ShareSnapshotOpenResult>; revoke(id: string): Promise<@ap/contracts#Result<null>>; }
+SiteGrant | type | type SiteGrant = { grantedRooms: readonly string[]; id: string; label: string; totalRooms: number; }
+SpaceDef | type | type SpaceDef = { description: @ap/contracts#Text; feedbackTracking?: true; homeMenuId: string; id: @ap/contracts#SpaceId; label: @ap/contracts#Text; permission?: @ap/contracts#Permission; scopePresentation?: 'default' | 'hidden'; subtitle?: @ap/contracts#Text; }
+SpaceId | type | type SpaceId = Brand<'SpaceId'>
+StoredColumnGroupItem | type | type StoredColumnGroupItem = { id: string; label?: string; members: string[]; width?: number; }
+StoredColumnGroups | type | type StoredColumnGroups = { basis: string; items: @ap/contracts#StoredColumnGroupItem[]; }
+TEXT_OPS | const | const TEXT_OPS: readonly [ "contains", "notContains", "startsWith", "endsWith", "equals", "notEquals", "isEmpty", "isNotEmpty" ]
+TableQuery | type | type TableQuery = @ap/contracts#PageQuery & { filters?: @ap/contracts#ColumnFilter[]; groupBy?: string; }
+TableViewState | type | type TableViewState = { groups?: @ap/contracts#StoredColumnGroups; }
+Text | type | type Text = { en: string; ko: string; }
+TextOp | type | type TextOp = (typeof @ap/contracts#TEXT_OPS)[number]
+Trust | type | type Trust = { coverage: null | number; dataThrough: null | string; metricVersion?: string; provisional: boolean; source: string; sourceLogicVersions?: string[]; updatedAt: string; }
+UPLOAD_FILE_MAX_BYTES | const | const UPLOAD_FILE_MAX_BYTES: 33554432
+USAGE_VIAS | const | const USAGE_VIAS: readonly [ "sidebar", "my-menus", "switcher", "palette", "board", "return", "crossLink", "drill", "history", "direct", "link", "paneOpen", "paneReplace" ]
+UpdateNoticeInput | type | type UpdateNoticeInput = @ap/contracts#NoticeDraft & { expectedVersion: string; id: string; idempotencyKey: string; }
+UploadFileInput | type | type UploadFileInput = { file: Blob; idempotencyKey: string; name: string; }
+UploadedFile | type | type UploadedFile = { id: string; mimeType: string; name: string; size: number; }
+UsageEvent | type | type UsageEvent = { at: number; dwellMs?: number; enteredAt?: number; fromMenuId?: null | string; menuId: string; name: @ap/contracts#UsageEventName; path: string; sessionId: string; source?: @ap/contracts#UsageSource; spaceId: @ap/contracts#SpaceId | null; stayId?: string; via?: @ap/contracts#UsageVia; }
+UsageEventName | type | type UsageEventName = 'dwell' | 'entry'
+UsageMenuSummary | type | type UsageMenuSummary = { backRate?: null | number; distinctUsers: number; entries?: null | number; lastUsedAt: number; menuId: string; searchEntryRate?: null | number; visits: number; }
+UsageNextDestination | type | type UsageNextDestination = { count: number; distinctUsers: number; menuId: string; vias: Partial<Record<@ap/contracts#UsageVia, number>>; }
+UsageNextQuery | type | type UsageNextQuery = { includeBack?: boolean; menuId: string; }
+UsageNextScreens | type | type UsageNextScreens = { entries: number; hiddenDestinations: number; masked: boolean; menuId: string; next: @ap/contracts#UsageNextDestination[]; summary: { backOrReturn: number; moved: number; noMove: number; sameMenu: number; }; }
+UsageRange | type | type UsageRange = { from: number; to: number; } | { preset: 'all'; }
+UsageSource | type | type UsageSource = 'board' | 'main'
+UsageSummary | type | type UsageSummary = { menus: @ap/contracts#UsageMenuSummary[]; preset: 'all' | 'range'; undeclaredMenuPermissions?: { menuId: string; permission: string; reason: string; }[]; }
+UsageVia | type | type UsageVia = (typeof @ap/contracts#USAGE_VIAS)[number]
+ViewApproval | type | type ViewApproval = 'approved' | 'none' | 'pending' | 'rejected'
+ViewCapabilities | type | type ViewCapabilities = { canApprove: boolean; canCopy: boolean; canEdit: boolean; canRevoke: boolean; canShare: boolean; canView: boolean; canWithdraw?: boolean; reason?: string; }
+ViewGroup | type | type ViewGroup = { id: string; kind: 'custom' | 'org-team'; managerIds?: string[]; memberCount: number; name: string; }
+ViewGroupEntry | type | type ViewGroupEntry = { capabilities: @ap/contracts#GroupCapabilities; group: @ap/contracts#ViewGroup; members: readonly @ap/contracts#GroupMember[]; }
+ViewSharing | type | type ViewSharing = { approval: @ap/contracts#ViewApproval; approvalNote?: string; visibility: @ap/contracts#ViewVisibility; }
+ViewVisibility | type | type ViewVisibility = { groupIds: string[]; kind: 'groups'; } | { kind: 'official'; } | { kind: 'people'; userIds: string[]; } | { kind: 'private'; }
+addressStateId | function | function addressStateId(href: string): string
+assignMappingSlot | function | function assignMappingSlot(draft: @ap/contracts#ChartPanelDraft, slot: @ap/contracts#MappingSlot, chip: @ap/contracts#MappingChip): @ap/contracts#ChartPanelDraft
+beforeAfterPeriods | function | function beforeAfterPeriods(at: string, windows: { after: @ap/contracts#PeriodLength; before: @ap/contracts#PeriodLength; }, options?: { until?: string; }): @ap/contracts#BeforeAfterPeriods
+betweenOrdered | function | function betweenOrdered(kind: 'date' | 'instant' | 'number', value: [ number, number ] | { from?: string; to?: string; }): boolean
+bucketStart | function | function bucketStart(instant: string, grain: @ap/contracts#Grain): string
+buildPlatformInboundLink | function | function buildPlatformInboundLink(input: { context: @ap/contracts#GlobalContext; hop: @ap/contracts#PlatformHop; origin: string; returnTo?: string; }): string ; function buildPlatformInboundLink(input: { context: @ap/contracts#GlobalContext; destinations: readonly @ap/contracts#PlatformDestination[]; hop: @ap/contracts#PlatformInboundHop; origin: string; returnTo?: string; }): string
+buildQuery | function | function buildQuery(g: @ap/contracts#GlobalContext, page?: @ap/contracts#Pair[], extras?: @ap/contracts#Pair[]): string
+calendarPeriod | function | function calendarPeriod(anchor: null | string, preset: 'last7Days' | 'today' | 'yesterday'): null | { from: string; to: string; }
+canClientSum | function | function canClientSum(measure: Pick<@ap/contracts#MeasureMeta, 'reaggregation'>): boolean
+canTransition | function | function canTransition(approval: @ap/contracts#ViewApproval, action: @ap/contracts#ApprovalAction): boolean
+carriesReturnTo | function | function carriesReturnTo(carrySet: Pick<@ap/contracts#CarrySetDef, 'pageKeys'> | null | undefined): boolean
+carrySetId | const | const carrySetId: <const S extends string>(id: S) => S & @ap/contracts#CarrySetId
+chartFieldMeta | function | function chartFieldMeta(fields: @ap/contracts#MenuChartFields, lang: 'en' | 'ko'): Record<string, { label: string; metricVersion?: string; reaggregation?: @ap/contracts#Reaggregation; unit?: string; }>
+chartPanelProblem | function | function chartPanelProblem(fields: @ap/contracts#MenuChartFields, draft: @ap/contracts#ChartPanelDraft, granted: @ap/contracts#ChartPermissionCheck): @ap/contracts#ChartPanelProblem | null
+chartPanelTitle | function | function chartPanelTitle(measure: @ap/contracts#ChartMeasureDeclaration, breakdown: @ap/contracts#ChartBreakdownDeclaration): @ap/contracts#Text
+clientCorrelationId | function | function clientCorrelationId(): string
+compareAuditEvents | function | function compareAuditEvents(a: @ap/contracts#AuditEvent, b: @ap/contracts#AuditEvent): number
+compareHistoryText | function | function compareHistoryText(a: string, b: string): number
+compareQueryHistory | function | function compareQueryHistory(a: @ap/contracts#QueryHistoryEntry, b: @ap/contracts#QueryHistoryEntry): number
+conditionLabel | function | function conditionLabel(c: @ap/contracts#Condition): string
+contextCapabilities | function | function contextCapabilities(declared?: Partial<Record<@ap/contracts#ContextKey, @ap/contracts#Capability>>): Record<@ap/contracts#ContextKey, @ap/contracts#Capability>
+createChartPanel | function | function createChartPanel(fields: @ap/contracts#MenuChartFields, draft: @ap/contracts#ChartPanelDraft, id: string, granted: @ap/contracts#ChartPermissionCheck): { instance: @ap/contracts#PanelInstance; status: 'ok'; } | { problem: @ap/contracts#ChartPanelProblem; status: 'problem'; }
+defineAction | const | const defineAction: <I, T>(spec: Omit<@ap/contracts#ActionSpec<I, T>, "_types">) => @ap/contracts#ActionSpec<I, T>
+defineEndpoint | const | const defineEndpoint: <P, T>(spec: Omit<@ap/contracts#EndpointSpec<P, T>, "_types">) => @ap/contracts#EndpointSpec<P, T>
+emptyGlobal | const | const emptyGlobal: @ap/contracts#GlobalContext
+encodeFilterParam | function | function encodeFilterParam(filter: @ap/contracts#ColumnFilter): string
+encodeFilterParams | const | const encodeFilterParams: (filters: readonly @ap/contracts#ColumnFilter[]) => string[]
+filterParamLimit | function | function filterParamLimit(values: readonly string[], key?: string): 'too-long' | 'too-many-conditions' | 'too-many-values' | null
+filterRows | function | function filterRows<T>(rows: readonly T[], filters: readonly @ap/contracts#ColumnFilter[] | undefined, accessor?: (row: T, id: string) => unknown, options?: @ap/contracts#FilterRowsOptions): T[]
+followHeldSets | function | function followHeldSets(panels: @ap/contracts#MenuViewPanels): { keys: string[]; panels: @ap/contracts#MenuViewPanels; }
+formatDateTime | function | function formatDateTime(date: Date): string
+formatInstant | function | function formatInstant(instant: number | string, lang: keyof @ap/contracts#Text, timeZone?: string, form?: @ap/contracts#InstantForm): string
+formatMetricVersion | function | function formatMetricVersion(version: string): string
+formatNumber | function | function formatNumber(value: number, lang: 'en' | 'ko', options?: @ap/contracts#FormatNumberOptions): string
+formatPeriod | function | function formatPeriod(from: null | string, to: null | string, lang: 'en' | 'ko'): string
+formatWallClock | function | function formatWallClock(value: null | string, precision?: 'minute' | 'second'): string
+groupId | const | const groupId: <const S extends string>(id: S) => S & @ap/contracts#GroupId
+groupPage | function | function groupPage<T>(rows: readonly T[], options: GroupPageOptions<T>): { groups: @ap/contracts#PageGroup[]; rows: T[]; total: number; }
+heldSelectionProblem | function | function heldSelectionProblem(value: unknown): null | string
+inboundDestinationsOf | function | function inboundDestinationsOf(menus: readonly @ap/contracts#InboundDestinationSource[]): @ap/contracts#PlatformDestination[]
+incompleteMetricPair | function | function incompleteMetricPair(menu: null | { initializesMetric?: boolean; }, metricId: null | string, metricVersion: null | string): @ap/contracts#ContractError | null
+instantEpochMs | function | function instantEpochMs(instant: string): number
+invalidChartConfig | function | function invalidChartConfig(raw: unknown, path?: string): null | string
+invalidFilterText | const | const invalidFilterText: (value: unknown) => boolean
+invalidMenuViewPanels | function | function invalidMenuViewPanels(raw: unknown): null | string
+isAddressStateHref | function | function isAddressStateHref(href: unknown): href is string
+isAnswered | const | const isAnswered: (outcome: @ap/contracts#Outcome) => outcome is "empty" | "ok"
+isAppRelativePath | function | function isAppRelativePath(value: string): boolean
+isEquipmentId | function | function isEquipmentId(value: unknown): value is string
+isForbiddenSavedViewKey | const | const isForbiddenSavedViewKey: (key: string) => boolean
+isHierarchyFailure | function | function isHierarchyFailure(value: unknown): value is @ap/contracts#HierarchyFailure
+isIsoInstant | function | function isIsoInstant(value: unknown): value is string
+isPortError | function | function isPortError(e: unknown): e is @ap/contracts#PortError
+isRecord | const | const isRecord: (value: unknown) => value is Record<string, unknown>
+isRepeatedPageCondition | function | function isRepeatedPageCondition(category: @ap/contracts#PageConditionCategory): boolean
+isShareSnapshotHref | function | function isShareSnapshotHref(href: unknown): href is string
+isShareSnapshotInput | function | function isShareSnapshotInput(value: unknown): value is @ap/contracts#ShareSnapshotInput
+isStoredColumnGroupItem | function | function isStoredColumnGroupItem(value: unknown): value is @ap/contracts#StoredColumnGroupItem
+isStoredColumnGroups | function | function isStoredColumnGroups(value: unknown): value is @ap/contracts#StoredColumnGroups
+isTableViewStates | function | function isTableViewStates(value: unknown): value is Record<string, @ap/contracts#TableViewState>
+isUuid | function | function isUuid(value: string): boolean
+isWellFormedText | function | function isWellFormedText(value: string): boolean
+malformedTextPath | function | function malformedTextPath(value: unknown, path?: string): null | string
+mappingSlotProblem | function | function mappingSlotProblem(fields: @ap/contracts#MenuChartFields, draft: @ap/contracts#ChartPanelDraft, slot: @ap/contracts#MappingSlot, chip: @ap/contracts#MappingChip, granted: @ap/contracts#ChartPermissionCheck): @ap/contracts#Text | undefined
+menuPermission | const | const menuPermission: <const S extends string>(id: S) => S & @ap/contracts#MenuPermission
+menuPermissions | function | function menuPermissions(menu: { readonly additionalPermissions?: readonly @ap/contracts#Permission[]; readonly permission: string; }): readonly @ap/contracts#Permission[]
+missingRequiredContext | function | function missingRequiredContext(keys: readonly @ap/contracts#ContextKey[], context: Partial<@ap/contracts#GlobalContext>): @ap/contracts#ContextKey[]
+narrowCondition | function | function narrowCondition(condition: @ap/contracts#Condition | null, axes: readonly string[]): @ap/contracts#Condition | null
+nextChartPanelId | function | function nextChartPanelId(existing: readonly string[]): string
+normalizeSet | function | function normalizeSet(values: string[], field?: string, urlKey?: string): string[]
+overlapsHalfOpen | function | function overlapsHalfOpen(from: number, to: number, queryFrom: null | number, queryTo: null | number): boolean
+pageConditionKeys | function | function pageConditionKeys(category: @ap/contracts#PageConditionCategory): string[]
+panelOutputRef | function | function panelOutputRef(instanceId: string, key: string): string
+parseDateTime | function | function parseDateTime(value: string, field: string, urlKey?: string): Date
+parseFilterParams | function | function parseFilterParams(values: readonly string[], specs: Readonly<Record<string, @ap/contracts#ColumnFilterSpec>>, key?: string): @ap/contracts#FilterParamsResult
+parsePlatformInboundLink | function | function parsePlatformInboundLink(url: string, expectedOrigin: string): { context: @ap/contracts#GlobalContext; extras: @ap/contracts#Pair[]; hop: @ap/contracts#PlatformHop; returnTo: null | string; } ; function parsePlatformInboundLink(url: string, expectedOrigin: string, destinations: readonly @ap/contracts#PlatformDestination[]): { context: @ap/contracts#GlobalContext; extras: @ap/contracts#Pair[]; hop: @ap/contracts#PlatformInboundHop; returnTo: null | string; }
+parseQuery | function | function parseQuery(search: string, pageKeys?: readonly string[], options?: { repeated?: readonly string[]; }): @ap/contracts#ParsedQuery
+periodDates | function | function periodDates({ from, to }: { from: null | string; to: null | string; }): { end: string; start: string; }
+periodFromDates | function | function periodFromDates({ start, end }: { end: string; start: string; }): null | { from: string; to: string; }
+periodHours | function | function periodHours(g: { from: null | string; to: null | string; }): null | number
+periodShort | const | const periodShort: (instant: string) => string
+periodSpan | function | function periodSpan(hours: number, lang: 'en' | 'ko'): string
+projectContext | function | function projectContext<P, T>(spec: @ap/contracts#EndpointSpec<P, T>, g: @ap/contracts#GlobalContext): @ap/contracts#MenuQueryContext
+projectSavedViewVisibility | function | function projectSavedViewVisibility(visibility: @ap/contracts#ViewVisibility, { ownerId, viewerId, workspaceAdmin, groupStandings, }: { groupStandings: ReadonlyMap<string, { manager: boolean; }>; ownerId: string; viewerId: string; workspaceAdmin: boolean; }): @ap/contracts#ViewVisibility
+queryHistoryId | function | function queryHistoryId(query: string): string
+randomShareSnapshotId | function | function randomShareSnapshotId(): string
+randomUuidV4 | function | function randomUuidV4(): string
+readChartPanel | function | function readChartPanel(fields: @ap/contracts#MenuChartFields | undefined, instance: Pick<@ap/contracts#PanelInstance, 'outputs' | 'source'>, granted: @ap/contracts#ChartPermissionCheck): @ap/contracts#ReadChartPanel
+readChartPanelDraft | function | function readChartPanelDraft(config: @ap/contracts#ChartConfig): @ap/contracts#ChartPanelDraft
+readMenuViewPanels | function | function readMenuViewPanels(raw: unknown): { panels: @ap/contracts#MenuViewPanels; status: 'ok'; } | { reason: 'unreadable'; status: 'legacy'; } | { status: 'default'; }
+readQueryRecovery | function | function readQueryRecovery(value: unknown): @ap/contracts#QueryRecovery | undefined
+requiredContextError | function | function requiredContextError(keys: readonly @ap/contracts#ContextKey[], capabilities: Partial<Record<@ap/contracts#ContextKey, @ap/contracts#Capability>>): null | string
+sameChartConfig | function | function sameChartConfig(left: @ap/contracts#ChartConfig | undefined, right: @ap/contracts#ChartConfig | undefined): boolean
+sameGlobal | function | function sameGlobal(a: @ap/contracts#GlobalContext, b: @ap/contracts#GlobalContext): boolean
+serializeGlobal | function | function serializeGlobal(g: @ap/contracts#GlobalContext): @ap/contracts#Pair[]
+sha256Hex | function | function sha256Hex(message: Uint8Array): string
+shift | function | function shift(value: string, hours: number): string
+sortAndPage | function | function sortAndPage<T>(rows: readonly T[], q: @ap/contracts#PageQuery, accessor?: (row: T, id: string) => unknown): @ap/contracts#PageResult<T>
+sortRows | function | function sortRows<T>(rows: readonly T[], sorting: @ap/contracts#PageSort[], accessor?: (row: T, id: string) => unknown): T[]
+spaceId | const | const spaceId: <const S extends string>(id: S) => S & @ap/contracts#SpaceId
+summarizeOfficialViewEdit | function | function summarizeOfficialViewEdit(approved: Exclude<ApprovalDraft, @ap/contracts#CustomGroupDraft>, proposed: ApprovalDraft): string[]
+summarizeOfficialViewRequest | function | function summarizeOfficialViewRequest(approved: ApprovalSummarySource | null, proposed: @ap/contracts#OfficialViewSummarySource | ApprovalDraft): string[]
+validateFilters | function | function validateFilters(filters: readonly @ap/contracts#ColumnFilter[], specs: Readonly<Record<string, @ap/contracts#ColumnFilterSpec>>): @ap/contracts#FilterValidation
+validateSavedView | function | function validateSavedView(input: unknown): @ap/contracts#Result<@ap/contracts#SavedViewDraft> ; function validateSavedView(input: unknown, options: { allowMalformedText?: boolean; }): @ap/contracts#Result<@ap/contracts#SavedViewDraft>
+wallClockEpochMs | function | function wallClockEpochMs(value: string): null | number
+withoutReturnTo | function | function withoutReturnTo(pairs: readonly @ap/contracts#Pair[]): @ap/contracts#Pair[]
+# reachable types
+ApprovalDraft | type | type ApprovalDraft = (Omit<@ap/contracts#MenuViewDraft, 'panels'> & { panels?: unknown; }) | @ap/contracts#ConditionSetDraft | @ap/contracts#CustomGroupDraft
+ApprovalSummarySource | type | type ApprovalSummarySource = @ap/contracts#OfficialViewSummarySource | Exclude<ApprovalDraft, @ap/contracts#CustomGroupDraft>
+Brand | type | type Brand<Name extends string> = string & { readonly [brand]: Name; }
+GroupPageOptions | type | type GroupPageOptions<T> = { accessor?: (row: T, id: string) => unknown; groupBy: string; page?: number; pageSize?: number; sorting: @ap/contracts#PageSort[]; subtotalColumns?: readonly string[]; }
+SpecBase | type | type SpecBase = { requires?: string[]; }

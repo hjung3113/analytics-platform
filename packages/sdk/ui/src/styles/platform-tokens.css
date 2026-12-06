@@ -1,0 +1,52 @@
+/* Platform extension values (ADR-0011). Shared tokens live in ./tokens.css and ./semantic.css (moved from FeedbackOps, ADR-0046).
+ * Chart/category/icon values are platform-owned.
+ */
+:root {
+  --border-control: var(--color-storm-cloud);
+  --surface-sunken: var(--color-deep-slate);          /* #f8fafc */
+
+  /* #2724 (v3 palette): categorical order 1 blue · 2 teal · 3 orange · 4 magenta · 5 green (#2945). Grey is 기타/이전 기간.
+   * The historical name cat-amber keeps its slot as the third (orange) colour; chart-purple was removed in sdk-v0.48.0 (#2796).
+   * chart-green: the prototype olive #5c8a2e read neither white (4.09:1) nor dark text (4.33:1); #57822b is the
+   * same hue darkened until white text clears 4.53:1 (4.53:1 against a white card). */
+  --cat-purple: 162 62 140;      /* #a23e8c */
+  --cat-teal: 11 127 117;        /* #0b7f75 */
+  --cat-amber: 200 105 10;       /* #c8690a */
+  --cat-amber-stroke: 200 105 10;
+  --chart-blue: 46 107 217;      /* #2e6bd9 */
+  --chart-teal: 11 127 117;
+  --chart-green: 87 130 43;      /* #57822b */
+  --chart-blue-stroke: 46 107 217;
+  --chart-teal-stroke: 11 127 117;
+  --chart-series-1: 46 107 217;
+  --chart-series-1-stroke: 46 107 217;
+  --chart-series-2: 11 127 117;
+  --chart-series-2-stroke: 11 127 117;
+  --chart-series-3: 200 105 10;
+  --chart-series-3-stroke: 200 105 10;
+  --chart-series-4: 162 62 140;
+  --chart-series-4-stroke: 162 62 140;
+  --chart-series-5: var(--chart-green);
+  --chart-series-5-stroke: var(--chart-series-5);
+  --chart-heat-seq-0: 227 237 251; /* #e3edfb: the lowest step still shows on white */
+  --chart-heat-seq-1: 175 205 245;
+  --chart-heat-seq-2: 127 174 236;
+  --chart-heat-seq-3: 43 107 203;
+  --chart-heat-seq-4: 18 58 122;
+  --chart-heat-div-0: 27 79 163;   /* blue = good direction */
+  --chart-heat-div-1: 175 205 245;
+  --chart-heat-div-2: 241 244 248;
+  --chart-heat-div-3: 232 121 107;
+  --chart-heat-div-4: 196 40 28;   /* red = bad direction */
+  --chart-status-good: var(--accent-success);
+  --chart-status-warn: var(--accent-warn);
+  --chart-status-critical: var(--accent-danger);
+  --chart-no-data: 229 234 240;
+  --chart-no-data-pattern: 102 112 131;
+  --chart-selection-outline: var(--accent-primary);
+  --chart-median-on-fill: var(--surface-card);
+  --chart-remainder: 148 163 184; /* #94a3b8 */
+  --chart-grid: 238 241 245;     /* #eef1f5 */
+  --icon-blue-soft: 227 239 255;
+  --icon-teal-soft: 220 248 239;
+}

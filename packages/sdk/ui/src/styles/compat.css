@@ -1,0 +1,316 @@
+/*
+ * Consumer parity layer for @ap/feature-ui (ADR-0058): the rules @ap/feature-ui components
+ * depend on that Tailwind v4 does not ship by default. Every app that renders
+ * this package must import this file after the theme:
+ *
+ *   @import 'tailwindcss';
+ *   @import '@ap/feature-ui/styles/tokens.css' layer(base);
+ *   @import '@ap/feature-ui/styles/semantic.css' layer(base);
+ *   @import '@ap/feature-ui/styles/theme.css';
+ *   @import '@ap/feature-ui/styles/compat.css';
+ *
+ * The layer order is a consumer invariant: the `layer(base)` token imports must
+ * come after `tailwindcss` establishes `theme, base, components, utilities`, so
+ * tokens.css (base) keeps priority over the theme-layer variables (ADR-0058).
+ * App-only rules (body typography, webfonts, screen scaffolding) stay in the
+ * consuming app — this file carries only what the package components rely on.
+ */
+
+/*
+ * v3 Preflight pins, kept at the exact v3 values:
+ * - default border color `theme(colors.gray.200)` #e5e7eb (v4: currentcolor);
+ * - input/textarea placeholder `theme(colors.gray.400)` #9ca3af (v4: 50%
+ *   currentcolor);
+ * - `cursor: pointer` on buttons (dropped in v4 — Button relies on it).
+ * Removing a pin requires adding explicit utilities at the affected sites.
+ */
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: #e5e7eb;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #9ca3af;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/*
+ * v3 `space-y-*` compat as a variant-aware functional utility. v3 set
+ * `margin-top` on `> :not([hidden]) ~ :not([hidden])` (and the reverse-toggle
+ * `margin-bottom`); v4 sets `margin-block-*` on `> :not(:last-child)`. The v3
+ * selector keeps hidden children out of the chain (a `[hidden]` first child no
+ * longer grants the first visible child a margin) and the functional form lets
+ * variants compose (`space-y-2 sm:space-y-4`). The v4 built-in rules that also
+ * emit are `:where(...)`-wrapped (specificity zero) and always lose to these.
+ */
+@utility space-y-* {
+  /* v4's built-in rule (zero specificity) also puts the gap on the preceding
+     sibling's margin-block-end; cancel it so the gap is applied once, v3-style. */
+  & > :not(:last-child) {
+    margin-block-end: 0;
+  }
+  & > :not([hidden]) ~ :not([hidden]) {
+    --tw-space-y-reverse: 0;
+    margin-top: calc(--spacing(--value(number)) * calc(1 - var(--tw-space-y-reverse)));
+    margin-bottom: calc(--spacing(--value(number)) * var(--tw-space-y-reverse));
+  }
+}
+
+/*
+ * RichEditor empty-text hint (#1167): @tiptap/extension-placeholder only sets the `data-placeholder`
+ * attribute and the `is-empty` / `is-editor-empty` classes; without this rule nothing draws. The float
+ * and zero height keep the empty first line at its natural height, and pointer-events: none leaves the
+ * click to the editor so the caret still lands on the line. Consumed through the documented four-file
+ * recipe, so both the platform entry (styles.css) and feature screens ship it.
+ */
+@layer base {
+  .rich-editor .is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    pointer-events: none;
+    color: rgb(var(--text-muted));
+  }
+}
+
+/* Shared by bordered scroll areas; shell-scroll remains a platform-entry alias. */
+@utility scrollbar-panel {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--border-strong)) transparent;
+}
+
+@keyframes panel-skeleton-brightness {
+  50% { filter: brightness(0.94); }
+}
+
+@utility animate-panel-skeleton {
+  animation: panel-skeleton-brightness 3s ease-in-out infinite;
+}
+
+/* A 6px track with 2px padding needs a 4px inner corner. Keep the token as the source. */
+@utility rounded-inset-md {
+  border-radius: calc(var(--radius-md) - 2px);
+}
+
+/* Private QueryView frame values. Canvas owners use the top-level Panel recipe;
+ * a painted surface clears the inherited frame for its descendants. */
+@utility ap-query-loading-frame {
+  --ap-query-loading-background: rgb(var(--surface-card));
+  --ap-query-loading-border: 1px solid rgb(var(--border-card));
+  --ap-query-loading-radius: var(--radius-card);
+  --ap-query-loading-shadow: var(--shadow-sm);
+  --ap-query-loading-inset: calc(var(--spacing) * 4);
+}
+
+@utility ap-query-loading-clear {
+  --ap-query-loading-background: transparent;
+  --ap-query-loading-border: 0;
+  --ap-query-loading-radius: 0;
+  --ap-query-loading-shadow: none;
+  --ap-query-loading-inset: 0;
+}
+
+/* Extend the named surface utilities alongside their theme colour mappings.
+ * Tailwind emits these declarations on the same utilities that paint the surfaces. */
+@utility bg-surface-canvas { @apply ap-query-loading-frame; }
+@utility bg-surface-list { @apply ap-query-loading-frame; }
+@utility bg-surface-card { @apply ap-query-loading-clear; }
+@utility bg-surface-raised { @apply ap-query-loading-clear; }
+@utility bg-surface-card-elevated { @apply ap-query-loading-clear; }
+@utility bg-surface-detail { @apply ap-query-loading-clear; }
+@utility bg-surface-popover { @apply ap-query-loading-clear; }
+@utility bg-surface-band { @apply ap-query-loading-clear; }
+@utility bg-surface-sunken { @apply ap-query-loading-clear; }
+@utility bg-surface-sidebar { @apply ap-query-loading-clear; }
+@utility bg-surface-field-filled { @apply ap-query-loading-clear; }
+@utility bg-surface-row-hover { @apply ap-query-loading-clear; }
+@utility bg-surface-row-selected { @apply ap-query-loading-clear; }
+
+/* Missing data stays distinct from a numeric zero; both colors follow the active theme. */
+@utility surface-hatched {
+  @apply ap-query-loading-clear;
+  background-image: repeating-linear-gradient(135deg, rgb(var(--surface-sunken)) 0 0.25rem, rgb(var(--border-subtle)) 0.25rem 0.3125rem, rgb(var(--surface-sunken)) 0.3125rem 0.5rem);
+}
+
+/* Top-level card and analysis-panel elevation (DESIGN.md Layout). Here, not in
+ * index.css, so both supported CSS entry recipes generate it. A panel nested in a card, a detail
+ * surface or a dock group already sits on a raised plane, so it drops the shadow instead of stacking one.
+ * The guard's `:is()` outranks a plain `shadow-*` a caller adds, which still sets top-level elevation.
+ * #2722: a top-level panel also takes the card frame (`border-card`, `radius-card`) and the lighter in-card
+ * `surface-sunken`. The `:where()` keeps the frame at utility specificity, so a caller's state border (hover, selected)
+ * still wins; a flattened (`rounded-none`) or pressed panel keeps its own frame. */
+@utility elevation-panel {
+  @apply shadow-sm;
+  --surface-sunken: var(--surface-sunken-in-card);
+  &:where(:not(:is(.bg-surface-card, .bg-surface-detail, .dv-groupview) *, .rounded-none, [aria-pressed="true"])) {
+    border-color: rgb(var(--border-card));
+    border-radius: var(--radius-card);
+  }
+  :is(.bg-surface-card, .bg-surface-detail, .dv-groupview) & {
+    @apply shadow-none;
+  }
+}
+
+/* The same nesting guard without the default shadow, for a panel whose host already draws the
+ * frame (a workspace panel). A caller's own `shadow-*` still yields to a card, detail or dock ancestor. */
+@utility elevation-flat {
+  :is(.bg-surface-card, .bg-surface-detail, .dv-groupview) & {
+    @apply shadow-none;
+  }
+}
+
+/* Small meta text of a list row (id, meta line, leading icon): muted at rest and `text-secondary` on the hovered or
+ * selected row, because `text-muted` falls below 4.5:1 on the selected surface (DESIGN.md contrast table, #2482).
+ * The row marks itself `data-list-row`, and `data-selected` while selected; pair it with `RowSelectionBar`.
+ * Each row sets the colour as an inherited custom property, so meta text follows its nearest row: a row nested in a
+ * selected or hovered row keeps its own state (a descendant selector would let the outer row's state leak in). */
+@layer base {
+  [data-list-row] {
+    --row-meta-color: var(--color-text-muted);
+  }
+  [data-list-row]:hover,
+  [data-list-row][data-selected] {
+    --row-meta-color: var(--color-text-secondary);
+  }
+}
+@utility row-meta {
+  color: var(--row-meta-color, var(--color-text-muted));
+}
+
+/* A control on a canvas band clears its fill so it reads as part of the band rather than a white chip on it
+ * (#2456). A band is a horizontal control strip on the canvas outside cards (Context and query bars, page and
+ * board heads, toolbars); its owner marks itself `data-canvas-band` (#2482). Canvas-coloured insets that are not
+ * bands (wells inside cards, sticky footers, the page shell) carry no marker, so their controls keep their fill. */
+@custom-variant on-canvas-band (&:where([data-canvas-band] *));
+
+/* ADR-0127: Tiptap-owned DOM; both supported CSS entry recipes include this file. */
+@layer base {
+  [data-rich-list-content] {
+    ul { @apply pl-6 list-disc; }
+    ol { @apply pl-6 list-decimal; }
+  }
+  :is(.rich-editor[data-surface="voc-description"] .ProseMirror, .rich-content[data-rich-extended]) {
+    @apply text-sm leading-relaxed break-keep;
+    p { @apply my-2; }
+    h1 { @apply mt-4 mb-2 text-xl font-semibold; }
+    h2 { @apply mt-4 mb-2 text-lg font-semibold; }
+    h3 { @apply mt-3 mb-2 text-base font-semibold; }
+    :is(ul, ol) { @apply my-2; }
+    blockquote { @apply my-3 border-l border-border-strong pl-3 text-text-secondary; }
+    hr { @apply my-4 border-border-subtle; }
+    pre { @apply my-3 rounded-md bg-surface-popover p-3 font-mono text-xs whitespace-pre-wrap; }
+    code { @apply rounded-sm bg-surface-popover font-mono; }
+    img { @apply my-2 max-w-full h-auto rounded-md; }
+    table { @apply my-3 w-full border-collapse table-fixed; }
+    th, td { @apply relative border border-border-strong p-2 align-top wrap-anywhere; }
+    th { @apply bg-surface-row-selected text-left font-semibold; }
+    .selectedCell { @apply bg-surface-row-selected; }
+    .column-resize-handle { @apply absolute top-0 right-0 bottom-0 w-1 bg-accent-primary pointer-events-none; }
+    .resize-cursor { @apply cursor-col-resize; }
+    ul[data-type="taskList"] { @apply list-none pl-0; }
+    li[data-type="taskItem"] { @apply flex items-start gap-2; }
+    li[data-type="taskItem"] > label { @apply mt-2; }
+    li[data-type="taskItem"] > div { @apply flex-1 min-w-0; }
+    details, div[data-type="details"] { @apply my-3 rounded-md border border-border-subtle p-3; }
+    summary { @apply cursor-pointer font-medium; }
+    div[data-type="details"] > button { @apply float-left size-5 mr-2; }
+    div[data-type="details"] > button::before { content: '›'; }
+    div[data-type="details"].is-open > button::before { content: '⌄'; }
+    [data-rich-outline] { @apply my-3 border-y border-border-subtle py-2; }
+    [data-resize-container] { @apply relative inline-flex max-w-full; }
+    [data-resize-handle] { @apply absolute size-3 rounded-sm border border-surface-canvas bg-accent-primary; }
+    [data-resize-handle="bottom-right"] { @apply right-0 bottom-0 cursor-nwse-resize; }
+    .hljs-keyword, .hljs-selector-tag { color: rgb(var(--text-info-label)); }
+    .hljs-string, .hljs-attr { color: rgb(var(--text-success-label)); }
+    .hljs-number, .hljs-literal { color: rgb(var(--text-warning-label)); }
+    .hljs-comment { color: rgb(var(--text-secondary)); }
+  }
+}
+
+/* Pasted colwidths can exceed the available box even when cell text wraps. */
+.rich-editor[data-surface="voc-description"] .ProseMirror .tableWrapper,
+.rich-content[data-rich-extended] [data-rich-table-scroll] {
+  @apply overflow-x-auto scrollbar-panel;
+}
+
+/* --- Legacy-name compat shims (moved from theme.css, ADR-0058) ---
+ * tokens.css `--leading-*` / `--tracking-*` token names shadow Tailwind's
+ * default utility namespaces in v4 (utilities resolve `var(--leading-tight)`
+ * etc.). v3 rendered these utilities from Tailwind's default scale because
+ * the JS preset never overrode lineHeight/letterSpacing; pin the same values
+ * here so the classes keep rendering identically. `leading-none`/`snug`/
+ * `loose`, `tracking-tighter/wider/widest` have no token counterpart and keep
+ * Tailwind's defaults, which match v3. The text-base/text-2xl Type Scale
+ * pairs are unaffected: they reference the token variables directly
+ * (theme.css). The `initial` declarations remove the default theme keys so
+ * these six utilities are generated ONLY by the shims — otherwise the
+ * built-in utilities (which resolve the token variables) get merged into the
+ * same selector by the CSS minifier and win the cascade.
+ */
+@theme inline {
+  --leading-tight: initial;
+  --leading-normal: initial;
+  --leading-relaxed: initial;
+  --tracking-tight: initial;
+  --tracking-normal: initial;
+  --tracking-wide: initial;
+}
+@utility leading-tight {
+  --tw-leading: 1.25;
+  line-height: 1.25;
+}
+@utility leading-normal {
+  --tw-leading: 1.5;
+  line-height: 1.5;
+}
+@utility leading-relaxed {
+  --tw-leading: 1.625;
+  line-height: 1.625;
+}
+@utility tracking-tight {
+  --tw-tracking: -0.025em;
+  letter-spacing: -0.025em;
+}
+@utility tracking-normal {
+  --tw-tracking: 0;
+  letter-spacing: 0;
+}
+@utility tracking-wide {
+  --tw-tracking: 0.025em;
+  letter-spacing: 0.025em;
+}
+
+/* Keep a nonzero duration so Radix Presence receives animationend on exit. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Engine DOM: reserve the contextual controls inside their block, away from preceding text. */
+.rich-editor .ProseMirror[contenteditable="true"] .tableWrapper,
+.rich-editor .ProseMirror[contenteditable="true"] pre {
+  padding-block-start: calc(var(--spacing) * 10);
+}
+
+/* Editor-only gutter: the stacked 28px handle controls remain inside clipping scroll hosts.
+ * Read-view rendering and surfaces without block controls keep their existing inset. */
+.rich-editor [data-rich-gutter] .ProseMirror {
+  padding-inline-start: calc(var(--spacing) * 9);
+  padding-block-end: calc(var(--spacing) * 10);
+}

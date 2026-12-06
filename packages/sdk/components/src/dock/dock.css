@@ -1,0 +1,247 @@
+/* DockEngine's stylesheet (ADR-0067): the engine's base rules in their own layer, then one theme class mapped to @ap/ui tokens. Only DockEngine imports this file. */
+@import 'dockview-react/dist/styles/dockview.css' layer(dockview);
+
+.ap-dock {
+  color-scheme: light;
+  --dv-group-view-background-color: var(--color-surface-card);
+  --dv-tabs-and-actions-container-background-color: var(--color-surface-card);
+  --dv-tabs-and-actions-container-height: 40px;
+  --dv-tabs-and-actions-container-font-size: var(--text-body);
+  --dv-activegroup-visiblepanel-tab-background-color: transparent;
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-tab-divider-color: var(--color-border-subtle);
+  --dv-activegroup-visiblepanel-tab-color: var(--color-text-primary);
+  --dv-activegroup-hiddenpanel-tab-color: var(--color-text-secondary);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--color-text-secondary);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--color-text-secondary);
+  --dv-separator-border: transparent;
+  --dv-paneview-header-border-color: var(--color-border-subtle);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: var(--color-accent-primary);
+  --dv-active-sash-transition-duration: 0.1s;
+  --dv-active-sash-transition-delay: 0s;
+  --dv-drag-over-background-color: var(--color-accent-primary-soft);
+  --dv-drag-over-border-color: var(--color-accent-primary);
+  --dv-edge-dock-indicator-color: var(--color-accent-primary);
+  --dv-icon-hover-background-color: var(--color-surface-sunken);
+  --dv-tabs-container-scrollbar-color: var(--color-border-strong);
+  --dv-scrollbar-background-color: var(--color-border-strong);
+  --dv-border-radius: 6px;
+  --dv-tab-font-size: inherit;
+}
+
+.ap-dock .dv-dockview {
+  background-color: var(--color-surface-canvas);
+  /* The Dock engine loads its own stylesheet. Match the canvas Panel frame in @ap/ui. */
+  --ap-query-loading-background: rgb(var(--surface-card));
+  --ap-query-loading-border: 1px solid rgb(var(--border-card));
+  --ap-query-loading-radius: var(--radius-card);
+  --ap-query-loading-shadow: var(--shadow-sm);
+  --ap-query-loading-inset: calc(var(--spacing) * 4);
+}
+
+/* dockview puts a `.visible` class on shown split views; it equals Tailwind's `.visible` utility, which re-shows views inside a hidden pane, so inherit instead. */
+.ap-dock .dv-view {
+  visibility: inherit;
+}
+
+.ap-dock .dv-groupview {
+  --ap-query-loading-background: transparent;
+  --ap-query-loading-border: 0;
+  --ap-query-loading-radius: 0;
+  --ap-query-loading-shadow: none;
+  --ap-query-loading-inset: 0;
+  --surface-sunken: var(--surface-sunken-in-card); /* in-card sub-panel, as elevation-panel (#2722) */
+  border: 1px solid rgb(var(--border-card));
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+.ap-dock .dv-groupview.dv-active-group {
+  border-color: var(--color-border-selected);
+}
+.ap-dock .dv-tab:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+/* The title sits in the middle of the 32px tab with the same side padding whether the group has one tab or several (the engine's single-tab rule zeroes it). */
+.ap-dock .dv-tab,
+.ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab .dv-tabs-container .dv-tab {
+  display: flex;
+  align-items: center;
+  padding: 0 0.5rem;
+}
+/* The engine wraps the host's tab content in a block of the strip's height: centre that content too, or it sits at the top of the strip. */
+.ap-dock .dv-tab > .dv-react-part {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+}
+
+/* One 40px strip per group (docs/16 §4.1): the tab list, the free space, then the host's slot for the active tab. Tabs give way before the slot does.
+   The 1px line under it is inside the 40px (border-box), so the strip and the body stay apart on a group that is not selected. */
+.ap-dock .dv-tabs-and-actions-container { box-sizing: border-box; border-bottom: 1px solid var(--color-border-subtle); }
+.ap-dock .dv-scrollable { flex: 0 1 auto; min-width: 0; }
+.ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:not(:has([data-dock-group-tabs-end])) .dv-scrollable { flex: 1 1 0; }
+/* A group whose host draws something right after the last tab (`renderGroupTabsEnd`) keeps it against that tab with one tab too: the free space is the void
+   container's, not the tab list's (the engine's single-tab rules grow the list and push the slot to the strip's far end). */
+.ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:has([data-dock-group-tabs-end]) .dv-scrollable { flex: 0 1 auto; }
+.ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:has([data-dock-group-tabs-end]) .dv-tabs-container { flex-grow: 0; }
+.ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:has([data-dock-group-tabs-end]) .dv-void-container { flex: 1 1 0; min-width: 0; }
+.ap-dock .dv-tabs-container { overflow: hidden; overscroll-behavior: auto; } /* vendor contains it; a strip with no room to scroll chains the wheel outward (#700) */
+.ap-dock .dv-tab { flex-shrink: 1; min-width: 0; }
+.ap-dock .dv-right-actions-container { flex: 0 0 auto; }
+.ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab .dv-tabs-container .dv-tab { flex-grow: 0; }
+
+/* Dockview moves a floating workspace group by its empty tabbar space. Give that handle a visible grip on persistent floats. */
+.ap-dock .dv-tabs-and-actions-container:has([data-workspace-float-controls]) > .dv-void-container {
+  display: grid;
+  place-items: center;
+  min-inline-size: calc(var(--spacing) * 5);
+  cursor: grab;
+}
+.ap-dock .dv-tabs-and-actions-container:has([data-workspace-float-controls]) > .dv-void-container::after {
+  content: '';
+  inline-size: 8px;
+  block-size: 12px;
+  background: radial-gradient(circle, var(--color-text-muted) 1px, transparent 1px) 0 0 / 4px 4px;
+  pointer-events: none;
+}
+
+/* The group whose active pane the host works on: the host's selection surface on the whole strip and its bar at the left edge. */
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-selected]) {
+  --dv-tabs-and-actions-container-background-color: var(--color-surface-row-selected);
+  background-color: var(--color-surface-row-selected);
+  box-shadow: inset 2px 0 0 var(--color-accent-primary);
+}
+
+/* The active tab of a group with several tabs: a 2px accent bar under it and semibold (DESIGN.md tabs). One tab has no bar. */
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tab.dv-active-tab {
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--color-accent-primary);
+}
+
+/* Narrowing (host marks a tab `data-dock-tab-compact`, from the back, one at a time): a background tab keeps its badge only; its action shows while the tab is hovered or has focus. */
+.ap-dock .dv-tab[data-dock-tab-compact]:not(.dv-active-tab) [data-dock-tab-shrinkable] { display: none; }
+.ap-dock .dv-tab[data-dock-tab-compact]:not(.dv-active-tab) [data-dock-tab-action] { display: none; }
+.ap-dock .dv-tab[data-dock-tab-compact]:not(.dv-active-tab):hover [data-dock-tab-action],
+.ap-dock .dv-tab[data-dock-tab-compact]:not(.dv-active-tab):focus-within [data-dock-tab-action] { display: grid; }
+
+/* Last step (host asks with `data-dock-wrap`): the slot takes its own 40px row under the tabs. */
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-wrap]) { flex-wrap: wrap; height: auto; }
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-wrap]) .dv-void-container { flex: 1 1 0; min-width: 0; height: var(--dv-tabs-and-actions-container-height); }
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-wrap]) .dv-right-actions-container {
+  flex: 0 0 100%;
+  height: var(--dv-tabs-and-actions-container-height);
+  justify-content: flex-end;
+  border-top: 1px solid var(--color-border-subtle);
+}
+/* The slot's own row is right-aligned (docs/16 §4.4 step 4). */
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-wrap]) .dv-right-actions-container > [data-dock-group-actions] { margin-left: auto; }
+
+/* Row mode (the workspace's stacked rows): the platform separators own the boundaries between top-level rows and below the last one, so the engine's own
+   sash between them is inert. Scoped to the grid the row-mode wrapper owns (`DockEngine` marks it `data-dock-rows-grid`; a layout nested in a panel has
+   its own, unmarked grid) and to its root split only: nested sashes and every other layout (the board) keep theirs. */
+[data-dock-rows-grid] > .dv-branch-node > .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash { pointer-events: none; }
+
+/* A sash drag in progress (`DockEngine` marks the layout root `data-dock-resizing` and each own panel host `data-dock-frozen`): the content keeps the size
+   it had when the drag began, so what overflows is clipped and nothing inside is laid out again until the drag ends. */
+[data-dock-frozen] { overflow: hidden; }
+
+/* Center merge and edge split previews share the dock overlay shapes. */
+.ap-dock .dv-drop-target-selection.dv-drop-target-center,
+.ap-dock .dv-drop-target-anchor.dv-drop-target-center {
+  border: 2px solid var(--color-accent-primary);
+  border-radius: 6px;
+  background-color: var(--color-accent-primary-soft);
+}
+.ap-dock .dv-drop-target-selection.dv-drop-target-left,
+.ap-dock .dv-drop-target-selection.dv-drop-target-right,
+.ap-dock .dv-drop-target-selection.dv-drop-target-top,
+.ap-dock .dv-drop-target-selection.dv-drop-target-bottom,
+.ap-dock .dv-drop-target-anchor.dv-drop-target-left,
+.ap-dock .dv-drop-target-anchor.dv-drop-target-right,
+.ap-dock .dv-drop-target-anchor.dv-drop-target-top,
+.ap-dock .dv-drop-target-anchor.dv-drop-target-bottom {
+  border: 2px solid transparent;
+  background-color: var(--color-accent-primary-soft);
+}
+.ap-dock .dv-drop-target-selection.dv-drop-target-right,
+.ap-dock .dv-drop-target-anchor.dv-drop-target-right { border-left: 3px solid var(--color-accent-primary); }
+.ap-dock .dv-drop-target-selection.dv-drop-target-left,
+.ap-dock .dv-drop-target-anchor.dv-drop-target-left { border-right: 3px solid var(--color-accent-primary); }
+.ap-dock .dv-drop-target-selection.dv-drop-target-bottom,
+.ap-dock .dv-drop-target-anchor.dv-drop-target-bottom { border-top: 3px solid var(--color-accent-primary); }
+.ap-dock .dv-drop-target-selection.dv-drop-target-top,
+.ap-dock .dv-drop-target-anchor.dv-drop-target-top { border-bottom: 3px solid var(--color-accent-primary); }
+
+/* The row stays mounted to retain pointer capture during a panel-add drag. */
+[data-radix-popper-content-wrapper]:has(> [data-panel-add-dragging]) { opacity: 0; pointer-events: none; }
+/* A Radix dismissable layer inside a modal can set pointer-events: auto inline. */
+[data-panel-add-dragging] { pointer-events: none !important; }
+/* The isolated dock clips the preview and keeps it above floating panels and below page chrome. */
+[data-panel-add-overlay] { z-index: calc(var(--dv-overlay-z-index, 999) + 1); }
+
+/* The ring sits on the content wrapper, not the panel: the panel is a scroll
+   container whose composited contents paint over its own outline or inset shadow. */
+[data-dock-panel][data-analysis-source-highlighted] > [data-dock-panel-content] {
+  position: relative;
+}
+
+[data-dock-panel][data-analysis-source-highlighted] > [data-dock-panel-content]::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  z-index: 1;
+  border: 2px solid var(--color-accent-primary);
+  pointer-events: none;
+}
+
+/* Paint focus on top of the content too, at the original panel boundary. */
+[data-dock-panel]:focus-visible[data-analysis-source-highlighted] > [data-dock-panel-content]::after {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+[data-dock-tab][data-analysis-source-highlighted] {
+  background-color: var(--color-accent-primary-soft);
+  color: var(--color-accent-primary);
+}
+
+/* The single-chart strip shares the group's hover and focus scope with the plot. Opacity
+   preserves the tools' tab stops and the space ahead of the permanent actions. */
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head]) {
+  flex-wrap: nowrap;
+  height: var(--dv-tabs-and-actions-container-height);
+  /* Keep the action end in view even if the panel is narrower than its header controls. */
+  justify-content: flex-end;
+  overflow: clip;
+}
+/* A declared query keeps the same body height when its chart tools mount or leave. */
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head]):not(:has([data-workspace-query-head])) {
+  --dv-tabs-and-actions-container-height: var(--spacing-36);
+}
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head]) .dv-right-actions-container {
+  flex: 0 1 auto;
+  width: auto;
+  /* The toolbar can shrink its tools and text, but its permanent icon tail sets the floor. */
+  min-width: min-content;
+}
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-options]) .dv-right-actions-container {
+  flex-grow: 1;
+}
+.ap-dock .dv-tabs-and-actions-container.dv-single-tab:has([data-dock-chart-options]) .dv-void-container {
+  flex-grow: 0;
+}
+.ap-dock .dv-groupview:is(:hover, :focus-within) > .dv-tabs-and-actions-container [data-dock-chart-tools],
+.ap-dock [data-dock-chart-tools]:is([data-revealed], :has([aria-expanded="true"])) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-options]) [data-dock-chart-head] {
+  flex: 1 1 auto;
+}

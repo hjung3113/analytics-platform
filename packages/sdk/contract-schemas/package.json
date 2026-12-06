@@ -1,0 +1,49 @@
+{
+  "name": "@ap/contract-schemas",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/contract-schemas/src/index.d.ts",
+      "default": "./dist/contract-schemas/src/index.js"
+    },
+    "./address-state-policy": {
+      "types": "./dist/share-snapshot-policy/links/address-state.d.ts",
+      "default": "./dist/share-snapshot-policy/links/address-state.js"
+    },
+    "./share-snapshot-policy": {
+      "types": "./dist/share-snapshot-policy/links/share-snapshot-policy.d.ts",
+      "default": "./dist/share-snapshot-policy/links/share-snapshot-policy.js"
+    },
+    "./saved-view-policy": {
+      "types": "./dist/saved-view-policy/links/saved-view-policy.d.ts",
+      "default": "./dist/saved-view-policy/links/saved-view-policy.js"
+    },
+    "./app-relative-path": {
+      "types": "./dist/saved-view-policy/links/app-relative-path.d.ts",
+      "default": "./dist/saved-view-policy/links/app-relative-path.js"
+    },
+    "./source": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "build": "rm -rf dist && tsc -p tsconfig.runtime.json && tsc -p tsconfig.share-snapshot-policy.json && tsc -p tsconfig.saved-view-policy.json",
+    "typecheck": "ap-tsc --noEmit",
+    "gen:schemas": "node scripts/gen-schemas.mjs",
+    "gen:endpoints": "UPDATE_ENDPOINTS=1 vitest run --config vitest.endpoints.config.mjs",
+    "check:endpoints": "vitest run --config vitest.endpoints.config.mjs",
+    "test": "node scripts/gen-schemas.mjs --check && vitest run"
+  },
+  "dependencies": {
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@ap/contracts": "workspace:*",
+    "@ap/eslint-config": "workspace:*",
+    "@ap/tsconfig": "workspace:*",
+    "eslint": "^10.15.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,82 @@
+import { useEffect, useRef, useState } from 'react';
+import type { CatalogPageParams } from '../endpoints';
+import type { EndpointSpec } from '@ap/contracts';
+import type { QueryState } from '@ap/kernel';
+import { useMenuQuery, usePlatform } from '@ap/kernel';
+import { ManagementLayout, PageKeyWarning, QueryView, PlatformPage, usePageKeyRules } from '@ap/components';
+import { Button, Tabs, TabsList, TabsTrigger } from '@ap/ui';
+import { CATALOG_TABS, DEFAULT_TAB, TAB_LABEL, defaultFilterParams, isCatalogTab, isFocusValue, tabOf, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
+import { CatalogDrawer } from './CatalogDrawer';
+import { CatalogTable } from './CatalogTable';
+import { ImportWizard } from './import/ImportWizard';
+import { useCatalogOptions } from './useCatalogOptions';
+import { vendorsEndpoint, processesEndpoint, modelsEndpoint, softwareVersionsEndpoint } from '../endpoints';
+import type { GuardedLeave } from './items/ItemFormParts';
+
+const RULES = [
+  { key: 'tab', label: { ko: '탭', en: 'Tab' }, valid: isCatalogTab },
+  { key: 'focus', label: { ko: '열린 항목', en: 'Open row' }, valid: isFocusValue },
+];
+const COUNT_PARAMS = { q: null, page: 0, pageSize: 1, sorting: [] };
+const TOTAL_ENDPOINTS = { vendor: vendorsEndpoint, process: processesEndpoint, model: modelsEndpoint, software: softwareVersionsEndpoint };
+function CatalogTotal({ kind }: { kind: CatalogKind }) {
+  const spec = TOTAL_ENDPOINTS[kind] as unknown as EndpointSpec<CatalogPageParams, { total: number }>;
+  const query = useMenuQuery(spec, COUNT_PARAMS);
+  const total = query.response && ['ok', 'empty'].includes(query.response.outcome) ? query.response.data?.total : undefined;
+  return total === undefined ? null : <span className="tabular ml-1.5 text-text-muted">{total}</span>;
+}
+
+// One number per catalog mount, for the kept-page key (#2380).
+let mounts = 0;
+const nextMountKey = () => ++mounts;
+
+/**
+ * 로그 지식 허브 카탈로그 관리 (#1194, owner-confirmed variant A): four tabs (page key `tab`, default 모델), a server-paged table per tab
+ * and one detail drawer (`focus` = row id or `new`) for create and edit. Every table condition is the hidden repeated key `filter`.
+ */
+export default function CatalogManagement() {
+  const { pageParam, pageParams, setPage } = usePlatform();
+  const keys = usePageKeyRules(RULES);
+  const tab = tabOf(pageParam('tab'));
+  const q = pageParam('q') ?? '', focus = pageParam('focus');
+  // Server reads are not refreshed by a write (backlog #502), so a write remounts the table, which reads its URL page again.
+  const [revision, setRevision] = useState(0);
+  // Pages each tab already read: switching back to a tab shows them at once instead of reading again (#2380). A write clears it with the remount.
+  // Every write (drawer saves, and any import exit: a stopped import may have applied rows) reads all tabs again: the kept pages are keyed by it.
+  const written = () => setRevision(n => n + 1);
+  // Kept pages outlive this screen and `revision` restarts at 0 on every mount, so the key also names the mount: a reopened catalog reads again.
+  const [mountKey] = useState(nextMountKey);
+  // 가져오기 (#1195 c) replaces the list area while it is open; it keeps its own state, not a page key.
+  const [importing, setImporting] = useState(false);
+  const drawerLeave = useRef<((next: GuardedLeave) => void) | null>(null);
+  const startImport = () => {
+    const enter = () => setImporting(true);
+    if (drawerLeave.current) drawerLeave.current({ run: enter, title: '작성 중인 내용이 사라집니다. 가져오기로 갈까요?', message: '가져오기로 가면 입력한 내용을 되찾을 수 없습니다.', confirmLabel: '가져오기로 이동' });
+    else enter();
+  };
+  const rowsRef = useRef(new Map<string, CatalogRow>());
+  const kind = tab === 'invalid' ? null : tab;
+  const options = useCatalogOptions({ vendors: kind === 'model', processes: kind === 'model', models: kind === 'software' });
+
+  // A bare address opens the default tab with the 상태 filter at 활성. The tab is written with it, so an address that names a tab never gets
+  // the default again: a later clear of the filter stays cleared on refresh, Back and a shared link.
+  const rawTab = pageParam('tab'), rawQ = pageParam('q'), hasFilter = pageParams('filter').length > 0;
+  useEffect(() => {
+    if (rawTab === null && !hasFilter && rawQ === null) setPage({ tab: DEFAULT_TAB, filter: defaultFilterParams() }, { replace: true });
+  }, [rawTab, hasFilter, rawQ, setPage]);
+
+  const body = keys.invalid || kind === null ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 *:min-w-0">
+    <Tabs value={kind} onValueChange={next => { if (isCatalogTab(next)) setPage(tabPatch({ tab: next, filter: defaultFilterParams() })); }}>
+      <TabsList aria-label="카탈로그 종류">
+        {CATALOG_TABS.map(id => <TabsTrigger key={id} value={id}>{TAB_LABEL[id]}<CatalogTotal key={revision} kind={id} /></TabsTrigger>)}
+      </TabsList>
+    </Tabs>
+    {options.failures.map(({ label, query }) => <QueryView key={label} query={query as QueryState<unknown>} widgetName={`${label} 필터 후보`} compact>{() => null}</QueryView>)}
+    <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={focus} rowsRef={rowsRef} options={options} labels={options.labels} remember={options.remember} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
+  </div>;
+  return <PlatformPage description="설비사·공정·모델·SW 버전 기준 목록을 관리합니다. 비활성화해도 기존 연결은 그대로 남습니다."
+    primaryAction={kind && !importing && <Button type="button" onClick={() => setPage({ focus: 'new' })}>{TAB_LABEL[kind]} 추가</Button>}>
+    {importing ? <ImportWizard onExit={() => { setImporting(false); written(); }} /> : <ManagementLayout table={body}
+      drawer={!keys.invalid && kind && focus && <CatalogDrawer kind={kind} focus={focus} rowsRef={rowsRef} options={options} onWritten={written} leaveRef={drawerLeave} />} />}
+  </PlatformPage>;
+}

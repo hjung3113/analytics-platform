@@ -1,0 +1,43 @@
+{
+  "name": "@ap/menu-log-cross",
+  "private": true,
+  "version": "0.2.0",
+  "ap": {
+    "sdk": ">=0.58.0 <0.59.0"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./mock": "./src/mock/index.ts",
+    "./styles.css": "./src/styles.css"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "ap-tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ap/contracts": "workspace:*",
+    "@ap/kernel": "workspace:*",
+    "lucide-react": "^1.82.0",
+    "@ap/components": "workspace:*",
+    "@ap/ui": "workspace:*",
+    "@ap/mock-server": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@ap/eslint-config": "workspace:*",
+    "@ap/tsconfig": "workspace:*",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^10.15.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "@types/node": "^26.6.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,43 @@
+# Build context for the platform API release images (ops/platform-api/docker-compose.release.yml, #642): only what
+# apps/platform-api/Dockerfile COPYs. An entry no Dockerfile COPYs does not belong here (the web image was retired, #597).
+# Everything else in the repository stays out of the context.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!patches
+# Workspace closure of @ap/platform-api (Dockerfile build stage): manifests for the filtered install, sources for the
+# packages that are built or emitted.
+!packages/sdk/contracts/package.json
+!packages/sdk/contracts/src
+!packages/sdk/contract-schemas
+!packages/host/http-adapter/package.json
+!packages/host/server-conformance/package.json
+!packages/feature/shared
+!packages/eqv/core
+!tooling/eslint/package.json
+!tooling/tsconfig
+!apps/platform-api
+# Business systems the startup sync registers (#1289 node i); the Dockerfile copies this one file.
+!apps/platform-web
+apps/platform-web/*
+!apps/platform-web/platform-systems.json
+!ops/platform-api/package.json
+!ops/platform-api/tsconfig.base.json
+!ops/platform-api/paths.sh
+!ops/platform-api/scripts/db/cutover-0076-platform-identity.sh
+!ops/platform-api/scripts/db/set-role-passwords.sh
+!ops/platform-api/scripts/db/pg-target.mjs
+!ops/platform-api/scripts/db/init.sql
+
+**/node_modules
+**/dist
+**/build
+**/coverage
+**/test-results
+**/.turbo
+**/.env*
+!**/.env.example
+
+# Documentation stays out of the image build context.
+apps/platform-api/docs

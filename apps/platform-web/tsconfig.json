@@ -1,0 +1,1 @@
+{"extends":"@ap/tsconfig/base.json","compilerOptions":{"lib":["ES2023","DOM","DOM.Iterable"],"paths":{"@/*":["../../packages/feature/screens/src/*"]}},"include":["src","scripts"]}

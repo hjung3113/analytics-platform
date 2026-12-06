@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "sdkVersion": "0.0.0-synthetic",
+  "menus": [
+    {
+      "id": "syn",
+      "space": "",
+      "permission": "syn:view",
+      "requiresScope": false,
+      "context": {
+        "roomNames": "apply"
+      }
+    }
+  ],
+  "permissions": [
+    "syn:view"
+  ],
+  "endpoints": [
+    {
+      "id": "syn.legacy",
+      "menuId": "syn",
+      "paramKeys": [],
+      "permission": "syn:view",
+      "requiresScope": false,
+      "context": {},
+      "kinds": [],
+      "mergeTimeDomain": false
+    },
+    {
+      "id": "syn.procedure",
+      "menuId": "syn",
+      "paramKeys": [],
+      "permission": "syn:view",
+      "requiresScope": true,
+      "context": {
+        "roomNames": "apply"
+      },
+      "kinds": [
+        "collection"
+      ],
+      "mergeTimeDomain": false
+    },
+    {
+      "id": "syn.shared",
+      "menuId": "syn",
+      "paramKeys": [],
+      "permission": "syn:view",
+      "requiresScope": true,
+      "context": {
+        "roomNames": "apply"
+      },
+      "kinds": [
+        "collection"
+      ],
+      "mergeTimeDomain": false
+    },
+    {
+      "id": "syn.split",
+      "menuId": "syn",
+      "paramKeys": [],
+      "permission": "syn:view",
+      "requiresScope": true,
+      "context": {
+        "roomNames": "apply"
+      },
+      "kinds": [
+        "collection"
+      ],
+      "mergeTimeDomain": false
+    }
+  ],
+  "actions": [],
+  "digest": "sha256:73c60284ab9d54703154e3884e91690ee0caf0b0208a2b8b0fbb5e1682467e66"
+}

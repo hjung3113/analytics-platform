@@ -1,0 +1,7 @@
+{
+  "extends": "@ap/tsconfig/base.json",
+  "include": ["src"],
+  "compilerOptions": { "types": ["node"],
+    "allowJs": true
+  }
+}

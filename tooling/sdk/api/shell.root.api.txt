@@ -1,0 +1,17 @@
+AppRail | function | function AppRail({ sidebar }: { sidebar?: RailSidebar; }): import("react").JSX.Element
+AppShell | function | function AppShell({ children, productName }: { children: ReactNode; productName?: string; }): import("react").JSX.Element
+AppSidebar | function | function AppSidebar({ onToggle }: { onToggle: () => void; }): import("react").JSX.Element
+ApprovalReviewFrame | function | function ApprovalReviewFrame({ name, scope, canDecide, canApprove, canWithdraw, reviewMode, activeCopy, onAction, onClose }: @ap/shell#ApprovalReviewFrameProps): import("react").JSX.Element
+ApprovalReviewFrameProps | type | type ApprovalReviewFrameProps = { activeCopy?: 'approved' | 'proposal' | undefined; canApprove?: boolean; canDecide: boolean; canWithdraw: boolean; name: string; onAction: (action: @ap/shell#ReviewAction, reason?: string) => Promise<@ap/contracts#Result<unknown>>; onClose: () => void; reviewMode?: keyof typeof reviewLabels; scope: string; }
+CommandPalette | function | function CommandPalette(): import("react").JSX.Element
+GlobalContextBar | function | function GlobalContextBar({ label, whenEmpty }?: { label?: { region: string; visible: string; }; whenEmpty?: ReactNode; }): import("react").JSX.Element
+OpenInBoardAction | function | function OpenInBoardAction(): import("react").JSX.Element
+QueryBar | function | function QueryBar(props: @ap/shell#QueryBarProps): import("react").JSX.Element
+QueryBarProps | type | type QueryBarProps = { historySlot?: ReactNode; label?: { region: string; visible: string; }; viewSlot?: ReactNode; }
+ReviewAction | type | type ReviewAction = 'approve' | 'reject' | 'withdraw'
+RouteOutlet | function | function RouteOutlet(): import("react").JSX.Element
+ScopeSelector | function | function ScopeSelector({ layout }: { layout?: 'bar' | 'chip'; }): import("react").JSX.Element
+ScreenOutlet | function | function ScreenOutlet(): import("react").JSX.Element | null
+# reachable types
+RailSidebar | type | type RailSidebar = { collapsed: boolean; platform: boolean; setCollapsed: (collapsed: boolean) => void; }
+reviewLabels | const | const reviewLabels: { readonly comparison: "savedViewReviewCopies"; readonly edit: "savedViewReviewEditRequest"; readonly publication: "savedViewReviewPublication"; }

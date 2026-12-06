@@ -1,0 +1,289 @@
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
+import { addressStateId } from '@ap/contracts';
+import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
+import type { BootstrapResult, HttpAdapterOptions } from '@ap/http-adapter';
+import * as bridge from '@ap/feature-bridge';
+import { createRealAssembly, loginHref } from '../http-assembly';
+import { LOGIN_RETURN_KEY } from '../login-return';
+
+// Passthrough spy: the assembly's real source must hand the store's signal and session identity on to the transport.
+vi.mock('@ap/feature-bridge', async (original) => {
+  const actual = await original<typeof import('@ap/feature-bridge')>();
+  return { ...actual, fetchSpaceLinks: vi.fn(actual.fetchSpaceLinks) };
+});
+
+const where = { pathname: '/analytics/cycle-time', search: '?v=1&scopeId=MEM&from=2026-09-25T09:00:00' };
+const adapter = { session: () => ({ user: { id: 'u1' } }) } as unknown as PlatformAdapter;
+const store = { list: vi.fn(async () => []), getDefaultId: vi.fn(async () => null), save: vi.fn() } as unknown as SavedViewStore;
+const importLocal = vi.fn();
+const shareSnapshots: ShareSnapshotStore = { issue: vi.fn(), open: vi.fn(), revoke: vi.fn() };
+const addressStates: AddressStateStore = { put: vi.fn(), open: vi.fn() };
+const ready: BootstrapResult = { kind: 'ready', adapter, store, importLocal, shareSnapshots, addressStates };
+const empty = { importEnvironment: () => ({ storage: { length: 0, key: () => null, getItem: () => null, setItem: () => undefined }, locks: undefined }) };
+
+function assemblyFor(result: BootstrapResult, extra: Partial<Parameters<typeof createRealAssembly>[0]> = empty) {
+  const seen: HttpAdapterOptions[] = [];
+  const create = createRealAssembly({ bootstrap: async options => { seen.push(options); return result; }, where: () => where, ...extra });
+  return { create, seen };
+}
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe('real assembly (#154)', () => {
+  it('the spaceSystems source passes the feature API, the abort signal and the store\'s session identity to fetchSpaceLinks (#1289 node j)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
+    const outcome = await assemblyFor(ready).create();
+    const { spaceSystems, featureApi } = outcome as unknown as { spaceSystems: (signal: AbortSignal, identity: readonly unknown[]) => Promise<unknown>; featureApi: object };
+    const signal = new AbortController().signal;
+    const identity = [adapter, 3, 'u1'];
+    await spaceSystems(signal, identity).catch(() => undefined);
+    expect(bridge.fetchSpaceLinks).toHaveBeenCalledWith(featureApi, signal, identity);
+  });
+
+
+  it('ready → the adapter, the server-backed SavedViewStore (ADR-0099) and the feature API, with no top-bar tools (ADR-0071)', async () => {
+    const outcome = await assemblyFor(ready).create();
+    // The adapter is decorated once (notice writes refresh Home, #1106): every other member is the bootstrap's own.
+    expect(outcome).toEqual({ adapter: expect.objectContaining({ session: adapter.session }), topBarTools: null, serverPreferences: true, savedViews: expect.any(Object), shareSnapshots, addressMode: 'state', addressStates, featureApi: { basePath: '/api/features', onSessionLost: expect.any(Function) }, spaceSystems: expect.any(Function), invalidation: { subscribe: expect.any(Function) } });
+    // The wrapped real store is injected, not the browser-local simulation: its reads reach the HTTP store.
+    const injected = (outcome as { savedViews: SavedViewStore }).savedViews;
+    await injected.list({ userId: 'u1', menuId: null });
+    expect(store.list).toHaveBeenCalledOnce();
+    expect(injected.save).toBe(store.save);
+    expect((outcome as { shareSnapshots: ShareSnapshotStore }).shareSnapshots).toBe(shareSnapshots);
+    const replace = vi.fn();
+    vi.stubGlobal('location', { ...window.location, replace });
+    (outcome as { featureApi: { onSessionLost: () => void } }).featureApi.onSessionLost();
+    expect(replace).toHaveBeenCalledWith(loginHref(where));
+  });
+
+  it('offers the actor\'s local rows once and lets the first list wait for that attempt', async () => {
+    const actor = 'u1';
+    const data = new Map([[`platform:saved-views:v1:${JSON.stringify([1, actor, null])}`, JSON.stringify({ schemaVersion: 1, views: [{ id: 'u1||1', schemaVersion: 1, kind: 'condition-set', name: 'n', ownerId: actor, version: 1, updatedAt: 1, visibility: { kind: 'private' }, approval: 'none', context: {} }] })]]);
+    const storage = { get length() { return data.size; }, key: (i: number) => [...data.keys()][i] ?? null, getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); } };
+    const locks = { request: <T,>(_n: string, cb: () => Promise<T>) => cb() };
+    const send = vi.fn(async (c: { rows: { legacyKey: string }[] }) => ({ ok: true as const, value: { defaults: [], results: c.rows.map(r => ({ legacyKey: r.legacyKey, status: 'imported' as const, id: 's' })) } }));
+    const { create } = assemblyFor({ ...ready, importLocal: send as never }, { importEnvironment: () => ({ storage, locks }) });
+    const outcome = await create();
+    await (outcome as { savedViews: SavedViewStore }).savedViews.list({ userId: actor, menuId: null });
+    expect(send).toHaveBeenCalledOnce();
+    expect(store.list).toHaveBeenCalled();
+    expect(data.get(`platform:saved-views:v1:${JSON.stringify([1, actor, null])}`)).toContain('"name":"n"');
+  });
+
+  it('login → redirect to /auth/login with return_to fully encoded (an unencoded & would cut the Context)', async () => {
+    const outcome = await assemblyFor({ kind: 'login' }).create();
+    expect(outcome).toEqual({ redirect: '/auth/login?return_to=%2Fanalytics%2Fcycle-time%3Fv%3D1%26scopeId%3DMEM%26from%3D2026-09-25T09%3A00%3A00' });
+    const href = (outcome as { redirect: string }).redirect;
+    expect(new URL(href, 'http://x').searchParams.get('return_to')).toBe(where.pathname + where.search);
+  });
+
+  it('unavailable → a static screen with the message, the correlation id and a retry button', async () => {
+    const outcome = await assemblyFor({ kind: 'unavailable', correlationId: 'req-abc' }).create();
+    expect('screen' in outcome).toBe(true);
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    render((outcome as { screen: React.ReactNode }).screen);
+    expect(screen.getByText('서버에 연결할 수 없습니다')).toBeInTheDocument();
+    expect(screen.getByText('req-abc')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(reload).toHaveBeenCalledOnce();
+  });
+  it.each<[string, number | undefined, string]>([
+    ['a wait in seconds', 30, '30초 후 다시 시도해 주세요.'],
+    ['90 s rounds up to minutes', 90, '2분 후 다시 시도해 주세요.'],
+    ['no value', undefined, '잠시 후 다시 시도해 주세요.'],
+  ])('throttled (%s) → the rate-limit static screen with the correlation id and a retry button (#1179)', async (_name, seconds, wait) => {
+    const result: BootstrapResult = seconds === undefined ? { kind: 'throttled', correlationId: 'req-429' } : { kind: 'throttled', correlationId: 'req-429', retryAfterSeconds: seconds };
+    const outcome = await assemblyFor(result).create();
+    expect('screen' in outcome).toBe(true);
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    render((outcome as { screen: React.ReactNode }).screen);
+    expect(screen.getByText('요청이 너무 많습니다')).toBeInTheDocument();
+    // The description lines are sibling text nodes separated by <br/>, like Unavailable's — matched as substrings of the block.
+    expect(screen.getByText(wait, { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('문제가 계속되면 아래 번호를 담당자에게 알려 주세요.', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('req-429')).toBeInTheDocument();
+    expect(screen.queryByText('서버에 연결할 수 없습니다')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('onSessionLost → the same login redirect', async () => {
+    const { create, seen } = assemblyFor(ready);
+    await create();
+    const replace = vi.fn();
+    vi.stubGlobal('location', { ...window.location, replace });
+    seen[0]!.onSessionLost!();
+    expect(replace).toHaveBeenCalledWith(loginHref(where));
+  });
+
+  it('clears only the departing user’s local address cache and outbox before redirecting on session loss', async () => {
+    const { create, seen } = assemblyFor(ready);
+    await create();
+    const key = (userId: string) => 'platform:address-state:v1:' + JSON.stringify([window.location.origin + '/', userId]) + ':AAAAAAAAAAAAAAAA';
+    const pending = JSON.stringify({ href: '/report?v=1', usedAt: 1, acknowledgedAt: null, pending: true });
+    localStorage.setItem(key('u1'), pending);
+    localStorage.setItem(key('u2'), pending);
+    const replace = vi.fn(() => {
+      expect(localStorage.getItem(key('u1'))).toBeNull();
+      expect(localStorage.getItem(key('u2'))).toBe(pending);
+    });
+    vi.stubGlobal('location', { origin: window.location.origin, replace });
+    try {
+      seen[0]!.onSessionLost!();
+      expect(replace).toHaveBeenCalledOnce();
+    } finally {
+      localStorage.removeItem(key('u1'));
+      localStorage.removeItem(key('u2'));
+    }
+  });
+});
+
+describe('session loss under a sub-path deployment', () => {
+  it('clears the departing user’s cache of the injected base path, not the origin root', async () => {
+    const { create, seen } = assemblyFor(ready);
+    await create({ basePath: '/demo/' });
+    const key = (base: string) => 'platform:address-state:v1:' + JSON.stringify([window.location.origin + base, 'u1']) + ':AAAAAAAAAAAAAAAA';
+    const pending = JSON.stringify({ href: '/report?v=1', usedAt: 1, acknowledgedAt: null, pending: true });
+    localStorage.setItem(key('/demo/'), pending);
+    localStorage.setItem(key('/'), pending);
+    const replace = vi.fn(() => {
+      expect(localStorage.getItem(key('/demo/'))).toBeNull();
+      expect(localStorage.getItem(key('/'))).toBe(pending);
+    });
+    vi.stubGlobal('location', { origin: window.location.origin, replace });
+    try {
+      seen[0]!.onSessionLost!();
+      expect(replace).toHaveBeenCalledOnce();
+    } finally {
+      localStorage.removeItem(key('/demo/'));
+      localStorage.removeItem(key('/'));
+    }
+  });
+});
+
+describe('session loss while the current short address is still pending', () => {
+  const menu = testMenu({ id: 'report', path: '/report', pageKeys: ['filter'] });
+  const space = testSpace({ homeMenuId: menu.id });
+  const registry = createRegistry({
+    menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }],
+  });
+
+  it('keeps a same-path bookmark condition-free after an interrupted state login as the same actor', async () => {
+    const route = '/mars/report';
+    const logical = route + '?v=1&filter=PHOTO';
+    const put = vi.fn<AddressStateStore['put']>(() => new Promise(() => {}));
+    const session = testSession(['platform:view'], { user: { id: 'u1' } });
+    const adapter = testAdapter({ session: () => session });
+    const { create, seen } = assemblyFor({ ...ready, adapter, addressStates: { ...addressStates, put } }, { ...empty, where: () => window.location });
+    try {
+      const outcome = await create();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      window.history.replaceState(null, '', logical);
+      const app = render(<I18nProvider><PlatformProvider registry={registry} adapter={outcome.adapter} addressMode={outcome.addressMode} addressStates={outcome.addressStates}><div /></PlatformProvider></I18nProvider>);
+      await waitFor(() => expect(put).toHaveBeenCalledWith(logical, expect.anything()));
+
+      const replace = vi.fn();
+      vi.stubGlobal('location', { ...window.location, replace });
+      await act(async () => { seen[0]!.onSessionLost!(); });
+      const redirect = '/auth/login?return_to=' + encodeURIComponent(route);
+      expect(replace).toHaveBeenCalledExactlyOnceWith(redirect);
+      app.unmount();
+      vi.unstubAllGlobals();
+
+      window.history.replaceState(null, '', route);
+      const freshLogin = await assemblyFor({ kind: 'login' }, { where: () => window.location }).create();
+      expect(freshLogin).toEqual({ redirect });
+      await create();
+      expect(window.location.pathname + window.location.search).toBe(route);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+      sessionStorage.removeItem(LOGIN_RETURN_KEY);
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it.each(['same actor', 'different actor', 'blocked storage'] as const)('handles login return for %s', async scenario => {
+    const route = '/mars/report';
+    const query = '?v=1&filter=PHOTO' + (scenario === 'blocked storage' ? 'a'.repeat(2200) : '');
+    const logical = route + query;
+    const id = addressStateId(logical);
+    const key = (userId: string) => 'platform:address-state:v1:' + JSON.stringify([window.location.origin + '/', userId]) + ':' + id;
+    const ownKey = key('engineer');
+    const otherKey = key('admin');
+    const pending = JSON.stringify({ href: logical, usedAt: Date.now(), acknowledgedAt: null, pending: true });
+    const put = vi.fn<AddressStateStore['put']>(() => new Promise(() => {}));
+    let replace!: ReturnType<typeof vi.fn>;
+    try {
+      let session = testSession(['platform:view'], { user: { id: 'engineer' } });
+      const adapter = testAdapter({ session: () => session });
+      const { create, seen } = assemblyFor({ ...ready, adapter, addressStates: { ...addressStates, put } }, { ...empty, where: () => window.location });
+      const outcome = await create();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      window.history.replaceState(null, '', logical);
+      const mount = (mounted: typeof outcome) => render(<I18nProvider><PlatformProvider registry={registry} adapter={mounted.adapter} addressMode={mounted.addressMode} addressStates={mounted.addressStates}><div /></PlatformProvider></I18nProvider>);
+      let app = mount(outcome);
+      await waitFor(() => expect(put).toHaveBeenCalledWith(logical, expect.objectContaining({ id })));
+      expect(window.location.search).toBe('?s=' + id);
+      expect(localStorage.getItem(ownKey)).toContain('"pending":true');
+      localStorage.setItem(otherKey, pending);
+      if (scenario === 'same actor') {
+        // Leave the durable row as the only copy of the logical href at expiry.
+        window.history.replaceState({ apIdx: window.history.state.apIdx }, '', window.location.href);
+      }
+
+      const blocked = scenario === 'blocked storage'
+        ? vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('blocked'); })
+        : undefined;
+      const originalLocation = window.location;
+      replace = vi.fn(() => {
+        expect(localStorage.getItem(ownKey)).toBeNull();
+        expect(localStorage.getItem(otherKey)).toBe(pending);
+      });
+      vi.stubGlobal('location', { ...originalLocation, replace });
+      await act(async () => { seen[0]!.onSessionLost!(); });
+      if (blocked) {
+        expect(replace).not.toHaveBeenCalled();
+        expect(screen.getByRole('alertdialog')).toBeVisible();
+        expect(localStorage.getItem(ownKey)).toBeNull();
+        await userEvent.click(screen.getByRole('button', { name: '로그인 계속' }));
+        blocked.mockRestore();
+        expect(sessionStorage.getItem(LOGIN_RETURN_KEY)).toBeNull();
+      } else {
+        expect(JSON.parse(sessionStorage.getItem(LOGIN_RETURN_KEY)!)).toMatchObject({ path: route, search: query, actorId: 'engineer' });
+      }
+
+      expect(put.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route)));
+      app.unmount();
+      vi.unstubAllGlobals();
+
+      window.history.replaceState(null, '', route);
+      if (scenario === 'different actor') session = testSession(['platform:view'], { user: { id: 'admin' } });
+      const returned = await create();
+      expect(sessionStorage.getItem(LOGIN_RETURN_KEY)).toBeNull();
+      expect(window.location.search).toBe(scenario === 'same actor' ? query : '');
+      if (scenario === 'same actor') {
+        if (!('adapter' in returned)) throw new Error('Expected a ready assembly after login');
+        app = mount(returned);
+        expect(window.location.search).toBe('?s=' + id);
+        app.unmount();
+      }
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      localStorage.removeItem(ownKey);
+      localStorage.removeItem(otherKey);
+      sessionStorage.removeItem(LOGIN_RETURN_KEY);
+      window.history.replaceState(null, '', '/');
+    }
+  });
+});
