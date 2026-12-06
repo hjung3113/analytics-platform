@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { storedPercent } from '../../../../../../tooling/test-support/storedPercent'; // O-1 owner decision
 import { decodeV1Tree } from '../../dock/percent';
 import type { DockEdit } from '../../dock/dockTypes';
@@ -2234,7 +2236,8 @@ describe('PanelWorkspace: minimize (#2359)', () => {
     mountWorkspace({ panels: minimizable() });
     await ready();
     await chooseFromMenu('선택기 동작', '위로 접기');
-    expect(await screen.findByRole('button', { name: '선택기' })).toHaveTextContent(/^선택기$/);
+    const chip = await screen.findByRole('button', { name: '선택기' });
+    expect(within(chip).getByText('선택기', { exact: true })).toBeVisible();
   });
 });
 
@@ -2263,6 +2266,14 @@ describe('PanelWorkspace: toolbarActions (#2416)', () => {
 describe('PanelWorkspace: edges, peek and float (#2435)', () => {
   const edge = (id: string) => document.querySelector<HTMLElement>(`[data-workspace-edge-panel="${id}"]`)!;
   const floating = (id: string) => document.querySelector(`[data-dock-floating="${id}"]`);
+  const mockCompactTopChips = () => {
+    const realRect = HTMLElement.prototype.getBoundingClientRect;
+    return vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-workspace-edge-measure')) return new DOMRect(0, 0, 320, 32);
+      if (this.dataset.workspaceEdge === 'top') return new DOMRect(0, 0, 319, 36);
+      return realRect.call(this);
+    });
+  };
   it.each([
     { width: 800, compactBelow: undefined, expectedGroups: 1 },
     { width: 600, compactBelow: 0, expectedGroups: 4 },
@@ -2321,7 +2332,7 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     const dock = document.querySelector('[data-workspace-dock]')!;
     const row = dock.parentElement!;
     expect(top.nextElementSibling).toBe(row);
-    expect(top).toHaveStyle({ '--workspace-strip-start': '0px', '--workspace-strip-end': '0px' });
+    expect(top.parentElement).toHaveAttribute('data-workspace-frame');
     expect(left).toHaveStyle({ '--workspace-rail-width': '36px' });
     expect(left).toHaveClass('col-start-1');
     expect(row).toHaveStyle({ '--workspace-free-start': '36px' });
@@ -2330,8 +2341,150 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
   it('top edge keeps its focus indicator inside the scroll clip', async () => {
     mountWorkspace(); await ready();
     await chooseFromMenu('선택기 동작', '위로 접기');
-    // Button owns a 2px ring with a 2px offset: leave 4px inside the scrolling toolbar on every side.
-    expect(edge('selector').closest('[data-workspace-edge="top"]')).toHaveClass('p-1');
+    expect(edge('selector')).toBeInTheDocument();
+    const css = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8');
+    expect(css).toMatch(/\[data-workspace-edge="top"\] > \[data-workspace-edge-panel\]:focus-visible \{[^}]*outline-offset: -2px;/);
+  });
+  it('top chips keep their icon, accessible name and focus when the strip narrows and widens', async () => {
+    const realRect = HTMLElement.prototype.getBoundingClientRect;
+    let available = 320;
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-workspace-edge-measure')) return new DOMRect(0, 0, 320, 32);
+      if (this.dataset.workspaceEdge === 'top') return new DOMRect(0, 0, available, 36);
+      return realRect.call(this);
+    });
+    try {
+      mountWorkspace({ panels: PANELS.map(p => p.id === 'selector' ? { ...p, icon: House, collapse: { summary: { ko: '조건', en: 'Conditions' } } } : p) });
+      await ready();
+      await chooseFromMenu('선택기 동작', '위로 접기');
+      await chooseFromMenu('상세 동작', '위로 접기');
+      const toolbar = screen.getByRole('toolbar', { name: '위쪽 접힌 패널' });
+      const chip = within(toolbar).getByRole('button', { name: '선택기 · 조건' });
+      expect(chip.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+      expect(chip).toHaveTextContent('선택기 · 조건');
+      expect(chip).toHaveAttribute('title', '선택기 · 조건');
+      act(() => chip.focus());
+      available = 319;
+      observer.touch(target => target === toolbar, available);
+      expect(chip).toHaveFocus();
+      expect(chip).toHaveAccessibleName('선택기 · 조건');
+      expect(chip).not.toHaveTextContent('선택기');
+      expect(edge('detail')).toHaveTextContent(/^상$/);
+      await userEvent.tab();
+      await userEvent.tab({ shift: true });
+      expect(chip).toHaveFocus();
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('선택기 · 조건');
+      available = 320;
+      observer.touch(target => target === toolbar, available);
+      expect(chip).toHaveTextContent('선택기 · 조건');
+      expect(chip).toHaveFocus();
+    } finally {
+      rect.mockRestore();
+    }
+  });
+  it.each([
+    { placement: 'top', collapse: '위로 접기', next: '{ArrowRight}' },
+    { placement: 'left', collapse: '왼쪽으로 접기', next: '{ArrowDown}' },
+  ])('closes peek and restores focus with one Escape while another $placement edge tooltip is open', async ({ collapse, next }) => {
+    const rect = mockCompactTopChips();
+    try {
+      mountWorkspace();
+      await ready();
+      await chooseFromMenu('선택기 동작', collapse);
+      await chooseFromMenu('상세 동작', collapse);
+      const chip = edge('selector');
+      await userEvent.click(chip);
+      expect(floating('selector')).not.toBeNull();
+      await userEvent.keyboard(next);
+      expect(edge('detail')).toHaveFocus();
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('상세');
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(floating('selector')).toBeNull();
+        expect(chip).toHaveFocus();
+      });
+    } finally {
+      rect.mockRestore();
+    }
+  });
+  it('keeps the tooltip hidden when the open icon-only top chip regains focus', async () => {
+    const rect = mockCompactTopChips();
+    try {
+      mountWorkspace();
+      await ready();
+      await chooseFromMenu('선택기 동작', '위로 접기');
+      const chip = edge('selector');
+      expect(chip).toHaveTextContent(/^선$/);
+      await userEvent.click(chip);
+      expect(floating('selector')).not.toBeNull();
+      act(() => chip.blur());
+      act(() => chip.focus());
+      expect(chip).toHaveFocus();
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    } finally {
+      rect.mockRestore();
+    }
+  });
+  it('does not describe the open icon-only top chip by a tooltip that is not rendered', async () => {
+    const rect = mockCompactTopChips();
+    try {
+      mountWorkspace();
+      await ready();
+      await chooseFromMenu('선택기 동작', '위로 접기');
+      const chip = edge('selector');
+      await userEvent.click(chip);
+      expect(floating('selector')).not.toBeNull();
+      act(() => chip.blur());
+      act(() => chip.focus());
+      expect(chip).toHaveFocus();
+      expect(chip).not.toHaveAttribute('aria-describedby');
+    } finally {
+      rect.mockRestore();
+    }
+  });
+  it('marks the peeked top chip as pressed with the selected fill and border', async () => {
+    mountWorkspace();
+    await ready();
+    await chooseFromMenu('선택기 동작', '위로 접기');
+    await chooseFromMenu('상세 동작', '위로 접기');
+    const chip = edge('selector');
+    expect(chip).toHaveClass('aria-pressed:bg-surface-row-selected', 'aria-pressed:border-border-selected');
+    expect(chip).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.click(chip);
+    await waitFor(() => expect(floating('selector')).not.toBeNull());
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(chip).toHaveAttribute('aria-expanded', 'true');
+    expect(edge('detail')).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.keyboard('{Escape}');
+    expect(chip).toHaveAttribute('aria-pressed', 'false');
+  });
+  it('top chip keyboard walk keeps one tab stop, wraps and opens peek with Enter and Space', async () => {
+    mountWorkspace();
+    await ready();
+    await chooseFromMenu('선택기 동작', '위로 접기');
+    await chooseFromMenu('상세 동작', '위로 접기');
+    const first = edge('selector');
+    const last = edge('detail');
+    expect([first, last].filter(chip => chip.tabIndex === 0)).toHaveLength(1);
+    act(() => first.focus());
+    expect(first).toHaveAttribute('tabindex', '0');
+    expect(last).toHaveAttribute('tabindex', '-1');
+    await userEvent.keyboard('{ArrowLeft}');
+    expect(last).toHaveFocus();
+    expect(last).toHaveAttribute('tabindex', '0');
+    expect(first).toHaveAttribute('tabindex', '-1');
+    await userEvent.keyboard('{ArrowRight}');
+    expect(first).toHaveFocus();
+    await userEvent.keyboard('{End}');
+    expect(last).toHaveFocus();
+    await userEvent.keyboard('{Home}');
+    expect(first).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(floating('selector')).not.toBeNull());
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(first).toHaveFocus());
+    await userEvent.keyboard('{ArrowRight} ');
+    await waitFor(() => expect(floating('detail')).not.toBeNull());
   });
   it.each(['왼쪽으로 접기', '위로 접기'])('%s unmounts; peek, pin and float keep queries and parent zoom/legend state', async action => {
     function Stateful() {

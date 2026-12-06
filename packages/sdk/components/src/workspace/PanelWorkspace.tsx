@@ -1,4 +1,3 @@
-import { shellFrame } from '../dock/engine/shell';
 import { locate, panelOrder, readingOrder } from '../dock/engine/tree';
 import { usePublishAnalysisWorkspace } from '../chart/NextAnalysisBridge';
 import { ToolbarAnalysisPanelAdd } from '../chart/NextAnalysisItems';
@@ -555,8 +554,19 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   });
 
   const peekTrigger = useRef<HTMLElement | null>(null);
+  const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
   const activePeek = !edgesNarrow && peek && state.panels?.[peek.panelId]?.place.at === 'edge' ? peek : null;
   const dismissPeek = useCallback(() => { setPeek(null); focusSoon(() => peekTrigger.current?.isConnected ? peekTrigger.current : null); }, []);
+  const rememberEdgeTooltipEscape = (event: globalThis.KeyboardEvent) => {
+    // Radix calls this before it prevents the native Escape event to dismiss the tooltip.
+    if (!event.defaultPrevented) edgeTooltipEscapes.add(event);
+  };
+  const dismissPeekOnEscape = useCallback((event: globalThis.KeyboardEvent) => {
+    if (event.key !== 'Escape' || (event.defaultPrevented && !edgeTooltipEscapes.has(event))
+      || document.querySelector('[role="menu"][data-state="open"]')) return false;
+    dismissPeek();
+    return true;
+  }, [dismissPeek, edgeTooltipEscapes]);
   useEffect(() => { if (edgesNarrow) setPeek(null); }, [edgesNarrow]);
   useEffect(() => {
     if (!activePeek) return;
@@ -568,13 +578,14 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       dismissPeek();
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="menu"][data-state="open"]')) return;
-      event.preventDefault(); event.stopPropagation(); dismissPeek();
+      if (!dismissPeekOnEscape(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
     };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
-  }, [activePeek, dismissPeek]);
+  }, [activePeek, dismissPeek, dismissPeekOnEscape]);
   const floatingPanels = edgesNarrow ? [] : [...Object.entries(state.panels ?? {}).flatMap(([panelId, { place }]) => place.at === 'float' && isFloating(panelId) ? [{ panelId, ...place.box }] : []), ...(activePeek ? [activePeek] : [])];
   const peekPanel = panels.find(panel => panel.id === activePeek?.panelId);
   const peekHeightFloor = Math.max(PEEK_BODY_FLOOR, peekPanel?.preferredHeight ?? 0, peekPanel?.minHeight ?? 0) + PEEK_HEADER_HEIGHT;
@@ -772,31 +783,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     .map(panel => ({ id: panel.id, title: titleOf(panel.id), summary: summaryOf(panel.id), icon: panel.icon }));
   const leftItems = edgeItems('left');
   const topItems = edgeItems('top');
-  const hasStrips = leftItems.length > 0 || topItems.length > 0;
   const hasTop = topItems.length > 0;
   const railPx = leftItems.length ? WORKSPACE_RAIL_PX : 0;
-  const [frameBox, setFrameBox] = useState({ width: 0, height: 0, stripHeight: 0 });
-  useLayoutEffect(() => {
-    const element = root.current;
-    if (!element || !hasStrips) return;
-    const strip = hasTop ? element.querySelector(':scope > [data-workspace-edge="top"]') : null;
-    const measure = () => {
-      const { width, height } = element.getBoundingClientRect();
-      const stripHeight = strip?.getBoundingClientRect().height ?? 0;
-      setFrameBox(previous => previous.width === width && previous.height === height && previous.stripHeight === stripHeight
-        ? previous : { width, height, stripHeight });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (strip) observer.observe(strip);
-    return () => { observer.disconnect(); };
-  }, [hasStrips, hasTop]);
-  // The existing top strip is header chrome. The left rail owns the corners
-  // in the dock body below it. Intrinsic strip height and the workspace gap stay in CSS.
-  const frameWidth = frameBox.width || railPx;
-  const frame = shellFrame({ x: 0, y: 0, width: frameWidth, height: frameBox.height },
-    { left: railPx }, { stripHeight: hasTop ? frameBox.stripHeight : 0 });
   const openPeek = (id: string, trigger: HTMLElement) => {
     if (activePeek?.panelId === id) { dismissPeek(); return; }
     const dock = fitSlot.current?.querySelector('[data-dock-layout]')?.getBoundingClientRect();
@@ -828,32 +816,43 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   return <WorkspaceDepthProvider value={depth}>
     <AnalysisPanelAddContext.Provider value={destinations}>
     <div ref={root} data-panel-workspace data-workspace-mode={rows ? 'stack' : 'fit'} data-workspace-compact={compact ? '' : undefined} data-workspace-density={densePage ? 'compact' : undefined} className={cn(rows ? 'flex w-full min-w-0 flex-col' : 'flex h-full min-h-0 w-full min-w-0 flex-col', densePage ? 'gap-1.5' : 'gap-2')}
-      onKeyDown={event => { if (event.key !== 'Escape' || event.defaultPrevented) return; if (activePeek) dismissPeek(); else if (maximizedId) requestMaximized(null); else return; event.preventDefault(); event.stopPropagation(); }}>
+      onKeyDown={event => {
+        if (activePeek) {
+          if (!dismissPeekOnEscape(event.nativeEvent)) return;
+        } else if (event.key === 'Escape' && !event.defaultPrevented && maximizedId) {
+          requestMaximized(null);
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}>
       {!hosted && <WorkspaceToolbar label={tx(label)} commands={commands} onShown={focusTab} actions={actions} />}
       {hosted && actions !== undefined && <div data-workspace-actions className="flex items-center justify-end gap-2">{actions}</div>}
-      <WorkspaceEdges edge="top" items={topItems} style={{ '--workspace-strip-start': `${frame.strip.x}px`, '--workspace-strip-end': `${frameWidth - frame.strip.x - frame.strip.width}px` } as CSSProperties} label={m('workspaceTopEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
-      <div className={cn('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)]', !rows && 'min-h-0 flex-1')}
-        style={{ '--workspace-free-start': `${frame.free.x}px` } as CSSProperties}>
-      <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${frame.left.width}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} />
-      <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
-        <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
-          floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek }}
-          onEdit={edit => {
-            if (edit.kind === 'drop' && 'below' in edit.target) {
-              if (edit.panels[0]) moveBelow(edit.panels[0]);
-              return;
-            }
-            if (edit.kind === 'activate' && !edit.user) return;
-            if (edit.kind === 'float' && edit.panel.panelId === activePeek?.panelId) return;
-            dispatch({ type: 'engineEdit', edit });
-          }}
-          maximizedPanelId={maximizedId} onMaximizedChange={requestMaximized}
-          renderGroupActions={groupActions} mergeChartHead
-          separatorLabel={info => info.after.length === 0 ? m('workspaceSeparatorRowBottom', { before: titleOf(info.before[0]!) }) : m(info.dir === 'row' ? 'workspaceSeparatorColumns' : 'workspaceSeparatorRows', { before: titleOf(info.before[0]!), after: titleOf(info.after[0]!) })}
-          narrow={compactSpec ? false : narrow} /></WorkspaceQueryHeads>
-        {canHoldSelection && <WorkspaceSelectionDrag root={fitSlot} panels={panels} />}
-        {panelAddDrag && <>{addDrag.overlays}<p role="status" data-panel-add-status className={addDrag.status ? 'pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-md border border-border-subtle bg-surface-canvas px-2 py-1 text-sm text-text-primary' : 'sr-only'}>{addDrag.status}</p></>}
-      </div>
+      <div data-workspace-frame className={cn('flex min-w-0 flex-col', !rows && 'min-h-0 flex-1', hasTop && 'rounded-card border border-border-card')}>
+        <WorkspaceEdges edge="top" items={topItems} label={m('workspaceTopEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} />
+        {/* The dock group edges share the frame's stroke and the chip row's divider. */}
+        <div className={cn('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)]', !rows && 'min-h-0 flex-1', hasTop && '-m-px')}
+          style={{ '--workspace-free-start': `${railPx}px` } as CSSProperties}>
+          <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} />
+          <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
+            <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
+              floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek }}
+              onEdit={edit => {
+                if (edit.kind === 'drop' && 'below' in edit.target) {
+                  if (edit.panels[0]) moveBelow(edit.panels[0]);
+                  return;
+                }
+                if (edit.kind === 'activate' && !edit.user) return;
+                if (edit.kind === 'float' && edit.panel.panelId === activePeek?.panelId) return;
+                dispatch({ type: 'engineEdit', edit });
+              }}
+              maximizedPanelId={maximizedId} onMaximizedChange={requestMaximized}
+              renderGroupActions={groupActions} mergeChartHead
+              separatorLabel={info => info.after.length === 0 ? m('workspaceSeparatorRowBottom', { before: titleOf(info.before[0]!) }) : m(info.dir === 'row' ? 'workspaceSeparatorColumns' : 'workspaceSeparatorRows', { before: titleOf(info.before[0]!), after: titleOf(info.after[0]!) })}
+              narrow={compactSpec ? false : narrow} /></WorkspaceQueryHeads>
+            {canHoldSelection && <WorkspaceSelectionDrag root={fitSlot} panels={panels} />}
+            {panelAddDrag && <>{addDrag.overlays}<p role="status" data-panel-add-status className={addDrag.status ? 'pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-md border border-border-subtle bg-surface-canvas px-2 py-1 text-sm text-text-primary' : 'sr-only'}>{addDrag.status}</p></>}
+          </div>
+        </div>
       </div>
     </div>
     </AnalysisPanelAddContext.Provider>
