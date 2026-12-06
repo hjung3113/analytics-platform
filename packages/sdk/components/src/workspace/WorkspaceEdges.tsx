@@ -19,6 +19,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
 }) {
   const [focused, setFocused] = useState<string | null>(null);
   const [compact, setCompact] = useState(false);
+  const [tipId, setTipId] = useState<string | null>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLDivElement>(null);
   const hasTop = edge === 'top' && items.length > 0;
@@ -71,7 +72,10 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
       const open = peekId === item.id;
       const symbolClass = vertical ? 'size-4' : 'flex size-4 shrink-0 items-center justify-center';
       const symbol = Icon ? <Icon className={symbolClass} aria-hidden /> : <span className={vertical ? undefined : symbolClass} aria-hidden>{Array.from(item.title)[0]}</span>;
-      return <Tooltip key={item.id}>
+      const showTip = iconOnly && !open;
+      // Controlled, so an open peek's chip never holds the tooltip's state open without its content (a dangling `aria-describedby`).
+      return <Tooltip key={item.id} open={showTip && tipId === item.id}
+        onOpenChange={next => { setTipId(current => (next ? item.id : current === item.id ? null : current)); }}>
         <TooltipTrigger asChild>
           <Button type="button" variant={vertical ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
             className={vertical ? 'shrink-0' : TOP_CHIP}
@@ -81,7 +85,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
             {!iconOnly && <span className={TOP_LABEL}>{item.text}</span>}
           </Button>
         </TooltipTrigger>
-        {iconOnly && !open && <TooltipContent side={vertical ? 'right' : 'bottom'} align={vertical ? undefined : 'start'}
+        {showTip && <TooltipContent side={vertical ? 'right' : 'bottom'} align={vertical ? undefined : 'start'}
           sideOffset={vertical ? undefined : TOP_TOOLTIP_OFFSET} portal={!vertical} onEscapeKeyDown={onTooltipEscape}>
           {vertical ? item.title : item.text}
         </TooltipContent>}

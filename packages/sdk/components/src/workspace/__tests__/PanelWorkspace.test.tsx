@@ -2425,6 +2425,23 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
       rect.mockRestore();
     }
   });
+  it('does not describe the open icon-only top chip by a tooltip that is not rendered', async () => {
+    const rect = mockCompactTopChips();
+    try {
+      mountWorkspace();
+      await ready();
+      await chooseFromMenu('선택기 동작', '위로 접기');
+      const chip = edge('selector');
+      await userEvent.click(chip);
+      expect(floating('selector')).not.toBeNull();
+      act(() => chip.blur());
+      act(() => chip.focus());
+      expect(chip).toHaveFocus();
+      expect(chip).not.toHaveAttribute('aria-describedby');
+    } finally {
+      rect.mockRestore();
+    }
+  });
   it('marks the peeked top chip as pressed with the selected fill and border', async () => {
     mountWorkspace();
     await ready();
