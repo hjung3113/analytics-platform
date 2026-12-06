@@ -198,6 +198,27 @@ const zoomShape = (zoom: unknown): string | null => {
     : null)));
 };
 
+/**
+ * A component array a merge cannot match to a fresh chart: an entry that is not a plain option object (a hole or `null` keeps its
+ * slot, so a later entry lands in another slot than a fresh chart gives it, and the engine reads a class instance's own keys, which
+ * the walks above skip), or two entries whose engine ids are equal once normalised (the engine then remembers only the last slot of
+ * that model id). Such a declaration rebuilds. A plain loop, because `some` skips holes.
+ */
+function mergeBlocked(component: unknown): boolean {
+  if (component == null) return false;
+  const entries = componentEntries(component);
+  const ids = new Set<string>();
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    if (!isOptionObject(entry)) return true;
+    const id = normalizeIdName(entry.id);
+    if (id === null) continue;
+    if (ids.has(id)) return true;
+    ids.add(id);
+  }
+  return false;
+}
+
 /** Whether a replace-merge component must be emptied first so retained same-id entries cannot keep stale keys or slot order (#3644). */
 function needsFreshComponent(previous: unknown, next: unknown): boolean {
   const prevEntries = componentEntries(previous);
@@ -234,7 +255,8 @@ function zoomOmitsEnd(option: EChartsCoreOption): boolean {
  * Keep the grid and Brush models during compatible redraws so active drags survive. Replace the other components, with
  * dataZoom merging by default; any replace-merge component whose retained id changes slot or drops a key path (and
  * dataZoom when its deep keys change or live bounds would survive at omitted ends) is listed in `fresh` to be emptied first.
- * Changes to root keys, root nullish resets, zoom shape, or grid/Brush deep keys or slot identities require a full rebuild.
+ * Changes to root keys, root nullish resets, zoom shape, or grid/Brush deep keys or slot identities require a full rebuild,
+ * and so does a component array a merge cannot match to a fresh chart (`mergeBlocked`).
  * Unrecognized object or array keys also require one so components outside the replaceMerge list cannot linger.
  */
 export function setOptionMode(
@@ -243,6 +265,7 @@ export function setOptionMode(
   if (!previous) return { notMerge: true };
   // The option manager keeps its media list until a rebuild, so a merge would keep re-applying a dropped branch (#3658).
   if (previous.media != null && next.media == null) return { notMerge: true };
+  if ([...KEPT, ...COMPONENT_TYPES].some(key => key !== 'series' && (mergeBlocked(previous[key]) || mergeBlocked(next[key])))) return { notMerge: true };
   const keys = Object.keys(next);
   const shape = zoomShape(next.dataZoom);
   if (shape === null || shape !== zoomShape(previous.dataZoom)) return { notMerge: true };

@@ -229,6 +229,69 @@ describe('I1 — update equals a fresh chart through production applyOption (#36
   });
 });
 
+describe('I1b — a merge that cannot reproduce the declaration rebuilds (sparse slot, class instance, duplicate engine id) (#3644 review)', () => {
+  /** Class-declared components: the engine copies the instance's own keys, so they are components like any plain object. */
+  class AxisDeclaration {
+    type = 'value';
+    id: string;
+    declare max?: number;
+    constructor(id: string, max?: number) { this.id = id; if (max !== undefined) this.max = max; }
+  }
+  class GridDeclaration {
+    left = 40; right = 20; top = 20; bottom = 20;
+    id: string;
+    constructor(id: string) { this.id = id; }
+  }
+  const category = (id: string | number | null) => ({ ...(id === null ? {} : { id }), type: 'category', data: ['a', 'b'] });
+  const bar = (xAxisIndex = 0) => [{ id: 's', type: 'bar', xAxisIndex, data: [1, 2] }];
+
+  const cases: { name: string; first: EChartsCoreOption; next: EChartsCoreOption }[] = [
+    {
+      name: 'a sparse xAxis slot: [a,b,c] → [a,null,d] keeps the slot a series refers to (dataZoom [] on both sides)',
+      first: baseOption({ dataZoom: [], xAxis: [category('a'), category('b'), category('c')], series: bar(0) }),
+      next: baseOption({ dataZoom: [], xAxis: [category('a'), null, category('d')], series: bar(2) }),
+    },
+    {
+      name: 'a sparse grid slot: [null,{left:30}] → [null,{left:50}] keeps the grid an axis refers to (dataZoom [] on both sides)',
+      first: baseOption({
+        dataZoom: [], grid: [null, { left: 30, right: 20, top: 20, bottom: 20 }],
+        xAxis: { type: 'category', data: ['a', 'b'], gridIndex: 1 }, yAxis: { type: 'value', gridIndex: 1 },
+      }),
+      next: baseOption({
+        dataZoom: [], grid: [null, { left: 50, right: 20, top: 20, bottom: 20 }],
+        xAxis: { type: 'category', data: ['a', 'b'], gridIndex: 1 }, yAxis: { type: 'value', gridIndex: 1 },
+      }),
+    },
+    {
+      name: 'a class-declared grid replaced by another id (dataZoom [] on both sides)',
+      first: baseOption({ dataZoom: [], grid: new GridDeclaration('g') as unknown as EChartsCoreOption['grid'] }),
+      next: baseOption({ dataZoom: [], grid: new GridDeclaration('next') as unknown as EChartsCoreOption['grid'] }),
+    },
+    {
+      name: 'a class-declared xAxis keeps the same id and drops max',
+      first: baseOption({
+        dataZoom: [], xAxis: new AxisDeclaration('x', 2) as unknown as EChartsCoreOption['xAxis'],
+        yAxis: { type: 'category', data: ['a', 'b'] },
+      }),
+      next: baseOption({
+        dataZoom: [], xAxis: new AxisDeclaration('x') as unknown as EChartsCoreOption['xAxis'],
+        yAxis: { type: 'category', data: ['a', 'b'] },
+      }),
+    },
+    {
+      name: 'engine ids that collide once normalised: xAxis [1,"1"] → ["1"]',
+      first: baseOption({ dataZoom: [], xAxis: [category(1), category('1')], series: [] }),
+      next: baseOption({ dataZoom: [], xAxis: [category('1')], series: [] }),
+    },
+  ];
+
+  it.each(cases)('$name', ({ first, next }) => {
+    expect(setOptionMode(first, next)).toEqual({ notMerge: true });
+    const { updated, fresh } = applyAndCompare(first, next);
+    expect(updated.getOption()).toEqual(fresh.getOption());
+  });
+});
+
 describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid models (#3669)', () => {
   const ROWS = ['R1', 'R2', 'R3'];
   const barSeries: ChartSeries[] = [
@@ -263,8 +326,11 @@ describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid mod
       series: (opt.series as Record<string, unknown>[]).map(s => {
         const ma = s.markArea as Record<string, unknown> | undefined;
         if (!ma) return s;
-        const { label: _l, emphasis: _e, ...rest } = ma;
-        return { ...s, markArea: rest };
+        const { label, emphasis, ...rest } = ma;
+        const emptyLabel = (value: unknown) => typeof value === 'object' && value !== null && Object.keys(value).length === 0;
+        const emptyEmphasis = (value: unknown) => typeof value === 'object' && value !== null && Object.keys(value).length === 1
+          && emptyLabel((value as { label?: unknown }).label);
+        return { ...s, markArea: { ...rest, ...(emptyLabel(label) ? {} : { label }), ...(emptyEmphasis(emphasis) ? {} : { emphasis }) } };
       }),
     });
     expect(stripEmptyMarkAreaDefaults(updated.getOption())).toEqual(stripEmptyMarkAreaDefaults(fresh.getOption()));
