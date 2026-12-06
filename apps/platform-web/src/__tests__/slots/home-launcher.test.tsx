@@ -29,7 +29,7 @@ describe('app home launcher assembly (#1109)', () => {
     // Cards inside a category follow SPACES (Registry) order, not the membership array order (ADR-0102 decision 1).
     const categoryPaths = HOME_LAUNCHER_GROUPS.map(group => SPACES
       .filter(space => (group.spaces as readonly string[]).includes(space.id))
-      // #3428 implemented the Log-dev home (My validation queue), so #2535's Models fallback no longer applies.
+      // #3428 implemented the Log-dev home (My VF review queue), so #2535's Models fallback no longer applies.
       .map(space => registry.menuById(space.homeMenuId)!.path));
     localStorage.setItem('platform:lang', lang);
     const session = testSession([...registry.permissions]);
