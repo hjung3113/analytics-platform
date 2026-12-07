@@ -3,22 +3,22 @@ import { useI18n, useMenuFetch, useMenuQuery, type Lang } from '@ap/kernel';
 import type { ColumnFilter } from '@ap/contracts';
 import { modelsEndpoint, processesEndpoint, softwareVersionsEndpoint, vendorsEndpoint, type CatalogPageParams, type ModelRow, type ProcessRow, type VendorRow } from '../endpoints';
 import { isAnswered } from '@ap/contracts';
-import { commonMessages } from '../messages';
+import { catalogMessages, commonMessages } from '../messages';
 
 /** The lists the filter row chooses from: one read of up to 200 rows by name (the server's page-size cap), inactive ones included but disabled. */
 const OPTION_PARAMS: CatalogPageParams = { q: null, page: 0, pageSize: 200, sorting: [{ id: 'name', desc: false }] };
 const PICKER_PAGE = 50;
 
 export type Option = { value: string; label: string; disabled: boolean };
-type Named = { id: string; name: string; code: string; active: boolean };
-const INACTIVE_SUFFIX = { ko: ' (비활성)', en: ' (inactive)' };
+export type NamedCatalogRow = { id: string; name: string; code: string; active: boolean };
 /** `lang` defaults to Korean (the text of the tests). */
-export const toOption = (r: Named, lang: Lang = 'ko'): Option => ({ value: r.id, label: `${r.name || r.code}${r.active ? '' : INACTIVE_SUFFIX[lang]}`, disabled: !r.active });
-const toOptions = (rows: readonly Named[] | undefined, lang: Lang): Option[] => (rows ?? []).map(r => toOption(r, lang));
+export const toOption = (r: NamedCatalogRow, lang: Lang = 'ko'): Option => ({ value: r.id, label: `${r.name || r.code}${r.active ? '' : catalogMessages.inactiveOption[lang]}`, disabled: !r.active });
+const toOptions = (rows: readonly NamedCatalogRow[] | undefined, lang: Lang): Option[] => (rows ?? []).map(r => toOption(r, lang));
 
 /**
  * Reads only what the open tab needs. Writes invalidate these reads, so the options follow a save. The list is bounded (first 200 by name);
- * `filterSpecsFor` adds the values the address already chose, and `labels` remembers every name seen so those chips read as names.
+ * `filterSpecsFor` adds the values the address already chose. `labels` remembers each row's name and state by id, without
+ * language: the suffix of an inactive name is added in the language shown when the options are built (#3761).
  */
 export function useCatalogOptions(need: { vendors: boolean; processes: boolean; models: boolean }) {
   // keepPrevious not used (#1365, ADR-0114): these reads never change their params (`OPTION_PARAMS`), a tab only opens or closes their gate, and a closed gate keeps nothing.
@@ -28,8 +28,11 @@ export function useCatalogOptions(need: { vendors: boolean; processes: boolean; 
   const models = useMenuQuery(modelsEndpoint, OPTION_PARAMS, need.models);
   const rows = <T,>(q: { response: { outcome: string; data: { rows: T[] } | null } | null }): T[] | undefined => (q.response && ['ok', 'empty'].includes(q.response.outcome) ? q.response.data?.rows : undefined);
   const vendorRows = rows<VendorRow>(vendors), processRows = rows<ProcessRow>(processes), modelRows = rows<ModelRow>(models);
-  const [labels] = useState(() => new Map<string, string>());
-  const remember = useCallback((id: string, label: string) => { labels.set(id, label); }, [labels]);
+  const [labels] = useState(() => new Map<string, NamedCatalogRow>());
+  const remember = useCallback((row: NamedCatalogRow) => {
+    const { id, name, code, active } = row;
+    labels.set(id, { id, name, code, active });
+  }, [labels]);
   const reads = [{ label: commonMessages.vendor, enabled: need.vendors, query: vendors }, { label: commonMessages.process, enabled: need.processes, query: processes }, { label: commonMessages.model, enabled: need.models, query: models }];
   const failures = reads.filter(r => r.enabled && r.query.response && !['ok', 'empty'].includes(r.query.response.outcome));
   const result = useMemo(() => ({
@@ -37,21 +40,21 @@ export function useCatalogOptions(need: { vendors: boolean; processes: boolean; 
     loading: (need.vendors && !vendors.response) || (need.processes && !processes.response) || (need.models && !models.response),
   }), [vendorRows, processRows, modelRows, need.vendors, need.processes, need.models, vendors.response, processes.response, models.response, lang]);
   useEffect(() => {
-    for (const list of [result.vendors, result.processes, result.models]) for (const o of list) labels.set(o.value, o.label);
-  }, [result, labels]);
+    for (const row of [...vendorRows ?? [], ...processRows ?? [], ...modelRows ?? []]) remember(row);
+  }, [vendorRows, processRows, modelRows, remember]);
   return { ...result, labels, remember, failed: failures.map(r => r.label.ko), failures };
 }
 
 type Endpoint = typeof vendorsEndpoint | typeof processesEndpoint | typeof modelsEndpoint | typeof softwareVersionsEndpoint;
+type PickerRow = NamedCatalogRow & { versionLabel?: string };
+
 /** An SW version reads as its version label (the name is optional), not the name. */
-const toSoftwareOption = (r: Named & { versionLabel?: string }): Option => ({ value: r.id, label: `${r.versionLabel || r.code}${r.name ? ` · ${r.name}` : ''}`, disabled: !r.active });
-/**
- * A form picker over one declared read: server search (`q`) and load-more by page, so any row is reachable, not the first 200.
- * Only active rows are offered; `extraFilters` adds conditions (e.g. an SW version's `modelId`). The caller keeps its selected values visible (a `MultiCombobox` resolves them with `getLabel`).
- */
+const toSoftwareOption = (r: PickerRow): Option => ({ value: r.id, label: `${r.versionLabel || r.code}${r.name ? ` · ${r.name}` : ''}`, disabled: !r.active });
+
+/** Server search and load-more over the active rows of one endpoint. */
 export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters?: readonly ColumnFilter[]) {
   const { lang } = useI18n();
-  const { fetch } = useMenuFetch(endpoint as unknown as Parameters<typeof useMenuFetch<CatalogPageParams, { rows: Named[]; total: number }>>[0]);
+  const { fetch } = useMenuFetch(endpoint as unknown as Parameters<typeof useMenuFetch<CatalogPageParams, { rows: PickerRow[]; total: number }>>[0]);
   const fetchRef = useRef(fetch);
   useEffect(() => { fetchRef.current = fetch; });
   const filtersRef = useRef(extraFilters);
@@ -59,7 +62,7 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
   useEffect(() => { filtersRef.current = extraFilters; });
   const [search, setSearch] = useState('');
   const [nonce, setNonce] = useState(0);
-  const [state, setState] = useState({ search: '', options: [] as Option[], total: 0, page: -1, loading: false, failed: false });
+  const [state, setState] = useState({ search: '', rows: [] as PickerRow[], total: 0, page: -1, loading: false, failed: false });
   const run = useCallback(async (text: string, page: number, signal: AbortSignal) => {
     setState(s => ({ ...s, loading: true, failed: false }));
     try {
@@ -67,10 +70,15 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
       const res = await fetchRef.current(params, signal);
       if (signal.aborted) return;
       if (!isAnswered(res.outcome) || !res.data) { setState(s => ({ ...s, loading: false, failed: true })); return; }
-      const next = res.data.rows.map(endpoint === softwareVersionsEndpoint ? toSoftwareOption : (r: Named) => toOption(r, lang));
-      setState(s => page > 0 && s.search !== text ? s : ({ search: text, options: page === 0 ? next : [...s.options, ...next.filter(o => !s.options.some(x => x.value === o.value))], total: res.data!.total, page, loading: false, failed: false }));
+      const { rows, total } = res.data;
+      setState(s => {
+        if (page > 0 && s.search !== text) return s;
+        const existing = new Set(s.rows.map(r => r.id));
+        const next = page === 0 ? rows : [...s.rows, ...rows.filter(r => !existing.has(r.id))];
+        return { search: text, rows: next, total, page, loading: false, failed: false };
+      });
     } catch { if (!signal.aborted) setState(s => ({ ...s, loading: false, failed: true })); }
-  }, [endpoint, lang]);
+  }, []);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!enabled) return;
@@ -79,7 +87,7 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
     controller.current = next;
     void run(search, 0, next.signal);
     return () => next.abort();
-  }, [enabled, search, nonce, run, filterKey]);
+  }, [enabled, endpoint, search, nonce, run, filterKey]);
   const loadMore = () => {
     if (state.loading || state.search !== search) return;
     const next = new AbortController();
@@ -87,5 +95,6 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
     void run(search, state.page + 1, next.signal);
   };
   const hasMore = state.search === search && (state.page + 1) * PICKER_PAGE < state.total;
-  return { options: state.options, search, setSearch, loading: state.loading, failed: state.failed, hasMore, loadMore, retry: () => setNonce(n => n + 1) };
+  const options = useMemo(() => endpoint === softwareVersionsEndpoint ? state.rows.map(toSoftwareOption) : toOptions(state.rows, lang), [endpoint, state.rows, lang]);
+  return { options, rows: state.rows, search, setSearch, loading: state.loading, failed: state.failed, hasMore, loadMore, retry: () => setNonce(n => n + 1) };
 }

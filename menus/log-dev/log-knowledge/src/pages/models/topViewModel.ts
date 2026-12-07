@@ -1,7 +1,7 @@
 import type { FieldError, Text } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import type { ModelTopViewData } from '../../endpoints';
-import { catalogMessages, modelsMessages } from '../../messages';
+import { commonMessages, modelsMessages } from '../../messages';
 
 /** `sha256:<64 hex>` → the first 8 hex digits, enough to tell two Revisions apart in a line. */
 export const shortRevision = (revision: string): string => revision.replace(/^sha256:/, '').slice(0, 8);
@@ -14,14 +14,14 @@ type Resolved = NonNullable<ModelTopViewData['resolved']>;
 export const appliedLine = (resolved: Resolved): string =>
   `적용: ${startLabel(resolved.fromSoftwareVersion)} · Layout ${resolved.layoutId} · Revision ${shortRevision(resolved.revision)}`;
 
-const FIELD_TEXT: Record<string, Text> = catalogMessages.linkFieldErrors;
+const FIELD_TEXT: Record<string, Text> = modelsMessages.linkFieldErrors;
 /** Server field errors of link by form field (`revision`, `fromSoftwareId`); anything else lands on `form`. */
 export function linkFieldErrors(errors: readonly FieldError[], lang: Lang = 'ko'): Record<string, string> {
   const out: Record<string, string> = {};
   for (const error of errors) {
     const head = error.path[0] ?? '';
     const key = head === 'revision' || head === 'fromSoftwareId' ? head : 'form';
-    out[key] ??= (FIELD_TEXT[`${head}:${error.code}`] ?? catalogMessages.checkInputPeriod)[lang];
+    out[key] ??= (FIELD_TEXT[`${head}:${error.code}`] ?? commonMessages.invalid)[lang];
   }
   return out;
 }

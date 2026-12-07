@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type RefObject } from 'react';
+import { cloneElement, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { encodeFilterParams, type ActionResult, type ActionSpec, type ApiResponse, type PageResult, isAnswered } from '@ap/contracts';
 import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-  Button, Callout, Combobox, FieldLabel, Input, MultiCombobox, StatusBadge, useImeEnterGuard, useValidatedSubmit,
+  Button, Callout, Combobox, type DirtyConfirmationProps, FieldLabel, Input, MultiCombobox, StatusBadge, useImeEnterGuard, useValidatedSubmit,
 } from '@ap/ui';
 import {
   modelCreate, modelSetActive, modelUpdate, modelsEndpoint, processCreate, processSetActive, processUpdate, processesEndpoint, softwareCreate, softwareSetActive, softwareUpdate,
   softwareVersionsEndpoint, vendorCreate, vendorSetActive, vendorUpdate, vendorsEndpoint, type CatalogPageParams, type CatalogSummary, type ModelRow, type SoftwareRow,
 } from '../endpoints';
 import { ACTIVE_ONLY, failureText, fieldErrorText, impactText, mapFieldErrors, type Banner, type CatalogKind, type CatalogRow } from './catalogModel';
-import { catalogMessages as c, commonMessages as k, TAB_LABEL_TEXT } from '../messages';
-import { useOptionPicker, type Option } from './useCatalogOptions';
+import { catalogMessages as c, commonMessages as k, PARENT_LABEL_TEXT, TAB_LABEL_TEXT } from '../messages';
+import { toOption, useOptionPicker, type NamedCatalogRow, type Option } from './useCatalogOptions';
 import { useCloseGuard, type GuardedLeave } from './items/ItemFormParts';
 import { withFieldsSummary } from './fieldRejection';
 
@@ -76,25 +76,35 @@ function Field({ id, label, error, hint, required, children }: { id: string; lab
 type PickerProps = { id: string; invalid: boolean; describedBy: string | undefined };
 /** 설비사 / 모델 chooser of a new row: server search over the declared read, the chosen one kept visible while the text changes. */
 function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: PickerProps & { kind: 'model' | 'software'; value: string; onChange: (value: string) => void }) {
-  const { tx } = useI18n();
-  const label = tx(kind === 'model' ? k.vendor : k.model);
+  const { tx, lang } = useI18n();
+  const label = tx(PARENT_LABEL_TEXT[kind]);
   const picker = useOptionPicker(kind === 'model' ? vendorsEndpoint : modelsEndpoint);
-  const [picked, setPicked] = useState<Option | null>(null);
-  return <Combobox id={id} options={picker.options} getLabel={id => picked?.value === id ? picked.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
-    onChange={next => { setPicked(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
+  const [picked, setPicked] = useState<NamedCatalogRow | undefined>();
+  return <Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
+    onChange={next => { setPicked(picker.rows.find(row => row.id === next)); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.loading ? tx(k.loading) : picker.failed ? tx(c.loadFailed) : tx(c.noResults)}
     aria-invalid={invalid} aria-describedby={describedBy} />;
 }
 
 /** 공정 chooser: server search and load-more; chips of chosen processes keep their names while the list changes. */
 function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: PickerProps & { values: string[]; onChange: (values: string[]) => void; known: ReadonlyMap<string, string> }) {
-  const { tx } = useI18n();
+  const { tx, lang } = useI18n();
   const picker = useOptionPicker(processesEndpoint);
-  const [names, setNames] = useState(() => new Map(known));
-  useEffect(() => { setNames(prev => { let next = prev; for (const o of picker.options) if (prev.get(o.value) !== o.label) { if (next === prev) next = new Map(prev); next.set(o.value, o.label); } return next; }); }, [picker.options]);
-  const options = [...picker.options, ...values.filter(v => !picker.options.some(o => o.value === v)).map(v => ({ value: v, label: names.get(v) ?? v, disabled: false }))];
+  const [seen, setSeen] = useState(() => new Map<string, NamedCatalogRow>());
+  useEffect(() => {
+    setSeen(prev => {
+      const next = new Map(prev);
+      for (const row of picker.rows) next.set(row.id, row);
+      return next;
+    });
+  }, [picker.rows]);
+  const rememberedOption = (id: string): Option => {
+    const row = seen.get(id);
+    return row ? toOption(row, lang) : { value: id, label: known.get(id) ?? id, disabled: false };
+  };
+  const options = [...picker.options, ...values.filter(v => !picker.options.some(o => o.value === v)).map(rememberedOption)];
   const process = tx(k.process);
-  return <MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => names.get(value) ?? value}
+  return <MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => rememberedOption(value).label}
     search={picker.search} onSearchChange={picker.setSearch} loading={picker.loading} error={picker.failed ? tx(c.processLoadFailed) : undefined} onRetry={picker.retry}
     hasMore={picker.hasMore} onLoadMore={picker.loadMore}
     listboxLabel={tx(k.list(process))} emptyText={tx(c.noResults)} loadingText={tx(k.loading)} retryLabel={tx(k.retry)} placeholder={tx(k.select(process))} searchPlaceholder={tx(k.searchIn(process))}
@@ -165,10 +175,11 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
     setFailures(n => n + 1);
     if (res.outcome === 'conflict') { setBanner({ kind: 'conflict' }); return; }
     // The banner line is the one announcement; a rejection mapped only onto fields reads the summary there.
-    const { form: formError, ...fields } = res.outcome === 'invalid' ? withFieldsSummary(mapFieldErrors(res.fieldErrors, actions.fields, lang), [], lang) : {};
-    // Rejected fields show on their inputs and the first one takes focus (#2574 variant d).
-    check.setServerErrors(fields);
-    setBanner({ kind: 'failed', text: formError ?? failureText(res.outcome, lang), ...(res.retry ? { retry: () => { const retry = res.retry; if (retry) void retry().then(next => settle(next, onOk)).catch(() => undefined); } } : {}) });
+    const fieldErrors = res.outcome === 'invalid' ? res.fieldErrors : [];
+    const { form: _formError, ...fields } = mapFieldErrors(fieldErrors, actions.fields);
+    // The validator owns error focus and clearing. The copy is resolved with the current language at render.
+    check.setServerErrors(Object.fromEntries(Object.keys(fields).map(field => [field, 'server'])));
+    setBanner({ kind: 'failed', outcome: res.outcome, fieldErrors, ...(res.retry ? { retry: () => { const retry = res.retry; if (retry) void retry().then(next => settle(next, onOk)).catch(() => undefined); } } : {}) });
   }
   const input = (): Record<string, unknown> => {
     const base = kind === 'software' ? { versionLabel: values['versionLabel'], name: values['name'] } : { code: values['code'], name: values['name'] };
@@ -187,10 +198,10 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
     ...(kind === 'software' ? [] : ['name']),
   ];
   const check = useValidatedSubmit<Record<string, string>>({
-    validate: v => Object.fromEntries(required.filter(field => !(v[field] ?? '').trim()).map(field => [field, fieldErrorText('required', field, lang)])),
+    validate: v => Object.fromEntries(required.filter(field => !(v[field] ?? '').trim()).map(field => [field, 'required'])),
     onValid: () => save(),
   });
-  const errors = check.errors;
+  const rejection = banner?.kind === 'failed' ? withFieldsSummary(mapFieldErrors(banner.fieldErrors, actions.fields, lang), [], lang) : {};
   const save = () => {
     const run = row ? update.run(input(), { expectedVersion: row.version }) : create.run(input());
     void run.then(res => settle(res, data => {
@@ -204,10 +215,15 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
     void setActive.run({ id: row.id, active }, { expectedVersion: row.version }).then(res => settle(res, () => { toast(active ? tx(c.reactivated) : tx(c.deactivated)); onReload(); })).catch(() => undefined);
   };
 
-  const err = (field: string) => errors[field];
+  const err = (field: string) => {
+    const error = check.errors[field];
+    if (error === 'server') return rejection[field];
+    if (error === 'required') return fieldErrorText(error, field, lang);
+    return undefined;
+  };
   // The error while there is one, else the field's hint (Field renders one or the other).
   const describedBy = (field: string, hint = false) => (err(field) ? `${uid}-${field}-error` : hint ? `${uid}-${field}-hint` : undefined);
-  const parentLabel = tx(kind === 'model' ? k.vendor : k.model);
+  const parentLabel = tx(PARENT_LABEL_TEXT[kind === 'software' ? 'software' : 'model']);
   const processLabel = tx(k.process);
   const knownProcesses = new Map((model?.processes ?? []).map(p => [p.id, p.name] as const));
   return <form className="flex min-h-full flex-col gap-4" noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onSubmit={event => { if (busy) { event.preventDefault(); return; } check.handleSubmit(values)(event); }}>
@@ -219,19 +235,19 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
     {banner?.kind === 'conflict' && <Callout tone="amber" title={tx(k.changedFirst)} action={<Button type="button" size="sm" variant="secondary" onClick={() => { setBanner(null); check.setServerErrors({}); onReload(); }}>{tx(c.reload)}</Button>}>
       <span key={failures} role="alert">{tx(c.reloadLosesInput)}</span>
     </Callout>}
-    {banner?.kind === 'failed' && <Callout tone="red" title={tx(c.couldNotSave)} action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>{tx(k.retry)}</Button> : undefined}><span key={failures} role="alert">{banner.text}</span></Callout>}
+    {banner?.kind === 'failed' && <Callout tone="red" title={tx(c.couldNotSave)} action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>{tx(k.retry)}</Button> : undefined}><span key={failures} role="alert">{rejection['form'] ?? failureText(banner.outcome, lang)}</span></Callout>}
     {(kind === 'model' || kind === 'software') && <Field id={`${uid}-${parentField}`} label={parentLabel} required error={err(parentField)}
-      hint={isNew ? undefined : tx(c.parentFixedHint(kind, kind === 'model' ? k.vendor : k.model))}>
+      hint={isNew ? undefined : tx(c.parentFixedHint(kind, PARENT_LABEL_TEXT[kind]))}>
       {isNew
         ? <ParentPicker kind={kind} id={`${uid}-${parentField}`} value={values[parentField] ?? ''} onChange={value => set(parentField, value)} invalid={err(parentField) !== undefined} describedBy={describedBy(parentField)} />
         : <p className="text-sm" id={`${uid}-${parentField}`}>{kind === 'model' ? model?.vendorName : options.models.find(o => o.value === values[parentField])?.label ?? values[parentField]}</p>}
     </Field>}
     <div className="grid grid-cols-2 gap-3">
-      <Field id={`${uid}-${codeField}`} label={tx(kind === 'software' ? c.versionLabel : codeRequired ? c.code : c.codeOptional)} required={codeRequired} error={err(codeField)}
+      <Field id={`${uid}-${codeField}`} label={tx(kind === 'software' ? c.versionLabel : codeRequired ? k.code : c.codeOptional)} required={codeRequired} error={err(codeField)}
         {...(codeRequired ? {} : { hint: tx(c.codeDerived) })}>
         <Input id={`${uid}-${codeField}`} value={values[codeField]} onChange={e => set(codeField, e.target.value)} aria-invalid={err(codeField) !== undefined} aria-describedby={describedBy(codeField, !codeRequired)} />
       </Field>
-      <Field id={`${uid}-name`} label={tx(kind === 'software' ? c.nameOptional : c.name)} required={kind !== 'software'} error={err('name')}>
+      <Field id={`${uid}-name`} label={tx(kind === 'software' ? c.nameOptional : k.name)} required={kind !== 'software'} error={err('name')}>
         <Input id={`${uid}-name`} value={values['name']} onChange={e => set('name', e.target.value)} aria-invalid={err('name') !== undefined} aria-describedby={describedBy('name')} />
       </Field>
     </div>
@@ -275,7 +291,13 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
   const closeNow = useEffectEvent(() => setPage({ focus: null }));
   useEffect(() => { if (released) closeNow(); }, [released]);
   useEffect(() => { setReleased(false); }, [focus]);
-  const guard = useCloseGuard(() => setReleased(true));
+  const release = () => setReleased(true);
+  const guard = useCloseGuard(release);
+  const requestClose = () => guard.leave({
+    run: release, title: tx(c.closeTitle), message: tx(c.closeMessage), confirmLabel: tx(k.close),
+  });
+  // The shared item guard owns the discard lifecycle. Catalog supplies its cancel label for all three leave paths.
+  const closeDialog = cloneElement<DirtyConfirmationProps>(guard.dialog, { cancelLabel: tx(c.keepEditing) });
   useEffect(() => { leaveRef.current = guard.leave; return () => { leaveRef.current = null; }; }, [leaveRef, guard.leave]);
   // The SW 버전 tab unmounts the 정보 form, so switching away from it asks like closing (#1542).
   const changeTab = (next: string) => {
@@ -287,15 +309,15 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
     guard.leave({ run: () => setTab(next), title: tx(c.switchTabTitle), message: tx(c.switchTabMessage), confirmLabel: tx(c.switchTabConfirm) });
   };
   const row = lookup.state === 'ready' ? lookup.row : null;
-  const body = lookup.state === 'loading' ? <p className="text-sm text-text-muted">{tx(c.rowLoading)}</p>
+  const body = lookup.state === 'loading' ? <p className="text-sm text-text-muted">{tx(k.loading)}</p>
     : lookup.state === 'missing' ? <p role="alert" className="text-sm">{tx(c.rowMissing)}</p>
     : lookup.state === 'error' ? <p role="alert" className="text-sm">{tx(c.rowLoadFailed)} <Button size="sm" variant="secondary" onClick={reload}>{tx(k.retry)}</Button></p>
-    : <CatalogForm key={`${focus}:${row?.version ?? 'new'}`} kind={kind} row={row} options={options} onWritten={onWritten} onReload={reload} onClose={guard.request} markDirty={guard.markDirty} released={released} />;
+    : <CatalogForm key={`${focus}:${row?.version ?? 'new'}`} kind={kind} row={row} options={options} onWritten={onWritten} onReload={reload} onClose={requestClose} markDirty={guard.markDirty} released={released} />;
   const tabs = kind === 'model' && row
-    ? [{ id: 'info', label: tx(c.info), content: body }, { id: 'software', label: tx(k.swVersion), content: <ModelSoftware modelId={row.id} /> }]
-    : [{ id: 'info', label: tx(c.info), content: body }];
+    ? [{ id: 'info', label: tx(k.info), content: body }, { id: 'software', label: tx(k.swVersion), content: <ModelSoftware modelId={row.id} /> }]
+    : [{ id: 'info', label: tx(k.info), content: body }];
   return <><DetailDrawer key={focus} id={row?.code} title={focus === NO_ROW ? tx(c.add(tx(TAB_LABEL_TEXT[kind]))) : row?.name ?? tx(TAB_LABEL_TEXT[kind])}
-    subtitle={tx(c.subtitle)} copyPage={focus === NO_ROW ? null : undefined} onClose={guard.request} tab={tabs.some(t => t.id === tab) ? tab : 'info'} onTabChange={changeTab} tabs={tabs} />
-    {guard.dialog}
+    subtitle={tx(c.subtitle)} copyPage={focus === NO_ROW ? null : undefined} onClose={requestClose} tab={tabs.some(t => t.id === tab) ? tab : 'info'} onTabChange={changeTab} tabs={tabs} />
+    {closeDialog}
   </>;
 }

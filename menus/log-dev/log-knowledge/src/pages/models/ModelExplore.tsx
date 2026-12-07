@@ -11,7 +11,13 @@ import { useCatalogOptions } from '../useCatalogOptions';
 import { DEFAULT_SORT, instantText, splitProcesses, statusText } from './modelPresentation';
 import { commonMessages, commonMessages as k, modelsMessages as m } from '../../messages';
 
-const FIELD_NAME = { active: commonMessages.status, vendorId: commonMessages.vendor, processes: commonMessages.process } as const;
+// The English labels need room for the sort/filter controls at the initial table widths (#3761).
+const COLUMN_WIDTHS = {
+  ko: { code: 100, software: 100, items: 88, status: 100 },
+  en: { code: 142, software: 144, items: 148, status: 142 },
+} as const;
+
+const FIELD_NAME = { active: m.activeFilter, vendorId: commonMessages.vendor, processes: commonMessages.process } as const;
 
 function ProcessBadges({ processes }: { processes: ExploreModelRow['processes'] }) {
   const { tx } = useI18n();
@@ -31,12 +37,12 @@ function ProcessBadges({ processes }: { processes: ExploreModelRow['processes'] 
 export default function ModelExplore() {
   const { pageParam, pageParams, setPage, linkTo, navigate, can } = usePlatform();
   const { tx, lang } = useI18n();
-  const fieldName = useMemo(() => ({ active: tx(k.status), vendorId: tx(k.vendor), processes: tx(k.process) }), [tx]);
+  const fieldName = useMemo(() => ({ active: tx(FIELD_NAME.active), vendorId: tx(FIELD_NAME.vendorId), processes: tx(FIELD_NAME.processes) }), [tx]);
   const q = pageParam('q') ?? '';
   const pages = useMenuFetch(exploreModelsEndpoint as unknown as Parameters<typeof useMenuFetch<CatalogPageParams, GroupedPageResult<ExploreModelRow>>>[0]);
   const options = useCatalogOptions({ vendors: true, processes: true, models: false });
   const chosenKey = pageParams('filter').join('\n');
-  const specs = useMemo(() => filterSpecsFor('model', options, chosenIds(chosenKey === '' ? [] : chosenKey.split('\n')), options.labels, { active: fieldName.active, inactive: tx(commonMessages.inactive) }), [options, chosenKey, fieldName.active, tx]);
+  const specs = useMemo(() => filterSpecsFor('model', options, chosenIds(chosenKey === '' ? [] : chosenKey.split('\n')), options.labels, lang), [options, chosenKey, lang]);
   const urlFilters = useMemo(() => ({ key: 'filter', specs, labels: fieldName }), [specs, fieldName]);
   const { urlState, invalid, sentences, recoverKeys, cause } = useTableUrlState(MODEL_SORT_IDS, { filters: urlFilters });
 
@@ -56,14 +62,14 @@ export default function ModelExplore() {
   const search = <SearchInput placeholder={tx(m.searchPlaceholder)} value={draft.text} onValueChange={text => setDraft({ applied: q, text })} onCommit={commit} />;
 
   const columns = useMemo<PlatformColumn<ExploreModelRow>[]>(() => [
-    { id: 'code', header: tx(m.code), size: 100, cell: r => <PlatformLink className="t-mono text-accent-primary hover:underline" href={linkTo('log-knowledge-model', { params: { modelId: r.id }, returnTo: true })}>{r.code}</PlatformLink> },
+    { id: 'code', header: tx(m.code), size: COLUMN_WIDTHS[lang].code, cell: r => <PlatformLink className="t-mono text-accent-primary hover:underline" href={linkTo('log-knowledge-model', { params: { modelId: r.id }, returnTo: true })}>{r.code}</PlatformLink> },
     { id: 'name', header: tx(m.name), size: 134 },
     { id: 'vendorName', header: tx(k.vendor), size: 124 },
     { id: 'processNames', header: tx(k.process), size: 148, sortable: false, exportValue: r => r.processes.map(p => p.name).join(', '), cell: r => <ProcessBadges processes={r.processes} /> },
-    { id: 'softwareCount', header: tx(m.activeSw), size: 100, align: 'right', exportValue: r => r.softwareCount,
+    { id: 'softwareCount', header: tx(m.activeSw), size: COLUMN_WIDTHS[lang].software, align: 'right', exportValue: r => r.softwareCount,
       cell: r => (r.softwareCount === 0 ? <span className="font-semibold text-text-warning-label">{tx(m.activeSwZero)}</span> : <span className="tabular">{r.softwareCount}</span>) },
-    { id: 'modelItemCount', header: tx(m.commonItemsShort), size: 88, align: 'right', sortable: false, exportValue: r => r.modelItemCount, cell: r => <span className="tabular">{r.modelItemCount}</span> },
-    { id: 'active', header: tx(k.status), size: 100, filter: specs.active, filterPinned: 1, filterLabel: fieldName.active, exportValue: r => statusText(r.active, lang),
+    { id: 'modelItemCount', header: tx(m.commonItemsShort), size: COLUMN_WIDTHS[lang].items, align: 'right', sortable: false, exportValue: r => r.modelItemCount, cell: r => <span className="tabular">{r.modelItemCount}</span> },
+    { id: 'active', header: tx(k.status), size: COLUMN_WIDTHS[lang].status, filter: specs.active, filterPinned: 1, filterLabel: fieldName.active, exportValue: r => statusText(r.active, lang),
       cell: r => <StatusBadge tone={r.active ? 'success' : 'neutral'}>{statusText(r.active, lang)}</StatusBadge> },
     { id: 'updatedAt', header: tx(m.lastChanged), size: 176, cell: r => <span className="tabular">{instantText(r.updatedAt)}</span> },
   ], [specs, linkTo, tx, lang, fieldName.active]);

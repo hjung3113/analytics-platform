@@ -10,7 +10,7 @@ import {
 } from '../endpoints';
 import { childLink, chosenIds, isRowMuted, softwareSummary, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
 import { catalogMessages as c, commonMessages as k, TAB_LABEL_TEXT } from '../messages';
-import type { Option } from './useCatalogOptions';
+import { toOption, type NamedCatalogRow, type Option } from './useCatalogOptions';
 
 /**
  * «수정일» is a date-only column of a server instant: the date part of the Kernel list notation (`YYYY-MM-DD HH:mm`, viewer zone,
@@ -29,18 +29,20 @@ const NOUN: Record<CatalogKind, Text> = TAB_LABEL_TEXT;
  * (first 200 by name), so the values the address already chose are always added to it (named from `labels`, else by id).
  */
 export function filterSpecsFor(
-  kind: CatalogKind, options: { vendors: Option[]; processes: Option[]; models: Option[] }, chosen: Record<string, string[]> = {}, labels?: ReadonlyMap<string, string>,
-  /** Text of the two 상태 options; defaults to Korean (the wire declaration and the tests). */
-  status: { active: string; inactive: string } = { active: k.active.ko, inactive: k.inactive.ko },
+  kind: CatalogKind, options: { vendors: Option[]; processes: Option[]; models: Option[] }, chosen: Record<string, string[]> = {}, labels?: ReadonlyMap<string, string | NamedCatalogRow>, lang: Lang = 'ko',
 ): Record<string, ColumnFilterSpec> {
   // Every catalog spec's `active` is the enum `activeSpec`; its two option labels are shown in the filter row, so they follow the language.
   const active = SPECS[kind].active as Extract<ColumnFilterSpec, { kind: 'enum' }>;
-  const specs: Record<string, ColumnFilterSpec> = { ...SPECS[kind], active: { ...active, options: active.options.map(o => ({ ...o, label: o.value === 'true' ? status.active : status.inactive })) } };
+  const specs: Record<string, ColumnFilterSpec> = { ...SPECS[kind], active: { ...active, options: active.options.map(o => ({ ...o, label: o.value === 'true' ? k.active[lang] : k.inactive[lang] })) } };
   const withOptions = (id: string, list: Option[]) => {
     const spec = specs[id];
     if (!spec) return;
     const known = new Set(list.map(o => o.value));
-    const extra = [...new Set(chosen[id] ?? [])].filter(v => !known.has(v)).map(v => ({ value: v, label: labels?.get(v) ?? v }));
+    const extra = [...new Set(chosen[id] ?? [])].filter(v => !known.has(v)).map(value => {
+      const row = labels?.get(value);
+      if (typeof row === 'string' || row === undefined) return { value, label: row ?? value };
+      return { value, label: toOption(row, lang).label };
+    });
     specs[id] = { ...spec, options: [...list.map(({ value, label }) => ({ value, label })), ...extra] } as ColumnFilterSpec;
   };
   withOptions('vendorId', options.vendors); withOptions('processes', options.processes); withOptions('modelId', options.models);
@@ -59,8 +61,8 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
   rowsRef: RefObject<Map<string, CatalogRow>>;
   options: { vendors: Option[]; processes: Option[]; models: Option[] };
   /** Names seen so far by id, for chosen filter values the bounded option list lacks. */
-  labels: ReadonlyMap<string, string>;
-  remember: (id: string, label: string) => void;
+  labels: ReadonlyMap<string, NamedCatalogRow>;
+  remember: (row: NamedCatalogRow) => void;
   /** Kept-page key for the table (#2380): the screen changes it after a write so every tab reads again. */
   cacheKey?: string;
 }) {
@@ -73,7 +75,7 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
   const endpoint = ENDPOINTS[kind] as unknown as Parameters<typeof useMenuFetch<CatalogPageParams, GroupedPageResult<CatalogRow>>>[0];
   const pages = useMenuFetch(endpoint);
   const chosenKey = pageParams('filter').join('\n');
-  const specs = useMemo(() => filterSpecsFor(kind, options, chosenIds(chosenKey === '' ? [] : chosenKey.split('\n')), labels, { active: tx(k.active), inactive: tx(k.inactive) }), [kind, options, chosenKey, labels, tx]);
+  const specs = useMemo(() => filterSpecsFor(kind, options, chosenIds(chosenKey === '' ? [] : chosenKey.split('\n')), labels, lang), [kind, options, chosenKey, labels, lang]);
   const urlFilters = useMemo(() => ({ key: 'filter', specs, labels: fieldName }), [specs, fieldName]);
   const { urlState, invalid, sentences, recoverKeys, cause } = useTableUrlState(SORT_IDS[kind], { filters: urlFilters });
   const [draft, setDraft] = useState<{ applied: string; text: string }>({ applied: q, text: q });
@@ -83,7 +85,7 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
   const search = onImport ? <div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1">{searchInput}</div><Button type="button" size="sm" variant="secondary" onClick={onImport}>{tx(c.import)}</Button></div> : searchInput;
 
   const columns = useMemo<PlatformColumn<CatalogRow>[]>(() => {
-    const open = (row: CatalogRow) => { remember(row.id, row.name || row.code); setPage(tabPatch(childLink(row, kind))); };
+    const open = (row: CatalogRow) => { remember(row); setPage(tabPatch(childLink(row, kind))); };
     const code: PlatformColumn<CatalogRow> = { id: 'code', header: tx(kind === 'software' ? c.version : k.code), size: 112, cell: r => <span className="t-mono">{r.code}</span> };
     const status: PlatformColumn<CatalogRow> = {
       id: 'active', header: tx(k.status), size: 116, filter: specs.active, filterPinned: 1, exportValue: r => statusText(r.active),

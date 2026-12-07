@@ -17,7 +17,7 @@ export function SearchRows({ items, lag }: { items: KnowledgeSearchItem[]; lag: 
       title={<span className="inline-flex max-w-full items-center gap-2"><PlatformLink href={href} className="truncate hover:underline">{item.title}</PlatformLink><OwnerChip owner={owner} /></span>}
       badges={<><PlatformLink href={href} className="t-mono text-accent-primary hover:underline">KI-{item.itemNo}</PlatformLink><TypeBadge code={item.typeCode} /><StateBadges item={item} /></>}>
       <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">{(item.reasons.length > 0 || item.expectedOnly) && <span>{tx(s.matchReasons)}</span>}
-        {item.reasons.map(reason => <StatusBadge key={reason} tone={reason === 'expected_same_direction' ? 'warning' : 'neutral'}>{tx(REASON[reason] ?? { ko: reason, en: reason })}</StatusBadge>)}
+        {item.reasons.map(reason => <StatusBadge key={reason} tone={reason === 'expected_same_direction' ? 'warning' : 'neutral'}>{tx(REASON[reason])}</StatusBadge>)}
         {item.expectedOnly && !item.reasons.includes('expected_same_direction') && <StatusBadge tone="warning">{tx(s.expected)}</StatusBadge>}
         {lag && <StatusBadge tone="warning">{tx(s.indexLag)}</StatusBadge>}
         {item.relatedCount > 0 && <PlatformLink href={href} className="text-accent-primary hover:underline">{tx(s.relatedItems(item.relatedCount))}</PlatformLink>}

@@ -1,3 +1,4 @@
+import type { FieldError } from '@ap/contracts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatListTime, PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { QueryView } from '@ap/components';
@@ -11,6 +12,8 @@ import { EmptyNote } from './ProfileParts';
 import { commonMessages as k, modelsMessages as m } from '../../messages';
 import { START_DEFAULT, linkFieldErrors, shortRevision, startLabel } from './topViewModel';
 import { withFieldsSummary } from '../fieldRejection';
+
+type LinkRejection = { kind: 'conflict' | 'failed' } | { kind: 'invalid'; fields: readonly FieldError[]; hideRevision?: boolean };
 
 const STUDIO_MENU_ID = 'eqv-studio';
 const revisionKey = (r: { layoutId: string; revision: string }) => `${r.layoutId}|${r.revision}`;
@@ -45,7 +48,7 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
   const link = useMenuAction(linkTopView);
   const [pick, setPick] = useState('');
   const [start, setStart] = useState(START_DEFAULT);
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const [rejection, setRejection] = useState<LinkRejection | null>(null);
   const uid = useId();
   const rows = options.response?.outcome === 'ok' ? (options.response.data?.rows ?? []) : [];
   // An untouched picker must not submit: look the pick up by identity, never index with an empty string.
@@ -55,7 +58,11 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
     validate: values => (rowOf(values.pick) ? {} : { pick: tx(m.pickRevision) }),
     onValid: values => { const row = rowOf(values.pick); if (row) send(row); },
   });
-  const errors: Record<string, string | undefined> = { ...serverErrors, revision: pickCheck.errors.pick ?? serverErrors['revision'] };
+  let errors: Record<string, string | undefined> = {};
+  if (rejection?.kind === 'invalid') errors = withFieldsSummary(linkFieldErrors(rejection.fields, lang), [], lang);
+  else if (rejection) errors = { form: tx(rejection.kind === 'conflict' ? m.topViewConflict : m.saveFailedPeriod) };
+  if (rejection?.kind === 'invalid' && rejection.hideRevision) delete errors['revision'];
+  if (pickCheck.errors.pick) errors['revision'] = tx(m.pickRevision);
   // Field errors are their pickers' descriptions, not live alerts: `errorId` ties each one to its trigger.
   const errorId = (field: string) => (errors[field] ? `${uid}-${field}-error` : undefined);
   // Three states of the Revision list, told apart: still loading, failed (retry), or loaded (possibly empty).
@@ -65,20 +72,20 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
   const send = (row: (typeof rows)[number]) => {
     void link.run({ modelId, fromSoftwareId, layoutId: row.layoutId, revision: row.revision }, { expectedVersion: existing ? existing.version : '0' }).then(res => {
       if (res.outcome === 'ok') { toast(tx(m.topViewLinked)); onDone(); onClose(); return; }
-      if (res.outcome === 'conflict') { onDone(); setServerErrors({ form: tx(m.topViewConflict) }); return; }
+      if (res.outcome === 'conflict') { onDone(); setRejection({ kind: 'conflict' }); return; }
       // A rejection mapped onto a picker is announced once, by the form line.
-      if (res.outcome === 'invalid') { setServerErrors(withFieldsSummary(linkFieldErrors(res.fieldErrors, lang), [], lang)); return; }
-      setServerErrors({ form: tx(m.saveFailedPeriod) });
+      if (res.outcome === 'invalid') { setRejection({ kind: 'invalid', fields: res.fieldErrors }); return; }
+      setRejection({ kind: 'failed' });
     }).catch(() => undefined);
   };
   return <Dialog open onOpenChange={open => { if (!open && !link.pending) onClose(); }}>
     <DialogContent closeLabel={tx(k.close)}>
       <DialogHeader><DialogTitle>{tx(m.topViewLinkTitle)}</DialogTitle><DialogDescription className="break-keep">{tx(m.topViewLinkHelp)}</DialogDescription></DialogHeader>
       {/* Each submit clears the last answer first, so a repeated identical rejection mounts its alert again. */}
-      <form noValidate className="contents" onSubmit={event => { if (link.pending) { event.preventDefault(); return; } setServerErrors({}); pickCheck.handleSubmit({ pick })(event); }}>
+      <form noValidate className="contents" onSubmit={event => { if (link.pending) { event.preventDefault(); return; } setRejection(null); pickCheck.handleSubmit({ pick })(event); }}>
       <div className="grid gap-4 break-keep">
         <div className="grid gap-1.5"><FieldLabel htmlFor="topview-revision">Revision</FieldLabel>
-          <Select value={pick} onValueChange={value => { setPick(value); pickCheck.clearError('pick'); setServerErrors(({ revision: _drop, ...rest }) => rest); }}><SelectTrigger id="topview-revision" appearance="field" aria-invalid={errors['revision'] !== undefined} aria-describedby={errorId('revision')}><SelectValue placeholder={tx(m.pickPublished)} /></SelectTrigger>
+          <Select value={pick} onValueChange={value => { setPick(value); pickCheck.clearError('pick'); setRejection(prev => prev?.kind === 'invalid' ? { ...prev, hideRevision: true } : prev); }}><SelectTrigger id="topview-revision" appearance="field" aria-invalid={errors['revision'] !== undefined} aria-describedby={errorId('revision')}><SelectValue placeholder={tx(m.pickPublished)} /></SelectTrigger>
             <SelectContent>{rows.map(r => <SelectItem key={revisionKey(r)} value={revisionKey(r)}><span className="t-mono">{r.layoutId}</span>{' · '}<span className="t-mono">{shortRevision(r.revision)}</span>{` · ${formatListTime(r.publishedAt)}`}</SelectItem>)}</SelectContent></Select>
           {optionsState === 'loading' && <p role="status" className="text-xs text-text-muted">{tx(m.revisionLoading)}</p>}
           {optionsState === 'ready' && rows.length === 0 && <p className="text-xs text-text-muted">{tx(m.noRevision)}</p>}

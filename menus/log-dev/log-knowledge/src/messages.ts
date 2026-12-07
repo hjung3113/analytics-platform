@@ -2,6 +2,8 @@
 import type { Text } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import type { CatalogKind } from './pages/catalogModel';
+import type { SearchReason } from './endpoints';
+import type { Axis } from './pages/items/itemModel';
 
 type Count = (count: number) => Text;
 
@@ -16,10 +18,12 @@ export const commonMessages = {
   save: { ko: '저장', en: 'Save' },
   saving: { ko: '저장 중…', en: 'Saving…' },
   close: { ko: '닫기', en: 'Close' },
+  invalid: { ko: '입력을 확인해 주세요.', en: 'Check the input.' },
+  info: { ko: '정보', en: 'Info' },
   active: { ko: '활성', en: 'Active' },
   inactive: { ko: '비활성', en: 'Inactive' },
   unclassified: { ko: '미분류', en: 'Unclassified' },
-  vendor: { ko: '설비사', en: 'Vendor' },
+  vendor: { ko: '설비사', en: 'Maker' },
   process: { ko: '공정', en: 'Process' },
   model: { ko: '모델', en: 'Model' },
   swVersion: { ko: 'SW 버전', en: 'SW version' },
@@ -49,7 +53,7 @@ export const searchMessages = {
   recentItems: { ko: '최근 본 기술 Item', en: 'Recently viewed technical Items' },
   frequentModels: { ko: '자주 보는 모델', en: 'Frequently viewed models' },
   resultsTitle: (hasMore: boolean): Text => ({ ko: `검색 결과${hasMore ? ' · 더 있음' : ''}`, en: `Search results${hasMore ? ' · more available' : ''}` }),
-  description: { ko: '발행된 기술 Item을 모델·SW에 걸쳐 찾고, 일치한 이유와 Event 순서를 확인합니다.', en: 'Search published technical Items across models and software, with match reasons and Event order.' },
+  description: { ko: '발행된 기술 Item을 모델·SW에 걸쳐 찾고, 일치한 이유와 Event 순서를 확인합니다.', en: 'Search released technical Items across models and software, with match reasons and Event order.' },
   indexing: (percent: number): Text => ({ ko: `색인 중 ${percent}%`, en: `Indexing ${percent}%` }),
   indexNote: { ko: '검색 결과를 계속 보여 드립니다. 아직 반영되지 않은 Item이 있을 수 있습니다.', en: 'Results remain available. Some Items may not be indexed yet.' },
   queryLabel: { ko: '통합 검색어', en: 'Knowledge search query' },
@@ -62,7 +66,7 @@ export const searchMessages = {
     expected_same_direction: { ko: '같은 방향 · 명세상 기대', en: 'Same direction · expected by specification' },
     exact_token: { ko: 'Event 키 일치', en: 'Exact Event key' }, concept_mapping: { ko: '개념 매핑으로 일치', en: 'Concept mapping match' },
     approved_alias: { ko: '승인된 별칭 일치', en: 'Approved alias match' }, text: { ko: '본문 일치', en: 'Text match' },
-  } as Record<string, Text>,
+  } satisfies Record<SearchReason, Text>,
   queryTooLong: { ko: '검색어는 200자 이하로 입력하세요.', en: 'Use a query of at most 200 characters.' },
   suggestions: { ko: '검색 제안', en: 'Search suggestions' },
   suggestion: (text: string): Text => ({ ko: `${text} 검색`, en: `Search ${text}` }),
@@ -77,7 +81,7 @@ export const searchMessages = {
   includeOpposite: { ko: '반대 방향도 보기', en: 'Include opposite direction' },
   searching: { ko: '검색 중…', en: 'Searching…' },
   noMatch: { ko: '일치하는 기술 Item을 찾지 못했습니다', en: 'No matching technical Items' },
-  noMatchBody: { ko: '방금 발행한 Item은 잠시 뒤 검색됩니다', en: 'Recently published Items will appear shortly' },
+  noMatchBody: { ko: '방금 발행한 Item은 잠시 뒤 검색됩니다', en: 'Recently released Items will appear shortly' },
   opposite: { ko: '반대 방향', en: 'Opposite direction' },
   oppositeNote: { ko: '검색한 방향과 반대인 기록입니다. 같은 방향 결과와 구분해 확인하세요.', en: 'These records have the reverse order of your search.' },
   noOpposite: { ko: '반대 방향 기록이 없습니다', en: 'No opposite-direction records' },
@@ -93,15 +97,23 @@ export const searchMessages = {
   loadMore: { ko: '더 보기', en: 'Load more' },
 } as const;
 
+export const eventKeyPickerMessages = {
+  search: { ko: 'Event 키 입력', en: 'Enter an Event key' },
+  placeholder: { ko: 'MODULE/EVENT 키 선택·입력', en: 'Select or enter a MODULE/EVENT key' },
+  list: { ko: 'Event 키', en: 'Event keys' },
+  empty: { ko: 'Event 키를 입력하세요', en: 'Enter an Event key' },
+} as const;
+
 /** Model browser (`/log/knowledge/models`) and model profile (`/models/:modelId`). */
 export const modelsMessages = {
-  browserDescription: { ko: '설비 모델을 설비사·공정으로 좁혀 찾고, 모델 공통 프로파일을 엽니다.', en: 'Narrow equipment models by vendor and process, then open a model profile.' },
+  browserDescription: { ko: '설비 모델을 설비사·공정으로 좁혀 찾고, 모델 공통 프로파일을 엽니다.', en: 'Narrow equipment models by maker and process, then open a model profile.' },
   registerModel: { ko: '모델 등록', en: 'New model' },
   list: { ko: '모델 목록', en: 'Model list' },
   openProfile: (code: string): Text => ({ ko: `${code} 프로파일 열기`, en: `Open ${code} profile` }),
   open: { ko: '열기', en: 'Open' },
   searchPlaceholder: { ko: '모델 코드·이름 검색', en: 'Search model code or name' },
   code: { ko: '모델 코드', en: 'Model code' },
+  activeFilter: { ko: commonMessages.active.ko, en: commonMessages.status.en },
   name: { ko: '모델명', en: 'Model name' },
   activeSw: { ko: '활성 SW', en: 'Active SW' },
   activeSwZero: { ko: '활성 SW 0', en: 'Active SW 0' },
@@ -161,6 +173,22 @@ export const modelsMessages = {
   revisionUnreadable: { ko: '연결된 Revision을 읽을 수 없습니다', en: 'The linked Revision cannot be read' },
   unlinked: { ko: '미연결', en: 'Not linked' },
   noTopView: { ko: '연결된 Top View가 없습니다', en: 'No Top View is linked' },
+  /** Server field errors of the Top View link. */
+  linkFieldErrors: {
+    'modelId:not_found': { ko: '이 모델을 찾을 수 없습니다.', en: 'Model not found.' },
+    'fromSoftwareId:software_not_of_model': { ko: '선택한 모델의 SW 버전 필요', en: 'Pick an SW version of this model' },
+    'revision:revision_not_found': { ko: '게시된 Revision을 찾을 수 없거나 해시가 맞지 않습니다.', en: 'The published Revision was not found, or its hash does not match.' },
+  } as Record<string, Text>,
+} as const;
+
+/** The badges of technical Items on the search, item and model screens; the Korean is what `items/itemModel.ts` names, an unknown code reads as the code. */
+export const itemBadgeMessages = {
+  axis: { publication: { ko: '발행', en: 'Publication' }, verification: { ko: '기술 검증', en: 'Verification' }, processing: { ko: '처리', en: 'Processing' } } satisfies Record<Axis, Text>,
+  publication: { published: { ko: '발행됨', en: 'Released' }, archived: { ko: '보관됨', en: 'Archived' } },
+  verification: { not_checked: { ko: '미확인', en: 'Not checked' }, observed: { ko: '관찰됨', en: 'Observed' }, verified: { ko: '검증됨', en: 'Verified' }, disputed: { ko: '이견 있음', en: 'Disputed' } },
+  processing: { open: { ko: '열림', en: 'Open' }, under_investigation: { ko: '조사 중', en: 'Under investigation' }, resolved: { ko: '해결됨', en: 'Resolved' } },
+  type: { anomaly: { ko: '이상 사례', en: 'Anomaly' }, needs_check: { ko: '확인 필요', en: 'Needs check' }, behavior_note: { ko: '동작 설명', en: 'Behavior note' }, guideline: { ko: '작업 기준', en: 'Guideline' } },
+  ownerKind: { model: commonMessages.model, software: { ko: 'SW', en: 'SW' } },
 } as const;
 
 /** The nouns of the catalog tabs; also the field names that hold a row of one. */
@@ -176,21 +204,20 @@ export const catalogMessages = {
   keyFocus: { ko: '열린 항목', en: 'Open row' },
   tabList: { ko: '카탈로그 종류', en: 'Catalog kinds' },
   filterOptionsOf: (label: string): Text => ({ ko: `${label} 필터 후보`, en: `${label} filter options` }),
-  description: { ko: '설비사·공정·모델·SW 버전 기준 목록을 관리합니다. 비활성화해도 기존 연결은 그대로 남습니다.', en: 'Manage the reference lists of vendors, processes, models and SW versions. Deactivating a row keeps its existing links.' },
+  description: { ko: '설비사·공정·모델·SW 버전 기준 목록을 관리합니다. 비활성화해도 기존 연결은 그대로 남습니다.', en: 'Manage the reference lists of makers, processes, models and SW versions. Deactivating a row keeps its existing links.' },
   add: (label: string): Text => ({ ko: `${label} 추가`, en: `Add ${lowerFirst(label)}` }),
   import: { ko: '가져오기', en: 'Import' },
   importTitle: { ko: '작성 중인 내용이 사라집니다. 가져오기로 갈까요?', en: 'Your unsaved input will be lost. Go to import?' },
   importMessage: { ko: '가져오기로 가면 입력한 내용을 되찾을 수 없습니다.', en: 'If you go to import, you cannot recover what you typed.' },
   importConfirm: { ko: '가져오기로 이동', en: 'Go to import' },
-  fieldName: { active: { ko: '상태', en: 'Status' }, vendorId: { ko: '설비사', en: 'Vendor' }, processes: { ko: '공정', en: 'Process' }, modelId: { ko: '모델', en: 'Model' } } as Record<string, Text>,
+  fieldName: { active: commonMessages.status, vendorId: commonMessages.vendor, processes: commonMessages.process, modelId: commonMessages.model } as Record<string, Text>,
   searchPlaceholder: (noun: string): Text => ({ ko: `${noun} 코드·이름 검색`, en: `Search ${lowerFirst(noun)} code or name` }),
   /** The versions after the latest one, in the model tab's SW version cell. */
   others: (count: number): Text => ({ ko: `외 ${count}`, en: `+${count}` }),
-  exportInactive: { ko: '비활성', en: 'Inactive' },
   modified: { ko: '수정일', en: 'Modified' },
   modelCount: { ko: '모델 수', en: 'Models' },
   viewModelsOf: (name: string): Text => ({ ko: `${name} 모델 보기`, en: `View models of ${name}` }),
-  viewSwOf: (name: string, count: number): Text => ({ ko: `${name} SW 버전 ${count}개 보기`, en: `View ${count} SW versions of ${name}` }),
+  viewSwOf: (name: string, count: number): Text => ({ ko: `${name} SW 버전 ${count}개 보기`, en: `View ${count} SW ${count === 1 ? 'version' : 'versions'} of ${name}` }),
   edit: { ko: '수정', en: 'Edit' },
   editCode: (code: string): Text => ({ ko: `${code} 수정`, en: `Edit ${code}` }),
   inactiveOption: { ko: ' (비활성)', en: ' (inactive)' },
@@ -218,21 +245,21 @@ export const catalogMessages = {
   couldNotSave: { ko: '저장하지 못했습니다', en: 'Could not save' },
   parentFixedHint: (kind: 'model' | 'software', label: Text): Text => ({ ko: `등록 후에는 ${label.ko}${kind === 'model' ? '를' : '을'} 바꿀 수 없습니다`, en: `${label.en} cannot be changed after saving` }),
   versionLabel: { ko: '버전 표기', en: 'Version label' },
-  code: { ko: '코드', en: 'Code' },
   codeOptional: { ko: '코드 (선택)', en: 'Code (optional)' },
   codeDerived: { ko: '비우면 이름으로 정해집니다', en: 'Left empty, it is derived from the name' },
-  name: { ko: '이름', en: 'Name' },
   nameOptional: { ko: '이름 (선택)', en: 'Name (optional)' },
   processHint: { ko: '고르지 않으면 미분류입니다', en: 'Left empty, the model is unclassified' },
   deactivate: { ko: '비활성화', en: 'Deactivate' },
   deactivateTitle: (code: string): Text => ({ ko: `${code}을(를) 비활성화할까요?`, en: `Deactivate ${code}?` }),
-  deactivateKept: { ko: '비활성화 후 하위 항목 유지 · 언제든 재활성화 가능', en: 'Child rows are kept and can be reactivated any time' },
-  info: { ko: '정보', en: 'Info' },
-  rowLoading: { ko: '불러오는 중…', en: 'Loading…' },
+  deactivateKept: { ko: '비활성화 후 하위 항목 유지 · 언제든 재활성화 가능', en: 'Child rows are kept. You can reactivate this row at any time.' },
   rowMissing: { ko: '항목을 찾을 수 없습니다. 삭제되었거나 주소가 틀렸습니다.', en: 'Row not found. It was deleted, or the address is wrong.' },
   rowLoadFailed: { ko: '항목을 불러오지 못했습니다.', en: 'Could not load the row.' },
   subtitle: { ko: '카탈로그 관리', en: 'Catalog' },
   switchTabTitle: { ko: '작성 중인 내용이 사라집니다. 탭을 바꿀까요?', en: 'Your unsaved input will be lost. Switch tabs?' },
+  /** The drawer's close guard with unsaved input; its other questions (tab switch, import) share `keepEditing`. */
+  closeTitle: { ko: '작성 중인 내용이 사라집니다. 닫을까요?', en: 'Your unsaved input will be lost. Close?' },
+  closeMessage: { ko: '닫으면 입력한 내용을 되찾을 수 없습니다.', en: 'If you close, you cannot recover what you typed.' },
+  keepEditing: { ko: '계속 작성', en: 'Keep editing' },
   switchTabMessage: { ko: '탭을 바꾸면 입력한 내용을 되찾을 수 없습니다.', en: 'If you switch tabs, you cannot recover what you typed.' },
   switchTabConfirm: { ko: '바꾸기', en: 'Switch' },
   /** Field errors of one input (`*` is every field without a text of its own). */
@@ -249,7 +276,7 @@ export const catalogMessages = {
   } as Record<string, Record<string, Text>>,
   checkInput: (code: string): Text => ({ ko: `입력을 확인해 주세요 (${code})`, en: `Check the input (${code})` }),
   impact: {
-    vendor: ((n: number) => ({ ko: `이 설비사의 활성 모델 ${n}개가 있습니다. 모델은 바뀌지 않고 그대로 남습니다.`, en: `This vendor has ${n} active ${n === 1 ? 'model' : 'models'}. The models do not change and stay as they are.` })) satisfies Count,
+    vendor: ((n: number) => ({ ko: `이 설비사의 활성 모델 ${n}개가 있습니다. 모델은 바뀌지 않고 그대로 남습니다.`, en: `This maker has ${n} active ${n === 1 ? 'model' : 'models'}. The models do not change and stay as they are.` })) satisfies Count,
     process: ((n: number) => ({ ko: `이 공정에 연결된 활성 모델 ${n}개가 있습니다. 모델은 바뀌지 않고 그대로 남습니다.`, en: `This process has ${n} linked active ${n === 1 ? 'model' : 'models'}. The models do not change and stay as they are.` })) satisfies Count,
     model: ((n: number) => ({ ko: `이 모델의 활성 SW 버전 ${n}개가 있습니다. SW 버전은 바뀌지 않고 그대로 남습니다.`, en: `This model has ${n} active SW ${n === 1 ? 'version' : 'versions'}. The SW versions do not change and stay as they are.` })) satisfies Count,
     software: (): Text => ({ ko: '이 SW 버전은 하위 항목이 없습니다.', en: 'This SW version has no child rows.' }),
@@ -257,14 +284,7 @@ export const catalogMessages = {
   softwareSummary: (label: string, others: number): Text => ({ ko: `${label} 외 ${others}`, en: `${label} +${others}` }),
   forbidden: { ko: '이 작업을 할 권한이 없습니다.', en: 'You have no permission for this action.' },
   notFound: { ko: '항목을 찾을 수 없습니다. 삭제되었거나 주소가 틀렸습니다.', en: 'Row not found. It was deleted, or the address is wrong.' },
-  invalid: { ko: '입력을 확인해 주세요.', en: 'Check the input.' },
+  invalid: commonMessages.invalid,
   couldNotSaveRetry: { ko: '저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요.', en: 'Could not save. Try again in a moment.' },
   serverFieldsSummary: { ko: '표시된 칸을 확인해 주세요.', en: 'Check the marked fields.' },
-  /** Server field errors of the Top View link. */
-  linkFieldErrors: {
-    'modelId:not_found': { ko: '이 모델을 찾을 수 없습니다.', en: 'Model not found.' },
-    'fromSoftwareId:software_not_of_model': { ko: '선택한 모델의 SW 버전 필요', en: 'Pick an SW version of this model' },
-    'revision:revision_not_found': { ko: '게시된 Revision을 찾을 수 없거나 해시가 맞지 않습니다.', en: 'The published Revision was not found, or its hash does not match.' },
-  } as Record<string, Text>,
-  checkInputPeriod: { ko: '입력을 확인해 주세요.', en: 'Check the input.' },
 } as const;

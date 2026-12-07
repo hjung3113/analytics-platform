@@ -83,7 +83,7 @@ export function softwareSummary(row: ModelRow, lang: Lang = 'ko'): string {
   return row.softwareCount > 1 ? catalogMessages.softwareSummary(row.latestSoftwareLabel, row.softwareCount - 1)[lang] : row.latestSoftwareLabel;
 }
 
-export type Banner = { kind: 'conflict' } | { kind: 'failed'; text: string; retry?: () => void };
+export type Banner = { kind: 'conflict' } | { kind: 'failed'; outcome: string; fieldErrors: readonly FieldError[]; retry?: () => void };
 /** Text of the banner for a write that did not succeed and has no field errors to show. */
 export function failureText(outcome: string, lang: Lang = 'ko'): string {
   if (outcome === 'forbidden') return catalogMessages.forbidden[lang];
