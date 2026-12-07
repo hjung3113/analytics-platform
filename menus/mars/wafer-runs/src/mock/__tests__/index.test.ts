@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NO_FEATURES, contextCapabilities, groupId, type ApiResponse, type MenuMeta } from '@ap/contracts';
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
-import { equipmentRows, moduleRows, waferRunsActionsMock, waferRunsMock, waferRunsWriteSamples } from './index';
-import { PERMISSION, WAFER_RUNS_CONTEXT, WAFER_RUNS_MAX_ROWS, type EquipmentRuns, type ModuleRuns } from '../endpoints';
+import { equipmentRows, moduleRows, waferRunsActionsMock, waferRunsMock, waferRunsWriteSamples } from '../index';
+import { PERMISSION, WAFER_RUNS_CONTEXT, WAFER_RUNS_MAX_ROWS, type EquipmentRuns, type ModuleRuns } from '../../endpoints';
 
 /**
  * Minimal inline MenuMeta mirroring the 'wafer-run-count' manifest in '../index.ts'

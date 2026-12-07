@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { menuPermission, spaceId, type SpaceDef } from '@ap/contracts';
 import { createRegistry, type GroupDef } from '@ap/kernel';
-import { manifests } from './index';
-import { waferRuns } from './endpoints';
+import { manifests } from '../index';
+import { waferRuns } from '../endpoints';
 
 describe('manifest', () => {
   it('is the only menu of its group and passes createRegistry', () => {
