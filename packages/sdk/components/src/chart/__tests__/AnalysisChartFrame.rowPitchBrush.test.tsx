@@ -62,6 +62,8 @@ const pointer = (chart: ECharts, type: 'mousedown' | 'mousemove' | 'mouseup', x:
 const gridLeftOf = (chart: ECharts) => ((chart.getOption().grid as { left: number }[])[0]!).left;
 
 afterEach(() => {
+  // Restore spies first so a throwing cleanup cannot leave the canvas stub for later tests.
+  vi.restoreAllMocks();
   cleanup();
   setChartTextMeasurer(undefined);
 });
@@ -134,8 +136,8 @@ describe('AnalysisChartFrame rowPitch Brush drag survives web font arrival (#366
         areas: [expect.objectContaining({ coordRange: [0, 2] })],
       }));
     } finally {
-      cleanup();
       canvasContext.mockRestore();
+      cleanup();
       if (originalFonts) Object.defineProperty(document, 'fonts', originalFonts);
       else Reflect.deleteProperty(document, 'fonts');
       setChartTextMeasurer(undefined);
