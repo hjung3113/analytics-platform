@@ -5,8 +5,10 @@ import {
   PlatformLink,
   usePlatform,
   useI18n,
+  useMessages,
   useProtectedCursorList,
   useTimeNotation,
+  type Lang,
   type PageProps,
 } from '@ap/kernel';
 import {
@@ -19,7 +21,7 @@ import {
   SelectValue,
   StatusBadge,
 } from '@ap/ui';
-import { copy } from '../copy';
+import { APPLY_STATE_KEY, messages, ORDER_OPTION_KEY, PERIOD_OPTION_KEY } from '../copy';
 import {
   vfDefects,
   VF_DEFECTS_ORDERS,
@@ -54,11 +56,12 @@ const applyBadgeMeta: Record<VfApplyState, { tone: 'success' | 'warning' | 'neut
 };
 
 function ApplyBadge({ state }: { state: VfApplyState }) {
+  const m = useMessages(messages);
   const { tone, Icon } = applyBadgeMeta[state];
   return (
     <StatusBadge tone={tone}>
       <Icon className="size-3" aria-hidden />
-      {copy.applyState[state]}
+      {m(APPLY_STATE_KEY[state])}
     </StatusBadge>
   );
 }
@@ -96,12 +99,23 @@ const EMPTY_RESPONSE: VfDefectsResponse = {
   reconfirm: { rows: [], total: 0, nextCursor: null, closedTotal: 0 },
 };
 
+const DEFECT_SIZE: Record<Lang, { item: number; reason: number; applied: number; actor: number; issue: number }> = {
+  ko: { item: 108, reason: 224, applied: 112, actor: 96, issue: 100 },
+  en: { item: 152, reason: 166, applied: 168, actor: 118, issue: 124 },
+};
+
+const RECONFIRM_SIZE: Record<Lang, { item: number; status: number; reason: number; applied: number; actor: number; at: number }> = {
+  ko: { item: 108, status: 100, reason: 212, applied: 112, actor: 96, at: 142 },
+  en: { item: 152, status: 134, reason: 130, applied: 168, actor: 148, at: 148 },
+};
+
 const rowId = (row: Pick<VfQueueRowBase, 'requestId' | 'itemId'>) => `${row.requestId}:${row.itemId}`;
 
 export default function DefectsPage(_props: PageProps) {
   const { resolveLink } = usePlatform();
-  const { tx } = useI18n();
-  const title = tx(copy.title);
+  const { lang } = useI18n();
+  const m = useMessages(messages);
+  const title = m('title');
   const [filters, setFilters] = useState(initialFilters);
   const list = useProtectedCursorList(vfDefects, {
     stacks: STACKS,
@@ -141,7 +155,7 @@ export default function DefectsPage(_props: PageProps) {
   const defectColumns = useMemo<PlatformColumn<VfDefectRow>[]>(() => [
     {
       id: 'round',
-      header: copy.round,
+      header: m('round'),
       size: 164,
       sortable: false,
       cell: row => (
@@ -152,63 +166,63 @@ export default function DefectsPage(_props: PageProps) {
     },
     {
       id: 'item',
-      header: copy.item,
-      size: 108,
+      header: m('item'),
+      size: DEFECT_SIZE[lang].item,
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', copy.openItem(row.itemId))}
+          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', m('openItem', { itemId: row.itemId }))}
         </span>
       ),
     },
     {
       id: 'reason',
-      header: copy.reason,
-      size: 224,
+      header: m('reason'),
+      size: DEFECT_SIZE[lang].reason,
       sortable: false,
       cellKind: 'longText',
     },
     {
       id: 'sw',
-      header: copy.software,
+      header: m('software'),
       size: 68,
       sortable: false,
-      cell: row => row.softwareLabel ?? copy.noneValue,
+      cell: row => row.softwareLabel ?? m('noneValue'),
     },
     {
       id: 'applied',
-      header: copy.applied,
-      size: 112,
+      header: m('applied'),
+      size: DEFECT_SIZE[lang].applied,
       sortable: false,
       cell: row => <ApplyBadge state={row.applyState} />,
     },
     {
       id: 'actor',
-      header: copy.confirmedBy,
-      size: 96,
+      header: m('confirmedBy'),
+      size: DEFECT_SIZE[lang].actor,
       sortable: false,
-      cell: row => row.confirmation.actor.displayName || copy.unknownActor,
+      cell: row => row.confirmation.actor.displayName || m('unknownActor'),
     },
     {
       id: 'at',
-      header: copy.confirmedAt,
+      header: m('confirmedAt'),
       size: 142,
       sortable: false,
       cell: row => <DefectTime at={row.confirmation.recordedAt} />,
     },
     {
       id: 'issue',
-      header: copy.issue,
-      size: 100,
+      header: m('issue'),
+      size: DEFECT_SIZE[lang].issue,
       sortable: false,
-      cell: row => row.validationIssueId ? roundLink(row, copy.viewIssue, 'issue') : copy.noneValue,
+      cell: row => row.validationIssueId ? roundLink(row, m('viewIssue'), 'issue') : m('noneValue'),
     },
-  ], [roundLink]);
+  ], [roundLink, m, lang]);
 
   const reconfirmColumns = useMemo<PlatformColumn<VfReconfirmRow>[]>(() => [
     {
       id: 'round',
-      header: copy.round,
+      header: m('round'),
       size: 164,
       sortable: false,
       cell: row => (
@@ -219,81 +233,81 @@ export default function DefectsPage(_props: PageProps) {
     },
     {
       id: 'item',
-      header: copy.item,
-      size: 108,
+      header: m('item'),
+      size: RECONFIRM_SIZE[lang].item,
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', copy.openItem(row.itemId))}
+          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', m('openItem', { itemId: row.itemId }))}
         </span>
       ),
     },
     {
       id: 'status',
-      header: copy.reconfirmStatus,
-      size: 100,
+      header: m('reconfirmStatus'),
+      size: RECONFIRM_SIZE[lang].status,
       sortable: false,
       cell: row => (
         <StatusBadge tone={row.roundClosed ? 'neutral' : 'warning'}>
-          {row.roundClosed ? copy.reconfirmReadOnly : copy.reconfirmPending}
+          {row.roundClosed ? m('reconfirmReadOnly') : m('reconfirmPending')}
         </StatusBadge>
       ),
     },
     {
       id: 'reason',
-      header: copy.reason,
-      size: 212,
+      header: m('reason'),
+      size: RECONFIRM_SIZE[lang].reason,
       sortable: false,
       cellKind: 'longText',
     },
     {
       id: 'sw',
-      header: copy.software,
+      header: m('software'),
       size: 68,
       sortable: false,
-      cell: row => row.softwareLabel ?? copy.noneValue,
+      cell: row => row.softwareLabel ?? m('noneValue'),
     },
     {
       id: 'applied',
-      header: copy.applied,
-      size: 112,
+      header: m('applied'),
+      size: RECONFIRM_SIZE[lang].applied,
       sortable: false,
       cell: row => <ApplyBadge state={row.applyState} />,
     },
     {
       id: 'actor',
-      header: copy.previousConfirmedBy,
-      size: 96,
+      header: m('previousConfirmedBy'),
+      size: RECONFIRM_SIZE[lang].actor,
       sortable: false,
-      cell: row => row.previousDecision.actor.displayName || copy.unknownActor,
+      cell: row => row.previousDecision.actor.displayName || m('unknownActor'),
     },
     {
       id: 'at',
-      header: copy.previousConfirmedAt,
-      size: 142,
+      header: m('previousConfirmedAt'),
+      size: RECONFIRM_SIZE[lang].at,
       sortable: false,
       cell: row => <DefectTime at={row.previousDecision.recordedAt} />,
     },
-  ], [roundLink]);
+  ], [roundLink, m, lang]);
 
   const periodOptions = useMemo(
-    () => VF_DEFECTS_PERIODS.map((id): [string, string] => [id, copy.periodOption[id]]),
-    [],
+    () => VF_DEFECTS_PERIODS.map((id): [string, string] => [id, m(PERIOD_OPTION_KEY[id])]),
+    [m],
   );
   const orderOptions = useMemo(
-    () => VF_DEFECTS_ORDERS.map((id): [string, string] => [id, copy.orderOption[id]]),
-    [],
+    () => VF_DEFECTS_ORDERS.map((id): [string, string] => [id, m(ORDER_OPTION_KEY[id])]),
+    [m],
   );
 
   function renderContent() {
-    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{copy.loading}</p>;
+    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{m('loading')}</p>;
     if (list.status === 'error') {
       return (
         <Callout
           size="compact"
           tone="red"
-          title={copy.loadError}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{copy.retry}</Button>}
+          title={m('loadError')}
+          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{m('retry')}</Button>}
         >
           {null}
         </Callout>
@@ -303,9 +317,9 @@ export default function DefectsPage(_props: PageProps) {
     const { data } = list;
     const selectedAbsent = filters.modelId !== null && !data.modelCounts.some(m => m.modelId === filters.modelId);
     const modelOptions: [string, string][] = [
-      ['all', copy.allModels],
-      ...(filters.modelId !== null && selectedAbsent ? [[filters.modelId, copy.selectedModelEmpty] as [string, string]] : []),
-      ...data.modelCounts.map((m): [string, string] => [m.modelId, copy.modelOption(m.modelCode, m.count)]),
+      ['all', m('allModels')],
+      ...(filters.modelId !== null && selectedAbsent ? [[filters.modelId, m('selectedModelEmpty')] as [string, string]] : []),
+      ...data.modelCounts.map((entry): [string, string] => [entry.modelId, m('modelOption', { code: entry.modelCode, count: entry.count })]),
     ];
     const handleModelChange = (value: string) => {
       setFilters({ ...filters, modelId: value === 'all' ? null : value });
@@ -321,15 +335,15 @@ export default function DefectsPage(_props: PageProps) {
 
     const controls = (
       <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={title}>
-        <ToolbarSelect label={copy.model} value={filters.modelId ?? 'all'} options={modelOptions} onChange={handleModelChange} />
-        <ToolbarSelect label={copy.period} value={filters.period} options={periodOptions} onChange={handlePeriodChange} />
-        <ToolbarSelect label={copy.sort} value={filters.order} options={orderOptions} onChange={handleOrderChange} />
+        <ToolbarSelect label={m('model')} value={filters.modelId ?? 'all'} options={modelOptions} onChange={handleModelChange} />
+        <ToolbarSelect label={m('period')} value={filters.period} options={periodOptions} onChange={handlePeriodChange} />
+        <ToolbarSelect label={m('sort')} value={filters.order} options={orderOptions} onChange={handleOrderChange} />
         {data.reconfirm.total > 0 ? (
           <span className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
-            {copy.reconfirmHeading(data.reconfirm.total)}
+            {m('reconfirmHeading', { total: data.reconfirm.total })}
             {data.reconfirm.rows.map(row => (
               <span key={rowId(row)}>
-                {roundLink(row, row.itemId, 'item', copy.openItem(row.itemId))}
+                {roundLink(row, row.itemId, 'item', m('openItem', { itemId: row.itemId }))}
               </span>
             ))}
           </span>
@@ -338,7 +352,7 @@ export default function DefectsPage(_props: PageProps) {
     );
 
     if (data.total === 0 && data.reconfirm.total === 0 && !filtered) {
-      return <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={copy.emptyDefects} />;
+      return <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('emptyDefects')} />;
     }
 
     return (
@@ -348,10 +362,10 @@ export default function DefectsPage(_props: PageProps) {
             {controls}
             <StateMessage
               icon={<Inbox className="size-4" aria-hidden />}
-              title={copy.emptyDefects}
+              title={m('emptyDefects')}
               action={filtered ? (
                 <Button type="button" variant="secondary" size="toolbar" onClick={() => setFilters({ ...filters, modelId: null, period: 'all' })}>
-                  {copy.resetFilters}
+                  {m('resetFilters')}
                 </Button>
               ) : undefined}
             />
@@ -369,7 +383,7 @@ export default function DefectsPage(_props: PageProps) {
               filterKey={JSON.stringify([filters.modelId, filters.period, filters.order, cursor ?? null])}
               preferenceKey="log-defects"
               externalPagination={{
-                summary: copy.pageSummary(data.total, list.page.defects),
+                summary: m('pageSummary', { total: data.total, page: list.page.defects }),
                 controls: (
                   <div className="flex items-center justify-end gap-2 text-xs">
                     <Button
@@ -379,7 +393,7 @@ export default function DefectsPage(_props: PageProps) {
                       disabled={!cursor}
                       onClick={() => list.prev('defects')}
                     >
-                      {copy.previous}
+                      {m('previous')}
                     </Button>
                     <Button
                       type="button"
@@ -388,7 +402,7 @@ export default function DefectsPage(_props: PageProps) {
                       disabled={!data.nextCursor}
                       onClick={() => { if (data.nextCursor) list.next('defects', data.nextCursor); }}
                     >
-                      {copy.next}
+                      {m('next')}
                     </Button>
                   </div>
                 ),
@@ -400,30 +414,30 @@ export default function DefectsPage(_props: PageProps) {
         {data.reconfirm.total > 0 ? (
           <section
             className="grid min-w-0 grid-cols-1 gap-2"
-            aria-label={copy.reconfirmHeading(data.reconfirm.total)}
+            aria-label={m('reconfirmHeading', { total: data.reconfirm.total })}
             data-testid="vf-defects-reconfirm"
           >
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-text-primary">
-                {copy.reconfirmHeading(data.reconfirm.total)}
+                {m('reconfirmHeading', { total: data.reconfirm.total })}
               </h2>
               {data.reconfirm.closedTotal > 0 ? (
                 <span className="text-xs text-text-secondary">
-                  {copy.reconfirmClosedCount(data.reconfirm.closedTotal)}
+                  {m('reconfirmClosedCount', { closedTotal: data.reconfirm.closedTotal })}
                 </span>
               ) : null}
             </div>
             <PlatformDataTable
-              title={copy.reconfirmHeading(data.reconfirm.total)}
+              title={m('reconfirmHeading', { total: data.reconfirm.total })}
               hideTitle
-              ariaLabel={copy.reconfirmHeading(data.reconfirm.total)}
+              ariaLabel={m('reconfirmHeading', { total: data.reconfirm.total })}
               getRowId={rowId}
               rows={data.reconfirm.rows}
               columns={reconfirmColumns}
               filterKey={JSON.stringify([filters.modelId, filters.period, filters.order, reconfirmCursor ?? null])}
               preferenceKey="log-defects-reconfirm"
               externalPagination={{
-                summary: copy.pageSummary(data.reconfirm.total, list.page.reconfirm),
+                summary: m('pageSummary', { total: data.reconfirm.total, page: list.page.reconfirm }),
                 controls: (
                   <div className="flex items-center justify-end gap-2 text-xs">
                     <Button
@@ -433,7 +447,7 @@ export default function DefectsPage(_props: PageProps) {
                       disabled={!reconfirmCursor}
                       onClick={() => list.prev('reconfirm')}
                     >
-                      {copy.previous}
+                      {m('previous')}
                     </Button>
                     <Button
                       type="button"
@@ -444,7 +458,7 @@ export default function DefectsPage(_props: PageProps) {
                         if (data.reconfirm.nextCursor) list.next('reconfirm', data.reconfirm.nextCursor);
                       }}
                     >
-                      {copy.next}
+                      {m('next')}
                     </Button>
                   </div>
                 ),
@@ -457,19 +471,19 @@ export default function DefectsPage(_props: PageProps) {
   }
 
   return (
-    <PlatformPage title={title} description={copy.scope} layout="flow">
+    <PlatformPage title={title} description={m('scope')} layout="flow">
       {list.status === 'denied' ? (
         <Callout
           size="compact"
           tone="red"
-          title={copy.denied}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{copy.retry}</Button>}
+          title={m('denied')}
+          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{m('retry')}</Button>}
         >
           {null}
         </Callout>
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
-          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={copy.cursorReset}>{null}</Callout> : null}
+          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
           {renderContent()}
         </div>
       )}

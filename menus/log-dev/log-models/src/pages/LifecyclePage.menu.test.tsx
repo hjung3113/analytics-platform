@@ -32,9 +32,9 @@ function mount(route = 'round', search = '') {
     const endpoint = logLifecycleMock.find(e => e.spec.id === q.endpoint);
     return ok(endpoint ? await endpoint.handle({ params: q.params, actor: 'admin' } as never) : null);
   } });
-  const path = manifests.find(m => m.id === (route === 'models' ? 'log-models' : route === 'project' ? 'log-model-project' : 'log-model-round'))!.path.replace(':projectId', PROJECT).replace(':roundId', ROUND);
+  const path = manifests.find(m => m.id === (route === 'models' ? 'log-models' : route === 'requests' ? 'log-validation-requests' : route === 'project' ? 'log-model-project' : 'log-model-round'))!.path.replace(':projectId', PROJECT).replace(':roundId', ROUND);
   window.history.replaceState(null, '', `${path}?v=1${search}`);
-  act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><LifecyclePage params={route === 'models' ? {} : { projectId: PROJECT, ...(route === 'round' ? { roundId: ROUND } : {}) }} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><LifecyclePage params={route === 'models' || route === 'requests' ? {} : { projectId: PROJECT, ...(route === 'round' ? { roundId: ROUND } : {}) }} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
 }
 
 
@@ -105,5 +105,46 @@ describe('F-1 list page ownership', () => {
     await waitFor(() => expect(document.querySelector('[aria-label="모델 목록"]')).toBeTruthy());
     expect(document.querySelectorAll('[data-platform-page]')).toHaveLength(1);
     expect(document.querySelectorAll('h1')).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'models',
+      'ETCH-300',
+      () => {
+        const search = document.querySelector<HTMLInputElement>('input[type="search"][aria-label="Search model code or name"]');
+        expect(search).not.toBeNull();
+        expect(search?.placeholder).toBe('Search model code or name');
+        expect(button('Filter & sort models')).toBeTruthy();
+        expect(button('New project')).toBeTruthy();
+        expect(document.body.textContent).toContain('Unclassified');
+      },
+    ],
+    [
+      'requests',
+      '14470000',
+      async () => {
+        expect(document.querySelector('[role="group"][aria-label="Request state"]')).not.toBeNull();
+        expect(button('More filters (0)')).toBeTruthy();
+        expect(button('Run window details')).toBeTruthy();
+        click(button('14470000'));
+        await waitFor(() => expect(document.querySelector('section[aria-label="Attempt history"]')).not.toBeNull());
+        expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Request detail');
+        expect(button('Open Round results')).toBeTruthy();
+        expect(document.body.textContent).toContain('Ended requests cannot be re-run');
+      },
+    ],
+  ] as const)('renders %s without Hangul UI copy in English mode except mock data (#3722)', async (route, marker, assertRoute) => {
+    const storage = memoryStorage();
+    storage.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', storage);
+    mount(route);
+    await waitFor(() => expect(document.body.textContent).toContain(marker));
+    await assertRoute();
+    let text = document.body.textContent ?? '';
+    for (const mockValue of ['한빛설비', '다온장비', '식각', '박막', '세정', '김개발']) {
+      text = text.replaceAll(mockValue, '');
+    }
+    expect(text).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
   });
 });
