@@ -1,0 +1,194 @@
+import { useMessages } from '@ap/kernel';
+import { Button, RichEditor, richContentPlainText, useImeEnterGuard, useMovableHost, type RichEditorSurface, type TipTapDoc, type TipTapEditor } from '@ap/ui';
+import { Bold, Code, Italic, Link, List } from 'lucide-react';
+import { useCallback, useEffect, useId, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { COMPONENTS_MESSAGES } from '../messages';
+
+export interface RichCommentComposerProps {
+  surface: RichEditorSurface;
+  ariaLabel: string;
+  placeholder?: string;
+  /** Maximum length of richContentPlainText(doc), including line breaks. */
+  limit: number;
+  submitLabel: string;
+  onSubmit: (doc: TipTapDoc) => Promise<'ok' | { error: string }>;
+  disabled?: boolean;
+  disabledReason?: string;
+  toolbar?: ReactNode;
+  references?: ReactNode;
+}
+
+const EDITOR_MIN_HEIGHT = 80;
+const MARK_ACTIONS = [
+  { mark: 'bold', label: 'commentBold', Icon: Bold },
+  { mark: 'italic', label: 'commentItalic', Icon: Italic },
+  { mark: 'code', label: 'commentCode', Icon: Code },
+] as const;
+
+type RichNode = NonNullable<TipTapDoc['content']>[number];
+
+/** These meaningful leaf nodes can exist on editor surfaces that allow non-text content. */
+function hasEmbeddedContent(node: RichNode): boolean {
+  return node.type === 'image' || node.type === 'mention' || node.type === 'attachmentRef'
+    || node.content?.some(hasEmbeddedContent) === true;
+}
+
+function CommentToolbar({ editor, disabled, editorRegion, children }: {
+  editor: TipTapEditor | null;
+  disabled: boolean;
+  editorRegion: RefObject<HTMLDivElement | null>;
+  children?: ReactNode;
+}) {
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+  const [invalidLink, setInvalidLink] = useState(false);
+  useEffect(() => {
+    if (!editor) return;
+    // The region holds focus during a reset. Respect any move the user makes before the new editor is ready.
+    if (editorRegion.current?.matches(':focus')) editor.view.dom.focus({ preventScroll: true });
+    // Selection-only transactions update pressed states without changing the draft.
+    editor.on('transaction', refresh);
+    return () => { editor.off('transaction', refresh); };
+  }, [editor, editorRegion]);
+
+  function editLink() {
+    if (!editor) return;
+    const previous = editor.getAttributes('link').href;
+    const url = window.prompt(m('commentLinkUrl'), typeof previous === 'string' ? previous : '');
+    if (url === null) return;
+    const href = url.trim();
+    const chain = editor.chain().focus().extendMarkRange('link');
+    const applied = href === '' ? chain.unsetLink().run() : chain.setLink({ href }).run();
+    setInvalidLink(!applied);
+  }
+
+  function tool(label: string, active: boolean, icon: ReactNode, run: () => void) {
+    return <Button key={label} type="button" size="icon-xs" variant={active ? 'toggle' : 'ghost'}
+      aria-label={label} title={label} aria-pressed={active} disabled={disabled}
+      onMouseDown={event => { event.preventDefault(); }} onClick={run}>{icon}</Button>;
+  }
+
+  if (!editor) return null;
+  return <>
+    <div role="group" aria-label={m('commentFormat')} className="flex flex-wrap items-center gap-0.5 border-b border-border-subtle px-2 py-1">
+      {MARK_ACTIONS.map(({ mark, label, Icon }) => editor.schema.marks[mark] && tool(
+        m(label), editor.isActive(mark), <Icon className="size-4" aria-hidden />,
+        () => { editor.chain().focus().toggleMark(mark).run(); },
+      ))}
+      {editor.schema.nodes.bulletList && tool(m('commentBullets'), editor.isActive('bulletList'),
+        <List className="size-4" aria-hidden />, () => { editor.chain().focus().toggleBulletList().run(); })}
+      {editor.schema.marks.link && tool(m('commentLink'), editor.isActive('link'),
+        <Link className="size-4" aria-hidden />, editLink)}
+      {children}
+    </div>
+    {invalidLink && <p role="alert" className="t-caption px-2 pt-1 text-text-danger-label">{m('commentLinkInvalid')}</p>}
+  </>;
+}
+
+type Submission =
+  | { status: 'idle' }
+  | { status: 'submitting' }
+  | { status: 'error'; message?: string };
+
+/** Controlled rich editor with a local draft. Remount by key when the comment target changes. */
+export function RichCommentComposer({
+  surface, ariaLabel, placeholder, limit, submitLabel, onSubmit, disabled = false, disabledReason, toolbar, references,
+}: RichCommentComposerProps) {
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const [draft, setDraft] = useState<TipTapDoc | null>(null);
+  const [draftVersion, nextDraftVersion] = useReducer((version: number) => version + 1, 0);
+  const [submission, setSubmission] = useState<Submission>({ status: 'idle' });
+  const editorRegion = useRef<HTMLDivElement>(null);
+  const inFlight = useRef(false);
+  const compositionActive = useRef(false);
+  const ime = useImeEnterGuard();
+  // The keyed editor replaces the toolbar row. The caller's controls keep their own portal host.
+  const { host: toolbarHost, adopt: adoptToolbar } = useMovableHost({ enabled: Boolean(toolbar), className: 'contents' });
+  const [adoptedToolbarHost, setAdoptedToolbarHost] = useState<HTMLElement | null>(null);
+  const attachToolbar = useCallback((row: HTMLDivElement | null) => {
+    if (!row || !toolbarHost) return;
+    const release = adoptToolbar(row);
+    // The controls mount after adoption so layout effects and autofocus run in the document.
+    setAdoptedToolbarHost(toolbarHost);
+    return release;
+  }, [adoptToolbar, toolbarHost]);
+  const reasonId = useId();
+  const submitting = submission.status === 'submitting';
+  const readOnly = disabled || submitting;
+  const count = draft ? richContentPlainText(draft).length : 0;
+  const params = { count, limit };
+  const blank = count === 0 && (draft === null || !hasEmbeddedContent(draft));
+  const overLimit = count > limit;
+  const blocked = disabled || blank || overLimit;
+  let reason: string | undefined;
+  if (disabled) reason = disabledReason ?? m('commentDisabled');
+  else if (overLimit) reason = m('commentOverLimit', params);
+  else if (blank) reason = m('commentBlank');
+
+  async function submit() {
+    if (draft === null || blocked || compositionActive.current || inFlight.current) return;
+    // The ref also covers another activation before React commits the busy state.
+    inFlight.current = true;
+    setSubmission({ status: 'submitting' });
+    try {
+      const result = await onSubmit(draft);
+      if (result === 'ok') {
+        const region = editorRegion.current;
+        if (region?.matches(':focus-within')) region.focus({ preventScroll: true });
+        // A new TipTap instance starts a fresh undo stack and resets the built-in link warning.
+        nextDraftVersion();
+        setDraft(null);
+        setSubmission({ status: 'idle' });
+      } else {
+        setSubmission({ status: 'error', message: result.error });
+      }
+    } catch {
+      setSubmission({ status: 'error' });
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
+  return <div className="space-y-2 rounded-md border border-border-subtle bg-surface-card p-3">
+    <p className="t-card-title">{ariaLabel}</p>
+    <div ref={editorRegion} tabIndex={-1} onCompositionStart={() => {
+      compositionActive.current = true;
+      ime.onCompositionStart();
+    }} onCompositionEnd={event => {
+      compositionActive.current = false;
+      ime.onCompositionEnd(event);
+    }} onKeyDownCapture={event => {
+      if (event.defaultPrevented || !(event.target instanceof HTMLElement) || !event.target.closest('[contenteditable="true"]')) return;
+      if (ime.isComposingEnter(event) || compositionActive.current) return;
+      if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void submit();
+    }}>
+      <RichEditor key={draftVersion} surface={surface} ariaLabel={ariaLabel} placeholder={placeholder} value={draft}
+        minHeight={EDITOR_MIN_HEIGHT} disabled={readOnly}
+        onChange={doc => {
+          setDraft(doc);
+          if (submission.status === 'error') setSubmission({ status: 'idle' });
+        }}
+        toolbar={editor => <CommentToolbar editor={editor} disabled={readOnly} editorRegion={editorRegion}>
+          {toolbarHost && <div className="flex items-center gap-0.5" inert={readOnly || undefined} ref={attachToolbar} />}
+        </CommentToolbar>} />
+      {toolbarHost && toolbarHost === adoptedToolbarHost && createPortal(toolbar, toolbarHost)}
+    </div>
+    {submission.status === 'error' && <p role="alert" className="t-caption break-keep text-text-danger-label">
+      {submission.message ?? m('commentSubmitError')}
+    </p>}
+    {references && <div className="flex flex-wrap items-center gap-1" inert={readOnly || undefined}>{references}</div>}
+    <div className="flex items-center gap-2">
+      <span className="t-caption shrink-0 tabular-nums">{m('commentCount', params)}</span>
+      {reason && <span id={reasonId} className="t-caption break-keep">{reason}</span>}
+      <Button type="button" size="sm" loading={submitting} disabled={blocked}
+        className="ml-auto shrink-0" aria-describedby={reason ? reasonId : undefined}
+        aria-keyshortcuts="Control+Enter Meta+Enter" onClick={() => { void submit(); }}>
+        {submitLabel}
+      </Button>
+    </div>
+  </div>;
+}

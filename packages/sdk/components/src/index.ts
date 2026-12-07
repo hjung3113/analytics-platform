@@ -19,6 +19,8 @@ export type { ChartReferenceMark, ChartReferenceLine, ChartReferenceBand } from 
 export type { NextAnalysisRows, NextAnalysisSourceRows } from './chart/NextAnalysisRowsDrawer';
 export { heatmapMinCanvasHeight, rowPitchChartHeight } from './chart/analysisChartGeometry';
 export { AuditTimeline, type AuditTimelineProps, type AuditFieldDisplay } from './drawer/AuditTimeline';
+export { ActivityStream, type ActivityStreamEntry, type ActivityStreamProps } from './activity/ActivityStream';
+export { RichCommentComposer, type RichCommentComposerProps } from './activity/RichCommentComposer';
 export { copyText, useCopyLink } from './state/copyText';
 export * from './state/DataTrustIndicator';
 export type { ChartTrust } from './state/trustFormat';

@@ -2,6 +2,11 @@ import type { Editor, JSONContent } from '@tiptap/core';
 import * as React from 'react';
 import { cn } from '../utils/cn';
 
+// Keep these command augmentations available to custom toolbars in the emitted declarations.
+// Type-only re-exports preserve lazy loading of the editing extensions.
+export type {} from '@tiptap/extension-link';
+export type {} from '@tiptap/extension-list';
+
 // TipTapDoc is a branded alias over JSONContent for type safety at feature boundaries.
 // The `content` array is typed as JSONContent[] to satisfy @tiptap/core's strict overloads.
 export type TipTapDoc = JSONContent & { type: 'doc' };
