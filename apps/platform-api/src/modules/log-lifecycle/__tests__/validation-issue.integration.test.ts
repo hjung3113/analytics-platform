@@ -82,10 +82,13 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
     if (!migrate) return;
     await migrate.db.transaction(async tx => {
       for (const table of TABLES) await tx.execute(sql.raw(`alter table log_lifecycle.${table} disable trigger ${table}_append_only`));
+      await tx.execute(sql.raw('alter table log_lifecycle.validation_issue_number disable trigger validation_issue_number_append_only'));
+      await tx.execute(sql`delete from log_lifecycle.validation_issue_number where issue_id in (select id from log_lifecycle.validation_issue where reporter_actor_id in (${sql.join(actorIds.map(id => sql`${id}::uuid`), sql`,`)}))`);
       for (const table of TABLES) {
         const owner = table === 'validation_issue' ? 'reporter_actor_id' : table === 'round_comment' || table === 'validation_issue_comment' ? 'author_actor_id' : table === 'validation_issue_event' ? 'actor_id' : 'linker_actor_id';
         await tx.execute(sql`delete from ${sql.raw(`log_lifecycle.${table}`)} where ${sql.raw(owner)} in (${sql.join(actorIds.map(id => sql`${id}::uuid`), sql`,`)})`);
       }
+      await tx.execute(sql.raw('alter table log_lifecycle.validation_issue_number enable trigger validation_issue_number_append_only'));
       for (const table of TABLES) await tx.execute(sql.raw(`alter table log_lifecycle.${table} enable trigger ${table}_append_only`));
       await tx.execute(sql`delete from log_lifecycle.rule_result where workspace_id = ${WORKSPACE}::uuid and attempt_id in (select id from log_lifecycle.execution_attempt where worker_actor_id = ${caller.actor_id}::uuid)`);
       await tx.execute(sql`delete from log_lifecycle.execution_attempt where worker_actor_id = ${caller.actor_id}::uuid`);

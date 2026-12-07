@@ -5,7 +5,7 @@ import { projectVisibleSql, roundVisibleSql } from './access-visibility.js';
 
 export interface IssueFilters { projectId?: string | undefined; roundId?: string | undefined; states?: readonly string[] | undefined }
 export interface IssuePageKey { at: string; id: string }
-export interface IssueListRow { id: string; projectId: string; firstRoundId: string; title: string; reporterActorId: string; createdAt: string; lastActivityAt: string; commentCount: number; occurrenceCount: number; roundCount: number; state: string; assigneeActorId: string | null }
+export interface IssueListRow { id: string; displayNo: number; projectId: string; firstRoundId: string; title: string; reporterActorId: string; createdAt: string; lastActivityAt: string; commentCount: number; occurrenceCount: number; roundCount: number; state: string; assigneeActorId: string | null }
 export interface DiscussionRow { id: string; authorActorId: string; body: string; correctsCommentId: string | null; createdAt: string }
 export interface IssueEventRow { id: string; kind: string; field: string; body: string; correctsEventId: string | null; actorId: string; createdAt: string }
 export const issueVisibleSql = (viewer: Viewer, alias: SQL) => sql`${projectVisibleSql(viewer, sql`${alias}.project_id`)} and ${roundVisibleSql(viewer, sql`${alias}.first_round_id`)}`;
@@ -35,7 +35,7 @@ export async function readIssueList(tx: Tx, viewer: Viewer, filters: IssueFilter
     union all select e.issue_id, e.created_at from log_lifecycle.validation_issue_event e join visible_issues i on i.workspace_id = e.workspace_id and i.id = e.issue_id where e.created_at <= ${snapshot}::timestamptz
     union all select t.issue_id, t.created_at from log_lifecycle.validation_issue_transition t join visible_issues i on i.workspace_id = t.workspace_id and i.id = t.issue_id where t.created_at <= ${snapshot}::timestamptz
   ), summaries as (
-    select i.id, i.project_id as "projectId", i.first_round_id as "firstRoundId",
+    select i.id, n.display_no as "displayNo", i.project_id as "projectId", i.first_round_id as "firstRoundId",
       coalesce((select e.body from log_lifecycle.validation_issue_event e where e.workspace_id = i.workspace_id and e.issue_id = i.id and e.field = 'title' and e.created_at <= ${snapshot}::timestamptz order by e.created_at desc, e.id desc limit 1), i.title) as title,
       i.reporter_actor_id as "reporterActorId", i.created_at::text as "createdAt", i.state, i.assignee as "assigneeActorId",
       (select max(a.at) from activities a where a.issue_id = i.id) as activity,
@@ -43,7 +43,8 @@ export async function readIssueList(tx: Tx, viewer: Viewer, filters: IssueFilter
       (select count(*)::int from visible_occurrences o where o.issue_id = i.id) as "occurrenceCount",
       (select count(distinct o.round_id)::int from visible_occurrences o where o.issue_id = i.id) as "roundCount"
     from visible_issues i
-  ) select id, "projectId", "firstRoundId", title, "reporterActorId", "createdAt", activity::text as "lastActivityAt", "commentCount", "occurrenceCount", "roundCount", state, "assigneeActorId"
+    join log_lifecycle.validation_issue_number n on n.workspace_id = i.workspace_id and n.issue_id = i.id
+  ) select id, "displayNo", "projectId", "firstRoundId", title, "reporterActorId", "createdAt", activity::text as "lastActivityAt", "commentCount", "occurrenceCount", "roundCount", state, "assigneeActorId"
     from summaries where true ${filters.states ? sql`and state in (${sql.join(filters.states.map(state => sql`${state}`), sql`, `)})` : sql``}
     ${after ? sql`and (activity, id) < (${after.at}::timestamptz, ${after.id}::uuid)` : sql``}
     order by activity desc, id desc limit ${limit}`);
@@ -56,10 +57,12 @@ export async function readIssueStateCounts(tx: Tx, viewer: Viewer, filters: Issu
   return rows.rows as unknown as { state: string; count: number }[];
 }
 export async function readIssueDetail(tx: Tx, viewer: Viewer, issueId: string) {
-  const result = await tx.execute(sql`select i.id, i.project_id as "projectId", i.first_round_id as "firstRoundId", i.title, i.body, i.expected, i.actual, i.repro,
+  const result = await tx.execute(sql`select i.id, n.display_no as "displayNo", i.project_id as "projectId", i.first_round_id as "firstRoundId", i.title, i.body, i.expected, i.actual, i.repro,
     i.reporter_actor_id as "reporterActorId", i.created_at::text as "createdAt"
-    from log_lifecycle.validation_issue i where i.workspace_id = ${viewer.workspaceId}::uuid and i.id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}`);
-  const row = result.rows[0] as { id: string; projectId: string; firstRoundId: string; title: string; body: string; expected: string | null; actual: string | null; repro: string | null; reporterActorId: string; createdAt: string } | undefined;
+    from log_lifecycle.validation_issue i
+    join log_lifecycle.validation_issue_number n on n.workspace_id = i.workspace_id and n.issue_id = i.id
+    where i.workspace_id = ${viewer.workspaceId}::uuid and i.id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}`);
+  const row = result.rows[0] as { id: string; displayNo: number; projectId: string; firstRoundId: string; title: string; body: string; expected: string | null; actual: string | null; repro: string | null; reporterActorId: string; createdAt: string } | undefined;
   if (!row) return null;
   const corrections = await tx.execute(sql`select distinct on (e.field) e.field, e.body from log_lifecycle.validation_issue_event e
     join log_lifecycle.validation_issue i on i.workspace_id = e.workspace_id and i.id = e.issue_id where e.workspace_id = ${viewer.workspaceId}::uuid
@@ -72,7 +75,7 @@ export async function readIssueDetail(tx: Tx, viewer: Viewer, issueId: string) {
   const head = await tx.execute(sql`select ${transitionColumns(viewer)} from log_lifecycle.validation_issue_transition t
     where t.workspace_id = ${viewer.workspaceId}::uuid and t.issue_id = ${issueId}::uuid order by t.seq desc limit 1`);
   const lastTransition = (head.rows[0] as unknown as IssueTransitionRow | undefined) ?? null;
-  const state = { state: lastTransition?.toState ?? 'reported', assigneeActorId: lastTransition?.assigneeActorId ?? null, lastTransition };
+  const state = { state: lastTransition?.toState ?? 'reported', assigneeActorId: lastTransition?.assigneeActorId ?? null, lastTransition, stateVersion: String(lastTransition?.seq ?? 0) };
   // A concurrent revocation between the statements must not leave a cached original visible.
   const visible = await tx.execute(sql`select i.id from log_lifecycle.validation_issue i where i.workspace_id = ${viewer.workspaceId}::uuid and i.id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}`);
   return visible.rows.length ? { ...row, ...state } : null;

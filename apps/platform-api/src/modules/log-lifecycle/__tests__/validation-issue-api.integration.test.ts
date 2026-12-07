@@ -28,7 +28,7 @@ interface Page { rows: { id: string; body?: string; commentCount?: number }[]; n
 const pageOf = (answer: Answer) => answer.data as Page;
 const idOf = (answer: Answer) => (answer.data as { id: string }).id;
 const detailOf = (answer: Answer) => answer.data as { occurrences: { rows: unknown[] } };
-const tables = ['validation_issue_evidence_ref', 'validation_issue_occurrence', 'validation_issue_comment', 'round_comment', 'validation_issue_event', 'validation_issue'];
+const tables = ['validation_issue_evidence_ref', 'validation_issue_occurrence', 'validation_issue_comment', 'round_comment', 'validation_issue_event', 'validation_issue_number', 'validation_issue'];
 
 describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue menu API (#1808 N2)', () => {
   let app: FastifyInstance;
