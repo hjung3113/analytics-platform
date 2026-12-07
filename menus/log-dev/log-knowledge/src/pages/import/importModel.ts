@@ -16,6 +16,7 @@ export const BUSY_TRIES = 30;
 export const importHeaders = (lang: Lang = 'ko'): readonly string[] => [
   importMessages.makerHeader[lang], importMessages.processHeader[lang], importMessages.modelHeader[lang],
 ];
+export const TEMPLATE_HEADER = importHeaders('ko').join('\t');
 export const EXAMPLE = {
   rows: [['Alpha Semicap', 'Etch, Deposition', 'Alpha 300'], ['Beta Systems', 'Planarization', 'Beta 40']],
 } as const;

@@ -1,4 +1,4 @@
-import { commonMessages, itemMessages } from '../../messages';
+import { itemMessages } from '../../messages';
 /**
  * Pure view model of the Item subject link (#1196 f, design v0.6 §15.2): the editor's picker tree (built from the owner
  * model's published spec, with search and the 20 cap), the write payload, the detail chips and their link target.
@@ -105,4 +105,4 @@ const SUBJECT_CODE: Record<string, Words> = {
   malformed: itemMessages.invalidTarget,
   required: itemMessages.requiredValue,
 };
-export const subjectErrorText = (code: string): Words => SUBJECT_CODE[code] ?? commonMessages.invalid;
+export const subjectErrorText = (code: string): Words => SUBJECT_CODE[code] ?? itemMessages.unknownSubjectError;

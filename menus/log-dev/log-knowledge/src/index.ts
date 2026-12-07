@@ -48,7 +48,7 @@ export const manifests: MenuEntry[] = [
     component: lazy(() => import('./pages/items/ItemList')),
   },
   {
-    id: 'log-knowledge-item', group: groupId('logKnowledge'), parent: 'log-knowledge-items', navHidden: true, label: itemMessages.itemDetail,
+    id: 'log-knowledge-item', group: groupId('logKnowledge'), parent: 'log-knowledge-items', navHidden: true, label: itemMessages.detailManifestLabel,
     description: itemMessages.detailManifestDescription,
     path: '/log/knowledge/items/:itemId', icon: FileText, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['rev', 'returnTo', 'drawer'],

@@ -29,7 +29,7 @@ function NotFound({ revision }: { revision: number | null }) {
 }
 
 function Header({ detail, viewing, onAssess, assessDisabled, waitingReason, assessActionRef }: { detail: ItemDetailData; viewing: number; onAssess?: () => void; assessDisabled: boolean; waitingReason?: string; assessActionRef: RefObject<HTMLButtonElement | null> }) {
-  const { lang, tx } = useI18n();
+  const { lang, t, tx } = useI18n();
   const { item, revision } = detail;
   return <header className="grid gap-2">
     <div className="flex flex-wrap items-center gap-1.5">
@@ -38,7 +38,7 @@ function Header({ detail, viewing, onAssess, assessDisabled, waitingReason, asse
     </div>
     {onAssess && waitingReason && <p role="status" className="text-xs text-text-secondary">{waitingReason}</p>}
     <p className="text-xs text-text-muted">
-      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <span title={item.createdBy}>{shortActor(item.createdBy)}</span> {formatSummaryTime(item.createdAt, lang)} · {tx(itemMessages.updated)} {formatSummaryTime(item.updatedAt, lang)}
+      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <span title={item.createdBy}>{shortActor(item.createdBy)}</span> {formatSummaryTime(item.createdAt, lang)} · {t('updated')} {formatSummaryTime(item.updatedAt, lang)}
       {viewing !== item.latestRevisionNo && <> · r{viewing} {tx(itemMessages.released)} {formatSummaryTime(revision.publishedAt, lang)}</>}
     </p>
   </header>;

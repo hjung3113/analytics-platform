@@ -700,11 +700,12 @@ export const itemMessages = {
   noAssessments: { ko: '판단 변경 이력이 없습니다.', en: 'No assessment history.' },
   assessmentHistoryNewest: { ko: '판단 변경 이력 (최신 먼저)', en: 'Assessment history (newest first)' },
   from: { ko: '에서', en: 'from' },
-  optionLoadFailed: { ko: '목록을 불러오지 못했습니다', en: 'Could not load the list' },
-  moreModels: { ko: '모델 더 보기', en: 'Load more models' },
-  chooseModel: { ko: '모델 선택', en: 'Select model' },
-  moreSoftware: { ko: 'SW 버전 더 보기', en: 'Load more SW versions' },
-  chooseSoftware: { ko: 'SW 버전 선택', en: 'Select SW version' },
+  optionLoadFailed: (label: Text): Text => ({
+    ko: `${label.ko} 목록을 불러오지 못했습니다`,
+    en: `Could not load the ${lowerFirst(label.en)} list.`,
+  }),
+  modelOptions: { ko: commonMessages.model.ko, en: `${commonMessages.model.en}s` },
+  softwareOptions: { ko: commonMessages.swVersion.ko, en: `${commonMessages.swVersion.en}s` },
   searchVersions: { ko: '버전 검색', en: 'Search versions' },
   noActiveSoftware: { ko: '이 모델에 활성 SW 버전이 없습니다', en: 'No active SW versions for this model' },
   ownerTarget: { ko: '소유 대상', en: 'Owner' },
@@ -776,10 +777,10 @@ export const itemMessages = {
   createRelated: { ko: '관련 Item 작성', en: 'Create related Item' },
   register: { ko: '등록', en: 'Register' },
   item: { ko: 'Item', en: 'Item' },
-  requiredMark: { ko: '· 필수', en: '· Required' },
-  allTechnicalItems: { ko: '전체 기술 Item', en: 'Technical Items' },
-  listManifestDescription: { ko: '모든 모델·SW 버전의 기술 Item을 유형·검증·처리·발행 상태로 찾습니다', en: 'Find technical Items by type, verification, processing and publication state' },
-  detailManifestDescription: { ko: 'Item 한 건의 본문·근거·연결·리비전·판단 변경 이력을 읽습니다', en: 'Read the Item, evidence, links, Revisions and assessment history' },
+  allTechnicalItems: { ko: '전체 기술 Item', en: 'Technical items' },
+  detailManifestLabel: { ko: '기술 Item 상세', en: 'Item detail' },
+  listManifestDescription: { ko: '모든 모델·SW 버전의 기술 Item을 유형·검증·처리·발행 상태로 찾습니다', en: 'Find technical items of every model and software version by type, verification, processing and publication state' },
+  detailManifestDescription: { ko: 'Item 한 건의 본문·근거·연결·리비전·판단 변경 이력을 읽습니다', en: 'Read one item: body, evidence, links, revisions and assessment history' },
   filterVerification: { ko: '검증 상태', en: 'Verification state' },
   filterProcessing: { ko: '처리 상태', en: 'Processing state' },
   filterPublication: { ko: '발행 상태', en: 'Publication state' },
@@ -789,7 +790,6 @@ export const itemMessages = {
   rationaleHint: (max: number): Text => ({ ko: `판단 변경 이력에 남습니다 (${max}자 이하)`, en: `Saved in assessment history (up to ${max} characters)` }),
   missingRevision: (rev: number): Text => ({ ko: `주소가 틀렸거나, Item에 r${rev} 리비전이 없습니다.`, en: `The link is invalid or the Item has no Revision r${rev}.` }),
   created: { ko: '작성', en: 'Created' },
-  updated: { ko: '갱신', en: 'Updated' },
   released: { ko: '발행', en: 'released' },
   viewingOlder: (rev: number): Text => ({ ko: `이전 리비전 r${rev}을 보고 있습니다 —`, en: `Viewing earlier Revision r${rev} —` }),
   originalRevision: (rev: number): Text => ({ ko: ` (원본 r${rev} 기준)`, en: ` (source r${rev})` }),
@@ -815,7 +815,7 @@ export const itemMessages = {
   unknownItemError: (code: string): Text => ({ ko: `입력을 확인해 주세요. (${code})`, en: `Check the input. (${code})` }),
   ownerModelLine: (model: string): Text => ({ ko: `모델 · ${model}`, en: `Model · ${model}` }),
   ownerSoftwareLine: (model: string, version: string): Text => ({ ko: `SW 버전 · ${model} / ${version}`, en: `SW version · ${model} / ${version}` }),
-  subjectLimit: (max: number): Text => ({ ko: `대상은 ${max}개까지 고를 수 있습니다.`, en: `Select up to ${max} subjects.` }),
+  subjectLimit: (max: number): Text => ({ ko: `대상은 ${max}개까지 고를 수 있습니다.`, en: `At most ${max} subjects.` }),
   logFile: { ko: '로그 파일', en: 'Log file' },
   image: { ko: '이미지', en: 'Image' },
   validationRun: { ko: '검증 실행', en: 'Validation run' },
@@ -848,10 +848,17 @@ export const itemMessages = {
   targetNotFound: { ko: '현행 명세에 없는 대상입니다.', en: 'Not in the current specification.' },
   invalidTarget: { ko: '대상 형식을 확인해 주세요.', en: 'Check the target.' },
   requiredValue: { ko: '필수 값입니다.', en: 'This field is required.' },
+  unknownSubjectError: { ko: commonMessages.invalid.ko, en: 'Check this input.' },
 } as const;
 
 const importMessagesMakerName = { ko: '설비사명', en: 'Maker name' };
 const importMessagesProcessName = { ko: '공정명', en: 'Process name' };
+const makerHeaderAlternatives = 'vendor_name, vendor_code, or another accepted alias';
+const modelHeaderAlternatives = 'model_name, model_code, or another accepted alias';
+const englishMissingHeaders = new Map([
+  [importMessagesMakerName.ko, { field: commonMessages.vendor.en, alternatives: makerHeaderAlternatives }],
+  [modelsMessages.name.ko, { field: commonMessages.model.en, alternatives: modelHeaderAlternatives }],
+]);
 
 export const importMessages = {
   resolveBelow: { ko: '아래 「확인 필요 행 정리」에서 처리합니다.', en: 'Resolve this row in Review rows below.' },
@@ -882,7 +889,7 @@ export const importMessages = {
   freshAnyway: { ko: '그래도 새로 시작', en: 'Start fresh anyway' },
   resumeHelp: { ko: '이전에 검사한 작업이 남아 있습니다. 아직 적용하지 않았으므로 카탈로그는 바뀌지 않았습니다. 「새로 시작」은 그 작업을 취소하고 붙여넣은 내용을 지웁니다.', en: 'The previous check is still available. The catalog has not changed. Start fresh cancels that job and clears the pasted list.' },
   pasteList: { ko: '붙여넣을 목록', en: 'List to paste' },
-  pasteHelp: { ko: '엑셀에서 설비사명 · 모델명 · 공정명 열을 머리글 행과 함께 복사해 붙여넣으세요. 공정이 여러 개면 쉼표로 구분합니다.', en: 'Copy the vendor_name, model_name and optional process_names columns from Excel, including headers. Separate multiple processes with commas.' },
+  pasteHelp: { ko: '엑셀에서 설비사명 · 모델명 · 공정명 열을 머리글 행과 함께 복사해 붙여넣으세요. 공정이 여러 개면 쉼표로 구분합니다.', en: `Paste the columns from Excel, including the header row. For Maker, use ${makerHeaderAlternatives}. For Model, use ${modelHeaderAlternatives}. For the optional Process column, use process_names, process_codes, or another accepted alias. Separate multiple processes with commas.` },
   headerCopied: { ko: '머리글 행을 복사했습니다', en: 'Header row copied' },
   copyFailed: { ko: '복사하지 못했습니다. 직접 입력해 주세요.', en: 'Could not copy. Enter the headers manually.' },
   copyTemplate: { ko: '양식 복사', en: 'Copy template' },
@@ -921,7 +928,6 @@ export const importMessages = {
   previous: { ko: '이전', en: 'Back' },
   check: { ko: '검사', en: 'Check' },
   next: { ko: '다음 단계', en: 'Next step' },
-  apply: { ko: '적용', en: 'Apply' },
   applyAgain: { ko: '다시 적용', en: 'Apply again' },
   retryFailed: { ko: '실패 행 다시 적용', en: 'Retry failed rows' },
   backToCatalog: { ko: '카탈로그로 돌아가기', en: 'Back to catalog' },
@@ -1040,7 +1046,12 @@ export const importMessages = {
   jobStatus: { ko: '작업 상태:', en: 'Job status:' },
   missingNamedHeaders: (headers: readonly string[]): Text => ({
     ko: `${headers.map(h => `‘${h}’`).join(', ')} 머리글이 없습니다. 첫 줄에 설비사명, 모델명(공정명은 선택) 머리글이 있어야 합니다.`,
-    en: 'The first row must include vendor_name and model_name. The process_names header is optional.',
+    en: headers.map(header => {
+      const known = englishMissingHeaders.get(header);
+      return known
+        ? `Missing required header for ${known.field}. Use ${known.alternatives}.`
+        : `Missing required header ‘${header}’.`;
+    }).join(' '),
   }),
   duplicateHeaders: (headers: readonly string[]): Text => ({
     ko: `${headers.map(h => `‘${h}’`).join(', ')} 머리글이 같은 열로 겹칩니다. 한 열만 남겨 주세요.`,

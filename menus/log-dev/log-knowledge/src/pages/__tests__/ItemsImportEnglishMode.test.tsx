@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { encodeFilterParams, type ActionResponse, type ApiResponse } from '@ap/contracts';
@@ -115,6 +115,8 @@ it('shows the Item list in English and updates labels and column width without a
   const width = (name: string) => screen.getByRole('columnheader', { name }).style.width;
   expect(['Type', 'Verification', 'Processing'].map(width)).toEqual(['126px', '180px', '216px']);
   expectNoHangul();
+  expect(document.body.textContent).toContain('Publication state');
+  expect(document.body.textContent).not.toMatch(/\b(ownerKind|publicationState|ownerModelId)\b/);
   const reads = listReads;
   fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
   await waitFor(() => expect(['유형', '검증', '처리'].map(width)).toEqual(['92px', '130px', '130px']), slow);
@@ -195,4 +197,103 @@ it('shows the model import wizard in English', async () => {
   expectNoHangul();
   fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
   expect(await width('적용 결과')).toBe('116px');
+});
+
+function refusingAdapter(fieldErrors: ActionResponse<never>['fieldErrors']) {
+  const menuAction = vi.fn<typeof adapter.menuAction>().mockResolvedValue({
+    ...accepted(null), outcome: 'invalid', data: null, version: null, fieldErrors,
+  });
+  return { adapter: { ...adapter, menuAction }, menuAction };
+}
+
+it.each([
+  {
+    drawer: 'revise', heading: 'Edit technical Item', field: /^Reason for change/, koField: /^변경 사유/,
+    button: 'Save new Revision', action: 'logKnowledge.itemRevise', key: 'changeNote',
+  },
+  {
+    drawer: 'assess', heading: 'Change assessment', field: /^Reason/, koField: /^사유/,
+    button: 'Change assessment', action: 'logKnowledge.itemAssess', key: 'rationale',
+  },
+])('relabels a server refusal in the $drawer drawer without another write', async ({ drawer, heading, field, koField, button, action, key }) => {
+  const refused = refusingAdapter([{ path: [key], code: 'too_long' }]);
+  window.history.replaceState(null, '', `${detailPath}&drawer=${drawer}`);
+  mountWith({ registry, adapter: refused.adapter, ui: <ItemDetail params={{ itemId: id }} />, slot: true, head: <LanguageSwitch /> });
+  await screen.findByRole('heading', { name: heading }, slow);
+  const input = await screen.findByRole<HTMLInputElement | HTMLTextAreaElement>('textbox', { name: field }, slow);
+  const draft = 'Confirmed on a second machine';
+  fireEvent.change(input, { target: { value: draft } });
+  if (drawer === 'assess') fireEvent.click(screen.getByRole('radio', { name: 'Verified' }));
+  fireEvent.click(within(input.closest('form')!).getByRole('button', { name: button }));
+  await screen.findByText('The input is too long.', {}, slow);
+  expect(refused.menuAction).toHaveBeenCalledTimes(1);
+  expect(refused.menuAction.mock.calls[0]?.[0]).toMatchObject({ action, input: { [key]: draft } });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+  await screen.findByText('입력 길이가 너무 깁니다.', {}, slow);
+  expect(screen.getByRole('textbox', { name: koField })).toBe(input);
+  expect(input.value).toBe(draft);
+  if (drawer === 'assess') expect(screen.getByRole('radio', { name: '검증됨', checked: true })).toBeTruthy();
+  expect(refused.menuAction).toHaveBeenCalledTimes(1);
+});
+
+it('names only the missing import field and relabels the refusal without another write', async () => {
+  const refused = refusingAdapter([
+    { path: ['text'], code: 'missing_header' },
+    { path: ['text', 'headers', '설비사명'], code: 'missing_header' },
+  ]);
+  window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
+  mountWith({ registry, adapter: refused.adapter, ui: <CatalogManagement />, head: <LanguageSwitch /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+  const paste = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'List to paste' }, slow);
+  const draft = 'model_code\nMX-100';
+  fireEvent.change(paste, { target: { value: draft } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+  await screen.findByText('Missing required header for Maker. Use vendor_name, vendor_code, or another accepted alias.', {}, slow);
+  expect(refused.menuAction).toHaveBeenCalledTimes(1);
+  expect(refused.menuAction.mock.calls[0]?.[0]).toMatchObject({ action: 'logKnowledge.importPaste', input: { text: draft } });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+  await screen.findByText('‘설비사명’ 머리글이 없습니다. 첫 줄에 설비사명, 모델명(공정명은 선택) 머리글이 있어야 합니다.', {}, slow);
+  expect(screen.getByRole('textbox', { name: '붙여넣을 목록' })).toBe(paste);
+  expect(paste.value).toBe(draft);
+  expect(refused.menuAction).toHaveBeenCalledTimes(1);
+});
+
+it('copies the same import template in both languages', async () => {
+  const writeText = vi.fn(async (_text: string) => undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  vi.stubGlobal('isSecureContext', true);
+  try {
+    window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
+    mountWith({ registry, adapter: importAdapter, ui: <CatalogManagement />, head: <LanguageSwitch /> });
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy template' }, slow));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1), slow);
+    fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+    fireEvent.click(await screen.findByRole('button', { name: '양식 복사' }, slow));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2), slow);
+
+    expect(writeText.mock.calls).toEqual([['설비사명\t공정명\t모델명'], ['설비사명\t공정명\t모델명']]);
+  } finally {
+    vi.unstubAllGlobals();
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
+
+it('shows a complete picker failure sentence in English and keeps the Korean alert', async () => {
+  const pickerFailureAdapter = {
+    ...adapter,
+    menuQuery: async (query: Parameters<typeof adapter.menuQuery>[0]) =>
+      query.endpoint === 'logKnowledge.models'
+        ? { ...ok(null), outcome: 'error' as const, data: null }
+        : adapter.menuQuery(query),
+  };
+  window.history.replaceState(null, '', '/log/knowledge/items?v=1&focus=new');
+  mountWith({ registry, adapter: pickerFailureAdapter, ui: <ItemList />, slot: true, head: <LanguageSwitch /> });
+  await screen.findByText('Could not load the model list.', {}, slow);
+  fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+  expect(await screen.findByText('모델 목록을 불러오지 못했습니다', {}, slow)).toBeTruthy();
 });

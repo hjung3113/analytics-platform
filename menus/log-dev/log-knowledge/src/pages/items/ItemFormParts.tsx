@@ -11,9 +11,9 @@ import { evidenceKindLabel } from './itemModel';
 import { isAnswered } from '@ap/contracts';
 
 export function Field({ id, label, error, hint, required, badge, children }: { id: string; label: string; error?: string | undefined; hint?: string; required?: boolean; badge?: string; children: React.ReactNode }) {
-  const { tx } = useI18n();
+  const { t } = useI18n();
   return <div className="grid gap-1.5">
-    <FieldLabel htmlFor={id} required={required} requiredMark="text" requiredText={tx(itemMessages.requiredMark)}>{label}{badge && <span className="ml-1.5 rounded-sm border border-border-default px-1 text-tiny font-normal text-text-muted">{badge}</span>}</FieldLabel>
+    <FieldLabel htmlFor={id} required={required} requiredMark="text" requiredText={t('requiredMark')}>{label}{badge && <span className="ml-1.5 rounded-sm border border-border-default px-1 text-tiny font-normal text-text-muted">{badge}</span>}</FieldLabel>
     {children}
     {hint && !error && <p id={`${id}-hint`} className="text-xs text-text-muted">{hint}</p>}
     {error && <p id={`${id}-error`} className="text-xs text-text-danger-label">{error}</p>}
@@ -41,9 +41,9 @@ function useChosenOption(endpoint: typeof modelsEndpoint | typeof softwareVersio
 }
 
 /** The menu owns failed-read recovery; Combobox owns paging controls. */
-function PickerPaging({ picker, label }: { picker: Pick<ReturnType<typeof useOptionPicker>, 'hasMore' | 'failed' | 'loading' | 'loadMore' | 'retry'>; label: string }) {
+function PickerPaging({ picker, label }: { picker: Pick<ReturnType<typeof useOptionPicker>, 'failed' | 'retry'>; label: Text }) {
   const { tx } = useI18n();
-  if (picker.failed) return <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{label}{' ' + tx(itemMessages.optionLoadFailed)}</span><Button type="button" size="sm" variant="ghost" onClick={picker.retry}>{tx(commonMessages.retry)}</Button></div>;
+  if (picker.failed) return <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{tx(itemMessages.optionLoadFailed(label))}</span><Button type="button" size="sm" variant="ghost" onClick={picker.retry}>{tx(commonMessages.retry)}</Button></div>;
   return null;
 }
 
@@ -52,22 +52,22 @@ function ModelPicker({ value, onChange, id, invalid, describedBy }: PickerShared
   const { tx } = useI18n();
   const picker = useOptionPicker(modelsEndpoint);
   const { known, remember } = useChosenOption(modelsEndpoint, value, picker.options);
-  return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(itemMessages.moreModels)} value={value || null} filterOptions={false}
+  return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.modelOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
-    placeholder={tx(itemMessages.chooseModel)} searchPlaceholder={tx(modelsMessages.searchPlaceholder)} listboxLabel={tx(modelsMessages.list)}
+    placeholder={tx(commonMessages.select(tx(commonMessages.model)))} searchPlaceholder={tx(modelsMessages.searchPlaceholder)} listboxLabel={tx(modelsMessages.list)}
     emptyText={picker.loading ? tx(commonMessages.loading) : picker.failed ? tx(catalogMessages.loadFailed) : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} />
-    <PickerPaging picker={picker} label={tx(commonMessages.model)} /></>;
+    <PickerPaging picker={picker} label={commonMessages.model} /></>;
 }
 /** Active SW versions of one model; keyed by the model by the caller, so a model change starts a fresh list. */
 function SoftwarePicker({ modelId, value, onChange, id, invalid, describedBy }: PickerShared & { modelId: string; value: string; onChange: (value: string) => void }) {
   const { tx } = useI18n();
   const picker = useOptionPicker(softwareVersionsEndpoint, true, [{ id: 'modelId', op: 'in', value: [modelId] }]);
   const { known, remember } = useChosenOption(softwareVersionsEndpoint, value, picker.options);
-  return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(itemMessages.moreSoftware)} value={value || null} filterOptions={false}
+  return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.softwareOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
-    placeholder={tx(itemMessages.chooseSoftware)} searchPlaceholder={tx(itemMessages.searchVersions)} listboxLabel={tx(modelsMessages.swList)}
+    placeholder={tx(commonMessages.select(tx(commonMessages.swVersion)))} searchPlaceholder={tx(itemMessages.searchVersions)} listboxLabel={tx(modelsMessages.swList)}
     emptyText={picker.loading ? tx(commonMessages.loading) : picker.failed ? tx(catalogMessages.loadFailed) : tx(itemMessages.noActiveSoftware)} aria-invalid={invalid} aria-describedby={describedBy} />
-    <PickerPaging picker={picker} label={tx(commonMessages.swVersion)} /></>;
+    <PickerPaging picker={picker} label={commonMessages.swVersion} /></>;
 }
 
 /** 소유 종류 (모델 | SW 버전) → 모델 → (SW 버전). Changing the model clears the SW version; switching to 모델 drops it. */
