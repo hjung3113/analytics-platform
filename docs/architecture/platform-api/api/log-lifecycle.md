@@ -56,6 +56,29 @@ Targets are checked before capability denial: a hidden/foreign target is `404 no
 
 The document and derived text stay in the comment row; the audit detail stays ids only.
 
+#### Comment field errors
+
+`validationIssueComment` returns these `fieldErrors` with `outcome: 'invalid'`.
+
+| Field path | Code | Trigger |
+| --- | --- | --- |
+| `bodyRichContent` | `mutually_exclusive` | Both body fields were supplied. |
+| `body` | `required` | Neither body field was supplied, or the plain or derived body is blank after normalization. |
+| `body` | `too_long` | The normalized plain or derived body exceeds 4,000 characters. |
+| `body` | `secret_detected` | The plain or derived body matches the shared secret rule, including matches across formatted text nodes. |
+| `bodyRichContent` | `secret_detected` | A string in the sanitized document matches the shared secret rule. |
+| `bodyRichContent` | `disallowed_node` | The document has an invalid root or node/mark shape, uses a node or mark forbidden on the comment surface, or exceeds a sanitizer limit. |
+| `bodyRichContent` | `external_image_forbidden` | An image node was supplied. |
+| `bodyRichContent` | `disallowed_attr_key` | A node or mark has an attribute outside its allowlist. |
+| `bodyRichContent` | `missing_required_attr` | A required attribute such as a link's `href` is absent. |
+| `bodyRichContent` | `invalid_attr_value` | An attribute value fails its schema. |
+| `bodyRichContent` | `malformed` | A stored string contains NUL or an unpaired UTF-16 surrogate. |
+| `body` | `malformed` | The supplied plain body is not a string. |
+| `issueId` | `malformed` | The issue ID is absent or is not a UUID. |
+| `correctsCommentId` | `malformed` | The supplied non-null correction ID is not a UUID. |
+| `correctsCommentId` | `not_found` | The correction ID does not identify a comment on the same issue in the workspace. |
+| Unexpected input key | `unexpected_field` | The menu dispatcher received an input key outside the action's declared keys. |
+
 #### Issue states (#1808 H3)
 
 Codes: `reported` (implicit initial), `investigating`, `fix_requested` (defect confirmed), `vendor_inquiry`, `on_hold` — open; `fix_verified`, `by_design`, `waived`, `dismissed` — closed. Legal moves (`domain/validation-issue-states.ts`, guard trigger `validation_issue_transition_guard`): `reported → investigating | dismissed`; `investigating → fix_requested | vendor_inquiry | on_hold | by_design | waived | dismissed`; `fix_requested → investigating | vendor_inquiry | on_hold | waived | fix_verified`; `vendor_inquiry → investigating | fix_requested | on_hold | by_design | waived`; `on_hold → investigating`; `fix_verified → investigating` (a person reopens on recurrence). `by_design`, `waived` and `dismissed` are terminal; a recurrence there adds occurrences only.

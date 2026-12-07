@@ -145,6 +145,24 @@ describe.skipIf(!runIntegration)('validation issue rich comment menu API', () =>
     expect(await audits()).toEqual(auditBefore);
   });
 
+  it('refuses a secret in the code block language without writing a comment, audit or receipt', async () => {
+    const counts = async () => ({
+      comments: (await commentRows()).length,
+      audits: (await audits()).length,
+      receipts: defined((await db.pool.query<{ count: number }>(
+        'select count(*)::int as count from core.idempotency_keys where actor_id = $1', [writerId],
+      )).rows[0]).count,
+    });
+    const before = await counts();
+    const result = await comment({ bodyRichContent: {
+      type: 'doc', content: [{
+        type: 'codeBlock', attrs: { language: 'password=synthetic123456' }, content: [{ type: 'text', text: 'Example' }],
+      }],
+    } });
+    expect(result).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['bodyRichContent'], code: 'secret_detected' }] });
+    expect(await counts()).toEqual(before);
+  });
+
   it('stores a plain comment with SQL NULL rich content and an ids-only audit', async () => {
     const result = await comment({ body: 'Plain note' });
     expect(result).toMatchObject({ outcome: 'ok', data: { issueId } });

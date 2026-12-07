@@ -31,14 +31,12 @@ const comment = { body: commentBody, correctsCommentId: optionalId };
 
 // Walk the bounded, canonical document including marks and attribute values.
 function richCommentFieldCode(value: unknown): 'malformed' | 'secret_detected' | undefined {
-  if (typeof value === 'string') return unsafeText(value) ? 'malformed' : undefined;
-  if (!value || typeof value !== 'object') return;
-  if ('type' in value && value.type === 'link' && 'attrs' in value) {
-    const attrs = value.attrs;
-    if (attrs && typeof attrs === 'object' && 'href' in attrs && typeof attrs.href === 'string' && looksSecret(attrs.href)) {
-      return 'secret_detected';
-    }
+  if (typeof value === 'string') {
+    if (looksSecret(value)) return 'secret_detected';
+    if (unsafeText(value)) return 'malformed';
+    return;
   }
+  if (!value || typeof value !== 'object') return;
   for (const child of Object.values(value) as unknown[]) {
     const code = richCommentFieldCode(child);
     if (code) return code;

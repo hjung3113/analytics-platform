@@ -27,6 +27,7 @@ Owns the development project of a model, its append-only history and its validat
 - Object access: a new read or write takes a `Viewer` and goes through the `log-knowledge/repositories/access-visibility.ts` barrel (`viewerOf`, `ref`, `visibleModelSql`, `visibleSoftwareSql`, `lockOwnerAccess`); what the actor may not see is treated as missing, never as forbidden.
 - **LLC-14** · `apps/platform-api/src/modules/log-lifecycle` · Reads filter by the session workspace and by object access; a foreign or hidden id answers `ok` with `data: null` (empty page for lists), and no read or action accepts an unknown param/input key · a hidden id must be indistinguishable from a missing one · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/log-lifecycle.integration.test.ts`
   - The hierarchy read answers `{ failure: 'deleted' }` for an unknown, moved or foreign path so the menu Source can produce `HierarchyFailure('deleted')`; contract: [log-lifecycle.md](../../../../../docs/architecture/platform-api/api/log-lifecycle.md#hierarchy-1449).
+- **LLC-15** · `apps/platform-api/src/modules/log-lifecycle/domain/validation-issue-input.ts` · Apply the shared secret rule to a rich comment's derived plain text and every stored document string. A refusal writes zero comment, audit and idempotency receipt rows · both stored representations are append-only · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/validation-issue-rich-comment.integration.test.ts`
 
 ## Human validation records (#1808 N1/N2)
 

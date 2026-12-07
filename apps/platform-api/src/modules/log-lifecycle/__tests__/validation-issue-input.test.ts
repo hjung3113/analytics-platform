@@ -35,12 +35,38 @@ describe('validation issue comment intake', () => {
     ['oversized rich prose', { bodyRichContent: rich('😀'.repeat(L.comment + 1)) }, 'body', 'too_long'],
     ['secret in rich prose', { bodyRichContent: rich('Bearer abcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
     ['secret in a link href', { bodyRichContent: rich('Reference', 'https://example.test/?api_key=synthetic123456') }, 'bodyRichContent', 'secret_detected'],
+    ['secret in a code block language', { bodyRichContent: {
+      type: 'doc', content: [{
+        type: 'codeBlock', attrs: { language: 'password=synthetic123456' }, content: [{ type: 'text', text: 'Example' }],
+      }],
+    } }, 'bodyRichContent', 'secret_detected'],
+    ['secret in a paragraph text property', { bodyRichContent: {
+      type: 'doc', content: [{
+        type: 'paragraph', text: 'password=synthetic123456', content: [{ type: 'text', text: 'Example' }],
+      }],
+    } }, 'bodyRichContent', 'secret_detected'],
+    ['secret split across formatted text nodes', { bodyRichContent: {
+      type: 'doc', content: [{ type: 'paragraph', content: [
+        { type: 'text', text: 'pass', marks: [{ type: 'bold' }] },
+        { type: 'text', text: 'word=synthetic123456', marks: [{ type: 'italic' }] },
+      ] }],
+    } }, 'body', 'secret_detected'],
     ['NUL in stored rich text', { bodyRichContent: rich('A\u0000B') }, 'bodyRichContent', 'malformed'],
+    ['lone high surrogate in stored rich text', { bodyRichContent: rich('A\ud800B') }, 'bodyRichContent', 'malformed'],
+    ['lone low surrogate in stored rich text', { bodyRichContent: rich('A\udc00B') }, 'bodyRichContent', 'malformed'],
   ] as const)('refuses %s with a field error', (_label, input, field, message) => {
     const parsed = parseValidationIssueInput('commentIssue', { issueId: ID, ...input });
     expect(parsed.success ? [] : parsed.error.issues).toEqual([
       { code: 'custom', path: [field], message },
     ]);
+  });
+
+  it('accepts paired surrogates within the rich comment limit', () => {
+    const body = '😀'.repeat(L.comment);
+    const doc = rich(body);
+    expect(parseValidationIssueInput('commentIssue', { issueId: ID, bodyRichContent: doc })).toEqual({
+      success: true, data: { issueId: ID, body, bodyRichContent: doc, correctsCommentId: null },
+    });
   });
 
   it('refuses a rich field on the strict Round discussion input', () => {
