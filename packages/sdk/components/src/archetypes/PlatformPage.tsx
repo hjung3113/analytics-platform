@@ -479,9 +479,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       : <div className={cn(pageInsetX(density === 'compact'), 'pt-3')}><PageHeadBody notes={notes} extension={renderExtension && <div ref={pageExtension.adopt} />} /></div>)}
     {renderExtension && pageExtension.host && createPortal(
       <WorkspacePageFilterSummaryContext.Provider value={contextLineReady ? publishSummary : null}>
-        <PageFilterExpandedContext.Provider value={extensionSurface === 'head' || extensionSurface === 'line'}>
+        <PageFilterExpandedContext.Provider value={extensionSurface === 'head' || extensionSurface === 'line' || pageExtension.state === 'pinned'}>
           <TransientOverlayScope active={pageExtension.overlayActive}>
-            <div className="contents" onFocusCapture={pageExtension.trackFocus}>{contextExtension}</div>
+            <div className="contents" onFocusCapture={pageExtension.recordInteraction} onPointerDownCapture={pageExtension.recordInteraction}>{contextExtension}</div>
           </TransientOverlayScope>
         </PageFilterExpandedContext.Provider>
       </WorkspacePageFilterSummaryContext.Provider>,

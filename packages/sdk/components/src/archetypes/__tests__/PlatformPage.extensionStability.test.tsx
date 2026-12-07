@@ -1,13 +1,16 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterAll, afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSpace } from '@ap/kernel/testing';
-import { Dialog, DialogContent, DialogTitle } from '@ap/ui';
+import { Dialog, DialogContent, DialogTitle, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import { PlatformPage } from '../PlatformPage';
 import { WorkspaceQueryBarRow } from '../WorkspaceQueryBar';
+import { PageFilterBar } from '../../filters/PageFilterBar';
 import { useReportQueryBarStatus } from '../../filters/QueryBarStatus';
 import { PanelWorkspace } from '../../workspace/PanelWorkspace';
 import { installResizeObserver } from '../../dock/__tests__/harness';
@@ -41,8 +44,8 @@ const registry = createRegistry({
   }],
 });
 
-function MockQueryBar() {
-  useReportQueryBarStatus({ folded: true, editing: false, reasonKeys: [] });
+function MockQueryBar({ folded = true }: { folded?: boolean }) {
+  useReportQueryBarStatus({ folded, editing: false, reasonKeys: [] });
   const [pinTarget, setPinTarget] = useState<HTMLDivElement | null>(null);
   return <>
     <section aria-label="조회 조건">
@@ -129,8 +132,8 @@ it('keeps the same page-conditions modal and restores its opener across both too
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(screen.queryByRole('dialog', { name: '페이지 조건 모달' })).toBeNull();
-    const pagePopover = screen.getByRole('dialog', { name: '페이지 조건' });
-    expect(within(pagePopover).getByRole('button', { name: '페이지 모달 열기' })).toBe(modalTrigger);
+    const pageEditor = screen.getByRole('region', { name: '페이지 조건' });
+    expect(within(pageEditor).getByRole('button', { name: '페이지 모달 열기' })).toBe(modalTrigger);
     expect(modalTrigger).toHaveFocus();
   }
 });
@@ -150,16 +153,16 @@ it('keeps contextExtension DOM node, typed input state and focus across registra
   expect(input).toHaveValue('교체 전 입력');
   expect(input).toHaveFocus();
 
-  // Workspace registers late: same input node, typed value, and focus survive into LineEditor.
+  // Workspace registers late: same input node, typed value, and focus survive into the pinned LineEditor.
   await act(async () => {
     mountWorkspace(true);
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
   expect(input.isConnected).toBe(true);
-  const linePopover = screen.getByRole('dialog', { name: '페이지 조건' });
-  expect(linePopover).toBeVisible();
-  expect(within(linePopover).getByRole('textbox', { name: '메모' })).toBe(input);
+  const lineEditor = screen.getByRole('region', { name: '페이지 조건' });
+  expect(lineEditor).toBeVisible();
+  expect(within(lineEditor).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('교체 전 입력');
   expect(input).toHaveFocus();
 
@@ -173,9 +176,140 @@ it('keeps contextExtension DOM node, typed input state and focus across registra
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
-  const headPopover = screen.getByRole('dialog', { name: '페이지 조건' });
-  expect(headPopover).toBeVisible();
-  expect(within(headPopover).getByRole('textbox', { name: '메모' })).toBe(input);
+  const headEditor = screen.getByRole('region', { name: '페이지 조건' });
+  expect(headEditor).toBeVisible();
+  expect(within(headEditor).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('교체 후 입력');
+  expect(input).toHaveFocus();
+});
+
+const pageEditorName = '페이지 조건';
+const openPageEditor = () => fireEvent.click(screen.getByRole('button', { name: /^페이지 조건/ }));
+
+function renderExtensionPage(initialExtension: ReactNode, { workspace, folded = true }: { workspace: boolean; folded?: boolean }) {
+  const adapter = testAdapter();
+  const slots = { contextBar: <MockQueryBar folded={folded} /> };
+  const page = (show: boolean, extension: ReactNode) => <I18nProvider>
+    <PlatformProvider registry={registry} adapter={adapter} slots={slots}>
+      <PlatformPage layout="fill" contextExtension={extension} contextNotes={['페이지 안내']}
+        queryBarExtension={{ appliedPageSummary: [{ key: 'grain', label: '집계', value: '시간' }] }}>
+        {show ? <Workspace /> : <div role="status">loading</div>}
+      </PlatformPage>
+    </PlatformProvider>
+  </I18nProvider>;
+  const { rerender } = render(page(workspace, initialExtension));
+  return (show: boolean, extension = initialExtension) => rerender(page(show, extension));
+}
+
+it('keeps an open Select above the page editor when the toolbar unregisters', async () => {
+  if (typeof HTMLElement.prototype.scrollIntoView !== 'function') {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    onTestFinished(() => { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); });
+  }
+  const user = userEvent.setup();
+  const update = renderExtensionPage(<Select defaultValue="hour">
+    <SelectTrigger aria-label="집계 단위"><SelectValue /></SelectTrigger>
+    <SelectContent><SelectItem value="hour">시간</SelectItem></SelectContent>
+  </Select>, { workspace: true });
+  openPageEditor();
+  const select = screen.getByRole('combobox', { name: '집계 단위' });
+  select.focus();
+  await user.keyboard('{ArrowDown}');
+  const list = screen.getByRole('listbox');
+  const option = within(list).getByRole('option', { name: '시간' });
+  expect(option).toHaveFocus();
+
+  update(false);
+  expect(screen.getByRole('listbox')).toBe(list);
+  expect(screen.queryByRole('dialog', { name: pageEditorName, hidden: true })).toBeNull();
+  expect(option).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(select).toBeVisible();
+  expect(select).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(select).not.toBeVisible();
+  expect(screen.getByRole('button', { name: /^페이지 조건/ })).toHaveFocus();
+});
+
+function HideableDialogExtension() {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" onClick={() => setOpen(true)}>대화상자 열기</button>
+    {createPortal(<div role="dialog" aria-label="숨길 수 있는 대화상자" hidden={!open}>
+      <button ref={node => { if (open) node?.focus(); }} type="button" onClick={() => setOpen(false)}>숨기기</button>
+    </div>, document.body)}
+  </>;
+}
+
+it('keeps the editor visible when an owned dialog closes by becoming hidden', () => {
+  const update = renderExtensionPage(<HideableDialogExtension />, { workspace: false });
+  openPageEditor();
+  const opener = screen.getByRole('button', { name: '대화상자 열기' });
+  fireEvent.pointerDown(opener);
+  fireEvent.click(opener);
+  const dialog = screen.getByRole('dialog', { name: '숨길 수 있는 대화상자' });
+  const hide = within(dialog).getByRole('button', { name: '숨기기' });
+  expect(hide).toHaveFocus();
+
+  update(true);
+  expect(hide).toHaveFocus();
+  fireEvent.click(hide);
+  expect(dialog).not.toBeVisible();
+  expect(opener).toBeVisible();
+  expect(screen.queryByRole('dialog', { name: pageEditorName })).toBeNull();
+});
+
+it.each([true, false])('keeps the editor closed after Escape and the next flip (workspace initially %s)', async workspace => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(<StatefulExtension />, { workspace });
+  openPageEditor();
+  const input = screen.getByRole('textbox', { name: '메모' });
+  input.focus();
+  await user.keyboard('{Escape}');
+  expect(input).not.toBeVisible();
+
+  update(!workspace);
+  expect(input).not.toBeVisible();
+  expect(screen.queryByRole('dialog', { name: pageEditorName })).toBeNull();
+});
+
+it('starts a replacement extension closed when notes keep the conditions line mounted', () => {
+  const update = renderExtensionPage(<StatefulExtension />, { workspace: true });
+  openPageEditor();
+  expect(screen.getByRole('textbox', { name: '메모' })).toBeVisible();
+  update(true, null);
+  update(true, <button type="button">새 페이지 조건</button>);
+  expect(screen.queryByRole('button', { name: '새 페이지 조건' })).toBeNull();
+  openPageEditor();
+  expect(screen.getByRole('button', { name: '새 페이지 조건' })).toBeVisible();
+});
+
+it.each([true, false])('keeps a pointer-only interaction in an owned portal (workspace initially %s)', async workspace => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(<>
+    <p>페이지 조건 내용</p>
+    {createPortal(<div>포털 내용</div>, document.body)}
+  </>, { workspace });
+  await user.click(screen.getByRole('button', { name: /^페이지 조건/ }));
+  const editor = screen.getByRole('dialog', { name: pageEditorName });
+  expect(within(editor).getByText('페이지 조건 내용')).toBeVisible();
+
+  await user.click(screen.getByText('포털 내용'));
+  expect(editor).toBeVisible();
+  update(!workspace);
+  expect(screen.queryByRole('dialog', { name: pageEditorName })).toBeNull();
+  expect(within(screen.getByRole('region', { name: pageEditorName })).getByText('페이지 조건 내용')).toBeVisible();
+});
+
+it('keeps the focused filter expanded when the workspace falls back to an inline head', () => {
+  const update = renderExtensionPage(<PageFilterBar collapsible defaultCollapsed preferenceKey="test" label="필터" summaryItems={[]}
+    fields={[{ key: 'note', kind: 'text', label: '메모', value: '입력', onValueChange: () => {} }]} />,
+  { workspace: true, folded: false });
+  openPageEditor();
+  const input = screen.getByRole('textbox', { name: '메모' });
+  input.focus();
+  update(false);
+  expect(input).toBeVisible();
   expect(input).toHaveFocus();
 });

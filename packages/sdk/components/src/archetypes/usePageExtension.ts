@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 export type PageExtensionSurface = 'head' | 'inline' | 'flow' | 'line' | 'none';
 export type EditorState = 'closed' | 'popover' | 'pinned';
@@ -6,103 +6,89 @@ export type EditorState = 'closed' | 'popover' | 'pinned';
 type Presentation = {
   pageKey: string;
   surface: PageExtensionSurface;
-  status: 'ready' | 'moving';
+  enabled: boolean;
   editor: EditorState;
+  touched: boolean;
 };
 
-/** One portal target survives a surface swap. Its old surface can disappear before the new popover has mounted. */
+/** One portal target survives late registration and unregistration of the workspace toolbar. */
 export function usePageExtension(surface: PageExtensionSurface, pageKey: string, enabled: boolean) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (enabled && !host) setHost(document.createElement('div'));
+    if (!enabled && host) {
+      host.remove();
+      setHost(null);
+    }
   }, [enabled, host]);
-  const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, status: 'ready', editor: 'closed' });
-  if (presentation.pageKey !== pageKey) {
-    setPresentation({ pageKey, surface, status: 'ready', editor: 'closed' });
+
+  const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, enabled, editor: 'closed', touched: false });
+  if (presentation.pageKey !== pageKey || presentation.enabled !== enabled || surface === 'none' && presentation.surface !== surface) {
+    setPresentation({ pageKey, surface, enabled, editor: 'closed', touched: false });
   } else if (presentation.surface !== surface) {
-    setPresentation({
-      pageKey, surface,
-      status: surface === 'none' ? 'ready' : 'moving',
-      editor: presentation.editor === 'closed' || surface === 'none' ? 'closed' : 'popover',
-    });
+    // An editor in use moves inline so a new popover cannot take focus or Escape from its child layers.
+    let editor = presentation.editor;
+    if (presentation.touched) editor = 'pinned';
+    else if (editor !== 'closed') editor = 'popover';
+    setPresentation({ ...presentation, surface, editor });
   }
 
-  const pendingFocus = useRef<HTMLElement | null>(null);
-  const focus = useRef<{ control: HTMLElement | null; dialog: Element | null }>({ control: null, dialog: null });
-  useLayoutEffect(() => {
-    pendingFocus.current = null;
-    focus.current = { control: null, dialog: null };
-  }, [pageKey, enabled]);
-  const trackFocus = (event: FocusEvent) => {
-    const target = event.target;
-    if (!(target instanceof HTMLElement) || !host) return;
-    if (host.contains(target)) {
-      focus.current = { control: target, dialog: null };
-    } else {
-      focus.current.dialog = target.closest('[role="dialog"], [role="alertdialog"]');
-    }
+  const { editor: state, touched } = presentation;
+  const overlayActive = surface === 'flow' || surface === 'inline' || state !== 'closed';
+  const [ownedEvents] = useState(() => new WeakSet<Event>());
+  const recordInteraction = (event: { nativeEvent: Event }) => {
+    // React capture also sees events from children that portal outside the physical host.
+    ownedEvents.add(event.nativeEvent);
+    if (overlayActive && !touched) setPresentation(current => ({ ...current, touched: true }));
   };
-  const contains = (target: EventTarget | null) => target instanceof Node
-    && (host?.contains(target) || focus.current.dialog?.contains(target));
 
+  const pendingFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => { pendingFocus.current = null; }, [pageKey, enabled]);
   const captureFocus = useCallback(() => {
     const active = host?.ownerDocument.activeElement;
     if (active instanceof HTMLElement && host?.contains(active)) pendingFocus.current = active;
   }, [host]);
 
   const restoreFocus = useCallback(() => {
+    if (!host?.isConnected) return;
     const target = pendingFocus.current;
-    if (!host?.isConnected || host.closest('[hidden]') || !target || !host.contains(target)) return;
     pendingFocus.current = null;
-    if (host.ownerDocument.activeElement === host.ownerDocument.body) target.focus({ preventScroll: true });
+    if (target && !host.closest('[hidden]') && host.contains(target)
+      && host.ownerDocument.activeElement === host.ownerDocument.body) target.focus({ preventScroll: true });
   }, [host]);
 
   const adopt = useCallback((parent: HTMLDivElement | null) => {
     if (!parent || !host) return;
-    captureFocus();
-    if (host.parentElement !== parent) parent.appendChild(host);
+    if (host.parentElement !== parent) {
+      captureFocus();
+      parent.appendChild(host);
+    }
     restoreFocus();
-    return captureFocus;
+    return () => { if (host.parentElement === parent) captureFocus(); };
   }, [host, captureFocus, restoreFocus]);
 
-  useLayoutEffect(() => {
-    if (presentation.status === 'ready') {
-      restoreFocus();
-      return;
-    }
-    const { dialog, control } = focus.current;
-    const complete = () => {
-      const resumeFocus = host?.contains(pendingFocus.current);
-      setPresentation(current => current === presentation ? {
-        ...current, status: 'ready', editor: resumeFocus ? 'popover' : current.editor,
-      } : current);
-    };
-    // A newly mounted Popover becomes Radix's topmost layer. Wait so the existing modal keeps Escape and focus.
-    if (!dialog?.contains(dialog.ownerDocument.activeElement) || dialog.getAttribute('data-state') === 'closed') {
-      complete();
-      return;
-    }
-    pendingFocus.current = control;
-    const observer = new MutationObserver(() => {
-      if (dialog.isConnected && dialog.getAttribute('data-state') !== 'closed') return;
-      observer.disconnect();
-      complete();
-    });
-    observer.observe(dialog, { attributes: true, attributeFilter: ['data-state'] });
-    observer.observe(dialog.ownerDocument.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [presentation, host, restoreFocus]);
+  useLayoutEffect(restoreFocus);
 
   const setState = (editor: EditorState) => {
-    pendingFocus.current = null;
-    setPresentation(current => ({ ...current, status: 'ready', editor }));
+    if (editor === 'closed') pendingFocus.current = null;
+    setPresentation(current => ({ ...current, editor, touched: editor !== 'closed' && current.touched }));
   };
-  const moving = presentation.status === 'moving';
-  const state: EditorState = moving ? 'closed' : presentation.editor;
   return {
-    host, adopt, captureFocus, restoreFocus, trackFocus, contains, state, setState,
-    overlayActive: moving || surface === 'flow' || surface === 'inline' || presentation.editor !== 'closed',
+    host, adopt, captureFocus, restoreFocus, recordInteraction, ownedEvents, state, setState, overlayActive,
   };
 }
 
 export type PageExtension = ReturnType<typeof usePageExtension>;
+
+/** Listen at the physical surface. The retained controls belong to a separate React portal. */
+export function bindInlineEditorEscape(node: HTMLElement | null, close: () => void) {
+  if (!node) return;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  };
+  node.addEventListener('keydown', onKeyDown);
+  return () => node.removeEventListener('keydown', onKeyDown);
+}
