@@ -1,4 +1,5 @@
 import type { OrderedTrackItem, OrderedTrackMarker } from '@ap/components';
+import { EXPLORER_MESSAGES } from '../messages';
 import type { EvidenceRef, InvestigationFilters, PeriodRow, SampleSet, SourceQuery } from '../endpoints';
 export const sourceReadable = (state: string | undefined) => state === 'ok' || state === 'partial' || state === 'truncated';
 export function queryFrom(filters: InvestigationFilters): SourceQuery {
@@ -23,7 +24,7 @@ export function periodSelectionOf(set: SampleSet, rows: PeriodRow[], focus: stri
   const period = rows.find(row => row.fileRef === selection.fileRef && row.startLine <= selection.line && (row.endLine === null || selection.line <= row.endLine));
   return period ? `${selection.fileOrder}:${period.startLine}` : null;
 }
-export function sequenceData(set: SampleSet, rows: PeriodRow[], boundaryLabel = '파일 경계') {
+export function sequenceData(set: SampleSet, rows: PeriodRow[], boundaryLabel: string = EXPLORER_MESSAGES.fileBoundary.ko) {
   const ordered = [...set.files].sort((a, b) => a.order - b.order);
   let offset = 0;
   const segments = ordered.map(file => { const start = offset; const extent = Math.max(1, ...rows.filter(r => r.fileRef === file.fileRef).map(r => r.endLine ?? r.startLine)); offset += extent + 1; return { file, offset: start, extent }; });

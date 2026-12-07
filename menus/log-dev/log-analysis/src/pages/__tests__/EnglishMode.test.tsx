@@ -11,11 +11,11 @@ import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../../index';
 import type { Investigation, SourceRow } from '../../endpoints';
 import { RoundSourceView } from '../../view';
-import { ExportDialog, SampleDialog } from '../ExplorerPanels';
+import { SampleDialog } from '../ExplorerPanels';
 import LogExplorer, { InvestigationScreen } from '../LogExplorer';
 
 const HANGUL = /[\uAC00-\uD7A3\u3131-\u318E]/;
-const MOCK_VALUES = ['합성 샘플', '합성', '식각 설비', '제어 SW', '초기화 이후 응답 지연 확인'] as const;
+const MOCK_VALUES = ['합성 샘플', '식각 설비', '제어 SW', '초기화 이후 응답 지연 확인'] as const;
 const ID = '14730000-0000-4000-8000-000000000001';
 const ROUND_ID = '14740000-0000-4000-8000-000000000001';
 const MODEL_ID = '14740000-0000-4000-8000-000000000010';
@@ -35,7 +35,7 @@ const read = vi.fn<PlatformAdapter['menuQuery']>(async request => {
   if (request.endpoint === 'logExplorer.window') return ok({ ...base, rows: [ROW], truncated: false });
   if (request.endpoint === 'logExplorer.parsed') return ok({ ...base, extractedFields: { Module: 'Module 1' }, parserIn: 'source-b:1', parserOut: '{"module":"Module 1"}', truncated: false });
   if (request.endpoint === 'logExplorer.periods') return ok({ ...base, rows: [{ fileRef: 'source-b', startLine: 1, endLine: 10, state: 'period', incomplete: false, synthetic: true }], nextCursor: null });
-  if (request.endpoint === 'logExplorer.handoffCheck') return ok({ state: 'ok', refs: investigation.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, status: ref.line === 2 ? 'unresolved' : 'ok' })) });
+  if (request.endpoint === 'logExplorer.handoffCheck') return ok({ state: 'ok', refs: investigation.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, status: ref.line === 2 ? 'unresolved' : ref.fileRef === 'source-a' ? 'hash_mismatch' : 'ok' })) });
   if (request.endpoint === 'logExplorer.handoffDrafts') return ok({ rows: [{ draftId: '14740000-0000-4000-8000-000000000020', title: '초기화 이후 응답 지연 확인', ownerLabel: 'MX-100', status: 'draft', evidenceCount: 4, version: '1', updatedAt: '2026-11-08T00:45:00.000Z' }] });
   if (request.endpoint === 'logExplorer.handoffModels') return ok({ rows: [{ id: MODEL_ID, code: 'MX-100', name: '식각 설비', vendorName: 'Vendor', active: true }], total: 1 });
   if (request.endpoint === 'logExplorer.handoffSoftware') return ok([{ id: SOFTWARE_ID, versionLabel: '3.2', name: '제어 SW', active: true }]);
@@ -71,13 +71,13 @@ function mountEn(body?: React.ReactNode, hostKeys: string[] = []) {
   return render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider>{body ?? <LogExplorer params={{}} />}<Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
 }
 
-/** Every element's own text, attributes and computed accessible name carry no Hangul; a mock value is blanked only in the text node that carries it. */
+/** Every element's own text, attributes and computed accessible name carry no Hangul; a mock value is blanked only where an element shows exactly that value. */
 function assertNoHangulInTextOrAccessibleNames() {
   const elements = [document.body, ...document.body.querySelectorAll('*')];
   const mocks = new Map<Text, string>();
   for (const el of elements) {
     for (const node of el.childNodes) {
-      if (node instanceof Text && MOCK_VALUES.some(value => node.data.includes(value))) mocks.set(node, node.data);
+      if (node instanceof Text && MOCK_VALUES.includes(node.data.trim() as typeof MOCK_VALUES[number])) mocks.set(node, node.data);
     }
   }
   const styleCache = new Map<Element, CSSStyleDeclaration>();
@@ -152,7 +152,7 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'source-b:1 details' }));
     expect(await screen.findByRole('heading', { name: 'Source line' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Add evidence' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add evidence location' }));
     expect(await screen.findByText('Added evidence location.')).toBeTruthy();
     assertNoHangulInTextOrAccessibleNames();
 
@@ -163,15 +163,21 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     assertNoHangulInTextOrAccessibleNames();
   });
 
-  it('renders sequence view and export dialog in English with singular counts', async () => {
+  it('renders the sequence view in English with singular counts', async () => {
     mountEn();
     fireEvent.keyDown(await screen.findByRole('tab', { name: 'Sequence' }), { key: 'Enter' });
     expect(await screen.findByRole('region', { name: 'Sequence' })).toBeTruthy();
     expect(screen.getByText('Loaded period range · 1 period')).toBeTruthy();
     assertNoHangulInTextOrAccessibleNames();
-    cleanup();
-    mountEn(<ExportDialog open onOpenChange={vi.fn()} set={SET} querySummary="All" />);
+  });
+
+  it('exports through the explorer More menu in English with the condition summary and the range error', async () => {
+    mountEn();
+    expect(await screen.findByRole('table', { name: 'Source events' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Export current range…' }));
     const exportDialog = await screen.findByRole('dialog', { name: 'Export current range' });
+    expect(within(exportDialog).getByText('Log type All · Module All · Event All · Context key All · Context value All · Search None')).toBeTruthy();
     fireEvent.change(within(exportDialog).getByLabelText('First N rows in file order → line order'), { target: { value: '0' } });
     expect(within(exportDialog).getByText('Enter a range of 1–10,000 rows. Larger ranges are not truncated.')).toBeTruthy();
     assertNoHangulInTextOrAccessibleNames();
@@ -183,30 +189,39 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
       evidence: [
         { ref: { fileRef: 'source-b', line: 1, fileSha256: 'b'.repeat(64) }, state: { code: 'available' }, sourceAccess: 'unchecked' },
         { ref: { fileRef: 'source-a', line: 2, fileSha256: 'a'.repeat(64) }, state: { code: 'available' }, sourceAccess: 'unchecked' },
+        { ref: { fileRef: 'source-a', line: 1, fileSha256: 'a'.repeat(64), note: 'Kept note' }, state: { code: 'available' }, sourceAccess: 'unchecked' },
       ],
     };
     mountEn(<InvestigationScreen investigation={investigation} picker={null} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Evidence basket · 2' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Evidence basket · 3' }));
     expect(await screen.findByRole('heading', { name: 'Evidence basket' })).toBeTruthy();
-    expect(screen.getByText('Collected 2/100')).toBeTruthy();
+    expect(screen.getByText('Collected 3/100')).toBeTruthy();
 
     fireEvent.keyDown(screen.getByRole('button', { name: 'Hand off' }), { key: 'Enter' });
     fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Round' }), { key: 'Enter' });
-    const roundDialog = await screen.findByRole('alertdialog', { name: 'Hand off 2 evidence locations to Round' });
+    const roundDialog = await screen.findByRole('alertdialog', { name: 'Hand off 3 evidence locations to Round' });
+    expect(within(roundDialog).getByText('Transfers evidence locations only · Official FAIL and knowledge are confirmed separately')).toBeTruthy();
     assertNoHangulInTextOrAccessibleNames();
     fireEvent.click(within(roundDialog).getByRole('button', { name: 'Send references' }));
-    expect(await screen.findByText('Handed off 1 to Round · 0 already attached · 0 source absent')).toBeTruthy();
+    expect(await screen.findByText('Handed off 1 to Round · 0 already attached · 0 with missing source')).toBeTruthy();
 
     fireEvent.keyDown(screen.getByRole('button', { name: 'Hand off' }), { key: 'Enter' });
     fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Knowledge draft' }), { key: 'Enter' });
     const knowledgeDialog = await screen.findByRole('dialog', { name: 'Hand off to knowledge draft' });
-    expect(await within(knowledgeDialog).findByText('Eligible 1 · Excluded 1 · Hash mismatch 0')).toBeTruthy();
-    expect(within(knowledgeDialog).getByText('Check results by location · 2 locations')).toBeTruthy();
+    expect(await within(knowledgeDialog).findByText('Eligible 2 · Excluded 1 · Hash mismatch 1')).toBeTruthy();
+    expect(within(knowledgeDialog).getByText('Check results by location · 3 locations')).toBeTruthy();
+    expect(within(knowledgeDialog).getByText('Included · Hash mismatch')).toBeTruthy();
+    expect(within(knowledgeDialog).getByText('Notes for locations with a hash mismatch are marked during handoff.')).toBeTruthy();
+    // The preview shows the stored note as sent; the Korean marker the server adds is not claimed in English.
+    expect(within(knowledgeDialog).getByText('Kept note')).toBeTruthy();
+    expect(within(knowledgeDialog).queryByText(/Hash mismatch\]/)).toBeNull();
+    expect(within(knowledgeDialog).getByText('Use 200 characters or fewer for the title.')).toBeTruthy();
+    expect(within(knowledgeDialog).getByText('Use 20,000 characters or fewer for the observation.')).toBeTruthy();
     expect(within(knowledgeDialog).getByLabelText(/^Title/)).toBeTruthy();
     expect(within(knowledgeDialog).getByLabelText(/^Observation/)).toBeTruthy();
     expect(within(knowledgeDialog).getByRole('radiogroup', { name: 'Owner kind' })).toBeTruthy();
-    fireEvent.click(within(knowledgeDialog).getByRole('radio', { name: 'SW version' }));
-    expect(within(knowledgeDialog).getByRole('combobox', { name: 'SW version' })).toBeTruthy();
+    fireEvent.click(within(knowledgeDialog).getByRole('radio', { name: 'Software version' }));
+    expect(within(knowledgeDialog).getByRole('combobox', { name: 'Software version' })).toBeTruthy();
     assertNoHangulInTextOrAccessibleNames();
 
     fireEvent.keyDown(within(knowledgeDialog).getByRole('tab', { name: 'Append to my draft' }), { key: 'Enter' });
