@@ -13,7 +13,6 @@ import { Inspector } from '../inspector/Inspector';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { PanelMappingSection } from './PanelMappingSection';
 import { PanelShapeSection } from './PanelShapeSection';
-import { focusPageFallback } from '../state/pageFocus';
 
 type DeclaredInput = NonNullable<PanelDeclaration['queryInputs']['page']>[number];
 type Source = { panel: PanelInstance; output: PanelInstanceOutput };
@@ -118,10 +117,11 @@ export function PanelSettingsDrawer({ title, panel, value, mapping, projectCandi
   const mappingProblem = pendingDraft ? rejection.problem ?? null : savedProblem;
   const returnFocusRef = useMemo(() => ({ current: trigger ?? null }), [trigger]);
   // Read while the trigger is still in its group header: a title changed in the drawer draws that header again (#3140, #3166).
+  // Report success only when the group menu actually received focus, so a returning detail behind the drawer takes priority over the page fallback (#3671).
   const returnFocus = useMemo(() => {
     const layout = trigger?.closest<HTMLElement>('[data-dock-layout]') ?? null;
     const groupPanel = trigger?.closest<HTMLElement>('[data-dock-group-actions]')?.dataset.dockActive;
-    return trigger && layout && groupPanel !== undefined ? () => { if (!returnToGroupMenu(trigger, layout, groupPanel)) focusPageFallback(layout); return true; } : undefined;
+    return trigger && layout && groupPanel !== undefined ? () => returnToGroupMenu(trigger, layout, groupPanel) : undefined;
   }, [trigger]);
   const inputKeys = new Set([...declaredInputs.filter(input => input.selection).map(input => input.key), ...panel.inputs.map(input => input.key)]);
   const sources = value.instances.filter(instance => instance.id !== panel.id).flatMap(instance => instance.outputs.map(output => ({ panel: instance, output })));
