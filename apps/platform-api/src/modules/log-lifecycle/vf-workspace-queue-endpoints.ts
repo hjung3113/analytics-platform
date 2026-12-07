@@ -11,8 +11,7 @@ import { deriveVfReviewItem } from './domain/vf-review-derive.js';
 import { vfQueueReconfirmation } from './domain/vf-workspace-queue.js';
 import { actorIsHuman } from './repositories/gate.js';
 import {
-  readWorkspaceVfDefectsPageAndCounts, readWorkspaceVfLastApplies, readWorkspaceVfPendingItemsByKey,
-  readWorkspaceVfPendingPageAndCounts, readWorkspaceVfTips,
+  readWorkspaceVfQueue,
   type WorkspaceVfDecisionRow, type WorkspaceVfItemClassification, type WorkspaceVfTip,
 } from './repositories/vf-review-read.js';
 import { VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
@@ -36,6 +35,20 @@ const timedCursorSchema = vfReviewCursorSchema.extend({
 });
 const invalidParams = { outcome: 'error', data: null, message: 'invalid VF queue params' } as const;
 const invalidCursor = { outcome: 'error', data: null, message: 'cursor_invalid' } as const;
+
+export class VfQueueInvariantError extends Error {
+  readonly list: 'confirmed' | 'reconfirm' | 'pending';
+  readonly requestId: string;
+  readonly itemId: string;
+
+  constructor(list: 'confirmed' | 'reconfirm' | 'pending', requestId: string, itemId: string, reason: string) {
+    super(`VF queue invariant violation (${list}) for ${requestId}/${itemId}: ${reason}`);
+    this.name = 'VfQueueInvariantError';
+    this.list = list;
+    this.requestId = requestId;
+    this.itemId = itemId;
+  }
+}
 
 type Cursor = z.infer<typeof timedCursorSchema>;
 type CursorCodec = ReturnType<typeof createVfReviewCursorCodec<Cursor>>;
@@ -115,16 +128,16 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
     const anchor = prior?.anchor ?? priorReconfirm?.anchor ?? Date.now();
     const periodStartMs = period === 'all' ? null : anchor - periodDays[period] * DAY_MS;
 
-    const tipList = await readWorkspaceVfTips(tx, viewer, { openOnly: false });
-    if (tipList.length === 0) {
+    const queue = await readWorkspaceVfQueue(tx, viewer, { openOnly: false });
+    if (queue.tips.length === 0) {
       return { outcome: 'ok', data: {
         rows: [], nextCursor: null, total: 0, modelCounts: [],
         reconfirm: { rows: [], nextCursor: null, total: 0, closedTotal: 0 },
       } };
     }
-    const tips = new Map(tipList.map(tip => [tip.requestId, tip]));
-    const modelCodes = new Map(tipList.map(tip => [tip.modelId, tip.modelCode]));
-    const snapshot = await readWorkspaceVfDefectsPageAndCounts(tx, viewer.workspaceId, tipList, {
+    const tips = new Map(queue.tips.map(tip => [tip.requestId, tip]));
+    const modelCodes = new Map(queue.tips.map(tip => [tip.modelId, tip.modelCode]));
+    const snapshot = await queue.defectsPage({
       modelId, periodStartMs, anchorMs: anchor, order, limit,
       afterConfirmed: prior?.after ?? null, afterReconfirm: priorReconfirm?.after ?? null,
     });
@@ -133,7 +146,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
       ...snapshot.reconfirm.slice(0, limit).map(({ item }) => item.requestId),
     ])];
     const lastApplies = pageRequestIds.length > 0
-      ? await readWorkspaceVfLastApplies(tx, viewer.workspaceId, pageRequestIds)
+      ? await queue.lastApplies(pageRequestIds)
       : [];
     const frozen = new Map(lastApplies.map(apply =>
       [apply.requestId, new Map(apply.frozenDecisions?.map(decision => [decision.itemId, decision]))]));
@@ -143,9 +156,11 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
     const confirmed: TimedRow<DefectRow & { confirmation: Summary }>[] = [];
     for (const { item, decision, displayName } of snapshot.confirmed) {
       const tip = tips.get(item.requestId);
-      if (!tip) continue;
+      if (!tip) throw new VfQueueInvariantError('confirmed', item.requestId, item.itemId, 'missing visible tip');
       const derived = deriveVfReviewItem(item, tip, decision, tip.roundStatus, frozen.get(tip.requestId)?.get(item.itemId));
-      if (!derived.confirmedDefect) continue;
+      if (!derived.confirmedDefect) {
+        throw new VfQueueInvariantError('confirmed', item.requestId, item.itemId, 'SQL confirmed row failed TS confirmedDefect check');
+      }
       confirmed.push({
         time: decision.recordedAt.getTime(),
         row: {
@@ -157,10 +172,12 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
     const stale: TimedRow<DefectRow & { previousDecision: Summary; roundClosed: boolean }>[] = [];
     for (const { item, decision, displayName } of snapshot.reconfirm) {
       const tip = tips.get(item.requestId);
-      if (!tip) continue;
+      if (!tip) throw new VfQueueInvariantError('reconfirm', item.requestId, item.itemId, 'missing visible tip');
       const derived = deriveVfReviewItem(item, tip, decision, tip.roundStatus, frozen.get(tip.requestId)?.get(item.itemId));
       const reconfirm = vfQueueReconfirmation(derived, tip.roundStatus);
-      if (!reconfirm) continue;
+      if (!reconfirm) {
+        throw new VfQueueInvariantError('reconfirm', item.requestId, item.itemId, 'SQL reconfirm row failed TS reconfirmation check');
+      }
       stale.push({
         time: decision.recordedAt.getTime(),
         row: {
@@ -197,28 +214,30 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
     if (cursor && !prior) return invalidCursor;
     const anchor = prior?.anchor ?? Date.now();
 
-    const tipList = await readWorkspaceVfTips(tx, viewer, { openOnly: true });
-    if (tipList.length === 0) return { outcome: 'ok', data: { rows: [], nextCursor: null, total: 0 } };
-    const tips = new Map(tipList.map(tip => [tip.requestId, tip]));
+    const queue = await readWorkspaceVfQueue(tx, viewer, { openOnly: true });
+    if (queue.tips.length === 0) return { outcome: 'ok', data: { rows: [], nextCursor: null, total: 0 } };
+    const tips = new Map(queue.tips.map(tip => [tip.requestId, tip]));
 
-    const { pageKeys, requestCounts } = await readWorkspaceVfPendingPageAndCounts(tx, viewer.workspaceId, tipList, {
+    const { rows: pageEntries, requestCounts } = await queue.pendingPage({
       order, limit, after: prior?.after ?? null,
     });
     const roundCounts = new Map<string, number>();
     let total = 0;
     for (const { requestId, pendingCount } of requestCounts) {
-      total += pendingCount;
       const tip = tips.get(requestId);
-      if (tip) roundCounts.set(tip.roundId, (roundCounts.get(tip.roundId) ?? 0) + pendingCount);
+      if (!tip) throw new VfQueueInvariantError('pending', requestId, '*', 'missing visible tip for pending count');
+      total += pendingCount;
+      roundCounts.set(tip.roundId, (roundCounts.get(tip.roundId) ?? 0) + pendingCount);
     }
-    const pageEntries = await readWorkspaceVfPendingItemsByKey(tx, viewer.workspaceId, pageKeys, order);
 
     const rows = [];
     for (const { item, waitingSince, decision } of pageEntries) {
       const tip = tips.get(item.requestId);
-      if (!tip) continue;
+      if (!tip) throw new VfQueueInvariantError('pending', item.requestId, item.itemId, 'missing visible tip');
       const { waitingReason } = deriveVfReviewItem(item, tip, decision, tip.roundStatus);
-      if (waitingReason === null) continue;
+      if (waitingReason === null) {
+        throw new VfQueueInvariantError('pending', item.requestId, item.itemId, 'SQL pending row failed TS waitingReason check');
+      }
       rows.push({
         time: waitingSince.getTime(),
         row: {

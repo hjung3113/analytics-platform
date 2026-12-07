@@ -18,9 +18,9 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
 import { grantCapability } from '../../../test-support/permissions-fixtures.js';
-import { toCodeKey } from '../../log-knowledge/index.js';
+import { toCodeKey, viewerOf } from '../../log-knowledge/index.js';
 import type { QueryAnswer } from '../../menu-dispatch/query.js';
-import { sameVfReviewBinding } from '../domain/vf-followup.js';
+import { sameVfReviewBinding, vfDecisionSetDigest } from '../domain/vf-followup.js';
 import { compareVfItemId, deriveVfReviewItem } from '../domain/vf-review-derive.js';
 import type { VfReviewItem } from '../domain/vf-review-snapshot.js';
 import { vfQueueReconfirmation } from '../domain/vf-workspace-queue.js';
@@ -29,6 +29,7 @@ import {
   vfConfirmedDefectSql, vfPendingSql, vfStaleReconfirmEligibleSql, vfStaleSql,
   type VfSqlDecisionRefs, type VfSqlItemRefs,
 } from '../repositories/vf-review-predicates.js';
+import { readWorkspaceVfQueue, VfQueueScopeError, type WorkspaceVfTip } from '../repositories/vf-review-read.js';
 import { insertVfReviewSnapshot } from '../repositories/vf-review-snapshots.js';
 
 const workspaceId = process.env.WORKSPACE_ID ?? '';
@@ -267,6 +268,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
         await client.query(`delete from log_lifecycle.${table} where request_id = any($1::uuid[])`, [requestIds]);
         if (immutable.includes(table)) await client.query(`alter table log_lifecycle.${table} enable trigger ${table}_append_only`);
       }
+      await client.query('delete from knowledge.object_access_rule where grantee_id = $1 and target_id = any($2::uuid[])', [reviewer.id, modelIds]);
       for (const [table, ids] of [
         ['log_lifecycle.execution_request', requestIds],
         ['log_lifecycle.validation_round', roundIds],
@@ -1094,5 +1096,341 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
     expect(filteredOpen.reconfirm.total).toBe(2);
     expect(filteredOpen.reconfirm.closedTotal).toBe(0);
     expect(filteredOpen.modelCounts).toHaveLength(2);
+  });
+
+  it('refuses requestIds outside visible tips in readWorkspaceVfQueue closures (#3725)', async () => {
+    const visibleOpen = await createTarget();
+    const visibleClosed = await createTarget();
+    const deniedOpen = await createTarget();
+    for (const target of [visibleOpen, visibleClosed, deniedOpen]) {
+      await publishViaRepo(target, [makeItem('item-1'), makeItem('item-2')], { revision: 'rev-0' });
+      const decision = await decideItem(target, 'item-1');
+      const followupId = randomUUID();
+      const decisionSetDigest = vfDecisionSetDigest([decision]);
+      await migrate.db.transaction(async tx => {
+        await tx.insert(vfFollowupRequests).values({
+          id: followupId, kind: 'apply', workspaceId, requestId: target.requestId,
+          creationCommandId: randomUUID(), requestedByActorId: reviewer.id, verdictRevision: 'rev-0',
+          creationInput: { requestId: target.requestId, verdictRevision: 'rev-0', kind: 'apply', decisionSetDigest },
+          decisionSetDigest, frozenDecisions: [decision],
+        });
+        await tx.update(vfFollowupRequests).set({
+          state: 'succeeded', attemptNo: 1, workerActorId: reviewer.id, resultDigest: digestA,
+          resultOutcome: 'succeeded',
+          resultResponse: { followupId, attemptNo: 1, state: 'succeeded', resultDigest: digestA },
+          exportDigest: digestA, reportRef: artifact,
+        }).where(eq(vfFollowupRequests.id, followupId));
+      });
+    }
+    await closeRound(visibleClosed.roundId);
+    await sql(`insert into knowledge.object_access_rule
+      (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
+      values ($1,'model',$2,'actor',$3,'deny',$3)`, [workspaceId, deniedOpen.modelId, reviewer.id]);
+
+    const viewer = viewerOf({ workspace_id: workspaceId, actor_id: reviewer.id });
+    const unknownRequestId = randomUUID();
+
+    await runtime.db.transaction(async tx => {
+      const allQueue = await readWorkspaceVfQueue(tx, viewer, { openOnly: false });
+      expect(allQueue.tips.map(t => t.requestId).sort()).toEqual([visibleOpen.requestId, visibleClosed.requestId].sort());
+
+      const okApplies = await allQueue.lastApplies([visibleOpen.requestId]);
+      expect(okApplies.map(a => a.requestId)).toEqual([visibleOpen.requestId]);
+
+      await expect(allQueue.lastApplies([deniedOpen.requestId])).rejects.toThrow(VfQueueScopeError);
+      await expect(allQueue.lastApplies([deniedOpen.requestId])).rejects.toThrow(deniedOpen.requestId);
+      await expect(allQueue.lastApplies([visibleOpen.requestId, deniedOpen.requestId])).rejects.toThrow(VfQueueScopeError);
+      await expect(allQueue.lastApplies([unknownRequestId])).rejects.toThrow(VfQueueScopeError);
+
+      // Mutating the returned tips array must not expand the closure's bound visible set.
+      (allQueue.tips as WorkspaceVfTip[]).push({
+        ...defined(allQueue.tips[0]),
+        requestId: deniedOpen.requestId,
+        modelId: deniedOpen.modelId,
+      });
+      await expect(allQueue.lastApplies([deniedOpen.requestId])).rejects.toThrow(VfQueueScopeError);
+      const defects = await allQueue.defectsPage({
+        modelId: undefined, periodStartMs: null, anchorMs: Date.now(), order: 'newest', limit: 50,
+        afterConfirmed: null, afterReconfirm: null,
+      });
+      expect(defects.confirmed.map(r => r.item.requestId)).not.toContain(deniedOpen.requestId);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+
+    await runtime.db.transaction(async tx => {
+      const openQueue = await readWorkspaceVfQueue(tx, viewer, { openOnly: true });
+      expect(openQueue.tips.map(t => t.requestId)).toEqual([visibleOpen.requestId]);
+      await expect(openQueue.lastApplies([visibleClosed.requestId])).rejects.toThrow(VfQueueScopeError);
+      await expect(openQueue.lastApplies([visibleClosed.requestId])).rejects.toThrow(visibleClosed.requestId);
+      const pending = await openQueue.pendingPage({ order: 'oldest', limit: 50, after: null });
+      expect(pending.rows.map(r => r.item.requestId)).toEqual([visibleOpen.requestId]);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  it('isolates readWorkspaceVfQueue closures from mutated tip elements and viewer.workspaceId (#3725)', async () => {
+    const visibleOpen = await createTarget();
+    const visibleClosed = await createTarget();
+    const deniedOpen = await createTarget();
+    for (const target of [visibleOpen, visibleClosed, deniedOpen]) {
+      await publishViaRepo(target, [makeItem('item-1'), makeItem('item-2')], { revision: 'rev-0' });
+      const decision = await decideItem(target, 'item-1');
+      const followupId = randomUUID();
+      const decisionSetDigest = vfDecisionSetDigest([decision]);
+      await migrate.db.transaction(async tx => {
+        await tx.insert(vfFollowupRequests).values({
+          id: followupId, kind: 'apply', workspaceId, requestId: target.requestId,
+          creationCommandId: randomUUID(), requestedByActorId: reviewer.id, verdictRevision: 'rev-0',
+          creationInput: { requestId: target.requestId, verdictRevision: 'rev-0', kind: 'apply', decisionSetDigest },
+          decisionSetDigest, frozenDecisions: [decision],
+        });
+        await tx.update(vfFollowupRequests).set({
+          state: 'succeeded', attemptNo: 1, workerActorId: reviewer.id, resultDigest: digestA,
+          resultOutcome: 'succeeded',
+          resultResponse: { followupId, attemptNo: 1, state: 'succeeded', resultDigest: digestA },
+          exportDigest: digestA, reportRef: artifact,
+        }).where(eq(vfFollowupRequests.id, followupId));
+      });
+    }
+    await closeRound(visibleClosed.roundId);
+    await sql(`insert into knowledge.object_access_rule
+      (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
+      values ($1,'model',$2,'actor',$3,'deny',$3)`, [workspaceId, deniedOpen.modelId, reviewer.id]);
+
+    const otherWorkspaceId = randomUUID();
+    const viewer = viewerOf({ workspace_id: workspaceId, actor_id: reviewer.id });
+
+    await runtime.db.transaction(async tx => {
+      const allQueue = await readWorkspaceVfQueue(tx, viewer, { openOnly: false });
+      expect(allQueue.tips.map(t => t.requestId).sort()).toEqual([visibleOpen.requestId, visibleClosed.requestId].sort());
+
+      for (const tip of allQueue.tips) {
+        tip.requestId = deniedOpen.requestId;
+        tip.verdictRevision = 'rev-tampered';
+        tip.snapshotDigest = digestB;
+        tip.modelId = deniedOpen.modelId;
+        tip.roundStatus = 'closed';
+        tip.recordedAt.setUTCFullYear(1999);
+      }
+      viewer.workspaceId = otherWorkspaceId;
+
+      const defects = await allQueue.defectsPage({
+        modelId: undefined, periodStartMs: null, anchorMs: Date.now(), order: 'newest', limit: 50,
+        afterConfirmed: null, afterReconfirm: null,
+      });
+      expect(defects.confirmed.map(r => r.item.requestId).sort()).toEqual([visibleOpen.requestId, visibleClosed.requestId].sort());
+      expect(defects.reconfirm).toEqual([]);
+      expect(defects.modelCounts.map(m => m.modelId).sort()).toEqual([visibleOpen.modelId, visibleClosed.modelId].sort());
+
+      const applies = await allQueue.lastApplies([visibleOpen.requestId]);
+      expect(applies.map(a => a.requestId)).toEqual([visibleOpen.requestId]);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+
+    viewer.workspaceId = workspaceId;
+    await runtime.db.transaction(async tx => {
+      const openQueue = await readWorkspaceVfQueue(tx, viewer, { openOnly: true });
+      const tip = defined(openQueue.tips[0]);
+      tip.requestId = deniedOpen.requestId;
+      tip.verdictRevision = 'rev-tampered';
+      tip.snapshotDigest = digestB;
+      tip.recordedAt.setUTCFullYear(1999);
+      viewer.workspaceId = otherWorkspaceId;
+
+      const pending = await openQueue.pendingPage({ order: 'oldest', limit: 50, after: null });
+      expect(pending.rows.map(r => ({ requestId: r.item.requestId, itemId: r.item.itemId }))).toEqual([
+        { requestId: visibleOpen.requestId, itemId: 'item-2' },
+      ]);
+      expect(pending.requestCounts).toEqual([{ requestId: visibleOpen.requestId, pendingCount: 1 }]);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  it('validates a defensive copy of requestIds in lastApplies against sparse holes and post-call mutation (#3725)', async () => {
+    const visibleOpen = await createTarget();
+    const visibleClosed = await createTarget();
+    const deniedOpen = await createTarget();
+    for (const target of [visibleOpen, visibleClosed, deniedOpen]) {
+      await publishViaRepo(target, [makeItem('item-1')], { revision: 'rev-0' });
+      const decision = await decideItem(target, 'item-1');
+      const followupId = randomUUID();
+      const decisionSetDigest = vfDecisionSetDigest([decision]);
+      await migrate.db.transaction(async tx => {
+        await tx.insert(vfFollowupRequests).values({
+          id: followupId, kind: 'apply', workspaceId, requestId: target.requestId,
+          creationCommandId: randomUUID(), requestedByActorId: reviewer.id, verdictRevision: 'rev-0',
+          creationInput: { requestId: target.requestId, verdictRevision: 'rev-0', kind: 'apply', decisionSetDigest },
+          decisionSetDigest, frozenDecisions: [decision],
+        });
+        await tx.update(vfFollowupRequests).set({
+          state: 'succeeded', attemptNo: 1, workerActorId: reviewer.id, resultDigest: digestA,
+          resultOutcome: 'succeeded',
+          resultResponse: { followupId, attemptNo: 1, state: 'succeeded', resultDigest: digestA },
+          exportDigest: digestA, reportRef: artifact,
+        }).where(eq(vfFollowupRequests.id, followupId));
+      });
+    }
+    await closeRound(visibleClosed.roundId);
+    await sql(`insert into knowledge.object_access_rule
+      (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
+      values ($1,'model',$2,'actor',$3,'deny',$3)`, [workspaceId, deniedOpen.modelId, reviewer.id]);
+
+    const viewer = viewerOf({ workspace_id: workspaceId, actor_id: reviewer.id });
+
+    await runtime.db.transaction(async tx => {
+      const allQueue = await readWorkspaceVfQueue(tx, viewer, { openOnly: false });
+
+      const sparseWithDenied = new Array<string>(3);
+      sparseWithDenied[0] = visibleOpen.requestId;
+      sparseWithDenied[2] = deniedOpen.requestId;
+      expect(1 in sparseWithDenied).toBe(false);
+      await expect(allQueue.lastApplies(sparseWithDenied)).rejects.toThrow(VfQueueScopeError);
+
+      const trailingHole = new Array<string>(2);
+      trailingHole[0] = visibleOpen.requestId;
+      expect(1 in trailingHole).toBe(false);
+      await expect(allQueue.lastApplies(trailingHole)).rejects.toThrow(VfQueueScopeError);
+
+      const explicitUndefined = [visibleOpen.requestId, undefined as unknown as string];
+      await expect(allQueue.lastApplies(explicitUndefined)).rejects.toThrow(VfQueueScopeError);
+
+      const callerIds = [visibleOpen.requestId];
+      const pendingApplies = allQueue.lastApplies(callerIds);
+      callerIds[0] = deniedOpen.requestId;
+      callerIds.push(visibleClosed.requestId);
+      const applies = await pendingApplies;
+      expect(applies.map(a => a.requestId)).toEqual([visibleOpen.requestId]);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  describe('waiting_since single-writer trigger spec (#3727)', () => {
+    const rootAt = '2026-11-02T00:00:00.000Z';
+    const parentAt = '2026-11-01T00:00:00.000Z';
+    const tipAt = '2026-11-03T00:00:00.000Z';
+
+    async function publishChainViaTrigger(
+      t: Target,
+      chain: readonly { revision: string; recordedAtSql: string; snapshotDigest?: string; items: VfReviewItem[] }[],
+      initialPredecessor?: string,
+    ) {
+      await sql(`
+        create or replace function log_lifecycle._test_vf_snap_ts_3727() returns trigger language plpgsql as $$
+        declare override_ts text;
+        begin
+          override_ts := nullif(current_setting('app.test_vf_snap_ts', true), '');
+          if override_ts is not null then
+            NEW.recorded_at := override_ts::timestamptz;
+          end if;
+          return NEW;
+        end $$;
+        drop trigger if exists _test_vf_snap_ts_3727 on log_lifecycle.vf_review_snapshot;
+        create trigger _test_vf_snap_ts_3727
+          before insert on log_lifecycle.vf_review_snapshot
+          for each row execute function log_lifecycle._test_vf_snap_ts_3727();
+      `);
+      try {
+        let predecessor = initialPredecessor;
+        for (const snap of chain) {
+          const followupId = predecessor ? await createRemergeFollowup(t, predecessor) : undefined;
+          await runtime.db.transaction(async tx => {
+            await tx.execute(drizzleSql`select set_config('app.test_vf_snap_ts', ${snap.recordedAtSql}, true)`);
+            await insertVfReviewSnapshot(
+              tx,
+              {
+                workspaceId, requestId: t.requestId, attemptId: t.attemptId,
+                ...(predecessor && followupId ? { predecessorVerdictRevision: predecessor, followupId } : {}),
+              },
+              { schemaVersion: 1, verdictRevision: snap.revision, snapshotDigest: snap.snapshotDigest ?? digestA, items: snap.items },
+              digestA,
+            );
+          });
+          predecessor = snap.revision;
+        }
+      } finally {
+        await sql('drop trigger if exists _test_vf_snap_ts_3727 on log_lifecycle.vf_review_snapshot');
+        await sql('drop function if exists log_lifecycle._test_vf_snap_ts_3727()');
+      }
+    }
+
+    async function readWaitingSinceIso(requestId: string, revision: string, itemId: string) {
+      const { rows } = await sql(
+        'select waiting_since from log_lifecycle.vf_review_item where workspace_id = $1 and request_id = $2 and verdict_revision = $3 and item_id = $4',
+        [workspaceId, requestId, revision, itemId],
+      );
+      return new Date(defined(rows[0]).waiting_since as string | Date).toISOString();
+    }
+
+    it.each(['snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const)(
+      'starts again when %s changes, even if the same binding appeared earlier',
+      async field => {
+        const t = await createTarget();
+        await publishChainViaTrigger(t, [
+          { revision: 'root', recordedAtSql: rootAt, items: [makeItem('a')] },
+          {
+            revision: 'parent',
+            recordedAtSql: parentAt,
+            snapshotDigest: field === 'snapshotDigest' ? digestB : digestA,
+            items: [makeItem('a', field === 'snapshotDigest' ? {} : { [field]: digestB })],
+          },
+          { revision: 'tip', recordedAtSql: tipAt, items: [makeItem('a')] },
+        ]);
+        expect(await readWaitingSinceIso(t.requestId, 'tip', 'a')).toBe(tipAt);
+      },
+    );
+
+    it('keeps a binding across revisions and follows chain order instead of timestamps', async () => {
+      const t = await createTarget();
+      await publishChainViaTrigger(t, [
+        { revision: 'root', recordedAtSql: rootAt, items: [makeItem('a')] },
+        { revision: 'parent', recordedAtSql: parentAt, items: [makeItem('a')] },
+        { revision: 'tip', recordedAtSql: tipAt, items: [makeItem('a')] },
+      ]);
+      expect(await readWaitingSinceIso(t.requestId, 'tip', 'a')).toBe(rootAt);
+    });
+
+    it.each([
+      { name: 'hold', parentItems: () => [makeItem('a', { reviewState: 'hold' })] },
+      { name: 'missing item', parentItems: () => [makeItem('other')] },
+    ])('ends the prior run at $name', async ({ parentItems }) => {
+      const t = await createTarget();
+      await publishChainViaTrigger(t, [
+        { revision: 'root', recordedAtSql: rootAt, items: [makeItem('a')] },
+        { revision: 'parent', recordedAtSql: parentAt, items: parentItems() },
+        { revision: 'tip', recordedAtSql: tipAt, items: [makeItem('a')] },
+      ]);
+      expect(await readWaitingSinceIso(t.requestId, 'tip', 'a')).toBe(tipAt);
+    });
+
+    it('starts the new binding run for an item whose previous confirmation went stale', async () => {
+      const t = await createTarget();
+      await publishChainViaTrigger(t, [
+        { revision: 'root', recordedAtSql: rootAt, items: [makeItem('a')] },
+      ]);
+      await decideItem(t, 'a', { revision: 'root', recordedAt: new Date(rootAt) });
+      const changed = makeItem('a', { ruleDigest: digestB });
+      await publishChainViaTrigger(t, [
+        { revision: 'parent', recordedAtSql: parentAt, items: [changed] },
+        { revision: 'tip', recordedAtSql: tipAt, items: [changed] },
+      ], 'root');
+      const confirm = {
+        ...baseDigests, itemId: 'a', verdictRevision: 'root',
+        decisionId: 'd', decisionVersion: 1, decisionDigest: 'd', choice: 'confirm' as const,
+      };
+      expect(deriveVfReviewItem(changed, { verdictRevision: 'tip', snapshotDigest: digestA }, confirm, 'open'))
+        .toMatchObject({ pending: true, waitingReason: 'binding_changed' });
+      expect(await readWaitingSinceIso(t.requestId, 'tip', 'a')).toBe(parentAt);
+    });
+
+    it('starts a fresh waiting_since for a hold item or when no predecessor exists', async () => {
+      const tNoPred = await createTarget();
+      await publishChainViaTrigger(tNoPred, [
+        { revision: 'tip', recordedAtSql: tipAt, items: [makeItem('a')] },
+      ]);
+      expect(await readWaitingSinceIso(tNoPred.requestId, 'tip', 'a')).toBe(tipAt);
+
+      const tHold = await createTarget();
+      await publishChainViaTrigger(tHold, [
+        { revision: 'root', recordedAtSql: rootAt, items: [makeItem('a')] },
+        { revision: 'parent', recordedAtSql: parentAt, items: [makeItem('a')] },
+        { revision: 'tip', recordedAtSql: tipAt, items: [makeItem('a', { reviewState: 'hold' })] },
+      ]);
+      expect(await readWaitingSinceIso(tHold.requestId, 'tip', 'a')).toBe(tipAt);
+    });
   });
 });

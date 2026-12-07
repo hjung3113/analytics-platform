@@ -200,3 +200,43 @@ test('upload: all thirteen assets go in one gh release upload without --clobber'
   assert.equal(upload.length, 4 + ASSET_COUNT);
   assert.equal(upload.includes('--clobber'), false);
 });
+
+test('--from: the directory is the finished assets; --out and --from exclude each other, one of them is required', () => {
+  const base = ['--version', VERSION, '--sha', SHA];
+  assert.deepEqual(parseArgs([...base, '--from', '/tmp/dl/release-assets']), { version: VERSION, sha: SHA, out: '/tmp/dl/release-assets', upload: false, from: true });
+  assert.deepEqual(parseArgs([...base, '--from', '/tmp/dl/release-assets', '--upload']), { version: VERSION, sha: SHA, out: '/tmp/dl/release-assets', upload: true, from: true });
+  assert.throws(() => parseArgs([...base, '--out', '/tmp/a', '--from', '/tmp/b']), /--out and --from exclude each other/);
+  assert.throws(() => parseArgs(base), /--out is required \(or --from <dir>/);
+  assert.throws(() => parseArgs([...base, '--from']), /--from needs a value/);
+});
+
+test('--from: no build step runs, the checkout is still checked and the assets in the directory are asserted again', () => {
+  const built = tempOut();
+  releaseAssets(options(built), fakeRunner());
+  const runner = fakeRunner();
+  releaseAssets(options(built, { from: true }), runner);
+  assert.deepEqual(runner.calls, GIT_CALLS);
+  const other = fakeRunner({ head: 'b'.repeat(40) });
+  assert.throws(() => releaseAssets(options(built, { from: true }), other), /HEAD is b{40}, not --sha a{40}/);
+  const tampered = tempOut();
+  releaseAssets(options(tampered), fakeRunner());
+  write(tampered, 'ap-ui-1.2.3.tgz', 'changed after the check');
+  const rerun = fakeRunner();
+  assert.throws(() => releaseAssets(options(tampered, { from: true }), rerun), /at step "asset set":\n.*ap-ui-1\.2\.3\.tgz does not match SHA256SUMS/);
+  assert.equal(rerun.calls.some(isUpload), false);
+  const empty = fakeRunner();
+  assert.throws(() => releaseAssets(options(tempOut(), { from: true }), empty), /at step "asset set":\n.*is missing/);
+  assert.deepEqual(empty.calls, GIT_CALLS);
+});
+
+test('--from --upload: the thirteen files of that directory go up in one gh release upload, none is built', () => {
+  const built = tempOut();
+  releaseAssets(options(built), fakeRunner());
+  const runner = fakeRunner({ releaseAssets: ['other.txt'] });
+  const result = releaseAssets(options(built, { from: true, upload: true }), runner);
+  assert.equal(result.uploaded, true);
+  assert.deepEqual(runner.calls.filter(([name]) => name === 'pnpm' || name === 'node'), []);
+  const [upload] = runner.calls.filter(isUpload);
+  assert.equal(upload.length, 4 + ASSET_COUNT);
+  assert.equal(upload.slice(4).every((file) => file.startsWith(`${built}/`) || file.startsWith(`${schemasDir(built)}/`)), true);
+});
