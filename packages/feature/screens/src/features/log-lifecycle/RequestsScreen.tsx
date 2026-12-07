@@ -25,7 +25,7 @@ export function QueueWindow({ api, compact = false }: Pick<ScreenProps, 'api'> &
 }
 const ATTEMPT_COL_SIZE = {
   ko: { attemptNo: 96, state: 130, verdict: 110, worker: 130, ruleSet: 190 },
-  en: { attemptNo: 108, state: 120, verdict: 128, worker: 74, ruleSet: 100 },
+  en: { attemptNo: 108, state: 120, verdict: 128, worker: 86, ruleSet: 100 },
 } as const;
 
 export function Attempts({ attempts, selected, onSelect, ui, compact = false, RuleSetLink }: { RuleSetLink?: ScreenProps['RuleSetLink']; compact?: boolean; attempts: Attempt[]; selected?: string | undefined; onSelect?(id: string): void; ui: ScreenProps['ui'] }) {

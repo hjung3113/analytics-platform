@@ -3,7 +3,7 @@ import { countedNoun, sharedText } from './messages';
 
 /** Attempt-diagnostic copy; API-provided text is rendered literally. */
 export const diagnosticMessages = {
-  diagnostics: { ko: '진단', en: 'Diagnostics' }, attemptDiagnostics: { ko: '시도 진단', en: 'Attempt diagnostics' }, attempt: { ko: '시도', en: 'Attempt' },
+  diagnostics: { ko: '진단', en: 'Diagnostics' }, attemptDiagnostics: { ko: '시도 진단', en: 'Attempt diagnostics' },
   list: { ko: '진단 목록', en: 'Diagnostic list' }, title: { ko: '제목 · 상세', en: 'Title · Detail' }, producer: { ko: '생산자', en: 'Producer' },
   key: { ko: '항목 키', en: 'Item key' }, shape: { ko: '형태 요약', en: 'Shape summary' }, evidence: sharedText.evidenceLocation,
   tables: { ko: '표', en: 'Tables' }, rule: { ko: '규칙', en: 'Rule' },

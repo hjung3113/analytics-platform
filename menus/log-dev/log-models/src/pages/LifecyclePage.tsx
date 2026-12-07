@@ -55,17 +55,19 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
   const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: summary ?? formatText(lifecycleMessages.rowCount(rows.length), lang), controls: pagination }} /></div>;
   return embedded ? <EmbeddedPane>{table}</EmbeddedPane> : table;
 }
+/** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
+const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
 function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'object') return String(value);
   return Object.entries(value).map(([key, entry]) => {
-    const field = lifecycleMessages.timelineFields[key];
+    const field = own(lifecycleMessages.timelineFields, key);
     const label = field ? formatText(field, lang) : key;
     let text: Text | undefined;
     switch (key) {
       case 'stage':
-      case 'targetStage': text = STAGE_TEXT[String(entry)]; break;
-      case 'decision': text = GATE_TEXT[String(entry)]; break;
+      case 'targetStage': text = own(STAGE_TEXT, String(entry)); break;
+      case 'decision': text = own(GATE_TEXT, String(entry)); break;
       default: if (entry === null) text = lifecycleMessages.unassigned;
     }
     return `${label}: ${text ? formatText(text, lang) : String(entry)}`;
@@ -74,7 +76,7 @@ function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
 function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projectId: string }) {
   const { lang } = useI18n();
   const mapped: AuditEvent[] = events.map(e => {
-    const event = lifecycleMessages.timelineEvents[e.kind];
+    const event = own(lifecycleMessages.timelineEvents, e.kind);
     const label = event ? formatText(event, lang) : e.kind;
     return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [snapshot(e.before, lang), snapshot(e.after, lang)] } };
   });

@@ -15,6 +15,8 @@ import { setRoundSourceView } from '../round-source-slot';
 import LifecyclePage from './LifecyclePage';
 // eslint-disable-next-line ap/no-menu-mock-import -- Test-only MEN-8 migration reuses the E2E menu fixture and handlers without altering product code.
 import { logLifecycleMock } from '../mock/index';
+// eslint-disable-next-line ap/no-menu-mock-import -- Test-only: adds one history event to the shared fixture and removes it again.
+import { events as fixtureEvents } from '../mock/fixtures';
 
 const PROJECT = '14470000-0000-4000-8000-000000000101';
 const ROUND = '14470000-0000-4000-8000-000000000201';
@@ -235,5 +237,21 @@ describe('F-1 list page ownership', () => {
     await waitFor(() => expect(document.body.textContent).toContain(marker));
     await assertRoute();
     assertNoHangulUi();
+  });
+});
+
+describe('project history snapshot', () => {
+  it('shows a snapshot key named like an inherited member as its raw value (#3722)', async () => {
+    const added = { ...fixtureEvents[0]!, id: '14470000-0000-4000-8000-000000000699', kind: 'stage_changed' as const, before: { constructor: 'raw', stage: 'beta' }, after: null };
+    fixtureEvents.push(added);
+    try {
+      mount('project');
+      await waitFor(() => expect(button('Round 3')).toBeTruthy());
+      const historyTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('이력'));
+      act(() => { historyTab!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
+      await waitFor(() => expect(document.body.textContent).toContain('constructor: raw · 단계: 베타'));
+    } finally {
+      fixtureEvents.splice(fixtureEvents.indexOf(added), 1);
+    }
   });
 });

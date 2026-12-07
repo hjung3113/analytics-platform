@@ -12,6 +12,8 @@ export function countedNoun(count: number, singular: string) {
 
 export const sharedText = {
   latestExecution: { ko: '최신 실행', en: 'Latest execution' },
+  attempt: { ko: '시도', en: 'Attempt' },
+  decision: { ko: '결정', en: 'Decision' },
   evidenceLocation: { ko: '근거 위치', en: 'Evidence location' },
   issueTotalUnavailable: { ko: '사람 등록 항목 집계 불가', en: 'Human-reported item count unavailable' },
   all: { ko: '전체', en: 'All' }, requiredMark: { ko: '· 필수', en: '· Required' }, unassigned: { ko: '미지정', en: 'Not set' }, unknownName: { ko: '이름 확인 불가', en: 'Name unavailable' }, noVerdict: { ko: '판정 없음', en: 'No verdict' },
@@ -68,7 +70,7 @@ export const requestsText = {
   attemptsEmpty: { ko: '작업자가 아직 가져가지 않았습니다. 실행 시간대를 확인해 주세요.', en: 'Not yet claimed by a worker. Check the run window.' },
   attemptHistory: { ko: '시도 이력', en: 'Attempt history' },
   attemptLabel: (n: number): LifecycleText => ({ ko: `시도 ${n}`, en: `Attempt ${n}` }),
-  colAttempt: { ko: '시도', en: 'Attempt' }, colRunState: { ko: '실행 상태', en: 'Run state' }, colServerVerdict: { ko: '서버 판정', en: 'Server verdict' },
+  colAttempt: sharedText.attempt, colRunState: { ko: '실행 상태', en: 'Run state' }, colServerVerdict: { ko: '서버 판정', en: 'Server verdict' },
   fixedRoundHint: (seq: number): LifecycleText => ({ ko: `Round ${seq} · 이 Round로 고정`, en: `Round ${seq} · Selection locked` }),
   worker: { ko: '작업자', en: 'Worker' }, ruleSet: { ko: '규칙 세트', en: 'RuleSet' }, started: { ko: '시작', en: 'Started' },
   requiredUnchecked: (count: number): LifecycleText => ({ ko: ` · 필수 규칙 ${count}건 미검증`, en: ` · ${count} required ${countedNoun(count, 'rule')} not checked` }),
@@ -129,10 +131,10 @@ export const writeErrorText = {
   fields: {
     modelId: { ko: '모델', en: 'Model' }, softwareId: { ko: 'SW', en: 'SW' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' },
     reason: { ko: '사유', en: 'Reason' }, sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, priority: { ko: '우선순위', en: 'Priority' }, roundId: { ko: 'Round', en: 'Round' },
-    sampleSet: { ko: '샘플 목록', en: 'Sample set' }, exception: { ko: '예외', en: 'Exception' }, decision: { ko: '결정', en: 'Decision' }, title: { ko: '제목', en: 'Title' },
+    sampleSet: { ko: '샘플 목록', en: 'Sample set' }, exception: { ko: '예외', en: 'Exception' }, decision: sharedText.decision, title: { ko: '제목', en: 'Title' },
     body: { ko: '내용', en: 'Body' }, expected: { ko: '기대', en: 'Expected' }, actual: { ko: '실제', en: 'Actual' }, repro: { ko: '재현 절차', en: 'Reproduction steps' },
     issueId: { ko: '사람 등록 항목', en: 'Human-reported item' }, occurrenceId: { ko: '연결', en: 'Link' }, refs: sharedText.evidenceLocation,
-    firstRoundId: { ko: 'Round', en: 'Round' }, attemptId: { ko: '시도', en: 'Attempt' }, ruleResultId: { ko: '규칙 결과', en: 'Rule result' },
+    firstRoundId: { ko: 'Round', en: 'Round' }, attemptId: sharedText.attempt, ruleResultId: { ko: '규칙 결과', en: 'Rule result' },
   } as Record<string, LifecycleText>,
   reasons: {
     required: { ko: '필수 항목입니다.', en: 'Required.' }, malformed: { ko: '형식을 확인해 주세요.', en: 'Check the format.' },
@@ -153,7 +155,7 @@ export const projectText = {
   move: (stage: string): LifecycleText => ({ ko: `${stage}로 이동`, en: `Move to ${stage}` }), projectTitle: (model: string): LifecycleText => ({ ko: `${model} · 개발 건`, en: `${model} · Development project` }),
   tabsLabel: { ko: '개발 건 상세', en: 'Development project detail' }, tabRounds: { ko: 'Round', en: 'Rounds' }, tabHistory: { ko: '이력', en: 'History' },
   noOpenRounds: { ko: '열린 Round가 없습니다. 샘플을 확정하고 Round를 열어 주세요.', en: 'No open Rounds. Confirm samples and open a Round.' }, roundsTableTitle: { ko: 'Round 목록', en: 'Rounds' },
-  colRound: { ko: 'Round', en: 'Round' }, colExecution: sharedText.latestExecution, colVerdict: { ko: '완료 시도 판정', en: 'Attempt verdict' }, colCounts: { ko: '규칙 결과 · 사람 등록 항목', en: 'Rules · Items' }, colGate: { ko: 'GATE', en: 'Gate' },
+  colRound: { ko: 'Round', en: 'Round' }, colExecution: sharedText.latestExecution, colVerdict: { ko: '완료 시도 판정', en: 'Attempt verdict' }, colCounts: { ko: '규칙 결과 · 사람 등록 항목', en: 'Results · Items' }, colGate: { ko: 'GATE', en: 'Gate' },
   historyTitle: { ko: '개발 건 이력', en: 'Development project history' },
 } as const;
 
