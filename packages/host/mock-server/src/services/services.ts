@@ -4,7 +4,7 @@
  * so a switch while a call is in flight cannot make it write into the later user's data. No input carries an identity: an unknown
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
-import { logEvidenceExtension, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
+import { logEvidenceExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
@@ -338,6 +338,13 @@ function bytesFingerprint(bytes: Uint8Array): string {
   return `${fnv.toString(16)}-${djb.toString(16)}`;
 }
 
+async function uploadSha256(buffer: ArrayBuffer, bytes: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return sha256Hex(bytes);
+  const digest = new Uint8Array(await subtle.digest('SHA-256', buffer));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<UploadedFile>> {
   const pinned = pin(opts);
   await wait(pinned, signal, opts);
@@ -364,16 +371,12 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   const extension = logEvidence ? logEvidenceExtension(name) : undefined;
   if (logEvidence && !extension) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
   const mimeType = extension ? LOG_EVIDENCE_MIME_TYPES[extension] : declaredMimeType;
-  const subtle = globalThis.crypto?.subtle;
-  if (logEvidence && !subtle) return answer<UploadedFile>('error', { message: 'crypto_unavailable' });
 
   // The key is one UUID whatever its letter case (the server stores a `uuid`); the bytes are part of the file's identity.
   const recordKey = `${pinned.userId}\0${key.toLowerCase()}`;
   const buffer = await readBytes(file);
   const bytes = new Uint8Array(buffer);
-  const sha256 = logEvidence && subtle
-    ? Array.from(new Uint8Array(await subtle.digest('SHA-256', buffer)), byte => byte.toString(16).padStart(2, '0')).join('')
-    : undefined;
+  const sha256 = logEvidence ? await uploadSha256(buffer, bytes) : undefined;
   if (logEvidence) signal?.throwIfAborted();
   const fingerprint = canonical({ profile, name, mimeType, size: file.size, bytes: sha256 ?? bytesFingerprint(bytes) });
   const seen = uploadReplays.get(recordKey);

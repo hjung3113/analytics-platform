@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { sha256Schema } from './values.ts';
 
 // Persistence, people and notices port schemas (ADR-0098; schema source boundary ADR-0097). Servers import these at runtime; they
 // never keep a second copy. Strict objects reject unknown keys, so a forged identity field (`userId`, `author`, `at`) is refused.
@@ -116,8 +117,6 @@ export const createNoticeInputSchema = z.strictObject({ ...noticeDraft, idempote
 export const updateNoticeInputSchema = z.strictObject({ ...noticeDraft, id: z.string().min(1), expectedVersion: z.string().min(1), idempotencyKey });
 export const saveNoticeInputSchema = z.union([createNoticeInputSchema, updateNoticeInputSchema]);
 export const deleteNoticeInputSchema = z.strictObject({ id: z.string().min(1), expectedVersion: z.string().min(1), idempotencyKey });
-
-export const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /** Shared successful answer for all upload profiles. Log-evidence answers include the hash. */
 export const uploadedFileSchema = z.strictObject({

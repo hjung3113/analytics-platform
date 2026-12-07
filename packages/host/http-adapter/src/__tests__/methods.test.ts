@@ -1,8 +1,8 @@
 import type { PlatformAdapter } from '@ap/contracts';
 import { uploadedFileSchema } from '@ap/contract-schemas/source';
 import { UPLOAD_FILE_MAX_BYTES } from '@ap/contracts';
-import { describe, expect, it } from 'vitest';
-import { ACTION_OK, ENVELOPE, json, ready, type Call } from './test-support.js';
+import { describe, expect, it, vi } from 'vitest';
+import { ACTION_OK, ENVELOPE, hang, json, ready, type Call } from './test-support.js';
 
 const REF = { type: 'equipment', id: 'EQ 1/2', scopeId: 'fab-a' };
 const PAGE = { items: [], nextCursor: null };
@@ -283,6 +283,28 @@ describe('method table', () => {
     expect(result).toMatchObject({ outcome: 'ok', data });
   });
 
+  it('rejects a default upload success above 32 MiB', async () => {
+    const data = { ...UPLOADED, size: 33_554_433 };
+    const { adapter } = await ready(() => json({ ...ACTION_OK, data }));
+    const result = await adapter.uploadFile?.({ file: new Blob(['{}'], { type: 'application/json' }), name: 'a.json', idempotencyKey: 'k-5' });
+    expect(result).toMatchObject({ outcome: 'unknown', data: null, message: 'invalid_response' });
+  });
+
+  it('allows 240 s for a log-evidence upload', async () => {
+    vi.useFakeTimers();
+    try {
+      const { adapter, sent } = await ready(hang);
+      const pending = adapter.uploadFile?.({ file: new Blob(['a,b']), name: 'capture.csv', idempotencyKey: 'k-6', profile: 'log-evidence' });
+      await vi.advanceTimersByTimeAsync(239_999);
+      expect(sent()[0]?.init.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent()[0]?.init.signal?.aborted).toBe(true);
+      expect(await pending).toMatchObject({ outcome: 'unknown', message: 'client_timeout' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ['64 MiB + 1', 'capture.csv', 67_108_865, 'too_large'],
     ['a legacy spreadsheet', 'capture.xls', 1, 'unsupported_type'],
@@ -293,7 +315,7 @@ describe('method table', () => {
     Object.defineProperty(file, 'size', { value: size });
     const result = await adapter.uploadFile?.({ file, name, idempotencyKey: 'k-7', profile: 'log-evidence' });
     expect(calls).toHaveLength(fetched);
-    expect(result).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['file'], code }] });
+    expect(result).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['file'], code }], correlationId: expect.stringMatching(/^client-/) });
   });
 
   it.each([undefined, 'AB'.repeat(32)])('rejects a log-evidence success with an invalid hash (%s)', async (sha256) => {
@@ -302,25 +324,35 @@ describe('method table', () => {
     expect(result).toMatchObject({ outcome: 'unknown', data: null, message: 'invalid_response' });
   });
 
-  it.each<[string, unknown]>([
-    ['valid', UPLOADED],
-    ['empty size', { ...UPLOADED, size: 0 }],
-    ['size at the cap', { ...UPLOADED, size: UPLOAD_FILE_MAX_BYTES }],
-    ['size over the cap', { ...UPLOADED, size: UPLOAD_FILE_MAX_BYTES + 1 }],
-    ['negative size', { ...UPLOADED, size: -1 }],
-    ['fractional size', { ...UPLOADED, size: 1.5 }],
-    ['non-finite size', { ...UPLOADED, size: Number.POSITIVE_INFINITY }],
-    ['empty id', { ...UPLOADED, id: '' }],
-    ['empty name', { ...UPLOADED, name: '' }],
-    ['empty mimeType', { ...UPLOADED, mimeType: '' }],
-    ['extra key', { ...UPLOADED, extra: 1 }],
-    ['missing mimeType', { id: 'f-1', name: 'a', size: 2 }],
-    ['string size', { ...UPLOADED, size: '2' }],
-    ['array', [UPLOADED]],
-  ])('uploadFile accepts exactly what the wire schema accepts: %s', async (_name, data) => {
+  it.each(['ab'.repeat(32), 'AB'.repeat(32), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64), 123])(
+    'matches the uploaded-file schema for a provided SHA-256 (%s)',
+    async (sha256) => {
+      const data = { ...UPLOADED, sha256 };
+      const { adapter } = await ready(() => json({ ...ACTION_OK, data }));
+      const result = await adapter.uploadFile?.({ file: new Blob(['a,b']), name: 'capture.csv', idempotencyKey: 'k-8', profile: 'log-evidence' });
+      expect(result?.outcome === 'ok').toBe(uploadedFileSchema.safeParse(data).success);
+    },
+  );
+
+  it.each<[string, unknown, boolean]>([
+    ['valid', UPLOADED, true],
+    ['empty size', { ...UPLOADED, size: 0 }, true],
+    ['size at the cap', { ...UPLOADED, size: UPLOAD_FILE_MAX_BYTES }, true],
+    ['size over the cap', { ...UPLOADED, size: UPLOAD_FILE_MAX_BYTES + 1 }, false],
+    ['negative size', { ...UPLOADED, size: -1 }, false],
+    ['fractional size', { ...UPLOADED, size: 1.5 }, false],
+    ['non-finite size', { ...UPLOADED, size: Number.POSITIVE_INFINITY }, false],
+    ['empty id', { ...UPLOADED, id: '' }, false],
+    ['empty name', { ...UPLOADED, name: '' }, false],
+    ['empty mimeType', { ...UPLOADED, mimeType: '' }, false],
+    ['extra key', { ...UPLOADED, extra: 1 }, false],
+    ['missing mimeType', { id: 'f-1', name: 'a', size: 2 }, false],
+    ['string size', { ...UPLOADED, size: '2' }, false],
+    ['array', [UPLOADED], false],
+  ])('uploadFile validates the default upload response: %s', async (_name, data, accepted) => {
     const { adapter } = await ready(() => json({ ...ACTION_OK, data }));
     const result = await adapter.uploadFile?.({ file: new Blob(['{}'], { type: 'application/json' }), name: 'a.json', idempotencyKey: 'k-5' });
-    expect(result?.outcome === 'ok').toBe(uploadedFileSchema.safeParse(data).success);
+    expect(result?.outcome === 'ok').toBe(accepted);
   });
 
   it('lookupPeople returns the items and turns a judged 4xx into a PortError', async () => {

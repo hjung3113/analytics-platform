@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
-import { resetUploads, storedUploads, uploadFile } from '../services';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readUploadAs, resetUploads, storedUploads, uploadFile } from '../services';
 
 const upload = (file: Blob, name: string, profile?: 'log-evidence') =>
   uploadFile({ file, name, idempotencyKey: '00000000-0000-4000-8000-000000000001', ...(profile && { profile }) }, undefined, { role: 'engineer', latency: 0 });
@@ -14,6 +14,49 @@ describe('uploadFile profiles', () => {
       outcome: 'ok',
       data: { mimeType: 'text/plain', sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' },
     });
+  });
+
+  it('stores the same bytes and hash and replays across digest implementations', async () => {
+    const file = new Blob(['abc']);
+    const webCrypto = globalThis.crypto;
+    const webCryptoResult = await upload(file, 'capture.log', 'log-evidence');
+    expect(webCryptoResult.outcome).toBe('ok');
+    resetUploads();
+
+    vi.stubGlobal('crypto', { getRandomValues: webCrypto.getRandomValues.bind(webCrypto) });
+    try {
+      const stored = await upload(file, 'capture.log', 'log-evidence');
+      expect(stored).toMatchObject({ outcome: 'ok', data: webCryptoResult.data });
+      expect(readUploadAs('engineer', stored.data!.id)).toEqual({ ...stored.data, bytes: new TextEncoder().encode('abc') });
+      expect(await upload(file, 'capture.log', 'log-evidence')).toEqual({ ...stored, replayed: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(await upload(file, 'capture.log', 'log-evidence')).toMatchObject({ outcome: 'ok', data: webCryptoResult.data, replayed: true });
+    expect(storedUploads()).toHaveLength(1);
+  });
+
+  it('replays identical evidence under the same key', async () => {
+    const first = await upload(new Blob(['abc']), 'capture.log', 'log-evidence');
+    expect(first.outcome).toBe('ok');
+    expect(await upload(new Blob(['abc']), 'capture.log', 'log-evidence')).toEqual({ ...first, replayed: true });
+    expect(storedUploads()).toHaveLength(1);
+  });
+
+  it('conflicts on the same key for different evidence bytes of the same length', async () => {
+    const first = await upload(new Blob(['abc']), 'capture.log', 'log-evidence');
+    expect(first.outcome).toBe('ok');
+    expect(await upload(new Blob(['xyz']), 'capture.log', 'log-evidence')).toMatchObject({ outcome: 'conflict' });
+    expect(storedUploads()).toEqual([first.data]);
+  });
+
+  it('conflicts on the same key across upload profiles', async () => {
+    const file = new Blob(['abc'], { type: 'text/plain' });
+    const first = await upload(file, 'capture.log');
+    expect(first.outcome).toBe('ok');
+    expect(await upload(file, 'capture.log', 'log-evidence')).toMatchObject({ outcome: 'conflict' });
+    expect(storedUploads()).toEqual([first.data]);
   });
 
   it.each([

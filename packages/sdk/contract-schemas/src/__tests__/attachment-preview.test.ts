@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import attachmentPreviewArtifact from '../../schemas/attachmentPreview.json';
+import { matchesJsonSchema } from './json-schema-assertions';
 import { attachmentPreviewRequestSchema, attachmentPreviewSchema } from '../index.ts';
 
 const request = { attachmentId: 'a-1', from: 42, limit: 500 };
@@ -34,6 +36,15 @@ describe('attachmentPreviewRequestSchema', () => {
 });
 
 describe('attachmentPreviewSchema', () => {
+  it('rejects a sheet list on a text preview in both Zod and the generated JSON schema', () => {
+    const sheetPreview = { ...response, format: 'sheet', sheets: [{ name: 'Sheet 1' }] };
+    const invalid = { ...sheetPreview, format: 'text' };
+    expect(attachmentPreviewSchema.safeParse(invalid).success).toBe(false);
+    expect(matchesJsonSchema(attachmentPreviewArtifact, invalid)).toBe(false);
+    expect(matchesJsonSchema(attachmentPreviewArtifact, response)).toBe(true);
+    expect(matchesJsonSchema(attachmentPreviewArtifact, sheetPreview)).toBe(true);
+  });
+
   it('preserves source row numbers for text and sheet previews', () => {
     expect(attachmentPreviewSchema.parse(response)).toEqual(response);
     const sheet = { ...response, format: 'sheet', encoding: null, delimiter: null, sheets: [{ name: 'Sheet 1' }], sheet: 'Sheet 1' };

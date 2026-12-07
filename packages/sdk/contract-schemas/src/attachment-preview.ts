@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { sha256Schema } from './service-ports.ts';
+import { sha256Schema } from './values.ts';
 
 const attachmentId = z.string().min(1);
 const sourceRow = z.number().int().min(1);
@@ -20,15 +20,12 @@ export const attachmentPreviewRequestSchema = z.strictObject({
   delimiter: delimiter.optional(),
 });
 
-export const attachmentPreviewSchema = z.strictObject({
+const previewFields = {
   attachmentId,
   sha256: sha256Schema,
-  format: z.enum(['text', 'sheet']),
   encoding: z.enum([...requestEncoding.options, 'utf-8-bom']).nullable(),
   encodingReplaced: z.boolean(),
   delimiter: delimiter.nullable(),
-  /** Empty for text previews. */
-  sheets: z.array(z.strictObject({ name: sheetName })).max(maxSheets),
   sheet: z.string().nullable(),
   rows: z.array(z.strictObject({
     /** One-based source row, counting the header, independent of the requested window. */
@@ -37,10 +34,13 @@ export const attachmentPreviewSchema = z.strictObject({
   })).max(maxRows),
   more: z.boolean(),
   truncated: z.strictObject({ columns: z.boolean(), cells: z.boolean() }),
-}).refine(preview => preview.format !== 'text' || preview.sheets.length === 0, {
-  path: ['sheets'],
-  message: 'Text previews have no sheets',
-});
+};
+const sheetList = z.array(z.strictObject({ name: sheetName }));
+
+export const attachmentPreviewSchema = z.discriminatedUnion('format', [
+  z.strictObject({ ...previewFields, format: z.literal('text'), sheets: sheetList.max(0) }),
+  z.strictObject({ ...previewFields, format: z.literal('sheet'), sheets: sheetList.max(maxSheets) }),
+]);
 
 export const ATTACHMENT_PREVIEW_ERROR_CODES = [
   'preview.too_large',

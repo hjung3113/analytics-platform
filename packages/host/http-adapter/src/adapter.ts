@@ -30,11 +30,11 @@ import type {
   UsageNextScreens,
   UsageRange,
   UploadedFile,
+  UploadFileProfile,
   UsageSummary,
 } from '@ap/contracts';
-import { isRecord, logEvidenceExtension, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
+import { clientCorrelationId, isRecord, logEvidenceExtension, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
 import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
-import { newRequestId } from './calls/correlation.js';
 import type { SessionStore } from './session/session.js';
 import { abortError, type Transport } from './calls/transport.js';
 
@@ -138,7 +138,8 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
 
     // Multipart (the transport writes the boundary), CSRF, and the key as header only.
     async uploadFile(input, signal) {
-      const logEvidence = input.profile === 'log-evidence';
+      const profile = input.profile === 'log-evidence' ? 'log-evidence' : 'default';
+      const logEvidence = profile === 'log-evidence';
       if (logEvidence && input.file instanceof Blob) {
         if (signal?.aborted) throw abortError();
         if (input.file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE['log-evidence']) return invalidUpload('too_large');
@@ -154,7 +155,7 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
         signal,
         Math.max(config.timeoutMs, logEvidence ? LOG_EVIDENCE_UPLOAD_TIMEOUT_MS : UPLOAD_TIMEOUT_MS),
       );
-      if (response.outcome === 'ok' && (!isUploadedFile(response.data) || (logEvidence && response.data.sha256 === undefined))) {
+      if (response.outcome === 'ok' && !isUploadedFile(response.data, profile)) {
         return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: response.correlationId, message: 'invalid_response' };
       }
       return response as ActionResponse<UploadedFile>;
@@ -194,7 +195,7 @@ const UPLOAD_TIMEOUT_MS = 120_000;
 const LOG_EVIDENCE_UPLOAD_TIMEOUT_MS = 2 * UPLOAD_TIMEOUT_MS;
 
 function invalidUpload(code: 'too_large' | 'unsupported_type'): ActionResponse<UploadedFile> {
-  return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['file'], code }], replayed: false, correlationId: newRequestId() };
+  return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['file'], code }], replayed: false, correlationId: clientCorrelationId() };
 }
 
 const isEquipmentFacts = (r: Record<string, unknown>) =>
@@ -203,17 +204,18 @@ const isEquipmentFacts = (r: Record<string, unknown>) =>
     && typeof item['room'] === 'string' && item['room'].trim().length > 0 && isRecord(item['axes'])
     && Object.values(item['axes']).every(values => Array.isArray(values) && values.every(value => typeof value === 'string')));
 
-/** Equals `uploadedFileSchema` of `@ap/contract-schemas` (an equivalence test pins it): strict keys, non-empty strings, an integer size within the cap. */
+// The wire shape follows uploadedFileSchema. The requested profile sets the size cap and hash requirement.
 const UPLOADED_FILE_KEYS = ['id', 'name', 'size', 'mimeType', 'sha256'];
-const MAX_UPLOADED_FILE_BYTES = Math.max(...Object.values(UPLOAD_FILE_MAX_BYTES_BY_PROFILE));
-const isUploadedFile = (value: unknown): value is UploadedFile =>
+const isUploadedFile = (value: unknown, profile: UploadFileProfile): value is UploadedFile =>
   isRecord(value) &&
   Object.keys(value).every((key) => UPLOADED_FILE_KEYS.includes(key)) &&
   typeof value['id'] === 'string' && value['id'] !== '' &&
   typeof value['name'] === 'string' && value['name'] !== '' &&
   typeof value['mimeType'] === 'string' && value['mimeType'] !== '' &&
-  typeof value['size'] === 'number' && Number.isInteger(value['size']) && value['size'] >= 0 && value['size'] <= MAX_UPLOADED_FILE_BYTES &&
-  (value['sha256'] === undefined || (typeof value['sha256'] === 'string' && /^[0-9a-f]{64}$/.test(value['sha256'])));
+  typeof value['size'] === 'number' && Number.isInteger(value['size']) && value['size'] >= 0 && value['size'] <= UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile] &&
+  (value['sha256'] === undefined
+    ? profile === 'default'
+    : typeof value['sha256'] === 'string' && /^[0-9a-f]{64}$/.test(value['sha256']));
 
 /** The write headers of a notice request come from its own fields; the body is sent as given (no client-side pre-validation). */
 const noticeAction = (action: string, input: { idempotencyKey: string; expectedVersion?: string }): MenuAction =>
