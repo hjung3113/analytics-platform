@@ -182,6 +182,44 @@ export const PLAIN_TEXT_FIXTURES: readonly PlainTextFixture[] = [
     doc: doc({ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '제목' }] }, paragraph('본문')),
     text: '제목\n본문',
   },
+  {
+    // An empty paragraph in the middle is an empty line; at the ends it is trimmed.
+    doc: doc(
+      { type: 'paragraph' },
+      paragraph('첫째 문단'),
+      { type: 'paragraph' },
+      { type: 'paragraph' },
+      paragraph('둘째 문단'),
+      { type: 'paragraph' },
+    ),
+    text: '첫째 문단\n\n\n둘째 문단',
+  },
+  {
+    // List items add no separators of their own around their paragraphs.
+    doc: doc(
+      paragraph('목록 앞'),
+      {
+        type: 'bulletList',
+        content: [
+          { type: 'listItem', content: [paragraph('항목 A'), paragraph('항목 A-둘째줄')] },
+          {
+            type: 'listItem',
+            content: [{
+              type: 'orderedList',
+              content: [{ type: 'listItem', content: [paragraph('B-1')] }],
+            }],
+          },
+        ],
+      },
+      paragraph('목록 뒤'),
+    ),
+    text: '목록 앞\n항목 A\n항목 A-둘째줄\nB-1\n목록 뒤',
+  },
+  {
+    // Only `text` nodes give text; a stray `text` field on a paragraph is ignored.
+    doc: doc({ type: 'paragraph', text: '메모', content: [{ type: 'text', text: '본문' }] } as unknown as TipTapDoc),
+    text: '본문',
+  },
 ];
 
 export const invalidDocs: Record<SharedSurface, InvalidRichContentFixture[]> = {

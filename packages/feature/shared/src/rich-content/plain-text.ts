@@ -5,10 +5,12 @@
 // `apps/platform-web/src/__tests__/assembly/rich-content-plain-text-parity.test.ts`
 // runs both on the shared fixtures.
 //
-// Rule: text nodes are concatenated, hard breaks become `\n`, marks and attrs
-// are ignored, block nodes (paragraph, listItem, codeBlock, heading) are
-// separated by `\n`, and the result is trimmed. Nodes that carry no text of
-// their own (mention, attachmentRef, image) contribute nothing.
+// Rule: only `text` nodes give text (any other node walks its `content`, so a
+// stray `text` field on a paragraph is ignored), hard breaks become `\n`, marks
+// and attrs are ignored, block nodes (paragraph, listItem, codeBlock, heading)
+// are separated by `\n`, an empty block in the middle stays an empty line, and
+// only the ends are trimmed. Nodes that carry no text of their own (mention,
+// attachmentRef, image) contribute nothing.
 
 import type { TipTapDoc } from '../vocs/index.js';
 
@@ -32,12 +34,13 @@ function isRichNode(value: unknown): value is RichNode {
 export function richContentPlainText(doc: TipTapDoc): string {
   const blocks: string[] = [];
   let current = '';
+  // Nesting depth inside block nodes. A top-level block is one line, empty or not.
+  let blockDepth = 0;
+  let blockContributed = false;
 
-  const flush = (): void => {
-    if (current !== '') {
-      blocks.push(current);
-      current = '';
-    }
+  const cut = (): void => {
+    blocks.push(current);
+    current = '';
   };
 
   const visit = (value: unknown): void => {
@@ -47,8 +50,8 @@ export function richContentPlainText(doc: TipTapDoc): string {
     }
     if (!isRichNode(value)) return;
 
-    if (typeof value.text === 'string') {
-      current += value.text;
+    if (value.type === 'text') {
+      if (typeof value.text === 'string') current += value.text;
       return;
     }
     if (value.type === 'hardBreak') {
@@ -56,12 +59,30 @@ export function richContentPlainText(doc: TipTapDoc): string {
       return;
     }
     const isBlock = typeof value.type === 'string' && value.type in BLOCK_NODE_TYPES;
-    if (isBlock) flush();
+    if (isBlock) {
+      // Loose text before a top-level block ends its line.
+      if (blockDepth === 0) {
+        if (current !== '') cut();
+        blockContributed = false;
+      }
+      blockDepth += 1;
+    }
     visit(value.content);
-    if (isBlock) flush();
+    if (isBlock) {
+      blockDepth -= 1;
+      if (current !== '') {
+        cut();
+        blockContributed = true;
+      } else if (blockDepth === 0 && !blockContributed) {
+        // An empty block in the middle stays an empty line; the ends are trimmed below.
+        cut();
+      }
+    }
   };
 
   visit(doc);
-  flush();
+  cut();
+  while (blocks.length > 0 && blocks[0] === '') blocks.shift();
+  while (blocks.length > 0 && blocks[blocks.length - 1] === '') blocks.pop();
   return blocks.join('\n').trim();
 }

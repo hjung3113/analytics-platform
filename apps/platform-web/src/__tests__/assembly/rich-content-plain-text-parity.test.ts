@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { transformWithEsbuild } from 'vite';
 import { describe, expect, it } from 'vitest';
 
+// allowlist parity test next to it, runs both over the shared fixtures, and holds
+// the two executable bodies identical so a change outside the fixtures cannot
+// land in one copy only.
 const RICH_CONTENT_ROOT = '../../../../../packages/';
 const UI_PLAIN_TEXT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/ui/src/rich-content/plain-text.ts`, import.meta.url);
 const FEATURE_PLAIN_TEXT_SOURCE = new URL(`${RICH_CONTENT_ROOT}feature/shared/src/rich-content/plain-text.ts`, import.meta.url);
@@ -32,10 +35,15 @@ interface FeatureFixturesModule {
   PLAIN_TEXT_FIXTURES: readonly PlainTextFixture[];
 }
 
-async function loadTypeScriptSource<T>(sourceUrl: URL): Promise<T> {
+async function transformTypeScriptSource(sourceUrl: URL): Promise<string> {
   const sourcePath = fileURLToPath(sourceUrl);
   const source = readFileSync(sourcePath, 'utf8');
   const { code } = await transformWithEsbuild(source, sourcePath, { loader: 'ts' });
+  return code;
+}
+
+async function loadTypeScriptSource<T>(sourceUrl: URL): Promise<T> {
+  const code = await transformTypeScriptSource(sourceUrl);
   const moduleUrl = `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
   return await import(moduleUrl) as T;
 }
@@ -61,5 +69,13 @@ describe('richContentPlainText parity between @ap/ui and @ap/feature-shared', ()
       loadTypeScriptSource<FeatureFixturesModule>(FEATURE_FIXTURES_SOURCE),
     ]);
     expect(uiFixtures.UI_RICH_CONTENT_PLAIN_TEXT_FIXTURES).toEqual(featureFixtures.PLAIN_TEXT_FIXTURES);
+  });
+
+  it('keeps the executable code of both copies identical', async () => {
+    const [uiCode, featureCode] = await Promise.all([
+      transformTypeScriptSource(UI_PLAIN_TEXT_SOURCE),
+      transformTypeScriptSource(FEATURE_PLAIN_TEXT_SOURCE),
+    ]);
+    expect(uiCode).toBe(featureCode);
   });
 });
