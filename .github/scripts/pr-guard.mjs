@@ -32,7 +32,10 @@
 //                    columns `사용자에게 무엇이 달라졌나` and `왜` filled on every row and a filled `## 일부러 안 한 것` (#3745, lead.md §Release spec).
 //     review         a non-light PR (tier.sh's full test: a non-test, non-.md path, old or new side, under conductor.json
 //                    `lanes.tier_full_regex`; tier.sh's permission flag is not recomputed) has a `Review: <role>
-//                    <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<sha>` line whose 7–40 hex sha starts a commit of the PR (#3746).
+//                    <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<sha>` lines; one PASS or PASS-WITH-NITS line's 7–40 hex sha (any case)
+//                    starts a commit of the PR (#3746).
+//     exemptions     a `Revert` title skips review and tests (it restores reviewed, tested code); a dependabot[bot] PR skips sections,
+//                    review and tests (the bot writes and rewrites its body). The rows say «not applicable» and why.
 //     tests          a modified, removed or changed-and-renamed test file (tier.sh's test paths plus `test_*.py`, `*_test.py`) needs
 //                    `바꾼 시험: <file — decision that changed>`; an added one needs `변이 증명: <what was broken → which test failed>` (#3746).
 //     rule           a fix PR (title `fix(`, `fix:`, `Revert`, or it closes a `bug` issue) has `규칙: <rule IDs>` or `규칙: 없음 — <reason>`;
@@ -43,8 +46,9 @@
 //
 //   node .github/scripts/pr-guard.mjs              reads GITHUB_TOKEN, REPO (owner/name), PR_NUMBER; writes GITHUB_STEP_SUMMARY when set
 //   node .github/scripts/pr-guard.mjs --self-test  pure decisions only, no network
-//   node .github/scripts/pr-guard.mjs --local [--base <ref>] [--body-file <path> | --diff-only] [--title <text>] [--labels <a,b>]
-//       --diff-only (the pre-push hook `.githooks/pre-push` when no open PR is readable): the body rows (rounds, docs, sections, review,
+//   node .github/scripts/pr-guard.mjs --local [--base <ref>] [--head <commit>] [--body-file <path> | --diff-only] [--title <text>] [--labels <a,b>]
+//       --head: the commit judged (default HEAD); the pre-push hook passes each pushed sha.
+//       --diff-only (the pre-push hook `.githooks/pre-push`; the PR body rows are CI's): the body rows (rounds, docs, sections, review,
 //       tests, rule) show «not checked»; rows a body line or an owner label can still answer (size, scope, a CI budget raise) show
 //       «warn» and pass; only rows with no such escape fail (menu changelog, release notes, a deleted or invalid CI budget).
 //       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
@@ -54,7 +58,9 @@
 //       budget compares against the merge-base, not the PR's recorded base SHA. A difference there is decided by the CI run.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export const MAX_LINES = 400;
 export const MAX_FILES = 40;
@@ -84,11 +90,22 @@ const RELEASE_NOTES_FILE = /^\.planning\/releases\/v\d+\.\d+\.\d+\.md$/;
 const TIER_TEST = /(\/__tests__\/|\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$)/;
 const TEST_FILE = new RegExp(`${TIER_TEST.source}|(^|/)test_[^/]*\\.py$|_test\\.py$`);
 const REVIEW_LINE = /^[ \t]*Review:[ \t]*(\S.*)$/gm;
-const REVIEW_RECORD = /^(\S+)\s+(PASS|PASS-WITH-NITS|CHANGES-REQUIRED)\s+@([0-9a-f]{7,40})(?:\s.*)?$/;
+const REVIEW_RECORD = /^(\S+)\s+(PASS|PASS-WITH-NITS|CHANGES-REQUIRED)\s+@([0-9a-fA-F]{7,40})(?:\s.*)?$/;
 const CHANGED_TESTS_LINE = /^[ \t]*바꾼 시험:[ \t]*(\S.*)$/m;
 const MUTATION_LINE = /^[ \t]*변이 증명:[ \t]*(\S.*)$/m;
 const RULE_LINE = /^[ \t]*규칙:[ \t]*(\S.*)$/m;
 const FIX_TITLE = /^(?:fix[(:!]|revert\b)/i;
+const REVERT_TITLE = /^revert\b/i;
+const BOT_AUTHORS = new Set(['dependabot[bot]']);
+
+/** Rows that do not apply to a PR (#3746 review): a revert restores code that was reviewed and tested when it merged, so it needs no
+ *  new review record or test lines; a dependency bot writes and rewrites its own body, so it needs no sections or review record
+ *  (CI decides its merge). Values are the reasons the rows print. */
+export function intentExemption({ title, author }) {
+  if (BOT_AUTHORS.has(author)) return { sections: `${author} writes its own body`, review: `${author} PR`, tests: `${author} PR` };
+  if (REVERT_TITLE.test(title ?? '')) return { review: 'a revert restores reviewed code', tests: 'a revert restores tested code' };
+  return {};
+}
 /** A body row the pre-push hook cannot read without a PR (`--local --diff-only`). */
 export const NOT_CHECKED = Object.freeze({ ok: true, notChecked: true });
 
@@ -366,19 +383,24 @@ export function nonLightPaths(files, fullRegex) {
 }
 
 /** Review record (#3746): a non-light PR carries `Review: <role> <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<sha>` whose sha (7–40 hex)
- *  starts a commit of the PR. Several lines may be given; one valid line passes. */
-export function reviewVerdict({ body, files, fullRegex, commits }) {
+ *  starts a commit of the PR. Several lines may be given (one per round); one passing line (PASS or PASS-WITH-NITS) passes, since a
+ *  CHANGES-REQUIRED record alone shows a review happened, not that it passed. `exempt` is intentExemption's reason. */
+export function reviewVerdict({ body, files, fullRegex, commits, exempt }) {
   const full = nonLightPaths(files, fullRegex);
+  if (exempt) return { ok: true, full, exempt };
   const lines = [...stripComments(body).matchAll(REVIEW_LINE)].map((m) => m[1].trim());
-  const onBranch = (sha) => commits.some((c) => c.toLowerCase().startsWith(sha));
-  const answer = lines.find((line) => { const m = REVIEW_RECORD.exec(line); return m !== null && onBranch(m[3]); }) ?? null;
-  const offBranch = lines.map((line) => REVIEW_RECORD.exec(line)).filter((m) => m && !onBranch(m[3])).map((m) => m[3]);
-  return { ok: full.length === 0 || answer !== null, full, answer, offBranch };
+  const onBranch = (sha) => commits.some((c) => c.toLowerCase().startsWith(sha.toLowerCase()));
+  const records = lines.map((line) => REVIEW_RECORD.exec(line)).filter(Boolean);
+  const answer = records.find((m) => m[2] !== 'CHANGES-REQUIRED' && onBranch(m[3]))?.[0] ?? null;
+  const offBranch = records.filter((m) => !onBranch(m[3])).map((m) => m[3]);
+  const blocked = records.some((m) => m[2] === 'CHANGES-REQUIRED' && onBranch(m[3]));
+  return { ok: full.length === 0 || answer !== null, full, answer, offBranch, blocked };
 }
 
 /** Test changes (#3746): a modified, removed or changed-and-renamed test file needs `바꾼 시험: <file — decision>`, an added one
  *  `변이 증명: <what was broken → which test failed>`. */
-export function testsVerdict({ body, files }) {
+export function testsVerdict({ body, files, exempt }) {
+  if (exempt) return { ok: true, changed: [], added: [], exempt };
   const isTest = (path) => Boolean(path) && TEST_FILE.test(path);
   const added = files.filter((f) => (f.status === 'added' || f.status === 'copied') && isTest(f.filename)).map((f) => f.filename);
   const changed = files.filter((f) => f.status !== 'added' && f.status !== 'copied' && (isTest(f.filename) || isTest(f.previous_filename))
@@ -401,9 +423,9 @@ export function ruleVerdict({ title, body, bugIssues }) {
 
 /** The rows that start when INTENT_FROM_PR merges (#3745 #3746): one verdict, off as a whole until then. `body` null = no PR body
  *  (--diff-only): sections are not checked and the caller passes NOT_CHECKED for review, tests and rule. */
-export function intentVerdict({ state, body, releaseNotes, review, tests, rule }) {
+export function intentVerdict({ state, body, releaseNotes, review, tests, rule, exempt = {} }) {
   if (state !== 'on') return { ok: state !== 'dead', state };
-  const sectionRow = body === null ? NOT_CHECKED : sectionsVerdict(body);
+  const sectionRow = body === null ? NOT_CHECKED : exempt.sections ? { ok: true, exempt: exempt.sections } : sectionsVerdict(body);
   return { ok: sectionRow.ok && releaseNotes.ok && review.ok && tests.ok && rule.ok, state, sections: sectionRow, releaseNotes, review, tests, rule };
 }
 
@@ -420,16 +442,19 @@ const unchecked = (name) => `| ${name} | not checked | no PR body (--diff-only) 
 function intentRows(intent, mark) {
   if (intent.state !== 'on') return [`| intent | ${mark(intent.ok)} | ${offNote(intent.state, INTENT_FROM_PR, 'INTENT_FROM_PR')} (sections, release notes, review, tests, rule) |`];
   const { sections: s, releaseNotes: r, review: v, tests: t, rule: u } = intent;
-  const rows = [s.notChecked ? unchecked('sections') : `| sections | ${mark(s.ok)} | ${s.ok ? `${INTENT_SECTIONS.length} fixed sections filled` : [...s.missing.map((h) => `missing \`## ${h}\``), ...s.empty.map((h) => `empty \`## ${h}\``)].join(', ')} |`];
+  const na = (name, why) => `| ${name} | ok | not applicable: ${why} |`;
+  const rows = [s.notChecked ? unchecked('sections') : s.exempt ? na('sections', s.exempt) : `| sections | ${mark(s.ok)} | ${s.ok ? `${INTENT_SECTIONS.length} fixed sections filled` : [...s.missing.map((h) => `missing \`## ${h}\``), ...s.empty.map((h) => `empty \`## ${h}\``)].join(', ')} |`];
   if (r.files.length) rows.push(`| release notes | ${mark(r.ok)} | ${r.ok ? `${r.files.join(', ')}: fixed parts filled` : cell(r.problems.join('; '))} |`);
   if (v.notChecked) rows.push(unchecked('review'));
+  else if (v.exempt) rows.push(na('review', v.exempt));
   else if (v.full.length === 0) rows.push(`| review | ok | light: no change under tier_full_regex |`);
   else {
     const where = `full (${v.full[0]}${v.full.length > 1 ? ` +${v.full.length - 1}` : ''})`;
-    const detail = v.answer ? `Review: ${cell(v.answer)}` : `no \`Review: <role> <PASS\\|PASS-WITH-NITS\\|CHANGES-REQUIRED> @<sha>\` line${v.offBranch.length ? `; not a commit of this PR: ${v.offBranch.map((sha) => `@${sha}`).join(' ')}` : ''}`;
+    const detail = v.answer ? `Review: ${cell(v.answer)}` : `no passing \`Review: <role> <PASS\\|PASS-WITH-NITS> @<sha>\` line${v.blocked ? ' (only CHANGES-REQUIRED)' : ''}${v.offBranch.length ? `; not a commit of this PR: ${v.offBranch.map((sha) => `@${sha}`).join(' ')}` : ''}`;
     rows.push(`| review | ${mark(v.ok)} | ${where}: ${detail} |`);
   }
   if (t.notChecked) rows.push(unchecked('tests'));
+  else if (t.exempt) rows.push(na('tests', t.exempt));
   else {
     const parts = [];
     if (t.changed.length) parts.push(t.changedAnswer ? `바꾼 시험: ${cell(t.changedAnswer)}` : `changed ${t.changed.join(', ')} without \`바꾼 시험:\``);
@@ -732,6 +757,15 @@ function selfTest() {
   assert.equal(reviewOf('Review: PASS @0123456').ok, false, 'the role is required');
   assert.equal(reviewOf('<!-- Review: review-final PASS @0123456 -->').ok, false, 'the template placeholder is no line');
   assert.equal(reviewOf('', [src('menus/mars/x/src/a.ts')]).ok, true, 'a light PR needs no Review line');
+  assert.equal(reviewOf('Review: review-final CHANGES-REQUIRED @0123456').ok, false, 'a CHANGES-REQUIRED record alone does not pass');
+  assert.equal(reviewOf('Review: review-final CHANGES-REQUIRED @0123456').blocked, true);
+  assert.equal(reviewOf('Review: review-final PASS @ABCDEF9').ok, false, 'case is ignored, and ABCDEF9 is still no commit');
+  assert.equal(reviewOf('Review: review-final PASS @FEDCBA9').ok, true, 'an uppercase sha matches');
+  assert.deepEqual(intentExemption({ title: 'Revert "feat(#1): x"' }), { review: 'a revert restores reviewed code', tests: 'a revert restores tested code' });
+  assert.deepEqual(intentExemption({ title: 'feat(#1): revert x' }), {}, 'only a title that starts with Revert');
+  assert.equal(intentExemption({ title: 'Bump x', author: 'dependabot[bot]' }).sections, 'dependabot[bot] writes its own body');
+  assert.equal(reviewVerdict({ body: '', files: fullFiles, fullRegex, commits, exempt: 'a revert restores reviewed code' }).ok, true, 'a revert needs no Review line');
+  assert.equal(testsVerdict({ body: '', files: [src('a/__tests__/b.test.ts', 'removed')], exempt: 'a revert restores tested code' }).ok, true, 'nor test lines');
   const testsOf = (body, files) => testsVerdict({ body, files });
   assert.equal(testsOf('', [src('packages/x/src/a.ts')]).ok, true, 'no test file');
   assert.equal(testsOf('', [src('packages/x/src/__tests__/a.test.ts')]).ok, false, 'a modified test needs 바꾼 시험');
@@ -765,9 +799,14 @@ function selfTest() {
   assert.equal(intentFull(filled, { review: reviewOf('') }).ok, false, 'a failing review row fails the intent rows');
   assert.equal(intentFull(filled, { tests: testsOf('', [src('a/__tests__/b.test.ts', 'added')]) }).ok, false);
   assert.equal(intentFull(filled, { rule: ruleOf('fix: x') }).ok, false);
-  assert.match(summarize({ ...guardBase, intent: intentFull(filled, { review: reviewOf('Review: review-final PASS @abcdef0') }) }), /\| review \| FAIL \| full \(apps\/platform-web\/src\/a\.ts\): no `Review: .*not a commit of this PR: @abcdef0/);
+  assert.match(summarize({ ...guardBase, intent: intentFull(filled, { review: reviewOf('Review: review-final PASS @abcdef0') }) }), /\| review \| FAIL \| full \(apps\/platform-web\/src\/a\.ts\): no passing `Review: .*not a commit of this PR: @abcdef0/);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled, { review: reviewOf('Review: review-final PASS @0123456') }) }), /\| review \| ok \| full .*Review: review-final PASS @0123456 \|/);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled) }), /\| review \| ok \| light: no change under tier_full_regex \|/);
+  assert.match(summarize({ ...guardBase, intent: intentFull(filled, { review: reviewOf('Review: r CHANGES-REQUIRED @0123456') }) }), /\| review \| FAIL \| .*\(only CHANGES-REQUIRED\)/);
+  const bot = intentExemption({ title: 'Bump x', author: 'dependabot[bot]' });
+  const botRows = summarize({ ...guardBase, intent: intentVerdict({ state: 'on', body: '', exempt: bot, releaseNotes: releaseNotesVerdict([]),
+    review: reviewVerdict({ body: '', files: fullFiles, fullRegex, commits, exempt: bot.review }), tests: testsVerdict({ body: '', files: [], exempt: bot.tests }), rule: ruleOf('Bump x') }) });
+  for (const row of ['sections', 'review', 'tests']) assert.match(botRows, new RegExp(`\\| ${row} \\| ok \\| not applicable: dependabot`), `${row} is exempt for the bot`);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled, { tests: testsOf('', [src('a/__tests__/b.test.ts'), src('a/__tests__/c.test.ts', 'added')]) }) }), /\| tests \| FAIL \| changed a\/__tests__\/b\.test\.ts without `바꾼 시험:`; added a\/__tests__\/c\.test\.ts without `변이 증명:` \|/);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled, { rule: ruleOf('fix: x') }) }), /\| rule \| FAIL \| fix PR \(title\) without `규칙: <rule IDs>` or `규칙: 없음 — <reason>` \|/);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled, { rule: ruleOf('feat: x', '', null) }) }), /\| rule \| ok \| not a fix PR by title; bug labels not checked locally \|/);
@@ -822,7 +861,49 @@ function selfTest() {
   assert.equal(isReleaseMechanical({ filename: 'menus/x/y/package.json', status: 'modified', additions: 1, deletions: 1, patch: hunks(gitBump) }), true);
   assert.equal(isReleaseMechanical({ filename: 'menus/x/y/package.json', status: 'modified', additions: 1, deletions: 1, patch: gitBump }), false, 'raw headers would count');
   assert.equal(hunks('diff --git a/x b/x\nnew mode 100755\n'), '', 'a mode-only change has no hunk');
+  localSelfTest();
   console.log('pr-guard self-test passed');
+}
+
+/** local() wired end to end on a throwaway repo (#3746 review): the intent rows are on, --diff-only leaves the body rows unchecked
+ *  but still fails a deleted CI budget, and --head judges the given commit, not the checkout's HEAD. */
+function localSelfTest() {
+  const dir = mkdtempSync(join(tmpdir(), 'pr-guard-local-'));
+  const cwd = process.cwd();
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const run = (...args) => {
+    const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: dir, env, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const put = (path, text) => { spawnSync('mkdir', ['-p', join(dir, path, '..')]); writeFileSync(join(dir, path), text); };
+  const out = [];
+  const { log, error } = console;
+  try {
+    run('init', '-q', '-b', 'main');
+    put(BUDGET_FILE, readFileSync(new URL(`../../${BUDGET_FILE}`, import.meta.url), 'utf8'));
+    run('add', '-A'); run('commit', '-q', '-m', 'base');
+    run('checkout', '-q', '-b', 'topic');
+    put('apps/platform-web/src/a.ts', 'export const a = 1;\n');
+    run('add', '-A'); run('commit', '-q', '-m', 'feat(#1): a');
+    const first = run('rev-parse', 'HEAD');
+    run('rm', '-q', BUDGET_FILE); run('commit', '-q', '-m', 'feat(#1): drop the budget');
+    put('body.md', '고친 문서: 없음 — 시험\n');
+    process.chdir(dir);
+    console.log = (...a) => out.push(a.join(' '));
+    console.error = (...a) => out.push(a.join(' '));
+    const local = (...args) => { out.length = 0; return localCheck(['--local', '--base', 'main', ...args]); };
+    assert.equal(local('--body-file', 'body.md', '--head', first), 1, 'a body without the sections fails locally');
+    assert.match(out.join('\n'), /\| sections \| FAIL \|/, 'the intent rows are on locally');
+    assert.match(out.join('\n'), /\| review \| FAIL \| full \(apps\/platform-web\/src\/a\.ts\)/, 'the review row reads the diff');
+    assert.equal(local('--diff-only', '--head', first), 0, 'the body rows are not checked before a PR exists');
+    assert.match(out.join('\n'), /\| review \| not checked \|/);
+    assert.equal(local('--diff-only'), 1, 'a deleted CI budget fails even with --diff-only, and HEAD is the default head');
+  } finally {
+    console.log = log; console.error = error;
+    process.chdir(cwd);
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function api(path, { raw = false } = {}) {
@@ -888,10 +969,11 @@ async function main() {
   // Bug labels are read only while the rule is on: one call per closed issue.
   const bugIssues = intentState !== 'on' ? [] : (await Promise.all(closes.map(async (issue) => ((await api(`/repos/${repo}/issues/${issue}`)).labels ?? [])
     .some((l) => (typeof l === 'string' ? l : l.name) === 'bug') ? issue : null))).filter((issue) => issue !== null);
+  const exempt = intentExemption({ title: pr.title, author: pr.user?.login });
   const intent = intentVerdict({
-    state: intentState, body: pr.body ?? '', releaseNotes,
-    review: reviewVerdict({ body: pr.body, files, fullRegex: loadFullRegex(), commits: commits.map((c) => c.sha) }),
-    tests: testsVerdict({ body: pr.body, files }),
+    state: intentState, body: pr.body ?? '', releaseNotes, exempt,
+    review: reviewVerdict({ body: pr.body, files, fullRegex: loadFullRegex(), commits: commits.map((c) => c.sha), exempt: exempt.review }),
+    tests: testsVerdict({ body: pr.body, files, exempt: exempt.tests }),
     rule: ruleVerdict({ title: pr.title, body: pr.body, bugIssues }),
   });
   const size = sizeVerdict(files, labels, pr.body);
@@ -922,22 +1004,24 @@ function option(argv, name) {
 }
 
 /** --local: the CI verdicts (rounds without the push count) from git and a body file, before anything is pushed. */
-function local(argv) {
+function localCheck(argv) {
   const base = option(argv, '--base') ?? 'origin/main';
+  // --head: the commit to judge (the pre-push hook passes each pushed sha, which need not be the checkout's HEAD).
+  const head = option(argv, '--head') ?? 'HEAD';
   const bodyFile = option(argv, '--body-file');
   // --diff-only (the pre-push hook before a PR exists): the body rows are reported as not checked; the diff rows still fail.
   const diffOnly = argv.includes('--diff-only');
   if (diffOnly && bodyFile) throw new Error('--diff-only takes no --body-file');
   const body = bodyFile ? readFileSync(bodyFile, 'utf8') : '';
   const labels = (option(argv, '--labels') ?? '').split(',').map((l) => l.trim()).filter(Boolean);
-  const from = git(['merge-base', base, 'HEAD']).trim();
-  const title = option(argv, '--title') ?? git(['log', '-1', '--format=%s', 'HEAD']).trim();
-  const files = gitFiles(git(['diff', '-z', '--name-status', '-M', from, 'HEAD']), git(['diff', '-z', '--numstat', '-M', from, 'HEAD']));
+  const from = git(['merge-base', base, head]).trim();
+  const title = option(argv, '--title') ?? git(['log', '-1', '--format=%s', head]).trim();
+  const files = gitFiles(git(['diff', '-z', '--name-status', '-M', from, head]), git(['diff', '-z', '--numstat', '-M', from, head]));
   // Patches only where a verdict reads them (package.json); a rename diffs both paths so git pairs them as GitHub does.
   for (const file of files) {
     if (!/(^|\/)package\.json$/.test(file.filename) || file.status === 'removed') continue;
     const paths = file.previous_filename ? [file.previous_filename, file.filename] : [file.filename];
-    file.patch = hunks(git(['diff', '-M', from, 'HEAD', '--', ...paths]));
+    file.patch = hunks(git(['diff', '-M', from, head, '--', ...paths]));
   }
   const show = (ref, path) => {
     const result = spawnSync('git', ['show', `${ref}:${path}`], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
@@ -949,24 +1033,25 @@ function local(argv) {
   let budget;
   if (files.some((file) => file.filename === BUDGET_FILE || file.previous_filename === BUDGET_FILE)) {
     const read = (ref) => { const text = show(ref, BUDGET_FILE); return text === null ? null : JSON.parse(text); };
-    budget = budgetVerdict(read(from), read('HEAD'), labels);
+    budget = budgetVerdict(read(from), read(head), labels);
     if (diffOnly && !budget.invalid) budget = answerable(budget, `\`${BUDGET_LABEL}\` can answer`);
   }
-  const titles = git(['log', '--format=%s', `${from}..HEAD`]).split('\n').filter(Boolean);
+  const titles = git(['log', '--format=%s', `${from}..${head}`]).split('\n').filter(Boolean);
   // The PR does not exist yet, so the docs rule applies as it will to a PR opened now.
   const docs = diffOnly ? NOT_CHECKED : docsVerdict({ body, createdAt: new Date().toISOString(), since: '1970-01-01T00:00:00Z' });
   // The intent rows likewise, once INTENT_FROM_PR is set; while it is 0 they are off here as in CI.
   const intentState = INTENT_FROM_PR ? 'on' : 'pending';
   const releaseNotes = releaseNotesVerdict(files.filter((f) => f.status !== 'removed' && RELEASE_NOTES_FILE.test(f.filename))
-    .map((f) => ({ name: f.filename, base: f.status === 'added' ? null : show(from, f.previous_filename ?? f.filename), head: show('HEAD', f.filename) })));
-  const shas = git(['log', '--format=%H', `${from}..HEAD`]).split('\n').filter(Boolean);
+    .map((f) => ({ name: f.filename, base: f.status === 'added' ? null : show(from, f.previous_filename ?? f.filename), head: show(head, f.filename) })));
+  const shas = git(['log', '--format=%H', `${from}..${head}`]).split('\n').filter(Boolean);
+  const exempt = intentExemption({ title });
   const intent = intentVerdict(diffOnly
     ? { state: intentState, body: null, releaseNotes, review: NOT_CHECKED, tests: NOT_CHECKED, rule: NOT_CHECKED }
-    : { state: intentState, body, releaseNotes, review: reviewVerdict({ body, files, fullRegex: loadFullRegex(), commits: shas }), tests: testsVerdict({ body, files }), rule: ruleVerdict({ title, body, bugIssues: null }) });
+    : { state: intentState, body, releaseNotes, exempt, review: reviewVerdict({ body, files, fullRegex: loadFullRegex(), commits: shas, exempt: exempt.review }), tests: testsVerdict({ body, files, exempt: exempt.tests }), rule: ruleVerdict({ title, body, bugIssues: null }) });
   const sizeRow = sizeVerdict(files, labels, body);
   const size = diffOnly ? answerable(sizeRow, `a \`Size:\` line or \`${SIZE_LABEL}\` can answer`) : sizeRow;
   const rounds = diffOnly ? NOT_CHECKED : roundsVerdict(0, body, titles);
-  const scopeRow = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts('HEAD')), labels, pinOnly: isUpgradePinOnly(files) });
+  const scopeRow = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts(head)), labels, pinOnly: isUpgradePinOnly(files) });
   const scope = diffOnly ? answerable(scopeRow, `\`${SCOPE_LABEL}\` can answer`) : scopeRow;
   const menuChangelog = menuChangelogVerdict(files);
   console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFiles, menuChangelog, docs, intent }));
@@ -979,6 +1064,6 @@ function local(argv) {
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/^.*\//, ''))) {
   if (process.argv.includes('--self-test')) selfTest();
   else if (process.argv.includes('--local')) {
-    try { process.exitCode = local(process.argv.slice(2)); } catch (e) { console.error(`pr-guard --local: ${e.message}`); process.exitCode = 2; }
+    try { process.exitCode = localCheck(process.argv.slice(2)); } catch (e) { console.error(`pr-guard --local: ${e.message}`); process.exitCode = 2; }
   } else main().catch((e) => { console.error(`pr-guard: ${e.message}`); process.exit(1); });
 }

@@ -31,7 +31,7 @@ Closes #
 
 <!-- 돌린 검사와 결과: 바뀐 패키지의 lint·typecheck·test, `verify-root.sh --light`, 바꾸거나 Impact에 적힌 E2E describe(`-g`), 브라우저 확인. 루트 test·build는 PR CI. 문서만 바꿨으면 `pnpm docs:links` (PROFILE §Verify). -->
 
-<!-- Review: <역할> <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<리뷰한 커밋 sha> (full tier PR, 여러 줄 가능) -->
+<!-- Review: <역할> <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<리뷰한 커밋 sha> (full tier PR, 라운드마다 한 줄, PASS 한 줄 필요) -->
 <!-- 바꾼 시험: <기존 시험 파일 — 바뀐 결정> -->
 <!-- 변이 증명: <무엇을 깨뜨림 → 어느 시험이 실패> -->
 
