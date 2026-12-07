@@ -8,7 +8,7 @@ import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
 import { useGateController, GatePanel } from './GatePanel';
 import { LifecycleForm } from './forms';
 import { Attempts, QueueWindow, RequestRegister } from './RequestsScreen';
-import { Choice, Disclosure, GateBadge, Pager, ReadView, Section, StateBadge } from './presentation';
+import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView, Section, StateBadge } from './presentation';
 import { usePageValue } from './usePageValue';
 import { useRoundExecution } from './RoundExecution';
 import { RuleEvidence } from './EvidenceRows';
@@ -40,7 +40,7 @@ function RuleTable(props: ScreenProps & { round: RoundDetail; attempt: Attempt; 
   const [excerpt, setExcerpt] = useState<{ id: string; index: number; evidence?: OpinionEvidence[] } | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const appliedGrade = declared && opinionGrade !== 'all' ? opinionGrade : 'all';
-  const query = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: attempt.id, page, pageSize: 25, sorting: [{ id: sort, desc: false }], ...(result === 'all' ? {} : { results: result === 'problems' ? RESULT_ORDER.filter(r => r !== 'PASS' && r !== 'NOT_APPLICABLE') : [result] }), ...(required ? { required: true } : {}), ...(declared && opinionGrade !== 'all' ? { opinionGrade: opinionGrade === 'none' ? 'none' : opinionGrade.slice('grade:'.length) } : {}) });
+  const query = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: attempt.id, page, pageSize: LIFECYCLE_PAGE_SIZE, sorting: [{ id: sort, desc: false }], ...(result === 'all' ? {} : { results: result === 'problems' ? RESULT_ORDER.filter(r => r !== 'PASS' && r !== 'NOT_APPLICABLE') : [result] }), ...(required ? { required: true } : {}), ...(declared && opinionGrade !== 'all' ? { opinionGrade: opinionGrade === 'none' ? 'none' : opinionGrade.slice('grade:'.length) } : {}) });
   useEffect(() => { if (query.status === 'done' && query.data) onRulesLoaded(attempt.id, query.data.rows); }, [attempt.id, query.status, query.data, onRulesLoaded]);
   const openOpinion = (key: string) => { props.onOpenDetail(); setExcerpt(null); setOpinion(key); };
   const openExcerpt = (id: string, index: number) => { props.onOpenDetail(); setOpinion(null); setExcerpt({ id, index }); };
@@ -74,7 +74,13 @@ function RuleTable(props: ScreenProps & { round: RoundDetail; attempt: Attempt; 
   </div>;
   return <div className="grid min-w-0 gap-2">
     {!answered ? <ReadView query={query}>{() => null}</ReadView> : null}
-    {ui.table({ title: '규칙 결과', hideTitle: true, fill: true, filterKey: JSON.stringify([attempt.id, result, required, sort, appliedGrade, page]), rows: data?.rows ?? [], activeRowId: item, preferenceKey: 'log-lifecycle-rule-results-workbench', pageControls, summary, emptyAction: answered ? <Button variant="secondary" size="toolbar" onClick={resetFilters}>{pageCopy.showAll}</Button> : null, pagination: data ? <Pager page={page} total={data.total} onChange={setPage} /> : null, columns })}
+    {ui.table({
+      title: '규칙 결과', hideTitle: true, compact: true, fill: true, filterKey: JSON.stringify([attempt.id, result, required, sort, appliedGrade, page]),
+      rows: data?.rows ?? [], activeRowId: item, preferenceKey: 'log-lifecycle-rule-results-workbench', pageControls, summary,
+      emptyAction: answered ? <Button variant="secondary" size="toolbar" onClick={resetFilters}>{pageCopy.showAll}</Button> : null,
+      pagination: data && hasPageNavigation(page, data.total) ? <Pager page={page} total={data.total} onChange={setPage} /> : null,
+      columns,
+    })}
     {hasOpinions ? <UnlinkedOpinions api={api} ui={ui} attemptId={attempt.id} onOpen={openOpinion} /> : null}
     {props.detailVisible ? opinion !== null ? <OpinionHistory key={opinion} api={api} ui={ui} attemptId={attempt.id} itemKey={opinion} onClose={() => setOpinion(null)} onEvidence={evidence => { setOpinion(null); setExcerpt({ id: '', index: -1, evidence }); }} /> : excerpt ? excerpt.index >= 0 ? <Excerpt key={`${excerpt.id}:${excerpt.index}`} api={api} ui={ui} ruleResultId={excerpt.id} evidenceIndex={excerpt.index} onClose={() => setExcerpt(null)} /> : ui.drawer({ title: '근거 위치', requestClose: () => setExcerpt(null), body: <div className="grid gap-3 break-keep">{excerpt.evidence?.map(e => <div key={`${e.fileRef}:${e.line}:${e.fileSha256}`} className="grid gap-1 text-xs"><p className="break-all font-mono">{e.fileRef}:{e.line}</p><p className="break-all font-mono">{e.fileSha256}</p><p>원본 확인 불가 (unresolved)</p></div>)}</div> }) : item ? <SelectedRuleDetail key={item} api={api} ui={ui} round={round} attempt={attempt} item={item} returnFocusRef={returnFocusRef} onClose={() => setItem('')} onExcerpt={openExcerpt} onOpinion={openOpinion} onOpenSource={props.onOpenSource} onOpenDiagnostic={props.onOpenDiagnostic} {...(props.canLink ? { link: { controller: props.discussion, onOpenIssue: props.onOpenIssue } } : {})} /> : null : null}
   </div>;
@@ -210,10 +216,22 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
     <Tabs value={view} onValueChange={setView} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}><TabsList className="shrink-0 self-start" aria-label="Round 상세 보기"><TabsTrigger value="verify">결과·결함</TabsTrigger><TabsTrigger value="vf-review">{vfCopy.title}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{diagnosticCopy.diagnostics}</TabsTrigger><TabsTrigger value="discussion">Round 토론</TabsTrigger><TabsTrigger value="source">원본</TabsTrigger><TabsTrigger value="history">설정·이력</TabsTrigger></TabsList>
       <TabsContent value="verify" forceMount hidden={!resultsVisible}><div className="grid min-w-0 gap-4">
         {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">이 Round에 속한 요청이 아닙니다.</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={() => { setGateOpen(false); if (issue) setIssue(''); }} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">규칙 결과 없음 · {attemptId ? '선택한 시도는 완료된 결과가 없습니다.' : '완료된 시도가 아직 없습니다.'}</p>}</ReadView> : <p className="text-sm text-text-secondary">규칙 결과 없음 · 완료된 시도가 아직 없습니다.</p>}
-        <div ref={defectsRef} role="region" aria-label="사람 등록 항목" tabIndex={-1} className="min-w-0 focus-visible:outline focus-visible:outline-focus-ring"><Section title="사람 등록 항목">
+        <div ref={defectsRef} role="region" aria-label={pageCopy.validationIssues} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 focus-visible:outline focus-visible:outline-focus-ring">
           <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-text-secondary">사람이 등록한 관찰·검토 항목입니다. 규칙 결과·판정·Gate와 별개입니다.</p>{canContribute ? <Button variant="secondary" size="toolbar" onClick={() => { setGateOpen(false); setIssue(''); setIssueComposing(true); }}>항목 등록</Button> : null}</div>
-          <IssueTablePage key={issueCursor ?? 'first'} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage}>{data => data.rows.length === 0 && issueCursors.length === 0 ? <p role="status" className="text-xs text-text-secondary">사람 등록 항목 없음</p> : ui.table({ title: '사람 등록 항목', fill: true, preferenceKey: 'log-lifecycle-validation-issues', rows: data.rows, activeRowId: issue, summary: `${ISSUE_TOTAL_UNAVAILABLE} · 최근 활동순`, pagination: <div className="flex items-center justify-end gap-2 text-xs"><span>{issueCursors.length + 1}페이지</span><Button variant="secondary" size="toolbar" disabled={issueCursors.length === 0} onClick={() => setIssueCursors(old => old.slice(0, -1))}>이전</Button><Button variant="secondary" size="toolbar" disabled={!data.nextCursor} onClick={() => { const next = data.nextCursor; if (next) setIssueCursors(old => [...old, next]); }}>다음</Button></div>, columns: defectColumns })}</IssueTablePage>
-        </Section></div>
+          <IssueTablePage key={issueCursor ?? 'first'} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage} title={pageCopy.validationIssues}>{data => {
+            const next = data.nextCursor;
+            if (data.rows.length === 0 && !issueCursor && !next) return <Section title={pageCopy.validationIssues}><p role="status" className="text-xs text-text-secondary">사람 등록 항목 없음</p></Section>;
+            const pagination = issueCursor || next ? <div className="flex items-center justify-end gap-2 text-xs">
+              <span>{issueCursors.length + 1}페이지</span>
+              <Button variant="secondary" size="toolbar" disabled={!issueCursor} onClick={() => setIssueCursors(old => old.slice(0, -1))}>이전</Button>
+              <Button variant="secondary" size="toolbar" disabled={!next} onClick={() => { if (next) setIssueCursors(old => [...old, next]); }}>다음</Button>
+            </div> : null;
+            return ui.table({
+              title: pageCopy.validationIssues, compact: true, fill: true, preferenceKey: 'log-lifecycle-validation-issues', rows: data.rows,
+              activeRowId: issue, summary: `${ISSUE_TOTAL_UNAVAILABLE} · 최근 활동순`, pagination, columns: defectColumns,
+            });
+          }}</IssueTablePage>
+        </div>
       </div></TabsContent>
       <TabsContent value="vf-review" className="min-w-0">
         {view === 'vf-review' && (canReadVf ? vfReview : requestId ?

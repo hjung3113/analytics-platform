@@ -170,11 +170,12 @@ export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, n
   return <ol aria-label={label} className="grid gap-3">{pages.map((cursor, i) => <FeedPage<T, D> key={cursor ?? 'first'} api={api} name={name} params={params} cursor={cursor} last={i === pages.length - 1} select={select} render={render} empty={empty} onMore={next => setCursors(old => old.includes(next) ? old : [...old, next])} onRestart={restart} />)}</ol>;
 }
 /** One page of the Round's issue table; a page answered again is a new snapshot, so the table returns to its first page (C2). */
-export function IssueTablePage({ api, roundId, cursor, onRefresh, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
+export function IssueTablePage({ api, roundId, cursor, onRefresh, title, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; title: string; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
   const query = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId, limit: ISSUE_LIMITS.pageDefault, ...(cursor ? { cursor } : {}) });
   useRefreshed(query.completedAt, onRefresh);
-  if (cursor && query.status === 'error') return <div className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">다음 페이지를 읽지 못했습니다. 목록이 바뀌었거나 이어 읽기 시간이 지났을 수 있습니다.</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>처음부터 다시 보기</Button></div>;
-  return <ReadView query={query}>{children}</ReadView>;
+  if (cursor && query.status === 'error') return <Section title={title}><div className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">다음 페이지를 읽지 못했습니다. 목록이 바뀌었거나 이어 읽기 시간이 지났을 수 있습니다.</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>처음부터 다시 보기</Button></div></Section>;
+  const content = <ReadView query={query}>{children}</ReadView>;
+  return query.status === 'done' && query.data ? content : <Section title={title}>{content}</Section>;
 }
 function CommentItem({ comment, actorId }: { comment: DiscussionComment; actorId: string }) {
   return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId)} · <FeatureTimestamp at={comment.createdAt} notation="feed" />{comment.correctsCommentId ? ' · 이전 댓글 정정' : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;

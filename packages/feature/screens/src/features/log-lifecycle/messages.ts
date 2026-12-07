@@ -134,6 +134,8 @@ export const pageCopy = {
   decisionReasonOneLine: '결정 사유 (한 줄)', decisionRequiredMark: sharedText.requiredMark.ko, decisionReasonRequired: '결정 사유를 입력해 주세요.',
   opinionGrade: '의견 등급', opinionGradePrefix: '의견 등급:', all: sharedText.all.ko, problems: '문제만', noOpinion: '의견 없음',
   resultsLoading: '규칙 결과 불러오는 중…', resultsUnavailable: '규칙 결과 집계 불가',
+  unlinkedOpinions: '규칙 결과에 연결되지 않은 의견', unlinkedOpinionCount: (count: number) => `${count}건`,
+  validationIssues: '사람 등록 항목',
   scaleLoading: '의견 척도 불러오는 중…', scaleUndeclared: '의견 척도 미선언', showAll: '전체 보기',
   requiredUnchecked: (count: number) => `필수 오류·미검증·건너뜀 ${count}건`, resultCount: (count: number, total: number) => `${count}건 · 전체 규칙 ${total}건`,
   noCompletedAttempt: '완료된 검증 시도 없음', noRequests: '요청 없음 · 이 Round의 검증을 요청하면 작업자가 실행 시간대에 가져갑니다.', unknownState: '상태 확인 불가',

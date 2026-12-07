@@ -91,6 +91,24 @@ it('moves keyboard focus to the issue table from the header', async () => {
   expect(screen.getByRole('region', { name: '사람 등록 항목' })).toHaveFocus();
   expect(within(screen.getByRole('table', { name: '사람 등록 항목' })).getByText('합성 관찰 항목')).toBeVisible();
 });
+it('shows the cursor pager only when the human-registered list can move to another page', async () => {
+  const user = userEvent.setup();
+  const first = setup();
+  const issues = () => within(screen.getByRole('region', { name: '사람 등록 항목' }));
+  expect(issues().getByText('사람 등록 항목 집계 불가 · 최근 활동순')).toBeVisible();
+  expect(issues().queryByRole('button', { name: '다음' })).toBeNull();
+  first.unmount();
+
+  const { calls } = setup({ reads: {
+    validationIssues: params => params.cursor ? page([{ ...issueRow, title: '둘째 항목' }]) : page([issueRow], 'next'),
+  } });
+  await user.click(issues().getByRole('button', { name: '다음' }));
+  expect(issues().getByText('둘째 항목')).toBeVisible();
+  expect(issues().getByRole('button', { name: '다음' })).toBeDisabled();
+  expect(calls.filter(call => call.name === 'validationIssues').at(-1)?.params).toHaveProperty('cursor', 'next');
+  await user.click(issues().getByRole('button', { name: '이전' }));
+  expect(issues().getByText('합성 관찰 항목')).toBeVisible();
+});
 it('opens the issue drawer with description, reference-only evidence, its own thread and history', async () => {
   const t = setup();
   await userEvent.setup().click(screen.getByRole('button', { name: '합성 관찰 항목' }));

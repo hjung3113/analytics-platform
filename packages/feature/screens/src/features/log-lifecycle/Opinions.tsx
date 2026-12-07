@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, StatusBadge } from '@ap/ui';
 import type { Opinion, OpinionEvidence, OpinionListRow, OpinionSummary, Page, ScreenProps } from './contracts';
-import { Pager, ReadView } from './presentation';
+import { hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView } from './presentation';
+import { pageCopy } from './messages';
 
 function OpinionChips({ opinion }: { opinion: Pick<OpinionSummary, 'grade' | 'mark'> }) {
   return <><StatusBadge tone="neutral" variant="outline">{opinion.grade.label ?? opinion.grade.key}</StatusBadge>{opinion.mark ? <StatusBadge tone="neutral" variant="outline">{opinion.mark.label ?? opinion.mark.key}</StatusBadge> : null}</>;
@@ -18,11 +19,20 @@ export function OpinionHistory({ api, ui, itemKey, attemptId, onEvidence, onClos
 }
 export function UnlinkedOpinions({ api, ui, attemptId, onOpen }: Pick<ScreenProps, 'api' | 'ui'> & { attemptId: string; onOpen(itemKey: string): void }) {
   const [page, setPage] = useState(0);
-  const query = api.useRead<Page<OpinionListRow>>('opinions', { attemptId, unlinked: true, page, pageSize: 25 });
-  return <section className="grid min-w-0 gap-3 break-keep"><h3 className="text-sm font-semibold">규칙 결과에 연결되지 않은 의견</h3><ReadView query={query}>{data => data.rows.length === 0 ? <p className="text-xs text-text-secondary">연결되지 않은 의견이 없습니다.</p> : ui.table({ title: '규칙 결과에 연결되지 않은 의견', rows: data.rows.map(row => ({ ...row, id: row.itemKey })), preferenceKey: 'log-lifecycle-unlinked-opinions', pagination: <Pager page={page} total={data.total} onChange={setPage} />, columns: [
-    { id: 'itemKey', header: '항목 키', sortable: false, cell: row => <Button variant="link" size="toolbar" aria-label={`${row.itemKey} 의견 이력`} onClick={() => onOpen(row.itemKey)}><span className="font-mono text-xs">{row.itemKey}</span></Button> },
-    { id: 'opinion', header: '의견', sortable: false, cell: row => <div className="flex flex-wrap items-center gap-2"><OpinionChips opinion={row} /></div> },
-    { id: 'query', header: '설비사 질의', sortable: false, cell: row => row.hasNote ? <span className="break-keep text-xs">설비사 질의</span> : <span className="text-xs text-text-muted">—</span> },
-    { id: 'at', header: '작성 시각', sortable: false, cell: row => <FeatureTimestamp at={row.at} notation="list" className="text-xs text-text-secondary" /> },
-  ] })}</ReadView></section>;
+  const query = api.useRead<Page<OpinionListRow>>('opinions', { attemptId, unlinked: true, page, pageSize: LIFECYCLE_PAGE_SIZE });
+  const hasTable = query.status === 'done' && !!query.data?.rows.length;
+  return <section className="grid min-w-0 gap-3 break-keep">
+    {!hasTable && <h3 className="text-sm font-semibold">{pageCopy.unlinkedOpinions}</h3>}
+    <ReadView query={query}>{data => data.rows.length === 0 ? <p className="text-xs text-text-secondary">연결되지 않은 의견이 없습니다.</p> : ui.table({
+      title: pageCopy.unlinkedOpinions, compact: true, rows: data.rows.map(row => ({ ...row, id: row.itemKey })),
+      preferenceKey: 'log-lifecycle-unlinked-opinions', summary: pageCopy.unlinkedOpinionCount(data.total),
+      pagination: hasPageNavigation(page, data.total) ? <Pager page={page} total={data.total} onChange={setPage} /> : null,
+      columns: [
+        { id: 'itemKey', header: '항목 키', sortable: false, cell: row => <Button variant="link" size="toolbar" aria-label={`${row.itemKey} 의견 이력`} onClick={() => onOpen(row.itemKey)}><span className="font-mono text-xs">{row.itemKey}</span></Button> },
+        { id: 'opinion', header: '의견', sortable: false, cell: row => <div className="flex flex-wrap items-center gap-2"><OpinionChips opinion={row} /></div> },
+        { id: 'query', header: '설비사 질의', sortable: false, cell: row => row.hasNote ? <span className="break-keep text-xs">설비사 질의</span> : <span className="text-xs text-text-muted">—</span> },
+        { id: 'at', header: '작성 시각', sortable: false, cell: row => <FeatureTimestamp at={row.at} notation="list" className="text-xs text-text-secondary" /> },
+      ],
+    })}</ReadView>
+  </section>;
 }
