@@ -84,7 +84,7 @@ it('opens the log-models mock Round and VF-001 detail drawer from the log-defect
     </I18nProvider>,
   );
 
-  const drawer = await screen.findByRole('dialog', { name: 'VF 항목 상세' });
+  const drawer = await screen.findByRole('dialog', { name: '로그 검증 항목 상세' });
   expect(drawer.textContent).toContain('VF-001');
   expect(drawer.textContent).toContain('두 이벤트의 순서가 명세와 다릅니다.');
 }, 30_000);

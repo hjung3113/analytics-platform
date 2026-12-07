@@ -1,6 +1,6 @@
 /** Copy for lifecycle page composition. */
 export const pageCopy = {
-  models: '모델', requests: '검증 실행 요청', project: '개발 건', unknownModel: '모델 확인 불가',
+  models: '모델 목록', requests: '검증 실행 요청', project: '개발 건', issueJump: '사람 등록 항목으로 이동', unknownModel: '모델 확인 불가',
   roundOpen: 'Round 열기', projectUpdate: '개발 건 수정', cancel: '개발 건 취소', reopen: '개발 건 재개', profile: '모델·SW 프로파일',
   projectPermission: '개발 건 관리 권한이 없습니다.', roundPermission: 'Round 관리 권한이 없습니다.', openRound: '이미 열린 Round가 있습니다.',
   software: 'SW', owner: '담당', target: '목표일', unassigned: '미지정', unknownVersion: '버전 이름 확인 불가', unknownName: '이름 확인 불가', undecided: '미정',
@@ -19,7 +19,7 @@ export const pageCopy = {
   window: (from: number, to: number) => `실행 시간대 평일 ${String(from).padStart(2, '0')}–${String(to).padStart(2, '0')}`,
   queueDetail: (zone: string, server: string, limit: number) => `시간대 ${zone} · 서버 시각 ${server} · 사용자당 즉시 대기 요청 동시 ${limit}건까지`,
   weekend: (allDay: boolean) => `주말 ${allDay ? '종일' : '동일 시간대'}`,
-  filters: (count: number) => `추가 필터 (${count}) ▾`,
+  filters: (count: number) => `추가 필터 (${count})`,
   periodRefused: {
     gap: '일광 절약 시간 전환으로 이 시각은 없습니다. 다른 시각을 입력해 주세요.',
     fold: '일광 절약 시간 전환으로 이 시각이 두 번 있습니다. 다른 시각을 입력해 주세요.',

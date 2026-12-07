@@ -311,7 +311,9 @@ describe('DefectsPage', () => {
     expect(document.body.textContent).toContain('검토자 A');
     expect(document.body.textContent).toContain('이름 확인 불가');
     expect(document.body.textContent).toContain('—');
-    expect(document.querySelector('[title="두 이벤트의 순서가 명세와 다릅니다."]')).not.toBeNull();
+    // #3728: the reason is plain text in its cell; the full text opens on focus (see «reason cell keyboard access»), not through a native `title`.
+    expect(document.querySelector('[data-testid="vf-defects-table"]')?.textContent).toContain('두 이벤트의 순서가 명세와 다릅니다.');
+    expect(document.querySelector('[title="두 이벤트의 순서가 명세와 다릅니다."]')).toBeNull();
     expect(document.querySelector('time[dateTime="2026-12-01T00:20:00Z"]')).not.toBeNull();
     expect(document.body.textContent).toContain('사람 등록 항목 열기');
   });
@@ -722,6 +724,27 @@ describe('DefectsPage', () => {
       expect(document.body.textContent).not.toContain('오프라인 보호 사유');
     } finally {
       network(true);
+    }
+  });
+});
+
+// #3728: the reason cell was `truncate` + `title`, which a keyboard cannot open. The SDK's `longText` cell stops Tab when the text is clipped and shows all of it on focus.
+describe('reason cell keyboard access (#3728)', () => {
+  it('stops Tab on a clipped reason and shows the whole text on focus', async () => {
+    const REASON = '확인 사유가 열 너비를 넘게 길어도 키보드로 끝까지 읽을 수 있어야 합니다';
+    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.tagName === 'SPAN' && this.textContent === REASON ? 400 : 0;
+    });
+    try {
+      mount(() => ok(makeResponse({ rows: [makeDefect({ itemId: 'VF-001', reason: REASON })], total: 1 })));
+      await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+      const cell = [...document.querySelectorAll<HTMLElement>('[data-testid="vf-defects-table"] span')].find(node => node.textContent === REASON);
+      if (!cell) throw new Error('Missing reason cell');
+      expect(cell.tabIndex).toBe(0);
+      act(() => cell.focus());
+      await waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(REASON));
+    } finally {
+      scrollWidth.mockRestore();
     }
   });
 });

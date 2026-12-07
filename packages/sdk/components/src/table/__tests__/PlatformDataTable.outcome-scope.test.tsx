@@ -77,7 +77,7 @@ describe('PlatformDataTable in an OutcomeScope (#1175)', () => {
 
   it.each(['error', 'empty'] as const)('alone in a scope, %s keeps the full state and no banner', async outcome => {
     render(<Page loadPage={async () => failure(outcome)} />);
-    await screen.findByText(outcome === 'error' ? '데이터를 불러오지 못했습니다' : '조회는 성공했고 결과가 0건입니다. 조건을 바꿔 다시 조회하세요.');
+    await screen.findByText(outcome === 'error' ? '데이터를 불러오지 못했습니다' : '조회는 성공했고 결과가 0건입니다.');
     expect(screen.queryByRole('group', { name: '위젯 상태 요약' })).toBeNull();
     expect(document.querySelector('[data-widget-state]')).toBeNull();
   });

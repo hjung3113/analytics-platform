@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, Check, Clock3, Minus, UserRound, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Clock3, Minus, UserRound, X } from 'lucide-react';
 import { Button, Callout, FormField, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { GATE_LABEL, REASON_COPY, STAGES, STAGE_LABEL, STATE_LABEL, type ReadState, type WriteResult } from './contracts';
 
@@ -37,6 +37,7 @@ export function writeFailure(cause: unknown): WriteResult | null {
 }
 
 /** Compact disclosure for filters and read-only metadata, using the shared overlay/focus lifecycle. */
-export function Disclosure({ label, children }: { label: string; children: ReactNode }) {
-  return <Popover><PopoverTrigger asChild><Button variant="secondary" size="toolbar" className="min-w-0 max-w-full"><span className="min-w-0 truncate">{label}</span></Button></PopoverTrigger><PopoverContent align="start" className="max-h-96 overflow-y-auto"><div className="grid min-w-0 grid-cols-1 gap-3 break-keep">{children}</div></PopoverContent></Popover>;
+/** `chevron` marks the triggers that open a filter panel, as the SDK filter controls do (#3728). */
+export function Disclosure({ label, children, chevron = false }: { label: string; children: ReactNode; chevron?: boolean }) {
+  return <Popover><PopoverTrigger asChild><Button variant="secondary" size="toolbar" className="min-w-0 max-w-full"><span className="min-w-0 truncate">{label}</span>{chevron ? <ChevronDown className="size-3.5 shrink-0" aria-hidden /> : null}</Button></PopoverTrigger><PopoverContent align="start" className="max-h-96 overflow-y-auto"><div className="grid min-w-0 grid-cols-1 gap-3 break-keep">{children}</div></PopoverContent></Popover>;
 }

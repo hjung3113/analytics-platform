@@ -85,7 +85,7 @@ it('opens the log-models mock Round and VF-002 detail drawer from the log-my-que
     </I18nProvider>,
   );
 
-  const drawer = await screen.findByRole('dialog', { name: 'VF 항목 상세' });
+  const drawer = await screen.findByRole('dialog', { name: '로그 검증 항목 상세' });
   expect(drawer.textContent).toContain('VF-002');
 }, 30_000);
 
@@ -128,8 +128,11 @@ it('renders the denied panel instead of empty state on log-my-queue for viewer w
     </I18nProvider>,
   );
 
-  const alert = await screen.findByRole('alert');
-  expect(alert.textContent).toContain('VF 검토 항목 결정');
-  expect(document.body.textContent).not.toContain('결정할 VF 검토 항목이 없습니다.');
+  // #3728: the denial is a neutral notice (`status`), not an error.
+  const notice = (await screen.findByText('로그 검증 항목 결정 권한이 없습니다.')).closest('[role="status"]');
+  expect(notice).not.toBeNull();
+  expect(notice?.textContent).toContain('로그 검증 항목 결정');
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
   expect(document.body.textContent).not.toContain('VF-002');
 }, 30_000);

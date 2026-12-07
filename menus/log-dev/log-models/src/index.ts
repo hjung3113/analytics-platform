@@ -7,10 +7,11 @@ import { Cpu, ListChecks } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
 import { ModelHierarchySource, modelHierarchyCurrentNode, modelHierarchyIcon } from './hierarchy';
+import { lifecycleMessages } from './messages';
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-models', primary: true, group: groupId('logModels'), label: { ko: '모델 목록', en: 'Model stages' },
+    id: 'log-models', primary: true, group: groupId('logModels'), label: lifecycleMessages.models,
     description: { ko: '설비 모델별 개발 단계·검증 Round·Gate 결정', en: 'Development stages, validation rounds and human Gate decisions' },
     path: '/log/models', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['q', 'stage', 'validation', 'vendorId', 'processId', 'modelId', 'active', 'page', 'sort'],
@@ -30,7 +31,7 @@ export const manifests: MenuEntry[] = [
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {
-    id: 'log-validation-requests', group: groupId('logModels'), label: { ko: '검증 실행 요청', en: 'Validation requests' }, keywords: { ko: ['검증 요청'] },
+    id: 'log-validation-requests', group: groupId('logModels'), label: lifecycleMessages.requests, keywords: { ko: ['검증 요청'] },
     description: { ko: 'Round 검증 실행 요청·시도·결과와 취소 이력', en: 'Round validation requests, attempts and results' },
     path: '/log/validation-requests', icon: ListChecks, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['request', 'state', 'page', 'priority', 'modelId', 'requestedFrom', 'requestedTo'],

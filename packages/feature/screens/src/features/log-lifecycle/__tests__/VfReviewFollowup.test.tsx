@@ -101,7 +101,6 @@ type HarnessOptions = {
   followupCreate?: ActionHandler;
   followupCancel?: ActionHandler;
   resolveVfReport?: ScreenProps['resolveVfReport'];
-  QueueReturnLink?: (p: { children: ReactNode }) => ReactNode;
   sessionGeneration?: string;
 };
 
@@ -122,7 +121,6 @@ function setup(options: HarnessOptions) {
     forceReRead = () => setReadGen(n => n + 1);
     const props: ScreenProps = {
       ui, state, actorId: 'actor-1', sessionGeneration: options.sessionGeneration ?? 'gen-c', workspaceId: 'ws-1',
-      ...(options.QueueReturnLink ? { QueueReturnLink: options.QueueReturnLink } : {}),
       ...(options.resolveVfReport ? { resolveVfReport: options.resolveVfReport } : {}),
       canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
       setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
@@ -156,9 +154,9 @@ function setup(options: HarnessOptions) {
   return { ...rendered, vfRead, itemDecide, vfFollowupCreate, vfFollowupCancel, rerender: () => act(() => forceRerender?.()), refreshReads: () => act(() => forceReRead?.()) };
 }
 
-const panel = () => within(screen.getByRole('tabpanel', { name: /VF 검토 항목/ }));
+const panel = () => within(screen.getByRole('tabpanel', { name: /로그 검증 항목/ }));
 const followups = () => within(screen.getByTestId('vf-followups'));
-const drawer = () => within(screen.getByRole('dialog', { name: 'VF 항목 상세' }));
+const drawer = () => within(screen.getByRole('dialog', { name: '로그 검증 항목 상세' }));
 const dialog = () => within(screen.getByRole('alertdialog'));
 const fillAndSave = (choice: string, reason: string) => {
   fireEvent.click(drawer().getByRole('radio', { name: choice }));
@@ -357,7 +355,7 @@ describe('VF follow-up area (#3426 part c)', () => {
       read: () => done(makeReview()),
     });
     fireEvent.click(followups().getByRole('button', { name: '재병합 요청' }));
-    expect(dialog().getByText('새 VF 결과가 오면 기존 결정 일부가 ‘근거 변경’이 될 수 있습니다.')).toBeVisible();
+    expect(dialog().getByText('새 로그 검증 결과가 오면 기존 결정 일부가 ‘근거 변경’이 될 수 있습니다.')).toBeVisible();
     fireEvent.click(dialog().getByRole('button', { name: '요청 만들기' }));
     await waitFor(() => expect(vfFollowupCreate).toHaveBeenCalledTimes(1));
     const payload = vfFollowupCreate.mock.calls[0]?.[0];
@@ -417,7 +415,7 @@ describe('VF follow-up area (#3426 part c)', () => {
     // Right returns via tab switch -> recheck enabled -> replays same request.
     rightLost = false;
     fireEvent.mouseDown(screen.getByRole('tab', { name: '결과·결함' }), { button: 0 });
-    fireEvent.mouseDown(screen.getByRole('tab', { name: /VF 검토 항목/ }), { button: 0 });
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /로그 검증 항목/ }), { button: 0 });
     await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
     fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(followups().queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
@@ -446,7 +444,7 @@ describe('VF follow-up area (#3426 part c)', () => {
 
   it.each([
     { code: 'followup_already_open', path: 'kind', expected: '열린 요청이 끝나거나 취소되면 새 요청을 만들 수 있습니다.' },
-    { code: 'proposal_pending', path: 'verdictRevision', expected: '이 시도의 VF 검토 항목이 없습니다.' },
+    { code: 'proposal_pending', path: 'verdictRevision', expected: '이 시도의 로그 검증 항목이 없습니다.' },
     { code: 'round_closed', path: 'requestId', expected: '종료된 Round에서는 새 후속 처리 요청을 만들 수 없습니다.' },
     { code: 'no_applicable_decisions', path: 'decisionSetDigest', expected: '적용할 유효한 결정이 없습니다.' },
     { code: 'idempotency_key_reuse', path: 'idempotencyKey', expected: '같은 요청 식별자가 다른 요청에 이미 사용되었습니다. 최신 상태를 확인한 뒤 다시 요청해 주세요.' },
@@ -472,7 +470,7 @@ describe('VF follow-up area (#3426 part c)', () => {
     });
     fireEvent.click(followups().getByRole('button', { name: '재병합 요청' }));
     fireEvent.click(dialog().getByRole('button', { name: '요청 만들기' }));
-    await waitFor(() => expect(panel().getByText('VF 검토 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible());
+    await waitFor(() => expect(panel().getByText('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible());
     expect(screen.queryByTestId('vf-followups')).toBeNull();
   });
 
@@ -547,11 +545,12 @@ describe('VF after-save automation (#3426 part c — moved from part b)', () => 
     await waitFor(() => expect(dialog().getByText('포함 결정 3건')).toBeVisible());
   });
 
-  it('hides 검토 묶음 적용 in the completion banner when canRequestFollowup is false and does not duplicate returnTo', async () => {
+  it('hides 검토 묶음 적용 in the completion banner when canRequestFollowup is false and draws no return link of its own (#3728)', async () => {
     let saved = false;
     setup({
       initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-002' },
-      QueueReturnLink: ({ children }) => <a href="/logDev/log-my-queue">{children}</a>,
+      // A host that still hands in the removed prop: the shell's return row is the one link back to the queue.
+      ...({ QueueReturnLink: ({ children }: { children: ReactNode }) => <a href="/logDev/log-my-queue">{children}</a> } as object),
       read: params => {
         const item = makeDetail('VF-002', {
           pending: !saved, waitingReason: saved ? null : 'undecided',
@@ -568,9 +567,8 @@ describe('VF after-save automation (#3426 part c — moved from part b)', () => 
     fillAndSave('확인', '권한 없음 완료');
     await waitFor(() => expect(drawer().getByText('결정을 기록했습니다. 이 시도에서 결정할 항목을 모두 처리했습니다.')).toBeVisible());
     expect(drawer().queryByRole('button', { name: '검토 묶음 적용' })).toBeNull();
-    // Standing link in tab only; completion banner must not add a duplicate link (D4).
     expect(drawer().queryByRole('link', { name: '내 로그 검증 대기로 돌아가기' })).toBeNull();
-    expect(panel().getAllByRole('link', { name: '내 로그 검증 대기로 돌아가기' })).toHaveLength(1);
+    expect(panel().queryByRole('link', { name: '내 로그 검증 대기로 돌아가기' })).toBeNull();
   });
 
   it('scans paginated pending pages after save to find the next item across cursor pages', async () => {
@@ -724,7 +722,7 @@ describe('VF after-save automation (#3426 part c — moved from part b)', () => 
     fillAndSave('확인', '사라진 항목');
     await waitFor(() => expect(drawer().getByText('다음 결정 필요 항목을 찾지 못했습니다.')).toBeVisible());
     expect(drawer().getByText('결정을 기록했습니다.')).toBeVisible();
-    expect(drawer().getByText('VF 검토 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible();
+    expect(drawer().getByText('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible();
 
     // Opening a DIFFERENT item clears the prior post-save receipt.
     fireEvent.click(drawer().getByRole('button', { name: '상세 닫기' }));

@@ -57,10 +57,16 @@ it('MEN-50 shows and clears the model ID condition even for empty results', asyn
   await userEvent.setup().click(screen.getByRole('button', { name: '모델 ID 조건 해제' }));
   expect(p.setState).toHaveBeenCalledWith({ modelId: undefined, page: undefined });
 });
+it('marks the filter disclosure with the chevron icon, not a text glyph (#3728)', () => {
+  render(<RequestsScreen {...props()} state={{}} />);
+  const filters = screen.getByRole('button', { name: '추가 필터 (0)' });
+  expect(filters.querySelector('svg')).not.toBeNull();
+  expect(filters.textContent).toBe('추가 필터 (0)');
+});
 it('MEN-50 keeps invalid model input local instead of committing the URL', async () => {
   const p = props(); render(<RequestsScreen {...p} />);
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '추가 필터 (0) ▾' }));
+  await user.click(screen.getByRole('button', { name: '추가 필터 (0)' }));
   await user.type(screen.getByLabelText('모델 ID'), 'A-100');
   await user.tab();
   expect(screen.getByLabelText('모델 ID')).toHaveAttribute('aria-invalid', 'true');

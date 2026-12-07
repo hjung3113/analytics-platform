@@ -406,9 +406,13 @@ describe('MyQueuePage', () => {
 
   it('shows the denied panel (never empty) on initial forbidden and withdraws rows/counts when forbidden follows ok', async () => {
     createHarness(() => forbidden);
-    await waitFor(() => expect(document.body.textContent).toContain('VF 검토 항목 결정'));
+    await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정'));
     expect(document.body.textContent).toContain('내가 결정할 수 있는 로그 검증 항목');
     expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
+    // #3728: a denial is a neutral notice; asking again cannot change the answer, so there is no retry.
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('다시 시도');
 
     act(() => root.unmount());
     root = createRoot(container);
@@ -428,15 +432,15 @@ describe('MyQueuePage', () => {
 
     denied = true;
     click(button('다음'));
-    await waitFor(() => expect(document.body.textContent).toContain('VF 검토 항목 결정'));
+    await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정'));
     expect(document.body.textContent).not.toContain('VF-002');
     expect(document.body.textContent).not.toContain('ETCH-300');
     expect(document.body.textContent).not.toContain('5건');
     expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
 
-    denied = false;
-    click(button('다시 시도'));
-    await waitFor(() => expect(document.body.textContent).toContain('VF-004'));
+    // #3728: the notice offers no retry. A later read needs a new access (another session or Scope) or a fresh mount of the page.
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.');
+    expect(document.body.textContent).not.toContain('다시 시도');
   });
 
   it('never replays a cached page offline when paging back and reads afresh on reconnect', async () => {
@@ -465,7 +469,7 @@ describe('MyQueuePage', () => {
       expect(host.queries).toHaveLength(before);
 
       network(true);
-      await waitFor(() => expect(document.body.textContent).toContain('VF 검토 항목 결정'));
+      await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정'));
       expect(host.queries).toHaveLength(before + 1);
       expect(document.body.textContent).not.toContain('VF-PAGE-1');
     } finally {
@@ -606,7 +610,7 @@ describe('MyQueuePage', () => {
       expect(document.querySelector('[role="combobox"][aria-label="정렬"]')).toBeNull();
 
       network(true);
-      await waitFor(() => expect(document.body.textContent).toContain('VF 검토 항목 결정'));
+      await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정'));
       expect(host.queries).toHaveLength(before + 1);
       expect(document.body.textContent).not.toContain('VF-PROTECTED');
     } finally {
