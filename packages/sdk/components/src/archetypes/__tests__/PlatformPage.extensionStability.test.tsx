@@ -341,6 +341,7 @@ it('pins below the chip row and keeps input focus when the host omits pinnedTarg
   const pinned = screen.getByRole('region', { name: pageEditorName });
   expect(chipRow).toBeInTheDocument();
   expect(chipRow).not.toContainElement(pinned);
+  expect(chipRow?.nextElementSibling).toContainElement(pinned);
   expect(within(pinned).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('draft');
   expect(input).toHaveFocus();
