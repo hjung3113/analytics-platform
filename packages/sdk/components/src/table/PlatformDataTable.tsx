@@ -326,7 +326,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const embedded = useEmbeddedChrome();
   // #2310: every table outside a workspace panel is one band when it fits — [title ⓘ][search][page controls][filters] … [count · trust][controls].
   // A titled or searchable table falls back to its two bands when the measured lead, page controls, filter basis, count and controls do not fit
-  // (`mergeToolbar` below); a hidden title without search always merges (R2, #1234). Workspace panels keep two bands.
+  // (`mergeToolbar` below); a hidden title without search always merges (R2, #1234). Workspace panels keep two bands unless compact is on.
   const canMerge = (!inPanel || !!p.compact) && !p.pageOwnedToolbar;
   const descriptionByCount = canMerge && !!p.hideTitle && !p.search;
   const alwaysMerge = canMerge && (!!p.compact || descriptionByCount);
@@ -572,9 +572,13 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     view.change({ page: 0 }, 'reset');
   };
   const toggleGroup = (key: string) => setCollapsed(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
+  const [compactPagerShown, setCompactPagerShown] = useState(false);
+  // A new Context can clear the page count while a read is pending. Keep the pager mounted until focus can move on settle.
+  const showCompactPager = !!p.compact && !p.externalPagination && (pageCount > 1 || (loading && compactPagerShown));
+  if (compactPagerShown !== showCompactPager) setCompactPagerShown(showCompactPager);
   const showPager = p.externalPagination
     ? p.externalPagination.controls != null || (!p.compact && !p.pageOwnedToolbar)
-    : !p.compact || pageCount > 1;
+    : !p.compact || showCompactPager;
   const pager = useTablePager({ viewport, section, loading, success, shown, effectivePage, pageCount, groupedOutcome, outcomeBannerId, showPager });
 
   const columnLayout = useColumnGroupLayout({ table, model: columnGroups, sizing: preferences.sizing, fitWidth: fit.width, columnDividers: p.columnDividers, preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
@@ -639,7 +643,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
 
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
     {p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
-    {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels retain two bands. */}
+    {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels use two bands by default. */}
     <TableToolbar visible={!p.pageOwnedToolbar} toolbarRef={toolbar.ref} className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', (embedded || p.compact) ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}
       summary={mergeToolbar && resultLine} pageControls={pageControlsOnRight && pageControlsNode} merged={mergeToolbar} controlsRef={canMerge ? toolbarControls.ref : undefined}
       overflow={overflow} compact={p.compact} groupColumns={groupColumns} groupBy={groupBy} changeGroup={changeGroup}

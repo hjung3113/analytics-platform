@@ -175,9 +175,11 @@ export function IssueTablePage({ api, roundId, cursor, onRefresh, pageControls, 
   useRefreshed(query.completedAt, onRefresh);
   const data = query.data;
   if (query.status === 'done' && data && (data.rows.length > 0 || cursor || data.nextCursor)) return children(data);
-  const outcome = cursor && query.status === 'error'
-    ? <div className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">다음 페이지를 읽지 못했습니다. 목록이 바뀌었거나 이어 읽기 시간이 지났을 수 있습니다.</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>처음부터 다시 보기</Button></div>
-    : <ReadView query={query}>{() => <p role="status" className="text-xs text-text-secondary">{pageCopy.validationIssuesEmpty}</p>}</ReadView>;
+  const readOutcome = <ReadView query={query}>{() => <p role="status" className="text-xs text-text-secondary">{pageCopy.validationIssuesEmpty}</p>}</ReadView>;
+  const outcome = cursor && query.status !== 'done' ? <div className="grid gap-2">
+    {query.status === 'error' ? <p role="alert" className="text-xs text-text-danger-label">{pageCopy.validationIssuesLaterPageError}</p> : readOutcome}
+    <Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>{pageCopy.validationIssuesRestart}</Button>
+  </div> : readOutcome;
   return <Card className="min-w-0">
     <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 px-2 py-1.5">
       <h2 className="text-sm font-semibold">{pageCopy.validationIssues}</h2>
@@ -228,7 +230,7 @@ export function IssueDrawer({ api, ui, round, issueId, actorId, canContribute, c
 }
 
 /** Registration without a rule: title and free description (optional expected/actual/repro). Saved → its thread opens. */
-export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<ScreenProps, 'ui'> & { round: RoundDetail; controller: DiscussionController; onClose(): void; onSaved(issueId: string): void }) {
+export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, onSaved }: Pick<ScreenProps, 'ui'> & { round: RoundDetail; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onSaved(issueId: string): void }) {
   const ime = useImeEnterGuard();
   const key = `register:${round.id}`;
   const { draft, result } = controller.slot(key);
@@ -257,7 +259,7 @@ export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<
     <WriteFeedback controller={controller} slotKey={key} />
     <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>닫기</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? '저장 중…' : '항목 등록'}</Button></div>
   </form>;
-  return ui.drawer({ title: '항목 등록', subtitle: `Round ${round.seq}`, body, requestClose: onClose });
+  return ui.drawer({ title: '항목 등록', subtitle: `Round ${round.seq}`, body, requestClose: onClose, returnFocusRef });
 }
 
 /**

@@ -1,12 +1,12 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { groupId, spaceId } from '@ap/contracts';
+import { groupId, spaceId, type ApiResponse, type PageResult } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '../../testing';
-import { PlatformDataTable, type PlatformColumn, type PlatformDataTableProps } from '../PlatformDataTable';
+import { PlatformDataTable, type PlatformColumn, type PlatformDataTableProps, type TableLoadPage } from '../PlatformDataTable';
 
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'table' })],
@@ -130,6 +130,37 @@ it('navigates a second page and hands off focus if the pager disappears', async 
   await screen.findByText('2건');
   expect(screen.queryByRole('button', { name: '이전' })).toBeNull();
   expect(region()).toHaveFocus();
+});
+
+it('keeps the focused pager through a pending identity change and hands off focus when the read fails', async () => {
+  type Row = (typeof rows)[number];
+  let resolve!: (response: ApiResponse<PageResult<Row>>) => void;
+  const pending = new Promise<ApiResponse<PageResult<Row>>>(done => { resolve = done; });
+  const loadPage = vi.fn<TableLoadPage<Row>>()
+    .mockResolvedValueOnce({ outcome: 'ok', data: { rows, total: 4 }, assessments: [], trust: null, correlationId: 'first' })
+    .mockImplementation(() => pending);
+  function RemoteTable({ filterKey }: { filterKey: string }) {
+    return <I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}>
+      <PlatformDataTable compact title="보조 목록" ariaLabel="보조 목록" columns={columns} loadPage={loadPage} filterKey={filterKey}
+        getRowId={row => row.id} pageSize={2} preferenceKey="compact-frame-test" />
+    </PlatformProvider></I18nProvider>;
+  }
+  const { rerender } = render(<RemoteTable filterKey="first" />);
+  await screen.findByText('4건 · 1/2 페이지');
+  await userEvent.setup().click(screen.getByRole('button', { name: '다음' }));
+  await waitFor(() => expect(loadPage).toHaveBeenCalledTimes(2));
+  const next = screen.getByRole('button', { name: '다음' });
+  expect(next).toHaveFocus();
+
+  rerender(<RemoteTable filterKey="changed" />);
+  await waitFor(() => expect(loadPage).toHaveBeenCalledTimes(3));
+  expect(next).toHaveFocus();
+  expect(next).not.toBeDisabled();
+  expect(next).toHaveAttribute('aria-disabled', 'true');
+
+  await act(async () => resolve({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'failed', recovery: { retryable: true } }));
+  expect(screen.queryByRole('button', { name: '다음' })).toBeNull();
+  expect(screen.getByRole('button', { name: '다시 시도' })).toHaveFocus();
 });
 
 it.each([false, true])('preserves caller pagination ownership with pageOwnedToolbar=%s', async pageOwned => {

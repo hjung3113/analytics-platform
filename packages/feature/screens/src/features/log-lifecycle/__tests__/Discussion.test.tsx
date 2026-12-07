@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Attempt, CursorPage, DiscussionComment, Project, ReadState, RequestDetail, RoundDetail, RuleResult, ScreenProps, ValidationIssueDetail, ValidationIssueRow, WriteResult } from '../contracts';
@@ -49,7 +49,8 @@ function setup(options: Options = {}) {
     };
     return <RoundScreen {...props} project={project} roundId={ROUND} />;
   }
-  return { ...render(<Host />), calls, runs };
+  const view = render(<Host />);
+  return { ...view, refresh: () => view.rerender(<Host />), calls, runs };
 }
 afterEach(cleanup);
 const tab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
@@ -126,6 +127,40 @@ it('shows the cursor pager only when the human-registered list can move to anoth
   expect(calls.filter(call => call.name === 'validationIssues').at(-1)?.params).toHaveProperty('cursor', 'next');
   await user.click(issues().getByRole('button', { name: '이전' }));
   expect(issues().getByText('합성 관찰 항목')).toBeVisible();
+});
+it('returns to the first issue page while the second read is still pending', async () => {
+  const { calls } = setup({ reads: {
+    validationIssues: params => params.cursor ? state({ status: 'loading', data: null }) : page([issueRow], 'next'),
+  } });
+  const user = userEvent.setup();
+  const issues = within(screen.getByRole('region', { name: '사람 등록 항목' }));
+  expect(issues.queryByRole('button', { name: '처음부터 다시 보기' })).toBeNull();
+
+  await user.click(issues.getByRole('button', { name: '다음' }));
+  expect(calls.filter(call => call.name === 'validationIssues').at(-1)?.params).toHaveProperty('cursor', 'next');
+  expect(issues.getByRole('status')).toHaveTextContent('불러오는 중…');
+  await user.click(issues.getByRole('button', { name: '처음부터 다시 보기' }));
+
+  expect(calls.filter(call => call.name === 'validationIssues').at(-1)?.params).not.toHaveProperty('cursor');
+  expect(issues.getByText('합성 관찰 항목')).toBeVisible();
+  expect(issues.queryByRole('button', { name: '처음부터 다시 보기' })).toBeNull();
+});
+it('keeps keyboard focus on the registration action as the loading card becomes a table', async () => {
+  let answer: Read = state({ status: 'loading', data: null });
+  const { refresh } = setup({ canContribute: true, reads: { validationIssues: () => answer } });
+  const user = userEvent.setup();
+  const region = screen.getByRole('region', { name: '사람 등록 항목' });
+  const issues = within(region);
+  const loadingButton = issues.getByRole('button', { name: '항목 등록' });
+  region.focus();
+  await user.tab();
+  expect(loadingButton).toHaveFocus();
+
+  answer = page([issueRow]);
+  refresh();
+  expect(issues.getByRole('table', { name: '사람 등록 항목' })).toBeVisible();
+  expect(loadingButton).not.toBeInTheDocument();
+  await waitFor(() => expect(issues.getByRole('button', { name: '항목 등록' })).toHaveFocus());
 });
 it('opens the issue drawer with description, reference-only evidence, its own thread and history', async () => {
   const t = setup();

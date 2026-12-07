@@ -176,7 +176,22 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const issueCursor = issueCursors.at(-1);
   const firstIssuePage = useCallback(() => setIssueCursors(old => old.length ? [] : old), []);
   const canContribute = props.canContribute === true;
-  const issueRegister = canContribute ? <Button variant="secondary" size="toolbar" onClick={() => { setGateOpen(false); setIssue(''); setIssueComposing(true); }}>{pageCopy.validationIssueRegister}</Button> : null;
+  const issueRegisterRef = useRef<HTMLButtonElement>(null);
+  const bindIssueRegister = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    issueRegisterRef.current = button;
+    return () => {
+      issueRegisterRef.current = null;
+      const doc = button.ownerDocument;
+      if (doc.activeElement !== button) return;
+      // React detaches the old ref before removing its button. Wait for the replacement to attach in this commit.
+      queueMicrotask(() => {
+        const replacement = issueRegisterRef.current;
+        if (replacement && !button.isConnected && doc.activeElement === doc.body) replacement.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+  const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => { setGateOpen(false); setIssue(''); setIssueComposing(true); }}>{pageCopy.validationIssueRegister}</Button> : null;
   const issueDescription = <p className="text-xs text-text-secondary">{pageCopy.validationIssuesDescription}</p>;
   const [closing, setClosing] = useState(false);
   const gateController = useGateController({ api, round: r, actorId: props.actorId });
@@ -258,7 +273,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       </div></TabsContent>
     </Tabs>
     {resultsVisible && !overlay ? gateOpen && canShowGate ? ui.drawer({ title: 'Gate 결정', subtitle: `Round ${r.seq} · 사람의 업무 승인`, returnFocusRef, requestClose: () => setGateOpen(false), body: <GatePanel api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{vfCopy.gateSummary(vfSnapshot)}</Button> : null} /> }) : issue ? <IssueDrawer key={issue} api={api} ui={ui} round={r} issueId={issue} actorId={props.actorId} canContribute={canContribute} controller={discussion} returnFocusRef={returnFocusRef} onClose={() => setIssue('')} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : null : null}
-    {issueComposing && resultsVisible ? <IssueRegister ui={ui} round={r} controller={discussion} onClose={() => setIssueComposing(false)} onSaved={id => { setIssueComposing(false); setIssueCursors([]); setIssue(id); }} /> : null}
+    {issueComposing && resultsVisible ? <IssueRegister ui={ui} round={r} controller={discussion} returnFocusRef={issueRegisterRef} onClose={() => setIssueComposing(false)} onSaved={id => { setIssueComposing(false); setIssueCursors([]); setIssue(id); }} /> : null}
     {registering ? <RequestRegister {...props} fixedRound={{ id: r.id, seq: r.seq }} onClose={() => setRegistering(false)} /> : closing ? <LifecycleForm {...props} name="roundClose" title="Round 종료" initial={{ id: r.id }} version={r.version} onClose={() => setClosing(false)} /> : null}
   </div>;
 }

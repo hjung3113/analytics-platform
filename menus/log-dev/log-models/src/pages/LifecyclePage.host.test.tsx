@@ -656,7 +656,7 @@ describe('review-final regressions (#1809)', () => {
 describe('human validation records with the real Kernel host (#1808 N3)', () => {
   type Comment = { id: string; authorActorId: string; body: string; correctsCommentId: null; createdAt: string };
   const response = (outcome: string, data: unknown, id: string): ActionResponse<unknown> => ({ outcome, data, version: null, fieldErrors: [], replayed: false, correlationId: id }) as ActionResponse<unknown>;
-  function mountIssues() {
+  function mountIssues(readIssues?: () => Promise<ApiResponse<never>>) {
     const server = { issues: [] as ReturnType<typeof issueDetail>[], comments: [] as Comment[], actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[] };
     const listeners = new Set<() => void>();
     let actor = ID;
@@ -669,7 +669,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
         if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
         if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
         if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
-        if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: server.issues.map(i => issueRow(i.id, i.title)) });
+        if (q.endpoint === 'logLifecycle.validationIssues') return readIssues?.() ?? ok({ rows: server.issues.map(i => issueRow(i.id, i.title)) });
         if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(server.issues.find(i => i.id === p.issueId) ?? null);
         // The synthetic server pages one comment at a time so a short thread exercises the cursor.
         if (q.endpoint === 'logLifecycle.validationIssueThread') return ok(p.cursor === 'page-2' ? { rows: server.comments.slice(1) } : { rows: server.comments.slice(0, 1), ...(server.comments.length > 1 ? { nextCursor: 'page-2' } : {}) });
@@ -727,6 +727,32 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       expect(dialog().querySelector('#issue-body')).not.toBeNull();
       expect(button('항목 등록', dialog()).type).toBe('submit');
     } finally { extraRead = null; }
+  });
+
+  it('returns focus to the current registration button when the issue list fills while the drawer is open', async () => {
+    let resolve!: (answer: ApiResponse<never>) => void;
+    const pending = new Promise<ApiResponse<never>>(done => { resolve = done; });
+    mountIssues(() => pending);
+    const issues = () => element('[role="region"][aria-label="사람 등록 항목"]');
+    await waitFor(() => expect(text('불러오는 중…', issues())).toBe(true));
+    const loadingButton = button('항목 등록', issues());
+    act(() => loadingButton.focus());
+    click(loadingButton);
+    await waitFor(() => expect(dialog().querySelector('#issue-title')).not.toBeNull());
+    const close = button('닫기', dialog());
+    act(() => close.focus());
+
+    await act(async () => resolve(ok({ rows: [issueRow(B, '합성 항목')] })));
+    await waitFor(() => expect(text('합성 항목', issues())).toBe(true));
+    expect(loadingButton.isConnected).toBe(false);
+    expect(document.activeElement).toBe(close);
+    click(close);
+
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    // DetailDrawer restores an explicit target in the task after its closing commit.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const register = button('항목 등록', issues());
+    expect(document.activeElement === register).toBe(true);
   });
 
   it('registers without a rule, comments as another person, keeps the draft across tabs and pages the thread', async () => {
