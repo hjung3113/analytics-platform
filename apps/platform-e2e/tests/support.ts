@@ -32,7 +32,7 @@ export const liveContextBar = (page: Page) => page.getByRole('region', { name: '
 export const queryBar = (page: Page) => page.getByRole('region', { name: '조회 조건', exact: true }).and(page.locator('[data-query-bar]'));
 export const queryEditor = (page: Page, scope: Locator = contextBar(page)) =>
   page.getByRole('dialog', { name: '조회 조건', exact: true })
-    .or(page.locator('[data-context-editor-pinned]').and(page.getByRole('region', { name: '조회 조건', exact: true })))
+    .or(page.locator('[data-context-editor-pinned], [data-context-editor-retained]').and(page.getByRole('region', { name: '조회 조건', exact: true })))
     .or(scope.and(page.locator(':not(:has([data-context-chip-lane]))')));
 
 export const pageConditions = (page: Page) =>

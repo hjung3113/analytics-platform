@@ -4,7 +4,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId, type ScopeOption } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, type AccessRequestSlot } from '@ap/kernel';
-import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { PanelWorkspace, PlatformPage } from '@ap/components';
 import { GlobalContextBar } from '../GlobalContextBar';
 
@@ -35,7 +35,7 @@ export function DelayedWorkspacePage({ delayMs }: { delayMs: number }) {
   return <PlatformPage layout="fill">{ready ? <Workspace /> : <div role="status">loading</div>}</PlatformPage>;
 }
 
-export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest, scopes }: { defaultExpanded?: boolean; accessRequest?: AccessRequestSlot; scopes?: readonly ScopeOption[] } = {}) {
+export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest, scopes, tools = false }: { defaultExpanded?: boolean; accessRequest?: AccessRequestSlot; scopes?: readonly ScopeOption[]; tools?: boolean } = {}) {
   const registry = createRegistry({
     spaces: [testSpace({ homeMenuId: 'hw-time' })],
     groups: [{ id: groupId('hwTime'), space: spaceId('mars'), label: { ko: '동작시간분석', en: 'HW Time' }, icon: House }],
@@ -51,7 +51,8 @@ export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRe
       conditionPreset: { key: 'view', default: 'eqp' },
       query: { mode: 'apply', autoApplyDefault: !defaultExpanded, applyPeriodOnLegacyEntry: !defaultExpanded, required: { anyContext: ['roomNames', 'line', 'prcGroup', 'condition', 'selection'] } },
       pageKeys: ['view'],
-      features: { export: false, savedView: false, annotate: false, compare: false },
+      features: { export: false, savedView: tools, annotate: false, compare: false },
+      ...(tools && { savedViewSupport: { menuId: 'hw-time', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys: ['view'] } }),
     }],
   });
   if (defaultExpanded) {
@@ -71,9 +72,11 @@ export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRe
     validateScope: async () => ({ status: 'valid', grantedRooms: ['PHOTO', 'ETCH'] }),
     listEquipmentFacts: async () => EQUIPMENT_FACTS,
   });
+  const savedViews = tools ? createFakeSavedViewStore() : undefined;
+  const queryHistory = tools ? { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} } : undefined;
   const tree = (body: ReactNode) => (
     <I18nProvider>
-      <PlatformProvider registry={registry} adapter={adapter}
+      <PlatformProvider registry={registry} adapter={adapter} savedViews={savedViews} queryHistory={queryHistory}
         equipmentAxes={[{ id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }]}
         slots={{ contextBar: <GlobalContextBar />, ...(accessRequest && { accessRequest }) }}>
         {body}
