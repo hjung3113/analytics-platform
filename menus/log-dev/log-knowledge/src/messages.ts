@@ -1,5 +1,6 @@
 /** The log knowledge menu's own copy (#3761, English mode). Korean is the text the screens showed before; G (items, import) and H (spec) add their groups here. */
 import type { Text } from '@ap/contracts';
+import { itemStateMessages } from './itemStateMessages';
 import type { Lang } from '@ap/kernel';
 import type { CatalogKind } from './pages/catalogModel';
 import type { SearchReason } from './endpoints';
@@ -183,11 +184,8 @@ export const modelsMessages = {
 
 /** Badge copy for technical Items on the search, item and model screens; unknown codes read as the code. */
 export const itemBadgeMessages = {
+  ...itemStateMessages,
   axis: { publication: { ko: '발행', en: 'Publication' }, verification: { ko: '기술 검증', en: 'Verification' }, processing: { ko: '처리', en: 'Processing' } } satisfies Record<Axis, Text>,
-  publication: { published: { ko: '발행됨', en: 'Released' }, archived: { ko: '보관됨', en: 'Archived' } },
-  verification: { not_checked: { ko: '미확인', en: 'Not checked' }, observed: { ko: '관찰됨', en: 'Observed' }, verified: { ko: '검증됨', en: 'Verified' }, disputed: { ko: '이견 있음', en: 'Disputed' } },
-  processing: { open: { ko: '열림', en: 'Open' }, under_investigation: { ko: '조사 중', en: 'Under investigation' }, resolved: { ko: '해결됨', en: 'Resolved' } },
-  type: { anomaly: { ko: '이상 사례', en: 'Anomaly' }, needs_check: { ko: '확인 필요', en: 'Needs check' }, behavior_note: { ko: '동작 설명', en: 'Behavior note' }, guideline: { ko: '작업 기준', en: 'Guideline' } },
   ownerKind: { model: commonMessages.model, software: { ko: 'SW', en: 'SW' } },
 } as const;
 

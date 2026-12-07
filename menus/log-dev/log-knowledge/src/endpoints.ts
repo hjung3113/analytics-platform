@@ -8,7 +8,7 @@
  * `ColumnFilterSpec` below. With no `active` condition a read answers every row; the screen pins `active in [true]`.
  */
 import { defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort, type Text } from '@ap/contracts';
-import { itemBadgeMessages } from './messages';
+import { itemStateMessages } from './itemStateMessages';
 
 /** The one UUID check of this menu's pages and mock: case-insensitive and anchored, so an upper-case id from a pasted link is accepted like the lower-case one (#1393 Q5, #3551). */
 export { isUuid } from '@ap/contracts';
@@ -492,10 +492,10 @@ const itemEnum = (values: readonly string[], labels: Record<string, string>, mul
 const koreanLabels = <Code extends string>(codes: readonly Code[], copy: Record<Code, Text>): Record<Code, string> =>
   Object.fromEntries(codes.map(code => [code, copy[code].ko])) as Record<Code, string>;
 
-export const ITEM_TYPE_LABEL = koreanLabels(ITEM_TYPE_CODES, itemBadgeMessages.type);
-export const VERIFICATION_LABEL = koreanLabels(VERIFICATION_STATES, itemBadgeMessages.verification);
-export const PROCESSING_LABEL = koreanLabels(PROCESSING_STATES, itemBadgeMessages.processing);
-export const PUBLICATION_LABEL = koreanLabels(PUBLICATION_STATES, itemBadgeMessages.publication);
+export const ITEM_TYPE_LABEL = koreanLabels(ITEM_TYPE_CODES, itemStateMessages.type);
+export const VERIFICATION_LABEL = koreanLabels(VERIFICATION_STATES, itemStateMessages.verification);
+export const PROCESSING_LABEL = koreanLabels(PROCESSING_STATES, itemStateMessages.processing);
+export const PUBLICATION_LABEL = koreanLabels(PUBLICATION_STATES, itemStateMessages.publication);
 
 /** Filter fields of the item list (wire meaning, ADR-0105). No `publicationState` condition = published items only (the server's rule). */
 export const itemFilterSpecs: Readonly<Record<string, ColumnFilterSpec>> = {
