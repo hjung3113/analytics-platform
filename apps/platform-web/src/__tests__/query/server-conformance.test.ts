@@ -61,6 +61,7 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   'analytics.chartCatalog': { kind: 'line' },
   'clas.operationTime': { eqp: '' },
   'hwTime.levelRows': { drillModule: 'PM1' },
+  'waferRuns.modules': { drillEquipment: 'PHOTO0103' },
   'hwTime.trend': { rowIds: ['EQ001.H1'] },
   'hwTime.tableRows': { drillModule: 'PM1', drillMotion: 'Chuck', ...page },
   'hwTime.exportRows': { drillModule: 'PM1', drillMotion: 'Chuck', ids: null, sorting: [] },

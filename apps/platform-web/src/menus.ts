@@ -44,6 +44,7 @@ import { manifests as improvementItems } from '@ap/menu-improvement-items';
 import { manifests as logAnalysis } from '@ap/menu-log-analysis';
 import { manifests as topviewStudio } from '@ap/menu-topview-studio';
 import { manifests as topview } from '@ap/menu-topview';
+import { manifests as waferRuns } from '@ap/menu-wafer-runs';
 // </gen:menu-imports>
 
 /** The menu permissions this app's menus use, on top of the kernel's (ADR-0072). Each menu package spells its own with `menuPermission`; `createRegistry` fails on one missing here. */
@@ -82,6 +83,7 @@ export const GROUPS: GroupDef[] = [
   { id: groupId('systems'), label: { ko: '시스템', en: 'Systems' }, icon: Server, space: spaceId('operations') },
   { id: groupId('topview'), label: { ko: '설비', en: 'Equipment' }, icon: MapIcon, space: spaceId('tools') },
   { id: groupId('topviewStudio'), label: { ko: 'Top View 작성', en: 'Top View authoring' }, icon: PenTool, space: spaceId('tools') },
+  { id: groupId('waferRuns'), label: { ko: 'Wafer 실행', en: 'Wafer runs' }, icon: BarChart3, space: spaceId('mars') },
   // </gen:menu-groups>
 ];
 
@@ -155,6 +157,7 @@ export const MENUS: MenuEntry[] = [
   ...logAnalysis,
   ...topviewStudio,
   ...topview,
+  ...waferRuns,
   // </gen:menu-spreads>
 ];
 
