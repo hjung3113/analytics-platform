@@ -391,6 +391,6 @@ log-dev (기존 Space)
 
 **로그 검증 결함 큐 (`log-defects`).** VF 검토에서 사람이 확인한 결함을 조회한다. 확인 사유·확인자·확인 시각·원 Round의 Model/SW·적용 상태를 표시한다. 모델과 확인 시각(전체·최근 7일·최근 30일)으로 거르고 최신순이 기본이다. 모델별 건수와 근거 변경으로 재확인이 필요한 전체 건수·닫힌 Round 건수·해당 항목 링크를 제공한다. 닫힌 Round의 재확인 행은 읽기 전용으로 표시한다. Model·Round 링크는 결과·결함 탭을, 항목 링크는 VF 서랍을 연다. 별도 접근을 확인한 명시적 사람 등록 항목 링크는 기존 사람 등록 항목 서랍을 연다.
 
-**내 로그 검증 대기 (`log-my-queue`).** 종류·대기 사유·대기 시작 시각·Round별 대기 건수를 표시한다. 대기 시작이 오래된 순이 기본이다. 항목 링크는 VF 서랍을 열며, 목록으로 돌아오면 조회를 갱신해 성공적으로 결정한 항목을 뺀다. 빈 목록에는 결정할 VF 검토 항목이 없고 보류 건은 결정 대상이 아니라는 안내를 보인다. 조회 실패·접근 거부를 빈 목록으로 표시하지 않는다.
+**내 로그 검증 대기 (`log-my-queue`).** 종류·대기 사유·대기 시작 시각·Round별 대기 건수를 표시한다. 대기 시작이 오래된 순이 기본이다. 항목 링크는 VF 서랍을 열며, 목록으로 돌아오면 조회를 갱신해 성공적으로 결정한 항목을 뺀다. 빈 목록에는 결정할 로그 검증 항목이 없고 보류 건은 결정 대상이 아니라는 안내를 보인다. 조회 실패·접근 거부를 빈 목록으로 표시하지 않는다.
 
 시안에서 승인한 동작의 근거는 [#3417 v2 Artifact](https://claude.ai/artifact/DdqpXL3fhmL3jvmcinUqXo)다. 캡처의 Round 탭·진입은 `round-a.png`·`round-a-header.png`·`round-a-gate.png`·`round-a-link-filters.png`, 항목 서랍은 `round-a-detail.png`·`round-a-conflict.png`·`round-a-next.png`·`round-a-hold.png`, 적용 확인과 처리 상태는 `round-a-apply-confirm.png`·`round-a-claimed.png`·`round-a-done.png`를 참조한다. 두 목록의 채움·빈 상태는 `defects-list.png`·`defects-empty.png`, `my-queue-list.png`·`my-queue-empty.png`다.

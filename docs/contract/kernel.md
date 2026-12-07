@@ -34,7 +34,7 @@ Platform Kernel이 소유해야 하는 UI 책임:
 - 공통 Keyboard Shortcut: ⌘/Ctrl+K 명령 팔레트, `[` 사이드바 접기/펼치기(입력 중 제외), Esc로 상세 패널(패널 안)·팝오버 닫기. 셸은 본문 바로가기 링크를 제공한다
 - 메뉴 활용률 계측(진입·체류 이벤트는 어댑터로 전송하고, 콘솔은 집계만 읽는다)
 
-화면 없는 「예정」 메뉴(`component`도 `moduleScreen`도 없음)는 최근 방문과 공간의 마지막 화면(`space-last`, 홈의 「이어서」)에 기록하지 않는다(#1944). 열어 볼 수는 있지만 돌아올 곳으로 남지 않는다.
+화면 없는 「예정」 메뉴(`component`도 `moduleScreen`도 없음)는 최근 방문과 공간의 마지막 화면(`space-last`, 홈의 「이어서」)에 기록하지 않는다(#1944). 예전 빌드가 저장한 값도 읽기에서 걸러 `useRecentLinks`·`recentHref`·`spaceResume`·`spaceEntry`에서 제외하고, `navHidden` 메뉴는 즐겨찾기 목록(`favorites`) 읽기에서 제외한다(#3689). 저장 목록 자체는 지우지 않으며 직접 주소는 그대로 연다. 화면이 있는 `navHidden` 상세 메뉴의 최근 방문은 그대로 노출한다.
 
 현재 구현: 즐겨찾기·최근 방문(12건)·마지막 Scope 제안·사이드바 접힘·언어·표 열 설정은 브라우저 localStorage에 저장된다(기기 간 동기 없음).
 조립이 `PlatformProvider serverPreferences`를 켜면(실서버 조립, #1104b) Kernel이 즐겨찾기·최근·마지막 Scope·언어·표 열을 서버 포트로 읽고 쓰며 위 1회 이전을 실행한다(이전 후보·원본 보존·알려진 한계는 [ADR-0098 §6](../adr/0098-adapter-preferences-people-notices-ports.md)).
@@ -105,7 +105,7 @@ Domain logic이 Kernel로 역류하지 않도록 한다.
 
 Registry는 `navTree`와 `navHidden`의 병존, `navViews`의 병존(빈 배열 포함), 같은 공간·그룹의 두 번째 선언, 비어 있는 ko/en 제목을 거부한다. `ModuleMenuEntry.navTree`는 `undefined`다. 노드는 Registry에 등록하지 않고 이미 등록된 메뉴를 안정 객체 ID로 연다. 데이터·캐시·키보드 계약은 [§13 HierarchyNav](components.md#hierarchynav), 셸 배치는 [§7–8](layout.md#7-application-shell)이 소유한다.
 
-화면(`component` 또는 `moduleScreen`) 없이 manifest만 등록한 메뉴도 허용한다. 사이드바와 명령 팔레트에 「예정」으로 표시한다. 직접 주소에서는 준비 중인 메뉴를 `Panel`에 이름 붙이고, 같은 그룹 또는 공간에서 권한상 열 수 있는 구현 화면을 「지금 쓸 수 있는 화면」으로 안내한다. 링크가 성립하는 공개 정적 경로만 표시한다(#2535).
+화면(`component` 또는 `moduleScreen`) 없이 manifest만 등록한 메뉴도 허용한다. 사이드바와 명령 팔레트에 「예정」으로 표시하며, `navHidden: true`를 함께 선언하면 사이드바·명령 팔레트·즐겨찾기에서 숨기고 직접 주소로만 연다(#3689). 직접 주소에서는 준비 중인 메뉴를 `Panel`에 이름 붙이고, 같은 그룹 또는 공간에서 권한상 열 수 있는 구현 화면을 「지금 쓸 수 있는 화면」으로 안내한다. 링크가 성립하는 공개 정적 경로만 표시한다(#2535).
 
 **팔레트 검색 선언(#2539):** 메뉴의 선택적 `searchAliases: readonly string[]`는 이름과 기존 검색어에 매칭 후보를 더한다. `paletteDescription: Text`는 검색 결과 이름 아래, 전체 경로 위에 한 줄 설명을 제공한다. 생략하면 기존 검색과 설명 없는 행을 유지한다. Registry의 메뉴 가시성·권한·공간 진입 판정은 그대로다.
 
