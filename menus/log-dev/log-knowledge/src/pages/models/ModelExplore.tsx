@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type { ApiResponse, GroupedPageResult, TableQuery } from '@ap/contracts';
-import { PlatformLink, useMenuFetch, usePlatform } from '@ap/kernel';
+import { PlatformLink, useI18n, useMenuFetch, usePlatform } from '@ap/kernel';
 import { ManagementLayout, PlatformDataTable, PlatformPage, RowAction, TableUrlWarning, encodeTableSort, useTableUrlState, type PlatformColumn, type TableFilterField } from '@ap/components';
 import { Button, SearchInput, StatusBadge } from '@ap/ui';
 import { CATALOG_MANAGE_PERMISSION, MODEL_SORT_IDS, exploreModelsEndpoint, type CatalogPageParams, type ExploreModelRow } from '../../endpoints';
@@ -9,11 +9,13 @@ import { chosenIds, defaultFilterParams, isRowMuted } from '../catalogModel';
 import { filterSpecsFor } from '../CatalogTable';
 import { useCatalogOptions } from '../useCatalogOptions';
 import { DEFAULT_SORT, instantText, splitProcesses, statusText } from './modelPresentation';
+import { commonMessages, commonMessages as k, modelsMessages as m } from '../../messages';
 
-const FIELD_NAME = { active: '활성', vendorId: '설비사', processes: '공정' } as const;
+const FIELD_NAME = { active: commonMessages.status, vendorId: commonMessages.vendor, processes: commonMessages.process } as const;
 
 function ProcessBadges({ processes }: { processes: ExploreModelRow['processes'] }) {
-  if (processes.length === 0) return <span className="text-text-muted">미분류</span>;
+  const { tx } = useI18n();
+  if (processes.length === 0) return <span className="text-text-muted">{tx(commonMessages.unclassified)}</span>;
   const { shown, hidden } = splitProcesses(processes);
   const hiddenNames = hidden.map(p => p.name).join(', ');
   return <span className="flex items-center gap-1">
@@ -28,12 +30,14 @@ function ProcessBadges({ processes }: { processes: ExploreModelRow['processes'] 
  */
 export default function ModelExplore() {
   const { pageParam, pageParams, setPage, linkTo, navigate, can } = usePlatform();
+  const { tx, lang } = useI18n();
+  const fieldName = useMemo(() => ({ active: tx(k.status), vendorId: tx(k.vendor), processes: tx(k.process) }), [tx]);
   const q = pageParam('q') ?? '';
   const pages = useMenuFetch(exploreModelsEndpoint as unknown as Parameters<typeof useMenuFetch<CatalogPageParams, GroupedPageResult<ExploreModelRow>>>[0]);
   const options = useCatalogOptions({ vendors: true, processes: true, models: false });
   const chosenKey = pageParams('filter').join('\n');
-  const specs = useMemo(() => filterSpecsFor('model', options, chosenIds(chosenKey === '' ? [] : chosenKey.split('\n')), options.labels), [options, chosenKey]);
-  const urlFilters = useMemo(() => ({ key: 'filter', specs, labels: FIELD_NAME as Record<string, string> }), [specs]);
+  const specs = useMemo(() => filterSpecsFor('model', options, chosenIds(chosenKey === '' ? [] : chosenKey.split('\n')), options.labels, { active: fieldName.active, inactive: tx(commonMessages.inactive) }), [options, chosenKey, fieldName.active, tx]);
+  const urlFilters = useMemo(() => ({ key: 'filter', specs, labels: fieldName }), [specs, fieldName]);
   const { urlState, invalid, sentences, recoverKeys, cause } = useTableUrlState(MODEL_SORT_IDS, { filters: urlFilters });
 
   // A bare address opens with the 활성 filter and the default sort, once per arrival. The sort is written with it; the ref keeps a later explicit
@@ -49,35 +53,35 @@ export default function ModelExplore() {
   const [draft, setDraft] = useState<{ applied: string; text: string }>({ applied: q, text: q });
   if (draft.applied !== q) setDraft({ applied: q, text: q });
   const commit = () => { if (draft.text.trim() !== q) setPage({ q: draft.text.trim() === '' ? null : draft.text.trim(), page: null }); };
-  const search = <SearchInput placeholder="모델 코드·이름 검색" value={draft.text} onValueChange={text => setDraft({ applied: q, text })} onCommit={commit} />;
+  const search = <SearchInput placeholder={tx(m.searchPlaceholder)} value={draft.text} onValueChange={text => setDraft({ applied: q, text })} onCommit={commit} />;
 
   const columns = useMemo<PlatformColumn<ExploreModelRow>[]>(() => [
-    { id: 'code', header: '모델 코드', size: 100, cell: r => <PlatformLink className="t-mono text-accent-primary hover:underline" href={linkTo('log-knowledge-model', { params: { modelId: r.id }, returnTo: true })}>{r.code}</PlatformLink> },
-    { id: 'name', header: '모델명', size: 134 },
-    { id: 'vendorName', header: '설비사', size: 124 },
-    { id: 'processNames', header: '공정', size: 148, sortable: false, exportValue: r => r.processes.map(p => p.name).join(', '), cell: r => <ProcessBadges processes={r.processes} /> },
-    { id: 'softwareCount', header: '활성 SW', size: 100, align: 'right', exportValue: r => r.softwareCount,
-      cell: r => (r.softwareCount === 0 ? <span className="font-semibold text-text-warning-label">활성 SW 0</span> : <span className="tabular">{r.softwareCount}</span>) },
-    { id: 'modelItemCount', header: '공통 Item', size: 88, align: 'right', sortable: false, exportValue: r => r.modelItemCount, cell: r => <span className="tabular">{r.modelItemCount}</span> },
-    { id: 'active', header: '상태', size: 100, filter: specs.active, filterPinned: 1, filterLabel: FIELD_NAME.active, exportValue: r => statusText(r.active),
-      cell: r => <StatusBadge tone={r.active ? 'success' : 'neutral'}>{statusText(r.active)}</StatusBadge> },
-    { id: 'updatedAt', header: '최근 변경', size: 176, cell: r => <span className="tabular">{instantText(r.updatedAt)}</span> },
-  ], [specs, linkTo]);
+    { id: 'code', header: tx(m.code), size: 100, cell: r => <PlatformLink className="t-mono text-accent-primary hover:underline" href={linkTo('log-knowledge-model', { params: { modelId: r.id }, returnTo: true })}>{r.code}</PlatformLink> },
+    { id: 'name', header: tx(m.name), size: 134 },
+    { id: 'vendorName', header: tx(k.vendor), size: 124 },
+    { id: 'processNames', header: tx(k.process), size: 148, sortable: false, exportValue: r => r.processes.map(p => p.name).join(', '), cell: r => <ProcessBadges processes={r.processes} /> },
+    { id: 'softwareCount', header: tx(m.activeSw), size: 100, align: 'right', exportValue: r => r.softwareCount,
+      cell: r => (r.softwareCount === 0 ? <span className="font-semibold text-text-warning-label">{tx(m.activeSwZero)}</span> : <span className="tabular">{r.softwareCount}</span>) },
+    { id: 'modelItemCount', header: tx(m.commonItemsShort), size: 88, align: 'right', sortable: false, exportValue: r => r.modelItemCount, cell: r => <span className="tabular">{r.modelItemCount}</span> },
+    { id: 'active', header: tx(k.status), size: 100, filter: specs.active, filterPinned: 1, filterLabel: fieldName.active, exportValue: r => statusText(r.active, lang),
+      cell: r => <StatusBadge tone={r.active ? 'success' : 'neutral'}>{statusText(r.active, lang)}</StatusBadge> },
+    { id: 'updatedAt', header: tx(m.lastChanged), size: 176, cell: r => <span className="tabular">{instantText(r.updatedAt)}</span> },
+  ], [specs, linkTo, tx, lang, fieldName.active]);
 
   const fields = useMemo<TableFilterField[]>(() => (['vendorId', 'processes'] as const).flatMap((id, i) => {
     const spec = specs[id];
-    return spec ? [{ id, label: { ko: FIELD_NAME[id], en: FIELD_NAME[id] }, spec, pinned: i + 2 }] : [];
+    return spec ? [{ id, label: FIELD_NAME[id], spec, pinned: i + 2 }] : [];
   }), [specs]);
 
-  if (invalid) return <PlatformPage description="설비 모델을 설비사·공정으로 좁혀 찾고, 모델 공통 프로파일을 엽니다."><TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} /></PlatformPage>;
+  if (invalid) return <PlatformPage description={tx(m.browserDescription)}><TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} /></PlatformPage>;
   const loadPage = async (query: TableQuery, signal: AbortSignal): Promise<ApiResponse<GroupedPageResult<ExploreModelRow>>> =>
     pages.fetch({ q: q === '' ? null : q, ...query, sorting: query.sorting.length > 0 ? query.sorting : [DEFAULT_SORT] }, signal);
-  return <PlatformPage description="설비 모델을 설비사·공정으로 좁혀 찾고, 모델 공통 프로파일을 엽니다."
-    primaryAction={can(CATALOG_MANAGE_PERMISSION) && <Button asChild><PlatformLink href={linkTo('log-knowledge-catalog', { page: { tab: 'model', filter: defaultFilterParams() } })}>모델 등록</PlatformLink></Button>}>
+  return <PlatformPage description={tx(m.browserDescription)}
+    primaryAction={can(CATALOG_MANAGE_PERMISSION) && <Button asChild><PlatformLink href={linkTo('log-knowledge-catalog', { page: { tab: 'model', filter: defaultFilterParams() } })}>{tx(m.registerModel)}</PlatformLink></Button>}>
     <ManagementLayout table={<PlatformDataTable<ExploreModelRow>
-      title="모델 목록" ariaLabel="모델 목록" columns={columns} getRowId={r => r.id} filterKey={q} preferenceKey="log-knowledge-models:v1" pageSize={25}
+      title={tx(m.list)} ariaLabel={tx(m.list)} columns={columns} getRowId={r => r.id} filterKey={q} preferenceKey="log-knowledge-models:v1" pageSize={25}
       urlState={urlState} loadPage={loadPage} search={search} filterFields={fields} isRowMuted={isRowMuted}
-      rowAction={(r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={`${r.code} 프로파일 열기`} text="열기" onClick={() => navigate(linkTo('log-knowledge-model', { params: { modelId: r.id }, returnTo: true }))} />}
+      rowAction={(r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={tx(m.openProfile(r.code))} text={tx(m.open)} onClick={() => navigate(linkTo('log-knowledge-model', { params: { modelId: r.id }, returnTo: true }))} />}
     />} />
   </PlatformPage>;
 }

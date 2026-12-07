@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useMenuFetch, useMenuQuery } from '@ap/kernel';
+import { useI18n, useMenuFetch, useMenuQuery, type Lang } from '@ap/kernel';
 import type { ColumnFilter } from '@ap/contracts';
 import { modelsEndpoint, processesEndpoint, softwareVersionsEndpoint, vendorsEndpoint, type CatalogPageParams, type ModelRow, type ProcessRow, type VendorRow } from '../endpoints';
 import { isAnswered } from '@ap/contracts';
+import { commonMessages } from '../messages';
 
 /** The lists the filter row chooses from: one read of up to 200 rows by name (the server's page-size cap), inactive ones included but disabled. */
 const OPTION_PARAMS: CatalogPageParams = { q: null, page: 0, pageSize: 200, sorting: [{ id: 'name', desc: false }] };
@@ -10,8 +11,10 @@ const PICKER_PAGE = 50;
 
 export type Option = { value: string; label: string; disabled: boolean };
 type Named = { id: string; name: string; code: string; active: boolean };
-export const toOption = (r: Named): Option => ({ value: r.id, label: `${r.name || r.code}${r.active ? '' : ' (비활성)'}`, disabled: !r.active });
-const toOptions = (rows: readonly Named[] | undefined): Option[] => (rows ?? []).map(toOption);
+const INACTIVE_SUFFIX = { ko: ' (비활성)', en: ' (inactive)' };
+/** `lang` defaults to Korean (the text of the tests). */
+export const toOption = (r: Named, lang: Lang = 'ko'): Option => ({ value: r.id, label: `${r.name || r.code}${r.active ? '' : INACTIVE_SUFFIX[lang]}`, disabled: !r.active });
+const toOptions = (rows: readonly Named[] | undefined, lang: Lang): Option[] => (rows ?? []).map(r => toOption(r, lang));
 
 /**
  * Reads only what the open tab needs. Writes invalidate these reads, so the options follow a save. The list is bounded (first 200 by name);
@@ -19,6 +22,7 @@ const toOptions = (rows: readonly Named[] | undefined): Option[] => (rows ?? [])
  */
 export function useCatalogOptions(need: { vendors: boolean; processes: boolean; models: boolean }) {
   // keepPrevious not used (#1365, ADR-0114): these reads never change their params (`OPTION_PARAMS`), a tab only opens or closes their gate, and a closed gate keeps nothing.
+  const { lang } = useI18n();
   const vendors = useMenuQuery(vendorsEndpoint, OPTION_PARAMS, need.vendors);
   const processes = useMenuQuery(processesEndpoint, OPTION_PARAMS, need.processes);
   const models = useMenuQuery(modelsEndpoint, OPTION_PARAMS, need.models);
@@ -26,16 +30,16 @@ export function useCatalogOptions(need: { vendors: boolean; processes: boolean; 
   const vendorRows = rows<VendorRow>(vendors), processRows = rows<ProcessRow>(processes), modelRows = rows<ModelRow>(models);
   const [labels] = useState(() => new Map<string, string>());
   const remember = useCallback((id: string, label: string) => { labels.set(id, label); }, [labels]);
-  const reads = [{ label: '설비사', enabled: need.vendors, query: vendors }, { label: '공정', enabled: need.processes, query: processes }, { label: '모델', enabled: need.models, query: models }];
+  const reads = [{ label: commonMessages.vendor, enabled: need.vendors, query: vendors }, { label: commonMessages.process, enabled: need.processes, query: processes }, { label: commonMessages.model, enabled: need.models, query: models }];
   const failures = reads.filter(r => r.enabled && r.query.response && !['ok', 'empty'].includes(r.query.response.outcome));
   const result = useMemo(() => ({
-    vendors: toOptions(vendorRows), processes: toOptions(processRows), models: toOptions(modelRows),
+    vendors: toOptions(vendorRows, lang), processes: toOptions(processRows, lang), models: toOptions(modelRows, lang),
     loading: (need.vendors && !vendors.response) || (need.processes && !processes.response) || (need.models && !models.response),
-  }), [vendorRows, processRows, modelRows, need.vendors, need.processes, need.models, vendors.response, processes.response, models.response]);
+  }), [vendorRows, processRows, modelRows, need.vendors, need.processes, need.models, vendors.response, processes.response, models.response, lang]);
   useEffect(() => {
     for (const list of [result.vendors, result.processes, result.models]) for (const o of list) labels.set(o.value, o.label);
   }, [result, labels]);
-  return { ...result, labels, remember, failed: failures.map(r => r.label), failures };
+  return { ...result, labels, remember, failed: failures.map(r => r.label.ko), failures };
 }
 
 type Endpoint = typeof vendorsEndpoint | typeof processesEndpoint | typeof modelsEndpoint | typeof softwareVersionsEndpoint;
@@ -46,6 +50,7 @@ const toSoftwareOption = (r: Named & { versionLabel?: string }): Option => ({ va
  * Only active rows are offered; `extraFilters` adds conditions (e.g. an SW version's `modelId`). The caller keeps its selected values visible (a `MultiCombobox` resolves them with `getLabel`).
  */
 export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters?: readonly ColumnFilter[]) {
+  const { lang } = useI18n();
   const { fetch } = useMenuFetch(endpoint as unknown as Parameters<typeof useMenuFetch<CatalogPageParams, { rows: Named[]; total: number }>>[0]);
   const fetchRef = useRef(fetch);
   useEffect(() => { fetchRef.current = fetch; });
@@ -62,10 +67,10 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
       const res = await fetchRef.current(params, signal);
       if (signal.aborted) return;
       if (!isAnswered(res.outcome) || !res.data) { setState(s => ({ ...s, loading: false, failed: true })); return; }
-      const next = res.data.rows.map(endpoint === softwareVersionsEndpoint ? toSoftwareOption : toOption);
+      const next = res.data.rows.map(endpoint === softwareVersionsEndpoint ? toSoftwareOption : (r: Named) => toOption(r, lang));
       setState(s => page > 0 && s.search !== text ? s : ({ search: text, options: page === 0 ? next : [...s.options, ...next.filter(o => !s.options.some(x => x.value === o.value))], total: res.data!.total, page, loading: false, failed: false }));
     } catch { if (!signal.aborted) setState(s => ({ ...s, loading: false, failed: true })); }
-  }, [endpoint]);
+  }, [endpoint, lang]);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!enabled) return;

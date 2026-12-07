@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { CatalogPageParams } from '../endpoints';
 import type { EndpointSpec } from '@ap/contracts';
 import type { QueryState } from '@ap/kernel';
-import { useMenuQuery, usePlatform } from '@ap/kernel';
+import { useI18n, useMenuQuery, usePlatform } from '@ap/kernel';
 import { ManagementLayout, PageKeyWarning, QueryView, PlatformPage, usePageKeyRules } from '@ap/components';
 import { Button, Tabs, TabsList, TabsTrigger } from '@ap/ui';
-import { CATALOG_TABS, DEFAULT_TAB, TAB_LABEL, defaultFilterParams, isCatalogTab, isFocusValue, tabOf, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
+import { CATALOG_TABS, DEFAULT_TAB, defaultFilterParams, isCatalogTab, isFocusValue, tabOf, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
+import { catalogMessages as c, TAB_LABEL_TEXT } from '../messages';
 import { CatalogDrawer } from './CatalogDrawer';
 import { CatalogTable } from './CatalogTable';
 import { ImportWizard } from './import/ImportWizard';
@@ -14,8 +15,8 @@ import { vendorsEndpoint, processesEndpoint, modelsEndpoint, softwareVersionsEnd
 import type { GuardedLeave } from './items/ItemFormParts';
 
 const RULES = [
-  { key: 'tab', label: { ko: '탭', en: 'Tab' }, valid: isCatalogTab },
-  { key: 'focus', label: { ko: '열린 항목', en: 'Open row' }, valid: isFocusValue },
+  { key: 'tab', label: c.keyTab, valid: isCatalogTab },
+  { key: 'focus', label: c.keyFocus, valid: isFocusValue },
 ];
 const COUNT_PARAMS = { q: null, page: 0, pageSize: 1, sorting: [] };
 const TOTAL_ENDPOINTS = { vendor: vendorsEndpoint, process: processesEndpoint, model: modelsEndpoint, software: softwareVersionsEndpoint };
@@ -36,6 +37,7 @@ const nextMountKey = () => ++mounts;
  */
 export default function CatalogManagement() {
   const { pageParam, pageParams, setPage } = usePlatform();
+  const { tx } = useI18n();
   const keys = usePageKeyRules(RULES);
   const tab = tabOf(pageParam('tab'));
   const q = pageParam('q') ?? '', focus = pageParam('focus');
@@ -51,7 +53,7 @@ export default function CatalogManagement() {
   const drawerLeave = useRef<((next: GuardedLeave) => void) | null>(null);
   const startImport = () => {
     const enter = () => setImporting(true);
-    if (drawerLeave.current) drawerLeave.current({ run: enter, title: '작성 중인 내용이 사라집니다. 가져오기로 갈까요?', message: '가져오기로 가면 입력한 내용을 되찾을 수 없습니다.', confirmLabel: '가져오기로 이동' });
+    if (drawerLeave.current) drawerLeave.current({ run: enter, title: tx(c.importTitle), message: tx(c.importMessage), confirmLabel: tx(c.importConfirm) });
     else enter();
   };
   const rowsRef = useRef(new Map<string, CatalogRow>());
@@ -67,15 +69,15 @@ export default function CatalogManagement() {
 
   const body = keys.invalid || kind === null ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 *:min-w-0">
     <Tabs value={kind} onValueChange={next => { if (isCatalogTab(next)) setPage(tabPatch({ tab: next, filter: defaultFilterParams() })); }}>
-      <TabsList aria-label="카탈로그 종류">
-        {CATALOG_TABS.map(id => <TabsTrigger key={id} value={id}>{TAB_LABEL[id]}<CatalogTotal key={revision} kind={id} /></TabsTrigger>)}
+      <TabsList aria-label={tx(c.tabList)}>
+        {CATALOG_TABS.map(id => <TabsTrigger key={id} value={id}>{tx(TAB_LABEL_TEXT[id])}<CatalogTotal key={revision} kind={id} /></TabsTrigger>)}
       </TabsList>
     </Tabs>
-    {options.failures.map(({ label, query }) => <QueryView key={label} query={query as QueryState<unknown>} widgetName={`${label} 필터 후보`} compact>{() => null}</QueryView>)}
+    {options.failures.map(({ label, query }) => <QueryView key={label.ko} query={query as QueryState<unknown>} widgetName={tx(c.filterOptionsOf(tx(label)))} compact>{() => null}</QueryView>)}
     <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={focus} rowsRef={rowsRef} options={options} labels={options.labels} remember={options.remember} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
   </div>;
-  return <PlatformPage description="설비사·공정·모델·SW 버전 기준 목록을 관리합니다. 비활성화해도 기존 연결은 그대로 남습니다."
-    primaryAction={kind && !importing && <Button type="button" onClick={() => setPage({ focus: 'new' })}>{TAB_LABEL[kind]} 추가</Button>}>
+  return <PlatformPage description={tx(c.description)}
+    primaryAction={kind && !importing && <Button type="button" onClick={() => setPage({ focus: 'new' })}>{tx(c.add(tx(TAB_LABEL_TEXT[kind])))}</Button>}>
     {importing ? <ImportWizard onExit={() => { setImporting(false); written(); }} /> : <ManagementLayout table={body}
       drawer={!keys.invalid && kind && focus && <CatalogDrawer kind={kind} focus={focus} rowsRef={rowsRef} options={options} onWritten={written} leaveRef={drawerLeave} />} />}
   </PlatformPage>;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { encodeFilterParams, type ActionResult, type ActionSpec, type ApiResponse, type PageResult, isAnswered } from '@ap/contracts';
-import { PlatformLink, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -10,7 +10,8 @@ import {
   modelCreate, modelSetActive, modelUpdate, modelsEndpoint, processCreate, processSetActive, processUpdate, processesEndpoint, softwareCreate, softwareSetActive, softwareUpdate,
   softwareVersionsEndpoint, vendorCreate, vendorSetActive, vendorUpdate, vendorsEndpoint, type CatalogPageParams, type CatalogSummary, type ModelRow, type SoftwareRow,
 } from '../endpoints';
-import { ACTIVE_ONLY, TAB_LABEL, failureText, fieldErrorText, impactText, mapFieldErrors, type Banner, type CatalogKind, type CatalogRow } from './catalogModel';
+import { ACTIVE_ONLY, failureText, fieldErrorText, impactText, mapFieldErrors, type Banner, type CatalogKind, type CatalogRow } from './catalogModel';
+import { catalogMessages as c, commonMessages as k, TAB_LABEL_TEXT } from '../messages';
 import { useOptionPicker, type Option } from './useCatalogOptions';
 import { useCloseGuard, type GuardedLeave } from './items/ItemFormParts';
 import { withFieldsSummary } from './fieldRejection';
@@ -75,45 +76,49 @@ function Field({ id, label, error, hint, required, children }: { id: string; lab
 type PickerProps = { id: string; invalid: boolean; describedBy: string | undefined };
 /** 설비사 / 모델 chooser of a new row: server search over the declared read, the chosen one kept visible while the text changes. */
 function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: PickerProps & { kind: 'model' | 'software'; value: string; onChange: (value: string) => void }) {
-  const label = kind === 'model' ? '설비사' : '모델';
+  const { tx } = useI18n();
+  const label = tx(kind === 'model' ? k.vendor : k.model);
   const picker = useOptionPicker(kind === 'model' ? vendorsEndpoint : modelsEndpoint);
   const [picked, setPicked] = useState<Option | null>(null);
-  return <Combobox id={id} options={picker.options} getLabel={id => picked?.value === id ? picked.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={`${label} 더 보기`} value={value || null} filterOptions={false}
+  return <Combobox id={id} options={picker.options} getLabel={id => picked?.value === id ? picked.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
     onChange={next => { setPicked(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
-    placeholder={`${label} 선택`} searchPlaceholder={`${label} 검색`} listboxLabel={`${label} 목록`} emptyText={picker.loading ? '불러오는 중…' : picker.failed ? '불러오지 못했습니다' : '결과가 없습니다'}
+    placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.loading ? tx(k.loading) : picker.failed ? tx(c.loadFailed) : tx(c.noResults)}
     aria-invalid={invalid} aria-describedby={describedBy} />;
 }
 
 /** 공정 chooser: server search and load-more; chips of chosen processes keep their names while the list changes. */
 function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: PickerProps & { values: string[]; onChange: (values: string[]) => void; known: ReadonlyMap<string, string> }) {
+  const { tx } = useI18n();
   const picker = useOptionPicker(processesEndpoint);
   const [names, setNames] = useState(() => new Map(known));
   useEffect(() => { setNames(prev => { let next = prev; for (const o of picker.options) if (prev.get(o.value) !== o.label) { if (next === prev) next = new Map(prev); next.set(o.value, o.label); } return next; }); }, [picker.options]);
   const options = [...picker.options, ...values.filter(v => !picker.options.some(o => o.value === v)).map(v => ({ value: v, label: names.get(v) ?? v, disabled: false }))];
-  return <MultiCombobox id={id} label="공정" values={values} onValuesChange={onChange} options={options} getLabel={value => names.get(value) ?? value}
-    search={picker.search} onSearchChange={picker.setSearch} loading={picker.loading} error={picker.failed ? '공정을 불러오지 못했습니다' : undefined} onRetry={picker.retry}
+  const process = tx(k.process);
+  return <MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => names.get(value) ?? value}
+    search={picker.search} onSearchChange={picker.setSearch} loading={picker.loading} error={picker.failed ? tx(c.processLoadFailed) : undefined} onRetry={picker.retry}
     hasMore={picker.hasMore} onLoadMore={picker.loadMore}
-    listboxLabel="공정 목록" emptyText="결과가 없습니다" loadingText="불러오는 중…" retryLabel="다시 시도" placeholder="공정 선택" searchPlaceholder="공정 검색"
-    selectedSummaryLabel={n => `공정 ${n}개 선택`} moreLabel="더 보기" clearAllLabel="모두 지우기" removeLabel={name => `${name} 빼기`}
+    listboxLabel={tx(k.list(process))} emptyText={tx(c.noResults)} loadingText={tx(k.loading)} retryLabel={tx(k.retry)} placeholder={tx(k.select(process))} searchPlaceholder={tx(k.searchIn(process))}
+    selectedSummaryLabel={n => tx(c.processCount(n))} moreLabel={tx(c.loadMore)} clearAllLabel={tx(c.clearAll)} removeLabel={name => tx(c.remove(name))}
     aria-invalid={invalid} aria-describedby={describedBy} />;
 }
 
 function ModelSoftware({ modelId }: { modelId: string }) {
   const params = useMemo<CatalogPageParams>(() => ({ q: null, page: 0, pageSize: 20, sorting: [{ id: 'createdAt', desc: true }], filters: [{ id: 'modelId', op: 'in', value: [modelId] }] }), [modelId]);
   const { response } = useMenuQuery(softwareVersionsEndpoint, params);
-  const { linkTo } = usePlatform();
   const rows = response?.outcome === 'ok' ? (response.data as PageResult<SoftwareRow>).rows : null;
   const total = response?.outcome === 'ok' ? (response.data as PageResult<SoftwareRow>).total : 0;
+  const { tx } = useI18n();
+  const { linkTo } = usePlatform();
   const href = linkTo('log-knowledge-catalog', { page: { tab: 'software', filter: encodeFilterParams([ACTIVE_ONLY, { id: 'modelId', op: 'in', value: [modelId] }]) } });
-  if (!rows) return <p className="text-sm text-text-muted">{response ? 'SW 버전을 불러오지 못했습니다.' : '불러오는 중…'}</p>;
+  if (!rows) return <p className="text-sm text-text-muted">{response ? tx(c.swLoadFailed) : tx(k.loading)}</p>;
   return <div className="grid gap-3">
-    {rows.length === 0 ? <p className="text-sm text-text-muted">등록된 SW 버전이 없습니다.</p>
+    {rows.length === 0 ? <p className="text-sm text-text-muted">{tx(c.swEmpty)}</p>
       : <ul className="grid gap-1.5">{rows.map(r => <li key={r.id} className="flex items-center gap-2 text-sm">
         <span className="t-mono">{r.versionLabel}</span><span className="text-text-secondary">{r.name}</span>
-        <StatusBadge tone={r.active ? 'success' : 'neutral'}>{r.active ? '활성' : '비활성'}</StatusBadge>
+        <StatusBadge tone={r.active ? 'success' : 'neutral'}>{tx(r.active ? k.active : k.inactive)}</StatusBadge>
       </li>)}</ul>}
-    {total > rows.length && <p className="text-xs text-text-muted">외 {total - rows.length}개</p>}
-    <Button asChild size="sm" variant="secondary"><PlatformLink href={href}>SW 버전 탭에서 보기</PlatformLink></Button>
+    {total > rows.length && <p className="text-xs text-text-muted">{tx(c.moreCount(total - rows.length))}</p>}
+    <Button asChild size="sm" variant="secondary"><PlatformLink href={href}>{tx(c.viewInSwTab)}</PlatformLink></Button>
   </div>;
 }
 
@@ -122,6 +127,7 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
   onWritten: () => void; onReload: () => void; onClose: () => void; markDirty: (dirty: boolean) => void; released: boolean;
 }) {
   const { setPage, toast } = usePlatform();
+  const { tx, lang } = useI18n();
   const actions = ACTIONS[kind];
   const create = useMenuAction(actions.create), update = useMenuAction(actions.update), setActive = useMenuAction(actions.setActive);
   const uid = useId(), ime = useImeEnterGuard();
@@ -159,10 +165,10 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
     setFailures(n => n + 1);
     if (res.outcome === 'conflict') { setBanner({ kind: 'conflict' }); return; }
     // The banner line is the one announcement; a rejection mapped only onto fields reads the summary there.
-    const { form: formError, ...fields } = res.outcome === 'invalid' ? withFieldsSummary(mapFieldErrors(res.fieldErrors, actions.fields)) : {};
+    const { form: formError, ...fields } = res.outcome === 'invalid' ? withFieldsSummary(mapFieldErrors(res.fieldErrors, actions.fields, lang), [], lang) : {};
     // Rejected fields show on their inputs and the first one takes focus (#2574 variant d).
     check.setServerErrors(fields);
-    setBanner({ kind: 'failed', text: formError ?? failureText(res.outcome), ...(res.retry ? { retry: () => { const retry = res.retry; if (retry) void retry().then(next => settle(next, onOk)).catch(() => undefined); } } : {}) });
+    setBanner({ kind: 'failed', text: formError ?? failureText(res.outcome, lang), ...(res.retry ? { retry: () => { const retry = res.retry; if (retry) void retry().then(next => settle(next, onOk)).catch(() => undefined); } } : {}) });
   }
   const input = (): Record<string, unknown> => {
     const base = kind === 'software' ? { versionLabel: values['versionLabel'], name: values['name'] } : { code: values['code'], name: values['name'] };
@@ -181,72 +187,73 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
     ...(kind === 'software' ? [] : ['name']),
   ];
   const check = useValidatedSubmit<Record<string, string>>({
-    validate: v => Object.fromEntries(required.filter(field => !(v[field] ?? '').trim()).map(field => [field, fieldErrorText('required', field)])),
+    validate: v => Object.fromEntries(required.filter(field => !(v[field] ?? '').trim()).map(field => [field, fieldErrorText('required', field, lang)])),
     onValid: () => save(),
   });
   const errors = check.errors;
   const save = () => {
     const run = row ? update.run(input(), { expectedVersion: row.version }) : create.run(input());
     void run.then(res => settle(res, data => {
-      toast(row ? '저장했습니다' : `${TAB_LABEL[kind]}을(를) 추가했습니다`);
+      toast(row ? tx(c.saved) : tx(c.added(tx(TAB_LABEL_TEXT[kind]))));
       if (row) onReload(); else if (data) setCreatedId(data.id);
     })).catch(() => undefined);
   };
   const toggle = (active: boolean) => {
     if (!row) return;
     setConfirming(false);
-    void setActive.run({ id: row.id, active }, { expectedVersion: row.version }).then(res => settle(res, () => { toast(active ? '다시 활성화했습니다' : '비활성화했습니다'); onReload(); })).catch(() => undefined);
+    void setActive.run({ id: row.id, active }, { expectedVersion: row.version }).then(res => settle(res, () => { toast(active ? tx(c.reactivated) : tx(c.deactivated)); onReload(); })).catch(() => undefined);
   };
 
   const err = (field: string) => errors[field];
   // The error while there is one, else the field's hint (Field renders one or the other).
   const describedBy = (field: string, hint = false) => (err(field) ? `${uid}-${field}-error` : hint ? `${uid}-${field}-hint` : undefined);
-  const parentLabel = kind === 'model' ? '설비사' : '모델';
+  const parentLabel = tx(kind === 'model' ? k.vendor : k.model);
+  const processLabel = tx(k.process);
   const knownProcesses = new Map((model?.processes ?? []).map(p => [p.id, p.name] as const));
   return <form className="flex min-h-full flex-col gap-4" noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onSubmit={event => { if (busy) { event.preventDefault(); return; } check.handleSubmit(values)(event); }}>
     {row && !row.active && <div role="status" className="grid gap-2 rounded-md border border-border-subtle bg-surface-sunken p-3">
-      <p className="text-sm font-semibold">비활성 {TAB_LABEL[kind]}</p>
-      <p className="text-xs text-text-secondary">비활성 항목이라 새 연결을 만들 수 없습니다. 코드와 기존 연결은 그대로 남습니다.</p>
-      <div><Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => toggle(true)}>다시 활성화</Button></div>
+      <p className="text-sm font-semibold">{tx(c.inactiveRow(tx(TAB_LABEL_TEXT[kind])))}</p>
+      <p className="text-xs text-text-secondary">{tx(c.inactiveNote)}</p>
+      <div><Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => toggle(true)}>{tx(c.reactivate)}</Button></div>
     </div>}
-    {banner?.kind === 'conflict' && <Callout tone="amber" title="다른 사람이 먼저 고쳤습니다" action={<Button type="button" size="sm" variant="secondary" onClick={() => { setBanner(null); check.setServerErrors({}); onReload(); }}>새로 불러오기</Button>}>
-      <span key={failures} role="alert">저장하지 않은 입력은 새로 불러오면 사라집니다.</span>
+    {banner?.kind === 'conflict' && <Callout tone="amber" title={tx(k.changedFirst)} action={<Button type="button" size="sm" variant="secondary" onClick={() => { setBanner(null); check.setServerErrors({}); onReload(); }}>{tx(c.reload)}</Button>}>
+      <span key={failures} role="alert">{tx(c.reloadLosesInput)}</span>
     </Callout>}
-    {banner?.kind === 'failed' && <Callout tone="red" title="저장하지 못했습니다" action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>다시 시도</Button> : undefined}><span key={failures} role="alert">{banner.text}</span></Callout>}
+    {banner?.kind === 'failed' && <Callout tone="red" title={tx(c.couldNotSave)} action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>{tx(k.retry)}</Button> : undefined}><span key={failures} role="alert">{banner.text}</span></Callout>}
     {(kind === 'model' || kind === 'software') && <Field id={`${uid}-${parentField}`} label={parentLabel} required error={err(parentField)}
-      hint={isNew ? undefined : `등록 후에는 ${parentLabel}${kind === 'model' ? '를' : '을'} 바꿀 수 없습니다`}>
+      hint={isNew ? undefined : tx(c.parentFixedHint(kind, kind === 'model' ? k.vendor : k.model))}>
       {isNew
         ? <ParentPicker kind={kind} id={`${uid}-${parentField}`} value={values[parentField] ?? ''} onChange={value => set(parentField, value)} invalid={err(parentField) !== undefined} describedBy={describedBy(parentField)} />
         : <p className="text-sm" id={`${uid}-${parentField}`}>{kind === 'model' ? model?.vendorName : options.models.find(o => o.value === values[parentField])?.label ?? values[parentField]}</p>}
     </Field>}
     <div className="grid grid-cols-2 gap-3">
-      <Field id={`${uid}-${codeField}`} label={kind === 'software' ? '버전 표기' : codeRequired ? '코드' : '코드 (선택)'} required={codeRequired} error={err(codeField)}
-        {...(codeRequired ? {} : { hint: '비우면 이름으로 정해집니다' })}>
+      <Field id={`${uid}-${codeField}`} label={tx(kind === 'software' ? c.versionLabel : codeRequired ? c.code : c.codeOptional)} required={codeRequired} error={err(codeField)}
+        {...(codeRequired ? {} : { hint: tx(c.codeDerived) })}>
         <Input id={`${uid}-${codeField}`} value={values[codeField]} onChange={e => set(codeField, e.target.value)} aria-invalid={err(codeField) !== undefined} aria-describedby={describedBy(codeField, !codeRequired)} />
       </Field>
-      <Field id={`${uid}-name`} label={kind === 'software' ? '이름 (선택)' : '이름'} required={kind !== 'software'} error={err('name')}>
+      <Field id={`${uid}-name`} label={tx(kind === 'software' ? c.nameOptional : c.name)} required={kind !== 'software'} error={err('name')}>
         <Input id={`${uid}-name`} value={values['name']} onChange={e => set('name', e.target.value)} aria-invalid={err('name') !== undefined} aria-describedby={describedBy('name')} />
       </Field>
     </div>
-    {kind === 'model' && <Field id={`${uid}-processIds`} label="공정" error={err('processIds')} hint="고르지 않으면 미분류입니다">
+    {kind === 'model' && <Field id={`${uid}-processIds`} label={processLabel} error={err('processIds')} hint={tx(c.processHint)}>
       <ProcessPicker id={`${uid}-processIds`} values={processIds} onChange={next => { setProcessIds(next); check.clearError('processIds'); }} known={knownProcesses} invalid={err('processIds') !== undefined} describedBy={describedBy('processIds', true)} />
     </Field>}
     <div className="sticky bottom-0 z-10 -mx-5 mt-auto flex items-center justify-between gap-2 border-t border-border-subtle bg-surface-detail px-5 py-3">
-      <div>{row?.active && <Button type="button" variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>비활성화</Button>}</div>
+      <div>{row?.active && <Button type="button" variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>{tx(c.deactivate)}</Button>}</div>
       <div className="flex gap-2">
-        <Button type="button" variant="secondary" onClick={onClose}>취소</Button>
-        <Button type="submit" disabled={busy}>{busy ? '저장 중…' : '저장'}</Button>
+        <Button type="button" variant="secondary" onClick={onClose}>{tx(k.cancel)}</Button>
+        <Button type="submit" disabled={busy}>{busy ? tx(k.saving) : tx(k.save)}</Button>
       </div>
     </div>
     {row && <AlertDialog open={confirming} onOpenChange={setConfirming}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{row.code}을(를) 비활성화할까요?</AlertDialogTitle>
-          <AlertDialogDescription>{impactText(kind, row)} 비활성화 후 하위 항목 유지 · 언제든 재활성화 가능</AlertDialogDescription>
+          <AlertDialogTitle>{tx(c.deactivateTitle(row.code))}</AlertDialogTitle>
+          <AlertDialogDescription>{impactText(kind, row, lang)} {tx(c.deactivateKept)}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>취소</AlertDialogCancel>
-          <AlertDialogAction onClick={() => toggle(false)}>비활성화</AlertDialogAction>
+          <AlertDialogCancel>{tx(k.cancel)}</AlertDialogCancel>
+          <AlertDialogAction onClick={() => toggle(false)}>{tx(c.deactivate)}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}
@@ -260,6 +267,7 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
   leaveRef: RefObject<((next: GuardedLeave) => void) | null>;
 }) {
   const { setPage } = usePlatform();
+  const { tx } = useI18n();
   const { lookup, reload } = useCatalogRow(kind, focus, rowsRef);
   const [tab, setTab] = useState('info');
   // Closing turns the unsaved guard off first (`released`) and writes the address after that commit (ADR-0115, as the improvement create drawer).
@@ -276,18 +284,18 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
     // first, or 계속 작성 would refocus SW 버전 and ask again.
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && focused.getAttribute('role') === 'tab') focused.closest('[role="tablist"]')?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-    guard.leave({ run: () => setTab(next), title: '작성 중인 내용이 사라집니다. 탭을 바꿀까요?', message: '탭을 바꾸면 입력한 내용을 되찾을 수 없습니다.', confirmLabel: '바꾸기' });
+    guard.leave({ run: () => setTab(next), title: tx(c.switchTabTitle), message: tx(c.switchTabMessage), confirmLabel: tx(c.switchTabConfirm) });
   };
   const row = lookup.state === 'ready' ? lookup.row : null;
-  const body = lookup.state === 'loading' ? <p className="text-sm text-text-muted">불러오는 중…</p>
-    : lookup.state === 'missing' ? <p role="alert" className="text-sm">항목을 찾을 수 없습니다. 삭제되었거나 주소가 틀렸습니다.</p>
-    : lookup.state === 'error' ? <p role="alert" className="text-sm">항목을 불러오지 못했습니다. <Button size="sm" variant="secondary" onClick={reload}>다시 시도</Button></p>
+  const body = lookup.state === 'loading' ? <p className="text-sm text-text-muted">{tx(c.rowLoading)}</p>
+    : lookup.state === 'missing' ? <p role="alert" className="text-sm">{tx(c.rowMissing)}</p>
+    : lookup.state === 'error' ? <p role="alert" className="text-sm">{tx(c.rowLoadFailed)} <Button size="sm" variant="secondary" onClick={reload}>{tx(k.retry)}</Button></p>
     : <CatalogForm key={`${focus}:${row?.version ?? 'new'}`} kind={kind} row={row} options={options} onWritten={onWritten} onReload={reload} onClose={guard.request} markDirty={guard.markDirty} released={released} />;
   const tabs = kind === 'model' && row
-    ? [{ id: 'info', label: '정보', content: body }, { id: 'software', label: 'SW 버전', content: <ModelSoftware modelId={row.id} /> }]
-    : [{ id: 'info', label: '정보', content: body }];
-  return <><DetailDrawer key={focus} id={row?.code} title={focus === NO_ROW ? `${TAB_LABEL[kind]} 추가` : row?.name ?? TAB_LABEL[kind]}
-    subtitle="카탈로그 관리" copyPage={focus === NO_ROW ? null : undefined} onClose={guard.request} tab={tabs.some(t => t.id === tab) ? tab : 'info'} onTabChange={changeTab} tabs={tabs} />
+    ? [{ id: 'info', label: tx(c.info), content: body }, { id: 'software', label: tx(k.swVersion), content: <ModelSoftware modelId={row.id} /> }]
+    : [{ id: 'info', label: tx(c.info), content: body }];
+  return <><DetailDrawer key={focus} id={row?.code} title={focus === NO_ROW ? tx(c.add(tx(TAB_LABEL_TEXT[kind]))) : row?.name ?? tx(TAB_LABEL_TEXT[kind])}
+    subtitle={tx(c.subtitle)} copyPage={focus === NO_ROW ? null : undefined} onClose={guard.request} tab={tabs.some(t => t.id === tab) ? tab : 'info'} onTabChange={changeTab} tabs={tabs} />
     {guard.dialog}
   </>;
 }

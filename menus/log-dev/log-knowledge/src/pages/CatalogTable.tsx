@@ -1,14 +1,15 @@
 import { useMemo, useState, type RefObject } from 'react';
 import { PanelRight } from 'lucide-react';
-import type { ApiResponse, ColumnFilterSpec, GroupedPageResult, TableQuery } from '@ap/contracts';
-import { formatListTime, useMenuFetch, usePlatform } from '@ap/kernel';
+import type { ApiResponse, ColumnFilterSpec, GroupedPageResult, TableQuery, Text } from '@ap/contracts';
+import { formatListTime, useI18n, useMenuFetch, usePlatform, type Lang } from '@ap/kernel';
 import { PlatformDataTable, RowAction, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField } from '@ap/components';
 import { Button, SearchInput, StatusBadge } from '@ap/ui';
 import {
   MODEL_SORT_IDS, PROCESS_SORT_IDS, SOFTWARE_SORT_IDS, VENDOR_SORT_IDS, modelFilterSpecs, modelsEndpoint, processFilterSpecs, processesEndpoint,
   softwareFilterSpecs, softwareVersionsEndpoint, vendorFilterSpecs, vendorsEndpoint, type CatalogPageParams, type ModelRow, type ProcessRow, type VendorRow,
 } from '../endpoints';
-import { TAB_LABEL, childLink, chosenIds, isRowMuted, softwareSummary, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
+import { childLink, chosenIds, isRowMuted, softwareSummary, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
+import { catalogMessages as c, commonMessages as k, TAB_LABEL_TEXT } from '../messages';
 import type { Option } from './useCatalogOptions';
 
 /**
@@ -20,8 +21,8 @@ const updatedDate = (at: string): string => formatListTime(at).slice(0, 10);
 const ENDPOINTS = { vendor: vendorsEndpoint, process: processesEndpoint, model: modelsEndpoint, software: softwareVersionsEndpoint } as const;
 const SORT_IDS = { vendor: VENDOR_SORT_IDS, process: PROCESS_SORT_IDS, model: MODEL_SORT_IDS, software: SOFTWARE_SORT_IDS } as const;
 const SPECS = { vendor: vendorFilterSpecs, process: processFilterSpecs, model: modelFilterSpecs, software: softwareFilterSpecs } as const;
-const FIELD_NAME = { active: '상태', vendorId: '설비사', processes: '공정', modelId: '모델' } as const;
-const NOUN = { vendor: '설비사', process: '공정', model: '모델', software: 'SW 버전' } as const;
+const FIELD_NAME = c.fieldName;
+const NOUN: Record<CatalogKind, Text> = TAB_LABEL_TEXT;
 
 /**
  * The ids the URL codec and the filter line know for a tab: the wire specs with the lists the screen reads for the id fields. Each list is bounded
@@ -29,8 +30,12 @@ const NOUN = { vendor: '설비사', process: '공정', model: '모델', software
  */
 export function filterSpecsFor(
   kind: CatalogKind, options: { vendors: Option[]; processes: Option[]; models: Option[] }, chosen: Record<string, string[]> = {}, labels?: ReadonlyMap<string, string>,
+  /** Text of the two 상태 options; defaults to Korean (the wire declaration and the tests). */
+  status: { active: string; inactive: string } = { active: k.active.ko, inactive: k.inactive.ko },
 ): Record<string, ColumnFilterSpec> {
-  const specs: Record<string, ColumnFilterSpec> = { ...SPECS[kind] };
+  // Every catalog spec's `active` is the enum `activeSpec`; its two option labels are shown in the filter row, so they follow the language.
+  const active = SPECS[kind].active as Extract<ColumnFilterSpec, { kind: 'enum' }>;
+  const specs: Record<string, ColumnFilterSpec> = { ...SPECS[kind], active: { ...active, options: active.options.map(o => ({ ...o, label: o.value === 'true' ? status.active : status.inactive })) } };
   const withOptions = (id: string, list: Option[]) => {
     const spec = specs[id];
     if (!spec) return;
@@ -60,53 +65,58 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
   cacheKey?: string;
 }) {
   const { setPage, pageParams } = usePlatform();
+  const { tx, lang } = useI18n();
+  const noun = tx(NOUN[kind]);
+  const tabLabel = tx(TAB_LABEL_TEXT[kind]);
+  const statusText = useMemo(() => (active: boolean) => tx(active ? k.active : k.inactive), [tx]);
+  const fieldName = useMemo(() => Object.fromEntries(Object.entries(FIELD_NAME).map(([id, text]) => [id, tx(text)])) as Record<string, string>, [tx]);
   const endpoint = ENDPOINTS[kind] as unknown as Parameters<typeof useMenuFetch<CatalogPageParams, GroupedPageResult<CatalogRow>>>[0];
   const pages = useMenuFetch(endpoint);
   const chosenKey = pageParams('filter').join('\n');
-  const specs = useMemo(() => filterSpecsFor(kind, options, chosenIds(chosenKey === '' ? [] : chosenKey.split('\n')), labels), [kind, options, chosenKey, labels]);
-  const urlFilters = useMemo(() => ({ key: 'filter', specs, labels: FIELD_NAME as Record<string, string> }), [specs]);
+  const specs = useMemo(() => filterSpecsFor(kind, options, chosenIds(chosenKey === '' ? [] : chosenKey.split('\n')), labels, { active: tx(k.active), inactive: tx(k.inactive) }), [kind, options, chosenKey, labels, tx]);
+  const urlFilters = useMemo(() => ({ key: 'filter', specs, labels: fieldName }), [specs, fieldName]);
   const { urlState, invalid, sentences, recoverKeys, cause } = useTableUrlState(SORT_IDS[kind], { filters: urlFilters });
   const [draft, setDraft] = useState<{ applied: string; text: string }>({ applied: q, text: q });
   if (draft.applied !== q) setDraft({ applied: q, text: q });
   const commit = () => { if (draft.text.trim() !== q) setPage({ q: draft.text.trim() === '' ? null : draft.text.trim(), page: null }); };
-  const searchInput = <SearchInput placeholder={`${NOUN[kind]} 코드·이름 검색`} value={draft.text} onValueChange={text => setDraft({ applied: q, text })} onCommit={commit} />;
-  const search = onImport ? <div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1">{searchInput}</div><Button type="button" size="sm" variant="secondary" onClick={onImport}>가져오기</Button></div> : searchInput;
+  const searchInput = <SearchInput placeholder={tx(c.searchPlaceholder(noun))} value={draft.text} onValueChange={text => setDraft({ applied: q, text })} onCommit={commit} />;
+  const search = onImport ? <div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1">{searchInput}</div><Button type="button" size="sm" variant="secondary" onClick={onImport}>{tx(c.import)}</Button></div> : searchInput;
 
   const columns = useMemo<PlatformColumn<CatalogRow>[]>(() => {
     const open = (row: CatalogRow) => { remember(row.id, row.name || row.code); setPage(tabPatch(childLink(row, kind))); };
-    const code: PlatformColumn<CatalogRow> = { id: 'code', header: kind === 'software' ? '버전' : '코드', size: 112, cell: r => <span className="t-mono">{r.code}</span> };
+    const code: PlatformColumn<CatalogRow> = { id: 'code', header: tx(kind === 'software' ? c.version : k.code), size: 112, cell: r => <span className="t-mono">{r.code}</span> };
     const status: PlatformColumn<CatalogRow> = {
-      id: 'active', header: '상태', size: 116, filter: specs.active, filterPinned: 1, exportValue: r => (r.active ? '활성' : '비활성'),
-      cell: r => <StatusBadge tone={r.active ? 'success' : 'neutral'}>{r.active ? '활성' : '비활성'}</StatusBadge>,
+      id: 'active', header: tx(k.status), size: 116, filter: specs.active, filterPinned: 1, exportValue: r => statusText(r.active),
+      cell: r => <StatusBadge tone={r.active ? 'success' : 'neutral'}>{statusText(r.active)}</StatusBadge>,
     };
-    const name: PlatformColumn<CatalogRow> = { id: 'name', header: '이름', size: 168, cell: r => r.name || '—' };
-    const updated: PlatformColumn<CatalogRow> = { id: 'updatedAt', header: '수정일', size: 120, cell: r => <span className="tabular whitespace-nowrap">{updatedDate(r.updatedAt)}</span> };
+    const name: PlatformColumn<CatalogRow> = { id: 'name', header: tx(k.name), size: 168, cell: r => r.name || '—' };
+    const updated: PlatformColumn<CatalogRow> = { id: 'updatedAt', header: tx(c.modified), size: 120, cell: r => <span className="tabular whitespace-nowrap">{updatedDate(r.updatedAt)}</span> };
     if (kind === 'vendor' || kind === 'process') {
       return [code, status, name, {
-        id: 'modelCount', header: '모델 수', size: 96, align: 'right', exportValue: r => (r as VendorRow | ProcessRow).modelCount,
-        cell: r => <Count n={(r as VendorRow | ProcessRow).modelCount} label={`${r.name} 모델 보기`} onOpen={() => open(r)} />,
+        id: 'modelCount', header: tx(c.modelCount), size: 96, align: 'right', exportValue: r => (r as VendorRow | ProcessRow).modelCount,
+        cell: r => <Count n={(r as VendorRow | ProcessRow).modelCount} label={tx(c.viewModelsOf(r.name))} onOpen={() => open(r)} />,
       }, updated];
     }
     if (kind === 'model') {
       const models = (r: CatalogRow) => r as ModelRow;
       return [code, status, name,
-        { id: 'vendorName', header: '설비사', size: 140, cell: r => models(r).vendorName },
-        { id: 'processNames', header: '공정', size: 176, sortable: false, exportValue: r => models(r).processes.map(p => p.name).join(', '),
-          cell: r => models(r).processes.length === 0 ? <span className="text-text-muted">미분류</span>
+        { id: 'vendorName', header: tx(k.vendor), size: 140, cell: r => models(r).vendorName },
+        { id: 'processNames', header: tx(k.process), size: 176, sortable: false, exportValue: r => models(r).processes.map(p => p.name).join(', '),
+          cell: r => models(r).processes.length === 0 ? <span className="text-text-muted">{tx(k.unclassified)}</span>
             : <span className="flex flex-wrap gap-1">{models(r).processes.map(p => <StatusBadge key={p.id} tone="info">{p.name}</StatusBadge>)}</span> },
-        { id: 'softwareCount', header: 'SW 버전', size: 140, exportValue: r => softwareSummary(models(r)),
+        { id: 'softwareCount', header: tx(k.swVersion), size: 140, exportValue: r => softwareSummary(models(r), lang),
           cell: r => models(r).softwareCount === 0 ? '—' : <span className="inline-flex items-baseline gap-1.5">
             <span className="t-mono">{models(r).latestSoftwareLabel}</span>
-            {models(r).softwareCount > 1 && <Count n={models(r).softwareCount - 1} text={`외 ${models(r).softwareCount - 1}`} label={`${r.name} SW 버전 ${models(r).softwareCount}개 보기`} onOpen={() => open(r)} />}
+            {models(r).softwareCount > 1 && <Count n={models(r).softwareCount - 1} text={tx(c.others(models(r).softwareCount - 1))} label={tx(c.viewSwOf(r.name, models(r).softwareCount))} onOpen={() => open(r)} />}
           </span> },
         updated];
     }
     return [{ ...code, id: 'versionLabel' }, status, name, updated];
-  }, [kind, specs, setPage, remember]);
+  }, [kind, specs, setPage, remember, tx, lang, statusText]);
 
   const fields = useMemo<TableFilterField[]>(() => (['vendorId', 'processes', 'modelId'] as const).flatMap((id, i) => {
     const spec = specs[id];
-    return spec ? [{ id, label: { ko: FIELD_NAME[id], en: FIELD_NAME[id] }, spec, pinned: i + 2 }] : [];
+    return spec ? [{ id, label: FIELD_NAME[id], spec, pinned: i + 2 }] : [];
   }), [specs]);
 
   if (invalid) return <TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} />;
@@ -118,9 +128,9 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
     return response;
   };
   return <PlatformDataTable<CatalogRow>
-    title={`${TAB_LABEL[kind]} 목록`} ariaLabel={`${TAB_LABEL[kind]} 목록`} columns={columns} getRowId={r => r.id}
+    title={tx(k.list(tabLabel))} ariaLabel={tx(k.list(tabLabel))} columns={columns} getRowId={r => r.id}
     filterKey={q} preferenceKey={`log-knowledge-catalog:${kind}:v1`} activeRowId={focus} pageSize={25} urlState={urlState}
     loadPage={loadPage} search={search} filterFields={fields} isRowMuted={isRowMuted} {...(cacheKey ? { cacheKey } : {})}
-    rowAction={(r, { compact }) => <RowAction compact={compact} icon={PanelRight} label={`${r.code} 수정`} text="수정" onClick={() => setPage({ focus: r.id })} />}
+    rowAction={(r, { compact }) => <RowAction compact={compact} icon={PanelRight} label={tx(c.editCode(r.code))} text={tx(c.edit)} onClick={() => setPage({ focus: r.id })} />}
   />;
 }
