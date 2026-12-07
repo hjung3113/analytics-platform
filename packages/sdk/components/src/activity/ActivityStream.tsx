@@ -1,12 +1,12 @@
-import { formatInstant, type Text } from '@ap/contracts';
-import { useI18n, useMessages } from '@ap/kernel';
+import type { Text } from '@ap/contracts';
+import { formatFeedTime, useI18n, useMessages } from '@ap/kernel';
 import { Button, ToggleGroup, ToggleGroupItem } from '@ap/ui';
 import { CircleAlert, Loader2 } from 'lucide-react';
 import { Component, createRef, useId, type ReactNode } from 'react';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { scrollContainerOf } from '../visibleArea';
+import { revealFocused, scrollContainerOf } from '../visibleArea';
 
 export interface ActivityStreamEntry {
   id: string;
@@ -46,7 +46,7 @@ type PrependSnapshot = {
   anchor: HTMLElement;
   scroller: Element | null;
   top: number;
-  moveFocus: boolean;
+  olderFocused: boolean;
 };
 
 // The pre-commit snapshot reads the live position just before rows move, even if the reader
@@ -67,18 +67,20 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
       anchor,
       scroller,
       top: anchor.getBoundingClientRect().top,
-      moveFocus: !this.props.hasOlder && this.older.current?.matches(':focus') === true,
+      olderFocused: this.older.current?.matches(':focus') === true,
     };
   }
 
   componentDidUpdate(_previous: ActivityEntriesProps, _state: object, snapshot: PrependSnapshot | null) {
     if (!snapshot) return;
-    if (snapshot.moveFocus && this.list.current?.firstElementChild instanceof HTMLElement) {
-      this.list.current.firstElementChild.focus({ preventScroll: true });
-    }
     // If native scroll anchoring has already preserved the position, the delta is zero.
     const delta = snapshot.anchor.getBoundingClientRect().top - snapshot.top;
     if (snapshot.scroller && delta !== 0) snapshot.scroller.scrollTop += delta;
+    if (!snapshot.olderFocused) return;
+    const target = this.props.hasOlder ? this.older.current : this.list.current?.firstElementChild;
+    if (!(target instanceof HTMLElement)) return;
+    if (!this.props.hasOlder) target.focus({ preventScroll: true });
+    if (target.matches(':focus')) revealFocused(target);
   }
 
   render() {
@@ -99,21 +101,26 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
       {entries.length === 0
         ? <p role="status" className="t-caption">{emptyText}</p>
         : <ol ref={this.list} role="list" aria-labelledby={headingId} className="divide-y divide-border-subtle border-t border-border-subtle">
-          {entries.map(entry => <li key={entry.id} tabIndex={-1}
-            className="flex items-start gap-2.5 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">
-            <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-raised text-text-secondary [&>svg]:size-4">
-              {entry.icon}
-            </span>
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <div className="t-card-title">{entry.title}</div>
-                <div className="t-caption">{entry.actor}</div>
-                <time className="t-caption" dateTime={entry.at}>{formatInstant(entry.at, lang)}</time>
+          {entries.map(entry => {
+            const at = formatFeedTime(entry.at, lang);
+            return <li key={entry.id} tabIndex={-1}
+              className="flex items-start gap-2.5 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">
+              <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-raised text-text-secondary [&>svg]:size-4">
+                {entry.icon}
+              </span>
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <div className="t-card-title">{entry.title}</div>
+                  <div className="t-caption">{entry.actor}</div>
+                  {at.title
+                    ? <time className="t-caption" dateTime={entry.at} title={at.title}>{at.text}</time>
+                    : <span className="t-caption">{at.text}</span>}
+                </div>
+                <div className="t-body">{entry.content}</div>
+                {entry.references && <div className="flex flex-wrap items-center gap-1">{entry.references}</div>}
               </div>
-              <div className="t-body">{entry.content}</div>
-              {entry.references && <div className="flex flex-wrap items-center gap-1">{entry.references}</div>}
-            </div>
-          </li>)}
+            </li>;
+          })}
         </ol>}
     </>;
   }

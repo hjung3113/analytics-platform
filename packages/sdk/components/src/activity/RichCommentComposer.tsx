@@ -1,7 +1,7 @@
 import { useMessages } from '@ap/kernel';
 import { Button, RichEditor, richContentPlainText, useImeEnterGuard, type RichEditorSurface, type TipTapDoc, type TipTapEditor } from '@ap/ui';
 import { Bold, Code, Italic, Link, List } from 'lucide-react';
-import { useEffect, useId, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { COMPONENTS_MESSAGES } from '../messages';
 
 export interface RichCommentComposerProps {
@@ -33,20 +33,23 @@ function hasEmbeddedContent(node: RichNode): boolean {
     || node.content?.some(hasEmbeddedContent) === true;
 }
 
-function CommentToolbar({ editor, disabled, children }: {
+function CommentToolbar({ editor, disabled, editorRegion, children }: {
   editor: TipTapEditor | null;
   disabled: boolean;
+  editorRegion: RefObject<HTMLDivElement | null>;
   children?: ReactNode;
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const [invalidLink, setInvalidLink] = useState(false);
   useEffect(() => {
-    // Selection-only transactions update pressed states without changing the draft.
     if (!editor) return;
+    // The region holds focus during a reset. Respect any move the user makes before the new editor is ready.
+    if (editorRegion.current?.matches(':focus')) editor.view.dom.focus({ preventScroll: true });
+    // Selection-only transactions update pressed states without changing the draft.
     editor.on('transaction', refresh);
     return () => { editor.off('transaction', refresh); };
-  }, [editor]);
+  }, [editor, editorRegion]);
 
   function editLink() {
     if (!editor) return;
@@ -93,7 +96,9 @@ export function RichCommentComposer({
 }: RichCommentComposerProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const [draft, setDraft] = useState<TipTapDoc | null>(null);
+  const [draftVersion, nextDraftVersion] = useReducer((version: number) => version + 1, 0);
   const [submission, setSubmission] = useState<Submission>({ status: 'idle' });
+  const editorRegion = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const compositionActive = useRef(false);
   const ime = useImeEnterGuard();
@@ -118,6 +123,10 @@ export function RichCommentComposer({
     try {
       const result = await onSubmit(draft);
       if (result === 'ok') {
+        const region = editorRegion.current;
+        if (region?.matches(':focus-within')) region.focus({ preventScroll: true });
+        // A new TipTap instance starts a fresh undo stack and resets the toolbar's draft-local warning.
+        nextDraftVersion();
         setDraft(null);
         setSubmission({ status: 'idle' });
       } else {
@@ -132,7 +141,7 @@ export function RichCommentComposer({
 
   return <div className="space-y-2 rounded-md border border-border-subtle bg-surface-card p-3">
     <p className="t-card-title">{ariaLabel}</p>
-    <div onCompositionStart={() => {
+    <div ref={editorRegion} tabIndex={-1} onCompositionStart={() => {
       compositionActive.current = true;
       ime.onCompositionStart();
     }} onCompositionEnd={event => {
@@ -146,13 +155,13 @@ export function RichCommentComposer({
       event.stopPropagation();
       void submit();
     }}>
-      <RichEditor surface={surface} ariaLabel={ariaLabel} placeholder={placeholder} value={draft}
+      <RichEditor key={draftVersion} surface={surface} ariaLabel={ariaLabel} placeholder={placeholder} value={draft}
         minHeight={EDITOR_MIN_HEIGHT} disabled={readOnly}
         onChange={doc => {
           setDraft(doc);
           if (submission.status === 'error') setSubmission({ status: 'idle' });
         }}
-        toolbar={editor => <CommentToolbar editor={editor} disabled={readOnly}>{toolbar}</CommentToolbar>} />
+        toolbar={editor => <CommentToolbar editor={editor} disabled={readOnly} editorRegion={editorRegion}>{toolbar}</CommentToolbar>} />
     </div>
     {submission.status === 'error' && <p role="alert" className="t-caption break-keep text-text-danger-label">
       {submission.message ?? m('commentSubmitError')}

@@ -36,7 +36,7 @@ describe('RichCommentComposer', () => {
     const { onSubmit } = renderComposer();
     let finish: (value: 'ok') => void = () => {};
     onSubmit.mockReturnValue(new Promise(resolve => { finish = resolve; }));
-    const editor = await findEditor();
+    let editor = await findEditor();
     paste(editor, { 'text/html': '<p><strong>첫 댓글</strong></p>' });
     expect(submitButton()).toBeEnabled();
     fireEvent.click(submitButton());
@@ -55,6 +55,7 @@ describe('RichCommentComposer', () => {
     expect(onSubmit).toHaveBeenCalledOnce();
 
     await act(async () => { finish('ok'); });
+    editor = await findEditor();
     expect(editor).not.toHaveTextContent('첫 댓글');
     expect(editor).toHaveAttribute('contenteditable', 'true');
     expect(submitButton()).not.toHaveAttribute('aria-busy');
@@ -68,7 +69,7 @@ describe('RichCommentComposer', () => {
     const { onSubmit } = renderComposer();
     if (failure === 'returned error') onSubmit.mockResolvedValueOnce({ error });
     else onSubmit.mockRejectedValueOnce(new Error('Private transport detail'));
-    const editor = await findEditor();
+    let editor = await findEditor();
     paste(editor, { 'text/plain': 'keep me' });
 
     fireEvent.click(submitButton());
@@ -76,7 +77,10 @@ describe('RichCommentComposer', () => {
     expect(editor).toHaveTextContent('keep me');
     expect(submitButton()).toBeEnabled();
     fireEvent.click(submitButton());
-    await waitFor(() => expect(editor).not.toHaveTextContent('keep me'));
+    await waitFor(() => {
+      editor = screen.getByRole('textbox', { name: 'Comment' });
+      expect(editor).not.toHaveTextContent('keep me');
+    });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(onSubmit).toHaveBeenCalledTimes(2);
   });
@@ -101,13 +105,16 @@ describe('RichCommentComposer', () => {
     { shortcut: 'Cmd', modifiers: { metaKey: true } },
   ])('submits at the limit with $shortcut+Enter', async ({ modifiers }) => {
     const { onSubmit } = renderComposer({ limit: 5 });
-    const editor = await findEditor();
+    let editor = await findEditor();
     paste(editor, { 'text/plain': 'abcde' });
     fireEvent.keyDown(editor, { key: 'Enter' });
     expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.keyDown(editor, { key: 'Enter', ...modifiers });
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-    await waitFor(() => expect(editor).not.toHaveTextContent('abcde'));
+    await waitFor(() => {
+      editor = screen.getByRole('textbox', { name: 'Comment' });
+      expect(editor).not.toHaveTextContent('abcde');
+    });
   });
 
   it.each([
@@ -144,7 +151,7 @@ describe('RichCommentComposer', () => {
   it('reports a refused link URL and submits the comment without a link', async () => {
     vi.spyOn(window, 'prompt').mockReturnValue('javascript:alert(1)');
     const { onSubmit } = renderComposer();
-    const editor = await findEditor();
+    let editor = await findEditor();
     paste(editor, { 'text/plain': 'reference' });
 
     fireEvent.click(screen.getByRole('button', { name: '링크' }));
@@ -154,7 +161,10 @@ describe('RichCommentComposer', () => {
       type: 'doc',
       content: [{ type: 'paragraph', content: [{ type: 'text', text: 'reference' }] }],
     });
-    await waitFor(() => expect(editor).not.toHaveTextContent('reference'));
+    await waitFor(() => {
+      editor = screen.getByRole('textbox', { name: 'Comment' });
+      expect(editor).not.toHaveTextContent('reference');
+    });
   });
 
   it('disables the editor and submit button with the caller’s reason', async () => {
@@ -164,5 +174,47 @@ describe('RichCommentComposer', () => {
     expect(submitButton()).toBeDisabled();
     expect(submitButton()).toHaveAccessibleDescription('Read-only access');
     expect(screen.getByRole('button', { name: '굵게' })).toBeDisabled();
+  });
+
+  it('starts a blank undo history and keeps keyboard focus after sending', async () => {
+    const { onSubmit } = renderComposer();
+    let finish: (value: 'ok') => void = () => {};
+    onSubmit.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const editor = await findEditor();
+    const now = vi.spyOn(Date, 'now');
+    paste(editor, { 'text/plain': 'sent comment' });
+    editor.focus();
+    now.mockReturnValue(Date.now() + 1_000); // The successful clear falls outside ProseMirror's original undo group.
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+    expect(onSubmit).toHaveBeenCalledOnce();
+    await act(async () => { finish('ok'); });
+
+    const nextEditor = await findEditor();
+    expect(nextEditor).toHaveFocus();
+    expect(nextEditor.textContent).toBe('');
+    const createRange = document.createRange.bind(document);
+    // ProseMirror measures the restored selection in a focused editor.
+    vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
+      getClientRects: () => [],
+      getBoundingClientRect: () => new DOMRect(),
+    }));
+    fireEvent.keyDown(nextEditor, { key: 'z', code: 'KeyZ', ctrlKey: true });
+    expect(nextEditor.textContent).toBe('');
+    expect(submitButton()).toBeDisabled();
+    expect(submitButton()).toHaveAccessibleDescription('댓글 내용을 입력해 주세요.');
+    fireEvent.keyDown(nextEditor, { key: 'Enter', ctrlKey: true });
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
+
+  it('clears the link address warning when the draft is sent', async () => {
+    vi.spyOn(window, 'prompt').mockReturnValue('javascript:alert(1)');
+    const { onSubmit } = renderComposer();
+    paste(await findEditor(), { 'text/plain': 'reference' });
+    fireEvent.click(screen.getByRole('button', { name: '링크' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('링크 주소를 확인해 주세요.');
+
+    fireEvent.click(submitButton());
+    expect(onSubmit).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 });

@@ -1,4 +1,3 @@
-import { formatInstant } from '@ap/contracts';
 import { I18nProvider } from '@ap/kernel';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -81,7 +80,7 @@ describe('ActivityStream', () => {
     const first = within(itemAt(items, 0));
     expect(first.getByText('Earlier icon')).toBeInTheDocument();
     expect(first.getByText('Earlier actor')).toBeInTheDocument();
-    const time = first.getByText(formatInstant(earlier.at, 'ko'));
+    const time = first.getByTitle('2026-12-07 09:10');
     expect(time).toHaveAttribute('datetime', earlier.at);
     precedes(time, first.getByText('Earlier body'));
     precedes(within(list).getByText('Recent body'), within(list).getByRole('link', { name: 'Source reference' }));
@@ -146,5 +145,55 @@ describe('ActivityStream', () => {
     choice.focus();
     rerender(<ActivityStream {...options} entries={[earlier, recent]} />);
     expect(choice).toHaveFocus();
+  });
+
+  it.each([{ hasOlder: true }, { hasOlder: false }])('reveals the focused prepend target with hasOlder=$hasOlder', ({ hasOlder }) => {
+    const view = (entries: ActivityStreamEntry[], more: boolean) =>
+      <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+        <ActivityStream {...options} entries={entries} hasOlder={more} />
+      </div>;
+    const { rerender } = render(view([recent], true), { wrapper: I18nProvider });
+    const scroller = screen.getByTestId('scroller');
+    const older = screen.getByRole('button', { name: '이전 활동' });
+    const anchor = screen.getByRole('listitem');
+    const viewport = new DOMRect(0, 20, 200, 180);
+    vi.spyOn(scroller, 'clientHeight', 'get').mockReturnValue(viewport.height);
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(viewport);
+    scroller.scrollTop = 100;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === anchor) {
+        return new DOMRect(0, 160 + (anchor.previousElementSibling ? 56 : 0) - scroller.scrollTop, 100, 56);
+      }
+      if (this === older || this === anchor.previousElementSibling) {
+        return new DOMRect(0, 124 - scroller.scrollTop, 100, 28);
+      }
+      return new DOMRect();
+    });
+    older.focus();
+    expect(older.getBoundingClientRect().top).toBeGreaterThanOrEqual(viewport.top);
+
+    rerender(view([earlier, recent], hasOlder));
+
+    const target = hasOlder ? older : screen.getByText('Earlier title').closest('li');
+    expect(target).toHaveFocus();
+    const box = target?.getBoundingClientRect();
+    expect(box?.top).toBe(viewport.top);
+    expect(box?.bottom).toBeLessThanOrEqual(viewport.bottom);
+    expect(scroller.scrollTop).toBe(104);
+  });
+
+  it('shows feed time with the full local instant on the same element', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T00:15:00Z'));
+    render(<ActivityStream {...options} entries={[earlier]} />, { wrapper: I18nProvider });
+    const time = screen.getByText('5분 전');
+    expect(time).toHaveAttribute('datetime', earlier.at);
+    expect(time).toHaveAttribute('title', '2026-12-07 09:10');
+  });
+
+  it('shows an unavailable marker without a full-time title for an invalid instant', () => {
+    render(<ActivityStream {...options} entries={[{ ...earlier, at: 'not an instant' }]} />, { wrapper: I18nProvider });
+    const time = screen.getByText('—');
+    expect(time).not.toHaveAttribute('title');
+    expect(time).not.toHaveAttribute('datetime');
   });
 });
