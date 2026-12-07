@@ -105,15 +105,20 @@ export function IssueCount() { const { tx } = useLifecycleI18n(); return <span>{
  * Plain-text composer: the count stays visible and marks oversize input at once; the form refuses blank or oversize input on
  * submit (#2574), with the error tied to the control and focus on the first one. Input is never truncated.
  */
-function TextField({ id, label, value, limit, multiline = true, required = false, disabled, error, onChange }: { id: string; label: string; value: string; limit: number; multiline?: boolean; required?: boolean; disabled: boolean; error?: string | undefined; onChange(value: string): void }) {
+function TextField({ id, label, value, limit, multiline = true, required = false, disabled, error, onChange, footerAction }: { id: string; label: string; value: string; limit: number; multiline?: boolean; required?: boolean; disabled: boolean; error?: string | undefined; onChange(value: string): void; footerAction?: ReactNode }) {
   const { tx } = useLifecycleI18n();
   const n = length(value);
   const over = n > limit;
-  const count = <span className={over ? 'text-text-danger-label' : 'text-text-secondary'}>{tx(discussionText.charCount(n, limit, over))}</span>;
+  const countId = footerAction ? `${id}-hint` : undefined;
+  const count = <span id={countId} className={over ? 'text-text-danger-label' : 'text-text-secondary'}>{tx(discussionText.charCount(n, limit, over))}</span>;
   const resolvedError = error === 'tooLong' ? tx(formText.tooLong(limit)) : error === 'commentRequired' || error === 'issueTitleRequired' || error === 'issueBodyRequired' ? tx(formText[error]) : error;
-  return <FormField id={id} label={label} required={required} requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={count} error={resolvedError}>{control => {
-    const props = { ...control, 'aria-invalid': control['aria-invalid'] ?? (over || undefined), value, disabled, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
-    return multiline ? <Textarea {...props} /> : <Input inputSize="toolbar" {...props} />;
+  return <FormField id={id} label={label} required={required} requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={footerAction ? undefined : count} error={resolvedError}>{control => {
+    const describedBy = [countId, control['aria-describedby']].filter(Boolean).join(' ') || undefined;
+    const props = { ...control, 'aria-describedby': describedBy, 'aria-invalid': control['aria-invalid'] ?? (over || undefined), value, disabled, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
+    return <>
+      {multiline ? <Textarea {...props} /> : <Input inputSize="toolbar" {...props} />}
+      {footerAction && <div className="flex flex-wrap items-center gap-2 break-keep text-xs">{count}{footerAction}</div>}
+    </>;
   }}</FormField>;
 }
 /** The submit-time error of one text field: blank when required, or over its limit. */
@@ -142,10 +147,10 @@ export function CommentComposer({ controller, slotKey, action, input, label, dis
   });
   const submit = handleSubmit({ body });
   return <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2" aria-label={label} onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
-    <TextField id={id} label={label} value={body} limit={ISSUE_LIMITS.comment} required disabled={locked} error={errors.body} onChange={value => { controller.edit(slotKey, 'body', value); clearError('body'); }} />
+    <TextField id={id} label={label} value={body} limit={ISSUE_LIMITS.comment} required disabled={locked} error={errors.body} onChange={value => { controller.edit(slotKey, 'body', value); clearError('body'); }}
+      footerAction={<Button type="submit" variant="primary" size="toolbar" className="ml-auto" disabled={locked}>{pending ? tx(formText.saving) : tx(discussionText.postComment)}</Button>} />
     <WriteFeedback controller={controller} slotKey={slotKey} />
     {result?.outcome === 'ok' ? <p role="status" className="text-xs text-text-secondary">{tx(discussionText.commentPosted)}</p> : null}
-    <div className="flex justify-end"><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? tx(formText.saving) : tx(discussionText.postComment)}</Button></div>
   </form>;
 }
 
@@ -296,10 +301,12 @@ export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue
   // The candidate list stays outside the form: its «더 보기» and retry buttons must never submit a link.
   return <Section title={tx(discussionText.linkSectionTitle)}><CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label={tx(discussionText.linkListLabel)} empty={tx(discussionText.noLinkCandidates)} render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{tx(discussionText.candidateMeta(row.firstRoundId === round.id, row.occurrenceCount, row.roundCount))}</span></span></Button>} />
     <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={e => { e.preventDefault(); link(); }}>
-    {refs.length ? <label htmlFor={`link-evidence-${rule.id}`} className="flex items-center gap-2 text-xs"><Checkbox id={`link-evidence-${rule.id}`} checked={withEvidence} disabled={locked} onCheckedChange={value => controller.edit(key, 'evidence', String(value === true))} />{tx(discussionText.linkWithEvidence(refs.length))}</label> : <p className="text-xs text-text-secondary">{tx(discussionText.linkWithoutEvidence)}</p>}
+    <div className="flex flex-wrap items-center gap-2">
+      {refs.length ? <label htmlFor={`link-evidence-${rule.id}`} className="flex items-center gap-2 text-xs"><Checkbox id={`link-evidence-${rule.id}`} checked={withEvidence} disabled={locked} onCheckedChange={value => controller.edit(key, 'evidence', String(value === true))} />{tx(discussionText.linkWithEvidence(refs.length))}</label> : <p className="text-xs text-text-secondary">{tx(discussionText.linkWithoutEvidence)}</p>}
+      <Button type="submit" variant="secondary" size="toolbar" className="ml-auto" disabled={locked || !issueId}>{pending ? tx(discussionText.linking) : tx(discussionText.linkRuleResult)}</Button>
+    </div>
     <WriteFeedback controller={controller} slotKey={key} />
     <WriteFeedback controller={controller} slotKey={evidenceKey} />
     {linked ? <div role="status" className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(linked.added ? discussionText.linkedAdded : discussionText.linkedExisting)}{linked.count !== null ? tx(discussionText.linkedEvidenceCount(linked.count)) : ''}</span><Button type="button" variant="link" size="toolbar" onClick={() => onOpenIssue(linked.issueId)}>{tx(discussionText.openItem)}</Button></div> : null}
-    <div className="flex justify-end"><Button type="submit" variant="secondary" size="toolbar" disabled={locked || !issueId}>{pending ? tx(discussionText.linking) : tx(discussionText.linkRuleResult)}</Button></div>
   </form></Section>;
 }

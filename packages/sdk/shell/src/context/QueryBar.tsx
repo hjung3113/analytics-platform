@@ -2,7 +2,7 @@ import { ConditionPresetSelector } from './ConditionPresetSelector';
 import { TargetPicker, TARGET_KEYS, type TargetPickerRequest } from './TargetPicker';
 import { useCustomGroupOptions } from './customGroupOptions';
 import { createPortal } from 'react-dom';
-import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
 import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQueryDraft } from '@ap/kernel';
@@ -63,6 +63,26 @@ function useStableSlot(slot: ReactNode, restoreFocus: boolean) {
   return { adopt, portal: host && slot ? createPortal(slot, host) : null, present: host !== null };
 }
 
+function PinTooltip({ label, children, onEscapeKeyDown }: {
+  label: string;
+  children: ReactElement;
+  onEscapeKeyDown: (event: globalThis.KeyboardEvent) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // Hover uses the native title so it cannot take Escape from another popover.
+  return <TooltipProvider delayDuration={0}>
+    <Tooltip open={open} disableHoverableContent>
+      <TooltipTrigger asChild title={label} aria-describedby={undefined}
+        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
+        onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
+      <TooltipContent portal onEscapeKeyDown={event => {
+        onEscapeKeyDown(event);
+        setOpen(false);
+      }}>{label}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>;
+}
+
 function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
   const builtInView = isValidElement(viewSlot) && viewSlot.type === SavedViewControl;
   const builtInHistory = isValidElement(historySlot) && historySlot.type === QueryHistoryControl;
@@ -109,6 +129,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const queryOpener = useRef<HTMLButtonElement | null>(null);
   const interactedOutside = useRef(false);
   const pinTrigger = useRef<HTMLButtonElement>(null);
+  const actionsRow = useRef<HTMLDivElement>(null);
   const [seenApply, setSeenApply] = useState(query.appliedRevision);
   if (query.appliedRevision !== seenApply) {
     setSeenApply(query.appliedRevision);
@@ -154,8 +175,10 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     ? <AccessRequestEntry slot={accessRequest} size="field" label={t('accessRequestField', { name })} target={scopeRequestTarget(roomScope.id, roomNames, scope.grantedRooms)} />
     : null;
   const focusEditor = useCallback((to: 'first' | 'period') => {
-    const selector = to === 'period' ? 'input[type="date"]:enabled' : 'button:enabled, input:enabled';
-    const target = editor.current?.querySelector<HTMLElement>(selector) ?? (workspace ? pinTrigger.current : null);
+    const selector = to === 'period' ? 'input[type="date"]:enabled' : 'button:enabled:not([data-query-editor-pin]), input:enabled';
+    const field = editor.current?.querySelector<HTMLElement>(selector);
+    const action = to === 'first' && workspace ? actionsRow.current?.querySelector<HTMLElement>(selector) : null;
+    const target = field ?? action ?? (workspace ? pinTrigger.current : null);
     target?.focus({ preventScroll: true });
   }, [workspace]);
   useLayoutEffect(() => {
@@ -294,13 +317,39 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     </TooltipTrigger>{extension?.applyHint !== undefined && <TooltipContent>{extension.applyHint}</TooltipContent>}</Tooltip></TooltipProvider>
     {extension?.applyHint !== undefined && <span id={`${reasonId}-apply-hint`} className="sr-only">{extension.applyHint}</span>}
   </>;
-  const actions = <div role="group" aria-label={m('queryActionsLabel')} className={board ? 'flex shrink-0 items-center gap-2' : 'flex flex-wrap items-center gap-2'}>
+  const switcher = cap.condition === 'apply' ? conditionPreset : null;
+  const hasTargets = TARGET_KEYS.some(key => cap[key] === 'apply');
+  const hasFields = cap.time === 'apply' || hasTargets || !!switcher;
+  const draftPreset = summaryPreset(switcher, 'draft');
+  const activePreset = switcher?.presets.find(item => item.id === switcher.activeId);
+  const outside = draftPreset ? presetOutsideAxes(g, draftPreset) : [];
+  const presetName = activePreset ? activePreset.label[lang] : '';
+  const carried = querySummaryItems(g, summaryOptions).filter(item => item.key !== 'membershipBasis' && (['lot', 'ppid', 'recipe', 'metric'].includes(item.contextKey) || cap[item.contextKey] !== 'apply' || (item.key.startsWith('condition:') && outside.includes(item.key.slice('condition:'.length)))));
+  const pinLabel = pinText[pinned ? 'unpin' : 'pin'];
+  const editorPin = workspace && <PinTooltip label={pinLabel} onEscapeKeyDown={event => {
+    // Pressing Escape on the pin itself still closes the editor.
+    const surface = inlineEditor.current ?? pinTrigger.current?.closest('[role="dialog"]');
+    if (event.defaultPrevented || !(event.target instanceof Node) || !surface?.contains(event.target)) return;
+    event.preventDefault();
+    toggle(false);
+  }}>
+    <Button ref={pinTrigger} data-query-editor-pin type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label={pinLabel} onClick={event => {
+      // The movable host restores its focused control after adoption. Move off the pin before unpinning.
+      if (pinned && document.activeElement === event.currentTarget) focusEditor('first');
+      focusPin.current = !pinned;
+      setWorkspaceSurface(pinned ? 'popover' : 'pinned');
+    }}>
+      {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
+    </Button>
+  </PinTooltip>;
+  const actions = <div ref={actionsRow} role="group" aria-label={m('queryActionsLabel')} className={board ? 'flex shrink-0 items-center gap-2' : 'flex flex-wrap items-center gap-2'}>
     {draftStatus}
     <Button type="button" variant="ghost" size="toolbar" disabled={pendingDefault} onClick={revertDraft}>{m('queryRevertDraft')}</Button>
     <Button type="button" variant="ghost" size="toolbar" disabled={pendingDefault} onClick={resetDraft}>{t('resetContext')}</Button>
     {stableHistory.present && <span ref={stableHistory.adopt} className="contents" />}
     {stableView.present && <span ref={stableView.adopt} className="contents" />}
     {applyAction}
+    {!hasFields && carried.length === 0 && editorPin}
   </div>;
   const foldedActions = <div role="group" aria-label={m('queryActionsLabel')} className="flex shrink-0 items-center gap-2">
     {(!workspace || !expanded) && draftStatus}
@@ -333,31 +382,29 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       write({ condition: Object.keys(next).length ? next : null });
     } else write(fields[key]);
   };
-  const switcher = cap.condition === 'apply' ? conditionPreset : null;
-  const draftPreset = summaryPreset(switcher, 'draft');
-  const activePreset = switcher?.presets.find(item => item.id === switcher.activeId);
-  const outside = draftPreset ? presetOutsideAxes(g, draftPreset) : [];
-  const presetName = activePreset ? activePreset.label[lang] : '';
-  const carried = querySummaryItems(g, summaryOptions).filter(item => item.key !== 'membershipBasis' && (['lot', 'ppid', 'recipe', 'metric'].includes(item.contextKey) || cap[item.contextKey] !== 'apply' || (item.key.startsWith('condition:') && outside.includes(item.key.slice('condition:'.length)))));
-  const content = <div ref={editor} id={workspace ? undefined : `${id}-editor`} className={`grid min-w-0 gap-3 ${workspace ? 'pb-2' : `${inset} pb-2`}`}
+  const content = <div ref={editor} id={workspace ? undefined : `${id}-editor`} className={cn('grid min-w-0 gap-3', (!workspace || hasFields || carried.length > 0) && 'pb-2', !workspace && inset)}
     onKeyDown={!workspace ? closeInlineOnEscape : undefined}>
-    <div role="group" aria-label={m('queryPeriodAndScope')} className="flex min-w-0 flex-wrap items-start gap-3">
-      {cap.time === 'apply' && <div role="group" aria-label={t('period')} className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-xs text-text-secondary">
-        <span>{t('period')}</span>
-        <span className="sr-only">{formatPeriod(g.from, g.to, lang)}</span>
-        <PeriodFields dates={dates} onChange={editPeriod} disabled={pendingDefault} invalid={invalid('time') || periodInputInvalid} reasonId={reasonId} />
-      </div>}
-      {TARGET_KEYS.some(key => cap[key] === 'apply') && <div className="grid min-w-0 gap-1">
-        <TargetPicker compact openRequest={targetRequest} onRequestHandled={clearTargetRequest} disabled={pendingDefault} global={g} cap={cap} onChange={write} presetAxes={activePreset?.axes} invalid={TARGET_KEYS.some(invalid) || (targetRequired && invalid('required.anyContext')) || groups.blocked.length > 0} reasonId={reasonId} groups={groups} />
-        {cap.roomNames === 'apply' && roomRequest(g.roomNames, t('roomNames'))}
-      </div>}
-      {switcher && <ConditionPresetSelector preset={switcher} global={g} disabled={pendingDefault} />}
-    </div>
+    {hasFields && <div role="group" aria-label={m('queryPeriodAndScope')} className={cn('min-w-0', workspace && 'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2')}>
+      <div className="flex min-w-0 flex-wrap items-start gap-3">
+        {cap.time === 'apply' && <div role="group" aria-label={t('period')} className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-xs text-text-secondary">
+          <span>{t('period')}</span>
+          <span className="sr-only">{formatPeriod(g.from, g.to, lang)}</span>
+          <PeriodFields dates={dates} onChange={editPeriod} disabled={pendingDefault} invalid={invalid('time') || periodInputInvalid} reasonId={reasonId} />
+        </div>}
+        {hasTargets && <div className="grid min-w-0 gap-1">
+          <TargetPicker compact openRequest={targetRequest} onRequestHandled={clearTargetRequest} disabled={pendingDefault} global={g} cap={cap} onChange={write} presetAxes={activePreset?.axes} invalid={TARGET_KEYS.some(invalid) || (targetRequired && invalid('required.anyContext')) || groups.blocked.length > 0} reasonId={reasonId} groups={groups} />
+          {cap.roomNames === 'apply' && roomRequest(g.roomNames, t('roomNames'))}
+        </div>}
+        {switcher && <ConditionPresetSelector preset={switcher} global={g} disabled={pendingDefault} />}
+      </div>
+      {editorPin}
+    </div>}
     {carried.length > 0 && <div role="group" aria-label={m('queryCarriedConditions')} className="flex flex-wrap gap-2 text-xs">
       {carried.map(item => <span key={item.key} className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-md border border-border-subtle p-2 [overflow-wrap:anywhere]">
         {item.label} {item.value} · {item.key.startsWith('condition:') && outside.includes(item.key.slice('condition:'.length)) ? m('queryNotAppliedInPreset', { name: presetName }) : item.capability === 'unsupported' ? t('notUsed') : item.capability === 'reference' ? t('referenceOnly') : t('applied')}
         <Button type="button" variant="ghost" size="toolbar" disabled={pendingDefault} aria-label={`${t('clear')} ${item.label}`} onClick={() => remove(item.key)}>×</Button>
       </span>)}
+      {!hasFields && editorPin}
     </div>}
     {board && <><p className="text-xs [overflow-wrap:anywhere]">{m('queryEditingConditions')} · {summary}</p><p className="text-xs [overflow-wrap:anywhere]">{m('queryAppliedConditions')} · {applied}</p>{actions}{issues}<Button type="button" variant="ghost" size="toolbar" onClick={() => toggle(false)}>{t('close')}</Button></>}
   </div>;
@@ -390,7 +437,6 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       : queryChips;
     const region = label?.region ?? m('queryConditionsTitle');
     const editorId = `${id}-editor`;
-    const pinLabel = pinText[pinned ? 'unpin' : 'pin'];
     const popoverOpen = expanded && !inline;
     const toggleFrom = (opener: HTMLButtonElement) => {
       queryOpener.current = opener;
@@ -398,14 +444,6 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       toggle(!expanded);
     };
     const editorBody = <>
-      <div className="mb-2 flex justify-end">
-        <Button ref={pinTrigger} type="button" variant="ghost" size="toolbar" title={pinLabel} onClick={() => {
-          focusPin.current = !pinned;
-          setWorkspaceSurface(pinned ? 'popover' : 'pinned');
-        }}>
-          {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}{pinLabel}
-        </Button>
-      </div>
       <div ref={adoptEditor} className="contents" />
       {issues}
       {actions}
@@ -434,7 +472,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto"
             onOpenAutoFocus={event => {
               event.preventDefault();
-              if (!editor.current?.contains(document.activeElement)) focusEditor(focusOnOpen.current ?? 'first');
+              if (document.activeElement === pinTrigger.current || !editor.current?.contains(document.activeElement)) focusEditor(focusOnOpen.current ?? 'first');
               focusOnOpen.current = null;
             }}
             onInteractOutside={event => {
