@@ -34,6 +34,42 @@ States (#1808 H3, #3763a): `state` is the last transition's `toState`, or `repor
 
 Target/filter ids are UUIDs. Unknown keys, invalid values or cursors return `outcome: error`. Pages default to 50, maximum 100. Instance-scoped authenticated cursors expire after 30 minutes and bind workspace, actor, filters/target and limit. Issue lists sort visible activity/id descending; comments, corrections and occurrences sort timestamp/id ascending. The first-page timestamp cutoff excludes later inserts but is not a cross-request MVCC snapshot. Every page reevaluates current ACL before counts/activity. Detail's cursor pages only its occurrences. Reads write no audit.
 
+### Merged validation issue activity (#3763b)
+
+`logLifecycle.validationIssueActivity` requires a human session with `platform:view`. The strict params are
+`issueId` (UUID), `categories?`, `cursor?`, and `limit?` (integer, default 50, range 1–100). The response data is
+`{ rows, olderCursor? }` for a visible issue or `null` if the issue is missing or hidden. Each page projects
+the issue, linked Rounds and transition citations under a single final visibility check.
+
+The first page selects the newest `limit` entries. Each page returns its rows in ascending `(createdAt, id, kind rank)`
+order, with the timestamp exposed as `at`. Equal timestamps and IDs sort by comment, transition, correction,
+occurrence, then attachment. Pass `olderCursor` as `cursor` to fetch the preceding page. The first-page
+timestamp cutoff excludes newer writes from the walk. Authenticated cursors expire after 30 minutes and bind the
+workspace, actor, issue, limit and sorted category filter. A rejected cursor returns `outcome: error` with
+`message: cursor_invalid`.
+
+Omit `categories` for all activity or supply a non-empty list of distinct categories:
+
+| Category | Entry kinds |
+| --- | --- |
+| `comment` | `comment` |
+| `history` | `transition`, `correction`, `occurrence` |
+| `attachment` | `attachment` (reserved, returns an empty page when selected alone) |
+
+All entries contain `kind`, `id`, `at` and `actorId`.
+
+| Kind | Additional fields |
+| --- | --- |
+| `comment` | `body`, `bodyRichContent` (rich document or null), `correctsCommentId` (nullable), `references: RowReference[]` |
+| `transition` | `from`, `to`, `reason`, `assigneeActorId`, `basisCommentId`, `occurrenceId`, `duplicateOfIssueId` (all except `from` and `to` are nullable). Hidden citations are null. Basis comments inherit the issue's visibility. |
+| `correction` | `field`, `body`, `correctsEventId` (nullable) |
+| `occurrence` | `roundId`, `attemptId` (nullable), `ruleResultId` (nullable), `evidenceCount` at the cutoff. Occurrences from hidden Rounds are omitted. |
+| `attachment` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached` or `deleted`) |
+
+Attachment entries and row references are reserved shapes. This read currently emits no attachment entries and always
+returns `references: []` on comments. `RowReference` contains `attachmentId`, `sha256`, `sheet` (string or null),
+`rowFrom`, `rowTo` and `delimiter` (string or null).
+
 ### Actions
 
 `POST /api/v1/menu-action`, prefix `logLifecycle.`, concurrency `none` (`version` for `validationIssueChangeState`); every write requires the existing session/CSRF checks and an `idempotencyKey` UUID:
