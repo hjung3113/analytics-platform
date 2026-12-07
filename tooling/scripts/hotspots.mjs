@@ -15,6 +15,10 @@
 //     second newest `v*` tag, so the list holds rules uncited for two releases; rules added after <date> are not judged yet.
 //     Nothing is deleted: the lead adds rules from the first list and prunes from the second.
 //
+// Limit: the walk keeps one name map for all branches, so in a merge whose discarded side deleted and re-added a file under a
+// name the kept side still uses, the kept file loses its older fixes. The 268 hotspots of the first run had no such case; a
+// per-parent walk would cost more than the error it removes.
+//
 // Fix commit: a subject `fix…:`/`revert…:` (any scope, `!` allowed) or git's `Revert "…"`. Source file: the quality report's
 // isSourceFile (tests, fixtures, stories, generated and declaration files excluded), plus CSS under the same exclusions.
 import { execFileSync } from 'node:child_process';
@@ -41,15 +45,17 @@ export function isHotspotCandidate(file) {
   return isSourceFile(file) || (file.endsWith('.css') && isSourceFile(`${file.slice(0, -4)}.ts`));
 }
 
-/** `git log --name-status -M --format=<RS>%s` output, newest first, as [{ subject, changes: [{ status, path, from? }] }]. */
+/** `git log --name-status -M --format=<RS>%cI<TAB>%s` output, newest first, as [{ date, subject, changes: [{ status, path, from? }] }]. */
 export function parseLog(text) {
   return text.split(RECORD).filter((block) => block.trim()).map((block) => {
-    const [subject, ...lines] = block.split('\n');
+    const [head, ...lines] = block.split('\n');
+    const tab = head.indexOf('\t');
+    const [date, subject] = [head.slice(0, tab), head.slice(tab + 1)];
     const changes = lines.filter(Boolean).map((line) => {
       const [status, a, b] = line.split('\t');
       return b === undefined ? { status, path: a } : { status, path: b, from: a };
     });
-    return { subject, changes };
+    return { date, subject, changes };
   });
 }
 
@@ -58,20 +64,21 @@ export function parseLog(text) {
  * file of the newest tree that name meant at the commit being read: a rename hands the old name to the renamed file, and an
  * add (or a rename's destination) ends the name's history, so fixes to an older file that once had the same name never count
  * for the new one. Only files for which keep(path) holds are returned, those with at least minFixes fixes, sorted by count
- * (then path), each with the subjects of its `titles` most recent fix commits.
+ * (then path), each with the subjects of its `titles` most recent fix commits by commit date (the walk order of two merged
+ * branches is not date order). With `until`, a commit dated after it still moves names but is not counted.
  */
-export function tally(commits, { keep, minFixes = MIN_FIXES, titles = RECENT_TITLES }) {
+export function tally(commits, { keep, minFixes = MIN_FIXES, titles = RECENT_TITLES, until = null }) {
+  const last = until === null ? Infinity : Date.parse(until);
   const meant = new Map(); // path name at the commit being read -> file in the newest tree, or null for a file no longer there
   const fileOf = (name) => (meant.has(name) ? meant.get(name) : name);
   const counts = new Map();
-  for (const { subject, changes } of commits) {
+  for (const { date, subject, changes } of commits) {
     const files = changes.map((change) => fileOf(change.path));
-    if (isFixSubject(subject)) {
+    if (isFixSubject(subject) && !(Date.parse(date) > last)) {
       for (const file of new Set(files.filter((file) => file !== null))) {
-        const entry = counts.get(file) ?? { fixes: 0, titles: [] };
-        entry.fixes += 1;
-        if (entry.titles.length < titles) entry.titles.push(subject);
-        counts.set(file, entry);
+        const fixes = counts.get(file) ?? [];
+        fixes.push({ at: date === undefined ? NaN : Date.parse(date), order: fixes.length, subject });
+        counts.set(file, fixes);
       }
     }
     // Before this commit: every added or rename-destination name meant another file, and every renamed source meant the file
@@ -79,7 +86,9 @@ export function tally(commits, { keep, minFixes = MIN_FIXES, titles = RECENT_TIT
     changes.forEach((change) => { if (change.status.startsWith('A') || change.from) meant.set(change.path, null); });
     changes.forEach((change, i) => { if (change.from) meant.set(change.from, files[i]); });
   }
-  return [...counts].filter(([file, entry]) => entry.fixes >= minFixes && keep(file))
+  const newest = (x, y) => (y.at > x.at ? 1 : y.at < x.at ? -1 : x.order - y.order); // undated: walk order
+  return [...counts].filter(([file, fixes]) => fixes.length >= minFixes && keep(file))
+    .map(([file, fixes]) => [file, { fixes: fixes.length, titles: fixes.sort(newest).slice(0, titles).map((fix) => fix.subject) }])
     .sort(([a, x], [b, y]) => y.fixes - x.fixes || (a < b ? -1 : 1));
 }
 
@@ -129,10 +138,11 @@ function write({ ref, days, out }) {
   const sha = git(['rev-parse', '--verify', `${ref}^{commit}`]).trim();
   const until = git(['log', '-1', '--format=%cI', sha]).trim();
   const since = new Date(Date.parse(until) - days * 86_400_000).toISOString();
-  // --topo-order: children before parents, which the rename walk needs; --since-as-filter: no early stop on a skewed date.
-  const log = git(['log', sha, '--topo-order', `--since-as-filter=${since}`, `--until=${until}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%s`]);
+  // --topo-order: children before parents, which the rename walk needs; --since-as-filter: no early stop on a skewed date. No
+  // --until: a later-dated rename still has to carry older fixes to today's name, so tally() leaves it out of the counts only.
+  const log = git(['log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`]);
   const tracked = new Set(git(['ls-tree', '-r', '--name-only', sha]).split('\n').filter(Boolean));
-  const files = tally(parseLog(log), { keep: (file) => tracked.has(file) && isHotspotCandidate(file) });
+  const files = tally(parseLog(log), { keep: (file) => tracked.has(file) && isHotspotCandidate(file), until });
   writeFileSync(path.resolve(ROOT, out), render({ ref: sha, until: until.slice(0, 10), days, minFixes: MIN_FIXES, files }));
   console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${until.slice(0, 10)} -> ${out}`);
 }

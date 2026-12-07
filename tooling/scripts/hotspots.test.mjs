@@ -26,10 +26,10 @@ test('isHotspotCandidate keeps source and CSS, drops tests, fixtures, docs and d
 });
 
 test('parseLog reads subjects and name-status lines, renames as from -> path', () => {
-  const commits = parseLog(`${RS}fix: b\n\nM\ta.ts\nR087\told.ts\tnew.ts\n${RS}feat: c\n\nA\tc.ts\n`);
+  const commits = parseLog(`${RS}2026-12-08T01:00:00+09:00\tfix: b\tc\n\nM\ta.ts\nR087\told.ts\tnew.ts\n${RS}2026-12-07T00:00:00Z\tfeat: c\n\nA\tc.ts\n`);
   assert.deepEqual(commits, [
-    { subject: 'fix: b', changes: [{ status: 'M', path: 'a.ts' }, { status: 'R087', path: 'new.ts', from: 'old.ts' }] },
-    { subject: 'feat: c', changes: [{ status: 'A', path: 'c.ts' }] },
+    { date: '2026-12-08T01:00:00+09:00', subject: 'fix: b\tc', changes: [{ status: 'M', path: 'a.ts' }, { status: 'R087', path: 'new.ts', from: 'old.ts' }] },
+    { date: '2026-12-07T00:00:00Z', subject: 'feat: c', changes: [{ status: 'A', path: 'c.ts' }] },
   ]);
 });
 
@@ -87,8 +87,22 @@ test('tally defaults: a hotspot needs MIN_FIXES (4) fixes and keeps RECENT_TITLE
   assert.equal(RECENT_TITLES, 5);
   const commits = (n) => Array.from({ length: n }, (_, i) => fixOn(n - i, 'M', 'a.ts'));
   assert.deepEqual(tally(commits(3), { keep: () => true }), [], 'three fixes are below the floor');
+  assert.equal(tally(commits(4), { keep: () => true })[0][1].fixes, 4, 'four fixes are a hotspot');
   const [[, entry]] = tally(commits(7), { keep: () => true });
   assert.deepEqual(entry, { fixes: 7, titles: ['fix: 7', 'fix: 6', 'fix: 5', 'fix: 4', 'fix: 3'] });
+});
+
+test('tally picks the newest titles by commit date, not walk order, and leaves later-dated commits out of the counts', () => {
+  const at = (n, day, status = 'M', file = 'a.ts', from) => ({ date: `2026-11-${day}T00:00:00Z`, ...fixOn(n, status, file, from) });
+  // Topological order can list an older commit of one branch before a newer one of the other.
+  const commits = [at(1, '01'), at(5, '20'), at(2, '02'), at(4, '10'), at(3, '03'), at(6, '25')];
+  assert.deepEqual(tally(commits, { keep: () => true, minFixes: 1, titles: 3 })[0][1].titles, ['fix: 6', 'fix: 5', 'fix: 4']);
+  const skewed = [
+    { date: '2026-12-09T00:00:00Z', subject: 'fix: late', changes: [{ status: 'R100', path: 'b.ts', from: 'a.ts' }] },
+    at(2, '02'), at(1, '01'),
+  ];
+  assert.deepEqual(tally(skewed, { keep: () => true, minFixes: 1, until: '2026-12-08T00:00:00Z' }),
+    [['b.ts', { fixes: 2, titles: ['fix: 2', 'fix: 1'] }]], 'a rename dated after until still carries the fixes, uncounted itself');
 });
 
 test('reportFiles finds report files in nested folders and refuses a folder it cannot read', () => {
