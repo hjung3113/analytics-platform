@@ -1,7 +1,7 @@
 /** Mock server half of the waferRuns endpoints (@ap/menu-wafer-runs). The app composition root registers this list via
  * '@ap/menu-wafer-runs/mock' → createMockAdapter({ endpoints, registry }); pages never import this module.
  * Deterministic synthetic data built from the ranges in the spec (docs/wafer-run-count.md Q5): no real IDs or values. */
-import { periodHours, type ApiResponse } from '@ap/contracts';
+import { periodHours } from '@ap/contracts';
 import { MockRequestError, defineMockEndpoint, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
 import { WAFER_RUNS_MAX_ROWS, waferRuns, type EquipmentRunRow, type ModuleRunRow } from '../endpoints';
 
@@ -68,7 +68,7 @@ const hoursOf = (context: { from: string | null; to: string | null }): number =>
 
 type RunRows = { rows: readonly { runs: EquipmentRunRow['runs'] }[] };
 
-function responseMetadata(kinds: typeof waferRuns.equipment.kinds, { rows }: RunRows): Pick<ApiResponse<RunRows>, 'trust' | 'assessments'> {
+function responseMetadata({ rows }: RunRows) {
   return {
     trust: {
       updatedAt: new Date().toISOString(), // The synthetic result was generated for this request.
@@ -77,7 +77,6 @@ function responseMetadata(kinds: typeof waferRuns.equipment.kinds, { rows }: Run
       provisional: false,
       source: 'synthetic.wafer_runs',
     },
-    assessments: kinds.map(kind => ({ kind, state: 'unknown', reason: 'source_unavailable' })),
   };
 }
 
@@ -85,7 +84,7 @@ export const waferRunsMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(waferRuns.equipment, {
     handle: ({ equipment, context }) => ({ rows: equipmentRows([...new Set(equipment.map(item => item.equipmentId))], hoursOf(context)) }),
     isEmpty: data => data.rows.length === 0,
-    responseMetadata: data => responseMetadata(waferRuns.equipment.kinds, data),
+    responseMetadata,
   }),
   defineMockEndpoint(waferRuns.modules, {
     handle: ({ equipment, context, params }) => {
@@ -94,7 +93,7 @@ export const waferRunsMock: readonly AnyMockEndpoint[] = [
       return { equipmentId: id, found: true, rows: moduleRows(id, hoursOf(context)) };
     },
     validate: ({ params }) => typeof params.drillEquipment === 'string' && params.drillEquipment.trim() !== '' ? null : 'drillEquipment must be a non-empty string',
-    responseMetadata: data => responseMetadata(waferRuns.modules.kinds, data),
+    responseMetadata,
   }),
 ];
 

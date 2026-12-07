@@ -1,6 +1,6 @@
 import { emptyGlobal, projectContext } from '@ap/contracts';
 import type { ApiResponse, EndpointSpec, GlobalContext } from '@ap/contracts';
-import { nextCorrelation, requiredContextProblem, serve } from '../server';
+import { nextCorrelation, requiredContextProblem, serve, type MockResponseMetadata } from '../server';
 import { contextShapeError } from '../access/context-validation';
 import type { Equipment, RoleId } from '../world';
 
@@ -16,8 +16,8 @@ export type MockEndpoint<P, T> = {
   isEmpty?: (data: T) => boolean;
   /** Overrides period-based Data Trust for non-empty, well-formed mart responses. */
   provisional?: (input: { data: T; params: P; context: GlobalContext }) => boolean;
-  /** Supplies Trust and every declared assessment for a well-formed mart result, including an empty result. */
-  responseMetadata?: (data: T) => Pick<ApiResponse<T>, 'trust' | 'assessments'>;
+  /** Supplies Trust and optional assessment evidence for a well-formed mart result, including an empty result. */
+  responseMetadata?: (data: T) => MockResponseMetadata;
   /** Caps submitted fixed equipment and any fixed selection proposed by time-domain recovery. */
   maxFixedEquipment?: number;
   /** Trust source shown in Data Trust; defaults like serve(). */

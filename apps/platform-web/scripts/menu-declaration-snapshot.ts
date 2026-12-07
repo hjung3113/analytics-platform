@@ -5,7 +5,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';
+import { collectDeclarations, menuDeclarationSnapshotPlugin } from '@ap/contracts/build';
 import { runnerImport } from 'vite';
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -22,13 +22,29 @@ export function declarationModules(root = REPO_ROOT): string[] {
 const sdkVersion = (): string =>
   (JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve('@ap/contracts')), 'utf8')) as { version: string }).version;
 
+async function loadModule<T extends Record<string, unknown>>(path: string): Promise<T> {
+  return (await runnerImport<T>(path, { configFile: false, root: APP_ROOT, logLevel: 'error', resolve: { alias: { '@': FEATURE_SRC } } })).module;
+}
+
 export function menuDeclarationSnapshot() {
+  const registry = `${APP_ROOT}src/menus.ts`;
+  let mockOnlyMenuIds: ReadonlySet<string>;
   return menuDeclarationSnapshotPlugin({
-    registry: `${APP_ROOT}src/menus.ts`,
+    registry,
     registryExport: 'realDeclarations',
-    // Wafer run count is backed only by the mock adapter.
-    declarationModules: declarationModules().filter(path => path !== `${REPO_ROOT}menus/mars/wafer-runs/src/endpoints.ts`),
+    declarationModules: declarationModules(),
     sdkVersion: sdkVersion(),
-    load: async (path) => (await runnerImport<Record<string, unknown>>(path, { configFile: false, root: APP_ROOT, logLevel: 'error', resolve: { alias: { '@': FEATURE_SRC } } })).module,
+    load: async (path) => {
+      // The snapshot plugin loads the Registry before the declaration modules on each build.
+      if (path === registry) {
+        const module = await loadModule<typeof import('../src/menus')>(path);
+        mockOnlyMenuIds = module.mockOnlyMenuIds;
+        return module;
+      }
+      const { endpoints, actions } = collectDeclarations([await loadModule(path)]);
+      const real = [...endpoints, ...actions].filter(spec => !mockOnlyMenuIds.has(spec.menuId));
+      // Index keys preserve distinct declarations that share an id so the emitter still rejects duplicates.
+      return Object.fromEntries(real.entries());
+    },
   });
 }

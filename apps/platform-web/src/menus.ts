@@ -11,6 +11,7 @@ import type { CreateRegistryInput } from '@ap/app-host';
 import { carrySetId, groupId, menuPermission, spaceId, type CarrySetDef, type SpaceDef } from '@ap/contracts';
 import { createRegistry, type GroupDef, type MenuEntry, type RetiredMenu } from '@ap/kernel';
 import { createHomeComponent, type HomeLauncherGroup, type HomeLauncherSpaceNames } from '@ap/menu-home/launcher';
+import type { CreateAssembly } from '#platform-assembly';
 // <gen:menu-imports>
 import { manifests as home } from '@ap/menu-home';
 import { manifests as myActivity } from '@ap/menu-my-activity';
@@ -203,13 +204,18 @@ export const mockOnlyDeclarations = {
   groups: GROUPS.filter(group => MOCK_ONLY_GROUPS.has(group.id)),
   menus: declarations.menus.filter(menu => MOCK_ONLY_GROUPS.has(menu.group)),
 };
+export const mockOnlyMenuIds: ReadonlySet<string> = new Set(mockOnlyDeclarations.menus.map(menu => menu.id));
 
 /** Default Host declarations and the input to the real-server declaration snapshot. */
 export const realDeclarations: CreateRegistryInput = {
   ...declarations,
   groups: GROUPS.filter(group => !MOCK_ONLY_GROUPS.has(group.id)),
-  menus: declarations.menus.filter(menu => !MOCK_ONLY_GROUPS.has(menu.group)),
+  menus: declarations.menus.filter(menu => !mockOnlyMenuIds.has(menu.id)),
 };
+
+export function startupDeclarations(assembly: Pick<CreateAssembly, 'configureDeclarations'>): CreateRegistryInput {
+  return assembly.configureDeclarations?.(realDeclarations) ?? realDeclarations;
+}
 
 /** Full Registry for tests and mock consumers that build outside the Host. */
 export const registry = createRegistry(declarations);

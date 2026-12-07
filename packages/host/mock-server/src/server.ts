@@ -181,7 +181,13 @@ export type ServeOptions<T> = {
   /** @internal Menu-owned Data Trust verdict, after successful non-empty computation. */
   provisionalOf?: (data: T) => boolean;
   /** @internal Menu-owned metadata for the returned result. */
-  responseMetadata?: (data: T) => Pick<ApiResponse<T>, 'trust' | 'assessments'>;
+  responseMetadata?: (data: T) => MockResponseMetadata;
+};
+
+export type MockResponseMetadata = {
+  trust: Trust | null;
+  /** First evidence for a declared kind wins. Missing evidence yields an unknown assessment. */
+  assessments?: readonly Assessment[];
 };
 
 export type TimeDomainMergeResult =
@@ -380,13 +386,18 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
     || (s !== 'malformed' && o.isEmpty?.(data) === true);
   if (mart && o.responseMetadata) {
     const envelope = { correlationId, data, outcome: empty ? 'empty' : 'ok' } as const;
-    if (s === 'malformed') return { ...envelope, trust: null, assessments: (o.kinds ?? []).map(unknownAssessment) };
-    const metadata = o.responseMetadata(data);
-    if (s !== 'unknown_status') return { ...envelope, ...metadata };
+    const kinds = [...new Set(o.kinds)];
+    if (s === 'malformed') return { ...envelope, trust: null, assessments: kinds.map(unknownAssessment) };
+    const { trust, assessments: evidence } = o.responseMetadata(data);
+    if (s === 'unknown_status') return {
+      ...envelope,
+      trust: trust && { ...trust, coverage: null },
+      assessments: kinds.map(unknownAssessment),
+    };
     return {
       ...envelope,
-      trust: metadata.trust && { ...metadata.trust, coverage: null },
-      assessments: metadata.assessments.map(({ kind }) => unknownAssessment(kind)),
+      trust,
+      assessments: kinds.map(kind => evidence?.find(item => item.kind === kind) ?? unknownAssessment(kind)),
     };
   }
   const metricVersion = o.metricVersionOf ? o.metricVersionOf() : o.metricVersion;

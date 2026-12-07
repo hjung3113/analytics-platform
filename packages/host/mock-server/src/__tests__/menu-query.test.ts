@@ -1023,3 +1023,36 @@ it('uses endpoint response metadata only for a well-formed answer and masks unkn
   expect(await ask()).toMatchObject({ outcome: 'ok', trust: null });
   expect(responseMetadata).not.toHaveBeenCalled();
 });
+
+it('keeps the engine envelope when a metadata callback returns a wider response', async () => {
+  const spec = makeSpec('analytics.wide-metadata');
+  const data = { rows: [42] };
+  const widerResponse = {
+    outcome: 'error', data: null, correlationId: 'callback-id', message: 'callback message', trust: null, assessments: [],
+  };
+  const endpoint = defineMockEndpoint(spec, { handle: () => data, responseMetadata: () => widerResponse });
+  const result = await serveEndpoint(new Map([[spec.id, endpoint]]), request(spec.id), undefined, { latency: 0 });
+
+  expect(result.outcome).toBe('ok');
+  expect(result.data).toEqual(data);
+  expect(result.correlationId).toMatch(/^corr-/);
+  expect(result).not.toHaveProperty('message');
+});
+
+it.each(['normal', 'unknown_status'] as const)('uses each declared kind once with incomplete or duplicate evidence (%s)', async scenario => {
+  setScenario(scenario);
+  const spec = makeSpec('analytics.incomplete-evidence');
+  const coverage = { kind: 'coverage', state: 'clear', statusSource: 'synthetic', observedAt: '2026-09-25T00:00:00Z' } as const;
+  const assessments = [
+    coverage,
+    { ...coverage, statusSource: 'duplicate' },
+    { kind: 'processing_delay', state: 'unknown', reason: 'check_failed' } as const,
+  ];
+  const endpoint = defineMockEndpoint(spec, { handle: () => ({ rows: [42] }), responseMetadata: () => ({ trust: null, assessments }) });
+  const result = await serveEndpoint(new Map([[spec.id, endpoint]]), request(spec.id), undefined, { latency: 0 });
+
+  expect(result.assessments).toEqual([
+    { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+    scenario === 'normal' ? coverage : { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' },
+  ]);
+});

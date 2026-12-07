@@ -53,11 +53,28 @@ function sourceError(kind, value) {
 
 /** Drop HTML comments and fenced blocks, keeping line numbers (the template's guidance lives in comments). */
 function visibleLines(text) {
-  const lines = text.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, '')).split('\n');
-  let fenced = false;
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  let fence = null;
+  let inComment = false;
   return lines.map((line) => {
-    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; return ''; }
-    return fenced ? '' : line;
+    const marker = inComment ? null : /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence !== null) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && /^[ \t]*$/.test(marker[2])) fence = null;
+      return '';
+    }
+    if (marker && (marker[1][0] === '~' || !marker[2].includes('`'))) {
+      fence = marker[1];
+      return '';
+    }
+    if (!inComment && !line.includes('<!--')) return line;
+    return line.split(/(<!--|-->)/).map((part) => {
+      if (!inComment && part === '<!--') inComment = true;
+      else if (inComment && part === '-->') {
+        inComment = false;
+        return '';
+      }
+      return inComment ? '' : part;
+    }).join('');
   });
 }
 
@@ -412,6 +429,22 @@ function selfTest() {
     // A spec whose 메뉴 line lost its backticks must still be found and fail, not drop out of CI.
     writeFileSync(join(docs, 'y-menu.md'), spec().replace(/^메뉴: `x-menu`$/m, '메뉴: y-menu'));
     checks.push(['cli --all with a broken 메뉴 line', cli(['--all']) === 1, 'expected exit 1']);
+    writeFileSync(join(docs, 'y-menu.md'), spec().replace(/^메뉴: `x-menu`$/m, '메뉴: y-menu').replace(/\n/g, '\r\n'));
+    const crlf = spawnSync(process.execPath, [self, '--all'], { cwd: dir, encoding: 'utf8' });
+    const badSpec = join('menus', 'sys', 'grp', 'docs', 'y-menu.md');
+    const headerError = checkSpec(spec().replace(/^메뉴: `x-menu`$/m, '메뉴: y-menu')).errors[0];
+    checks.push(['cli --all reports a broken CRLF header alongside a valid LF spec',
+      crlf.status === 1 && crlf.stdout.includes(`${badSpec}:${headerError.line}: ${headerError.message}`), `exit ${crlf.status}\n${crlf.stdout}`]);
+
+    writeFileSync(join(docs, 'y-menu.md'), spec());
+    writeFileSync(join(docs, 'mixed-fences.md'), [
+      '# 메모', '', '~~~~markdown', '```', '메뉴: backtick example', '```', '~~~', '메뉴: short close', '~~~~',
+      '', '````markdown', '~~~', '메뉴: tilde example', '~~~', '```` trailing text', '메뉴: text after fence',
+      '```` <!-- literal comment -->', '메뉴: comment after fence', '`````', '',
+    ].join('\n'));
+    const mixedFences = findSpecs(dir);
+    checks.push(['cli --all ignores malformed examples inside mixed fences',
+      mixedFences.length === 2 && cli(['--all']) === 0, `found ${mixedFences.map((path) => relative(dir, path)).join(', ')}`]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
