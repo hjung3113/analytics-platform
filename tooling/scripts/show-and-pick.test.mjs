@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { choiceFileName, render, resultText, textTable } from './show-and-pick.mjs';
 
 const examples = fileURLToPath(new URL('../../.agents/skills/menu-show-and-pick/examples/', import.meta.url));
@@ -107,4 +109,135 @@ test('textTable lists every option for the chat fallback, recommendation marked'
   const table = textTable({ ...base, template: 'options', options: [{ id: 'a', label: '한 화면', summary: '연결' }, { id: 'b', label: '탭' }] });
   assert.match(table, /\| a \| 한 화면 \(추천\) \| 연결 \|/);
   assert.match(table, /\| b \| 탭 \|  \|/);
+});
+
+const one = [{ id: 'a', label: '한 화면' }, { id: 'b', label: '탭' }];
+const layoutWith = (boxes) => ({ ...base, template: 'layout', options: [{ id: 'a', label: '배치', depths: [{ name: '설비', boxes }] }] });
+
+test('the page fits a phone and follows dark mode: no fixed min-width, tables scroll inside a wrapper, dark tokens on :root', () => {
+  const html = render({ ...base, template: 'options', options: one });
+  // Only the table may hold a fixed width, and it scrolls inside .scroll; nothing else may widen the page.
+  assert.doesNotMatch(html.replace('.scroll table{min-width:720px}', ''), /min-width:\s*[1-9]\d*px/);
+  assert.match(html, /<div class="scroll"><table>/);
+  assert.match(html, /\.scroll\{overflow-x:auto\}/);
+  assert.match(html, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme=light\]\)\{[^}]*--bg:#0d1117/);
+  assert.match(html, /:root\[data-theme=dark\]\{[^}]*--bg:#0d1117/);
+});
+
+test('no option is preselected, not even the recommended one', () => {
+  for (const multi of [false, true]) {
+    const html = render({ ...base, multi, template: 'options', options: one });
+    assert.equal(html.match(/<input /g).length, 2);
+    assert.doesNotMatch(html, /<input[^>]*\bchecked\b/, `multi=${multi}`);
+  }
+});
+
+test('an id or label containing a double quote stays inside its attribute', () => {
+  const html = render({ ...base, recommended: undefined, template: 'captures', options: [{ id: 'a"b', label: 'x" onerror="y', image: 'a.png' }] }, { baseDir: dir });
+  assert.match(html, /value="a&quot;b"/);
+  assert.match(html, /alt="x&quot; onerror=&quot;y"/);
+  assert.doesNotMatch(html, /onerror="y/);
+});
+
+test('the options sit in a fieldset whose legend is the question; the fallback textarea has a label', () => {
+  const html = render({ ...base, template: 'options', options: one });
+  assert.match(html, /<fieldset><legend class="q">어느 안으로 갈까\?<\/legend><div class="scroll"><table>.*<\/table><\/div><\/fieldset>/s);
+  assert.match(html, /<textarea id="fallback"[^>]*aria-label="[^"]+"/);
+});
+
+test('refuses a recommended id that is not an option, duplicate or non-string ids, and a missing or invalid stage', () => {
+  const ok = { ...base, template: 'options', options: one };
+  assert.throws(() => render({ ...ok, recommended: 'z' }), /recommended z is not an option id/);
+  assert.throws(() => render({ ...ok, options: [{ id: 'a', label: '1' }, { id: 'a', label: '2' }] }), /duplicate id a/);
+  assert.throws(() => render({ ...ok, recommended: undefined, options: [{ id: 1, label: '1' }] }), /id must be a non-empty string/);
+  assert.throws(() => render({ ...ok, options: [{ label: '1' }] }), /id must be a non-empty string/);
+  for (const stage of [undefined, -1, 1.5, '4']) assert.throws(() => render({ ...ok, stage }), /stage must be a non-negative integer/, String(stage));
+});
+
+test('layout boxes are integers on the 12-column grid, and depths and boxes must be arrays', () => {
+  assert.doesNotThrow(() => render(layoutWith([{ label: '꽉', x: 0, y: 0, w: 12, h: 1 }, { label: '끝', x: 11, y: 1, w: 1, h: 1 }])));
+  const bad = [
+    { label: 'x<0', x: -1, y: 0, w: 2, h: 1 },
+    { label: 'w<1', x: 0, y: 0, w: 0, h: 1 },
+    { label: 'x+w>12', x: 6, y: 0, w: 7, h: 1 },
+    { label: 'y<0', x: 0, y: -1, w: 2, h: 1 },
+    { label: 'h<1', x: 0, y: 0, w: 2, h: 0 },
+    { label: 'float', x: 0.5, y: 0, w: 2, h: 1 },
+    { label: 'string', x: '0', y: 0, w: 2, h: 1 },
+  ];
+  for (const box of bad) assert.throws(() => render(layoutWith([box])), /x, y, w, h must be integers/, box.label);
+  assert.throws(() => render({ ...base, template: 'layout', options: [{ id: 'a', label: '배치', depths: [{ name: '설비', boxes: {} }] }] }), /depth 설비: boxes must be an array/);
+  assert.throws(() => render({ ...base, template: 'layout', options: [{ id: 'a', label: '배치' }] }), /option a: depths must be an array/);
+});
+
+test('--out with no value is a clear error', () => {
+  const script = fileURLToPath(new URL('./show-and-pick.mjs', import.meta.url));
+  for (const args of [['--out'], ['--out', '--text']]) {
+    const run = spawnSync(process.execPath, [script, join(examples, 'options.json'), ...args], { encoding: 'utf8' });
+    assert.equal(run.status, 1, args.join(' '));
+    assert.match(run.stderr, /--out needs a file path/, args.join(' '));
+  }
+});
+
+/** Runs the page's own script in node:vm against a DOM stub of the five elements it touches. */
+function runPage(html, { checked = [], notes = '', clipboard = 'resolve' } = {}) {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
+  const element = () => ({ value: '', textContent: '', style: {}, calls: [], handlers: {},
+    addEventListener(type, fn) { this.handlers[type] = fn; }, focus() { this.calls.push('focus'); }, select() { this.calls.push('select'); } });
+  const els = Object.fromEntries(['copy', 'save', 'status', 'notes', 'fallback'].map((id) => [id, element()]));
+  els.notes.value = notes;
+  const page = { els, copied: [], blobs: [], clicks: [], revoked: [], timers: [] };
+  vm.runInNewContext(script, {
+    document: {
+      querySelectorAll: (selector) => (selector === 'input[name=pick]:checked' ? checked.map((value) => ({ value })) : []),
+      getElementById: (id) => els[id],
+      createElement: () => ({ click() { page.clicks.push({ href: this.href, download: this.download }); } }),
+    },
+    navigator: { clipboard: { writeText: async (text) => { if (clipboard === 'reject') throw new Error('denied'); page.copied.push(text); } } },
+    Blob: class { constructor(parts, options) { this.parts = parts; this.type = options?.type; page.blobs.push(this); } },
+    URL: { createObjectURL: (blob) => `blob:${page.blobs.indexOf(blob)}`, revokeObjectURL: (url) => page.revoked.push(url) },
+    setTimeout: (fn) => page.timers.push(fn),
+  });
+  return page;
+}
+const fenced = (text) => JSON.parse(/```json\n(.*)\n```$/s.exec(text)[1]);
+
+test('page script: «결과 복사» gives one id for a single pick and an id list for a multi pick', async () => {
+  const single = runPage(render({ ...base, template: 'options', options: one }), { checked: ['a'] });
+  await single.els.copy.handlers.click();
+  assert.equal(single.copied.length, 1);
+  assert.deepEqual(fenced(single.copied[0]), { decision: 'S1', picked: 'a', notes: '' });
+  const multi = runPage(render({ ...base, multi: true, template: 'options', options: one }), { checked: ['a', 'b'], notes: ' 둘 다 ' });
+  await multi.els.copy.handlers.click();
+  assert.deepEqual(fenced(multi.copied[0]), { decision: 'S1', picked: ['a', 'b'], notes: '둘 다' });
+  const none = runPage(render({ ...base, template: 'options', options: one }));
+  await none.els.copy.handlers.click();
+  assert.deepEqual([none.copied, none.els.status.textContent], [[], '먼저 고르세요.']);
+});
+
+test('page script: when the clipboard refuses, the fallback textarea shows the text, takes focus and selects it', async () => {
+  const page = runPage(render({ ...base, template: 'options', options: one }), { checked: ['b'], clipboard: 'reject' });
+  await page.els.copy.handlers.click();
+  assert.deepEqual(fenced(page.els.fallback.value), { decision: 'S1', picked: 'b', notes: '' });
+  assert.equal(page.els.fallback.style.display, 'block');
+  assert.deepEqual(page.els.fallback.calls, ['focus', 'select']);
+  assert.match(page.els.status.textContent, /자동 복사가 막혔습니다/);
+});
+
+test('page script: «JSON 저장» keeps the notes, names the file NN-<step>.choice.json and revokes the URL only after a timeout', () => {
+  const page = runPage(render({ ...base, template: 'options', options: one }), { checked: ['a'], notes: ' 서버 쪽 ' });
+  page.els.save.handlers.click();
+  assert.equal(page.blobs.length, 1);
+  assert.deepEqual(JSON.parse(page.blobs[0].parts.join('')), { decision: 'S1', picked: 'a', notes: '서버 쪽' });
+  assert.deepEqual(page.clicks, [{ href: 'blob:0', download: '04-screen.choice.json' }]);
+  assert.deepEqual(page.revoked, [], 'revoked before the download could start');
+  assert.equal(page.timers.length, 1);
+  page.timers[0]();
+  assert.deepEqual(page.revoked, ['blob:0']);
+  assert.equal(page.els.status.textContent, '저장을 요청했습니다. 받아지지 않았으면 «결과 복사»를 쓰세요.');
+});
+
+test('at phone width the options table keeps a readable width and scrolls inside its wrapper instead of squeezing', () => {
+  const html = render({ ...base, template: 'options', options: one });
+  assert.match(html, /\.scroll table\{min-width:720px\}/);
 });

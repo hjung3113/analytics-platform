@@ -5,25 +5,25 @@ description: Show one menu-development decision to the person as a self-containe
 
 # Show and pick
 
-One decision → one HTML page → the person picks → the pick comes back as text the agent reads. The page is the same file in both modes: local mode opens it in a browser, Artifact mode publishes it. Generator: [`tooling/scripts/show-and-pick.mjs`](../../../tooling/scripts/show-and-pick.mjs) (Node builtins only, works offline).
+One decision → one HTML page → the person picks → the pick comes back as text the agent reads. Show one decision per page, and wait for its pick before you build the next page: a later decision often depends on the earlier pick. The page is the same file in both modes: `file` mode opens it in a browser, `artifact` mode publishes it. Generator: [`tooling/scripts/show-and-pick.mjs`](../../../tooling/scripts/show-and-pick.mjs) (Node builtins only, works offline).
 
 ## 1. Mode, once per menu
 
 Read the menu spec's visual-mode line (`menus/<system>/<group>/docs/<menu>.md`):
 
 ```
-시각 출력: Artifact
+시각 출력: artifact
 ```
 
-or `시각 출력: 로컬 HTML`. When the line is missing, ask the person once, before the first visual decision, with the default named:
+or `시각 출력: file`. These two values are the only ones the spec checker accepts; their source is docs/design/menu-dev-flow.md §6. When the line is missing, ask the person once, before the first visual decision, with the default named:
 
-- Default **Artifact** when this session has the Artifact tool; otherwise **로컬 HTML** (in-house machines may have no claude.ai access).
+- Default `artifact` when this session has the Artifact tool; otherwise `file` (in-house machines may have no claude.ai access).
 
 Write the answer into the spec as that line and keep using it; ask again only when the person changes it.
 
 ## 2. Build
 
-Write the decision as JSON next to your working notes (outside the repo, or a scratchpad), then run from the repo root:
+Write the decision as JSON next to your working notes, outside the repo (a scratchpad): it is a throwaway input, the pick is recorded in the spec, and a stray file in the worktree ends up in a commit. Then run from the repo root:
 
 ```bash
 node tooling/scripts/show-and-pick.mjs <decision.json> --out <dir>/<NN-step>.html
@@ -38,14 +38,14 @@ Common fields: `template`, `stage` (number, gives `NN`), `step` (`[a-z0-9-]+`), 
 | `options` | `pros[]`, `cons[]`, `effect` (effect on later stages) | a 2–3 way choice with a recommendation |
 | `panels` | `piece` (SDK piece or «새 부품 필요»), `image` | panel candidates for a question |
 | `layout` | `depths[]`: `{ name, boxes: [{ label, x, y, w, h }] }` on a 12-column grid | per-depth screen sketches, one sheet per depth |
-| `captures` | `image` (PNG of the real route), `caption` | before/after or variant captures |
+| `captures` | `image` (PNG of the real route), `caption` | before/after or variant captures; capture the route on mock data only and check that no real equipment ID is visible before you publish or open the page |
 
 Worked inputs for all four: [`examples/`](examples/).
 
 ## 3. Show
 
-- **Artifact mode:** publish the generated HTML with the Artifact tool and give the link.
-- **로컬 HTML mode:** open it with the first that works: `open <file>` (macOS), `xdg-open <file>` (Linux), `start "" <file>` (Windows). When none works (headless, remote shell), print the path and paste the `--text` table into the chat:
+- **`artifact` mode:** publish the generated HTML file as is with the Artifact tool and give the link. It is the same HTML as in `file` mode: it reflows to phone width and follows the viewer's light or dark theme, so it needs no Artifact-specific version.
+- **`file` mode:** open it with the first that works: `open <file>` (macOS), `xdg-open <file>` (Linux), `start "" <file>` (Windows). When none works (headless, remote shell), print the path and paste the `--text` table into the chat:
 
 ```bash
 node tooling/scripts/show-and-pick.mjs <decision.json> --text
@@ -61,4 +61,4 @@ The pasted text ends with a fenced block:
 {"decision":"S2","picked":"one","notes":""}
 ```
 
-`picked` is one id, or an id list when `multi`. A saved file has the same three keys; read it from the person's download folder when they say they saved it. From the chat table fallback, take the id the person types. Record the pick in the spec under its decision ID with the note as the reason, then continue the stage.
+`picked` is one id, or an id list when `multi`. A saved file has the same three keys. When the person says they saved it, read the newest `NN-<step>.choice*.json` in their download folder (a browser names a repeat download `… (1).json`) and check that its `decision` matches the decision you asked; if it does not, ask for «결과 복사» instead. From the chat table fallback, take the id the person types. Record the pick in the spec under its decision ID with the note as the reason, then continue the stage.

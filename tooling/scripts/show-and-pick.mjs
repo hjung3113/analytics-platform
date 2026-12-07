@@ -39,9 +39,27 @@ function validate(d) {
   if (!Number.isInteger(d.stage) || d.stage < 0) throw new Error(`stage must be a non-negative integer; got ${d.stage}`);
   for (const key of ['decision', 'title', 'question']) if (!d[key]) throw new Error(`${key} is required`);
   if (!Array.isArray(d.options) || d.options.length === 0) throw new Error('options must be a non-empty array');
-  const ids = d.options.map((o) => o.id);
-  if (ids.some((id) => !id) || new Set(ids).size !== ids.length) throw new Error('every option needs a unique id');
+  const ids = d.options.map((o) => o?.id);
+  const bad = ids.findIndex((id) => typeof id !== 'string' || id === '');
+  if (bad >= 0) throw new Error(`every option id must be a non-empty string; option ${bad} has ${JSON.stringify(ids[bad])}`);
+  const duplicate = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (duplicate !== undefined) throw new Error(`option ids must be unique; duplicate id ${duplicate}`);
   if (d.recommended && !ids.includes(d.recommended)) throw new Error(`recommended ${d.recommended} is not an option id`);
+  if (d.template === 'layout') for (const o of d.options) validateDepths(o);
+}
+
+function validateDepths(o) {
+  if (!Array.isArray(o.depths)) throw new Error(`option ${o.id}: depths must be an array`);
+  for (const depth of o.depths) {
+    if (!Array.isArray(depth?.boxes)) throw new Error(`option ${o.id} depth ${depth?.name}: boxes must be an array`);
+    for (const box of depth.boxes) {
+      const { x, y, w, h } = box ?? {};
+      const onGrid = [x, y, w, h].every(Number.isInteger) && x >= 0 && w >= 1 && x + w <= GRID_COLS && y >= 0 && h >= 1;
+      if (!onGrid) {
+        throw new Error(`option ${o.id} depth ${depth.name} box ${box?.label}: x, y, w, h must be integers with 0 ≤ x, 1 ≤ w, x + w ≤ ${GRID_COLS}, y ≥ 0, h ≥ 1; got ${JSON.stringify({ x, y, w, h })}`);
+      }
+    }
+  }
 }
 
 function inlineImage(path, baseDir) {
@@ -73,35 +91,41 @@ function body(d, baseDir) {
   const img = (o) => (o.image ? `<img src="${inlineImage(o.image, baseDir)}" alt="${esc(o.label)}">` : '');
   switch (d.template) {
     case 'options':
-      return `<table><thead><tr><th>안</th><th>설명</th><th>장점</th><th>단점</th><th>다음 단계 영향</th></tr></thead><tbody>${d.options
+      return `<div class="scroll"><table><thead><tr><th>안</th><th>설명</th><th>장점</th><th>단점</th><th>다음 단계 영향</th></tr></thead><tbody>${d.options
         .map((o) => `<tr><td>${head(o)}</td><td>${esc(o.summary)}</td><td>${list('', o.pros)}</td><td>${list('', o.cons)}</td><td>${esc(o.effect)}</td></tr>`)
-        .join('')}</tbody></table>`;
+        .join('')}</tbody></table></div>`;
     case 'panels':
       return `<div class="cards">${d.options
         .map((o) => `<section class="card">${head(o)}${o.piece ? `<p class="piece">${esc(o.piece)}</p>` : ''}${summary(o)}${img(o)}</section>`)
         .join('')}</div>`;
     case 'layout':
-      return d.options.map((o) => `<section class="card wide">${head(o)}${summary(o)}<div class="depths">${(o.depths ?? []).map(sketch).join('')}</div></section>`).join('');
+      return d.options.map((o) => `<section class="card wide">${head(o)}${summary(o)}<div class="depths">${o.depths.map(sketch).join('')}</div></section>`).join('');
     case 'captures':
       return `<div class="cards">${d.options.map((o) => `<section class="card">${head(o)}${img(o)}${o.caption ? `<p>${esc(o.caption)}</p>` : ''}</section>`).join('')}</div>`;
   }
 }
 
+// Dark tokens follow the OS setting unless the host pins a theme with data-theme (as the Artifact viewer does).
+const DARK = '--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--bg:#0d1117;--soft:#151b23;--accent:#4493f8;--on-accent:#0d1117;--box:#0d1117;--box-line:#656c76';
 const CSS = `
-:root{--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--bg:#fff;--soft:#f6f8fa;--accent:#0969da}
-*{box-sizing:border-box}body{margin:0;padding:24px 32px;font:14px/1.5 system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:var(--fg);background:var(--bg);min-width:960px}
-header{margin-bottom:16px}h1{font-size:20px;margin:0 0 4px}.meta{color:var(--muted);font-size:12px}.q{font-size:15px;margin:8px 0 0}
-table{border-collapse:collapse;width:100%}th,td{border:1px solid var(--line);padding:8px;vertical-align:top;text-align:left}th{background:var(--soft);font-weight:600}
+:root{color-scheme:light dark;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--bg:#fff;--soft:#f6f8fa;--accent:#0969da;--on-accent:#fff;--box:#fff;--box-line:#8c959f}
+@media (prefers-color-scheme: dark){:root:not([data-theme=light]){${DARK}}}
+:root[data-theme=dark]{${DARK}}
+*{box-sizing:border-box}body{margin:0;padding:24px 32px;font:14px/1.5 system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:var(--fg);background:var(--bg)}
+@media (max-width:600px){body{padding:16px}}
+header{margin-bottom:16px}h1{font-size:20px;margin:0 0 4px}.meta{color:var(--muted);font-size:12px}
+fieldset{border:0;margin:0;padding:0;min-width:0}legend.q{font-size:15px;padding:0;margin:0 0 12px}
+.scroll{overflow-x:auto}.scroll table{min-width:720px}table{border-collapse:collapse;width:100%}th,td{border:1px solid var(--line);padding:8px;vertical-align:top;text-align:left}th{background:var(--soft);font-weight:600}
 ul{margin:0;padding-left:18px}.list b:empty{display:none}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}.card{border:1px solid var(--line);border-radius:6px;padding:12px}.card.wide{margin-bottom:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:12px}.card{border:1px solid var(--line);border-radius:6px;padding:12px}.card.wide{margin-bottom:12px}
 .card img{max-width:100%;border:1px solid var(--line);margin-top:8px}.piece{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--muted);margin:4px 0}
 .head{display:flex;gap:6px;align-items:center;cursor:pointer}.id{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
 .rec{font-size:11px;color:var(--accent);border:1px solid var(--accent);border-radius:10px;padding:0 6px}
-.depths{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px}.depth{margin:0;width:300px}.depth figcaption{font-weight:600;margin-bottom:4px}
-.depth svg{width:100%;background:var(--soft);border:1px solid var(--line)}.depth rect{fill:#fff;stroke:#8c959f}.depth text{font-size:11px;text-anchor:middle;dominant-baseline:middle;fill:var(--fg)}
+.depths{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px}.depth{margin:0;width:100%;max-width:300px}.depth figcaption{font-weight:600;margin-bottom:4px}
+.depth svg{width:100%;background:var(--soft);border:1px solid var(--line)}.depth rect{fill:var(--box);stroke:var(--box-line)}.depth text{font-size:11px;text-anchor:middle;dominant-baseline:middle;fill:var(--fg)}
 footer{margin-top:20px;border-top:1px solid var(--line);padding-top:12px}footer textarea{width:100%;font:inherit}
 .actions{display:flex;gap:8px;align-items:center;margin-top:8px}button{font:inherit;padding:6px 14px;border:1px solid var(--line);border-radius:6px;background:var(--soft);cursor:pointer}
-button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}#status{color:var(--muted)}#fallback{display:none;margin-top:8px;font-family:ui-monospace,Menlo,Consolas,monospace}
+button.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}#status{color:var(--muted)}#fallback{display:none;margin-top:8px;font-family:ui-monospace,Menlo,Consolas,monospace}
 `;
 
 const SCRIPT = `
@@ -117,8 +141,9 @@ document.getElementById('copy').addEventListener('click',async()=>{
 document.getElementById('save').addEventListener('click',()=>{
   const p=ready();if(p===null)return;
   const blob=new Blob([JSON.stringify({decision:META.decision,picked:p,notes:notes().trim()},null,2)+'\\n'],{type:'application/json'});
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=META.file;a.click();URL.revokeObjectURL(a.href);
-  status(META.file+' 파일을 내려받았습니다.');
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=META.file;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  status('저장을 요청했습니다. 받아지지 않았으면 «결과 복사»를 쓰세요.');
 });
 `;
 
@@ -135,11 +160,11 @@ export function render(decision, { baseDir = process.cwd() } = {}) {
   const data = JSON.stringify(meta).replace(/</g, '\\u003c');
   return `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(decision.decision)} ${esc(decision.title)}</title><style>${CSS}</style></head>
-<body><header><h1>${esc(decision.title)}</h1><div class="meta">${esc(decision.decision)} · ${String(decision.stage).padStart(2, '0')}-${esc(decision.step)}${decision.multi ? ' · 여러 개 고를 수 있음' : ''}</div><p class="q">${esc(decision.question)}</p></header>
-<main>${body(decision, baseDir)}</main>
+<body><header><h1>${esc(decision.title)}</h1><div class="meta">${esc(decision.decision)} · ${String(decision.stage).padStart(2, '0')}-${esc(decision.step)}${decision.multi ? ' · 여러 개 고를 수 있음' : ''}</div></header>
+<main><fieldset><legend class="q">${esc(decision.question)}</legend>${body(decision, baseDir)}</fieldset></main>
 <footer><label for="notes">메모 (선택)</label><textarea id="notes" rows="2"></textarea>
 <div class="actions"><button id="copy" class="primary" type="button">결과 복사</button><button id="save" type="button">JSON 저장</button><span id="status" role="status"></span></div>
-<textarea id="fallback" rows="7" readonly></textarea></footer>
+<textarea id="fallback" rows="7" readonly aria-label="복사할 결과"></textarea></footer>
 <script>const META=${data};
 ${resultText.toString()}
 ${SCRIPT}</script></body></html>
@@ -156,10 +181,12 @@ export function textTable(decision) {
 function main(argv) {
   const [file, ...rest] = argv;
   if (!file) throw new Error('usage: show-and-pick.mjs <decision.json> [--out <file.html>] [--text]');
+  const outIndex = rest.indexOf('--out');
+  const outArg = outIndex >= 0 ? rest[outIndex + 1] : undefined;
+  if (outIndex >= 0 && (!outArg || outArg.startsWith('--'))) throw new Error('--out needs a file path: --out <file.html>');
   const decision = JSON.parse(readFileSync(file, 'utf8'));
   if (rest.includes('--text')) return console.log(textTable(decision));
-  const outIndex = rest.indexOf('--out');
-  const out = resolve(outIndex >= 0 ? rest[outIndex + 1] : join(tmpdir(), 'show-and-pick', choiceFileName(decision).replace('.choice.json', '.html')));
+  const out = resolve(outArg ?? join(tmpdir(), 'show-and-pick', choiceFileName(decision).replace('.choice.json', '.html')));
   const html = render(decision, { baseDir: dirname(resolve(file)) });
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, html);
