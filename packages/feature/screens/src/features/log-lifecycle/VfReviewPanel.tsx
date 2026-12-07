@@ -7,11 +7,16 @@ import { ReadView, WriteError } from './presentation';
 import { VfConflictOnlyDrawer, VfDecisionBadges, VfReviewDrawer } from './VfReviewDrawer';
 import { followupBlockedReasons, VfFollowupSection } from './VfFollowupSection';
 import { postSaveItemId, type VfPostSave, type VfWriteController } from './VfWriteController';
-import { vfCopy as copy } from './VfReview.messages';
+import { useLifecycleI18n } from './messages';
+import { vfText } from './VfReview.messages';
 import { VF_EXCEPTIONS, type VfException, type VfFilter, type VfOverview, type VfReview, type VfRow, type VfTarget } from './VfReview.types';
 
 const VF_REVIEW_PAGE_SIZE = 25;
 const VF_PENDING_SCAN_LIMIT = 100;
+const VF_REVIEW_COL_SIZE = {
+  ko: { item: 210, decision: 250, kind: 96, actor: 90, at: 156 },
+  en: { item: 210, decision: 270, kind: 120, actor: 112, at: 156 },
+} as const;
 /** The server's answer to a cursor of another snapshot revision or filter (API doc §Screen queries); the only code that restarts at page one. */
 const CURSOR_INVALID = 'cursor_invalid';
 const filters = ['all', 'pending'] as const;
@@ -99,6 +104,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   onItem(id: string): void; onOpenRule(id: string): void;
   onAnswer(overview: VfOverview | null): void; onWithdraw(reason: VfBlock): void;
 }) {
+  const { lang, tx } = useLifecycleI18n();
   const [browse, setBrowse] = useState<Browse>(() => ({ itemId, filter: itemId ? 'pending' : 'all', exceptions: [], cursors: [], read: 0 }));
   // A newly linked item restarts on «결정 필요»; opening one from the table sets `itemId` first and keeps the browse.
   if (browse.itemId !== itemId) setBrowse({ itemId, filter: itemId ? 'pending' : browse.filter, exceptions: [], cursors: [], read: browse.read + 1 });
@@ -134,12 +140,12 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   useLayoutEffect(() => { handler.current = openItem; });
 
   const columns = useMemo<TableParts<VfRow & { id: string }>['columns']>(() => [
-    { id: 'item', header: copy.item, size: 210, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs">{row.itemId}</span></Button> },
-    { id: 'decision', header: copy.decision, size: 250, sortable: false, cell: row => <VfDecisionBadges item={row} /> },
-    { id: 'kind', header: copy.kind, size: 96, sortable: false, cell: row => copy.kindLabel[row.reviewKind] },
-    { id: 'actor', header: copy.decidedBy, size: 90, sortable: false, cell: row => (row.currentDecision ?? row.previousDecision)?.actor.displayName || '—' },
-    { id: 'at', header: copy.decidedAt, size: 156, sortable: false, cell: row => <FeatureTimestamp at={(row.currentDecision ?? row.previousDecision)?.recordedAt} notation="list" /> },
-  ], []);
+    { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs">{row.itemId}</span></Button> },
+    { id: 'decision', header: vfText.decision[lang], size: VF_REVIEW_COL_SIZE[lang].decision, sortable: false, cell: row => <VfDecisionBadges item={row} /> },
+    { id: 'kind', header: vfText.kind[lang], size: VF_REVIEW_COL_SIZE[lang].kind, sortable: false, cell: row => vfText.kindLabel[row.reviewKind][lang] },
+    { id: 'actor', header: vfText.decidedBy[lang], size: VF_REVIEW_COL_SIZE[lang].actor, sortable: false, cell: row => (row.currentDecision ?? row.previousDecision)?.actor.displayName || '—' },
+    { id: 'at', header: vfText.decidedAt[lang], size: VF_REVIEW_COL_SIZE[lang].at, sortable: false, cell: row => <FeatureTimestamp at={(row.currentDecision ?? row.previousDecision)?.recordedAt} notation="list" /> },
+  ], [lang]);
 
   const scanning = writes.postSave?.kind === 'scanning' ? writes.postSave : null;
   const linked = !!itemId && drawerAvailable;
@@ -159,29 +165,29 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
     /> : null}
     <VfListRead key={`${browse.read}:${writes.reads}`} generation={browse.read} api={api} params={{ ...target, limit: VF_REVIEW_PAGE_SIZE, filter, exceptions, ...(cursor ? { cursor } : {}) }}
       paged={cursor !== undefined} onAnswer={handleListAnswer} onWithdraw={onWithdraw} onRestart={restart}>{data => {
-      if (data.verdictRevision === null) return !linked ? <p role="status" className="text-sm text-text-secondary">{copy.noSnapshot}</p> : null;
+      if (data.verdictRevision === null) return !linked ? <p role="status" className="text-sm text-text-secondary">{tx(vfText.noSnapshot)}</p> : null;
       const { counts, nextCursor } = data;
-      const pageControls = <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={copy.title}>
-        <ToggleGroup type="single" appearance="filter" size="sm" aria-label={copy.queueStatus} value={filter} onValueChange={value => {
+      const pageControls = <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={tx(vfText.title)}>
+        <ToggleGroup type="single" appearance="filter" size="sm" aria-label={tx(vfText.queueStatus)} value={filter} onValueChange={value => {
           const match = filters.find(option => option === value);
           if (match) step({ filter: match, cursors: [] });
         }}>
-          {filters.map(key => <ToggleGroupItem key={key} value={key} appearance="selected-filter">{copy.filters[key]} <strong>{counts[key]}</strong></ToggleGroupItem>)}
+          {filters.map(key => <ToggleGroupItem key={key} value={key} appearance="selected-filter">{tx(vfText.filters[key])} <strong>{counts[key]}</strong></ToggleGroupItem>)}
         </ToggleGroup>
         <div className="flex flex-wrap items-center gap-1">
           {VF_EXCEPTIONS.map(key => <Button key={key} type="button" size="toolbar" variant={exceptions.includes(key) ? 'secondary' : 'ghost'} aria-pressed={exceptions.includes(key)}
             onClick={() => step({ cursors: [], exceptions: exceptions.includes(key) ? exceptions.filter(value => value !== key) : [...exceptions, key] })}>
-            {copy.filters[key]} <strong>{counts[key]}</strong>{exceptions.includes(key) ? <X className="size-3" aria-hidden /> : null}
+            {tx(vfText.filters[key])} <strong>{counts[key]}</strong>{exceptions.includes(key) ? <X className="size-3" aria-hidden /> : null}
           </Button>)}
         </div>
       </div>;
       return <>
-        {ui.table({ title: copy.title, rows: data.rows.map(row => ({ ...row, id: row.itemId })), columns, activeRowId: itemId, pageControls,
-          emptyAction: filtered ? <Button size="toolbar" variant="secondary" onClick={() => step({ filter: 'all', exceptions: [], cursors: [] })}>{copy.filters.all}</Button> : null,
+        {ui.table({ title: tx(vfText.title), rows: data.rows.map(row => ({ ...row, id: row.itemId })), columns, activeRowId: itemId, pageControls,
+          emptyAction: filtered ? <Button size="toolbar" variant="secondary" onClick={() => step({ filter: 'all', exceptions: [], cursors: [] })}>{tx(vfText.filters.all)}</Button> : null,
           pagination: <div className="flex items-center justify-end gap-2 text-xs">
-            <span>{copy.page(cursors.length + 1)}</span>
-            <Button type="button" variant="secondary" size="toolbar" disabled={!cursor} onClick={() => step({ cursors: cursors.slice(0, -1) })}>{copy.previous}</Button>
-            <Button type="button" variant="secondary" size="toolbar" disabled={!nextCursor} onClick={() => { if (nextCursor) step({ cursors: [...cursors, nextCursor] }); }}>{copy.next}</Button>
+            <span>{tx(vfText.page(cursors.length + 1))}</span>
+            <Button type="button" variant="secondary" size="toolbar" disabled={!cursor} onClick={() => step({ cursors: cursors.slice(0, -1) })}>{tx(vfText.previous)}</Button>
+            <Button type="button" variant="secondary" size="toolbar" disabled={!nextCursor} onClick={() => { if (nextCursor) step({ cursors: [...cursors, nextCursor] }); }}>{tx(vfText.next)}</Button>
           </div>,
           preferenceKey: 'log-lifecycle-vf-review', fill: true, filterKey: JSON.stringify([filter, exceptions, cursor]),
         })}
@@ -301,10 +307,11 @@ function VfListRead({ api, params, paged, generation, onAnswer, onWithdraw, onRe
 
 /** What the tab shows once a target is withdrawn; retry starts a new epoch of reads. */
 export function VfWithdrawn({ reason, retry }: { reason: VfBlock; retry(): void }) {
+  const { tx } = useLifecycleI18n();
   if (reason === 'denied') return <ReadView query={{ status: 'error', denied: true, data: null, retry }}>{() => null}</ReadView>;
   return <div className="grid justify-items-start gap-2">
-    <p role="status" className="text-sm text-text-secondary">{copy.notFound}</p>
-    <Button type="button" variant="secondary" size="toolbar" onClick={retry}>{copy.retry}</Button>
+    <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p>
+    <Button type="button" variant="secondary" size="toolbar" onClick={retry}>{tx(vfText.retry)}</Button>
   </div>;
 }
 
@@ -348,16 +355,17 @@ function VfPostSaveBanner({ postSave, itemId, listPending, detailQuery, roundOpe
   onRetryScan(): void;
   onRequestApply(trigger: HTMLElement): void;
 }) {
+  const { lang, tx } = useLifecycleI18n();
   if (!postSave || postSaveItemId(postSave) !== itemId) return null;
   switch (postSave.kind) {
     case 'scanning':
-      return <div role="status"><Callout tone="emerald" size="compact" title={copy.saved}>{null}</Callout></div>;
+      return <div role="status"><Callout tone="emerald" size="compact" title={tx(vfText.saved)}>{null}</Callout></div>;
     case 'moved':
-      return <div role="status"><Callout tone="emerald" size="compact" title={copy.nextItem}>{null}</Callout></div>;
+      return <div role="status"><Callout tone="emerald" size="compact" title={tx(vfText.nextItem)}>{null}</Callout></div>;
     case 'scan_failed':
       return <div role="status">
-        <Callout tone="amber" size="compact" title={copy.saved} action={<Button type="button" size="toolbar" variant="secondary" onClick={onRetryScan}>{copy.scanRetry}</Button>}>
-          {copy.scanFailed}
+        <Callout tone="amber" size="compact" title={tx(vfText.saved)} action={<Button type="button" size="toolbar" variant="secondary" onClick={onRetryScan}>{tx(vfText.scanRetry)}</Button>}>
+          {tx(vfText.scanFailed)}
         </Callout>
       </div>;
     case 'settled': {
@@ -366,18 +374,18 @@ function VfPostSaveBanner({ postSave, itemId, listPending, detailQuery, roundOpe
       // Completion shows only when the latest protected list + detail answers both confirm counts.pending === 0 (F3, C3).
       const showCompletion = postSave.completionValid && listPending === 0 && detailPending === 0 && detailData !== null;
       if (!showCompletion) {
-        return <div role="status"><Callout tone="emerald" size="compact" title={copy.saved}>{null}</Callout></div>;
+        return <div role="status"><Callout tone="emerald" size="compact" title={tx(vfText.saved)}>{null}</Callout></div>;
       }
       const canRequestFollowup = detailData.canRequestFollowup === true;
       const { applyReason } = followupBlockedReasons({
         roundOpen, hasOpen: detailData.followups?.open !== null && detailData.followups?.open !== undefined,
-        includedCount: detailData.apply?.included.length ?? 0,
+        includedCount: detailData.apply?.included.length ?? 0, lang,
       });
       return <div role="status">
-        <Callout tone="emerald" size="compact" title={copy.resultSaved}>
+        <Callout tone="emerald" size="compact" title={tx(vfText.resultSaved)}>
           {canRequestFollowup ? <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="toolbar" variant="secondary" disabled={!!applyReason || followupLocked}
-              onClick={event => onRequestApply(event.currentTarget)}>{copy.apply}</Button>
+              onClick={event => onRequestApply(event.currentTarget)}>{tx(vfText.apply)}</Button>
             {applyReason ? <span className="text-xs text-text-secondary">{applyReason}</span> : null}
           </div> : null}
         </Callout>
@@ -398,6 +406,7 @@ function SelectedVfReview({ api, ui, target, writes, itemId, roundSeq, attemptNo
   opener: RefObject<HTMLElement | null>; onClose(): void; onOpenRule(id: string): void;
   onRequestApply(trigger: HTMLElement): void; onWithdraw(reason: VfBlock): void;
 }) {
+  const { tx } = useLifecycleI18n();
   const { reads, deleteDraft, observeRead } = writes;
   const [read, setRead] = useState<DetailRead | null>(null);
   const [kept, setKept] = useState(false);
@@ -424,10 +433,10 @@ function SelectedVfReview({ api, ui, target, writes, itemId, roundSeq, attemptNo
   const opened = !blocked && (kept || unconfirmed || hasPostSave || !!selected || (query.status === 'done' && !!query.data && !!draft?.conflict));
   if (opened && !kept) setKept(true);
   if (blocked) return <>{reader}{null}</>;
-  const detail = <ReadView query={query} empty={copy.notFound}>{data => {
+  const detail = <ReadView query={query} empty={tx(vfText.notFound)}>{data => {
     if (!selected) {
       if (draft?.conflict) return <VfConflictOnlyDrawer itemId={itemId} conflict={draft.conflict} draft={draft} onDismiss={() => { writes.deleteDraft(itemId); onClose(); }} />;
-      return <p role="status" className="text-sm text-text-secondary">{copy.notFound}</p>;
+      return <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p>;
     }
     return <VfReviewDrawer item={selected} ruleLabels={ruleLabels} onOpenRule={onOpenRule}
       canDecide={data.canDecide === true} draft={draft} pending={writes.pending} writeResult={write?.result ?? null} unconfirmed={unconfirmed}
@@ -444,7 +453,7 @@ function SelectedVfReview({ api, ui, target, writes, itemId, roundSeq, attemptNo
   const unconfirmedStatus = unconfirmed && write
     ? <div role="status" className="grid gap-2">
       {refused ? <WriteError result={refused} /> : null}
-      {recheckBlocked ? <p className="text-xs text-text-secondary">{copy.recheckRefused}</p> : null}
+      {recheckBlocked ? <p className="text-xs text-text-secondary">{tx(vfText.recheckRefused)}</p> : null}
       <WriteError result={write.result} onRetry={() => { if (!recheckBlocked) writes.retry(itemId); }} retryDisabled={writes.pending || recheckBlocked} />
     </div>
     : null;
@@ -452,7 +461,7 @@ function SelectedVfReview({ api, ui, target, writes, itemId, roundSeq, attemptNo
     detailQuery={query} roundOpen={roundOpen} followupLocked={writes.followupLocked}
     onRetryScan={writes.retryScan} onRequestApply={onRequestApply} />;
   return <>{reader}{ui.drawer({
-    id: itemId, title: copy.drawerTitle, subtitle: copy.drawerSubtitle(roundSeq, attemptNo), returnFocusRef: opener, requestClose: onClose,
+    id: itemId, title: tx(vfText.drawerTitle), subtitle: tx(vfText.drawerSubtitle(roundSeq, attemptNo)), returnFocusRef: opener, requestClose: onClose,
     body: <div className="grid min-w-0 gap-4">{postSaveBanner}{unconfirmedStatus}{detail}</div>,
   })}</>;
 }
