@@ -18,14 +18,14 @@ import { projectText, requestsText, sharedText, useLifecycleI18n } from './messa
 import { roundText } from './Round.messages';
 import { VfReviewPanel, VfWithdrawn, overviewOf, useVfAccess, withdrawal } from './VfReviewPanel';
 import { useVfWriteController } from './VfWriteController';
-import { vfCopy } from './VfReview.messages';
+import { vfText } from './VfReview.messages';
 import type { VfOverview, VfReview } from './VfReview.types';
 
 const RULE_COL_SIZE = {
   ko: { rule: 300, result: 100, observed: 210, opinion: 100 },
   en: { rule: 220, result: 136, observed: 158, opinion: 116 },
 } as const;
-const DEFECT_COL_SIZE = { ko: { comments: 90, occurrences: 120 }, en: { comments: 108, occurrences: 176 } } as const;
+const DEFECT_COL_SIZE = { ko: { comments: 90, occurrences: 120 }, en: { comments: 108, occurrences: 248 } } as const;
 
 function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenProps, 'api' | 'ui'> & { ruleResultId: string; evidenceIndex: number; onClose(): void }) {
   const { tx } = useLifecycleI18n();
@@ -239,10 +239,10 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       <span aria-label={tx(roundText.gateStateLabel)} className="inline-flex items-center gap-1 text-xs">{tx(roundText.gate)}<GateBadge decision={r.gateDecisions.at(-1)?.decision} /></span>
       {attempt && attempt.requiredUnchecked > 0 ? <StatusBadge tone="warning">{tx(roundText.requiredUnchecked(attempt.requiredUnchecked))}</StatusBadge> : null}
       <Button size="toolbar" variant="secondary" onClick={() => { setView('verify'); setDefectJump(value => value + 1); }}>{tx(roundText.issueJump)}</Button>
-      {vfSnapshot ? <Button size="toolbar" variant="secondary" onClick={openVf}>{vfCopy.summary(vfSnapshot)}</Button> : null}
+      {vfSnapshot ? <Button size="toolbar" variant="secondary" onClick={openVf}>{tx(vfText.summary(vfSnapshot))}</Button> : null}
       {attempt && !attempt.manifestMatches ? <p role="alert" className="text-xs text-text-warning-label">{tx(roundText.manifestMismatch)}</p> : null}
     </div>
-    <Tabs value={view} onValueChange={setView} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}><TabsList className="shrink-0 self-start" aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger value="vf-review">{vfCopy.title}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>
+    <Tabs value={view} onValueChange={setView} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}><TabsList className="shrink-0 self-start" aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger value="vf-review">{tx(vfText.title)}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>
       <TabsContent value="verify" forceMount hidden={!resultsVisible}><div className="grid min-w-0 gap-4">
         {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={() => { setGateOpen(false); if (issue) setIssue(''); }} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
         <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 focus-visible:outline focus-visible:outline-focus-ring">
@@ -263,8 +263,8 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       </div></TabsContent>
       <TabsContent value="vf-review" className="min-w-0">
         {view === 'vf-review' && (canReadVf ? vfReview : requestId ?
-          <ReadView query={request} empty={vfCopy.notFound}>{detail => <p role="status" className="text-sm text-text-secondary">{detail.roundId === r.id && !props.vfItem ? vfCopy.noSnapshot : vfCopy.notFound}</p>}</ReadView> :
-          <ReadView query={latest} empty={vfCopy.noSnapshot}>{() => <p role="status" className="text-sm text-text-secondary">{vfCopy.noSnapshot}</p>}</ReadView>)}
+          <ReadView query={request} empty={tx(vfText.notFound)}>{detail => <p role="status" className="text-sm text-text-secondary">{detail.roundId === r.id && !props.vfItem ? tx(vfText.noSnapshot) : tx(vfText.notFound)}</p>}</ReadView> :
+          <ReadView query={latest} empty={tx(vfText.noSnapshot)}>{() => <p role="status" className="text-sm text-text-secondary">{tx(vfText.noSnapshot)}</p>}</ReadView>)}
       </TabsContent>
       <TabsContent value="diagnostics" className="min-w-0 flex-1 flex-col data-[state=active]:flex">{view === 'diagnostics' && <>
         {requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Diagnostics {...props} round={r} attempt={attempt} ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}
@@ -284,7 +284,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
         <div className="flex flex-wrap items-center gap-3"><label htmlFor="rules-required" className="flex items-center gap-2 text-xs"><Checkbox id="rules-required" checked={required === 'true'} onCheckedChange={value => setRequired(String(value === true))} />{tx(roundText.requiredOnly)}</label><Choice label={tx(roundText.sortResults)} value={sort} onChange={setSort} options={[['ruleId', tx(roundText.sortRuleId)], ['result', tx(roundText.sortResult)], ['required', tx(roundText.sortRequired)]]} /></div>
       </div></TabsContent>
     </Tabs>
-    {resultsVisible && !overlay ? gateOpen && canShowGate ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => setGateOpen(false), body: <GatePanel api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{vfCopy.gateSummary(vfSnapshot)}</Button> : null} /> }) : issue ? <IssueDrawer key={issue} api={api} ui={ui} round={r} issueId={issue} actorId={props.actorId} canContribute={canContribute} controller={discussion} returnFocusRef={returnFocusRef} onClose={() => setIssue('')} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : null : null}
+    {resultsVisible && !overlay ? gateOpen && canShowGate ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => setGateOpen(false), body: <GatePanel api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{tx(vfText.gateSummary(vfSnapshot))}</Button> : null} /> }) : issue ? <IssueDrawer key={issue} api={api} ui={ui} round={r} issueId={issue} actorId={props.actorId} canContribute={canContribute} controller={discussion} returnFocusRef={returnFocusRef} onClose={() => setIssue('')} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : null : null}
     {issueComposing && resultsVisible ? <IssueRegister ui={ui} round={r} controller={discussion} returnFocusRef={issueRegisterRef} onClose={() => setIssueComposing(false)} onSaved={id => { setIssueComposing(false); setIssueCursors([]); setIssue(id); }} /> : null}
     {registering ? <RequestRegister {...props} fixedRound={{ id: r.id, seq: r.seq }} onClose={() => setRegistering(false)} /> : closing ? <LifecycleForm {...props} name="roundClose" title={tx(roundText.roundClose)} initial={{ id: r.id }} version={r.version} onClose={() => setClosing(false)} /> : null}
   </div>;
