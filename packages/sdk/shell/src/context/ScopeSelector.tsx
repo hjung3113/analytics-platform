@@ -5,12 +5,7 @@ import { useAccessRequestRead, useScopeAccessRequest } from '@ap/components';
 import { useHostPlatform } from '@ap/kernel/host';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
-import { scopeSelectorEvents } from './scopeSelectorEvents';
 import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@ap/ui';
-
-function recordScopeSelectorEvent(event: { nativeEvent: Event }) {
-  scopeSelectorEvents.add(event.nativeEvent);
-}
 
 /**
  * Single requested Scope; validation and retries belong to the Kernel. `layout="chip"` (default) is the compact chip at the start of the
@@ -60,11 +55,9 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
     : scope.status === 'validating' ? t('scopeValidating') : scope.status === 'unknown_scope' ? t('scopeUnknown')
       : scope.status === 'error' ? t('scopeCheckFailed') : t('scopeForbidden');
   const warn = !['none', 'valid', 'validating'].includes(scope.status);
-  const capture = bar ? undefined : recordScopeSelectorEvent;
   const trigger = <DropdownMenuTrigger asChild>
     <button ref={triggerRef} type="button" aria-label={`${t('scope')}: ${current?.label ?? global.scopeId ?? t('scopeNone')}`}
       aria-describedby={descriptionId}
-      onFocusCapture={capture} onPointerDownCapture={capture}
       className={cn('flex h-8 items-center rounded-md border border-border-control px-2 text-left text-sm hover:bg-surface-row-hover', bar ? 'w-52 gap-2' : 'w-full min-w-0 max-w-56 gap-1.5')}>
       <span className={cn('grid size-5 shrink-0 place-items-center rounded text-xs font-semibold', warn ? 'bg-accent-warn-soft text-text-warning-label' : 'bg-accent-primary-soft text-accent-primary')}>
         {scope.status === 'validating' ? <Loader2 className="size-3 animate-spin" aria-hidden />
@@ -81,7 +74,7 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
   return <div className={bar ? 'shrink-0' : 'flex min-w-0'}>
     <DropdownMenu open={open} onOpenChange={next => { if (next) picked.current = false; setOpen(next); }}>
       {trigger}
-      <DropdownMenuContent align="start" className="w-72" onFocusCapture={capture} onPointerDownCapture={capture} onCloseAutoFocus={event => {
+      <DropdownMenuContent align="start" className="w-72" onCloseAutoFocus={event => {
         const from = requester.current;
         requester.current = null;
         const site = chosenSite.current;
