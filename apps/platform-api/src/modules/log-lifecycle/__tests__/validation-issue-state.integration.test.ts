@@ -24,7 +24,7 @@ interface Answer { outcome: string; data: unknown; version?: string | null; repl
 interface ListRow { id: string; state: string; assigneeActorId: string | null }
 interface ListPage { rows: ListRow[]; nextCursor?: string; counts: { open: number; closed: number; byState: Record<string, number> } }
 interface Transition { id: string; seq: number; fromState: string; toState: string; reason: string | null; occurrenceId: string | null; duplicateOfIssueId: string | null }
-const tables = ['validation_issue_transition', 'validation_issue_evidence_ref', 'validation_issue_occurrence', 'validation_issue_comment', 'round_comment', 'validation_issue_event', 'validation_issue'];
+const tables = ['validation_issue_transition', 'validation_issue_evidence_ref', 'validation_issue_occurrence', 'validation_issue_comment', 'round_comment', 'validation_issue_event', 'validation_issue_number', 'validation_issue'];
 
 describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue states (#1808 H3)', () => {
   let app: FastifyInstance;

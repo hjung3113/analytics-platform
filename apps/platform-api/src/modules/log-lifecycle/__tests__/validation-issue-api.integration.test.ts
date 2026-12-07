@@ -8,6 +8,8 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
+import { type CheckService, createCheckService } from '../../permissions/check-service.js';
+import { validationIssueEndpoints } from '../validation-issue-endpoints.js';
 import { createValidationIssueService } from '../validation-issue-service.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -28,7 +30,7 @@ interface Page { rows: { id: string; body?: string; commentCount?: number }[]; n
 const pageOf = (answer: Answer) => answer.data as Page;
 const idOf = (answer: Answer) => (answer.data as { id: string }).id;
 const detailOf = (answer: Answer) => answer.data as { occurrences: { rows: unknown[] } };
-const tables = ['validation_issue_evidence_ref', 'validation_issue_occurrence', 'validation_issue_comment', 'round_comment', 'validation_issue_event', 'validation_issue'];
+const tables = ['validation_issue_evidence_ref', 'validation_issue_occurrence', 'validation_issue_comment', 'round_comment', 'validation_issue_event', 'validation_issue_number', 'validation_issue'];
 
 describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue menu API (#1808 N2)', () => {
   let app: FastifyInstance;
@@ -253,6 +255,55 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
   it.each(reads)('%s treats an unknown direct id as missing', async name => {
     const unknown = name === 'validationIssues' ? { projectId: id() } : name === 'roundDiscussion' ? { roundId: id() } : { issueId: id() };
     expect(await read(name, unknown)).toMatchObject({ outcome: 'ok', data: name === 'validationIssues' ? { rows: [] } : null });
+  });
+  it('returns null from validationIssueDetail when object access is revoked while transition rights are pending', async () => {
+    const realCheckService = createCheckService({ db: db.db });
+    let resolveEntered!: () => void;
+    const entered = new Promise<void>(resolve => { resolveEntered = resolve; });
+    let resolveRelease!: () => void;
+    const release = new Promise<void>(resolve => { resolveRelease = resolve; });
+    let paused = false;
+    const checkService: CheckService = {
+      ...realCheckService,
+      checkCapability: async (actor, capability, scope, options) => {
+        if (capability === 'lifecycle.issue.triage' && !paused) {
+          paused = true;
+          resolveEntered();
+          await release;
+        }
+        return realCheckService.checkCapability(actor, capability, scope, options);
+      },
+    };
+    const unused = {} as never;
+    const detailEndpoint = defined(
+      validationIssueEndpoints({
+        db: db.db,
+        checkService,
+        knowledgeLookup: unused,
+        entityLinks: unused,
+        ruleCoverage: unused,
+      }).find(e => e.spec.id === 'logLifecycle.validationIssueDetail'),
+      'validationIssueDetail endpoint',
+    );
+    const pending = detailEndpoint.handle({
+      actor: { workspace_id: WORKSPACE, actor_id: viewer.id, role_level: 'user' },
+      scopes: [],
+      params: { issueId },
+      context: {},
+      correlationId: `${tag}-revoke-mid-rights`,
+      sessionVersion: async () => 'v1',
+    });
+    try {
+      await entered;
+      await query("update knowledge.equipment_model set access_mode='restricted',row_version=row_version+1 where id=$1", [modelId]);
+      resolveRelease();
+      expect(await pending).toEqual({ outcome: 'ok', data: null });
+      expect(paused).toBe(true);
+    } finally {
+      resolveRelease();
+      await pending.catch(() => undefined);
+      await query("update knowledge.equipment_model set access_mode='internal',row_version=row_version+1 where id=$1", [modelId]);
+    }
   });
   it('hides direct ids, counts and cursor continuations after object access is revoked', async () => {
     for (let n = 0; n < 2; n++) await service.execute(caller(writer), 'create', input('validationIssueRegister'), id());
