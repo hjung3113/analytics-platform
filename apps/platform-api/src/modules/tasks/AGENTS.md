@@ -8,10 +8,10 @@
 
 ## Invariants
 
-- Released Task creates a reporter-facing review candidate when required; it does not automatically resolve VOC.
-- Source evidence must remain visible or safely summarized in task detail.
-- Standalone Tasks are valid and do not require source evidence, Finding, VOC, or Survey links.
-- Task progress notes are the append-only `task.task_comments` timeline in `docs/adr/history/feedbackops/0049-finding-task-progress-notes.md`. Both `GET` and `POST /tasks/:id/comments` require Admin or Developer with `finding.manage`. Finding's read gate is not this one.
+- **TSK-01** · `apps/platform-api/src/modules/tasks` · A Released Task creates a reporter-facing review candidate when required; it does not automatically resolve VOC, and the candidate is applied explicitly · the customer-facing status changes only through a reviewed Public Update · check: `apps/platform-api/src/modules/voc/__tests__/public-update-review-candidates.integration.test.ts`
+- **TSK-02** · `apps/platform-api/src/modules/tasks/permission-source-projection.ts` · Source evidence in Task detail stays visible or is safely summarized per the reader's VOC authority: a non-reporter with an explicit `voc.read` deny sees only a summary, and with `voc.triage` denied too nothing · a Task must not reveal a VOC the reader cannot open · check: `apps/platform-api/src/modules/tasks/__tests__/task-source-voc.integration.test.ts`
+- **TSK-03** · `apps/platform-api/src/modules/tasks` · Standalone Tasks are valid and do not require source evidence, Finding, VOC, or Survey links: their detail answers a null source · execution work may exist without a customer origin · check: `apps/platform-api/src/modules/tasks/__tests__/task-detail-and-finding-link.integration.test.ts`
+- **TSK-04** · `apps/platform-api/src/modules/tasks` · Task progress notes are the append-only `task.task_comments` timeline (ADR in `docs/adr/history/feedbackops/0049-finding-task-progress-notes.md`), and both `GET` and `POST /tasks/:id/comments` require Admin or Developer with `finding.manage`; Finding's read gate is not this one · Task history is an operator read, unlike Finding's · check: `apps/platform-api/src/modules/tasks/__tests__/progress-comments.integration.test.ts`
 
 ## Cross-System Rules
 

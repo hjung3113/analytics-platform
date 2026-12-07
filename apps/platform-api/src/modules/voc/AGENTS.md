@@ -10,12 +10,12 @@
 - VOC means customer or user-submitted voice.
 - Reporter-facing VOC status is separate from Task status; Task Done or Released must not automatically mark a VOC as resolved.
 - Public updates are distinct from internal comments.
-- The FO ADR-0031 visibility rule (Managed System in the actor's `voc.read` scope, or the actor reported it) has one definition with three faces in `authorization.ts`:
+- **VOC-01** · `apps/platform-api/src/modules/voc/authorization.ts` · The FO ADR-0031 visibility rule (Managed System in the actor's `voc.read` scope, or the actor reported it) has one definition whose SQL face (`similarVocVisibilityPredicate`) and object face (`isVocVisibleToActor`) admit the same VOCs; they change together and no fourth face is added · two copies of one visibility rule drift and open a read path · check: `apps/platform-api/src/modules/voc/__tests__/voc-visibility-predicate.integration.test.ts`
   - `similarVocVisibilityPredicate` (SQL; callers pass the row alias)
   - `isVocVisibleToActor` (already-loaded rows with a loaded scope)
   - `canReadVocAsSource` (one subject through `CheckService`; the only source-VOC read for Findings, Task Requests and Entity Links, exported from `index.ts`)
   - They must change together. `__tests__/voc-visibility-predicate.integration.test.ts` pins the first two, including an SQL/object agreement matrix, and the callers' route tests pin the third. Do not add a fourth.
-- The VOC public-read rule (ADR-0110 decision 3: reporter, or `voc.read_public ∪ voc.read ∪ voc.triage` scope, or the 「플랫폼」 system) is a separate rule in `public-read/` with its own SQL and object faces (`publicVocVisibilityPredicate`, `isVocPubliclyVisible`; `__tests__/public-read-predicate.integration.test.ts` pins them).
+- The VOC public-read rule (ADR-0110 decision 3: reporter, or `voc.read_public ∪ voc.read ∪ voc.triage` scope, or the 「플랫폼」 system) is a separate rule in `public-read/` with its own SQL and object faces (`publicVocVisibilityPredicate`, `isVocPubliclyVisible`).
   - Do not merge it into the FO ADR-0031 faces above, and do not add `voc.read_public` to `actorEffectiveScope`: that would open every operator, peer, recommendation, cluster and dashboard path.
   - Public responses are built from the allowlist in `@ap/feature-shared` (`vocs/public-view.ts`), never by deleting fields from an operator object.
 

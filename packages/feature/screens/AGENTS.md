@@ -54,4 +54,13 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 
 ## Visual verification
 
+
+## Invariants
+
+- **FSC-01** · `packages/feature/screens/src/lib/cross-system/useListDenial.ts` · When a denial removes the focused list control, focus moves to the denial card; focus that had already left is not taken · a user whose control vanished under them otherwise loses their place · check: `packages/feature/screens/src/lib/cross-system/__tests__/useListDenial.test.tsx`
+- **FSC-02** · `packages/feature/screens/src/lib/cross-system/useListDenial.ts` · A scoped 200-empty list is classified by the server's role decision, and a role-required denial offers no request and no point check · an empty list from a denied System must not read as zero data · check: `packages/feature/screens/src/lib/cross-system/__tests__/useListDenial.test.tsx`
+- **FSC-03** · `packages/feature/screens/src/components/request-access-button.tsx` · The card's «권한 요청», «내 권한 요청 보기» and «홈으로» links go through the host seam's `follow`, never a full app reload · a reload loses the list context the user was working in · check: `packages/feature/screens/src/features/admin/permissions/__tests__/request-access-button.test.tsx`
+- **FSC-04** · `packages/feature/screens/src/components/ScopedListDenialCard.tsx` · The denial card names the Managed System, and its archive, from the shared catalog once it arrives, without reading the catalog itself · a card naming a UUID cannot be acted on · check: `packages/feature/screens/src/components/__tests__/PermissionDeniedCard.test.tsx`
+- **FSC-05** · `packages/feature/screens/src/operator-screens/scope-picker/ManagedSystemScopeControl.tsx` · A failed catalog read shows an error with a retry instead of an empty scope, and the selector appears only after a successful read · an empty scope would send the user to a list with nothing in it · check: `packages/feature/screens/src/operator-screens/scope-picker/__tests__/ManagedSystemScopeControl.error.test.tsx`
+- **FSC-06** · `packages/feature/screens/src` · Every `<form>` that draws a text field carries the form-level `useImeEnterGuard()` handlers, because the Enter that ends a Korean composition arrives after `compositionend` · the form would otherwise submit on a half-typed draft · check: `packages/feature/screens/src/__tests__/ime-form-guard.test.ts`
 - Browser/E2E and platform captures belong to the conductor when the worker brief prohibits them.
