@@ -22,9 +22,9 @@
 // Fix commit: a subject `fix…:`/`revert…:` (any scope, `!` allowed) or git's `Revert "…"`. Source file: the quality report's
 // isSourceFile (tests, fixtures, stories, generated and declaration files excluded), plus CSS under the same exclusions.
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { guideRules } from '../../.github/scripts/check-doc-code-paths.mjs';
 import { isSourceFile } from './quality-report.mjs';
 
@@ -194,4 +194,4 @@ function main() {
   } catch (error) { console.error(`hotspots: ${error.message}`); process.exit(2); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main();
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();
