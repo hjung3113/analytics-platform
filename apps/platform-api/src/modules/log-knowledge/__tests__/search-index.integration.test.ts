@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -16,7 +17,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { MAX_ATTEMPTS } from '../domain/search-normalize.js';
-import { SEARCH_ANALYZED_TABLES } from '../repositories/search-analyze.js';
+import { SEARCH_ANALYZED_TABLES, analyzeSearchTables } from '../repositories/search-analyze.js';
 import { enqueueItems } from '../repositories/search-outbox.js';
 import { setPublicationState } from '../repositories/item-write.js';
 import {
@@ -477,8 +478,30 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
       definer: true,
       app_exec: true,
       public_exec: false,
-      config: ['search_path=pg_catalog, pg_temp'],
+      config: expect.arrayContaining(['search_path=pg_catalog, pg_temp']),
     });
+  });
+
+  it('returns from post-bulk ANALYZE while another transaction still holds a conflicting lock (#3441)', async () => {
+    const blocker = await migrate.pool.connect();
+    const deadline = new AbortController();
+    let refresh: Promise<boolean> | undefined;
+    try {
+      await blocker.query('begin');
+      await blocker.query('lock table knowledge.search_document in share update exclusive mode');
+      const lockHoldMs = 2500;
+      const expired = delay(lockHoldMs, 'still_waiting' as const, { signal: deadline.signal });
+      refresh = analyzeSearchTables(dbHandle.db, 'search_backfill', { warn: () => undefined });
+      expect(await Promise.race([refresh, expired])).not.toBe('still_waiting');
+    } finally {
+      deadline.abort();
+      try {
+        await blocker.query('rollback');
+      } finally {
+        blocker.release();
+      }
+      await refresh;
+    }
   });
 
   it('analyzes the touched search tables after a backfill generation completes, not after a single-Item publish (#3441)', async () => {

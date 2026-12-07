@@ -10,19 +10,21 @@ RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
+SET lock_timeout = '100ms'
 AS $fn$
 BEGIN
-	ANALYZE knowledge.search_document;
-	ANALYZE knowledge.search_outbox;
-	ANALYZE knowledge.knowledge_item;
-	ANALYZE knowledge.knowledge_item_revision;
-	ANALYZE knowledge.item_event_relation_record;
-	ANALYZE knowledge.item_revision_subject;
-	ANALYZE knowledge.item_link;
-	ANALYZE knowledge.software_version;
-	ANALYZE knowledge.equipment_model;
-	ANALYZE knowledge.object_access_rule;
-	ANALYZE knowledge.spec_concept_mapping;
+	-- Skip a busy table and keep refreshing the others. Bound any additional lock waits during sampling.
+	ANALYZE (SKIP_LOCKED) knowledge.search_document;
+	ANALYZE (SKIP_LOCKED) knowledge.search_outbox;
+	ANALYZE (SKIP_LOCKED) knowledge.knowledge_item;
+	ANALYZE (SKIP_LOCKED) knowledge.knowledge_item_revision;
+	ANALYZE (SKIP_LOCKED) knowledge.item_event_relation_record;
+	ANALYZE (SKIP_LOCKED) knowledge.item_revision_subject;
+	ANALYZE (SKIP_LOCKED) knowledge.item_link;
+	ANALYZE (SKIP_LOCKED) knowledge.software_version;
+	ANALYZE (SKIP_LOCKED) knowledge.equipment_model;
+	ANALYZE (SKIP_LOCKED) knowledge.object_access_rule;
+	ANALYZE (SKIP_LOCKED) knowledge.spec_concept_mapping;
 END
 $fn$;
 --> statement-breakpoint

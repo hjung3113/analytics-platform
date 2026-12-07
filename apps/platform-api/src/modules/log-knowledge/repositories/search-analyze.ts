@@ -42,7 +42,11 @@ export async function analyzeSearchTables(
   log?: AnalyzeLog,
 ): Promise<boolean> {
   try {
-    await db.execute(sql`SELECT knowledge.analyze_search_tables()`);
+    await db.transaction(async (tx) => {
+      // PostgreSQL arms statement_timeout before it enters the function.
+      await tx.execute(sql`SET LOCAL statement_timeout = '1s'`);
+      await tx.execute(sql`SELECT knowledge.analyze_search_tables()`);
+    });
     return true;
   } catch (err) {
     // ANALYZE is post-commit maintenance: log bounded error fields and let the committed write succeed.

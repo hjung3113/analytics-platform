@@ -24,6 +24,7 @@ interface RecordedCall {
 }
 
 const analyzes = (calls: readonly RecordedCall[]) => calls.filter((c) => c.sql.includes('knowledge.analyze_search_tables'));
+const maintenanceCall = { sql: 'SELECT knowledge.analyze_search_tables()', inTx: true };
 
 function makeFakeDb(responder: (sql: string, inTx: boolean) => { rows?: Record<string, unknown>[]; rowCount?: number } | Error) {
   const calls: RecordedCall[] = [];
@@ -78,11 +79,11 @@ function makeFakeApplyPool(opts: { appliedCount: number; analyzeError?: Error })
 }
 
 describe('analyzeSearchTables helper (#3441)', () => {
-  it('executes SELECT knowledge.analyze_search_tables() and returns true', async () => {
+  it('sets a transaction-local statement budget before ANALYZE and returns true', async () => {
     const { db, calls } = makeFakeDb(() => ({ rows: [] }));
     const warn = vi.fn();
     await expect(analyzeSearchTables(db, 'import_apply', { warn })).resolves.toBe(true);
-    expect(calls).toEqual([{ sql: 'SELECT knowledge.analyze_search_tables()', inTx: false }]);
+    expect(calls).toEqual([{ sql: "SET LOCAL statement_timeout = '1s'", inTx: true }, maintenanceCall]);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -109,7 +110,7 @@ describe('import apply post-commit ANALYZE wiring (#3441)', () => {
   it('calls knowledge.analyze_search_tables() after finish commits when applied > 0, and skips when applied = 0', async () => {
     const withWrites = makeFakeApplyPool({ appliedCount: 5 });
     expect((await runApply(makeCtx(withWrites.pool, vi.fn()), JOB, 1)).kind).toBe('ok');
-    expect(analyzes(withWrites.calls)).toEqual([{ sql: 'SELECT knowledge.analyze_search_tables()', inTx: false }]);
+    expect(analyzes(withWrites.calls)).toEqual([maintenanceCall]);
     const finishIdx = withWrites.calls.findIndex((c) => c.sql.includes('update "knowledge"."catalog_import_job"'));
     const analyzeIdx = withWrites.calls.findIndex((c) => c.sql.includes('knowledge.analyze_search_tables'));
     expect(finishIdx).toBeGreaterThanOrEqual(0);
@@ -144,9 +145,7 @@ describe('search backfill / generation post-commit ANALYZE wiring (#3441)', () =
       return { rows: [] };
     });
     expect((await drainBatch(db, { apply: async () => undefined })).done).toBe(1);
-    const hits = analyzes(calls);
-    expect(hits).toHaveLength(expectedCalls);
-    for (const hit of hits) expect(hit.inTx).toBe(false);
+    expect(analyzes(calls)).toEqual(Array.from({ length: expectedCalls }, () => maintenanceCall));
   });
 
   it('backfillStep calls ANALYZE after commit when the trailing empty page closes an already-drained exact-multiple backfill', async () => {
@@ -159,7 +158,7 @@ describe('search backfill / generation post-commit ANALYZE wiring (#3441)', () =
       return { rows: [] };
     });
     expect(await backfillStep(db, WS, 2)).toEqual({ state: 'done', enqueued: 0 });
-    expect(analyzes(calls)).toEqual([{ sql: 'SELECT knowledge.analyze_search_tables()', inTx: false }]);
+    expect(analyzes(calls)).toEqual([maintenanceCall]);
   });
 
   it('switchGeneration calls ANALYZE after commit on success, never on refusal', async () => {
@@ -171,7 +170,7 @@ describe('search backfill / generation post-commit ANALYZE wiring (#3441)', () =
       return { rows: [] };
     });
     expect((await switchGeneration(ok.db, WS)).ok).toBe(true);
-    expect(analyzes(ok.calls)).toEqual([{ sql: 'SELECT knowledge.analyze_search_tables()', inTx: false }]);
+    expect(analyzes(ok.calls)).toEqual([maintenanceCall]);
 
     const refused = makeFakeDb((sqlText) =>
       sqlText.includes('FROM knowledge.search_index_pointer') ? { rows: [{ active_generation: 1, building_generation: null, previous_generation: null, previous_retired_at: null }] } : { rows: [] },
@@ -192,7 +191,7 @@ describe('search backfill / generation post-commit ANALYZE wiring (#3441)', () =
       });
     const withPurge = makeAllDb(50);
     await backfillAll(withPurge.db);
-    expect(analyzes(withPurge.calls)).toEqual([{ sql: 'SELECT knowledge.analyze_search_tables()', inTx: false }]);
+    expect(analyzes(withPurge.calls)).toEqual([maintenanceCall]);
     const withoutPurge = makeAllDb(0);
     await backfillAll(withoutPurge.db);
     expect(analyzes(withoutPurge.calls)).toEqual([]);

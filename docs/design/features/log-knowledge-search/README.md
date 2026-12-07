@@ -161,7 +161,7 @@ GET-like menu-query  logKnowledge.search { q, ownerFilter, relation?, kind?, cur
 구현됨(S-c): 생성 포인터와 새 생성 시작·전환·롤백·보존 기간 뒤 삭제는 저장소 함수다(HTTP 진입점 없음). 소비자는 활성·구축 중·직전 생성 모두에 쓴다. `SearchPort`와 PG 어댑터는 있다(S-d, 같은 계약 테스트). 그림자 비교는 아직 없다(§9).
 
 - `index_generation`: 새 생성(n+1)을 옆에 만들고 완료·검증 뒤 활성 생성 포인터를 **한 번의 UPDATE**로 바꾼다. 롤백은 포인터를 되돌리는 것이다(색인은 파생이므로 데이터 손실이 없다). 이전 생성은 보존 기한(시작값 7일) 뒤에 지운다.
-- 대량 쓰기 뒤 통계 갱신(#3441): 카탈로그 일괄 가져오기(import apply) 커밋 뒤, backfill `reindex` 배치가 모두 소진된 뒤, 세대 전환(`switchGeneration`)·퇴역 세대 삭제 뒤에만 스키마 소유자 `SECURITY DEFINER` 함수 `knowledge.analyze_search_tables()`(마이그레이션 0151, `platform_app` 전용 `EXECUTE`)를 쓰기 트랜잭션 밖에서 호출해 플래너 통계를 갱신한다(단건 Item 편집에는 호출하지 않으며, 실패 시 경고만 기록하고 커밋된 쓰기는 실패시키지 않는다).
+- 대량 쓰기 뒤 통계 갱신(#3441): 카탈로그 일괄 가져오기(import apply) 커밋 뒤, backfill `reindex` 배치가 모두 소진된 뒤, 세대 전환(`switchGeneration`)·퇴역 세대 삭제 뒤에만 스키마 소유자 `SECURITY DEFINER` 함수 `knowledge.analyze_search_tables()`(마이그레이션 0151, `platform_app` 전용 `EXECUTE`)를 쓰기 트랜잭션 밖에서 호출해 플래너 통계를 갱신한다. 잠긴 표는 건너뛰고 추가 잠금 대기는 100 ms, 통계 갱신 문장 실행은 1초로 제한한다. 단건 Item 편집에는 호출하지 않으며, 실패 시 커밋된 쓰기는 유지하고 경고를 기록한다.
 - `SearchPort` 어댑터를 바꾸려면 같은 계약 테스트(§6 평가 세트 포함)를 통과해야 하고, 전환 전에 **그림자 비교**(같은 질의를 두 어댑터에 보내 결과만 비교, 응답은 기존 것)로 순위·재현율 차이를 본다. 어댑터는 ACL을 모른다 — 가시성 판정과 표시값 읽기는 어댑터 밖(§4 3·4단계)이라 어댑터를 바꿔도 권한 경계가 그대로다.
 - 장애 복구: 색인이 깨졌거나 의심되면 `reindex` 전체를 새 생성으로 돌린다. 검색은 그 동안 활성 생성으로 계속 응답한다.
 

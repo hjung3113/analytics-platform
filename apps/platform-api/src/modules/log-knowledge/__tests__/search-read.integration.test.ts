@@ -491,6 +491,31 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
       `insert into knowledge.item_link (workspace_id, source_item_id, target_item_id, link_kind, created_by) values ($1,$2,$3,'related',$4)`,
       [ws, made[0], made[1], creator],
     );
+    // Give the Item, Revision and owner catalog heaps multiple pages so one-page scans do not beat key probes.
+    // Archived history keeps the number of hits and backfill jobs small.
+    const archivedItems = 512;
+    const revisionsPerItem = 8;
+    const lastItemNo = itemNos.get(ws) ?? 0;
+    await sql(
+      `with catalog as (
+         insert into knowledge.equipment_model (workspace_id, vendor_id, code, code_key, name, created_by, updated_by)
+         select $1, $2, code, code, code, $3, $3 from
+           (select $4 || n as code from generate_series(1, $5::int) n) models
+         returning id
+       ), versions as (
+         insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by)
+         select $1, id, 'History', 'HISTORY', 'History', $3, $3 from catalog
+         returning id
+       ), archived as (
+         insert into knowledge.knowledge_item (workspace_id, item_no, owner_software_id, latest_revision_no, publication_state, created_by, updated_by)
+         select $1, $6::int + row_number() over (order by id), id, $7, 'archived', $3, $3 from versions
+         returning id
+       )
+       insert into knowledge.knowledge_item_revision (workspace_id, item_id, revision_no, title, type_code, observation, published_by)
+       select $1, id, n, 'archived revision history', 'anomaly', 'obs', $3 from archived cross join generate_series(1, $7::int) n`,
+      [ws, vendor, creator, `${TAG}-HISTORY-`, archivedItems, lastItemNo, revisionsPerItem],
+    );
+    itemNos.set(ws, lastItemNo + archivedItems);
 
     await sql('delete from knowledge.search_backfill_progress where workspace_id = $1', [ws]);
     try {

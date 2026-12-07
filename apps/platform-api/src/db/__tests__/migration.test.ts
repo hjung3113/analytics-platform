@@ -412,11 +412,12 @@ describe('migrations directory', () => {
     expect(sql).toMatch(/CREATE FUNCTION knowledge\.analyze_search_tables\(\)/);
     expect(sql).toMatch(/SECURITY DEFINER/);
     expect(sql).toMatch(/SET search_path = pg_catalog, pg_temp/);
+    expect(sql).toMatch(/SET lock_timeout = '100ms'/);
     expect(sql).toMatch(/REVOKE ALL ON FUNCTION knowledge\.analyze_search_tables\(\) FROM PUBLIC/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION knowledge\.analyze_search_tables\(\) TO platform_app/);
     for (const table of SEARCH_ANALYZED_TABLES) {
       expect(sql, `missing ANALYZE for knowledge.${table}`).toMatch(
-        new RegExp(`ANALYZE\\s+knowledge\\.${table};`),
+        new RegExp(`ANALYZE \\(SKIP_LOCKED\\) knowledge\\.${table};`),
       );
     }
     const journal = JSON.parse(readFileSync(join(MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8'));
