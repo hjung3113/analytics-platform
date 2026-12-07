@@ -4,7 +4,9 @@
   "properties": {
     "equipmentId": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 10,
+      "pattern": "^[A-Za-z0-9]{1,10}$"
     },
     "from": {
       "type": "string",
@@ -53,7 +55,9 @@
           },
           "equipmentId": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 10,
+            "pattern": "^[A-Za-z0-9]{1,10}$"
           },
           "kind": {
             "type": "string",
@@ -297,7 +301,9 @@
           },
           "equipmentId": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 10,
+            "pattern": "^[A-Za-z0-9]{1,10}$"
           },
           "issueType": {
             "type": "string"

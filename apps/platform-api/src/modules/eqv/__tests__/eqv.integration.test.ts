@@ -24,6 +24,8 @@ const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
 const TAG = `eqv${randomUUID().replace(/[^a-f]/g, '').slice(0, 6)}`;
+// Reserve the last two characters for fixture suffixes within the 10-character equipment ID limit.
+const EQ_PREFIX = `eq${randomUUID().slice(0, 6)}`;
 
 interface Person {
   id: string;
@@ -185,7 +187,7 @@ describe.skipIf(!runIntegration)('eqv module (#1645)', () => {
     await sql('delete from eqv.template where workspace_id = $1 and created_by = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from eqv.layout_revision where workspace_id = $1 and published_by = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from eqv.layout_draft where workspace_id = $1 and created_by = any($2)', [WORKSPACE_ID, actorIds]);
-    await sql('delete from eqv.equipment where workspace_id = $1 and equipment_id like $2', [WORKSPACE_ID, `${TAG}%`]);
+    await sql('delete from eqv.equipment where workspace_id = $1 and equipment_id like $2', [WORKSPACE_ID, `${EQ_PREFIX}%`]);
     await sql('delete from knowledge.object_access_rule where workspace_id = $1 and grantee_id = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from knowledge.equipment_model where workspace_id = $1 and code like $2', [WORKSPACE_ID, `${TAG}%`]);
     await sql('delete from knowledge.vendor where workspace_id = $1 and code like $2', [WORKSPACE_ID, `${TAG}%`]);
@@ -472,35 +474,38 @@ describe.skipIf(!runIntegration)('eqv module (#1645)', () => {
     });
 
     it('equipment options answer exactly { options: [{ id, label, dataRange: null }] }', async () => {
-      await sql('insert into eqv.equipment (workspace_id, equipment_id, label, model_id) values ($1, $2, $3, $4)', [WORKSPACE_ID, `${TAG}-eq1`, 'Synthetic one', publicModelId]);
+      const eq1 = `${EQ_PREFIX}1`;
+      await sql('insert into eqv.equipment (workspace_id, equipment_id, label, model_id) values ($1, $2, $3, $4)', [WORKSPACE_ID, eq1, 'Synthetic one', publicModelId]);
       const answer = await read('eqv.equipment-options', {}, viewer);
       expect(answer.outcome).toBe('ok');
       expect(Object.keys(answer.data)).toEqual(['options']);
-      const mine = (answer.data.options as { id: string }[]).filter((o) => o.id.startsWith(TAG));
-      expect(mine).toEqual([{ id: `${TAG}-eq1`, label: 'Synthetic one', dataRange: null }]);
+      const mine = (answer.data.options as { id: string }[]).filter((o) => o.id.startsWith(EQ_PREFIX));
+      expect(mine).toEqual([{ id: eq1, label: 'Synthetic one', dataRange: null }]);
     });
 
     it('equipment options leave out equipment of a Hub model hidden from the viewer, like a missing one (#1878)', async () => {
+      const visPublic = `${EQ_PREFIX}vp`;
+      const visHidden = `${EQ_PREFIX}vh`;
       await sql('insert into eqv.equipment (workspace_id, equipment_id, label, model_id) values ($1, $2, $3, $4), ($1, $5, $6, $7)', [
         WORKSPACE_ID,
-        `${TAG}-vis-public`,
+        visPublic,
         'Visible public',
         publicModelId,
-        `${TAG}-vis-hidden`,
+        visHidden,
         'Visible hidden',
         hiddenModelId,
       ]);
       const mine = async (who: Person) => {
         const answer = await read('eqv.equipment-options', {}, who);
         expect(answer.outcome).toBe('ok');
-        return (answer.data.options as { id: string; label: string }[]).filter((o) => o.id.startsWith(`${TAG}-vis-`));
+        return (answer.data.options as { id: string; label: string }[]).filter((o) => o.id.startsWith(`${EQ_PREFIX}v`));
       };
       // No access to the restricted model: neither its id nor its label appears anywhere in the answer.
       const denied = await mine(viewer);
-      expect(denied.map((o) => o.id)).toEqual([`${TAG}-vis-public`]);
-      expect(JSON.stringify(await read('eqv.equipment-options', {}, viewer))).not.toContain('vis-hidden');
+      expect(denied.map((o) => o.id)).toEqual([visPublic]);
+      expect(JSON.stringify(await read('eqv.equipment-options', {}, viewer))).not.toContain(visHidden);
       // An allow rule on the restricted model makes both visible.
-      expect((await mine(allowedViewer)).map((o) => o.id)).toEqual([`${TAG}-vis-hidden`, `${TAG}-vis-public`]);
+      expect((await mine(allowedViewer)).map((o) => o.id)).toEqual([visHidden, visPublic]);
     });
   });
 
@@ -516,9 +521,9 @@ describe.skipIf(!runIntegration)('eqv module (#1645)', () => {
       await expect(run(`delete from eqv.template where workspace_id = $1 and template_id = $2`, [WORKSPACE_ID, templateId])).rejects.toThrow(/permission denied/);
       await expect(run(`update eqv.layout_draft set layout_id = 'moved' where workspace_id = $1 and layout_id = $2`, [WORKSPACE_ID, layoutId])).rejects.toThrow(/permission denied/);
       // Decision D2 (#1658): the runtime role may INSERT the four columns `eqv.registerEquipment` writes, and nothing else on `eqv.equipment`.
-      const equipmentId = `${TAG}-wall-eq`;
+      const equipmentId = `${EQ_PREFIX}w`;
       await run(`insert into eqv.equipment (workspace_id, equipment_id, label, model_id) values ($1, $2, 'x', $3)`, [WORKSPACE_ID, equipmentId, randomUUID()]);
-      await expect(run(`insert into eqv.equipment (workspace_id, equipment_id, label, model_id, created_at) values ($1, $2, 'x', $3, now())`, [WORKSPACE_ID, `${equipmentId}-2`, randomUUID()])).rejects.toThrow(/permission denied/);
+      await expect(run(`insert into eqv.equipment (workspace_id, equipment_id, label, model_id, created_at) values ($1, $2, 'x', $3, now())`, [WORKSPACE_ID, `${equipmentId}2`, randomUUID()])).rejects.toThrow(/permission denied/);
       await expect(run(`update eqv.equipment set label = 'y' where workspace_id = $1 and equipment_id = $2`, [WORKSPACE_ID, equipmentId])).rejects.toThrow(/permission denied/);
       await expect(run(`delete from eqv.equipment where workspace_id = $1 and equipment_id = $2`, [WORKSPACE_ID, equipmentId])).rejects.toThrow(/permission denied/);
     });

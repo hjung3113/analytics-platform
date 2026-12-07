@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { equipmentIdSchema } from '../equipment-id.js';
 import { MATERIAL_KINDS, idSchema } from '../layout/schema.js';
 import { hashSchema } from '../mapping/schema.js';
 import { materialKey, occurrenceKey } from '../replay/keys.js';
@@ -35,7 +36,7 @@ const sceneMarkerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('unmapped-alias'), alias: text, occurrenceId: text }),
 ]);
 export const sceneStateSchema = z.strictObject({
-  equipmentId: text,
+  equipmentId: equipmentIdSchema,
   at: siteWallClockSchema,
   appliedSeq: z.int().nonnegative().nullable(),
   binding: z.strictObject({ layoutId: idSchema, mappingHash: hashSchema,

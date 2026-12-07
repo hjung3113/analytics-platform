@@ -1,8 +1,8 @@
 {
-  "equipmentId": "eq-synth-rotary",
+  "equipmentId": "eqrotary",
   "states": [
     {
-      "equipmentId": "eq-synth-rotary",
+      "equipmentId": "eqrotary",
       "at": "2026-01-01T10:00:00.000",
       "appliedSeq": 1,
       "binding": {
@@ -57,7 +57,7 @@
       "markers": []
     },
     {
-      "equipmentId": "eq-synth-rotary",
+      "equipmentId": "eqrotary",
       "at": "2026-01-01T10:05:00.000",
       "appliedSeq": 2,
       "binding": {
