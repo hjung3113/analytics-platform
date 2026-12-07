@@ -6,8 +6,7 @@ Survey owns Survey, Survey Response, Survey Result, survey-specific summaries, a
 
 ## Invariants
 
-- **SVY-01** · `apps/platform-api/src/modules/surveys` · `POST /survey-responses/:id/create-voc` is a route miss, answering the 404 of an unknown route, and a submission writes no VOC, `generated_voc` link or audit row · a Survey answer is evidence, not customer voice filed as VOC · check: `apps/platform-api/src/modules/surveys/__tests__/forbidden-create-voc.integration.test.ts`
-  - The UI offers no create-VOC action either; that half lives in the Survey screen guide.
+- Survey Response must never create VOC through UI or API.
 - Survey evidence may create Finding, Task Request, Task, or Milestone through approved commands.
 - **SVY-02** · `apps/platform-api/src/modules/surveys/results.ts` · Results classify response state per actor and never expose below-threshold counts or raw answers to a non-holder; hidden personal responses render through safe summaries only · a small cohort must not identify a respondent · check: `apps/platform-api/src/modules/surveys/__tests__/survey-results.integration.test.ts`
 - Survey CTAs should move from response insight to execution, not to duplicate customer voice.

@@ -12,8 +12,7 @@ Integration owns frontend route composition for Evidence, Coverage, Links, and i
 
 - Missing-link queues are policy-driven, not automatic guilt for every unlinked record.
 - **INT-01** · `packages/feature/screens/src/features/integration/components/EntityRelationRow.tsx` · A link the DTO marks hidden renders as a row with the «권한 제한» label, not as an ordinary link row · a hidden link must not read as a visible one · check: `packages/feature/screens/src/features/integration/routes/__tests__/LinksRoute.test.tsx`
-- **INT-02** · `packages/feature/screens/src/lib/cross-system/useListDenial.ts` · A 403 on the Links reads renders the denied panel (`data-state="denied"`) with its message instead of the list · a refusal must not read as an empty list · check: `packages/feature/screens/src/features/integration/routes/__tests__/LinksRoute.test.tsx`
-  - The denied panel is the shared `useListDenial`, which lives outside this folder; the Links screen composes it.
+- Visibility must respect backend-provided link summaries and permission states.
 
 ## Rules
 
