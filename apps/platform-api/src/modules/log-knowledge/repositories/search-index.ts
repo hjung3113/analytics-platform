@@ -324,8 +324,18 @@ export async function backfillStep(db: Db, workspaceId: string, batchSize = BACK
 /** One backfill pass resumes where it stopped; a pass gives up after this many batches. */
 const BACKFILL_MAX_STEPS = 10_000;
 
+export type BackfillWorkspaceOptions = {
+  workspaceId: string;
+  /** Rows per batch; default `BACKFILL_BATCH`. */
+  batchSize?: number | undefined;
+  /** Batches before this pass gives up and the next run resumes; default `BACKFILL_MAX_STEPS`. */
+  maxSteps?: number | undefined;
+  log?: AnalyzeLog | undefined;
+};
+
 /** Runs `backfillStep` until the workspace's run is done (or `maxSteps` batches were taken: the next run resumes). */
-export async function backfillWorkspace(db: Db, { workspaceId, batchSize = BACKFILL_BATCH, maxSteps = BACKFILL_MAX_STEPS, log }: { workspaceId: string; batchSize?: number | undefined; maxSteps?: number | undefined; log?: AnalyzeLog | undefined }): Promise<BackfillStep> {
+export async function backfillWorkspace(db: Db, options: BackfillWorkspaceOptions): Promise<BackfillStep> {
+  const { workspaceId, batchSize = BACKFILL_BATCH, maxSteps = BACKFILL_MAX_STEPS, log } = options;
   let last: BackfillStep = { state: 'running', enqueued: 0 };
   let total = 0;
   for (let i = 0; i < maxSteps; i++) {

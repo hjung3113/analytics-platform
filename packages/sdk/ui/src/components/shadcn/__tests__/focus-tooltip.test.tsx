@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { flushSync } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FocusTooltip } from '../tooltip';
 
@@ -38,7 +39,9 @@ it('Escape calls the handler, then closes', async () => {
   const seen: boolean[] = [];
   const button = mount(() => {
     order.push('handler');
-    seen.push(screen.queryByRole('tooltip') !== null);
+    // Commit any update already queued in this keystroke: a close requested before the handler would show here.
+    flushSync(() => {});
+    seen.push(screen.queryByRole('tooltip') !== null && button.getAttribute('data-state') !== 'closed');
   });
   act(() => { button.focus(); });
   await user.keyboard('{Escape}');
