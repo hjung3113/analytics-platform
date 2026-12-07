@@ -40,6 +40,7 @@ const NOTE_LABEL_GAP = 2;
 const MIN_LANE_LABEL_PX = 40;
 /** Gap between a bar end (or the lane column) and its total label; the partial marker adds its own width. */
 const TOTAL_GAP = 4;
+const PARTIAL_TOTAL_FONT_STYLE = 'italic';
 const PARTIAL_MARKER = 8;
 /** Upper bound of the category-label allowance in a `containLabel` horizontal grid. */
 const MAX_CATEGORY_ROOM = 160;
@@ -427,7 +428,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const textOf = (x: string, t: RowTotal) => `${t.partial ? '≥ ' : ''}${formattedTotal(x, t)}${totalSuffix}`;
   const totalFont = totalTexts && totalSuffix ? chartFontFamily() : undefined;
   const totalWidth = (x: string, t: RowTotal) => totalFont
-    ? Math.ceil(measureChartText(textOf(x, t), { fontFamily: totalFont, fontSize: markFontSize, fontWeight: t.partial ? 400 : 'bold' }))
+    ? Math.ceil(measureChartText(textOf(x, t), {
+      fontFamily: totalFont, fontSize: markFontSize, fontWeight: t.partial ? 400 : 'bold',
+      fontStyle: t.partial ? PARTIAL_TOTAL_FONT_STYLE : undefined,
+    }))
     : labelWidth(`≥ ${formattedTotal(x, t)}`); // Keep the existing gutter when no unit suffix is drawn.
   const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => totalWidth(x, t))) + TOTAL_GAP + PARTIAL_MARKER : 0;
   const rawGridRight = 20 + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
@@ -476,7 +480,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           value: [lanes ? lanes.span : stackEnd(i.displayed, x), x],
           ...(t.partial ? {
             symbol: 'diamond', symbolSize: PARTIAL_MARKER, itemStyle: { color: 'transparent', borderColor: palette.totalText, borderWidth: 1.5 },
-            tip: missingText(t), label: { show: true, position: 'right', offset, formatter: text, fontWeight: 'normal', fontStyle: 'italic' },
+            tip: missingText(t), label: { show: true, position: 'right', offset, formatter: text, fontWeight: 'normal', fontStyle: PARTIAL_TOTAL_FONT_STYLE },
           } : { tooltip: { show: false }, label: { show: true, position: 'right', offset, formatter: text } }),
         }];
       }),

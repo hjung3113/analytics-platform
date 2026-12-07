@@ -41,6 +41,17 @@ it('keeps a width measured once the fonts are loaded', () => {
   expect(measure()).toBe(20);
 });
 
+it('caches regular and italic widths separately for the same text', () => {
+  const { state, measure } = measurerWith('loaded');
+  expect(measure()).toBe(20);
+  state.width = 26;
+  const italic = () => measureChartText('PM1', { ...font, fontStyle: 'italic' });
+  expect(italic()).toBe(26);
+  state.width = 31;
+  expect(measure()).toBe(20);
+  expect(italic()).toBe(26);
+});
+
 it('consults loading status for each measurement and avoids reading as well as writing cached widths while loading', () => {
   const { state, fonts, measure } = measurerWith('loaded');
   expect(measure('PM1')).toBe(20);

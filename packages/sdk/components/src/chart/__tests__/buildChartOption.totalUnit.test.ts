@@ -2,6 +2,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 import { buildChartOption } from '../buildChartOption';
+import { chartFontFamily, chartMarkFontSize } from '../chartMarks';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import type { RowTotal } from '../chartValueLabels';
 
@@ -10,14 +11,38 @@ const totals = new Map<string, RowTotal>([
   ['R3', { value: 8.5, partial: true, missing: ['A'] }],
 ]);
 const totalText = new Map([['R1', '12.3'], ['R3', '8.5']]);
-type Built = {
-  grid: { right: number };
-  series: { id?: string; data?: { label?: { formatter?: string } }[] }[];
-  tooltip: { formatter: (point: { seriesId: string; dataIndex: number; marker: string }) => string };
-};
 const build = (overrides: BaselineOverrides) =>
-  buildChartOption(baselineInput({ valueLabels: 'both', totals, totalText, extremes: undefined, ...overrides })) as unknown as Built;
-const labels = (option: Built) => option.series.find(s => s.id === '__total')?.data?.map(d => d.label?.formatter);
+  buildChartOption(baselineInput({ valueLabels: 'both', totals, totalText, extremes: undefined, ...overrides }));
+
+function labels({ series }: ReturnType<typeof build>) {
+  if (!Array.isArray(series)) throw new Error('Expected an array of chart series');
+  const total: unknown = series.find((entry: unknown) =>
+    typeof entry === 'object' && entry !== null && 'id' in entry && entry.id === '__total');
+  if (total === undefined) return undefined;
+  if (typeof total !== 'object' || total === null || !('data' in total) || !Array.isArray(total.data)) {
+    throw new Error('Expected total label data');
+  }
+  return total.data.map((point: unknown) => {
+    if (typeof point !== 'object' || point === null || !('label' in point)) throw new Error('Expected a total label');
+    const { label } = point;
+    if (typeof label !== 'object' || label === null || !('formatter' in label)) throw new Error('Expected a total label formatter');
+    return label.formatter;
+  });
+}
+
+function gridRight({ grid }: ReturnType<typeof build>) {
+  const value: unknown = grid;
+  if (typeof value !== 'object' || value === null || !('right' in value)) throw new Error('Expected a chart grid with a right gutter');
+  return value.right;
+}
+
+function tooltipText({ tooltip }: ReturnType<typeof build>, point: { seriesId: string; dataIndex: number; marker: string }) {
+  const value: unknown = tooltip;
+  if (typeof value !== 'object' || value === null || !('formatter' in value) || typeof value.formatter !== 'function') {
+    throw new Error('Expected a tooltip formatter');
+  }
+  return value.formatter(point);
+}
 
 afterEach(() => setChartTextMeasurer(undefined));
 
@@ -35,31 +60,33 @@ it.each([
 ])('keeps exact numeric total labels with %j', overrides => {
   const option = build(overrides);
   expect(labels(option)).toEqual(['12.3', '≥ 8.5']);
-  expect(option.grid.right).toBe(72);
+  expect(gridRight(option)).toBe(72);
 });
 
 it('ignores totalUnit with segment-only labels', () => {
   const segmentOnly = build({ valueLabels: 'segment' });
   const optedIn = build({ valueLabels: 'segment', totalUnit: true });
   expect(labels(optedIn)).toBeUndefined();
-  expect(optedIn.grid.right).toBe(segmentOnly.grid.right);
+  expect(gridRight(optedIn)).toBe(gridRight(segmentOnly));
 });
 
 it.each([['ko', '초'], ['en', 's']] as const)('keeps a single unit in the %s tooltip', (lang, unit) => {
   const point = { seriesId: 'a', dataIndex: 0, marker: '·' };
-  const tooltip = build({ lang, unit, totalUnit: true }).tooltip.formatter(point);
-  expect(tooltip).toBe(build({ lang, unit }).tooltip.formatter(point));
+  const tooltip = tooltipText(build({ lang, unit, totalUnit: true }), point);
+  expect(tooltip).toBe(tooltipText(build({ lang, unit }), point));
   expect(tooltip).toBe(`R1<br/>·A: <strong>800 ${unit}</strong>`);
 });
 
 it('reserves right gutter width from the full and partial label strings', () => {
   const widths = new Map([['12.3 초', 72], ['≥ 8.5 초', 88]]);
-  const measured: string[] = [];
-  setChartTextMeasurer(text => {
-    measured.push(text);
+  const measured: { text: string; font: string }[] = [];
+  setChartTextMeasurer((text, font) => {
+    measured.push({ text, font });
     return widths.get(text) ?? 10;
   });
   const option = build({ unit: '초', totalUnit: true });
-  expect(measured).toEqual(labels(option));
-  expect(option.grid.right).toBe(20 + 88 + 4 + 8);
+  expect(measured.map(({ text }) => text)).toEqual(labels(option));
+  const sizeAndFamily = `${chartMarkFontSize()}px ${chartFontFamily()}`;
+  expect(measured.map(({ font }) => font)).toEqual([`bold ${sizeAndFamily}`, `italic 400 ${sizeAndFamily}`]);
+  expect(gridRight(option)).toBe(20 + 88 + 4 + 8);
 });
