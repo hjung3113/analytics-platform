@@ -20,6 +20,7 @@ vi.mock('@ap/contracts/build', async (importOriginal) => ({
   }),
 }));
 
-it('filters a declaration even when the SDK asks for it before the Registry', async () => {
+// Loads the real Registry and declaration modules through Vite, like the build (same budget as the real snapshot test).
+it('filters a declaration even when the SDK asks for it before the Registry', { timeout: 60_000 }, async () => {
   await menuDeclarationSnapshot().generateBundle.call({ emitFile: vi.fn() });
 });

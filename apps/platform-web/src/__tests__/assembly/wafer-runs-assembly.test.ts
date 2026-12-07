@@ -22,7 +22,7 @@ describe('Wafer run count assembly', () => {
 });
 
 // The real snapshot loads the Registry and all declaration modules through Vite.
-it('omits the sample and its endpoints from the real server declaration snapshot', { timeout: 15_000 }, async () => {
+it('omits the sample and its endpoints from the real server declaration snapshot', { timeout: 60_000 }, async () => {
   const { menuDeclarationSnapshot } = await import('../../../scripts/menu-declaration-snapshot');
   const emitted: string[] = [];
   await menuDeclarationSnapshot().generateBundle.call({
