@@ -6,7 +6,7 @@ import { lazy } from 'react';
 import { BookOpen, Cpu, FileText, ListChecks, Search } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import { CATALOG_MANAGE_PERMISSION } from './endpoints';
-import { searchMessages } from './messages';
+import { searchMessages, specMessages } from './messages';
 import type { MenuEntry } from '@ap/kernel';
 
 export const manifests: MenuEntry[] = [
@@ -34,8 +34,8 @@ export const manifests: MenuEntry[] = [
     component: lazy(() => import('./pages/models/ModelProfile')),
   },
   {
-    id: 'log-knowledge-spec', parent: 'log-knowledge-models', navHidden: true, group: groupId('logKnowledge'), label: { ko: '모델 명세', en: 'Model specification' },
-    description: { ko: '모델 Revision과 SW 실효 명세·변경점·Revision 이력을 확인합니다', en: 'Read model revisions, effective software specifications and changes' },
+    id: 'log-knowledge-spec', parent: 'log-knowledge-models', navHidden: true, group: groupId('logKnowledge'), label: specMessages.title,
+    description: specMessages.description,
     path: '/log/knowledge/models/:modelId/spec', icon: FileText, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['software', 'tab', 'drawer', 'change', 'module', 'event', 'review', 'revision', 'returnTo'],
     component: lazy(() => import('./pages/spec/SpecScreen')),
