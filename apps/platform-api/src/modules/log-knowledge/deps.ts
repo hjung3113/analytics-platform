@@ -4,6 +4,7 @@ import type { Db } from '../../db/client.js';
 import type { EqvReadService } from '../eqv/read-service.js';
 import type { CheckService } from '../permissions/check-service.js';
 import type { ImportApplyHooks } from './import-apply-service.js';
+import type { AnalyzeLog } from './repositories/search-analyze.js';
 import type { SpecCoverageSource } from './spec-coverage-endpoint.js';
 
 export interface LogKnowledgeDeps {
@@ -22,4 +23,6 @@ export interface LogKnowledgeDeps {
   applyBudgetMs?: number;
   /** Test seams (never set in production). `afterApply` runs once `runApply` returned, before the action record is written. */
   applyHooks?: ImportApplyHooks & { afterApply?(): Promise<void> };
+  /** Structured warning logger for best-effort post-bulk maintenance (e.g. ANALYZE). */
+  log?: AnalyzeLog;
 }

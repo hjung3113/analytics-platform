@@ -1436,6 +1436,7 @@ export const searchOutbox = knowledgeSchema.table(
     workspaceId: uuid('workspace_id').notNull(),
     itemId: uuid('item_id').notNull(),
     reason: text('reason').notNull(),
+    backfillGeneration: integer('backfill_generation'),
     state: text('state').notNull().default('pending'),
     attemptCount: integer('attempt_count').notNull().default(0),
     availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),

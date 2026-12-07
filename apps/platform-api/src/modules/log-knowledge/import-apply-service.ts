@@ -48,6 +48,7 @@ import {
   findVendorByKey,
   lookupParent,
   finishJob,
+  hasAppliedRowsInPass,
   lockApplyRow,
   lockJob,
   markJobSealed,
@@ -59,6 +60,7 @@ import {
   startRetryPass,
 } from './repositories/import-apply-repo.js';
 import { type ImportJob, getJob, getVisibleJob } from './repositories/import-repo.js';
+import { type AnalyzeLog, analyzeSearchTables } from './repositories/search-analyze.js';
 
 export const IMPORT_APPLY_BUDGET_MS = 15_000;
 
@@ -86,6 +88,7 @@ export interface ApplyContext {
   actor: PlatformActor;
   authorize: (actor: PlatformActor, tx: Tx) => Promise<boolean>;
   config: ImportApplyConfig;
+  log?: AnalyzeLog;
 }
 
 export interface Progress {
@@ -192,7 +195,10 @@ export async function runApply(
       job = await getJob(ctx.db, ws, jobId);
       if (!job?.sealedPlanHash) return { kind: 'conflict', code: 'state' };
       const drained = await runPass(ctx, job);
-      if (drained) await ctx.db.transaction((tx) => finish(tx, ctx, jobId));
+      if (drained) {
+        const applied = await ctx.db.transaction((tx) => finish(tx, ctx, jobId));
+        if (applied) await analyzeSearchTables(ctx.db, 'import_apply', ctx.log);
+      }
       return progressResult(ctx.db, viewerOf(ctx.actor), jobId);
     },
     (pinned) => progressResult(pinned, viewerOf(outer.actor), jobId),
@@ -239,14 +245,15 @@ async function startRetry(tx: Tx, ctx: ApplyContext, jobId: string): Promise<boo
   return true;
 }
 
-async function finish(tx: Tx, ctx: ApplyContext, jobId: string): Promise<void> {
+async function finish(tx: Tx, ctx: ApplyContext, jobId: string): Promise<boolean> {
   const ws = ctx.actor.workspace_id;
   if (!(await ctx.authorize(ctx.actor, tx))) throw denied();
   const job = await lockJob(tx, ws, jobId, 'update');
-  if (!job || job.status !== 'applying') return;
+  if (!job || job.status !== 'applying') return false;
   const counts = await applyCounts(tx, ws, jobId, job.applyPass);
-  if (counts.remaining > 0) return;
+  if (counts.remaining > 0) return false;
   await finishJob(tx, ws, jobId, ctx.actor.actor_id, finalJobStatus(counts));
+  return hasAppliedRowsInPass(tx, ws, jobId, job.applyPass);
 }
 
 /** Applies eligible rows until none is left (true) or the budget is spent after at least one attempt (false). */
