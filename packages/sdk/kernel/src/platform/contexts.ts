@@ -39,6 +39,7 @@ export type AppInternal = {
   selectionPortCache: PortCache;
   /** The Kernel's own query client and session generation (ADR-0086); never on `HostPlatform`. */
   queryEngine: QueryEngine;
+  screenSessionGeneration: string;
   currentRevision: () => number;
   enters: (menu: MenuEntry) => boolean;
   usageSessionId: string;

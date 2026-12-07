@@ -98,6 +98,11 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     setAdapterEpoch({ adapter, epoch });
   }
   const gen = `${epoch}:${revision}:${userId}`;
+  // Temporary screen UI also resets on a new session snapshot without a query revision bump.
+  const [screenSession, setScreenSession] = useState({ session, epoch: 0 });
+  const sessionEpoch = screenSession.session === session ? screenSession.epoch : screenSession.epoch + 1;
+  if (screenSession.session !== session) setScreenSession({ session, epoch: sessionEpoch });
+  const screenSessionGeneration = `${gen}:${sessionEpoch}`;
   const [heldDrafts, setHeldDrafts] = useState(() => createSessionDraftStore(userId, gen));
   const sessionDrafts = heldDrafts.gen === gen ? heldDrafts : createSessionDraftStore(userId, gen, heldDrafts);
   // Render-phase state adjustment: another user gets an empty map before descendants render, without mutating refs or old maps.
@@ -444,9 +449,9 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       session, user, revision, isCurrentGeneration, refreshEpochs, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
-    internal: { sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
+    internal: { sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, screenSessionGeneration, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
   }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
-    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations]);
+    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, screenSessionGeneration, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>

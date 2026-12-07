@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 /** Keep a portal target mounted while surfaces adopt it, restoring focus only if the move left focus unclaimed. */
 export function useMovableHost({ enabled, tag = 'div', className, restoreFocus = true, onRelease }: {
@@ -19,6 +19,14 @@ export function useMovableHost({ enabled, tag = 'div', className, restoreFocus =
       setHost(null);
     }
   }, [enabled, host, tag]);
+  useEffect(() => {
+    if (!host) return;
+    // Let the surface refs capture focus before the owner's host is removed.
+    return () => {
+      pendingFocus.current = null;
+      host.remove();
+    };
+  }, [host]);
   useLayoutEffect(() => {
     if (host) host.className = className ?? '';
   }, [host, className]);

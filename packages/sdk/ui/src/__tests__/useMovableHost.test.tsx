@@ -77,3 +77,23 @@ it('releases the host on disable and creates a fresh one when enabled again', ()
   expect(result.current.host).toBeInstanceOf(HTMLDivElement);
   expect(result.current.host).not.toBe(original);
 });
+
+it('removes each unmounted owner’s host from a surface that stays mounted', () => {
+  const { first } = fixture();
+  for (let mount = 0; mount < 3; mount += 1) {
+    const { result, unmount } = renderHook(() => useMovableHost({ enabled: true }), { reactStrictMode: true });
+    const { host, adopt } = result.current;
+    const release = adopt(first);
+    expect(first.childElementCount).toBe(1);
+    expect(first.firstElementChild).toBe(host);
+
+    release?.();
+    expect(first.firstElementChild).toBe(host);
+    adopt(first);
+    expect(first.firstElementChild).toBe(host);
+
+    unmount();
+    expect(first).toBeInTheDocument();
+    expect(first.childElementCount).toBe(0);
+  }
+});
