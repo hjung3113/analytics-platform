@@ -24,6 +24,12 @@
 //   docs    the PR body has a `고친 문서: <documents>` or `고친 문서: 없음 — <reason>` line (#2284). It applies only to PRs created after
 //           DOCS_LINE_FROM_PR merged, so PRs open before the rule existed keep passing. The row always shows whether the rule is on; if
 //           DOCS_LINE_FROM_PR is closed unmerged the rule could never start, so every PR fails until the constant names the PR that merged.
+//   intent  the rows below start the same way when INTENT_FROM_PR merges (cutOver; 0 = not set, one `intent` row says they are off):
+//     sections       the PR template's headings `## 왜`, `## 무엇을 바꿨나`, `## 먼저 볼 곳 · 위험한 곳`, `## 일부러 안 한 것`, `## Decisions`,
+//                    `## 검증` are present and each is filled once HTML comments, bare bullets, guard lines and the generator footer are
+//                    stripped (`없음` is an answer) (#3745).
+//     release notes  a `.planning/releases/v<semver>.md` that gains `## 병합 결과` in this PR (the release-docs PR) has the table
+//                    columns `사용자에게 무엇이 달라졌나` and `왜` filled on every row and a filled `## 일부러 안 한 것` (#3745, lead.md §Release spec).
 // Fail-closed: an API error fails the job (rerun it); a guard that skips on error would be the lead's exception by another name.
 // Node builtins only (sparse checkout, no install). Needs GITHUB_TOKEN with pull-requests: read and actions: read.
 //
@@ -33,7 +39,7 @@
 //       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
 //       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the untagged release files on <ref>, and the title from
 //       the last commit unless given. Rounds counts no pushes (only the review-round fix commits); labels are the ones you expect the PR to carry.
-//       Inputs CI has and git lacks: open releases are judged by the local tags (`git fetch --tags` when a release was just tagged); the docs line rule is applied as to a PR opened now (an older PR may be exempt in CI), and the CI
+//       Inputs CI has and git lacks: open releases are judged by the local tags (`git fetch --tags` when a release was just tagged); the docs line rule, and the intent rows once INTENT_FROM_PR is set, are applied as to a PR opened now (an older PR may be exempt in CI), and the CI
 //       budget compares against the merge-base, not the PR's recorded base SHA. A difference there is decided by the CI run.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -56,6 +62,13 @@ const SIZE_LINE = /^[ \t]*Size:[ \t]*(\S.*)$/m;
 export const DOCS_LINE_FROM_PR = 3135;
 const DOCS_LINE = /^[ \t]*고친 문서:[ \t]*(\S.*)$/m;
 const DOCS_NONE = /^없음\s*—\s*\S/;
+// The PR that introduced the intent rows (sections, release notes, review, tests, rule); its merge time is when they start. 0 = not set
+// yet, so the rows are off. The lead sets it to that PR's number in the PR itself before the merge.
+export const INTENT_FROM_PR = 0;
+export const INTENT_SECTIONS = ['왜', '무엇을 바꿨나', '먼저 볼 곳 · 위험한 곳', '일부러 안 한 것', 'Decisions', '검증'];
+const RELEASE_CHANGE_COLUMN = '사용자에게 무엇이 달라졌나';
+const RELEASE_WHY_COLUMN = '왜';
+const RELEASE_NOTES_FILE = /^\.planning\/releases\/v\d+\.\d+\.\d+\.md$/;
 const RELEASE_FILE = /^v(\d+)\.(\d+)\.(\d+)\.md$/;
 const BUDGET_FILE = '.github/ci-budget.json';
 const BUDGET_LABEL = 'ci-budget-ok';
@@ -215,17 +228,116 @@ function labelsNote(size) {
   return size.answer ? `, Size: ${size.answer}` : `, waived by \`${SIZE_LABEL}\``;
 }
 
+/**
+ * Whether a rule that starts when a PR merges applies to a PR created at `createdAt`: `since` is the start PR's merge time (null while
+ * it is unmerged or not set), `startClosed` is true when it closed unmerged. 'dead' means the rule can never start, so every PR fails
+ * until the constant names the PR that merged; 'pending' and 'before' are off, so PRs opened before the rule keep passing.
+ */
+export function cutOver({ createdAt, since, startClosed = false }) {
+  if (!since) return startClosed ? 'dead' : 'pending';
+  return createdAt < since ? 'before' : 'on';
+}
+
+function offNote(state, fromPr, constant) {
+  if (state === 'pending') return fromPr ? `off until #${fromPr} merges` : `off: ${constant} is not set yet`;
+  if (state === 'dead') return `#${fromPr} closed unmerged, so the rule can never start: set ${constant} to the PR that merged it`;
+  return `off: this PR was opened before #${fromPr} merged`;
+}
+
+// The template's placeholders are HTML comments; a line or section left at its placeholder is no answer.
+const stripComments = (text) => (text ?? '').replace(/<!--[\s\S]*?-->/g, '');
+const lineAnswer = (body, pattern) => stripComments(body).match(pattern)?.[1]?.trim() ?? null;
+
 /** `since` is DOCS_LINE_FROM_PR's merge time, or null while it is unmerged; `startClosed` is true when that PR is closed. */
 export function docsVerdict({ body, createdAt, since, startClosed = false }) {
-  if (!since) return startClosed ? { ok: false, applies: false, state: 'dead' } : { ok: true, applies: false, state: 'pending' };
-  if (createdAt < since) return { ok: true, applies: false, state: 'before' };
-  // The template's placeholder is an HTML comment; a line left at the placeholder is no answer.
-  const answer = (body ?? '').replace(/<!--[\s\S]*?-->/g, '').match(DOCS_LINE)?.[1]?.trim() ?? null;
+  const state = cutOver({ createdAt, since, startClosed });
+  if (state !== 'on') return { ok: state !== 'dead', applies: false, state };
+  const answer = lineAnswer(body, DOCS_LINE);
   const ok = answer !== null && (!answer.startsWith('없음') || DOCS_NONE.test(answer));
   return { ok, applies: true, answer };
 }
 
-export function summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs }) {
+/** Level-2 sections of a Markdown text: heading text → the lines up to the next `#` or `##` heading. */
+function sections(markdown) {
+  const out = new Map();
+  let current = null;
+  for (const line of markdown.split('\n')) {
+    const heading = /^(#{1,2})\s+(.*?)\s*$/.exec(line);
+    if (heading) {
+      current = heading[1] === '##' ? heading[2] : null;
+      if (current !== null) out.set(current, '');
+    } else if (current !== null) out.set(current, `${out.get(current)}${line}\n`);
+  }
+  return out;
+}
+
+// A section holding only bullets, checkboxes, guard lines (`고친 문서:`, `Review:` …) or the template's generator footer says nothing.
+const NOT_CONTENT = /^\s*(?:[-*]\s*\[[ xX]\]|(?:Size|Round cap|고친 문서|Review|바꾼 시험|변이 증명|규칙):.*$|🤖 Generated with .*$)/gm;
+const hasText = (text) => /[^\s\-*]/.test((text ?? '').replace(NOT_CONTENT, ''));
+
+/** The PR template's fixed sections (#3745): each heading present and its section filled once comments are stripped. */
+export function sectionsVerdict(body) {
+  const found = sections(stripComments(body));
+  const missing = INTENT_SECTIONS.filter((h) => !found.has(h));
+  const empty = INTENT_SECTIONS.filter((h) => found.has(h) && !hasText(found.get(h)));
+  return { ok: missing.length === 0 && empty.length === 0, missing, empty };
+}
+
+const splitRow = (line) => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim());
+const MERGED = /^## 병합 결과\s*$/m;
+
+/**
+ * Release notes (#3745): a `.planning/releases/v<semver>.md` that gains its `## 병합 결과` section in this PR (the release-docs PR) has a
+ * table with the columns `사용자에게 무엇이 달라졌나` and `왜`, both filled on every row, and a filled `## 일부러 안 한 것` (`없음` is an
+ * answer). Notes written before this PR are not re-checked. `pairs`: the PR's changed release files, `{ name, base, head }` texts (null when absent).
+ */
+export function releaseNotesVerdict(pairs) {
+  const targets = pairs.filter((p) => p.head !== null && MERGED.test(p.head) && !(p.base !== null && MERGED.test(p.base)));
+  const problems = [];
+  for (const { name, head } of targets) {
+    const found = sections(stripComments(head));
+    const table = (found.get('병합 결과') ?? '').split('\n').filter((l) => l.trim().startsWith('|'));
+    const columns = table.length ? splitRow(table[0]) : [];
+    const change = columns.indexOf(RELEASE_CHANGE_COLUMN);
+    const why = columns.indexOf(RELEASE_WHY_COLUMN);
+    if (change < 0 || why < 0) problems.push(`${name}: the \`## 병합 결과\` table needs the columns \`${RELEASE_CHANGE_COLUMN}\` and \`${RELEASE_WHY_COLUMN}\``);
+    else {
+      const rows = table.slice(1).filter((l) => !/^\s*\|?[\s:|-]+$/.test(l)).map(splitRow);
+      if (rows.length === 0) problems.push(`${name}: the \`## 병합 결과\` table has no rows`);
+      for (const row of rows) {
+        const blank = [[change, RELEASE_CHANGE_COLUMN], [why, RELEASE_WHY_COLUMN]].filter(([i]) => !/[^\s—–-]/.test(row[i] ?? '')).map(([, c]) => c);
+        if (blank.length) problems.push(`${name}: row ${row[0]} has no ${blank.join(', ')}`);
+      }
+    }
+    if (!hasText(found.get('일부러 안 한 것'))) problems.push(`${name}: no filled \`## 일부러 안 한 것\` (\`없음\` is an answer)`);
+  }
+  return { ok: problems.length === 0, files: targets.map((t) => t.name), problems };
+}
+
+/** The rows that start when INTENT_FROM_PR merges (#3745 #3746): one verdict, off as a whole until then. */
+export function intentVerdict({ state, body, releaseNotes }) {
+  if (state !== 'on') return { ok: state !== 'dead', state };
+  const sectionRow = sectionsVerdict(body);
+  return { ok: sectionRow.ok && releaseNotes.ok, state, sections: sectionRow, releaseNotes };
+}
+
+/** The exit line's part for the intent rows: `intent=off` or `intent=dead` while the rows are off, else one flag per row. */
+function intentFlags(intent) {
+  if (intent.state !== 'on') return `intent=${intent.state === 'dead' ? 'dead' : 'off'}`;
+  return `sections=${intent.sections.ok} release-notes=${intent.releaseNotes.ok}`;
+}
+
+const cell = (text) => text.replaceAll('|', '\\|');
+
+function intentRows(intent, mark) {
+  if (intent.state !== 'on') return [`| intent | ${mark(intent.ok)} | ${offNote(intent.state, INTENT_FROM_PR, 'INTENT_FROM_PR')} (sections, release notes, review, tests, rule) |`];
+  const { sections: s, releaseNotes: r } = intent;
+  const rows = [`| sections | ${mark(s.ok)} | ${s.ok ? `${INTENT_SECTIONS.length} fixed sections filled` : [...s.missing.map((h) => `missing \`## ${h}\``), ...s.empty.map((h) => `empty \`## ${h}\``)].join(', ')} |`];
+  if (r.files.length) rows.push(`| release notes | ${mark(r.ok)} | ${r.ok ? `${r.files.join(', ')}: fixed parts filled` : cell(r.problems.join('; '))} |`);
+  return rows;
+}
+
+export function summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs, intent }) {
   const releases = releaseFiles?.length ? releaseFiles.join(' + ') : null;
   const mark = (ok) => (ok ? 'ok' : 'FAIL');
   const rows = [
@@ -234,12 +346,7 @@ export function summarize({ size, rounds, scope, budget, labelEvents, releaseFil
     `| scope | ${mark(scope.ok)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.pinOnly ? `exempt: the PR changes only \`${PIN_FILE}\` (SDK upgrade-gate pin), so no release scope applies` : scope.noSection ? `no \`## 범위\` in ${releases ?? 'any untagged release file'} on the base branch` : `missing from ${releases}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''} |`,
   ];
   if (docs) {
-    const off = {
-      pending: `off until #${DOCS_LINE_FROM_PR} merges`,
-      dead: `#${DOCS_LINE_FROM_PR} closed unmerged, so the rule can never start: set DOCS_LINE_FROM_PR to the PR that merged it`,
-      before: `off: this PR was opened before #${DOCS_LINE_FROM_PR} merged`,
-    }[docs.state];
-    const detail = off ?? (docs.answer === null
+    const detail = docs.applies === false ? offNote(docs.state, DOCS_LINE_FROM_PR, 'DOCS_LINE_FROM_PR') : (docs.answer === null
       ? 'no `고친 문서:` line at the line start of the PR body'
       : `고친 문서: ${docs.answer.replaceAll('|', '\\|')}${docs.ok ? '' : ' (없음 needs `— <reason>`)'}`);
     rows.push(`| docs | ${mark(docs.ok)} | ${detail} |`);
@@ -251,6 +358,7 @@ export function summarize({ size, rounds, scope, budget, labelEvents, releaseFil
       : `${menuChangelog.menus.join(', ')} changes version or CHANGELOG without a deleted fragment (menus/AGENTS.md)`;
     rows.push(`| menu changelog | ${mark(menuChangelog.ok)} | ${detail} |`);
   }
+  if (intent) rows.push(...intentRows(intent, mark));
   const events = labelEvents.length ? labelEvents.map((e) => `- \`${e.label}\` applied by ${e.actor} at ${e.at}`).join('\n') : '- none';
   return `## PR guard\n\n| check | verdict | detail |\n| --- | --- | --- |\n${rows.join('\n')}\n\nOwner labels:\n${events}\n`;
 }
@@ -459,6 +567,51 @@ function selfTest() {
   assert.equal(dead.ok, false, 'a start PR closed unmerged fails every PR');
   assert.match(summarize({ ...guardBase, docs: dead }), /\| docs \| FAIL \| #3135 closed unmerged/);
   assert.match(summarize({ ...guardBase, docs: docsAt('- 고친 문서: docs/a.md') }), /no `고친 문서:` line at the line start/);
+  // Rule cut-over (#3745): one helper for every rule that starts when a PR merges.
+  assert.equal(cutOver({ createdAt: '2026-12-02T00:00:00Z', since: null }), 'pending');
+  assert.equal(cutOver({ createdAt: '2026-12-02T00:00:00Z', since: null, startClosed: true }), 'dead');
+  assert.equal(cutOver({ createdAt: '2026-11-30T00:00:00Z', since: '2026-12-01T00:00:00Z' }), 'before');
+  assert.equal(cutOver({ createdAt: '2026-12-02T00:00:00Z', since: '2026-12-01T00:00:00Z' }), 'on');
+  // Intent sections (#3745): every fixed heading present and filled once comments are stripped.
+  const filled = '## 왜\n사용자 문제\n\n## 무엇을 바꿨나\n- a\n\n## 먼저 볼 곳 · 위험한 곳\n- b.ts\n\n## 일부러 안 한 것\n없음\n\n## Decisions\n- c\n\n## 검증\n- d\n';
+  assert.deepEqual(sectionsVerdict(filled), { ok: true, missing: [], empty: [] });
+  assert.deepEqual(sectionsVerdict(filled.replace('## 왜\n사용자 문제\n', '')).missing, ['왜'], 'a missing heading fails');
+  assert.deepEqual(sectionsVerdict(filled.replace('사용자 문제', '<!-- 사용자에게 보이는 문제 -->')).empty, ['왜'], 'a section left at its placeholder is empty');
+  assert.deepEqual(sectionsVerdict(filled.replace('- b.ts', '-')).empty, ['먼저 볼 곳 · 위험한 곳'], 'a bare bullet is empty');
+  assert.equal(sectionsVerdict(filled.replace('## 검증', '<!-- ## 검증 -->')).ok, false, 'a heading inside a comment is no heading');
+  assert.equal(sectionsVerdict(filled.replace('## Decisions\n- c', '## Decisions\n### 범위\n- c')).ok, true, 'a subheading is section content');
+  assert.deepEqual(sectionsVerdict(filled.replace('- a\n', '고친 문서: 없음 — 테스트만\n')).empty, ['무엇을 바꿨나'], 'a guard line is not section content');
+  assert.deepEqual(sectionsVerdict(filled.replace('- d\n', '<!-- 돌린 검사 -->\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n')).empty, ['검증'], 'the generator footer is not content');
+  assert.deepEqual(sectionsVerdict(readFileSync(new URL('../pull_request_template.md', import.meta.url), 'utf8')), { ok: false, missing: [], empty: INTENT_SECTIONS }, 'the template has every heading and fills none');
+  // Release notes (#3745): a release file that gains `## 병합 결과` in this PR carries the fixed parts.
+  const notes = (rows, notDone = '## 일부러 안 한 것\n\n- #9 — 다음 릴리스\n') => `# v0.62.0\n\n## 범위\n- #1\n\n## 병합 결과\n\n| PR | 이슈 | 사용자에게 무엇이 달라졌나 | 왜 |\n| --- | --- | --- | --- |\n${rows}\n\n${notDone}`;
+  const goodNotes = notes('| #10 | #1 | 표가 줄었다 | 소유자 요청 |');
+  const releaseOf = (head, base = '# v0.62.0\n\n## 범위\n- #1\n') => releaseNotesVerdict([{ name: '.planning/releases/v0.62.0.md', base, head }]);
+  assert.deepEqual(releaseOf(goodNotes), { ok: true, files: ['.planning/releases/v0.62.0.md'], problems: [] });
+  assert.equal(releaseOf(goodNotes, goodNotes.replace('표가 줄었다', '')).files.length, 0, 'an edit to notes written before this PR is not checked');
+  assert.equal(releaseNotesVerdict([]).ok, true, 'no release file in the PR');
+  assert.equal(releaseOf('# v0.62.0\n\n## 범위\n- #1\n- #2\n').files.length, 0, 'a scope edit adds no notes');
+  assert.match(releaseOf(goodNotes.replace('| 사용자에게 무엇이 달라졌나 | 왜 |', '| 바뀐 내용 |').replace('| --- | --- | --- | --- |', '| --- | --- | --- |').replace('| 표가 줄었다 | 소유자 요청 |', '| 표가 줄었다 |')).problems.join(), /columns/, 'the old one-column table fails');
+  assert.match(releaseOf(notes('| #10 | #1 | 표가 줄었다 |  |')).problems.join(), /#10.*왜/, 'an empty why cell fails');
+  assert.match(releaseOf(notes('| #10 | #1 | 표가 줄었다 | — |')).problems.join(), /#10.*왜/, 'a dash is no reason');
+  assert.match(releaseOf(notes('| #10 | #1 | 표가 줄었다 | 이유', '')).problems.join(), /일부러 안 한 것/, 'a missing not-done section fails');
+  assert.match(releaseOf(notes('| #10 | #1 | 표가 줄었다 | 이유 |', '## 일부러 안 한 것\n\n<!-- 없으면 없음 -->\n')).problems.join(), /일부러 안 한 것/, 'an empty not-done section fails');
+  assert.equal(releaseOf(notes('| #10 | #1 | 표가 줄었다 | 이유 |', '## 일부러 안 한 것\n\n없음\n')).ok, true, '없음 is an answer');
+  assert.match(releaseOf(notes('')).problems.join(), /no rows/, 'a table without rows fails');
+  assert.equal(releaseOf(notes('| #10 \\| #11 | #1 | 표 \\| 차트 | 이유 |')).ok, true, 'an escaped pipe stays inside its cell');
+  assert.equal(releaseOf(notes('| #10 | #1 | 표 \\| 차트 |  |')).ok, false, 'an escaped pipe does not shift an empty why cell');
+  // The intent rows are one off row until INTENT_FROM_PR merges, then one row each.
+  const intentOn = intentVerdict({ state: 'on', body: filled, releaseNotes: releaseNotesVerdict([]) });
+  assert.equal(intentOn.ok, true);
+  assert.equal(intentVerdict({ state: 'on', body: '', releaseNotes: releaseNotesVerdict([]) }).ok, false, 'an empty body fails once the rule is on');
+  for (const state of ['pending', 'before']) assert.equal(intentVerdict({ state, body: '', releaseNotes: releaseOf(notes('')) }).ok, true, `${state}: off`);
+  assert.equal(intentVerdict({ state: 'dead', body: filled, releaseNotes: releaseNotesVerdict([]) }).ok, false, 'dead: every PR fails');
+  assert.match(summarize({ ...guardBase, intent: intentVerdict({ state: 'pending', body: '', releaseNotes: releaseNotesVerdict([]) }) }), /\| intent \| ok \| off: INTENT_FROM_PR is not set yet/);
+  assert.match(summarize({ ...guardBase, intent: intentVerdict({ state: 'before', body: '', releaseNotes: releaseNotesVerdict([]) }) }), /\| intent \| ok \| off: this PR was opened before #0 merged/);
+  assert.match(summarize({ ...guardBase, intent: intentVerdict({ state: 'dead', body: '', releaseNotes: releaseNotesVerdict([]) }) }), /\| intent \| FAIL \| #0 closed unmerged/);
+  assert.match(summarize({ ...guardBase, intent: intentVerdict({ state: 'on', body: filled.replace('## 왜\n사용자 문제\n', ''), releaseNotes: releaseNotesVerdict([]) }) }), /\| sections \| FAIL \| missing `## 왜`/);
+  assert.match(summarize({ ...guardBase, intent: intentOn }), /\| sections \| ok \| 6 fixed sections filled \|/);
+  assert.match(summarize({ ...guardBase, intent: intentVerdict({ state: 'on', body: filled, releaseNotes: releaseOf(notes('| #10 | #1 | 표가 줄었다 |  |')) }) }), /\| release notes \| FAIL \| \.planning\/releases\/v0\.62\.0\.md: /);
   // --local reads the same file shape from git (#3355).
   const local = gitFiles('M\0packages/sdk/ui/src/a.ts\0A\0menus/x/y/src/__tests__/b.test.ts\0D\0packages/sdk/changes/12.md\0R090\0old/c.png\0new/c.png\0',
     '10\t2\tpackages/sdk/ui/src/a.ts\x005\t0\tmenus/x/y/src/__tests__/b.test.ts\x000\t3\tpackages/sdk/changes/12.md\x00-\t-\t\x00old/c.png\x00new/c.png\x00', { 'packages/sdk/ui/src/a.ts': '@@\n-a\n+b' });
@@ -527,16 +680,28 @@ async function main() {
   const commits = await paged(`/repos/${repo}/pulls/${n}/commits`);
   const docsFrom = await api(`/repos/${repo}/pulls/${DOCS_LINE_FROM_PR}`);
   const docs = docsVerdict({ body: pr.body, createdAt: pr.created_at, since: docsFrom.merged_at, startClosed: docsFrom.state === 'closed' });
+  const intentFrom = INTENT_FROM_PR ? await api(`/repos/${repo}/pulls/${INTENT_FROM_PR}`) : null;
+  const intentState = cutOver({ createdAt: pr.created_at, since: intentFrom?.merged_at, startClosed: intentFrom?.state === 'closed' });
+  let releaseNotes = releaseNotesVerdict([]);
+  if (intentState === 'on') {
+    const changed = files.filter((f) => f.status !== 'removed' && RELEASE_NOTES_FILE.test(f.filename));
+    releaseNotes = releaseNotesVerdict(await Promise.all(changed.map(async (f) => ({
+      name: f.filename,
+      base: f.status === 'added' ? null : await api(`/repos/${repo}/contents/${f.previous_filename ?? f.filename}?ref=${baseRef}`, { raw: true }),
+      head: await api(`/repos/${repo}/contents/${f.filename}?ref=${pr.head.sha}`, { raw: true }),
+    }))));
+  }
+  const intent = intentVerdict({ state: intentState, body: pr.body, releaseNotes });
   const size = sizeVerdict(files, labels, pr.body);
   const rounds = roundsVerdict(runs.length, pr.body, commits.map((c) => c.commit.message.split('\n')[0]));
   const scope = scopeVerdict({ closes: closingIssues(pr.title, pr.body), baseScope: unionScope(baseTexts), headScope: unionScope(headTexts), labels, pinOnly: isUpgradePinOnly(files) });
   const menuChangelog = menuChangelogVerdict(files);
-  const text = summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs });
+  const text = summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs, intent });
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
-  if (!(size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok)) {
+  if (!(size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok && intent.ok)) {
     const menuFail = menuChangelog.ok ? '' : ` ${menuChangelog.menus.join(', ')} (menus/AGENTS.md).`;
-    console.error(`pr-guard: FAIL (size=${size.ok} rounds=${rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok}).${menuFail} Rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
+    console.error(`pr-guard: FAIL (size=${size.ok} rounds=${rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok} ${intentFlags(intent)}).${menuFail} Rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
     process.exit(1);
   }
 }
@@ -584,14 +749,19 @@ function local(argv) {
   const titles = git(['log', '--format=%s', `${from}..HEAD`]).split('\n').filter(Boolean);
   // The PR does not exist yet, so the docs rule applies as it will to a PR opened now.
   const docs = docsVerdict({ body, createdAt: new Date().toISOString(), since: '1970-01-01T00:00:00Z' });
+  // The intent rows likewise, once INTENT_FROM_PR is set; while it is 0 they are off here as in CI.
+  const intentState = INTENT_FROM_PR ? 'on' : 'pending';
+  const releaseNotes = releaseNotesVerdict(files.filter((f) => f.status !== 'removed' && RELEASE_NOTES_FILE.test(f.filename))
+    .map((f) => ({ name: f.filename, base: f.status === 'added' ? null : show(from, f.previous_filename ?? f.filename), head: show('HEAD', f.filename) })));
+  const intent = intentVerdict({ state: intentState, body, releaseNotes });
   const size = sizeVerdict(files, labels, body);
   const rounds = roundsVerdict(0, body, titles);
   const scope = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts('HEAD')), labels, pinOnly: isUpgradePinOnly(files) });
   const menuChangelog = menuChangelogVerdict(files);
-  console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFiles, menuChangelog, docs }));
-  if (!bodyFile) console.error('pr-guard --local: no --body-file, so the Size, Round cap and 고친 문서 lines were read from an empty body');
-  const ok = size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok;
-  if (!ok) console.error('pr-guard --local: FAIL. Fix the PR body or the diff before the push; rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.');
+  console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFiles, menuChangelog, docs, intent }));
+  if (!bodyFile) console.error('pr-guard --local: no --body-file, so the body lines and sections were read from an empty body');
+  const ok = size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok && intent.ok;
+  if (!ok) console.error(`pr-guard --local: FAIL (size=${size.ok} rounds=${rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok} ${intentFlags(intent)}). Fix the PR body or the diff before the push; rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
   return ok ? 0 : 1;
 }
 
