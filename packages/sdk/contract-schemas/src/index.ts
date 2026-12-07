@@ -5,6 +5,7 @@ import { apiResponseSchema, assessmentKindSchema, assessmentSchema, outcomeSchem
 import { endpointDeclarationSchema, menuQueryContextSchema, menuQuerySchema } from './menu-query.ts';
 import { columnFilterSchema, columnFilterSpecSchema } from './column-filter.ts';
 import * as ports from './service-ports.ts';
+import { attachmentPreviewRequestSchema, attachmentPreviewSchema } from './attachment-preview.ts';
 import { shareSnapshotCommandSchema, shareSnapshotResponseSchemas } from './share-snapshot-commands.ts';
 import * as views from './saved-view-commands.ts';
 import * as tokens from './api-token.ts';
@@ -40,12 +41,15 @@ export {
   usageSummarySchema,
   PEOPLE_LOOKUP_MAX,
   UPLOAD_FILE_MAX_BYTES,
+  UPLOAD_FILE_MAX_BYTES_BY_PROFILE,
   PREFERENCE_KEYS_MAX,
   PREFERENCE_REQUEST_MAX_BYTES,
   PREFERENCE_VALUE_MAX_BYTES,
   jsonBytes,
 } from './service-ports.ts';
 export type { JsonValue } from './service-ports.ts';
+export { ATTACHMENT_PREVIEW_ERROR_CODES, attachmentPreviewRequestSchema, attachmentPreviewSchema } from './attachment-preview.ts';
+export type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from './attachment-preview.ts';
 export {
   PANEL_INSTANCES_MAX,
   PANEL_INSTANCE_INPUTS_MAX,
@@ -251,6 +255,8 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   saveNoticeInput: ports.saveNoticeInputSchema,
   deleteNoticeInput: ports.deleteNoticeInputSchema,
   uploadedFile: ports.uploadedFileSchema,
+  attachmentPreviewRequest: attachmentPreviewRequestSchema,
+  attachmentPreview: attachmentPreviewSchema,
   usageSummary: ports.usageSummarySchema,
   savedViewCommand: views.savedViewCommandSchema,
   savedViewDraft: views.savedViewDraftSchema,

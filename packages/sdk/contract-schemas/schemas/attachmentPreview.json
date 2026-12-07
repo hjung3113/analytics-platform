@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "attachmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "encoding": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "utf-8",
+                "cp949",
+                "utf-8-bom"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "encodingReplaced": {
+          "type": "boolean"
+        },
+        "delimiter": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "comma",
+                "tab",
+                "none"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "row": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "cells": {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              }
+            },
+            "required": [
+              "row",
+              "cells"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "boolean"
+            },
+            "cells": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "columns",
+            "cells"
+          ],
+          "additionalProperties": false
+        },
+        "format": {
+          "type": "string",
+          "const": "text"
+        },
+        "sheets": {
+          "maxItems": 0,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "attachmentId",
+        "sha256",
+        "encoding",
+        "encodingReplaced",
+        "delimiter",
+        "sheet",
+        "rows",
+        "more",
+        "truncated",
+        "format",
+        "sheets"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "attachmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "encoding": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "utf-8",
+                "cp949",
+                "utf-8-bom"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "encodingReplaced": {
+          "type": "boolean"
+        },
+        "delimiter": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "comma",
+                "tab",
+                "none"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "row": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "cells": {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              }
+            },
+            "required": [
+              "row",
+              "cells"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "boolean"
+            },
+            "cells": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "columns",
+            "cells"
+          ],
+          "additionalProperties": false
+        },
+        "format": {
+          "type": "string",
+          "const": "sheet"
+        },
+        "sheets": {
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "attachmentId",
+        "sha256",
+        "encoding",
+        "encodingReplaced",
+        "delimiter",
+        "sheet",
+        "rows",
+        "more",
+        "truncated",
+        "format",
+        "sheets"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

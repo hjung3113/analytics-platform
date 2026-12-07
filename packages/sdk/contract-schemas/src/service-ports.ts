@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { sha256Schema } from './values.ts';
 
 // Persistence, people and notices port schemas (ADR-0098; schema source boundary ADR-0097). Servers import these at runtime; they
 // never keep a second copy. Strict objects reject unknown keys, so a forged identity field (`userId`, `author`, `at`) is refused.
@@ -13,8 +14,9 @@ export const PREFERENCE_KEYS_MAX = 200;
 export const PREFERENCE_VALUE_MAX_BYTES = 65_536;
 export const PREFERENCE_REQUEST_MAX_BYTES = 262_144;
 export const PEOPLE_LOOKUP_MAX = 200;
-/** Same as `UPLOAD_FILE_MAX_BYTES` in @ap/contracts (32 MiB); a test compares them. */
-export const UPLOAD_FILE_MAX_BYTES = 33_554_432;
+/** Same per-profile limits as @ap/contracts. This package has no runtime dependency on it. */
+export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'log-evidence': 67_108_864 } as const;
+export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
 export const PREFERENCE_KEY_SOURCE = '^(?:favorites|recents|lastScope|lang|columns:[A-Za-z0-9_.-]{1,100})$';
 
 /** UTF-8 byte length of the JSON text of a value (a lone surrogate counts as its 3-byte replacement). */
@@ -116,8 +118,14 @@ export const updateNoticeInputSchema = z.strictObject({ ...noticeDraft, id: z.st
 export const saveNoticeInputSchema = z.union([createNoticeInputSchema, updateNoticeInputSchema]);
 export const deleteNoticeInputSchema = z.strictObject({ id: z.string().min(1), expectedVersion: z.string().min(1), idempotencyKey });
 
-/** `data` of a successful `uploadFile`: the opaque id plus the size and MIME the server recorded. Strict, so a stray key is refused. */
-export const uploadedFileSchema = z.strictObject({ id: z.string().min(1), name: z.string().min(1), size: z.number().int().nonnegative().max(UPLOAD_FILE_MAX_BYTES), mimeType: z.string().min(1) });
+/** Shared successful answer for all upload profiles. Log-evidence answers include the hash. */
+export const uploadedFileSchema = z.strictObject({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  size: z.number().int().nonnegative().max(Math.max(...Object.values(UPLOAD_FILE_MAX_BYTES_BY_PROFILE))),
+  mimeType: z.string().min(1),
+  sha256: sha256Schema.optional(),
+});
 
 /** Operations-console usage read; deployment diagnostics are independent of the selected usage range. */
 export const usageSummarySchema = z.strictObject({

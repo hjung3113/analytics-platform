@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { sha256Schema } from './values.ts';
 import { validationOpinionEvidenceSchema } from './validation-opinion.ts';
 
 // ADR-0159, schemaVersion 1. Source ACL, normalized digests, secret detection, sample/rule membership,
@@ -16,7 +17,7 @@ export const validationDiagnosticItemSchema = z.discriminatedUnion('origin', [
   z.strictObject({ ...itemFields, origin: z.literal('rule'), ruleId: text(1, 200) }),
   z.strictObject({ ...itemFields, origin: z.literal('analysis'), ruleId: text(1, 200).optional() }),
 ]);
-export const validationDiagnosticInputSchema = z.strictObject({ schemaVersion: z.literal(1), producer, producerVersion: z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/), inputManifestDigest: z.string().regex(/^[0-9a-f]{64}$/), items: z.array(validationDiagnosticItemSchema).min(1).max(500) });
+export const validationDiagnosticInputSchema = z.strictObject({ schemaVersion: z.literal(1), producer, producerVersion: z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/), inputManifestDigest: sha256Schema, items: z.array(validationDiagnosticItemSchema).min(1).max(500) });
 export const validationDiagnosticResponseSchema = z.strictObject({ requestId: z.string().uuid(), attemptNo: z.number().int().positive(), producer, itemCount: z.number().int().min(1).max(500), duplicate: z.boolean() });
 export const validationDiagnosticBodyStateSchema = z.enum(['live', 'erased_retention', 'erased_admin']);
 export const validationDiagnosticListParamsSchema = z.strictObject({ attemptId: z.string().uuid(), ruleResultId: z.string().uuid().optional(), page: z.number().int().min(0).max(1000000).optional(), pageSize: z.number().int().min(1).max(100).optional() });

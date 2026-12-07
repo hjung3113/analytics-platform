@@ -1,6 +1,31 @@
 export * from './adapter/action.js';
 export * from './adapter/adapter.js';
-export * from './adapter/service-ports.js';
+export {
+  LOG_EVIDENCE_EXTENSIONS,
+  logEvidenceExtension,
+  PEOPLE_LOOKUP_MAX,
+  PREFERENCE_KEY_PATTERN,
+  PREFERENCE_KEYS_MAX,
+  PREFERENCE_REQUEST_MAX_BYTES,
+  PREFERENCE_VALUE_MAX_BYTES,
+  UPLOAD_FILE_MAX_BYTES,
+  UPLOAD_FILE_MAX_BYTES_BY_PROFILE,
+} from './adapter/service-ports.js';
+export type {
+  CreateNoticeInput,
+  DeleteNoticeInput,
+  Notice,
+  NoticeDraft,
+  NoticeListPage,
+  PreferencesImport,
+  PreferencesPatch,
+  PreferencesSnapshot,
+  SaveNoticeInput,
+  UpdateNoticeInput,
+  UploadedFile,
+  UploadFileInput,
+  UploadFileProfile,
+} from './adapter/service-ports.js';
 export { clientCorrelationId } from './adapter/correlation.js';
 export { isUuid, randomUuidV4 } from './adapter/uuid.js';
 export * from './adapter/audit.js';

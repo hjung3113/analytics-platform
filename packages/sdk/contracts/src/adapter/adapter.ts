@@ -388,9 +388,10 @@ export type PlatformAdapter = {
   /** Deletes one notice; console:access, optimistic `expectedVersion`, replay-safe `idempotencyKey`. */
   deleteNotice(input: DeleteNoticeInput, signal?: AbortSignal): Promise<ActionResponse<{ id: string }>>;
   /**
-   * Optional (an adapter without it behaves as before). Stores one file and answers an opaque id; the server decides
-   * size (UPLOAD_FILE_MAX_BYTES), MIME (a closed set; set `file.type`, an empty type is rejected), name and permission,
-   * so a UI pre-check never replaces the answer. Needs only a session: the right to *use* the file is judged by whoever
+   * Optional. Stores one file and answers an opaque id. The server decides size, file type, name and permission.
+   * The default profile (also used when omitted) accepts up to 32 MiB and requires a declared MIME from a closed set.
+   * The log-evidence profile accepts up to 64 MiB and checks extension and content, with an optional declared MIME.
+   * Its successful answer includes the stored bytes' SHA-256. Needs only a session: the right to *use* the file is judged by whoever
    * consumes the id. The stored file is unlinked: only the uploader can read it back and it is purged after 24 h, so
    * the consumer reads it within that window or links it. `idempotencyKey` is a UUIDv4 (the Kernel mints one per user action; anything else is `invalid`). A retry with the same key and file is `replayed`;
    * the same key with another file is `conflict`; a second use of a key never stores a second object. Judged failures

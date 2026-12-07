@@ -47,10 +47,14 @@ Platform Kernel이 소유해야 하는 UI 책임:
 탭 안 상태(공간 마지막 화면·활용 세션, `sessionStorage`)와 보드 레이아웃·데이터·필터·이력은 서버 설정이 아니다.
 사람 정확 조회 `lookupPeople`(`GroupMember[]`)과 공지 관리 포트 `listNotices`·`saveNotice`·`deleteNotice`도 같은 포트에 있다(사람 조회 화면 연결은 #1105. 공지는 #1106에서 실서버가 구현했고 앱 조립이 `saveNotice`·`deleteNotice` 뒤 `home.notices`만 `refreshEpochs.bump`로 목표 갱신한다 — Kernel은 메뉴 이름을 모르고 `adapter.subscribe`의 전체 무효화는 쓰지 않는다.
 공지 화면은 #1290의 `@ap/menu-notice-voc`가 이 포트로 그린다).
-**범용 파일 올리기(Decided 2026-11-11, #1741·[ADR-0140](../adr/0140-generic-file-upload-port.md))**: 같은 포트에 선택 메서드 `uploadFile?({ file: Blob, name, idempotencyKey })`가 있다(없는 어댑터는 지금과 같다).
-답은 `ActionResponse<UploadedFile>`(`{ id, name, size, mimeType }`)이고 상한 `UPLOAD_FILE_MAX_BYTES`(32 MiB)는 화면의 사전 점검용이다 — 크기·형식(닫힌 MIME 집합, `file.type`을 반드시 지정)·이름·권한은 서버가 판정하며, 판정된 실패는 던지지 않고 `invalid`/`error`로 답한다.
+**범용 파일 올리기(Decided 2026-11-11, #1741·[ADR-0140](../adr/0140-generic-file-upload-port.md), 프로필 #3807)**: 같은 포트에 선택 메서드 `uploadFile?({ file: Blob, name, idempotencyKey, profile? })`가 있다.
+기본값 `default`는 32 MiB까지 허용하고 닫힌 MIME 집합에 속하는 `file.type`을 요구한다. `log-evidence`는 64 MiB까지 허용하며, 선언한 MIME이 비어 있어도 서버가 확장자(`.csv`, `.tsv`, `.txt`, `.log`, `.xlsx`, 대소문자 무관)와 내용으로 형식을 판정한다.
+사전 점검에는 `UPLOAD_FILE_MAX_BYTES_BY_PROFILE`을 쓴다. `UPLOAD_FILE_MAX_BYTES`는 기본 프로필의 상한이다. 크기·형식·이름·권한의 최종 판정은 서버가 하며, 판정된 실패는 `invalid`/`error`로 답한다.
+답은 `ActionResponse<UploadedFile>`(`{ id, name, size, mimeType, sha256? }`)이다. `log-evidence` 성공 응답에는 저장한 바이트의 SHA-256(소문자 16진수 64자리)이 포함된다.
 올린 파일은 연결되지 않은 첨부라 올린 사용자만 내려받고 24시간 뒤 지워지므로, id를 받은 쪽이 그 안에 서버에서 읽거나 연결한다.
 목록·삭제·연결·이어 올리기는 없다.
+
+**첨부 미리보기(#3807)**는 `@ap/contract-schemas`의 `attachmentPreviewRequestSchema`와 `attachmentPreviewSchema`를 공유한다. 첨부 ID와 시작 행을 받아 최대 500행, 행당 200열, 셀당 2,000자를 답한다. 응답에는 파일 SHA-256, 형식·인코딩·구분자·시트 정보, 다음 행 유무와 잘림 여부가 들어간다. 행 번호는 헤더를 포함해 원본의 1부터 센다. 거절 코드는 `ATTACHMENT_PREVIEW_ERROR_CODES`로 제공한다.
 
 
 ### Kernel이 소유하지 않는 것

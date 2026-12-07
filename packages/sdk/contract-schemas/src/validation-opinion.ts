@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { sha256Schema } from './values.ts';
 
 // Attempt opinions, worker REST, `v0` (ADR-0117 amendment 2, #1778). PROVISIONAL like validation-queue.ts.
 //   POST /api/v1/validation-queue/requests/:id/attempts/:attemptNo/opinions
@@ -20,13 +21,12 @@ export const VALIDATION_OPINION_ERROR_CODES = [
   'validation.failed',
 ] as const;
 
-const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const scaleKey = z.string().regex(/^[a-z0-9_-]{1,32}$/);
 
 export const validationOpinionEvidenceSchema = z.strictObject({
   fileRef: z.string().min(1).max(1024),
   line: z.number().int().min(1),
-  fileSha256: sha256,
+  fileSha256: sha256Schema,
 });
 
 export const validationOpinionItemSchema = z.strictObject({
