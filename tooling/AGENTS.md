@@ -49,3 +49,7 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 
 - knip counts (unused files, exports, types, dependencies; root `knip.json`) and madge SDK import-cycle counts, with and without type-only imports. A report with one gate: main push and manual runs only; never move it onto PRs (#2181). The runtime cycle count (type imports excluded) may not exceed `RUNTIME_CYCLE_LIMIT` (11, owner 2026-12-07): the script exits 3 and the job fails; lower the constant in the PR that removes a cycle, raising it needs the owner. A tool or network failure (exit 1) only warns. knip stays a report.
 - The tool versions are pinned in the script and run through `pnpm dlx`, not `package.json`. Knip evaluates workspace configs: a config that throws without an env var gets a stub in `KNIP_ENV`, never a real value.
+
+## scripts/show-and-pick.mjs
+
+- Builds the one-decision HTML page of the `menu-show-and-pick` skill (`.agents/skills/menu-show-and-pick/SKILL.md`, which owns the input shape). The page must load nothing from outside: CSS/JS inline, system fonts, images as data URIs, so it works on in-house machines without network (#3769). Its node test runs in the `ci.yml` static step.

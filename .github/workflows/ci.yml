@@ -184,6 +184,8 @@ jobs:
           # #3768: the menu spec format checker and the one back-filled spec it must keep passing.
           node tooling/scripts/menu-spec-status.mjs --self-test
           node tooling/scripts/menu-spec-status.mjs menus/mars/hw-time/docs/hw-time.md
+          # #3769: the show-and-pick page generator (templates, inlined images, no external load, copy-back block).
+          node --test tooling/scripts/show-and-pick.test.mjs
       - run: pnpm lint
         if: ${{ env.DOCS_ONLY != 'true' }}
       - name: Additional feature static gates
