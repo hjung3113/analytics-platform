@@ -1,4 +1,5 @@
 import { canonicalJson, sha256Hex } from '../canonical.js';
+import { equipmentIdSchema } from '../equipment-id.js';
 import type { LayoutDocument } from '../layout/schema.js';
 import { specificity, validateAliasRules } from './validate.js';
 import type { AliasRule, AliasRulesFile, MappingEntry, MappingIssue, MappingScope, MappingVersion } from './schema.js';
@@ -124,6 +125,9 @@ export function resolveAliasRules(input: ResolveAliasRulesInput): { issues: Mapp
   return { issues: preflight.length ? preflight : dedupe(aliasPhase), aliases };
 }
 export async function publishMapping(input: ResolveAliasRulesInput): Promise<{ ok: true; mapping: MappingVersion } | { ok: false; issues: MappingIssue[] }> {
+  if (!equipmentIdSchema.safeParse(input.equipmentId).success) {
+    return { ok: false, issues: [{ code: 'schema', path: ['equipmentId'], message: 'equipmentId must be a valid EquipmentID' }] };
+  }
   const resolved = resolveAliasRules(input);
   if (resolved.issues.length) return { ok: false, issues: resolved.issues };
   const entries = resolved.aliases.flatMap(({ entry }) => entry ? [entry] : []);

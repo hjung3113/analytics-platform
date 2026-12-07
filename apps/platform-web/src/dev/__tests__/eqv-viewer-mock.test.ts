@@ -14,6 +14,10 @@ afterEach(() => setRole(previous));
 const read = (endpoint: string, params: Record<string, unknown> = {}) => adapter.menuQuery({ endpoint, context: endpoint === 'eqv.equipment-options' ? {} : { ...EQV_MOCK_WINDOW }, params });
 
 describe('viewer mock reads', () => {
+  it.each(['eqv.topview-context', 'eqv.topview-events'])('%s reports a malformed EquipmentID as a request error', async (endpoint) => {
+    expect(await read(endpoint, { equipmentId: 'eq-a' })).toMatchObject({ outcome: 'error', data: null });
+  });
+
   it('answers the fixture unchanged', async () => {
     expect((await read('eqv.equipment-options')).data).toEqual(eqvMockEquipmentOptions());
     expect((await read('eqv.topview-context', { equipmentId: 'eqsynth01' })).data).toEqual(eqvMockContext('eqsynth01'));

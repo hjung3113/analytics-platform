@@ -27,14 +27,32 @@ const split = { offset: 0, assign: [
   { from: 1, to: 2, holdingSiteId: 'slot-1' }, { from: 3, to: 4, holdingSiteId: 'slot-2' },
 ] };
 
+const globalRules = file([{ ...rule('verified', { exact: ['PM1'] }, { componentId: 'pm-a' }), certainty: 'verified' }], { level: 'global' });
+
 it.each([
-  { name: 'matching tuple', equipmentId: 'eq-a', layoutId: 'cluster-single', compatible: true },
-  { name: 'foreign equipment', equipmentId: 'eq-b', layoutId: 'cluster-single', compatible: false },
-  { name: 'foreign layout', equipmentId: 'eq-a', layoutId: 'other-layout', compatible: false },
-])('enforces the Binding tuple: $name', async ({ equipmentId, layoutId, compatible }) => {
+  { name: 'empty', ruleFiles: [] },
+  { name: 'global', ruleFiles: [globalRules] },
+])('refuses an invalid EquipmentID with $name rules', async ({ ruleFiles }) => {
   const result = await publishMapping({ equipmentId: 'eq-a', maker: 'synthetic', model: 'cluster',
+    layout: clusterTemplate(), aliases: ['PM1'], ruleFiles,
+  });
+  expect(result).toMatchObject({ ok: false, issues: [{ code: 'schema', path: ['equipmentId'] }] });
+});
+
+it('publishes a Mapping Version that matches its schema', async () => {
+  const result = await publish([globalRules]);
+  if (!result.ok) throw new Error(JSON.stringify(result.issues));
+  expect(mappingVersionSchema.parse(result.mapping)).toEqual(result.mapping);
+});
+
+it.each([
+  { name: 'matching tuple', equipmentId: 'EQA', layoutId: 'cluster-single', compatible: true },
+  { name: 'foreign equipment', equipmentId: 'EQB', layoutId: 'cluster-single', compatible: false },
+  { name: 'foreign layout', equipmentId: 'EQA', layoutId: 'other-layout', compatible: false },
+])('enforces the Binding tuple: $name', async ({ equipmentId, layoutId, compatible }) => {
+  const result = await publishMapping({ equipmentId: 'EQA', maker: 'synthetic', model: 'cluster',
     layout: clusterTemplate(), aliases: ['PM1'],
-    ruleFiles: [file([{ ...rule('verified', { exact: ['PM1'] }, { componentId: 'pm-a' }), certainty: 'verified' }], { level: 'global' })],
+    ruleFiles: [globalRules],
   });
   if (!result.ok) throw new Error(JSON.stringify(result.issues));
   expect(await verifyMappingHash(result.mapping)).toBe(true);

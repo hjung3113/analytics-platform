@@ -15,6 +15,21 @@ const valid = (state: BoardState) => {
 };
 const noRules = () => boardInput({ ruleFiles: {}, layout: templateDraft() });
 
+it('refuses to create an Equipment Scope for an invalid EquipmentID', () => {
+  const input = noRules();
+  input.equipment.equipmentId = 'eq-a';
+  expect(() => createBoardState(input)).toThrow(new RangeError('Equipment Scope requires a valid EquipmentID'));
+});
+
+it('refuses to save a pending Equipment Scope with an invalid EquipmentID', () => {
+  const input = noRules();
+  const state = createBoardState(input);
+  state.present = { ...state.present, equipment: {
+    ...state.present.equipment, scope: { level: 'equipment', equipmentId: 'eq-a' },
+  } };
+  expect(() => buildSavePayload(input, state, 'model')).toThrow(new RangeError('Equipment Scope requires a valid EquipmentID'));
+});
+
 it('shows the fixture statuses with symbol and text', () => {
   const input = boardInput();
   expect(Object.fromEntries(view(input).rows.map((r) => [r.alias, r.statusText]))).toEqual({
