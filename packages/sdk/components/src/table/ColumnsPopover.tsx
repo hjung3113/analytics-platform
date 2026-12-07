@@ -11,6 +11,7 @@ import { createColumnGroup, renameColumnGroup, setColumnGroupMembers, ungroupCol
 import { columnName } from './columnDef';
 import { useTableHandleDrag } from './useTableHandleDrag';
 import { groupedOrder, moveWithinGroup } from './columnOrder';
+import { itemAt } from '../itemAt';
 
 export type ColumnsPopoverProps<T> = {
   table: Table<T>;
@@ -132,16 +133,14 @@ export function ColumnsPopover<T>({
     const base = groupedOrder(columns, hasSavedOrder ? orderedIds : [...pinnedIds, ...orderedIds.filter(id => !pinnedIds.includes(id))]);
     const leafIds = (column: Column<T>) => column.columns.length ? column.getLeafColumns().map(leaf => leaf.id) : [column.id];
     const moved = moveWithinGroup(sequence, sequence, c.id, to).flatMap(id => {
-      const col = id === undefined ? undefined : group.find(column => column.id === id);
-      return col ? leafIds(col) : [];
+      const col = group.find(column => column.id === id);
+      // As before #3712: a sequence entry with no column in the group (a duplicate saved pin) fails the move instead of saving a repaired order.
+      if (!col) throw new TypeError(`Column ${String(id)} is not in its group`);
+      return leafIds(col);
     });
     const slots = new Set(group.flatMap(leafIds));
     let index = 0;
-    onColumnOrderChange(base.map(id => {
-      if (!slots.has(id)) return id;
-      const nextId = moved[index++];
-      return nextId === undefined ? id : nextId;
-    }));
+    onColumnOrderChange(base.map(id => slots.has(id) ? itemAt(moved, index++) : id));
     setOrderNote(m('tableColumnMoved', { name: columnName(c), position: to + 1 }));
   }
   /** Pointer drag on the handle: the row under the pointer (same group only) is the drop target; the move is committed on release. */
