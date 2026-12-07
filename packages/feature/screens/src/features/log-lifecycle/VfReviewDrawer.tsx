@@ -97,7 +97,7 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
   const input: VfDraft = draft ?? { choice: '', reason: '', baseVersion: version, baseBinding: item.binding ?? null };
   const showForm = itemDecidable && !conflict && (!!draft || !item.currentDecision);
   const choiceError = checked && !input.choice;
-  const reasonError = vfReasonValidationError(input.reason, lang);
+  const reasonError = vfReasonValidationError(input.reason, lang, vfText.reasonRequired);
   // An unconfirmed write is shown (with its retry) by the write owner's status region, not here.
   const nonConflictError = writeResult && writeResult.outcome !== 'ok' && writeResult.outcome !== 'unknown' && !vfConflictCode(writeResult) ? writeResult : null;
   const roundClosedError = nonConflictError?.outcome === 'invalid' && nonConflictError.fieldErrors[0]?.code === 'round_closed';

@@ -1,6 +1,6 @@
 import { VF_REASON_MAX_LENGTH } from '@ap/feature-shared';
 import { requiredDecisionReasonError } from '@ap/ui';
-import type { WriteResult } from './contracts';
+import type { LifecycleText, WriteResult } from './contracts';
 import { vfText } from './VfReview.messages';
 import { VF_CONFLICT_CODES, type VfBinding, type VfConflictCode } from './VfReview.types';
 
@@ -12,8 +12,8 @@ export function vfReasonTooLong(value: string): boolean {
 }
 
 /** Shared client-side validation for one-line VF reasons (`itemDecide` and `vfFollowupCancel`). */
-export function vfReasonValidationError(value: string, lang: 'ko' | 'en' = 'ko'): string | undefined {
-  if (requiredDecisionReasonError(value)) return vfText.reasonRequired[lang];
+export function vfReasonValidationError(value: string, lang: keyof LifecycleText, requiredMessage: LifecycleText): string | undefined {
+  if (requiredDecisionReasonError(value)) return requiredMessage[lang];
   if (CONTROL_OR_LINE_BREAK.test(value)) return vfText.reasonMalformed[lang];
   if (vfReasonTooLong(value)) return vfText.reasonTooLong(VF_REASON_MAX_LENGTH)[lang];
   return undefined;

@@ -519,7 +519,7 @@ describe('Scope C screens in English mode (#3722)', () => {
     expect(koDrawer.getByText('결정 사유를 입력해 주세요.')).toBeTruthy();
 
     rerender(ui('en'));
-    const enDrawer = within(screen.getByRole('dialog', { name: 'Log validation item detail' }));
+    const enDrawer = within(screen.getByRole('dialog', { name: 'Item detail' }));
     expect(enDrawer.getByText('Round 3 · attempt #1')).toBeTruthy();
     expect(enDrawer.getByRole('region', { name: 'Log validation evidence' })).toBeTruthy();
     expect(enDrawer.getByRole('button', { name: 'Open HEAD-005' })).toBeTruthy();
@@ -619,7 +619,7 @@ describe('Scope C screens in English mode (#3722)', () => {
     expect(cancelDialog.getByText(/Cancellation reason \(one line\)/)).toBeTruthy();
     expect(cancelDialog.getByText('· Required')).toBeTruthy();
     await user.click(cancelDialog.getByRole('button', { name: 'Cancel request' }));
-    expect(cancelDialog.getByText('Enter a decision reason.')).toBeTruthy();
+    expect(cancelDialog.getByText('Enter a cancellation reason.')).toBeTruthy();
     assertNoHangulInTree(reviewActorCells());
   });
 
@@ -644,10 +644,10 @@ describe('Scope C screens in English mode (#3722)', () => {
         <RoundFrame {...props} roundId={ID} projectId={ID} projectQuery={{ status: 'done', data: vfProject, retry: vi.fn() }} />
       </MenuQueryHost>,
     );
-    const summaryBtn = screen.getByRole('button', { name: 'Log validation: 2 pending · Evidence changed 1 · Apply update needed' });
+    const summaryBtn = screen.getByRole('button', { name: 'Log validation · Decision needed 2 · Evidence changed 1 · Apply update needed' });
     expect(summaryBtn).toBeTruthy();
-    const vfTab = screen.getByRole('tab', { name: /^Log validation items/ });
-    expect(vfTab).toHaveTextContent('Log validation items2');
+    const vfTab = screen.getByRole('tab', { name: 'Log validation items 2' });
+    expect(vfTab.textContent).not.toMatch(HANGUL);
     await user.click(screen.getByRole('button', { name: 'Open primary action' }));
     const gateDialog = within(screen.getByRole('dialog'));
     expect(gateDialog.getByRole('button', { name: 'Log validation items · Decision needed 2 · On hold 1 · Apply update needed · Separate from Gate decision' })).toBeTruthy();

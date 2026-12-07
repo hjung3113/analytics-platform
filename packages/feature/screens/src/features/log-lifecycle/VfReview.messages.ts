@@ -13,6 +13,8 @@ const filters = {
   missing: { ko: '빠진 항목', en: 'Missing' },
 } as const;
 const applyUpdate = { ko: '적용 갱신 필요', en: 'Apply update needed' };
+const reasonRequired = { ko: '결정 사유를 입력해 주세요.', en: 'Enter a decision reason.' };
+const cancelReasonRequired = { ko: reasonRequired.ko, en: 'Enter a cancellation reason.' };
 
 export const vfText = {
   title,
@@ -49,7 +51,7 @@ export const vfText = {
   decisionLegend: { ko: '결정', en: 'Decision' },
   selectDecision: { ko: '결정을 선택해 주세요.', en: 'Select a decision.' },
   reasonOneLine: { ko: '사유 (한 줄)', en: 'Reason (one line)' },
-  reasonRequired: { ko: '결정 사유를 입력해 주세요.', en: 'Enter a decision reason.' },
+  reasonRequired,
   reasonMalformed: { ko: '사유는 한 줄 일반 텍스트로 입력해 주세요.', en: 'Enter the reason as single-line plain text.' },
   reasonTooLong: (max: number): LifecycleText => ({
     ko: `사유는 ${max}자 이하로 입력해 주세요.`,
@@ -103,7 +105,7 @@ export const vfText = {
     ko: '기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.',
     en: 'Once recording permission is restored, you can re-check the result with the same request.',
   },
-  drawerTitle: { ko: '로그 검증 항목 상세', en: 'Log validation item detail' },
+  drawerTitle: { ko: '로그 검증 항목 상세', en: 'Item detail' },
   drawerSubtitle: (round: number, attempt?: number): LifecycleText => ({
     ko: attempt === undefined ? `Round ${round}` : `Round ${round} · 시도 #${attempt}`,
     en: attempt === undefined ? `Round ${round}` : `Round ${round} · attempt #${attempt}`,
@@ -133,7 +135,7 @@ export const vfText = {
       `로그 검증 ${filters.pending.ko} ${counts.pending}`, `${filters.stale.ko} ${counts.stale}`, ...(updateNeeded ? [applyUpdate.ko] : []),
     ].join(' · '),
     en: [
-      `Log validation: ${counts.pending} pending`, `${filters.stale.en} ${counts.stale}`, ...(updateNeeded ? [applyUpdate.en] : []),
+      'Log validation', `${filters.pending.en} ${counts.pending}`, `${filters.stale.en} ${counts.stale}`, ...(updateNeeded ? [applyUpdate.en] : []),
     ].join(' · '),
   }),
   gateSummary: ({ counts, updateNeeded }: VfOverview): LifecycleText => ({
@@ -206,9 +208,10 @@ export const vfText = {
   cancelTitle: { ko: '로그 검증 후속 처리 요청 취소', en: 'Cancel log validation follow-up request' },
   cancelDescription: (kind: string, state: string): LifecycleText => ({
     ko: `${kind} (${state}) 요청을 취소합니다. 취소 사유를 입력해 주세요.`,
-    en: `Cancel the ${kind} (${state}) request. Enter a cancellation reason.`,
+    en: `Cancel the ${kind} (${state}) request. ${cancelReasonRequired.en}`,
   }),
   cancelReasonOneLine: { ko: '취소 사유 (한 줄)', en: 'Cancellation reason (one line)' },
+  cancelReasonRequired,
   cancelIllegalTransition: { ko: '이미 끝난 요청은 취소할 수 없습니다.', en: 'Cannot cancel a request that has already finished.' },
   followupProposalPending: noSnapshot,
   followupIdReused: {

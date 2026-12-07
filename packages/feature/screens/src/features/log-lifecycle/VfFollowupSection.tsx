@@ -413,7 +413,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
     setCancelTarget(entry);
   }
 
-  const cancelReasonError = vfReasonValidationError(cancelReason, lang);
+  const cancelReasonError = vfReasonValidationError(cancelReason, lang, vfText.cancelReasonRequired);
   function handleConfirmCancel(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCancelChecked(true);
