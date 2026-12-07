@@ -45,7 +45,8 @@
 //   node .github/scripts/pr-guard.mjs --self-test  pure decisions only, no network
 //   node .github/scripts/pr-guard.mjs --local [--base <ref>] [--body-file <path> | --diff-only] [--title <text>] [--labels <a,b>]
 //       --diff-only (the pre-push hook `.githooks/pre-push` when no open PR is readable): the body rows (rounds, docs, sections, review,
-//       tests, rule) show «not checked»; size (without a `Size:` line), scope, menu changelog and release notes still fail.
+//       tests, rule) show «not checked»; rows a body line or an owner label can still answer (size, scope, a CI budget raise) show
+//       «warn» and pass; only rows with no such escape fail (menu changelog, release notes, a deleted or invalid CI budget).
 //       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
 //       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the untagged release files on <ref>, and the title from
 //       the last commit unless given. Rounds counts no pushes (only the review-round fix commits); labels are the ones you expect the PR to carry.
@@ -90,6 +91,17 @@ const RULE_LINE = /^[ \t]*규칙:[ \t]*(\S.*)$/m;
 const FIX_TITLE = /^(?:fix[(:!]|revert\b)/i;
 /** A body row the pre-push hook cannot read without a PR (`--local --diff-only`). */
 export const NOT_CHECKED = Object.freeze({ ok: true, notChecked: true });
+
+/** --diff-only: a failing row that a body line or an owner label can still answer becomes a warning, since the PR body that would
+ *  carry the answer does not exist yet (ship-pr.sh pushes before it opens the PR). Rows with no such escape keep failing. */
+export function answerable(verdict, reason) {
+  return verdict.ok ? verdict : { ...verdict, ok: true, warn: reason };
+}
+
+/** The job's verdict: every row ok (a warning or «not checked» row is ok). */
+export function guardOk({ size, rounds, scope, budget, menuChangelog, docs, intent }) {
+  return size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok && intent.ok;
+}
 const RELEASE_FILE = /^v(\d+)\.(\d+)\.(\d+)\.md$/;
 const BUDGET_FILE = '.github/ci-budget.json';
 const BUDGET_LABEL = 'ci-budget-ok';
@@ -99,7 +111,7 @@ export function budgetVerdict(base, head, labels) {
   const valid = (budget) => budget && Object.keys(INITIAL_BUDGET).every((key) => Object.hasOwn(budget, key))
     && typeof budget.reason === 'string' && /^[^\r\n]+$/.test(budget.reason.trim())
     && Object.entries(budget).every(([key, value]) => key === 'reason' || (Number.isSafeInteger(value) && value > 0));
-  if (!valid(head) || (base !== null && !valid(base))) return { ok: false, detail: 'missing or invalid CI budget' };
+  if (!valid(head) || (base !== null && !valid(base))) return { ok: false, invalid: true, detail: 'missing or invalid CI budget' };
   const previous = base ?? INITIAL_BUDGET;
   const raised = Object.keys(head).filter((key) => key !== 'reason')
     .filter((key) => !Object.hasOwn(previous, key) || head[key] > previous[key])
@@ -436,10 +448,12 @@ function intentRows(intent, mark) {
 export function summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs, intent }) {
   const releases = releaseFiles?.length ? releaseFiles.join(' + ') : null;
   const mark = (ok) => (ok ? 'ok' : 'FAIL');
+  const markOf = (v) => (v.warn ? 'warn' : mark(v.ok));
+  const warned = (v) => (v.warn ? `; warn: ${v.warn}` : '');
   const rows = [
-    `| size | ${mark(size.ok)} | ${size.lines} lines, ${size.files} files (cap ${MAX_LINES}/${MAX_FILES}; ${size.excluded} generated/snapshot/lockfile/release-mechanical excluded)${size.waived ? (labelsNote(size)) : ''} |`,
+    `| size | ${markOf(size)} | ${size.lines} lines, ${size.files} files (cap ${MAX_LINES}/${MAX_FILES}; ${size.excluded} generated/snapshot/lockfile/release-mechanical excluded)${size.waived ? (labelsNote(size)) : ''}${warned(size)} |`,
     rounds.notChecked ? unchecked('rounds') : `| rounds | ${mark(rounds.ok)} | ${rounds.pushes} pushes (cap ${MAX_PUSHES} without an answer)${rounds.answer ? `, Round cap: ${rounds.answer}` : rounds.over ? ', no `Round cap:` line in the PR body' : ''}${rounds.lateFixes?.length ? `; fix after review round 2${DECIDER.test(rounds.answer ?? '') ? '' : ' needs \`Round cap: lane|lead — …\`'}: ${rounds.lateFixes.map((t) => `«${t.replaceAll('|', '\\|')}»`).join(', ')}` : ''} |`,
-    `| scope | ${mark(scope.ok)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.pinOnly ? `exempt: the PR changes only \`${PIN_FILE}\` (SDK upgrade-gate pin), so no release scope applies` : scope.noSection ? `no \`## 범위\` in ${releases ?? 'any untagged release file'} on the base branch` : `missing from ${releases}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''} |`,
+    `| scope | ${markOf(scope)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.pinOnly ? `exempt: the PR changes only \`${PIN_FILE}\` (SDK upgrade-gate pin), so no release scope applies` : scope.noSection ? `no \`## 범위\` in ${releases ?? 'any untagged release file'} on the base branch` : `missing from ${releases}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''}${warned(scope)} |`,
   ];
   if (docs?.notChecked) rows.push(unchecked('docs'));
   else if (docs) {
@@ -448,7 +462,7 @@ export function summarize({ size, rounds, scope, budget, labelEvents, releaseFil
       : `고친 문서: ${docs.answer.replaceAll('|', '\\|')}${docs.ok ? '' : ' (없음 needs `— <reason>`)'}`);
     rows.push(`| docs | ${mark(docs.ok)} | ${detail} |`);
   }
-  if (budget) rows.push(`| CI budget | ${mark(budget.ok)} | ${budget.detail} |`);
+  if (budget) rows.push(`| CI budget | ${markOf(budget)} | ${budget.detail}${warned(budget)} |`);
   if (menuChangelog) {
     const detail = menuChangelog.ok
       ? 'version and CHANGELOG change only when that menu deletes a fragment'
@@ -761,6 +775,22 @@ function selfTest() {
   const diffOnly = summarize({ ...guardBase, rounds: NOT_CHECKED, docs: NOT_CHECKED, intent: intentVerdict({ state: 'on', body: null, releaseNotes: releaseOf(notes('| #10 | #1 | 표가 줄었다 |  |')), review: NOT_CHECKED, tests: NOT_CHECKED, rule: NOT_CHECKED }) });
   for (const row of ['rounds', 'docs', 'sections', 'review', 'tests', 'rule']) assert.match(diffOnly, new RegExp(`\\| ${row} \\| not checked \\| no PR body \\(--diff-only\\) \\|`), `${row} is a body row`);
   assert.match(diffOnly, /\| release notes \| FAIL \|/, 'release notes are read from the diff');
+  // --diff-only never fails a row a body line or an owner label can still answer: it warns (the PR body does not exist yet).
+  const bigDiff = answerable(sizeVerdict([f('a.ts', 401, 0)], []), 'a `Size:` line or `owner-ok:size` can answer');
+  assert.equal(bigDiff.ok, true, 'a >400-line diff-only push passes');
+  assert.match(summarize({ ...guardBase, size: bigDiff }), /\| size \| warn \| 401 lines.*; warn: a `Size:` line or `owner-ok:size` can answer \|/);
+  assert.equal(answerable(sizeVerdict([f('a.ts', 4, 0)], []), 'x').warn, undefined, 'a passing row stays ok');
+  const outOfScope = answerable(scopeVerdict({ closes: [9], baseScope: new Set([1]), headScope: new Set([1]), labels: [] }), '`owner-ok:scope` can answer');
+  assert.equal(outOfScope.ok, true);
+  assert.match(summarize({ ...guardBase, scope: outOfScope }), /\| scope \| warn \| .*; warn: `owner-ok:scope` can answer \|/);
+  const raised = budgetVerdict(currentBudget, { ...currentBudget, maxJobMinutes: 11 }, []);
+  assert.equal(answerable(raised, '`ci-budget-ok` can answer').ok, true, 'a budget raise warns');
+  const broken = budgetVerdict(currentBudget, null, []);
+  assert.equal(broken.invalid, true);
+  assert.equal((broken.invalid ? broken : answerable(broken, 'x')).ok, false, 'a deleted or invalid budget still fails');
+  const menuFail = menuChangelogVerdict([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]);
+  assert.equal(guardOk({ size: bigDiff, rounds: NOT_CHECKED, scope: outOfScope, budget: answerable(raised, 'x'), menuChangelog: menuFail, docs: NOT_CHECKED, intent: { ok: true } }), false, 'menu changelog still fails diff-only');
+  assert.equal(guardOk({ size: bigDiff, rounds: NOT_CHECKED, scope: outOfScope, budget: undefined, menuChangelog: menuChangelogVerdict([]), docs: NOT_CHECKED, intent: { ok: true } }), true);
   assert.equal(intentVerdict({ state: 'on', body: null, releaseNotes: releaseNotesVerdict([]), review: NOT_CHECKED, tests: NOT_CHECKED, rule: NOT_CHECKED }).ok, true);
   // The intent rows are one off row until INTENT_FROM_PR merges, then one row each.
   const intentOn = intentVerdict({ ...quiet, state: 'on', body: filled, releaseNotes: releaseNotesVerdict([]) });
@@ -870,7 +900,7 @@ async function main() {
   const text = summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs, intent });
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
-  if (!(size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok && intent.ok)) {
+  if (!guardOk({ size, rounds, scope, budget, menuChangelog, docs, intent })) {
     const menuFail = menuChangelog.ok ? '' : ` ${menuChangelog.menus.join(', ')} (menus/AGENTS.md).`;
     console.error(`pr-guard: FAIL (size=${size.ok} rounds=${rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok} ${intentFlags(intent)}).${menuFail} Rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
     process.exit(1);
@@ -919,6 +949,7 @@ function local(argv) {
   if (files.some((file) => file.filename === BUDGET_FILE || file.previous_filename === BUDGET_FILE)) {
     const read = (ref) => { const text = show(ref, BUDGET_FILE); return text === null ? null : JSON.parse(text); };
     budget = budgetVerdict(read(from), read('HEAD'), labels);
+    if (diffOnly && !budget.invalid) budget = answerable(budget, `\`${BUDGET_LABEL}\` can answer`);
   }
   const titles = git(['log', '--format=%s', `${from}..HEAD`]).split('\n').filter(Boolean);
   // The PR does not exist yet, so the docs rule applies as it will to a PR opened now.
@@ -931,13 +962,15 @@ function local(argv) {
   const intent = intentVerdict(diffOnly
     ? { state: intentState, body: null, releaseNotes, review: NOT_CHECKED, tests: NOT_CHECKED, rule: NOT_CHECKED }
     : { state: intentState, body, releaseNotes, review: reviewVerdict({ body, files, fullRegex: loadFullRegex(), commits: shas }), tests: testsVerdict({ body, files }), rule: ruleVerdict({ title, body, bugIssues: null }) });
-  const size = sizeVerdict(files, labels, body);
+  const sizeRow = sizeVerdict(files, labels, body);
+  const size = diffOnly ? answerable(sizeRow, `a \`Size:\` line or \`${SIZE_LABEL}\` can answer`) : sizeRow;
   const rounds = diffOnly ? NOT_CHECKED : roundsVerdict(0, body, titles);
-  const scope = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts('HEAD')), labels, pinOnly: isUpgradePinOnly(files) });
+  const scopeRow = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts('HEAD')), labels, pinOnly: isUpgradePinOnly(files) });
+  const scope = diffOnly ? answerable(scopeRow, `\`${SCOPE_LABEL}\` can answer`) : scopeRow;
   const menuChangelog = menuChangelogVerdict(files);
   console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFiles, menuChangelog, docs, intent }));
   if (!bodyFile && !diffOnly) console.error('pr-guard --local: no --body-file, so the body lines and sections were read from an empty body');
-  const ok = size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok && intent.ok;
+  const ok = guardOk({ size, rounds, scope, budget, menuChangelog, docs, intent });
   if (!ok) console.error(`pr-guard --local: FAIL (size=${size.ok} rounds=${rounds.notChecked ? 'unchecked' : rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.notChecked ? 'unchecked' : docs.ok} ${intentFlags(intent)}). Fix the PR body or the diff before the push; rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
   return ok ? 0 : 1;
 }

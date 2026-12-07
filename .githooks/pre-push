@@ -1,10 +1,12 @@
 #!/bin/sh
 # Pre-push (#3746): runs only `pnpm pr:check` (test location + PR guard on the local diff); no tests, no agent review.
 # Body source: the open PR's body, title and labels for this branch when `gh` can read them; otherwise `--diff-only`, where the
-# body rows show «not checked» and only the diff rows (size, scope, menu changelog, release notes, test location) can fail.
+# body rows show «not checked», rows a body line or owner label can still answer (size, scope, CI budget raise) only warn, and
+# only rows with no such escape (menu changelog, release notes, test location, an invalid CI budget) fail.
 # PR_BODY_FILE=<path> checks the body you are about to send instead of the open PR's.
 # Escape: `git push --no-verify`. CI's `PR guard` job decides; this hook only saves a red run. Rules: PROFILE.md §Verify 8.
 set -u
+[ -n "${CI:-}" ] && exit 0
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 if [ -n "${PR_BODY_FILE:-}" ]; then
