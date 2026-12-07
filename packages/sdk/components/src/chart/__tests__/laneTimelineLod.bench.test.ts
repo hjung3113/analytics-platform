@@ -19,6 +19,6 @@ describe.skipIf(!process.env.LANE_BENCH)('LOD frame bench', () => {
       t = performance.now(); paintFrame(noop, style, fr, buf, plot); totals.push(performance.now() - t);
     }
     const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
-    console.info(`BENCH n=${n} cold=${cold.toFixed(1)} median=${med(totals).toFixed(2)}`);
+    console.info(`BENCH n=${n} cold=${cold.toFixed(1)} median=${med(totals)?.toFixed(2)}`);
   });
 });

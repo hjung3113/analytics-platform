@@ -5,6 +5,7 @@ import { I18nProvider } from '@ap/kernel';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { InWorkspacePanelProvider } from '../../workspace/panelContext';
+import { itemAt } from '../../itemAt';
 
 vi.mock('../EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 afterEach(cleanup);
@@ -16,8 +17,10 @@ const specs: Record<string, ChartSpec> = {
 type Level = 'full' | 'standard' | 'minimal';
 function mount(kind: string, mode: boolean | 'pane', chrome?: Level, extra = {}) {
   const common = { chartId: 'chart', title: 'Chart', description: 'Explanation', unit: 's', size: 'fill' as const, chrome, exportActions: { exportAllowed: true }, ...extra };
+  if (kind === 'frame') return render(<I18nProvider><InWorkspacePanelProvider value={mode}><AnalysisChartFrame {...common} xType="category" series={series} /></InWorkspacePanelProvider></I18nProvider>);
+  const spec = specs[kind]; if (!spec) throw new TypeError(`no spec for ${kind}`);
   return render(<I18nProvider><InWorkspacePanelProvider value={mode}>
-    {kind === 'frame' ? <AnalysisChartFrame {...common} xType="category" series={series} /> : <AnalysisChart {...common} spec={specs[kind]} />}
+    <AnalysisChart {...common} spec={spec} />
   </InWorkspacePanelProvider></I18nProvider>);
 }
 describe('Chart chrome levels (#2372)', () => {
@@ -48,8 +51,8 @@ describe('Chart chrome levels (#2372)', () => {
       // Export stays on the toolbar at every chrome level for every kind (#2736).
       expect(within(screen.getByRole('toolbar')).getByRole('button', { name: '내보내기' })).toBeVisible();
       if (expected === 'full') { cleanup(); continue; }
-      fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-      const more = screen.getByRole('dialog', { name: '더보기' });
+      fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
+      const more = screen.getByRole('dialog', { name: / 더보기 메뉴$/ });
       expect(within(more).queryByRole('button', { name: '내보내기' })).toBeNull();
       if (expected === 'minimal') expect(within(more).getByLabelText('범례')).toBeVisible();
       if (expected === 'standard') {
@@ -70,7 +73,7 @@ describe('Chart chrome levels (#2372)', () => {
     expect(within(legend).getByText('Check')).toBeVisible();
     expect(legend.querySelectorAll('[data-chart-bound-legend]')).toHaveLength(3);
     expect(screen.getByText('Wrong unit 기준선은 단위가 달라 표시하지 않음')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: '더보기' }));
+    fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
     const more = screen.getByRole('dialog');
     expect(more.querySelector('[data-chart-notes]')).toBeNull();
     expect(within(more).queryByRole('group', { name: '범례' })).toBeNull();
@@ -175,7 +178,7 @@ describe('Chart chrome levels (#2372)', () => {
     const name = 'PHOTO0103';
     render(<I18nProvider>
       <AnalysisChartFrame chartId="chart" title="Chart" unit="s" xType="category" chrome="standard"
-        legendPlacement={legendPlacement} series={[{ ...series[0], name }]} />
+        legendPlacement={legendPlacement} series={[{ ...itemAt(series, 0), name }]} />
     </I18nProvider>);
     const legend = screen.getByRole('group', { name: '범례' });
     const checkbox = within(legend).getByRole('checkbox', { name: `${name} (s)` });
@@ -216,7 +219,7 @@ describe('Chart chrome levels (#2372)', () => {
     await user.keyboard('{Enter}');
     expect(screen.getByRole('dialog')).toBeVisible();
     expect(toolbar.closest('header')).not.toHaveClass('opacity-0');
-    expect(within(toolbar).getByRole('button', { name: '더보기' })).not.toHaveAttribute('tabindex', '-1');
+    expect(within(toolbar).getByRole('button', { name: / 더보기$/ })).not.toHaveAttribute('tabindex', '-1');
   });
   it.each(['full', 'minimal'] as const)('%s ignores standard-only placement, caption and hover tools', chrome => {
     for (const kind of ['frame', 'heatmap', 'donut']) {

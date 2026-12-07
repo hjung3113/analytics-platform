@@ -61,15 +61,15 @@ describe('toWorkbookXlsx (#860)', () => {
     const { sheetNames, sheets: [summary, raw, info], sheetXml } = await readXlsx(blob);
     expect(sheetNames).toEqual(['요약', '원본', '조회 정보']);
     expect(summary).toEqual({ A1: '설비', B1: '가동률', A2: 'EQ1', B2: 0.93, A3: 'EQ2' });
-    expect(raw.A1).toBe('=SUM(A1)'); // a string cell, never evaluated
-    expect(raw.B1).toBe(42);
-    expect(raw.A2).toBe('2026-09-25T09:00:00'); // wall-clock text kept as written, not a date cell
-    expect(raw.B2).toBeUndefined(); // NaN → blank
-    expect(raw.A3).toBeUndefined(); // '' → blank
-    expect(raw.B3).toBeUndefined(); // Infinity → blank
-    expect((raw.A4 as string).length).toBe(XLSX_CELL_MAX);
-    expect(raw.B4).toBe(-1.5);
-    expect(info.B1).toBe('2026-09-25 09:00 – 2026-09-26 09:00');
+    expect(raw?.A1).toBe('=SUM(A1)'); // a string cell, never evaluated
+    expect(raw?.B1).toBe(42);
+    expect(raw?.A2).toBe('2026-09-25T09:00:00'); // wall-clock text kept as written, not a date cell
+    expect(raw?.B2).toBeUndefined(); // NaN → blank
+    expect(raw?.A3).toBeUndefined(); // '' → blank
+    expect(raw?.B3).toBeUndefined(); // Infinity → blank
+    expect((raw?.A4 as string).length).toBe(XLSX_CELL_MAX);
+    expect(raw?.B4).toBe(-1.5);
+    expect(info?.B1).toBe('2026-09-25 09:00 – 2026-09-26 09:00');
     // No formula element anywhere in the sheets.
     expect(sheetXml.join('')).not.toContain('<f>');
   });

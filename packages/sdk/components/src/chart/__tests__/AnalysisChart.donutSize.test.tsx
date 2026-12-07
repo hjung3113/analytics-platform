@@ -20,7 +20,7 @@ it('fits a short wide donut and scrolls below the readable centre-label minimum'
     spec={{ kind: 'donut', centerLabel: 'Total', slices: [{ id: 'a', label: 'A', value: 8 }] }} /></I18nProvider>);
   await screen.findByRole('img');
   await waitFor(() => expect(plot.height).toBe(140));
-  expect((plot.option as { series: { radius: string[] }[] }).series[0].radius).toEqual(['55%', '80%']);
+  expect((plot.option as { series: { radius: string[] }[] }).series[0]?.radius).toEqual(['55%', '80%']);
   // SVG geometry is real; jsdom only needs a text-measurement context.
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ measureText: () => ({ width: 10 }) } as never);
   const engine = echarts.init(null, undefined, { renderer: 'svg', ssr: true, width: 1000, height: plot.height });

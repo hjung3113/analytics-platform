@@ -38,8 +38,8 @@ describe('shared bounds and status projection (#2362)', () => {
       points: [{ id: 'a', x: null, y: 3, category: 'a' }],
       xCategories: { order: ['a'], bounds: new Map([['a', { lower: 1000.25, upper: 2000.25 }]]) },
     }, 'en', 's');
-    expect(p.tableValues[0].slice(-2)).toEqual(['1,000.3', '2,000.3']);
-    expect(p.csvValues[0].slice(-2)).toEqual([1000.25, 2000.25]);
+    expect(p.tableValues[0]?.slice(-2)).toEqual(['1,000.3', '2,000.3']);
+    expect(p.csvValues[0]?.slice(-2)).toEqual([1000.25, 2000.25]);
   });
   it('uses the supplied statuses without invoking a point callback again', () => {
     const pointStatus = vi.fn(() => ({ tone: 'danger' as const, label: 'High' }));

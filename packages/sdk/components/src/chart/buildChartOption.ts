@@ -11,6 +11,7 @@ import { lineStatusSeries } from './linePointStatus';
 import { noteLabelWidths } from './annotationLayout';
 import { GRID_BOTTOM, GRID_TOP, rowAxisLabelWidth, rowLabelGutter, SHARE_MAX, SHARE_UNIT } from './analysisChartGeometry';
 import { toMs, unknownLabel, percent } from './analysisChartShared';
+import { itemAt, lastAt } from '../itemAt';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import type { ChartRow } from './analysisChartData';
 import { chartDiagnostic } from './analysisChartData';
@@ -24,7 +25,8 @@ import { helperSeriesId } from './helperSeriesId';
 import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
-import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
+import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
+import { measureChartText } from './chartTextMeasure';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { valueAxisLabel } from './valueAxis';
@@ -38,6 +40,7 @@ const NOTE_LABEL_GAP = 2;
 const MIN_LANE_LABEL_PX = 40;
 /** Gap between a bar end (or the lane column) and its total label; the partial marker adds its own width. */
 const TOTAL_GAP = 4;
+const PARTIAL_TOTAL_FONT_STYLE = 'italic';
 const PARTIAL_MARKER = 8;
 /** Upper bound of the category-label allowance in a `containLabel` horizontal grid. */
 const MAX_CATEGORY_ROOM = 160;
@@ -63,12 +66,12 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
   const bands = referenceBandData(theme, references);
   const statusPeaks: number[] = [];
   for (const [i, bin] of bins.entries()) {
-    const status = rows[i].status;
+    const status = itemAt(rows, i).status;
     if (!status) continue;
     const previous = rows[i - 1]?.status;
-    if (previous && bins[i - 1].end === bin.start && statusKey(previous) === statusKey(status)) {
+    if (previous && itemAt(bins, i - 1).end === bin.start && statusKey(previous) === statusKey(status)) {
       const peak = statusPeaks.at(-1)!;
-      if (bin.count > bins[peak].count) statusPeaks[statusPeaks.length - 1] = i;
+      if (bin.count > itemAt(bins, peak).count) statusPeaks[statusPeaks.length - 1] = i;
     } else statusPeaks.push(i);
   }
   return {
@@ -90,17 +93,19 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
           const [left, top] = api.coord([api.value(0), api.value(2)]);
           const [right, baseline] = api.coord([api.value(1), 0]);
           const selected = selectedKey !== undefined && rows[params.dataIndex]?.key === selectedKey;
-          return { type: 'rect', shape: { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, baseline - top) },
+          const width = Math.max(0, (right ?? NaN) - (left ?? NaN));
+          const height = Math.max(0, (baseline ?? NaN) - (top ?? NaN));
+          return { type: 'rect', shape: { x: left, y: top, width, height },
             style: { fill: api.visual('color'), ...(selected ? { stroke: token('chart-selection-outline'), lineWidth: selectionRing(selected) } : {}) } };
         },
-        data: bins.map((bin, i) => ({ value: [bin.start, bin.end, bin.count], itemStyle: { color: rows[i].status ? statusColor(rows[i].status!) : token('chart-series-1') } })),
+        data: bins.map((bin, i) => ({ value: [bin.start, bin.end, bin.count], itemStyle: { color: itemAt(rows, i).status ? statusColor(itemAt(rows, i).status!) : token('chart-series-1') } })),
         markLine: referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 }),
         ...(bands.length ? { markArea: { silent: true, data: bands } } : {}),
       },
       { type: 'scatter', silent: true, tooltip: { show: false }, symbolSize: 0, z: 3,
         data: statusPeaks.map(i => {
-          const bin = bins[i];
-          return { value: [bin.start + (bin.end - bin.start) / 2, bin.count], label: { ...statusMarker(rows[i].status!), position: 'top' } };
+          const bin = itemAt(bins, i);
+          return { value: [bin.start + (bin.end - bin.start) / 2, bin.count], label: { ...statusMarker(itemAt(rows, i).status!), position: 'top' } };
         }) },
     ],
   };
@@ -221,6 +226,8 @@ export type ChartOptionInput = {
   extremes?: ReadonlyMap<string, SeriesExtremes>;
   /** Horizontal stacked only; absent = no value labels and the option is unchanged. */
   valueLabels?: ValueLabels;
+  /** Append the axis unit to bar-end total labels and measure the resulting text. */
+  totalUnit?: boolean;
   selectedPointKeys?: readonly string[];
   /** Rendered text for selected plot data, keyed by series and datum index. */
   selectedPointText?: ReadonlyMap<string, string>;
@@ -247,7 +254,7 @@ const MONTH_TICK_STEPS = [1, 2, 3, 6, 12];
 function minimumGap(values: readonly number[]) {
   let step = Infinity;
   for (let index = 1; index < values.length; index++) {
-    step = Math.min(step, values[index] - values[index - 1]);
+    step = Math.min(step, itemAt(values, index) - itemAt(values, index - 1));
   }
   return step;
 }
@@ -276,10 +283,10 @@ export function timeBucketStep(series: readonly Pick<ChartSeries, 'points'>[]): 
         buckets.calendar = { boundaries, step: minimumGap(months), inferred: true };
       } else {
         // For a coarse grid on shorter buckets, keep the first on-phase boundary of each month.
-        const first = boundaries[0];
+        const first = itemAt(boundaries, 0);
         const monthStarts = new Map<number, number>();
         for (const [index, value] of boundaries.entries()) {
-          const month = months[index];
+          const month = itemAt(months, index);
           if ((value - first) % step === 0 && !monthStarts.has(month)) monthStarts.set(month, value);
         }
         buckets.calendar = { boundaries: [...monthStarts.values()], step: 1, inferred: false };
@@ -305,7 +312,7 @@ function lowerBound(values: readonly number[], target: number) {
   let high = values.length;
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
-    if (values[middle] < target) low = middle + 1;
+    if (itemAt(values, middle) < target) low = middle + 1;
     else high = middle;
   }
   return low;
@@ -319,8 +326,8 @@ function timeAxisTicks(series: readonly ChartSeries[], zoom: readonly [number, n
     return { axisTick: { customValues }, axisLabel: { hideOverlap: true, customValues } };
   }
 
-  const first = boundaries[0];
-  const span = boundaries[boundaries.length - 1] - first;
+  const first = itemAt(boundaries, 0);
+  const span = lastAt(boundaries) - first;
   const minStep = span * (zoom[1] - zoom[0]) / 100 * MIN_TICK_PITCH / Math.max(width, 1);
   // Round the window as ECharts' dataZoom does (nearest millisecond, `toFixed(0)`), so the slice and the fallback test see exactly the
   // ticks the engine keeps: no edge bucket is dropped, and no clipped candidate suppresses the fallback.
@@ -329,7 +336,7 @@ function timeAxisTicks(series: readonly ChartSeries[], zoom: readonly [number, n
   const visible = (values: readonly number[]) => values.slice(lowerBound(values, from), lowerBound(values, to + 1));
   let customValues: number[];
   let formatter = '{yyyy}-{MM}-{dd}';
-  if (calendar && (calendar.inferred || minStep > Math.max(step, DAY_TICK_STEPS[DAY_TICK_STEPS.length - 1]))) {
+  if (calendar && (calendar.inferred || minStep > Math.max(step, lastAt(DAY_TICK_STEPS)))) {
     const minMonths = minStep / SHORTEST_MONTH_MS;
     const tickMonths = niceTickStep(MONTH_TICK_STEPS, calendar.step, minMonths)
       ?? Math.ceil(minMonths / calendar.step) * calendar.step;
@@ -338,7 +345,7 @@ function timeAxisTicks(series: readonly ChartSeries[], zoom: readonly [number, n
     if (!customValues.length) {
       const observed = visible(boundaries);
       if (observed.length) {
-        const anchorMonth = monthIndex(observed[0]);
+        const anchorMonth = monthIndex(itemAt(observed, 0));
         const ticksByMonth = new Map<number, number>();
         for (const value of observed) {
           const month = monthIndex(value);
@@ -356,7 +363,7 @@ function timeAxisTicks(series: readonly ChartSeries[], zoom: readonly [number, n
     const observed = visible(boundaries);
     customValues = observed.filter(value => (value - anchor) % tickStep === 0);
     if (!customValues.length && observed.length) {
-      customValues = observed.filter(value => (value - observed[0]) % tickStep === 0);
+      customValues = observed.filter(value => (value - itemAt(observed, 0)) % tickStep === 0);
     }
   }
   return {
@@ -416,9 +423,17 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const bounds = projectChartBounds(i);
   const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
-  // Room for the widest total and its partial marker.
-  const textOf = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
-  const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => labelWidth(`≥ ${textOf(x, t)}`))) + TOTAL_GAP + PARTIAL_MARKER : 0;
+  const totalSuffix = i.totalUnit && i.unit ? ` ${i.unit}` : '';
+  const formattedTotal = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
+  const textOf = (x: string, t: RowTotal) => `${t.partial ? '≥ ' : ''}${formattedTotal(x, t)}${totalSuffix}`;
+  const totalFont = totalTexts && totalSuffix ? chartFontFamily() : undefined;
+  const totalWidth = (x: string, t: RowTotal) => totalFont
+    ? Math.ceil(measureChartText(textOf(x, t), {
+      fontFamily: totalFont, fontSize: markFontSize, fontWeight: t.partial ? 400 : 'bold',
+      fontStyle: t.partial ? PARTIAL_TOTAL_FONT_STYLE : undefined,
+    }))
+    : labelWidth(`≥ ${formattedTotal(x, t)}`); // Keep the existing gutter when no unit suffix is drawn.
+  const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => totalWidth(x, t))) + TOTAL_GAP + PARTIAL_MARKER : 0;
   const rawGridRight = 20 + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
   // Shrink the right totals gutter first when the chart cannot hold it, so `grid.left + grid.right <= chartWidth` holds at any width (#3470).
   const gridRight = groups ? Math.min(rawGridRight, Math.max(0, i.chartWidth)) : rawGridRight;
@@ -441,7 +456,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     // Notes keep the default top label; the selection labels its bottom so a note saved over it never collides (#320).
     // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice (#2790): plain text in the selection colour on the card surface, so it keeps 4.5:1 over the band and a line's area fill with any accent.
     ...(i.selection ? [[{ name: formatText(COMPONENTS_MESSAGES.chartSelection, lang), [horizontal ? 'yAxis' : 'xAxis']: xValue(i.selection.from), itemStyle: { color: palette.selection, opacity: CHART_MARKS.rangeBandOpacity }, label: { position: 'insideBottom', color: palette.selection, textBorderWidth: 0, backgroundColor: palette.labelSurface, padding: [1, 4], borderRadius: 2 } }, { [horizontal ? 'yAxis' : 'xAxis']: xValue(i.selection.to) }]] : []),
-    ...i.annotations.map((a, n) => [{ name: a.text, [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? i.noteSpans[n].from : categories[i.noteSpans[n].from], itemStyle: { color: palette.annotation, opacity: 0.14 }, label: { color: palette.annotationLabel, fontSize: markFontSize, offset: [0, i.noteLevels[n] * (markFontSize + NOTE_LABEL_GAP)], width: noteWidths[n], overflow: 'truncate', ellipsis: '…' } }, { [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? i.noteSpans[n].to : categories[i.noteSpans[n].to] }]),
+    ...i.annotations.map((a, n) => [{ name: a.text, [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? itemAt(i.noteSpans, n).from : itemAt(categories, itemAt(i.noteSpans, n).from), itemStyle: { color: palette.annotation, opacity: 0.14 }, label: { color: palette.annotationLabel, fontSize: markFontSize, offset: [0, itemAt(i.noteLevels, n) * (markFontSize + NOTE_LABEL_GAP)], width: noteWidths[n], overflow: 'truncate', ellipsis: '…' } }, { [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? itemAt(i.noteSpans, n).to : itemAt(categories, itemAt(i.noteSpans, n).to) }]),
   ];
   // A segment label is hidden (ECharts' label layout has no hide switch: a zero font size draws nothing) when ECharts' own resolved boxes say it does not fit (width and height).
   const segmentLayout = (p: { labelRect: LabelRect; rect: LabelRect }) => (labelFitsSegment(p.labelRect, p.rect) ? {} : YIELDED);
@@ -465,7 +480,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           value: [lanes ? lanes.span : stackEnd(i.displayed, x), x],
           ...(t.partial ? {
             symbol: 'diamond', symbolSize: PARTIAL_MARKER, itemStyle: { color: 'transparent', borderColor: palette.totalText, borderWidth: 1.5 },
-            tip: missingText(t), label: { show: true, position: 'right', offset, formatter: `≥ ${text}`, fontWeight: 'normal', fontStyle: 'italic' },
+            tip: missingText(t), label: { show: true, position: 'right', offset, formatter: text, fontWeight: 'normal', fontStyle: PARTIAL_TOTAL_FONT_STYLE },
           } : { tooltip: { show: false }, label: { show: true, position: 'right', offset, formatter: text } }),
         }];
       }),
@@ -504,7 +519,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     return `${axis.valueFormat(v)} ${unit || axis.unit}`;
   }
   function seriesTooltipRow(index: number, name: string, value: string, extra = '', marker?: string) {
-    const dot = marker || format.getTooltipMarker(palette.series[index].fill);
+    const dot = marker || format.getTooltipMarker(itemAt(palette.series, index).fill);
     return `${dot}${escapeHtml(name)}: <strong>${escapeHtml(value)}</strong>${escapeHtml(extra)}`;
   }
   function rowTooltip(params: TooltipPoint[] | TooltipPoint) {
@@ -568,9 +583,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const shareAxis = i.percent ? { max: SHARE_MAX } : {};
   const fitY = i.yFit && !horizontal && i.displayed.every(series => (series.kind ?? 'line') === 'line');
   /** The only shown series is a solid line: it gets a light area (#2725). */
-  const areaLine = !horizontal && i.displayed.length === 1 && (i.displayed[0].kind ?? 'line') === 'line' && linePattern(i.displayed[0], i.previousIds.has(i.displayed[0].id)) === 'solid';
+  const only = i.displayed.length === 1 ? itemAt(i.displayed, 0) : undefined;
+  const areaLine = !horizontal && only !== undefined && (only.kind ?? 'line') === 'line' && linePattern(only, i.previousIds.has(only.id)) === 'solid';
   /** Value labels inside a bar piece: the text token that reads on that fill, on a surface chip when the fill is outside the checked set. */
-  const insideLabel = (n: number) => insideLabelStyle(palette.segmentText[n], palette.labelSurface);
+  const insideLabel = (n: number) => insideLabelStyle(itemAt(palette.segmentText, n), palette.labelSurface);
   const boundExtent = bounds?.extent;
   /** A vertical value axis hides the labels that overlap (#3462): its ticks and extent stay ECharts'. */
   const valueAxis = { type: 'value', ...(fitY ? { scale: true } : { min: valueMin }), ...shareAxis, name: i.unit, nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),
@@ -616,7 +632,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     series: [
       ...i.displayed.flatMap((s, n) => {
         const kind = horizontal ? 'bar' : s.kind ?? 'line';
-        const color = kind === 'line' ? palette.series[n].stroke : palette.series[n].fill;
+        const color = kind === 'line' ? itemAt(palette.series, n).stroke : itemAt(palette.series, n).fill;
         const pattern = linePattern(s, i.previousIds.has(s.id));
         const extreme = horizontal ? i.extremes?.get(s.id) : undefined;
         const right = i.rightAxis && s.axis === 'right' ? i.rightAxis : null;
@@ -655,7 +671,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             if (highlightBar) nativeBarBorders.set(key, borderWidth);
             return { value: y, label, ...solidPoint, ...keep({ borderColor: palette.selection, borderWidth }) };
           }
-          const ordinaryBorder = marker ? { borderWidth: 0 } : { borderColor: palette.series[n].stroke, borderWidth: 2 };
+          const ordinaryBorder = marker ? { borderWidth: 0 } : { borderColor: itemAt(palette.series, n).stroke, borderWidth: 2 };
           const border = mark
             ? { borderColor: s.color === MIN_MAX_TOKENS[mark] ? palette.minMax.neutral : palette.minMax[mark], borderWidth: MIN_MAX_OUTLINE_WIDTH, borderType: mark === 'min' ? MIN_MAX_DASH : 'solid' }
             : ordinaryBorder;
@@ -664,8 +680,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           if (highlightBar || (marker && mark)) nativeBarBorders.set(key, border.borderWidth);
           // The active row keeps a series-coloured glow where a min/max outline takes its place.
           return { value: y, itemStyle: {
-            color: palette.series[n].fill, ...border,
-            ...(mark && isActive ? { shadowBlur: 6, shadowColor: palette.series[n].stroke } : {}),
+            color: itemAt(palette.series, n).fill, ...border,
+            ...(mark && isActive ? { shadowBlur: 6, shadowColor: itemAt(palette.series, n).stroke } : {}),
           }, emphasis: { itemStyle: border }, ...(pointLabel ? { label: pointLabel } : {}) };
         };
         const real = {
@@ -678,12 +694,12 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           ...(itemLine ? { showAllSymbol: true } : {}),
           ...(kind === 'line' && s.step ? { step: s.step } : {}),
           lineStyle: { ...(kind === 'line' ? { color } : {}), width: pattern === 'solid' ? CHART_MARKS.lineWidth : CHART_MARKS.patternLineWidth, type: pattern },
-          itemStyle: { color: palette.series[n].fill, ...(kind === 'bar' ? { borderRadius: barRadius(horizontal, i.stacked || lanes !== null) } : {}) },
+          itemStyle: { color: itemAt(palette.series, n).fill, ...(kind === 'bar' ? { borderRadius: barRadius(horizontal, i.stacked || lanes !== null) } : {}) },
           ...(kind === 'line' && (i.areaFill ?? areaLine) ? { areaStyle: { opacity: CHART_MARKS.singleLineAreaOpacity } } : {}),
           // Hover marks the target series only: a wider line or a series-coloured bar edge; others keep their look unless the chart opts into dimming (#2342, #2736).
           emphasis: { focus: i.emphasisFocus ?? 'none', ...(kind === 'line'
             ? { lineStyle: { width: (pattern === 'solid' ? CHART_MARKS.lineWidth : CHART_MARKS.patternLineWidth) + CHART_MARKS.hoverLineWidthGain } }
-            : { itemStyle: { borderColor: palette.series[n].stroke, borderWidth: 1 } }) },
+            : { itemStyle: { borderColor: itemAt(palette.series, n).stroke, borderWidth: 1 } }) },
           // The tooltip's own formatter is the left axis'; a right series reads its unit and format.
           ...(right ? { yAxisIndex: 1 } : {}),
           ...(right || s.unit?.trim() ? { tooltip: { valueFormatter: (v: number | null) => seriesTooltipValue(s, v) } } : {}),

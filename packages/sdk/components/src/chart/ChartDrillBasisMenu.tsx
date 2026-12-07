@@ -58,7 +58,8 @@ export function chartBasisAnchor(chart: ECharts | null, plot: HTMLElement | null
   const linePoints = !item ? data.getLayout?.('points') : undefined;
   const pair = linePoints ? [linePoints[2 * visibleIndex], linePoints[2 * visibleIndex + 1]] : item;
   const rect = Array.isArray(pair) ? { x: pair[0], y: pair[1], width: 0, height: 0 } : pair;
-  if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return undefined;
+  if (!rect || rect.x === undefined || rect.y === undefined ||
+      ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return undefined;
   const chartBox = chart.getDom().getBoundingClientRect();
   const plotBox = plot.getBoundingClientRect();
   const left = chartBox.left - plotBox.left + plot.scrollLeft + Math.min(rect.x, rect.x + rect.width);

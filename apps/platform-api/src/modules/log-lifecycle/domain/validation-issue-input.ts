@@ -1,7 +1,10 @@
 import { z } from 'zod';
+import { richContentPlainText, type TipTapDoc, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
+import { HttpError } from '../../../lib/errors.js';
+import { sanitizeRichContentOrThrow } from '../../../lib/rich-content/sanitize-or-throw.js';
+import { unsafeText } from '../../../lib/text-safety.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
 import { looksSecret } from './result-payload.js';
-import { VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 import { ISSUE_STATES } from './validation-issue-states.js';
 
 // Same normalisation as opinion-input: title is one line; prose keeps LF and TAB.
@@ -22,8 +25,60 @@ function prose(max: number, required: boolean, oneLine = false) {
 }
 const id = z.string().uuid();
 const optionalBody = prose(L.body, false).nullish().transform(v => v || null);
-const comment = { body: prose(L.comment, true), correctsCommentId: id.nullish().transform(v => v ?? null) };
+const commentBody = prose(L.comment, true);
 const optionalId = id.nullish().transform(v => v ?? null);
+const comment = { body: commentBody, correctsCommentId: optionalId };
+
+// Walk the bounded, canonical document including marks and attribute values.
+function richCommentFieldCode(value: unknown): 'malformed' | 'secret_detected' | undefined {
+  if (typeof value === 'string') {
+    if (looksSecret(value)) return 'secret_detected';
+    if (unsafeText(value)) return 'malformed';
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  for (const child of Object.values(value) as unknown[]) {
+    const code = richCommentFieldCode(child);
+    if (code) return code;
+  }
+}
+
+const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent: z.unknown(), correctsCommentId: optionalId }).strict()
+  .transform(({ issueId, body, bodyRichContent, correctsCommentId }, ctx) => {
+    const richPath = ['bodyRichContent'];
+    if (body !== undefined && bodyRichContent !== undefined) {
+      ctx.addIssue({ code: 'custom', path: richPath, message: 'mutually_exclusive' });
+      return z.NEVER;
+    }
+    if (body === undefined && bodyRichContent === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['body'], message: 'required' });
+      return z.NEVER;
+    }
+
+    let doc: TipTapDoc | null = null;
+    if (bodyRichContent !== undefined) {
+      try {
+        doc = sanitizeRichContentOrThrow({ surface: 'comment', doc: bodyRichContent, fieldPath: richPath });
+      } catch (error) {
+        if (!(error instanceof HttpError && error.detail && 'fields' in error.detail)) throw error;
+        for (const field of error.detail.fields) ctx.addIssue({ code: 'custom', path: [...field.path], message: field.code });
+        return z.NEVER;
+      }
+    }
+
+    const parsed = commentBody.safeParse(doc ? richContentPlainText(doc) : body);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) ctx.addIssue({ ...issue, path: ['body'] });
+      return z.NEVER;
+    }
+    const code = richCommentFieldCode(doc);
+    if (code) {
+      ctx.addIssue({ code: 'custom', path: richPath, message: code });
+      return z.NEVER;
+    }
+    return { issueId, body: parsed.data, bodyRichContent: doc, correctsCommentId };
+  });
+
 export const VALIDATION_ISSUE_FIELDS = ['title', 'body', 'expected', 'actual', 'repro'] as const;
 const evidence = z.array(z.object({ fileRef: z.string(), line: z.number(), fileSha256: z.string() }).strict())
   .min(1).max(L.evidencePerOccurrence).transform((refs, ctx) => {
@@ -42,7 +97,7 @@ const schemas = {
   linkOccurrence: z.object({ issueId: id, roundId: id, attemptId: id.nullish().transform(v => v ?? null), ruleResultId: id.nullish().transform(v => v ?? null) }).strict()
     .refine(v => !v.ruleResultId || !!v.attemptId, { path: ['attemptId'], message: 'required' }),
   linkEvidence: z.object({ occurrenceId: id, refs: evidence }).strict(),
-  commentIssue: z.object({ issueId: id, ...comment }).strict(),
+  commentIssue,
   commentRound: z.object({ roundId: id, ...comment }).strict(),
   correctField: z.object({ issueId: id, field: z.enum(VALIDATION_ISSUE_FIELDS), body: z.string(), correctsEventId: id.nullish().transform(v => v ?? null) }).strict()
     .transform((v, ctx) => {

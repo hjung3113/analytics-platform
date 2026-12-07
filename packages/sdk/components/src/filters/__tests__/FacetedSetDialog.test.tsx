@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { FacetedSetDialog } from '../FacetedSetDialog';
+import { itemAt } from '../../itemAt';
 
 const facets = [{ id: 'color', label: 'Color' }, { id: 'size', label: 'Size' }];
 const items = [
@@ -270,7 +271,7 @@ it.each(['Escape', '취소'])('discards changes on %s and resets to the initial 
   opener.focus(); fireEvent.click(opener);
   fireEvent.click(screen.getByRole('checkbox', { name: 'one 선택' }));
   if (action === 'Escape') fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-  else fireEvent.click(screen.getAllByRole('button', { name: '취소' })[0]);
+  else fireEvent.click(itemAt(screen.getAllByRole('button', { name: '취소' }), 0));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(opener).toHaveFocus();
   fireEvent.click(opener);

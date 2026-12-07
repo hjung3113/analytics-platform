@@ -6,7 +6,8 @@ const EXPECTED = {
     "voc-description",
     "reporter-reply",
     "public-update",
-    "internal-comment"
+    "internal-comment",
+    "comment"
   ],
   "capabilities": [
     "bold",
@@ -71,6 +72,13 @@ const EXPECTED = {
       "link",
       "mention",
       "attachmentRef"
+    ],
+    "comment": [
+      "bold",
+      "italic",
+      "code",
+      "list",
+      "link"
     ]
   },
   "allowlists": {
@@ -366,6 +374,55 @@ const EXPECTED = {
             "required": true
           }
         },
+        "codeBlock": {
+          "language": {
+            "kind": "string",
+            "maxLen": 32,
+            "nullable": true,
+            "required": false
+          }
+        }
+      },
+      "markAttrs": {
+        "link": {
+          "href": {
+            "kind": "url",
+            "schemes": [
+              "http:",
+              "https:"
+            ],
+            "maxLen": 2048,
+            "required": true
+          }
+        }
+      },
+      "allowedLinkSchemes": [
+        "http:",
+        "https:"
+      ],
+      "maxTextBytes": 51200,
+      "maxDepth": 32,
+      "maxNodes": 5000,
+      "maxMarks": 1000
+    },
+    "comment": {
+      "nodes": [
+        "bulletList",
+        "codeBlock",
+        "doc",
+        "listItem",
+        "orderedList",
+        "paragraph",
+        "text"
+      ],
+      "leafNodes": [],
+      "marks": [
+        "bold",
+        "code",
+        "italic",
+        "link"
+      ],
+      "nodeAttrs": {
         "codeBlock": {
           "language": {
             "kind": "string",

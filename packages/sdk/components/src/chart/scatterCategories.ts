@@ -10,6 +10,7 @@ import { measureChartText } from './chartTextMeasure';
 import { BOUND_DASH, boundItemsText, boundLabelsOf, normalizeBound, type Bound } from './chartBounds';
 import { referenceValues, scatterReferenceMarks } from './referenceMarks';
 import { chartDiagnostic } from './analysisChartData';
+import { itemAt } from '../itemAt';
 import { groupedRowText, rowGroup, rowGroupRuns, rowLabel, type ChartRowGroups } from './chartRowGroups';
 import { datumTooltipText, labelDatum, type TooltipTextDatum } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
@@ -70,7 +71,7 @@ function spans(bounds: Bound[], part: 'upper' | 'lower' | 'band'): Span[] {
 }
 function categoryGroups(groups: ChartRowGroups, order: readonly string[], takenSeriesIds: Set<string>): CustomSeriesOption {
   const runs = rowGroupRuns(groups, order);
-  const font = chartGroupFont();
+  const font = chartGroupFont('sans-serif');
   const theme = chartTheme();
   const data = runs.map(run => ({
     ...labelDatum([run.start, run.end], { name: run.group, header: groups.header }),
@@ -88,9 +89,9 @@ function categoryGroups(groups: ChartRowGroups, order: readonly string[], takenS
       const right = api.coord([value[1]! + HALF_CELL, 0])[0];
       const bottom = grid.y + grid.height;
       // A group narrower than its own label drops the label instead of overprinting its neighbours; the divider stays.
-      const fits = right - left >= labelWidth + GROUP_LABEL_ROOM;
+      const fits = (right ?? NaN) - (left ?? NaN) >= labelWidth + GROUP_LABEL_ROOM;
       return { type: 'group', children: [
-        ...(fits ? [{ type: 'text' as const, style: { x: (left + right) / 2, y: bottom + GROUP_LABEL_OFFSET, text: name, fill: theme.axisLabel.color, ...font, align: 'center' as const, verticalAlign: 'middle' as const } }] : []),
+        ...(fits ? [{ type: 'text' as const, style: { x: ((left ?? NaN) + (right ?? NaN)) / 2, y: bottom + GROUP_LABEL_OFFSET, text: name, fill: theme.axisLabel.color, ...font, align: 'center' as const, verticalAlign: 'middle' as const } }] : []),
         ...(value[0]! > 0 ? [{ type: 'line' as const, shape: { x1: left, x2: left, y1: grid.y, y2: bottom + GROUP_LABEL_OFFSET }, style: { stroke: theme.splitLine.lineStyle.color, lineWidth: 1 } }] : []),
       ] };
     },
@@ -146,7 +147,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   if (categories?.bounds) { headers.push(labels.lower, labels.upper); csvHeaders.push(labels.lower, labels.upper); }
   if (statuses.length) { headers.push(m('chartHeaderStatus')); csvHeaders.push(m('chartHeaderStatus')); }
   const tableValues = base.tableValues.map((values, i) => {
-    const { point, bound, categoryLabel, categoryGroup } = accepted[i]; const row = [...values];
+    const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, i); const row = [...values];
     if (categories) row[3] = categoryLabel;
     if (groups) row.splice(3, 0, categoryGroup);
     if (categories?.bounds) row.push(...[bound.lower, bound.upper].map(value => value === undefined ? '' : formatBound(value)));
@@ -154,7 +155,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
     return row;
   });
   const csvValues = base.csvValues.map((values, i) => {
-    const { point, bound, categoryLabel, categoryGroup } = accepted[i]; const row = [...values];
+    const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, i); const row = [...values];
     if (categories) row[3] = categoryLabel;
     if (groups) row.splice(3, 0, categoryGroup);
     if (categories?.bounds) row.push(bound.lower ?? '', bound.upper ?? '');
@@ -170,7 +171,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
     if (point.status) detail.push(statusText(point.status));
     return detail.join(' · ');
   };
-  const rows = base.rows.map((row, i) => ({ ...row, label: [row.label, pointDetails(accepted[i])].filter(Boolean).join(' · ') }));
+  const rows = base.rows.map((row, i) => ({ ...row, label: [row.label, pointDetails(itemAt(accepted, i))].filter(Boolean).join(' · ') }));
   const summary = cells ? formatText(COMPONENTS_MESSAGES.chartScatterCategorySummary, lang, {
     total: points.length, unknown: points.filter(point => point.y === null).length,
     legend: quiet ? formatText(COMPONENTS_MESSAGES.chartScatterGroupCount, lang, { count: base.legend.length }) : base.legend.map(item => item.label).join(', '), xLabel: spec.xLabel, yLabel: spec.yLabel, unit,
@@ -181,7 +182,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
       return point?.status ? [{ value: [point.x, point.y], status: point.status }] : [];
     });
     if (!data.length) return [];
-    const group = base.legend[groupIndex];
+    const group = itemAt(base.legend, groupIndex);
     const effectiveFill = statusFill(legendColor(group.color), quiet ? QUIET_SCATTER.statusOpacity : SCATTER_FILL_OPACITY);
     const outline = { type: 'scatter' as const, symbol: group.symbol, ...(quiet ? { symbolSize: QUIET_SCATTER.statusSize } : {}), silent: true, animation: false, tooltip: { show: false }, emphasis: { disabled: true }, itemStyle: { color: 'transparent', opacity: quiet ? QUIET_SCATTER.ringOpacity : 1 } };
     const backings = quiet ? [] : data.flatMap(datum => {
@@ -205,10 +206,10 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
       const theme = chartTheme();
       const series = (original.series as ScatterSeriesOption[]).map((series, s) => ({ ...series,
         data: (series.data as { value: number[]; itemStyle: { color: string; borderColor: string; borderWidth: number } }[]).map((datum, d) => {
-          const key = base.seriesKeys[s][d];
+          const key = itemAt(base.seriesKeys, s)[d];
           const record = pointForDatum(s, d);
           const point = record?.point;
-          const labeled = record === undefined ? datum : { ...datum, tooltipText: datumTooltipText(headers, tableValues[record.rowIndex]) };
+          const labeled = record === undefined ? datum : { ...datum, tooltipText: datumTooltipText(headers, itemAt(tableValues, record.rowIndex)) };
           if (!point?.status) return labeled;
           const selected = key !== undefined && chosen.has(key);
           if (quiet) return { ...labeled, symbolSize: QUIET_SCATTER.statusSize,
@@ -231,12 +232,12 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
         const marker = { ...boundTheme, data: [...lines(upper, 'upper', BOUND_DASH.upper), ...lines(lower, 'lower', BOUND_DASH.lower)] };
         // A markLine shares its parent style with every item. Use a separate carrier for the bounds.
         if (separateBoundLines) boundMarker = marker;
-        else if (!series[0].markLine?.data?.length) series[0].markLine = marker;
-        series[0].markArea = { silent: true, itemStyle: { color: boundTheme.lineStyle.color, opacity: CHART_BAND_OPACITY }, label: { show: false }, data: [
+        else if (!itemAt(series, 0).markLine?.data?.length) itemAt(series, 0).markLine = marker;
+        itemAt(series, 0).markArea = { silent: true, itemStyle: { color: boundTheme.lineStyle.color, opacity: CHART_BAND_OPACITY }, label: { show: false }, data: [
           ...bands.map((span): [{ coord: number[] }, { coord: number[] }] => [
             { coord: [span.start - HALF_CELL, span.lower!] }, { coord: [span.end + HALF_CELL, span.upper!] },
           ]),
-          ...(series[0].markArea?.data ?? []),
+          ...(itemAt(series, 0).markArea?.data ?? []),
         ] };
       }
       const takenSeriesIds = new Set(series.flatMap(({ id }) => id === undefined ? [] : [String(id)]));

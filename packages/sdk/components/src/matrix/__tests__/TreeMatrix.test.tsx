@@ -6,6 +6,7 @@ import { I18nProvider } from '@ap/kernel';
 import type { MatrixColumn, MatrixNode } from '@ap/contracts';
 import { TreeMatrix, type TreeMatrixProps } from '../TreeMatrix';
 import { PageBoundContext } from '../../pageFlow';
+import { itemAt } from '../../itemAt';
 
 type Node = MatrixNode & { values: Record<string, string | number | null> };
 const leaf = (id: string, values: Node['values'] = { x: 1, y: 2, z: null }): Node => ({ id, label: id.toUpperCase(), level: 1, kind: 'leaf', hasChildren: false, expanded: false, values });
@@ -47,7 +48,7 @@ it('fits unpinned compact columns down to the shared minimum', () => {
 });
 
 it.each(['MMMMMMMMMM', 'WWWWWWWWWW', 'PHOTO01234'])('fits %s in a default value header', label => {
-  mount({ columns: [columns[0], { id: 'x', label, width: 'value' }] });
+  mount({ columns: [itemAt(columns, 0), { id: 'x', label, width: 'value' }] });
   const header = screen.getByRole('columnheader', { name: label });
   const text = within(header).getByText(label);
   expect(header.style.getPropertyValue('--matrix-width')).toBe('96px');
@@ -62,7 +63,7 @@ it('shows a pinned value label and its note on separate lines at the existing he
   const label = 'WWWWWWWWWW';
   const note = '기준';
   const column: MatrixColumn = { id: 'x', label, headerNote: note, width: 'value', pin: 'left' };
-  const view = (noted: MatrixColumn) => <I18nProvider><TreeMatrix {...base} columns={[columns[0], noted]} /></I18nProvider>;
+  const view = (noted: MatrixColumn) => <I18nProvider><TreeMatrix {...base} columns={[itemAt(columns, 0), noted]} /></I18nProvider>;
   const { rerender } = render(view(column));
 
   const header = screen.getByRole('columnheader', { name: `${label} ${note}` });
@@ -94,7 +95,7 @@ it.each([
   'truncates a fixed header and exposes its full text ($name)',
   ({ name, label, column, emphasisColumnLabel }) => {
     mount({
-      columns: column ? [columns[0], column, columns[2]] : columns,
+      columns: column ? [itemAt(columns, 0), column, itemAt(columns, 2)] : columns,
       emphasis: emphasisColumnLabel ? [{ row: 'a', match: { kind: 'values', values: [1] } }] : [],
       emphasisColumnLabel,
     });
@@ -118,7 +119,7 @@ it.each([
 it('shows a surface fade only where more columns can be scrolled into view', () => {
   mount();
   const grid = screen.getByRole('treegrid');
-  const [head, row] = within(grid).getAllByRole('row');
+  const gridRows = within(grid).getAllByRole('row'); const head = itemAt(gridRows, 0); const row = itemAt(gridRows, 1);
   const fade = (element: HTMLElement, side: string) => element.querySelector(`[data-matrix-fade="${side}"]`);
   expect(grid.querySelector('[data-matrix-fade]')).toBeNull();
   Object.defineProperties(grid, { clientWidth: { value: 400 }, scrollWidth: { value: 600 } });
@@ -144,7 +145,7 @@ it.each([
   const padding = 8;
   const textWidth = 72;
   mount({
-    columns: [columns[0], { id: 'x', label, width: 'compact' }],
+    columns: [itemAt(columns, 0), { id: 'x', label, width: 'compact' }],
     nodes: [leaf('a', { x: value })],
   });
   const grid = screen.getByRole('treegrid');
@@ -165,7 +166,7 @@ it.each([
   expect(Boolean(grid.querySelector('[data-matrix-fade="right"]'))).toBe(expectedWidth > viewportWidth);
 
   for (const [index, text] of [label, value].entries()) {
-    const content = within(cells[index]).getByText(text);
+    const content = within(itemAt(cells, index)).getByText(text);
     Object.defineProperties(content, {
       clientWidth: { configurable: true, value: rowWidth - identityWidth - 2 * padding - 1 },
       scrollWidth: { value: textWidth },
@@ -188,11 +189,11 @@ it('layers both fades between the center cells and pins when the center strip is
   fireEvent.scroll(grid, { target: { scrollLeft: 90 } });
 
   const stackingLevel = (element: Element) => Number([...element.classList].find(name => /^z-\d+$/.test(name))?.slice(2) ?? 0);
-  const [head, row] = within(grid).getAllByRole('row');
+  const gridRows = within(grid).getAllByRole('row'); const head = itemAt(gridRows, 0); const row = itemAt(gridRows, 1);
   for (const [element, role] of [[head, 'columnheader'], [row, 'gridcell']] as const) {
-    const [leftPin, center, , rightPin] = within(element).getAllByRole(role);
+    const cells = within(element).getAllByRole(role); const leftPin = itemAt(cells, 0); const center = itemAt(cells, 1); const rightPin = itemAt(cells, 3);
     for (const side of ['left', 'right']) {
-      const fade = element.querySelector(`[data-matrix-fade="${side}"]`)!;
+      const fade = element?.querySelector(`[data-matrix-fade="${side}"]`)!;
       expect(fade).toHaveClass('before:w-5');
       expect(stackingLevel(fade)).toBeGreaterThan(stackingLevel(center));
       expect(stackingLevel(fade)).toBeLessThan(stackingLevel(leftPin));
@@ -204,7 +205,7 @@ it('layers both fades between the center cells and pins when the center strip is
 it('preserves flex alignment and clips custom content in a compact cell', () => {
   const value = 'LongUnbrokenValue';
   mount({
-    columns: [columns[0], { id: 'x', label: 'X', width: 'compact' }],
+    columns: [itemAt(columns, 0), { id: 'x', label: 'X', width: 'compact' }],
     renderCell: (node, column) => column.id === 'name' ? node.label : <span className="ml-auto">{value}</span>,
   });
   const body = cell('a', 'x');
@@ -221,7 +222,7 @@ it('preserves flex alignment and clips custom content in a compact cell', () => 
 it('titles the nested clipping box when its custom flex row and cell both fit', () => {
   const value = 'LongUnbrokenValue';
   mount({
-    columns: [columns[0], { id: 'x', label: 'X', width: 'compact' }],
+    columns: [itemAt(columns, 0), { id: 'x', label: 'X', width: 'compact' }],
     renderCell: (node, column) => column.id === 'name' ? node.label : (
       <div className="ml-auto flex"><span>OK</span><span className="truncate">{value}</span></div>
     ),
@@ -246,7 +247,7 @@ it.each([
   { location: 'body', next: 'Fits', expectedTitle: null },
 ])('refreshes the hovered compact $location title when text changes to $next', ({ location, next, expectedTitle }) => {
   const view = (value: string) => <I18nProvider><TreeMatrix {...base}
-    columns={[columns[0], { id: 'x', label: location === 'header' ? value : 'X', width: 'compact' }]}
+    columns={[itemAt(columns, 0), { id: 'x', label: location === 'header' ? value : 'X', width: 'compact' }]}
     nodes={[leaf('a', { x: value })]} /></I18nProvider>;
   const first = 'FirstClippedValue';
   const { rerender } = render(view(first));
@@ -274,7 +275,7 @@ it('clears the hovered compact title when the text box widens enough to fit', ()
   });
   const value = 'LongUnbrokenValue';
   mount({
-    columns: [columns[0], { id: 'x', label: 'X', width: 'compact' }],
+    columns: [itemAt(columns, 0), { id: 'x', label: 'X', width: 'compact' }],
     nodes: [leaf('a', { x: value })],
   });
   const body = cell('a', 'x');
@@ -354,7 +355,7 @@ describe('TreeMatrix controlled window', () => {
     const viewport = document.querySelector('[data-matrix-viewport]')!;
     fireEvent.scroll(viewport, { target: { scrollTop: 640 } });
     expect(onWindowChange).toHaveBeenCalledTimes(1);
-    expect(onWindowChange.mock.calls[0][0]).toBeGreaterThan(0);
+    expect(onWindowChange.mock.calls[0]?.[0]).toBeGreaterThan(0);
     fireEvent.scroll(viewport, { target: { scrollTop: 640 } });
     expect(onWindowChange).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole('row')).toHaveLength(3);
@@ -540,7 +541,7 @@ describe('TreeMatrix emphasis', () => {
     const emphasis = [{ row: 'a', match: { kind: 'values' as const, values: [1] } }, { row: 'a', match: { kind: 'range' as const, min: 2, max: 2 } }];
     const { rerender } = mount({ emphasis, onlyMatchingColumns: true });
     rerender(<I18nProvider><TreeMatrix {...base} nodes={[leaf('b')]} emphasis={emphasis} onlyMatchingColumns /></I18nProvider>);
-    rerender(<I18nProvider><TreeMatrix {...base} nodes={[leaf('b')]} emphasis={[emphasis[0]]} onlyMatchingColumns /></I18nProvider>);
+    rerender(<I18nProvider><TreeMatrix {...base} nodes={[leaf('b')]} emphasis={[itemAt(emphasis, 0)]} onlyMatchingColumns /></I18nProvider>);
     expect(screen.getByRole('columnheader', { name: 'X' })).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Y tag' })).toBeNull();
     rerender(<I18nProvider><TreeMatrix {...base} nodes={[leaf('b')]} emphasis={emphasis} onlyMatchingColumns /></I18nProvider>);

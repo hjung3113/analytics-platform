@@ -1,5 +1,7 @@
 import { Suspense, lazy } from 'react';
+import { useMessages } from '@ap/kernel';
 import type { SampleSet } from './endpoints';
+import { EXPLORER_MESSAGES } from './messages';
 
 /**
  * The Round detail's «원본/시퀀스» tab body (#1475). The app wires this into menu-log-models (the two menus never import each other):
@@ -15,5 +17,6 @@ export type RoundSourceViewProps = { roundId: string; sampleSet: SampleSet };
 const Body = lazy(() => import('./roundSourceBody'));
 
 export function RoundSourceView(props: RoundSourceViewProps) {
-  return <Suspense fallback={<p role="status" className="text-sm text-text-secondary">불러오는 중</p>}><Body {...props} /></Suspense>;
+  const t = useMessages(EXPLORER_MESSAGES);
+  return <Suspense fallback={<p role="status" className="text-sm text-text-secondary">{t('loading')}</p>}><Body {...props} /></Suspense>;
 }

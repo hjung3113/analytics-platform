@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { useMessages } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
 import { handoffModelsEndpoint, handoffSoftwareEndpoint, type HandoffModel } from '../endpoints';
+import { EXPLORER_MESSAGES } from '../messages';
 import { useSourceRead } from './useSourceRead';
 
 export type HandoffOwner = { ownerKind: 'model' | 'software'; modelId: string; softwareId: string };
@@ -13,6 +15,7 @@ function useRequiredPicker(id: string) {
 
 /** Menu-local domain picker: mirrors ItemFormParts without importing another menu. */
 export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: { uid: string; value: HandoffOwner; onChange: (patch: Partial<HandoffOwner>) => void; disabled: boolean; errors: { model?: string; software?: string } }) {
+  const t = useMessages(EXPLORER_MESSAGES);
   useRequiredPicker(`${uid}-model`);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -27,23 +30,24 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: {
   }, [data, page]);
   const hasMore = data !== null && (page + 1) * 20 < data.total;
   return <div className="grid gap-1.5">
-    <FieldLabel htmlFor={`${uid}-model`} required>소유 대상</FieldLabel>
+    <FieldLabel htmlFor={`${uid}-model`} required>{t('ownerTargetLabel')}</FieldLabel>
     <div className="grid gap-2">
-      <RadioGroup appearance="segmented" aria-label="소유 종류" disabled={disabled} value={value.ownerKind} onValueChange={kind => onChange({ ownerKind: kind === 'software' ? 'software' : 'model', softwareId: '' })}>
-        <RadioGroupItem appearance="segmented" value="model">모델</RadioGroupItem><RadioGroupItem appearance="segmented" value="software">SW 버전</RadioGroupItem>
+      <RadioGroup appearance="segmented" aria-label={t('ownerKindAria')} disabled={disabled} value={value.ownerKind} onValueChange={kind => onChange({ ownerKind: kind === 'software' ? 'software' : 'model', softwareId: '' })}>
+        <RadioGroupItem appearance="segmented" value="model">{t('ownerModel')}</RadioGroupItem><RadioGroupItem appearance="segmented" value="software">{t('ownerSoftware')}</RadioGroupItem>
       </RadioGroup>
       <Combobox id={`${uid}-model`} aria-invalid={!!errors.model} aria-describedby={`${uid}-owner-hint${errors.model ? ` ${uid}-model-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : id} value={value.modelId || null} disabled={disabled} filterOptions={false}
         onChange={modelId => { setPicked(options.find(row => row.value === modelId) ?? null); onChange({ modelId, softwareId: '' }); }}
-        onSearchChange={q => { setSearch(q); setPage(0); setOptions([]); }} placeholder="모델 선택" searchPlaceholder="모델 코드·이름 검색" listboxLabel="모델 목록" emptyText={models.loading ? '불러오는 중…' : '결과가 없습니다'} loading={models.loading} hasMore={hasMore} onLoadMore={() => setPage(n => n + 1)} moreLabel="모델 더 보기" />
+        onSearchChange={q => { setSearch(q); setPage(0); setOptions([]); }} placeholder={t('selectModelPlaceholder')} searchPlaceholder={t('searchModelPlaceholder')} listboxLabel={t('modelListAria')} emptyText={models.loading ? t('loadingEllipsis') : t('noResults')} loading={models.loading} hasMore={hasMore} onLoadMore={() => setPage(n => n + 1)} moreLabel={t('loadMoreModels')} />
       {errors.model && <p id={`${uid}-model-error`} className="text-xs text-text-danger-label">{errors.model}</p>}
-      {models.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">모델 목록을 불러오지 못했습니다</span><Button type="button" variant="ghost" size="sm" onClick={models.retry}>다시 시도</Button></div>}
+      {models.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('modelListLoadFailed')}</span><Button type="button" variant="ghost" size="sm" onClick={models.retry}>{t('retry')}</Button></div>}
       {value.ownerKind === 'software' && <SoftwarePicker key={value.modelId} id={`${uid}-software`} hintId={`${uid}-owner-hint`} error={errors.software} modelId={value.modelId} value={value.softwareId} disabled={disabled} onChange={softwareId => onChange({ softwareId })} />}
     </div>
-    <p id={`${uid}-owner-hint`} className="text-xs text-text-muted">소유 대상은 모델 또는 SW 버전 하나입니다.</p>
+    <p id={`${uid}-owner-hint`} className="text-xs text-text-muted">{t('ownerTargetHint')}</p>
   </div>;
 }
 
 function SoftwarePicker({ id, modelId, value, disabled, onChange, hintId, error }: { id: string; modelId: string; value: string; disabled: boolean; onChange: (id: string) => void; hintId: string; error: string | undefined }) {
+  const t = useMessages(EXPLORER_MESSAGES);
   useRequiredPicker(id);
   const read = useSourceRead(handoffSoftwareEndpoint, { modelId }, modelId !== '');
   const [search, setSearch] = useState('');
@@ -53,11 +57,11 @@ function SoftwarePicker({ id, modelId, value, disabled, onChange, hintId, error 
   const matches = rows.filter(row => row.active && `${row.versionLabel} ${row.name}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const options = matches.slice(0, limit).map(row => ({ value: row.id, label: `${row.versionLabel} · ${row.name}` }));
   return <>
-    <Label htmlFor={id} className="sr-only">SW 버전</Label>
+    <Label htmlFor={id} className="sr-only">{t('ownerSoftware')}</Label>
     <Combobox id={id} aria-invalid={!!error} aria-describedby={`${hintId}${error ? ` ${id}-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : id} value={value || null} disabled={disabled || !modelId} filterOptions={false}
       onChange={next => { setPicked(options.find(row => row.value === next) ?? null); onChange(next); }} onSearchChange={q => { setSearch(q); setLimit(20); }}
-      placeholder="모델을 고른 뒤 SW 버전 선택" searchPlaceholder="버전 검색" listboxLabel="SW 버전 목록" emptyText={read.loading ? '불러오는 중…' : '이 모델에 활성 SW 버전이 없습니다'} loading={read.loading} hasMore={matches.length > limit} onLoadMore={() => setLimit(n => n + 20)} moreLabel="SW 버전 더 보기" />
+      placeholder={t('selectSoftwarePlaceholder')} searchPlaceholder={t('searchVersionPlaceholder')} listboxLabel={t('softwareListAria')} emptyText={read.loading ? t('loadingEllipsis') : t('noActiveSoftware')} loading={read.loading} hasMore={matches.length > limit} onLoadMore={() => setLimit(n => n + 20)} moreLabel={t('loadMoreSoftware')} />
     {error && <p id={`${id}-error`} className="text-xs text-text-danger-label">{error}</p>}
-    {read.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">SW 버전 목록을 불러오지 못했습니다</span><Button type="button" size="sm" variant="ghost" onClick={read.retry}>다시 시도</Button></div>}
+    {read.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('softwareListLoadFailed')}</span><Button type="button" size="sm" variant="ghost" onClick={read.retry}>{t('retry')}</Button></div>}
   </>;
 }

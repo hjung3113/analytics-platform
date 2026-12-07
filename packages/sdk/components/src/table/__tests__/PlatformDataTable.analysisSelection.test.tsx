@@ -10,6 +10,7 @@ import { AnalysisSelectionChipZone } from '../../filters/AnalysisSelectionChipZo
 import { stubCompactTableGeometry } from '../../testing';
 import { PlatformDataTable, type PlatformColumn } from '../PlatformDataTable';
 import { AnalysisSelectionCell, TableAnalysisOutputs } from '../TableAnalysisSelection';
+import { itemAt } from '../../itemAt';
 
 const output = { panelId: 'source', key: 'equipment' };
 const lotOutput = { panelId: 'lot-source', key: 'lots' };
@@ -218,8 +219,8 @@ it('reconciles mixed-grid focus with controlled selection and keeps checked rows
 });
 
 it('validates another writer even when its key is already bound by the first column', () => {
-  const invalid = { ...columns[1], analysisSelectionOutput: { ...output, panelId: 'undeclared' } };
-  const bindingColumns = [columns[0], invalid];
+  const invalid = { ...itemAt(columns, 1), analysisSelectionOutput: { ...output, panelId: 'undeclared' } };
+  const bindingColumns = [itemAt(columns, 0), invalid];
   expect(() => render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
     <TableAnalysisOutputs columns={bindingColumns}><div /></TableAnalysisOutputs>
   </PlatformProvider></I18nProvider>))
@@ -228,8 +229,8 @@ it('validates another writer even when its key is already bound by the first col
 
 it('keeps first-writer availability when compatible table columns are reordered', async () => {
   window.history.replaceState(null, '', '/?v=1&equipment=E-2');
-  const primary = columns[0];
-  const secondary = { ...columns[1], analysisSelectionOutput: { ...output, panelId: 'alternate' } };
+  const primary = itemAt(columns, 0);
+  const secondary = { ...itemAt(columns, 1), analysisSelectionOutput: { ...output, panelId: 'alternate' } };
   function Applied() {
     useAnalysisSelectionOutput(output.panelId, output.key, { available: ['E-2'] });
     const selection = useAnalysisSelectionInputs('reader').applied[0]?.selection;
@@ -255,7 +256,7 @@ it('keeps first-writer availability when compatible table columns are reordered'
 it('does not render an unchanged writer cell after an unrelated binding render or selection', async () => {
   const renderCell = vi.fn<React.ComponentProps<typeof AnalysisSelectionCell>['render']>((chosen, handlers) =>
     <div role="gridcell" aria-selected={chosen} {...handlers}>E-1</div>);
-  const bindingColumns = [columns[0], { ...columns[1], analysisSelectionOutput: lotOutput }];
+  const bindingColumns = [itemAt(columns, 0), { ...itemAt(columns, 1), analysisSelectionOutput: lotOutput }];
   const cell = <AnalysisSelectionCell output={output} value="E-1" enabled navigate={undefined} render={renderCell} />;
   function Fixture() {
     const [focused, setFocused] = useState(false);

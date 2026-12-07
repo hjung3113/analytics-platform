@@ -9,6 +9,9 @@ import { sanitizeColumnGroups, type StoredColumnGroups } from './columnGroups';
 
 export type Preferences = { sizing: ColumnSizingState; visibility: VisibilityState; pinning: ColumnPinningState; /** Column ids in display order; `[]` = declaration order (#556a). */ order: string[]; groups?: StoredColumnGroups };
 const defaults: Preferences = { sizing: {}, visibility: {}, pinning: { left: [], right: [] }, order: [] };
+function uniqueLeftPins(ids: readonly unknown[]): string[] {
+  return [...new Set(ids.filter((id): id is string => typeof id === 'string'))];
+}
 function sanitize(p: { sizing?: object; visibility?: object; pinning?: { left?: unknown }; order?: unknown; groups?: unknown } | null, fallback = defaults): Preferences {
   if (!p || typeof p !== 'object') return fallback;
   const groups = sanitizeColumnGroups(p.groups);
@@ -16,7 +19,7 @@ function sanitize(p: { sizing?: object; visibility?: object; pinning?: { left?: 
     sizing: Object.fromEntries(Object.entries(p.sizing || {}).filter(([, v]) => typeof v === 'number' && v >= 60 && v <= 600)) as ColumnSizingState,
     visibility: Object.fromEntries(Object.entries(p.visibility || {}).filter(([, v]) => typeof v === 'boolean')) as VisibilityState,
     pinning: Array.isArray(p.pinning?.left)
-      ? { left: p.pinning.left.filter((v: unknown) => typeof v === 'string'), right: [] }
+      ? { left: uniqueLeftPins(p.pinning.left), right: [] }
       : fallback.pinning,
     order: Array.isArray(p.order) ? p.order.filter((v: unknown): v is string => typeof v === 'string') : [],
     ...(groups !== undefined && { groups }),
@@ -65,7 +68,7 @@ export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) =
  * carries the server preference seam (ADR-0098) — on the server under a hashed table key, shown from the server only.
  */
 export function useColumnPreferences(preferenceKey: string, initialLeft: string[] = []) {
-  const fallback = initialLeft.length ? { ...defaults, pinning: { left: initialLeft, right: [] } } : defaults;
+  const fallback = initialLeft.length ? { ...defaults, pinning: { left: uniqueLeftPins(initialLeft), right: [] } } : defaults;
   const localKey = browserPreferenceKey('columns', usePlatformOptional()?.session.user.id, preferenceKey);
   const controller = usePreferenceController();
   const controllerState = usePreferenceState(controller);
@@ -136,7 +139,7 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
   // Only the user's left pins are stored: the merged state carries the derived right pin of `_action`.
   const onColumnPinningChange = (actionPinned: boolean): OnChangeFn<ColumnPinningState> => u => updatePreferences(pr => {
     const next = typeof u === 'function' ? u({ left: pr.pinning.left ?? [], right: actionPinned ? ['_action'] : [] }) : u;
-    return { ...pr, pinning: { left: (next.left ?? []).filter(id => id !== '_action'), right: [] } };
+    return { ...pr, pinning: { left: uniqueLeftPins((next.left ?? []).filter(id => id !== '_action')), right: [] } };
   }, 'now');
   const onColumnOrderChange = (order: string[]) => updatePreferences(pr => ({ ...pr, order }), 'now');
   /** Membership and its gathered order are one intent; width uses the same delayed write as column widths. */

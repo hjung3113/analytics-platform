@@ -144,14 +144,14 @@ describe('toXlsx (#173 step 2)', () => {
     const blob = await toXlsx(['ID', 'Count'], [['=SUM(A1)', 42], ['-3', 1.5], ['', 0], [long, 7]], [['메뉴', 'equipment'], ['커버리지', 0.97], ['원천', '']]);
     const { sheetNames, sheets: [data, info] } = await readXlsx(blob);
     expect(sheetNames).toEqual(['데이터', '조회 정보']);
-    expect(data.A1).toBe('ID');
-    expect(data.A2).toBe('=SUM(A1)'); // no `'` prefix: a string cell is never evaluated
-    expect(data.B2).toBe(42);
-    expect(data.A3).toBe('-3');
-    expect(data.B3).toBe(1.5);
-    expect(data.A4).toBeUndefined(); // '' → blank cell
-    expect(data.B4).toBe(0);
-    const cut = data.A5 as string;
+    expect(data?.A1).toBe('ID');
+    expect(data?.A2).toBe('=SUM(A1)'); // no `'` prefix: a string cell is never evaluated
+    expect(data?.B2).toBe(42);
+    expect(data?.A3).toBe('-3');
+    expect(data?.B3).toBe(1.5);
+    expect(data?.A4).toBeUndefined(); // '' → blank cell
+    expect(data?.B4).toBe(0);
+    const cut = data?.A5 as string;
     expect(cut.length).toBe(XLSX_CELL_MAX);
     expect(cut.endsWith('…(잘림)')).toBe(true);
     expect(info).toEqual({ A1: '메뉴', B1: 'equipment', A2: '커버리지', B2: 0.97, A3: '원천' });

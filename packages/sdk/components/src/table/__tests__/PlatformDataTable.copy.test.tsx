@@ -10,6 +10,7 @@ import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { PlatformDataTable, type PlatformDataTableProps, type TableExportRequest } from '../PlatformDataTable';
 import { noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 import { groupId, spaceId, type ApiResponse, type PageQuery, type PageResult, type PageSort } from '@ap/contracts';
+import { itemAt } from '../../itemAt';
 
 const registryWith = (exportFeature: boolean) => createRegistry({
   spaces: [testSpace({ homeMenuId: 'copy-menu' })],
@@ -90,7 +91,11 @@ const blobText = (blob: Blob) => new Promise<string>((resolve, reject) => {
   reader.onerror = () => reject(reader.error);
   reader.readAsText(blob);
 });
-const writtenText = async (type: string) => blobText(await written.items[0][type]);
+const writtenText = async (type: string) => {
+  const entry = itemAt(written.items, 0)[type];
+  if (!entry) throw new Error(`missing clipboard item ${type}`);
+  return blobText(await entry);
+};
 /**
  * `document.execCommand('copy')` as real Chromium runs it (#174 review P1-1): the copy event starts at the DOM
  * selection's node — none after a checkbox/button click — so it is dispatched on `<body>`, never inside the table.
@@ -286,7 +291,7 @@ describe('PlatformDataTable row copy (#174) — secure context', () => {
 
   it('reconciles like export: rows gone from the result are named, the rest copied', async () => {
     secureClipboard();
-    render(<Harness exportRows={async () => ok([ALL[0]])} />);
+    render(<Harness exportRows={async () => ok([itemAt(ALL, 0)])} />);
     await ready();
     select('r1', 'r2');
     fireEvent.click(copyButton());
@@ -366,12 +371,12 @@ describe('PlatformDataTable row copy (#174) — secure context', () => {
         const status = () => screen.getByTestId('export-status').textContent ?? '';
         await waitFor(() => expect(status()).toContain('복사하는 중입니다'));
         expect(status()).toContain('준비 중입니다');
-        pending[first](ok(first === 'copy' ? [ALL[0]] : ALL));
+        pending[first]?.(ok(first === 'copy' ? [itemAt(ALL, 0)] : ALL));
         const other = first === 'copy' ? '준비 중입니다' : '복사하는 중입니다';
         const gone = first === 'copy' ? '복사하는 중입니다' : '준비 중입니다';
         await waitFor(() => expect(status()).not.toContain(gone));
         expect(status()).toContain(other); // the finished one never clears the other's announcement
-        pending[first === 'copy' ? 'export' : 'copy'](ok(first === 'copy' ? ALL : [ALL[0]]));
+        pending[first === 'copy' ? 'export' : 'copy']?.(ok(first === 'copy' ? ALL : [itemAt(ALL, 0)]));
         await waitFor(() => expect(status()).toBe(''));
         view.unmount();
       }

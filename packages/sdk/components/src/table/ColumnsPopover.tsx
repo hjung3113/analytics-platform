@@ -11,6 +11,7 @@ import { createColumnGroup, renameColumnGroup, setColumnGroupMembers, ungroupCol
 import { columnName } from './columnDef';
 import { useTableHandleDrag } from './useTableHandleDrag';
 import { groupedOrder, moveWithinGroup } from './columnOrder';
+import { itemAt } from '../itemAt';
 
 export type ColumnsPopoverProps<T> = {
   table: Table<T>;
@@ -131,10 +132,15 @@ export function ColumnsPopover<T>({
     // No saved order yet: start from what is shown (pins in their pin order, then the rest), so the untouched group keeps its sequence.
     const base = groupedOrder(columns, hasSavedOrder ? orderedIds : [...pinnedIds, ...orderedIds.filter(id => !pinnedIds.includes(id))]);
     const leafIds = (column: Column<T>) => column.columns.length ? column.getLeafColumns().map(leaf => leaf.id) : [column.id];
-    const moved = moveWithinGroup(sequence, sequence, c.id, to).flatMap(id => leafIds(group.find(column => column.id === id)!));
+    const moved = moveWithinGroup(sequence, sequence, c.id, to).flatMap(id => {
+      const col = group.find(column => column.id === id);
+      // As before #3712: a sequence entry with no column in the group (a duplicate saved pin) fails the move instead of saving a repaired order.
+      if (!col) throw new TypeError(`Column ${String(id)} is not in its group`);
+      return leafIds(col);
+    });
     const slots = new Set(group.flatMap(leafIds));
     let index = 0;
-    onColumnOrderChange(base.map(id => slots.has(id) ? moved[index++] : id));
+    onColumnOrderChange(base.map(id => slots.has(id) ? itemAt(moved, index++) : id));
     setOrderNote(m('tableColumnMoved', { name: columnName(c), position: to + 1 }));
   }
   /** Pointer drag on the handle: the row under the pointer (same group only) is the drop target; the move is committed on release. */
@@ -224,7 +230,10 @@ export function ColumnsPopover<T>({
       columnsOutside.current = false;
     } : undefined}>
       {editableColumnGroups && groupEditor.draft.kind === 'choose' ? <ColumnGroupChooseView editor={groupEditor} idPrefix={columnPrefsId} onSave={saveGroupMembers} onCancel={() => closeGroupEditor()}
-        columns={dataColumns.map(c => ({ id: c.id, label: columnName(c), hidden: !c.getIsVisible(), group: paths.get(c.id)?.[0] ? columnGroupLabel(columnGroups, paths.get(c.id)![0]) : undefined }))} /> : <>
+        columns={dataColumns.map(c => {
+          const group = paths.get(c.id)?.[0];
+          return { id: c.id, label: columnName(c), hidden: !c.getIsVisible(), group: group ? columnGroupLabel(columnGroups, group) : undefined };
+        })} /> : <>
       <p id={`${columnPrefsId}-title`} className="t-card-title mb-2">{m('tableColumnPrefsTitle')}</p>
       <div className="space-y-3">
         {pinnedPrefs.length > 0 && <div>

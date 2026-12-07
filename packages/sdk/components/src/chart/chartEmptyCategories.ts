@@ -39,8 +39,9 @@ export function emptyCategorySeries(categories: readonly string[], labels: Reado
     renderItem: (params, api) => {
       const grid = params.coordSys as { type: string; x: number; width: number };
       const index = Number(api.value(0));
+      const category = categories[index];
       return { type: 'text', style: {
-        x: grid.x + LABEL_GAP, y: api.coord([0, index])[1], text: labels.get(categories[index]),
+        x: grid.x + LABEL_GAP, y: api.coord([0, index])[1], text: category === undefined ? undefined : labels.get(category),
         fill: color, fontSize, verticalAlign: 'middle',
         width: Math.max(0, grid.width - LABEL_GAP), overflow: 'truncate',
       } };

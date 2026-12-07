@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ChartSpec } from '../AnalysisChart';
 import type { EChartProps } from '../EChart';
 import { mount } from './test-support';
+import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => {
@@ -57,15 +58,15 @@ function markWidth(index: number) {
     data: { value: number[]; itemStyle: { borderWidth: number } }[];
     renderItem?: (params: { dataIndex: number }, api: {
       value: (dimension: number) => number;
-      coord: (point: number[]) => number[];
+      coord: (point: [number, number]) => number[];
       visual: () => string;
     }) => { style: { lineWidth?: number } };
   }[];
-  if (!series.renderItem) return series.data[index].itemStyle.borderWidth;
-  const { value } = series.data[index];
-  return series.renderItem({ dataIndex: index }, {
-    value: (dimension: number) => value[dimension],
-    coord: ([x, y]: number[]) => [x, -y],
+  if (!series?.renderItem) return series?.data[index]?.itemStyle.borderWidth;
+  const { value } = itemAt(series.data, index);
+  return series?.renderItem({ dataIndex: index }, {
+    value: (dimension: number) => itemAt(value, dimension),
+    coord: ([x, y]: [number, number]) => [x, -y],
     visual: () => 'fill',
   }).style.lineWidth ?? 0;
 }

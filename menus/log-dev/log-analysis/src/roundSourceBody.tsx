@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { usePlatform } from '@ap/kernel';
+import { useMessages, usePlatform } from '@ap/kernel';
 import type { Investigation } from './endpoints';
+import { EXPLORER_MESSAGES } from './messages';
 import { InvestigationScreen } from './pages/LogExplorer';
 import type { RoundSourceViewProps } from './view';
 
@@ -14,6 +15,7 @@ const frame = ({ children }: { children: ReactNode }) => (
 
 export default function RoundSourceBody({ roundId, sampleSet }: RoundSourceViewProps) {
   const { setPage } = usePlatform();
+  const t = useMessages(EXPLORER_MESSAGES);
   const [readyRound, setReadyRound] = useState(roundId);
   useEffect(() => {
     if (readyRound === roundId) return;
@@ -22,7 +24,7 @@ export default function RoundSourceBody({ roundId, sampleSet }: RoundSourceViewP
   }, [readyRound, roundId, setPage]);
   if (readyRound !== roundId) return null;
   const investigation: Investigation = {
-    id: roundId, title: 'Round 샘플', origin: 'round', roundId, status: 'open', version: '0', createdAt: '', updatedAt: '',
+    id: roundId, title: t('roundSampleTitle'), origin: 'round', roundId, status: 'open', version: '0', createdAt: '', updatedAt: '',
     sampleSet, sampleSetState: 'round', canInvestigate: false, handoff: { round: false, knowledgeDraft: false }, filters: {}, evidence: [],
   };
   return <InvestigationScreen key={roundId} embedded picker={null} pageKeys={ROUND_SOURCE_PAGE_KEYS} frame={frame} investigation={investigation} />;

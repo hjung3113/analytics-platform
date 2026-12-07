@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
+import { VALIDATION_ISSUE_ACTIVITY_CATEGORIES, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 import { ISSUE_STATES } from './validation-issue-states.js';
 
 const id = z.string().uuid();
@@ -11,6 +11,12 @@ const schemas = {
   validationIssueThread: z.object({ issueId: id, ...page }).strict(),
   // `of: 'transitions'` pages the state transitions by seq; the default stays the field corrections.
   validationIssueHistory: z.object({ issueId: id, of: z.enum(['corrections', 'transitions']).optional(), ...page }).strict(),
+  validationIssueActivity: z.object({
+    issueId: id,
+    categories: z.array(z.enum(VALIDATION_ISSUE_ACTIVITY_CATEGORIES)).nonempty()
+      .refine(values => new Set(values).size === values.length, 'duplicate').optional(),
+    ...page,
+  }).strict(),
   roundDiscussion: z.object({ roundId: id, ...page }).strict(),
 };
 export type ValidationIssueRead = keyof typeof schemas;

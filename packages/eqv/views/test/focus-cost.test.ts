@@ -9,13 +9,13 @@ describe('timelineCost', () => {
   const t0 = wallClockToMillis('2026-01-01T10:00:00.000');
   const clock = (i: number) => millisToWallClock(t0 + 1000 * i);
   const batch: OccurrenceBatch = {
-    equipmentId: 'eq-x', from: clock(0), to: clock(N), timeDomain: 'site-synth', watermark: { seq: N, at: clock(N) },
+    equipmentId: 'EQX', from: clock(0), to: clock(N), timeDomain: 'site-synth', watermark: { seq: N, at: clock(N) },
     parserContractVersion: 'p1', dataGeneration: 'g1', occurrences: [],
-    issues: Array.from({ length: N }, (_, i) => ({ id: `dqi-${i}`, equipmentId: 'eq-x', issueType: 'unmatched-end', seq: i + 1, at: clock(i) })),
+    issues: Array.from({ length: N }, (_, i) => ({ id: `dqi-${i}`, equipmentId: 'EQX', issueType: 'unmatched-end', seq: i + 1, at: clock(i) })),
   };
   const input: ReplayInput = {
     batch, layouts: [], mappings: [],
-    bindings: { schemaVersion: '0.4', equipmentId: 'eq-x', bindings: Array.from({ length: N }, (_, i) =>
+    bindings: { schemaVersion: '0.4', equipmentId: 'EQX', bindings: Array.from({ length: N }, (_, i) =>
       ({ layoutId: 'lay', mappingHash: `sha256:${'a'.repeat(64)}`, effectiveFrom: clock(i), effectiveTo: clock(i + 1) })) },
   };
 

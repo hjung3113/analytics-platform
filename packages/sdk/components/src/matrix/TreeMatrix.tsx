@@ -12,6 +12,7 @@ import { MATRIX_MESSAGES } from './messages';
 import { MATRIX_TONE_CLASS, type MatrixCellTone } from './tones';
 import { gridKeyTarget } from '../grid/gridKeyTarget';
 import { useMatrixMatches } from './useMatrixMatches';
+import { itemAt } from '../itemAt';
 
 export type TreeMatrixProps<N extends MatrixNode = MatrixNode> = Omit<MatrixWindow<N>, 'nodes'> & {
   nodes: readonly N[];
@@ -194,7 +195,7 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
     if (busy) return;
     const node = nodes[pending.index - offset];
     if (!node) return;
-    const column = visible.find(column => column.id === pending.column) ?? visible[0];
+    const column = visible.find(column => column.id === pending.column) ?? itemAt(visible, 0);
     focusCell(node.id, column.id);
     setPending(null);
   }, [pending, busy, generation, nodes, offset, visible, focusCell]);
@@ -223,7 +224,7 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
     if (!revealRow || busy) return;
     const node = nodes.find(node => node.id === revealRow);
     if (!node) return;
-    const column = visible.find(column => column.id === (revealColumn ?? selectedCell?.column)) ?? visible[0];
+    const column = visible.find(column => column.id === (revealColumn ?? selectedCell?.column)) ?? itemAt(visible, 0);
     const row = [...(viewport.current?.querySelectorAll<HTMLElement>('[data-matrix-row]') ?? [])].find(element => element.dataset.matrixRow === node.id);
     const cell = [...(row?.querySelectorAll<HTMLElement>('[data-matrix-column]') ?? [])].find(element => element.dataset.matrixColumn === column.id);
     cell?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -260,7 +261,7 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
     const next = gridKeyTarget(event, { row, column: columnIndex }, { rows: totalVisible, columns: visible.length }, pageRows);
     if (next === null) return;
     event.preventDefault();
-    if (next !== 'stay') move(next.row, visible[next.column]);
+    if (next !== 'stay') move(next.row, itemAt(visible, next.column));
   };
   const edgeFade = (side: 'left' | 'right', surface: 'card' | 'sunken') => {
     if (!(side === 'left' ? canScrollLeft : canScrollRight)) return null;

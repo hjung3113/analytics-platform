@@ -1,0 +1,197 @@
+#!/usr/bin/env node
+// Fix hotspots (#3747): which source files fix and revert commits kept touching, so review planning can use failure history.
+//
+//   node tooling/scripts/hotspots.mjs [--ref <rev>] [--days 90] [--out <file>]
+//     Writes `.agents/conductor/hotspots.json`: every source file at <ref> that at least MIN_FIXES fix or revert commits of the
+//     <days> before <ref>'s commit date touched, with that count and the titles of its RECENT_TITLES most recent fix commits.
+//     The window ends at <ref>'s commit date, so the same <ref> always gives the same file. A renamed file keeps the fixes made
+//     under its old path. The engine's review-plan.py reads it (conductor.json `review_plan.hotspots`): a change that touches a
+//     hotspot never goes below tier `small`, and the review task lists the file's recent fix titles.
+//
+//   node tooling/scripts/hotspots.mjs --report [--reports <dir>]... [--since <date>]
+//     Slice-close lists for the lead (.agents/conductor/lead.md §Slice close): hotspot files that no `## Invariants` rule of a
+//     folder guide covers (a rule covers its path and every file under it), and rules that no review report (`*REPORT*.md` under
+//     each <dir>, default `$AP_MAIN/.review` or `.review`, modified since <date>) cites. <date> defaults to the commit date of the
+//     second newest `v*` tag, so the list holds rules uncited for two releases; rules added after <date> are not judged yet.
+//     Nothing is deleted: the lead adds rules from the first list and prunes from the second.
+//
+// Limit: the walk keeps one name map for all branches, so in a merge whose discarded side deleted and re-added a file under a
+// name the kept side still uses, the kept file loses its older fixes. The 268 hotspots of the first run had no such case; a
+// per-parent walk would cost more than the error it removes.
+//
+// Fix commit: a subject `fix…:`/`revert…:` (any scope, `!` allowed) or git's `Revert "…"`. Source file: the quality report's
+// isSourceFile (tests, fixtures, stories, generated and declaration files excluded), plus CSS under the same exclusions.
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { guideRules } from '../../.github/scripts/check-doc-code-paths.mjs';
+import { isSourceFile } from './quality-report.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+export const DEFAULT_OUT = '.agents/conductor/hotspots.json';
+export const DEFAULT_DAYS = 90;
+export const MIN_FIXES = 4;
+export const RECENT_TITLES = 5;
+
+const FIX_SUBJECT = /^(?:fix|revert)(?:\([^)]*\))?!?:|^Revert "/i;
+const RECORD = '\x1e';
+
+export function isFixSubject(subject) {
+  return FIX_SUBJECT.test(subject);
+}
+
+export function isHotspotCandidate(file) {
+  return isSourceFile(file) || (file.endsWith('.css') && isSourceFile(`${file.slice(0, -4)}.ts`));
+}
+
+/** `git log --name-status -M --format=<RS>%cI<TAB>%s` output, newest first, as [{ date, subject, changes: [{ status, path, from? }] }]. */
+export function parseLog(text) {
+  return text.split(RECORD).filter((block) => block.trim()).map((block) => {
+    const [head, ...lines] = block.split('\n');
+    const tab = head.indexOf('\t');
+    const [date, subject] = [head.slice(0, tab), head.slice(tab + 1)];
+    const changes = lines.filter(Boolean).map((line) => {
+      const [status, a, b] = line.split('\t');
+      return b === undefined ? { status, path: a } : { status, path: b, from: a };
+    });
+    return { date, subject, changes };
+  });
+}
+
+/**
+ * Per-file fix counts over commits given newest first (children before parents). The walk keeps, for each path name, which
+ * file of the newest tree that name meant at the commit being read: a rename hands the old name to the renamed file, and an
+ * add (or a rename's destination) ends the name's history, so fixes to an older file that once had the same name never count
+ * for the new one. Only files for which keep(path) holds are returned, those with at least minFixes fixes, sorted by count
+ * (then path), each with the subjects of its `titles` most recent fix commits by commit date (the walk order of two merged
+ * branches is not date order). With `until`, a commit dated after it still moves names but is not counted.
+ */
+export function tally(commits, { keep, minFixes = MIN_FIXES, titles = RECENT_TITLES, until = null }) {
+  const last = until === null ? Infinity : Date.parse(until);
+  const meant = new Map(); // path name at the commit being read -> file in the newest tree, or null for a file no longer there
+  const fileOf = (name) => (meant.has(name) ? meant.get(name) : name);
+  const counts = new Map();
+  for (const { date, subject, changes } of commits) {
+    const files = changes.map((change) => fileOf(change.path));
+    if (isFixSubject(subject) && !(Date.parse(date) > last)) {
+      for (const file of new Set(files.filter((file) => file !== null))) {
+        const fixes = counts.get(file) ?? [];
+        fixes.push({ at: date === undefined ? NaN : Date.parse(date), order: fixes.length, subject });
+        counts.set(file, fixes);
+      }
+    }
+    // Before this commit: every added or rename-destination name meant another file, and every renamed source meant the file
+    // the rename produced. Destinations first, so a swap (a -> b, b -> a) in one commit maps both names.
+    changes.forEach((change) => { if (change.status.startsWith('A') || change.from) meant.set(change.path, null); });
+    changes.forEach((change, i) => { if (change.from) meant.set(change.from, files[i]); });
+  }
+  const newest = (x, y) => (y.at > x.at ? 1 : y.at < x.at ? -1 : x.order - y.order); // undated: walk order
+  return [...counts].filter(([file, fixes]) => fixes.length >= minFixes && keep(file))
+    .map(([file, fixes]) => [file, { fixes: fixes.length, titles: fixes.sort(newest).slice(0, titles).map((fix) => fix.subject) }])
+    .sort(([a, x], [b, y]) => y.fixes - x.fixes || (a < b ? -1 : 1));
+}
+
+/** One file entry per line, so a regenerated file diffs per hotspot. */
+export function render({ ref, until, days, minFixes, files }) {
+  const head = JSON.stringify({ ref, until, days, min_fixes: minFixes });
+  const body = files.map(([file, entry]) => `    ${JSON.stringify(file)}: ${JSON.stringify(entry)}`).join(',\n');
+  return `${head.slice(0, -1)},\n  "files": {\n${body}${body ? '\n' : ''}  }\n}\n`;
+}
+
+/** Hotspot files no rule covers: a rule covers its target and, for a folder target, every file under it. */
+export function uncovered(files, rules) {
+  const targets = rules.map((rule) => rule.target.replace(/\/$/, ''));
+  return files.filter(([file]) => !targets.some((target) => file === target || file.startsWith(`${target}/`)));
+}
+
+/** Rules whose ID no report text names, skipping rules added after `since` (addedAt(rule) gives an ISO date or null). */
+export function uncited(rules, reportTexts, { since, addedAt }) {
+  const named = new Set(reportTexts.flatMap((text) => text.match(/\b[A-Z][A-Z0-9]*-\d{2,}\b/g) ?? []));
+  const open = rules.filter((rule) => !named.has(rule.id));
+  const judged = open.filter((rule) => { const added = addedAt(rule); return added !== null && added <= since; });
+  return { rules: judged, tooNew: open.length - judged.length };
+}
+
+function git(args) {
+  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+}
+
+export function parseArgs(argv) {
+  const options = { ref: 'HEAD', days: DEFAULT_DAYS, out: DEFAULT_OUT, report: false, reports: [], since: null };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const value = () => { if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`); return argv[++i]; };
+    if (arg === '--ref') options.ref = value();
+    else if (arg === '--days') options.days = Number(value());
+    else if (arg === '--out') options.out = value();
+    else if (arg === '--report') options.report = true;
+    else if (arg === '--reports') options.reports.push(value());
+    else if (arg === '--since') options.since = value();
+    else throw new Error(`unknown argument: ${arg}`);
+  }
+  if (!Number.isInteger(options.days) || options.days < 1) throw new Error('--days must be a positive integer');
+  return options;
+}
+
+function write({ ref, days, out }) {
+  const sha = git(['rev-parse', '--verify', `${ref}^{commit}`]).trim();
+  const until = git(['log', '-1', '--format=%cI', sha]).trim();
+  const since = new Date(Date.parse(until) - days * 86_400_000).toISOString();
+  // --topo-order: children before parents, which the rename walk needs; --since-as-filter: no early stop on a skewed date. No
+  // --until: a later-dated rename still has to carry older fixes to today's name, so tally() leaves it out of the counts only.
+  const log = git(['log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`]);
+  const tracked = new Set(git(['ls-tree', '-r', '--name-only', sha]).split('\n').filter(Boolean));
+  const files = tally(parseLog(log), { keep: (file) => tracked.has(file) && isHotspotCandidate(file), until });
+  writeFileSync(path.resolve(ROOT, out), render({ ref: sha, until: until.slice(0, 10), days, minFixes: MIN_FIXES, files }));
+  console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${until.slice(0, 10)} -> ${out}`);
+}
+
+/** Every `*REPORT*.md` under dir. An unreadable folder throws: a missing report folder must not read as «no citation». */
+export function reportFiles(dir) {
+  const found = [];
+  const walk = (folder) => {
+    let entries;
+    try { entries = readdirSync(folder, { withFileTypes: true }); } catch (error) { throw new Error(`cannot read report folder ${folder}: ${error.code ?? error.message}`); }
+    for (const entry of entries) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && /REPORT.*\.md$/.test(entry.name)) found.push(full);
+    }
+  };
+  walk(dir);
+  return found;
+}
+
+function report({ out, reports, since }) {
+  const { files: hot } = JSON.parse(readFileSync(path.resolve(ROOT, out), 'utf8'));
+  const guides = git(['ls-files', '--', 'AGENTS.md', '*/AGENTS.md']).split('\n').filter(Boolean);
+  const rules = guideRules(guides.map((file) => ({ file, text: readFileSync(path.join(ROOT, file), 'utf8') })));
+
+  const missing = uncovered(Object.entries(hot), rules);
+  console.log(`## Hotspot files without a covering rule (${missing.length} of ${Object.keys(hot).length})\n`);
+  for (const [file, entry] of missing) console.log(`- \`${file}\` · ${entry.fixes} fixes · last: ${entry.titles[0]}`);
+
+  const tags = git(['tag', '-l', 'v[0-9]*', '--sort=-creatordate']).split('\n').filter(Boolean);
+  const tagged = tags[1] ? git(['log', '-1', '--format=%cI', tags[1]]).trim() : null;
+  if (!since && !tagged) throw new Error('no --since and fewer than two v* tags');
+  const from = since ?? new Date(tagged).toISOString();
+  const dirs = reports.length ? reports : [process.env.AP_MAIN ? path.join(process.env.AP_MAIN, '.review') : path.join(ROOT, '.review')];
+  const start = Date.parse(from);
+  const texts = dirs.flatMap(reportFiles).filter((file) => statSync(file).mtimeMs >= start).map((file) => readFileSync(file, 'utf8'));
+  const addedAt = (rule) => git(['log', '--format=%cI', '--reverse', `-S**${rule.id}**`, '--', rule.file]).split('\n')[0] || null;
+  const result = uncited(rules, texts, { since: from, addedAt: (rule) => { const at = addedAt(rule); return at && new Date(at).toISOString(); } });
+  console.log(`\n## Rules no review report cited since ${from.slice(0, 10)} (${result.rules.length} of ${rules.length}; ${texts.length} report(s) in ${dirs.join(', ')}; ${result.tooNew} newer rule(s) not judged)\n`);
+  for (const rule of result.rules) console.log(`- **${rule.id}** · \`${rule.file}:${rule.line}\``);
+}
+
+function main() {
+  let options;
+  try { options = parseArgs(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exit(2); }
+  try {
+    if (options.report) report({ ...options, since: options.since && new Date(options.since).toISOString() });
+    else write(options);
+  } catch (error) { console.error(`hotspots: ${error.message}`); process.exit(2); }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();

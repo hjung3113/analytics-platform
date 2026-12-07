@@ -3,6 +3,7 @@ import type { ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { chartTheme, token } from './EChart';
 import { chartMarkFontSize } from './chartMarks';
 import { helperSeriesId } from './helperSeriesId';
+import { itemAt } from '../itemAt';
 
 /** Consumer-given judgement. The chart never derives a status from a value or a scale. */
 export type ChartStatus = {
@@ -31,8 +32,8 @@ const contrast = (a: string, b: string) => {
   const luminance = (rgb: string) => {
     const channels = rgb.match(/[\d.]+/g)?.slice(0, 3).map(Number);
     if (!channels || channels.length !== 3) return null;
-    const [r, g, b] = channels.map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
-    return r * 0.2126 + g * 0.7152 + b * 0.0722;
+    const scaled = channels.map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+    return itemAt(scaled, 0) * 0.2126 + itemAt(scaled, 1) * 0.7152 + itemAt(scaled, 2) * 0.0722;
   };
   const x = luminance(a); const y = luminance(b);
   return x === null || y === null ? 0 : (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
@@ -51,7 +52,7 @@ export function statusFill(fill: string, opacity: number) {
   const rgb = (color: string) => color.match(/[\d.]+/g)?.slice(0, 3).map(Number);
   const foreground = rgb(fill); const surface = rgb(token('surface-card'));
   if (!foreground || !surface) return fill;
-  return `rgb(${foreground.map((v, n) => v * opacity + surface[n] * (1 - opacity)).join(',')})`;
+  return `rgb(${foreground.map((v, n) => v * opacity + (surface[n] ?? NaN) * (1 - opacity)).join(',')})`;
 }
 /** Keep severity hue; a second, neutral stroke separates a low-contrast outline from its fill. */
 export function statusBacking(status: ChartStatus, fill: string) {

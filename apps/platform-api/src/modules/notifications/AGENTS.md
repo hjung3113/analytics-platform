@@ -9,15 +9,15 @@
 ## Invariants
 
 - Callers resolve recipient Actor ids in the request transaction and pass them to `notify`; this module does not read domain repositories to resolve recipients or mutate domain records.
-- One pg-boss job is enqueued per recipient in the caller's transaction.
+- **NTF-01** · `apps/platform-api/src/modules/notifications/service.ts` · One pg-boss job is enqueued per recipient in the caller's transaction, and a rollback leaves no job · a notification must never be sent for a write that did not happen · check: `apps/platform-api/src/modules/notifications/__tests__/dispatch.integration.test.ts`
 - The Korean summary is rendered by the catalogue and frozen at insertion.
-- In-app reads and read/archive mutations are scoped to the session Actor and workspace. A row outside either scope is indistinguishable from an absent row.
+- **NTF-02** · `apps/platform-api/src/modules/notifications/routes.ts` · In-app reads and read/archive mutations are scoped to the session Actor and workspace; a row outside either scope is indistinguishable from an absent row · another actor's notifications must not be enumerable · check: `apps/platform-api/src/modules/notifications/__tests__/routes.integration.test.ts`
 - Application DML may update only `read_at`, `archived_at`, and `email_sent_at` on `core.notifications`; there is no hard-delete path.
-- Dispatch handler:
-  - Commits the inbox row in its own transaction first; the inbox never depends on SMTP.
-  - Sends email outside any transaction (a send held inside one is killed by the idle-in-transaction budget): read the row, send when `email_sent_at` is null, then stamp it with an `IS NULL` guard. A send failure throws so pg-boss retries only the email.
+- **NTF-03** · `apps/platform-api/src/modules/notifications/jobs/dispatch.ts` · The handler commits the inbox row in its own transaction first, so the inbox never depends on SMTP: a send failure keeps the inbox row and the retry sends without a duplicate row · a relay outage must not lose the in-app notification · check: `apps/platform-api/src/modules/notifications/__tests__/dispatch.integration.test.ts`
+- **NTF-04** · `apps/platform-api/src/modules/notifications/jobs/dispatch.ts` · Email is sent outside any transaction (a send held inside one is killed by the idle-in-transaction budget): read the row, send when `email_sent_at` is null, then stamp it with an `IS NULL` guard; a send failure throws so pg-boss retries only the email · an open transaction across an SMTP call is killed · check: `apps/platform-api/src/modules/notifications/__tests__/dispatch.integration.test.ts`
   - Delivery is at-least-once: a crash between send and stamp, or concurrent handlers for the same deduplication identity that both see a null timestamp, can send twice.
-- Logs and CLI output carry ids and counts only; never summaries, recipient emails or job payloads (`MockEmailChannel` logs no summary).
+- **NTF-05** · `apps/platform-api/src/modules/notifications/channels.ts` · `MockEmailChannel.send` logs one line that carries the recipient actor id and neither the summary nor the recipient email · a notification body must not leak into logs · check: `apps/platform-api/src/modules/notifications/__tests__/channels.test.ts`
+  - Logs and CLI output carry ids and counts only; never summaries, recipient emails or job payloads. Only the mock channel's log line is asserted by a test.
 - Failed `notifications.dispatch` jobs are inspected and replayed with `src/cli/jobs-inventory.ts` and `src/cli/jobs-replay.ts` (allowlist: this queue only; dry run by default). Runbook: `ops/platform-api/docs/release/failed-jobs-replay.md`.
 
 ## Verification

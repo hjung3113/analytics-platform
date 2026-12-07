@@ -25,8 +25,9 @@
 // Exit status: 0 = clean, 1 = at least one missing path or broken review rule, 2 = usage / git error.
 
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isVendored, LOCAL_SCRATCH, scanLines } from './lib/markdown.mjs';
 
 export const ROOTS = ['apps/', 'packages/', 'menus/', 'platform/', 'tooling/', 'ops/', 'docs/', '.agents/', '.github/'];
@@ -123,6 +124,25 @@ export function findRuleProblems(documents, exists) {
   return problems;
 }
 
+/** Well-formed rules of folder guides as { file, line, id, target, check }; the target drops a `:line` suffix. Broken lines are
+ * findRuleProblems' to report. */
+export function guideRules(documents) {
+  const rules = [];
+  for (const { file, text } of documents) {
+    if (path.posix.basename(file) !== 'AGENTS.md') continue;
+    let inSection = false;
+    for (const { line, text: content, inFence } of scanLines(text)) {
+      if (!inFence && /^#{1,2} /.test(content)) {
+        inSection = /^## Invariants\s*$/.test(content);
+        continue;
+      }
+      const match = inSection && !inFence ? RULE.exec(content) : null;
+      if (match) rules.push({ file, line, id: match[1], target: match[2].replace(/:\d+(?:[-:]\d+)*$/, ''), check: match[4] });
+    }
+  }
+  return rules;
+}
+
 export function git(root, args, input) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, input });
 }
@@ -204,6 +224,10 @@ function selfTest() {
   assert(capped.length === 1 && capped[0].problem.includes('cap is 25'), 'a section over the cap fails');
   const atCap = ['## Invariants', ...Array.from({ length: REVIEW_SECTION_MAX_LINES }, (_, i) => `line ${i}`)].join('\n');
   assert(findRuleProblems([{ file: 'a/AGENTS.md', text: atCap }], () => true).length === 0, 'a section at the cap passes');
+  const parsed = guideRules([{ file: 'pkg/AGENTS.md', text: guide }, { file: 'pkg/README.md', text: guide }]);
+  assert(parsed.length > 0 && parsed.every((rule) => rule.file === 'pkg/AGENTS.md' && /^[A-Z]+-\d{2,}$/.test(rule.id)), 'guideRules reads folder guides only');
+  const lined = guideRules([{ file: 'a/AGENTS.md', text: ['## Invariants', '- **KRN-09** · `packages/sdk/a.ts:12-30` · x · check: `pnpm test`'].join('\n') }]);
+  assert(lined.length === 1 && lined[0].target === 'packages/sdk/a.ts', 'guideRules drops a line suffix from the rule path');
   console.log('check-doc-code-paths self-test passed');
 }
 
@@ -233,4 +257,5 @@ function main() {
   process.exit(missing.length || rules.length ? 1 : 0);
 }
 
-main();
+// Imported by tooling/scripts/hotspots.mjs for guideRules: run only as a script.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();

@@ -107,7 +107,7 @@ describe('controlled activeCategory (#690b)', () => {
     expect(order).toEqual(['focus:R2', 'activate:R2']);
     fireEvent.click(screen.getByRole('button', { name: '선택 지점 실행' }));
     expect(order).toHaveLength(3);
-    expect(order[2].startsWith('activate:')).toBe(true);
+    expect(order[2]?.startsWith('activate:')).toBe(true);
   });
 });
 
@@ -231,7 +231,7 @@ describe('outside active row moves the selected point (#690i UX-2)', () => {
         screen.getByRole('button', { name: '지점 동작' }).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
       });
       fireEvent.click(await screen.findByRole('menuitem', { name: '열기' }));
-      expect(pointActions[0].onSelect).toHaveBeenCalledWith(expect.objectContaining({ seriesId: expectedSeries, x: 'R3' }));
+      expect(pointActions[0]?.onSelect).toHaveBeenCalledWith(expect.objectContaining({ seriesId: expectedSeries, x: 'R3' }));
     },
   );
 

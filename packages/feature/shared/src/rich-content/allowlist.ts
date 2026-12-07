@@ -17,6 +17,7 @@ export const SHARED_SURFACES = [
   'reporter-reply',
   'public-update',
   'internal-comment',
+  'comment',
 ] as const;
 export type SharedSurface = (typeof SHARED_SURFACES)[number];
 
@@ -182,6 +183,28 @@ export const SHARED_ALLOWLISTS: SharedAllowlists = {
     maxNodes: 5000,
     maxMarks: 1000,
   },
+
+  // Formatting of `internal-comment` without `mention` and `attachmentRef` (#3763).
+  'comment': {
+    nodes: new Set([
+      'doc', 'paragraph', 'text',
+      'codeBlock',
+      'bulletList', 'orderedList', 'listItem',
+    ]),
+    leafNodes: new Set<string>(),
+    marks: new Set(['bold', 'italic', 'code', 'link']),
+    nodeAttrs: {
+      codeBlock: {
+        language: { kind: 'string', maxLen: 32, nullable: true, required: false },
+      },
+    },
+    markAttrs: { link: linkMarkAttrs },
+    allowedLinkSchemes: HTTP_ONLY,
+    maxTextBytes: 50 * 1024,
+    maxDepth: 32,
+    maxNodes: 5000,
+    maxMarks: 1000,
+  },
 };
 
 export const SHARED_SURFACE_EXTENSION_CAPABILITIES: SharedSurfaceExtensionCapabilities = {
@@ -191,6 +214,7 @@ export const SHARED_SURFACE_EXTENSION_CAPABILITIES: SharedSurfaceExtensionCapabi
   'reporter-reply': ['bold', 'italic', 'link', 'attachmentRef'],
   'public-update': ['bold', 'italic', 'list'],
   'internal-comment': ['bold', 'italic', 'code', 'list', 'link', 'mention', 'attachmentRef'],
+  'comment': ['bold', 'italic', 'code', 'list', 'link'],
 };
 
 export function getExtensionsForSurface(

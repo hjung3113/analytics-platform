@@ -220,6 +220,42 @@ describe('sanitizeTipTap (internal-comment)', () => {
   });
 });
 
+// ── comment (#3763: formatting of internal-comment without mention and attachmentRef) ──
+
+describe('sanitizeTipTap (comment)', () => {
+  const surface = 'comment' as const;
+
+  it('accepts bold, italic, code and link marks, a list and a codeBlock', () => {
+    const res = sanitizeTipTap({
+      surface,
+      doc: doc(
+        p('hello', [{ type: 'bold' }, { type: 'italic' }, { type: 'code' }, { type: 'link', attrs: { href: 'https://example.com' } }]),
+        { type: 'bulletList', content: [{ type: 'listItem', content: [p('item')] }] },
+        { type: 'codeBlock', attrs: { language: 'sql' }, content: [{ type: 'text', text: 'select 1' }] },
+      ),
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it.each([
+    ['mention', { actor_id: '00000000-0000-4000-8000-000000000001' }],
+    ['attachmentRef', { id: '00000000-0000-4000-8000-000000000001' }],
+  ])('rejects %s node with disallowed_node', (type, attrs) => {
+    const res = sanitizeTipTap({ surface, doc: doc(node(type, attrs)) });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.code).toBe('rich_content.disallowed_node');
+  });
+
+  it('rejects javascript: link', () => {
+    const res = sanitizeTipTap({
+      surface,
+      doc: doc(p('x', [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }])),
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.code).toBe('rich_content.invalid_attr_value');
+  });
+});
+
 // ── Static drift assertions ────────────────────────────────────────────────────
 
 describe('surface allowlist drift assertions', () => {

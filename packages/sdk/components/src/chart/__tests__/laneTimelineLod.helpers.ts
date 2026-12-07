@@ -3,6 +3,7 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { TimelineLane } from '../LaneTimeline';
 import { rng } from './laneTimelineOracle';
+import { itemAt } from '../../itemAt';
 
 export const BENCH_TOKENS: ThemeColorToken[] = ['chart-series-1', 'chart-series-2', 'chart-series-3', 'chart-series-4', 'chart-blue', 'chart-green', 'chart-remainder',
   'chart-heat-seq-1', 'chart-heat-seq-2', 'chart-heat-seq-3', 'chart-heat-seq-4', 'chart-heat-div-0', 'chart-heat-div-1', 'chart-heat-div-3', 'chart-heat-div-4'];
@@ -51,9 +52,9 @@ export function rasterContext(width: number, rows: number[]) {
   let pendingRects: Box[] = []; let paths: number[][] = [];
   const composite = (row: number, c: number, alpha: number, color: string) => {
     if (alpha <= 0 || c < 0 || c >= width) return;
-    const pixel = pixels.get(row)![c];
-    for (const [k, v] of pixel) pixel.set(k, v * (1 - alpha));
-    pixel.set(color, (pixel.get(color) ?? 0) + alpha);
+    const pixel = itemAt(pixels.get(row)!, c);
+    for (const [k, v] of pixel) pixel?.set(k, v * (1 - alpha));
+    pixel?.set(color, (pixel?.get(color) ?? 0) + alpha);
   };
   const clipBoxes = (box: Box): Box[] => (st.clip ?? [box]).flatMap(c => {
     const x0 = Math.max(box[0], c[0]); const x1 = Math.min(box[0] + box[2], c[0] + c[2]); const y0 = Math.max(box[1], c[1]); const y1 = Math.min(box[1] + box[3], c[1] + c[3]);
@@ -70,16 +71,16 @@ export function rasterContext(width: number, rows: number[]) {
   }
   /** Splits a polyline into the dash "on" pieces (the whole polyline when undashed). */
   function dashed(points: number[], closed: boolean): Seg[] {
-    const out: Seg[] = []; const pts = closed ? [...points, points[0], points[1]] : points; const dash = st.dash.length ? st.dash : null;
-    let on = true; let left = dash ? dash[0] : Infinity; let index = 0;
+    const out: Seg[] = []; const pts = closed ? [...points, itemAt(points, 0), itemAt(points, 1)] : points; const dash = st.dash.length ? st.dash : null;
+    let on = true; let left = dash ? itemAt(dash, 0) : Infinity; let index = 0;
     for (let i = 0; i + 3 < pts.length; i += 2) {
-      let [ax, ay] = [pts[i], pts[i + 1]]; const [bx, by] = [pts[i + 2], pts[i + 3]]; let rest = Math.hypot(bx - ax, by - ay);
+      let ax = itemAt(pts, i); let ay = itemAt(pts, i + 1); const bx = itemAt(pts, i + 2); const by = itemAt(pts, i + 3); let rest = Math.hypot(bx - ax, by - ay);
       const ux = rest ? (bx - ax) / rest : 0; const uy = rest ? (by - ay) / rest : 0;
       while (rest > 1e-9) {
         const step = Math.min(rest, left); const nx = ax + ux * step; const ny = ay + uy * step;
         if (on) out.push({ x0: ax, y0: ay, x1: nx, y1: ny });
         ax = nx; ay = ny; rest -= step; left -= step;
-        if (dash && left <= 1e-9) { index = (index + 1) % dash.length; on = !on; left = dash[index]; }
+        if (dash && left <= 1e-9) { index = (index + 1) % dash.length; on = !on; left = itemAt(dash, index); }
       }
     }
     return out;
@@ -124,9 +125,15 @@ export function rasterContext(width: number, rows: number[]) {
     strokeRect(x: number, y: number, w: number, h: number) { strokeSegs(dashed([x, y, x + w, y, x + w, y + h, x, y + h], true), st.dash.length ? 0 : st.lineWidth / 2); },
   } as Record<string, unknown>;
   const props: Record<string, keyof State> = { fillStyle: 'fill', strokeStyle: 'stroke', lineWidth: 'lineWidth', globalAlpha: 'alpha' };
+  const stateKey = (k: string): keyof State | undefined => {
+    if (!(k in props)) return undefined;
+    const key = props[k];
+    if (key === undefined) throw new TypeError(`rasterContext: no state key for ${k}`);
+    return key;
+  };
   const ctx = new Proxy(api, {
-    get: (t, k) => (typeof k === 'string' && k in props ? st[props[k]] : k in t ? t[k as string] : () => {}),
-    set: (_t, k, v) => { if (typeof k === 'string' && k in props) (st as Record<string, unknown>)[props[k]] = v; return true; },
+    get: (t, k) => { const key = typeof k === 'string' ? stateKey(k) : undefined; return key !== undefined ? st[key] : k in t ? t[k as string] : () => {}; },
+    set: (_t, k, v) => { const key = typeof k === 'string' ? stateKey(k) : undefined; if (key !== undefined) (st as Record<string, unknown>)[key] = v; return true; },
   }) as unknown as CanvasRenderingContext2D;
   return { ctx, pixels };
 }

@@ -7,7 +7,7 @@ import type { EChartProps } from '../EChart';
 let props: EChartProps;
 let armed = false;
 let rect = { width: 600, height: 240 };
-let currentOption: EChartProps['option'];
+let currentOption: EChartProps['option'] | undefined;
 let resize: () => void;
 const handlers = new Map<string, (params: unknown) => void>();
 const emit = (name: string, params: unknown) => handlers.get(name)?.(params);
@@ -52,23 +52,35 @@ beforeEach(() => {
     disconnect() {}
   });
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); armed = false; rect = { width: 600, height: 240 }; });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); armed = false; currentOption = undefined; rect = { width: 600, height: 240 }; });
+const cellSize = () => (currentOption as { series: { symbolSize: number[] }[] } | undefined)?.series[0]?.symbolSize;
+const fittedCellSize = [298, 118];
+// Suspense can reveal the image before ECharts applies its first option and binds the Brush events.
+const waitForBrushReady = (expectedCellSize?: number[]) => waitFor(() => {
+  expect(screen.getByRole('img')).toBeInTheDocument();
+  expect(handlers.has('globalcursortaken')).toBe(true);
+  if (expectedCellSize) expect(cellSize()).toEqual(expectedCellSize);
+});
+const waitForHeatmap = () => waitForBrushReady(fittedCellSize);
+
 const mount = () => mountChart({ kind: 'heatmap', xLabels: ['09', '10'], yLabels: ['A', 'B'], cells: [{ x: '09', y: 'A', value: 1 }, { x: '10', y: 'B', value: 2 }] }, false, true, false, false);
 it('keeps rectangle mode across empty activation events, option replacement and repeated drags', async () => {
-  mount(); await screen.findByRole('img');
+  mount(); await waitForHeatmap();
   act(() => instance.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'rect' } }));
-  await waitFor(() => expect(armed).toBe(true));
+  expect(screen.getByRole('button', { name: '구간 선택' })).toHaveAttribute('aria-pressed', 'true');
   const before = props.option;
   act(() => selected([]));
   expect(props.option).toBe(before);
-  act(() => { if (armed) selected([0]); });
+  expect(armed).toBe(true);
+  act(() => selected([0]));
   act(() => emit('brushEnd', {}));
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('1칸 선택');
   expect(armed).toBe(true);
   const after = props.option;
   act(() => selected([0]));
   expect(props.option).toBe(after);
-  act(() => { if (armed) selected([0, 1]); });
+  expect(armed).toBe(true);
+  act(() => selected([0, 1]));
   act(() => emit('brushEnd', {}));
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('2칸 선택');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
@@ -77,15 +89,13 @@ it('keeps rectangle mode across empty activation events, option replacement and 
   expect(armed).toBe(false);
 });
 it('sizes cells from the laid-out grid and recomputes after resize', async () => {
-  mount(); await screen.findByRole('img');
-  const size = () => (currentOption as { series: { symbolSize: number[] }[] }).series[0].symbolSize;
-  await waitFor(() => expect(size()).toEqual([298, 118]));
+  mount(); await waitForHeatmap();
   act(() => { rect = { width: 300, height: 120 }; resize(); });
-  expect(size()).toEqual([148, 58]);
+  expect(cellSize()).toEqual([148, 58]);
 });
 
 it('keeps the option unchanged during a drag and commits only the final selection on brushEnd', async () => {
-  mount(); await screen.findByRole('img');
+  mount(); await waitForHeatmap();
   const summary = screen.getByRole('region', { name: '선택 요약' });
   const before = props.option;
   for (const indices of [[0], [1], [0, 1]]) {
@@ -104,10 +114,10 @@ it('keeps the option unchanged during a drag and commits only the final selectio
 
 const mountScatter = () => mountChart({ kind: 'scatter', xUnit: 's', xLabel: 'X', yLabel: 'Y', points: [{ id: 'a', group: 'A', x: 1, y: 2 }, { id: 'null', group: 'A', x: null, y: 4 }, { id: 'b', group: 'B', x: 3, y: 4 }] }, false, true, false, false);
 it('restores scatter rectangle cursor after lazy readiness, replacement and repeated grouped drags', async () => {
-  mountScatter(); await screen.findByRole('img');
+  mountScatter(); await waitForBrushReady();
   fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
-  await waitFor(() => expect(armed).toBe(true));
   const before = props.option;
+  expect(armed).toBe(true);
   act(() => selected([0]));
   expect(props.option).toBe(before);
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('선택 없음');
@@ -115,12 +125,14 @@ it('restores scatter rectangle cursor after lazy readiness, replacement and repe
   expect(armed).toBe(true);
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('a · 1개 선택');
   const committed = props.option;
+  expect(armed).toBe(true);
   act(() => emit('brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0] }, { seriesIndex: 1, dataIndex: [0] }] }] }));
   expect(props.option).toBe(committed);
   act(() => emit('brushEnd', {}));
   expect(armed).toBe(true);
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('2개 선택');
   const final = props.option;
+  expect(armed).toBe(true);
   act(() => emit('brushselected', { batch: [{ selected: [{ seriesIndex: 1, dataIndex: [0] }, { seriesIndex: 0, dataIndex: [0] }] }] }));
   act(() => emit('brushEnd', {}));
   expect(props.option).toBe(final);
@@ -128,7 +140,7 @@ it('restores scatter rectangle cursor after lazy readiness, replacement and repe
   expect(armed).toBe(false);
 });
 it('an outside cursor grab presses the Brush button and rectangle mode survives an option replacement (#3630)', async () => {
-  const view = mount(); await screen.findByRole('img');
+  const view = mount(); await waitForHeatmap();
   const button = () => screen.getByRole('button', { name: '구간 선택' });
   expect(button()).toHaveAttribute('aria-pressed', 'false');
   const before = props.option;

@@ -22,6 +22,8 @@ type WarningInputs = {
   emptyCategoryLabel?: string;
   itemTooltip?: boolean;
   valueLabels?: ValueLabels;
+  totalUnit?: boolean;
+  unit?: string;
   unsupportedTopN?: boolean;
   invalidTopN?: boolean;
   blockedValueRanking?: boolean;
@@ -58,6 +60,9 @@ export function chartFrameWarnings(inputs: WarningInputs) {
   warn('hideEmptyLabelConflict', horizontal && inputs.hideEmpty && inputs.emptyCategoryLabel !== undefined, 'hideEmptyCategories takes precedence over emptyCategoryLabel.');
   warn('tooltipMode', inputs.itemTooltip && !category, 'tooltipMode="item" requires a category x axis; using the axis tooltip.');
   warn('valueLabels', !!inputs.valueLabels && !stackedCategory, 'valueLabels applies only to stacked category charts; ignored.');
+  warn('totalUnit', horizontal && stackedCategory && inputs.totalUnit === true && !!inputs.unit
+    && (inputs.valueLabels === undefined || inputs.valueLabels === 'segment'),
+    'horizontal.totalUnit requires valueLabels="total" or "both"; ignored.');
   warn('nonAdditive', stackMode === undefined && stacked && reaggregation !== undefined && !mayClientSum, `stacked draws a sum of the segments, but reaggregation "${reaggregation}" is not additive; draw grouped bars instead.`);
   warn('stackModeNonAdditive', requestsStack && !mayClientSum, `stackMode="${stackMode}" requires additive reaggregation="sum"; drawing unstacked series.`);
   warn('stackTimeMismatch', inputs.timeMismatch, `stackMode="${stackMode}" requires matching timestamps within each mark kind; drawing unstacked series.`);

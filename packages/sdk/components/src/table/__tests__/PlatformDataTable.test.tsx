@@ -18,6 +18,7 @@ import { readXlsx } from './xlsxTestReader';
 import { PlatformDataTable, type PageQuery, type PageResult, type PlatformDataTableProps, type TableExportRequest, type TableLoadPage, type TableUrlState } from '../PlatformDataTable';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 import { groupId, spaceId, type ApiResponse, type GlobalContext, type PageSort } from '@ap/contracts';
+import { itemAt } from '../../itemAt';
 
 afterEach(cleanup);
 
@@ -222,11 +223,11 @@ describe('PlatformDataTable out-of-range page clamp (#314)', () => {
       return <ClampHarness page={page} loadPage={loadPage} onChange={(next, reason) => { onChange(next, reason); setPage(next.page); }} />;
     }
     render(<Host />);
-    await act(async () => { settle[0]({ outcome: 'ok', data: { rows: [{ id: 'r9', status: 's' }], total: 54 }, assessments: [], trust: null, correlationId: 'p9' }); });
+    await act(async () => { itemAt(settle, 0)({ outcome: 'ok', data: { rows: [{ id: 'r9', status: 's' }], total: 54 }, assessments: [], trust: null, correlationId: 'p9' }); });
     expect(onChange).toHaveBeenCalledWith({ sorting: keptSort, page: 3 }, 'clamp');
     expect(screen.getByText('불러오는 중…')).toBeTruthy();
     expect(screen.queryByText(/9\/3/)).toBeNull();
-    await act(async () => { settle[1]({ outcome: 'ok', data: { rows: [{ id: 'r3', status: 's' }], total: 54 }, assessments: [], trust: null, correlationId: 'p3' }); });
+    await act(async () => { itemAt(settle, 1)({ outcome: 'ok', data: { rows: [{ id: 'r3', status: 's' }], total: 54 }, assessments: [], trust: null, correlationId: 'p3' }); });
     expect(await screen.findByText(/3\/3/)).toBeTruthy();
   });
 
@@ -520,7 +521,7 @@ describe('PlatformDataTable active row marker (06 §26: never color alone)', () 
     // Exactly one bar, on the zero-width marker pinned to the scrollport's left edge — not inside a cell (UXA-5).
     const markers = active.querySelectorAll('[data-active-row-marker]');
     expect(markers).toHaveLength(1);
-    expect(markers[0].className).toContain('sticky');
+    expect(markers[0]?.className).toContain('sticky');
     // No selection consumer (export off, no bulk actions): no checkbox column; the first data cell carries the weight.
     expect(active.querySelector('[data-column="_select"]')).toBeNull();
     expect(active.querySelector('[role="cell"]')).toHaveAttribute('data-column', 'status');
@@ -713,7 +714,7 @@ describe('PlatformColumn conversion defaults (#160)', () => {
     const popover = await screen.findByRole('dialog');
     const rows = [...popover.querySelectorAll<HTMLElement>('[data-column-pref-row]')];
     rows.forEach((row, i) => { row.getBoundingClientRect = () => ({ top: i * 30, bottom: i * 30 + 30, left: 0, right: 100, width: 100, height: 30, x: 0, y: i * 30, toJSON: () => ({}) }); });
-    const handle = rows[0].querySelector<HTMLElement>('span[aria-hidden]')!;
+    const handle = rows[0]?.querySelector<HTMLElement>('span[aria-hidden]')!;
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientY: 10 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientY: 80 });
     fireEvent.pointerUp(handle, { pointerId: 1, clientY: 80 });
@@ -762,7 +763,7 @@ describe('PlatformColumn conversion defaults (#160)', () => {
     const rows = [...popover.querySelectorAll<HTMLElement>('[data-column-pref-row]')];
     rows.forEach((row, i) => { row.getBoundingClientRect = () => ({ top: i * 30, bottom: i * 30 + 30, left: 0, right: 100, width: 100, height: 30, x: 0, y: i * 30, toJSON: () => ({}) }); });
     // Rows are the pinned group [c, a] then the others [b, d]: drag b (row 2) to the end.
-    const handle = rows[2].querySelector<HTMLElement>('span[aria-hidden]')!;
+    const handle = rows[2]?.querySelector<HTMLElement>('span[aria-hidden]')!;
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientY: 70 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientY: 200 });
     fireEvent.pointerUp(handle, { pointerId: 1, clientY: 200 });
@@ -990,9 +991,9 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await exportVia(FILTERED_CSV);
     await waitFor(() => expect(downloads.length).toBe(1));
     expect(exportRows).toHaveBeenCalledWith({ scope: { kind: 'filtered' }, sorting: [] }, expect.anything());
-    expect(downloads[0].name).toMatch(/^export-menu-\d{8}-\d{4}\.csv$/);
-    expect(await blobText(downloads[0].blob)).toBe('Status\r\na\r\nb\r\n');
-    expect(await blobHasBom(downloads[0].blob)).toBe(true);
+    expect(downloads[0]?.name).toMatch(/^export-menu-\d{8}-\d{4}\.csv$/);
+    expect(await blobText(itemAt(downloads, 0)?.blob)).toBe('Status\r\na\r\nb\r\n');
+    expect(await blobHasBom(itemAt(downloads, 0)?.blob)).toBe(true);
     expect(screen.getByText('필터 결과 전체 2행을 CSV 파일로 내보냈습니다')).toBeTruthy();
   });
 
@@ -1020,7 +1021,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await exportVia('선택 2행을 CSV로 내보내기');
     await waitFor(() => expect(downloads.length).toBe(1));
     expect(exportRows).toHaveBeenCalledWith({ scope: { kind: 'selected', ids: ['r1', 'r2'] }, sorting: [] }, expect.anything());
-    expect(await blobText(downloads[0].blob)).toBe('Status\r\na\r\n');
+    expect(await blobText(itemAt(downloads, 0)?.blob)).toBe('Status\r\na\r\n');
     expect(screen.getByText('선택 2행 중 1행 · 1행은 현재 결과에 없음')).toBeTruthy();
     expect(screen.getByText('선택 1행을 CSV 파일로 내보냈습니다')).toBeTruthy();
   });
@@ -1040,7 +1041,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await screen.findByText(/1\/1/);
     await exportVia(FILTERED_CSV);
     await waitFor(() => expect(downloads.length).toBe(1));
-    expect(await blobText(downloads[0].blob)).toBe('Status\r\n');
+    expect(await blobText(itemAt(downloads, 0)?.blob)).toBe('Status\r\n');
     expect(screen.getByText('필터 결과 전체 0행을 CSV 파일로 내보냈습니다')).toBeTruthy();
   });
 
@@ -1049,7 +1050,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await screen.findByText(/1\/1/);
     await exportVia(FILTERED_CSV);
     await waitFor(() => expect(downloads.length).toBe(1));
-    expect(downloads[0].name).toMatch(/^export-menu-\d{8}-\d{4}-provisional\.csv$/);
+    expect(downloads[0]?.name).toMatch(/^export-menu-\d{8}-\d{4}-provisional\.csv$/);
     // dataThrough is null → “기준 시각 미확인”; updatedAt is never substituted as the data-through time.
     expect(screen.getByText('필터 결과 전체 1행을 CSV 파일로 내보냈습니다 · 잠정 데이터(기준 시각 미확인)')).toBeTruthy();
     expect(screen.getByTestId('toast-probe').textContent).not.toContain('2026-10-02 09:00');
@@ -1123,7 +1124,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: '필터 결과 전체 3행을 CSV로 내보내기' }));
     await waitFor(() => expect(downloads.length).toBe(1));
     expect(exportRows).toHaveBeenCalledWith({ scope: { kind: 'filtered' }, sorting: [] }, expect.anything());
-    expect(await blobText(downloads[0].blob)).toBe('Status\r\na\r\nb\r\nc\r\n');
+    expect(await blobText(itemAt(downloads, 0)?.blob)).toBe('Status\r\na\r\nb\r\nc\r\n');
     expect(screen.getByTestId('selected-count').textContent).toBe('1행 선택'); // selection kept (UX P3-1: row unit)
     expect(screen.getByText('필터 결과 전체 3행을 CSV 파일로 내보냈습니다')).toBeTruthy();
   });
@@ -1148,11 +1149,13 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await exportVia('선택 2행을 Excel(.xlsx)로 내보내기');
     await waitFor(() => expect(downloads.length).toBe(1));
     expect(exportRows).toHaveBeenCalledWith({ scope: { kind: 'selected', ids: ['r1', 'r2'] }, sorting: [] }, expect.anything());
-    expect(downloads[0].name).toMatch(/^export-menu-\d{8}-\d{4}-provisional\.xlsx$/);
-    const { sheetNames, sheets: [data, info] } = await readXlsx(downloads[0].blob);
+    expect(downloads[0]?.name).toMatch(/^export-menu-\d{8}-\d{4}-provisional\.xlsx$/);
+    const { sheetNames, sheets } = await readXlsx(itemAt(downloads, 0)?.blob);
+    const data = itemAt(sheets, 0);
+    const info = itemAt(sheets, 1);
     expect(sheetNames).toEqual(['데이터', '조회 정보']);
-    expect([data.A1, data.A2, data.A3]).toEqual(['Status', '=1+1', 'b']);
-    const rows = Object.fromEntries(Object.keys(info).filter(k => k.startsWith('A')).map(k => [info[k], info['B' + k.slice(1)]]));
+    expect([data?.A1, data?.A2, data?.A3]).toEqual(['Status', '=1+1', 'b']);
+    const rows = Object.fromEntries(Object.keys(info).filter(k => k.startsWith('A')).map(k => [info?.[k], info?.['B' + k.slice(1)]]));
     // Values render like the screen (#173 P3-1): space-separated times, coverage as a "97.0%" string.
     expect(rows).toMatchObject({
       메뉴: 'export-menu', 대상: '선택 2행', '갱신 시각': '2026-10-02 09:00', '데이터 기준 시각': '2026-10-02 08:00',
@@ -1184,7 +1187,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
       await waitFor(() => expect(screen.getByTestId('toast-probe').textContent).toContain('내보내기를 수행하지 못했습니다'));
       expect(downloads.length).toBe(0);
       expect(errorSpy).toHaveBeenCalledTimes(1);
-      expect(String(errorSpy.mock.calls[0][0])).toContain('badAt');
+      expect(String(errorSpy.mock.calls[0]?.[0])).toContain('badAt');
     } finally {
       errorSpy.mockRestore();
     }
@@ -1261,7 +1264,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await screen.findByText(/1\/1/);
     await exportVia(FILTERED_CSV);
     await waitFor(() => expect(downloads.length).toBe(1));
-    expect(downloads[0].name).toMatch(/^ex-port\.menu-\d{8}-\d{4}\.csv$/); // 'ex port.menu' → 'ex-port.menu'
+    expect(downloads[0]?.name).toMatch(/^ex-port\.menu-\d{8}-\d{4}\.csv$/); // 'ex port.menu' → 'ex-port.menu'
   });
 
   it('조회 정보 carries the menu’s filter summary and the applied global Context keys, readably (P2-3)', async () => {
@@ -1286,8 +1289,8 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'bump-ppid' })).toBeTruthy());
     await exportVia('필터 결과 전체 3행을 Excel(.xlsx)로 내보내기');
     await waitFor(() => expect(downloads.length).toBe(1));
-    const { sheets: [, info] } = await readXlsx(downloads[0].blob);
-    const rows = Object.fromEntries(Object.keys(info).filter(k => k.startsWith('A')).map(k => [info[k], info['B' + k.slice(1)]]));
+    const info = itemAt((await readXlsx(itemAt(downloads, 0)?.blob)).sheets, 1);
+    const rows = Object.fromEntries(Object.keys(info).filter(k => k.startsWith('A')).map(k => [info?.[k], info?.['B' + k.slice(1)]]));
     // The kernel normalizes id sets (sorted unique) before the sheet sees them.
     const sortedRooms = [...initial.roomNames].sort();
     const sortedSelection = [...initial.selection].sort();
@@ -1313,7 +1316,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'bump-ppid' })).toBeTruthy());
     await exportVia('필터 결과 전체 3행을 Excel(.xlsx)로 내보내기');
     await waitFor(() => expect(downloads.length).toBe(1));
-    const info = (await readXlsx(downloads[0].blob)).sheets[1] as Record<string, unknown>;
+    const info = (await readXlsx(itemAt(downloads, 0)?.blob)).sheets[1] as Record<string, unknown>;
     const names = Object.keys(info).filter(k => k.startsWith('A')).map(k => String(info[k]));
     expect(names).not.toContain('지표·버전');
     expect(names).not.toContain('공정');
@@ -1332,8 +1335,8 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'bump-ppid' })).toBeTruthy());
     await exportVia('필터 결과 전체 3행을 Excel(.xlsx)로 내보내기');
     await waitFor(() => expect(downloads.length).toBe(1));
-    const { sheets: [, info] } = await readXlsx(downloads[0].blob);
-    const labels = Object.keys(info).filter(k => k.startsWith('A')).map(k => String(info[k]));
+    const info = itemAt((await readXlsx(itemAt(downloads, 0)?.blob)).sheets, 1);
+    const labels = Object.keys(info).filter(k => k.startsWith('A')).map(k => String(info?.[k]));
     expect(labels).not.toContain('공정');
     expect(labels).not.toContain('PPID');
     expect(labels).not.toContain('지표·버전');
@@ -1353,7 +1356,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await exportVia(FILTERED_CSV);
     await waitFor(() => expect(exportRows).toHaveBeenCalled());
     view.unmount();
-    expect(signals[0].aborted).toBe(true);
+    expect(signals[0]?.aborted).toBe(true);
     expect(downloads.length).toBe(0);
 
     view = render(<ExportHarness loadPage={loadPage} exportRows={exportRows} probe={<GlobalControls />} />);
@@ -1361,7 +1364,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await exportVia(FILTERED_CSV);
     await waitFor(() => expect(signals.length).toBe(2));
     fireEvent.click(screen.getByRole('button', { name: 'bump-ppid' }));
-    await waitFor(() => expect(signals[1].aborted).toBe(true));
+    await waitFor(() => expect(signals[1]?.aborted).toBe(true));
     expect(downloads.length).toBe(0);
     expect(screen.getByTestId('toast-probe').textContent).toBe(''); // cancelled exports stay silent
   });
@@ -1377,8 +1380,8 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'bump-ppid' })).toBeTruthy());
     await exportVia('필터 결과 전체 3행을 Excel(.xlsx)로 내보내기');
     await waitFor(() => expect(downloads.length).toBe(1));
-    const { sheets: [, info] } = await readXlsx(downloads[0].blob);
-    const labels = Object.keys(info).filter(k => k.startsWith('A')).map(k => String(info[k]));
+    const info = itemAt((await readXlsx(itemAt(downloads, 0)?.blob)).sheets, 1);
+    const labels = Object.keys(info).filter(k => k.startsWith('A')).map(k => String(info?.[k]));
     expect(labels).not.toContain('기간');
     expect(labels).not.toContain('Scope');
   });
@@ -1390,7 +1393,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'bump-ppid' })).toBeTruthy());
     await exportVia('필터 결과 전체 3행을 Excel(.xlsx)로 내보내기');
     await waitFor(() => expect(downloads.length).toBe(1));
-    let rows = infoRows((await readXlsx(downloads[0].blob)).sheets[1]);
+    let rows = infoRows(itemAt((await readXlsx(itemAt(downloads, 0)?.blob)).sheets, 1));
     expect(rows['기간']).toBeUndefined();
     view.unmount();
 
@@ -1399,7 +1402,7 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'bump-ppid' })).toBeTruthy());
     await exportVia('필터 결과 전체 3행을 Excel(.xlsx)로 내보내기');
     await waitFor(() => expect(downloads.length).toBe(2));
-    rows = infoRows((await readXlsx(downloads[1].blob)).sheets[1]);
+    rows = infoRows(itemAt((await readXlsx(itemAt(downloads, 1)?.blob)).sheets, 1));
     expect(rows['기간']).toBe(`${initial.from} – ${initial.to}`);
     expect(rows.Scope).toBe('FAB1');
   });
@@ -1417,7 +1420,8 @@ describe('PlatformDataTable table-owned export (#173)', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: /^Export/ }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: /^Export all 3 filtered rows as Excel/ }));
     await waitFor(() => expect(downloads.length).toBe(1));
-    const { sheetNames, sheets: [, info] } = await readXlsx(downloads[0].blob);
+    const { sheetNames, sheets } = await readXlsx(itemAt(downloads, 0)?.blob);
+    const info = itemAt(sheets, 1);
     expect(sheetNames).toEqual(['Data', 'Query info']);
     const rows = infoRows(info);
     expect(rows).toMatchObject({ Menu: 'export-menu', Target: 'all 1 filtered row', 'Updated at': '2026-10-02 09:00', Provisional: 'Final', Source: 'mart', Search: 'etch', Lot: '2 ids: LOT-1, LOT-2' });
