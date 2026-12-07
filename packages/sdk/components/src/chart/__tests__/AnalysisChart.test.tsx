@@ -337,9 +337,8 @@ it.each(['full', 'standard'] as const)('uses the shared reset and brush controls
 it('puts keyboard-operable rectangle selection in the header instead of over the grid', async () => {
   const user = userEvent.setup();
   const dispatchAction = vi.fn();
-  RealPlot = props => <EChartImpl {...props} onReady={instance => {
+  RealPlot = props => <EChartImpl {...props} onInit={instance => {
     instance.dispatchAction = dispatchAction;
-    props.onReady?.(instance);
   }} />;
   mount(heat); await screen.findByRole('img');
   expect((plot.option as { brush: { toolbox: string[] } }).brush.toolbox).toEqual([]);
