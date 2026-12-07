@@ -778,6 +778,7 @@ const appOverride = (files, restriction) => ({
 /** @type {import('eslint').Linter.Config[]} */
 export const app = [
   REACT_HOOKS,
+  BUILD_OUTPUT,
   layerConfig({ restriction: APP_RESTRICTION }),
   testEntryOverride(APP_RESTRICTION, [...ABOVE_COMPONENTS_TEST_ENTRIES, FEATURE_BRIDGE_TESTING_SUBPATH]),
   appOverride(['src/menus.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'menu-home/launcher'] }),
