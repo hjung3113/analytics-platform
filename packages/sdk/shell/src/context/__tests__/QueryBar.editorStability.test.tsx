@@ -1,0 +1,247 @@
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { type AccessRequestSlot } from '@ap/kernel';
+import { PlatformPage } from '@ap/components';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@ap/ui';
+import { ScopeSelector } from '../ScopeSelector';
+import { advance, DelayedWorkspacePage, mountHwTime, openEditor, pointerDown, Workspace, WORKSPACE_DELAY_MS } from './test-support';
+
+const DIALOG_STABILITY_MS = 1_600;
+const REQUEST = '권한 요청';
+const targetButton = () => screen.getByRole('button', { name: '대상 고정 2대' });
+const targetDialog = () => screen.getByRole('dialog', { name: '대상' });
+const queryPopover = () => screen.getByRole('dialog', { name: '조회 조건' });
+const anyQueryPopover = () => screen.queryByRole('dialog', { name: '조회 조건', hidden: true });
+const requestButton = () => screen.getByRole('button', { name: '공정 권한 요청' });
+const requestDialog = () => screen.getByRole('dialog', { name: REQUEST });
+
+function requestSlot({ modal }: { modal: boolean }): AccessRequestSlot {
+  return {
+    Pending: ({ children }) => <>{children({ pending: false, statusHref: null })}</>,
+    Dialog: ({ open, onOpenChange }) => <Dialog open={open} onOpenChange={onOpenChange} modal={modal}>
+      <DialogContent onOpenAutoFocus={modal ? undefined : event => event.preventDefault()}>
+        <DialogTitle>{REQUEST}</DialogTitle>
+        <DialogDescription>설비 조회 범위</DialogDescription>
+        <label>요청 사유<input /></label>
+      </DialogContent>
+    </Dialog>,
+  };
+}
+
+beforeEach(async () => {
+  await import('../TargetPickerDialog');
+  vi.useFakeTimers();
+});
+
+it('keeps TargetPicker mounted and its dialog open past 1.5s when the workspace registers after return (#3723)', async ({ onTestFinished }) => {
+  const popoverSelector = '[role="dialog"][aria-label="조회 조건"]';
+  const mountedPopovers: Element[] = [];
+  const observer = new MutationObserver(records => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!(node instanceof Element)) continue;
+        if (node.matches(popoverSelector)) mountedPopovers.push(node);
+        mountedPopovers.push(...node.querySelectorAll(popoverSelector));
+      }
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  onTestFinished(() => observer.disconnect());
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />);
+  await advance(0);
+  expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
+
+  await openEditor();
+  const button = targetButton();
+  await act(async () => { pointerDown(button); fireEvent.click(button); });
+  const dialog = targetDialog();
+  const facet = within(dialog).getByRole('button', { name: /^Line/ });
+  expect(dialog).toBeVisible();
+  expect(facet).toHaveAttribute('aria-expanded', 'true');
+  expect(anyQueryPopover()).toBeNull();
+
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(button.isConnected).toBe(true);
+  expect(anyQueryPopover()).toBeNull();
+  await advance(DIALOG_STABILITY_MS - WORKSPACE_DELAY_MS);
+  expect(targetDialog()).toBe(dialog);
+  expect(dialog).toBeVisible();
+  expect(anyQueryPopover()).toBeNull();
+
+  fireEvent.keyDown(facet, { key: 'Escape' });
+  expect(facet).toHaveAttribute('aria-expanded', 'false');
+  expect(targetDialog()).toBeVisible();
+  expect(anyQueryPopover()).toBeNull();
+
+  fireEvent.keyDown(facet, { key: 'Escape' });
+  await advance(1);
+  expect(screen.queryByRole('dialog', { name: '대상' })).toBeNull();
+  expect(targetButton()).toBe(button);
+  expect(button).toHaveFocus();
+  expect(anyQueryPopover()).toBeNull();
+
+  fireEvent.keyDown(button, { key: 'Escape' });
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+  expect(document.querySelector('[data-context-editor-pinned]')).toBeNull();
+  expect(anyQueryPopover()).toBeNull();
+  await advance(0);
+  expect(mountedPopovers).toHaveLength(0);
+});
+
+it('keeps the room permission request and typed reason through registration and its Escape', async () => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { accessRequest: requestSlot({ modal: true }) });
+  await advance(0);
+  await openEditor();
+  const button = requestButton();
+  pointerDown(button);
+  fireEvent.click(button);
+  const reason = within(requestDialog()).getByRole('textbox', { name: '요청 사유' });
+  fireEvent.change(reason, { target: { value: '설비 분석' } });
+
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(within(requestDialog()).getByRole('textbox', { name: '요청 사유' })).toBe(reason);
+  expect(reason).toHaveValue('설비 분석');
+  expect(anyQueryPopover()).toBeNull();
+
+  fireEvent.keyDown(reason, { key: 'Escape' });
+  await advance(1);
+  expect(screen.queryByRole('dialog', { name: REQUEST })).toBeNull();
+  expect(requestButton()).toBe(button);
+  expect(screen.getByRole('button', { name: '편집기 고정 해제' })).toBeVisible();
+});
+
+it('keeps the query popover open for interactions in an injected overlay with no ARIA link', async () => {
+  mountHwTime(<DelayedWorkspacePage delayMs={0} />, { accessRequest: requestSlot({ modal: false }) });
+  await advance(0);
+  await openEditor();
+  const popover = queryPopover();
+  const button = requestButton();
+  expect(button).not.toHaveAttribute('aria-controls');
+  fireEvent.click(button);
+  const reason = within(requestDialog()).getByRole('textbox', { name: '요청 사유' });
+  expect(popover).toBeVisible();
+
+  pointerDown(reason);
+  act(() => { reason.focus(); });
+  expect(queryPopover()).toBe(popover);
+  fireEvent.click(reason);
+  expect(queryPopover()).toBe(popover);
+  expect(reason).toHaveFocus();
+
+  fireEvent.keyDown(reason, { key: 'Escape' });
+  await advance(1);
+  expect(screen.queryByRole('dialog', { name: REQUEST })).toBeNull();
+  expect(queryPopover()).toBe(popover);
+});
+
+it('keeps the query editor open with Apply disabled after switching Scope following target cancel', async () => {
+  mountHwTime(<><ScopeSelector /><PlatformPage layout="fill"><Workspace /></PlatformPage></>, { scopes: [
+    { id: 'MEM', label: 'MEM', grantedRooms: 2, totalRooms: 3 },
+    { id: 'FDRY', label: 'FDRY', grantedRooms: 1, totalRooms: 1 },
+  ] });
+  await advance(0);
+  await openEditor();
+  const button = targetButton();
+  await act(async () => { pointerDown(button); fireEvent.click(button); });
+  const cancel = within(targetDialog()).getByRole('button', { name: '취소' });
+  await act(async () => { pointerDown(cancel); fireEvent.click(cancel); });
+  await advance(1);
+  expect(screen.queryByRole('dialog', { name: '대상' })).toBeNull();
+  expect(queryPopover()).toBeVisible();
+
+  const scope = screen.getByRole('button', { name: 'Scope: MEM' });
+  act(() => { scope.focus(); });
+  await advance(1);
+  expect(queryPopover()).toBeVisible();
+  // Open without a pending outside pointer-down so Radix reports the menu's autofocus in jsdom.
+  fireEvent.keyDown(scope, { key: 'ArrowDown' });
+  await advance(1);
+  const foundry = screen.getByRole('menuitemradio', { name: /FDRY/ });
+  await act(async () => { pointerDown(foundry); fireEvent.click(foundry); });
+  await advance(1);
+
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get('scopeId')).toBe('FDRY');
+  expect(params.has('lineNames')).toBe(false);
+  expect(screen.getByRole('button', { name: '적용' })).toBeDisabled();
+  expect(queryPopover()).toBeVisible();
+
+  // The Scope exception covers only the selector: an unrelated outside press still collapses the editor.
+  await act(async () => { pointerDown(document.body); fireEvent.click(document.body); });
+  await advance(1);
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
+});
+
+it('preserves TargetPicker and sibling controls across workspace unregister and editor pin toggles', async () => {
+  function Page({ registered }: { registered: boolean }) {
+    return <PlatformPage layout="fill">{registered ? <Workspace /> : null}</PlatformPage>;
+  }
+  const view = mountHwTime(<Page registered />);
+  await advance(0);
+  await openEditor();
+
+  const button = targetButton();
+  const startDate = screen.getByLabelText('시작일');
+  const presetRadio = screen.getByRole('radio', { name: '설비 기준' });
+  const expectSameControls = () => {
+    expect(targetButton()).toBe(button);
+    expect(screen.getByLabelText('시작일')).toBe(startDate);
+    expect(screen.getByRole('radio', { name: '설비 기준' })).toBe(presetRadio);
+  };
+  fireEvent.click(within(queryPopover()).getByRole('button', { name: '편집기 고정' }));
+  expect(screen.getByRole('button', { name: '편집기 고정 해제' })).toBeVisible();
+  expectSameControls();
+
+  fireEvent.click(screen.getByRole('button', { name: '편집기 고정 해제' }));
+  expect(queryPopover()).toBeVisible();
+  expectSameControls();
+
+  await act(async () => { pointerDown(button); fireEvent.click(button); });
+  expect(targetDialog()).toBeVisible();
+  view.setPage(<Page registered={false} />);
+  await advance(1);
+  expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
+  expect(button.isConnected).toBe(true);
+  expect(targetDialog()).toBeVisible();
+  fireEvent.keyDown(targetDialog(), { key: 'Escape' });
+  fireEvent.keyDown(targetDialog(), { key: 'Escape' });
+  await advance(1);
+  expectSameControls();
+  expect(button).toHaveFocus();
+
+  act(() => { startDate.focus(); });
+  view.setPage(<Page registered />);
+  await advance(1);
+  expect(screen.getByRole('button', { name: '편집기 고정 해제' })).toBeVisible();
+  expectSameControls();
+  expect(startDate).toHaveFocus();
+});
+
+it('pins a default-expanded editor touched only by focus when a workspace registers', async () => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { defaultExpanded: true });
+  await advance(0);
+  expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
+  const startDate = screen.getByLabelText('시작일');
+  act(() => { startDate.focus(); });
+  expect(startDate).toHaveFocus();
+
+  await advance(WORKSPACE_DELAY_MS);
+  expect(screen.getByRole('button', { name: '편집기 고정 해제' })).toBeVisible();
+  expect(anyQueryPopover()).toBeNull();
+  expect(screen.getByLabelText('시작일')).toBe(startDate);
+  expect(startDate).toHaveFocus();
+});
+
+it('opens a popover when an untouched default-expanded editor gains a workspace', async () => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { defaultExpanded: true });
+  await advance(0);
+  const button = targetButton();
+  expect(anyQueryPopover()).toBeNull();
+
+  await advance(WORKSPACE_DELAY_MS);
+  expect(within(queryPopover()).getByRole('button', { name: '대상 고정 2대' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: '편집기 고정 해제' })).toBeNull();
+  expect(button).toBe(targetButton());
+});

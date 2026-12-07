@@ -251,6 +251,32 @@ const pinnedTools = [
   ['뷰 선택', () => screen.getByRole('searchbox', { name: '뷰 이름 검색' }).closest('[role="dialog"]')],
 ] as const;
 
+it.each([
+  { name: '최근 조건', key: '{Enter}', focused: () => within(screen.getByRole('dialog', { name: '최근 조건' })).getByRole('list') },
+  { name: /^저장된 뷰:/, key: '{Enter}', focused: () => screen.getByRole('searchbox', { name: '뷰 이름 검색' }) },
+  { name: '저장', key: '{ArrowDown}', focused: () => screen.getByRole('menuitem', { name: '새 뷰로 저장' }) },
+])('keeps the unpinned query editor open when $name takes focus', async ({ name, key, focused }) => {
+  mount({ tools: true });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  const editor = screen.getByRole('dialog', { name: '조회 조건' });
+  const trigger = await within(editor).findByRole('button', { name });
+  act(() => { trigger.focus(); });
+  await user.keyboard(key);
+  const autofocusTarget = await waitFor(() => {
+    const target = focused();
+    expect(target).toHaveFocus();
+    return target;
+  });
+  expect(editor).toBeVisible();
+
+  await user.keyboard('{Escape}');
+  expect(autofocusTarget).not.toBeInTheDocument();
+  expect(editor).toBeVisible();
+  await user.click(screen.getByRole('heading', { level: 1 }));
+  expect(editor).not.toBeInTheDocument();
+});
+
 it.each(pinnedTools)('opens %s from the pinned query menu and returns focus to the menu button', async (name, surface) => {
   mount({ tools: true });
   const user = userEvent.setup();

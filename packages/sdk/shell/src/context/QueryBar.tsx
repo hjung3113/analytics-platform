@@ -2,7 +2,7 @@ import { ConditionPresetSelector } from './ConditionPresetSelector';
 import { TargetPicker, TARGET_KEYS, type TargetPickerRequest } from './TargetPicker';
 import { useCustomGroupOptions } from './customGroupOptions';
 import { createPortal } from 'react-dom';
-import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
 import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQueryDraft } from '@ap/kernel';
@@ -18,6 +18,8 @@ import { QueryHistoryControl } from './QueryHistoryControl';
 import { SavedViewControl } from '../saved-view/SavedViewControl';
 import { QueryBarTools, type QueryBarTool } from './queryBarTools';
 import { CONDITION_CHIP } from './contextChip';
+import { scopeSelectorEvents } from './scopeSelectorEvents';
+import { useQueryEditorHost } from './useQueryEditorHost';
 
 export type QueryBarProps = {
   label?: { visible: string; region: string };
@@ -99,6 +101,12 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   // a bar that cannot run yet (required conditions missing) starts expanded. A stored choice always wins.
   const collapsePreference = useCollapsePreference(preference, '', { defaultCollapsed: board ? true : null, persist: !board });
   const [pinned, setPinned] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [previousWorkspace, setPreviousWorkspace] = useState(workspace);
+  const { host: editorHost, adopt: adoptEditor } = useQueryEditorHost({ enabled: !board });
+  const [ownedEvents] = useState(() => new WeakSet<Event>());
+  const focusPin = useRef(false);
+  const collapsed = useRef(false); // Close autofocus runs after the surface unmounts.
   const [pagePinTarget, setPagePinTarget] = useState<HTMLDivElement | null>(null);
   const queryOpener = useRef<HTMLButtonElement | null>(null);
   const interactedOutside = useRef(false);
@@ -112,6 +120,17 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const setChoice = (open: boolean) => collapsePreference.choose(!open);
   // Until the decision is taken an address with an applied period is drawn collapsed already, so the common deep link has no open-then-fold flash.
   const expanded = choice ?? !(global.from !== null && global.to !== null);
+  if (workspace !== previousWorkspace) {
+    setPreviousWorkspace(workspace);
+    // An editor in use moves inline before the workspace adds a layer over its child overlays.
+    if (workspace && expanded && touched) setPinned(true);
+  }
+  if (!expanded && touched) setTouched(false);
+  if (!expanded && pinned) setPinned(false);
+  const recordInteraction = (event: { nativeEvent: Event }) => {
+    ownedEvents.add(event.nativeEvent);
+    if (!touched) setTouched(true);
+  };
   // The pinned workspace still uses the context line's overflow as the tools' opener.
   const overflowTools = !expanded || (workspace && pinned);
   if (!overflowTools && tool !== null) setTool(null);
@@ -140,8 +159,11 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     target?.focus({ preventScroll: true });
   }, [workspace]);
   useLayoutEffect(() => {
+    collapsed.current = !expanded;
     if (workspace && expanded) {
-      if (pinned) pinTrigger.current?.focus({ preventScroll: true });
+      if (pinned && focusPin.current && !editor.current?.contains(document.activeElement)) pinTrigger.current?.focus({ preventScroll: true });
+      focusPin.current = false;
+      if (pinned) focusOnOpen.current = null;
       return;
     }
     if (expanded && focusOnOpen.current) focusEditor(focusOnOpen.current);
@@ -168,6 +190,13 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         if (pinned) focusQueryHandle();
       } else disclosure.current?.focus();
     }
+  };
+  const closeInlineOnEscape = (event: KeyboardEvent<HTMLElement>) => {
+    // Escape from portalled overlays follows their own layer.
+    if (event.key !== 'Escape' || event.defaultPrevented || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+    event.preventDefault();
+    if (workspace) event.stopPropagation();
+    toggle(false);
   };
   const write = (patch: Partial<GlobalContext>) => {
     try {
@@ -312,10 +341,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const outside = draftPreset ? presetOutsideAxes(g, draftPreset) : [];
   const presetName = activePreset ? activePreset.label[lang] : '';
   const carried = querySummaryItems(g, summaryOptions).filter(item => item.key !== 'membershipBasis' && (['lot', 'ppid', 'recipe', 'metric'].includes(item.contextKey) || cap[item.contextKey] !== 'apply' || (item.key.startsWith('condition:') && outside.includes(item.key.slice('condition:'.length)))));
-  const content = <div ref={editor} id={workspace ? undefined : `${id}-editor`} className={`grid min-w-0 gap-3 ${workspace ? 'pb-2' : `${inset} pb-2`}`} onKeyDown={event => {
-    // Child Radix popovers handle their first Escape before it reaches this inline surface.
-    if (!workspace && event.key === 'Escape' && !event.defaultPrevented && event.currentTarget.contains(event.target as Node)) { event.preventDefault(); toggle(false); }
-  }}>
+  const content = <div ref={editor} id={workspace ? undefined : `${id}-editor`} className={`grid min-w-0 gap-3 ${workspace ? 'pb-2' : `${inset} pb-2`}`}
+    onKeyDown={!workspace || pinned ? closeInlineOnEscape : undefined}>
     <div role="group" aria-label={m('queryPeriodAndScope')} className="flex min-w-0 flex-wrap items-start gap-3">
       {cap.time === 'apply' && <div role="group" aria-label={t('period')} className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-xs text-text-secondary">
         <span>{t('period')}</span>
@@ -335,6 +362,17 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       </span>)}
     </div>}
     {board && <><p className="text-xs [overflow-wrap:anywhere]">{m('queryEditingConditions')} · {summary}</p><p className="text-xs [overflow-wrap:anywhere]">{m('queryAppliedConditions')} · {applied}</p>{actions}{issues}<Button type="button" variant="ghost" size="toolbar" onClick={() => toggle(false)}>{t('close')}</Button></>}
+  </div>;
+  const editorPortal = editorHost && expanded ? createPortal(content, editorHost, 'editor') : null;
+  const toolPortals = <>
+    <QueryBarTools.Provider key="history" value={builtInHistory ? tools : null}>{stableHistory.portal}</QueryBarTools.Provider>
+    <QueryBarTools.Provider key="view" value={builtInView ? tools : null}>{stableView.portal}</QueryBarTools.Provider>
+  </>;
+  // The editor and tool hosts move separately in the DOM. Their portals share one React capture boundary.
+  const editorPortals = board ? toolPortals : <div key="editor-portals" className="contents"
+    onFocusCapture={expanded ? recordInteraction : undefined} onPointerDownCapture={expanded ? recordInteraction : undefined}>
+    {editorPortal}
+    {toolPortals}
   </div>;
   const trigger = <Button ref={disclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
   if (workspace) {
@@ -361,11 +399,14 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     };
     const editorBody = <>
       <div className="mb-2 flex justify-end">
-        <Button ref={pinTrigger} type="button" variant="ghost" size="toolbar" title={pinLabel} onClick={() => setPinned(!pinned)}>
+        <Button ref={pinTrigger} type="button" variant="ghost" size="toolbar" title={pinLabel} onClick={() => {
+          focusPin.current = !pinned;
+          setPinned(!pinned);
+        }}>
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}{pinLabel}
         </Button>
       </div>
-      {content}
+      <div ref={adoptEditor} className="contents" />
       {issues}
       {actions}
     </>;
@@ -393,21 +434,19 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto"
             onOpenAutoFocus={event => {
               event.preventDefault();
-              focusEditor(focusOnOpen.current ?? 'first');
+              if (!editor.current?.contains(document.activeElement)) focusEditor(focusOnOpen.current ?? 'first');
               focusOnOpen.current = null;
-            }}
-            // Child controls can move focus into a body portal while the editor is still in use.
-            onFocusOutside={event => {
-              if (event.target instanceof Element && event.target.closest('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]')) event.preventDefault();
             }}
             onInteractOutside={event => {
               if (event.defaultPrevented) return;
-              if (event.target instanceof Node && queryOpener.current?.contains(event.target)) event.preventDefault();
+              // Radix reports the original pointer event at click time. Portalled children still pass through capture.
+              const original = event.detail.originalEvent;
+              if (ownedEvents.has(original) || scopeSelectorEvents.has(original) || (event.target instanceof Node && queryOpener.current?.contains(event.target))) event.preventDefault();
               else interactedOutside.current = true;
             }}
             onCloseAutoFocus={event => {
               event.preventDefault();
-              if (!pinned && !interactedOutside.current) focusQueryHandle();
+              if (collapsed.current && !interactedOutside.current) focusQueryHandle();
             }}>
             {expanded && !pinned && editorBody}
           </PopoverContent>
@@ -416,14 +455,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       <div ref={setPagePinTarget} className="empty:hidden" />
       {!expanded && <span id={reasonId} className="sr-only">{reasons.map(reason => reason.reason).join(' · ')}</span>}
       {pinned && expanded && <section role="region" aria-label={region} id={editorId} data-context-editor-pinned
-        className={`border-b border-border-chrome bg-surface-band py-2 ${inset}`} onKeyDown={event => {
-          if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          toggle(false);
-        }}>{editorBody}</section>}
-      <QueryBarTools.Provider key="history" value={builtInHistory ? tools : null}>{stableHistory.portal}</QueryBarTools.Provider>
-      <QueryBarTools.Provider key="view" value={builtInView ? tools : null}>{stableView.portal}</QueryBarTools.Provider>
+        className={`border-b border-border-chrome bg-surface-band py-2 ${inset}`} onKeyDown={closeInlineOnEscape}>{editorBody}</section>}
+      {editorPortals}
     </>;
   }
   const foldedText = `${editing ? m('queryEditing') : m('queryAppliedConditions')} · ${foldedSummary}`;
@@ -444,12 +477,11 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       {expanded && <ShareControl compact={false} align="start" />}
     </div>
     {!board && !expanded && <WorkspaceQueryBarRow />}
-    {!board && expanded && content}
+    {!board && expanded && <div ref={adoptEditor} className="contents" />}
     {(!board || !expanded) && <div className={reasons.length ? `${inset} pb-2` : undefined}>{issues}</div>}
     {!board && expanded && <div className={`${inset} pb-3`}>{actions}</div>}
   </section>
-    <QueryBarTools.Provider key="history" value={builtInHistory ? tools : null}>{stableHistory.portal}</QueryBarTools.Provider>
-    <QueryBarTools.Provider key="view" value={builtInView ? tools : null}>{stableView.portal}</QueryBarTools.Provider>
+    {editorPortals}
   </>;
 }
 
