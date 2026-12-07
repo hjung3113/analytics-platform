@@ -432,11 +432,11 @@ describe('migrations directory', () => {
     expect(sql).toMatch(/GRANT UPDATE \(backfill_generation\) ON knowledge\.search_outbox TO platform_app;/);
   });
 
-  it('#3441 migration 0153 fills membership only for unfinished reindex rows with workspace progress', () => {
+  it('#3441 migration 0153 fills membership only for unfinished rows of workspaces with backfill progress', () => {
     const sql = readFileSync(join(MIGRATIONS_DIR, '0153_analyze_search_tables.sql'), 'utf8');
     const step = /-- BACKFILL_SEARCH_OUTBOX begin\n([\s\S]*?)-- BACKFILL_SEARCH_OUTBOX end/.exec(sql)?.[1]?.trim() ?? '';
     expect(step).toMatch(
-      /^UPDATE knowledge\.search_outbox AS o\s+SET backfill_generation = p\.generation\s+FROM knowledge\.search_backfill_progress AS p\s+WHERE o\.workspace_id = p\.workspace_id\s+AND o\.reason = 'reindex'\s+AND o\.state <> 'done';$/,
+      /^UPDATE knowledge\.search_outbox AS o\s+SET backfill_generation = p\.generation\s+FROM knowledge\.search_backfill_progress AS p\s+WHERE o\.workspace_id = p\.workspace_id\s+AND o\.state <> 'done';$/,
     );
   });
 });

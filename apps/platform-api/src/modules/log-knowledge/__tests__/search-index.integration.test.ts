@@ -598,11 +598,12 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     expect(staleAfterGen2).toEqual([]);
   });
 
-  it('migration 0153 refreshes stats when the last pre-upgrade backfill row drains', async () => {
+  // Before 0153 a backfill notice merged into a pending row kept that row's reason, so a 'published' row can carry it.
+  it.each(['reindex', 'published'])('migration 0153 refreshes stats when the last pre-upgrade backfill row (reason %s) drains', async (reason) => {
     await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
-    const item = await newItem(ws, actorId, modelId, `${TAG} pre-upgrade last row`);
+    const item = await newItem(ws, actorId, modelId, `${TAG} pre-upgrade last row ${reason}`);
     expect(await backfillStep(dbHandle.db, ws, 2)).toEqual({ state: 'done', enqueued: 1 });
-    await sql('update knowledge.search_outbox set backfill_generation = null where workspace_id = $1 and item_id = $2', [ws, item]);
+    await sql('update knowledge.search_outbox set backfill_generation = null, reason = $3 where workspace_id = $1 and item_id = $2', [ws, item, reason]);
 
     await applyOutboxMigration();
     const before = await lastAnalyze('search_document');
@@ -633,7 +634,7 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     await expect.poll(() => lastAnalyze('search_document')).toBeGreaterThan(before);
   });
 
-  it('migration 0153 scopes membership to unfinished reindex rows with workspace progress', async () => {
+  it('migration 0153 scopes membership to unfinished rows of workspaces with backfill progress', async () => {
     const otherActor = await insertActorRow(dbHandle, { workspaceId: emptyWs, externalId: `${TAG}-upgrade`, roleLevel: 'admin' });
     actorIds.push(otherActor.id);
     const otherVendor = await one(
@@ -665,7 +666,7 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
       { item_id: item, reason: 'reindex', state: 'failed', backfill_generation: 2 },
       { item_id: item, reason: 'reindex', state: 'dead', backfill_generation: 2 },
       { item_id: item, reason: 'reindex', state: 'done', backfill_generation: null },
-      { item_id: item, reason: 'published', state: 'failed', backfill_generation: null },
+      { item_id: item, reason: 'published', state: 'failed', backfill_generation: 2 },
       { item_id: otherItem, reason: 'reindex', state: 'pending', backfill_generation: null },
     ]);
   });

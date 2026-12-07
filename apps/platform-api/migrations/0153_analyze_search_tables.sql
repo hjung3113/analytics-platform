@@ -8,13 +8,14 @@
 ALTER TABLE knowledge.search_outbox ADD COLUMN backfill_generation integer;
 --> statement-breakpoint
 -- Keep unfinished pre-upgrade backfill rows in their workspace's current progress generation.
--- A queued single-Item ops reindex also matches and may trigger one extra idempotent ANALYZE.
+-- Every unfinished row counts: before 0153 a backfill notice merged into a pending row kept that row's reason
+-- (e.g. 'published'), so the reason cannot tell backfill rows apart. A queued single-Item row that matches may
+-- trigger one extra idempotent ANALYZE, and if it goes dead the backfill refresh waits for its ops requeue.
 -- BACKFILL_SEARCH_OUTBOX begin
 UPDATE knowledge.search_outbox AS o
 SET backfill_generation = p.generation
 FROM knowledge.search_backfill_progress AS p
 WHERE o.workspace_id = p.workspace_id
-  AND o.reason = 'reindex'
   AND o.state <> 'done';
 -- BACKFILL_SEARCH_OUTBOX end
 --> statement-breakpoint
