@@ -538,7 +538,7 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
       itemNos.set(bulkWs, lastItemNo + archivedItems);
 
       // Real bulk backfill + drain path with NO manual ANALYZE in the test.
-      await backfillWorkspace(dbHandle.db, bulkWs);
+      await backfillWorkspace(dbHandle.db, { workspaceId: bulkWs });
       for (;;) if ((await drainBatch(dbHandle.db, { workspaceId: bulkWs })).claimed === 0) break;
 
       const { db: recorder, statements } = recording();
@@ -740,7 +740,7 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
     // The workspace backfill enqueues every published Item, the drain builds the documents: Drafts must not enter through that path either.
     try {
       await dbHandle.db.transaction((tx) => ensureBackfill(tx, ws));
-      await backfillWorkspace(dbHandle.db, ws);
+      await backfillWorkspace(dbHandle.db, { workspaceId: ws });
       for (let n = 0; n < 50 && (await drainBatch(dbHandle.db)).claimed > 0; n += 1);
       await leaks();
       expect((await search({ q: 'published base' })).items.map((i) => i.itemId)).toContain(published);

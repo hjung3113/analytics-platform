@@ -157,12 +157,12 @@ const activityRank: Record<ActivityKind, number> = {
 /** Select only keys before merging, then project them under one fresh ACL snapshot. */
 export async function readIssueActivity(
   tx: Tx,
-  viewer: Viewer,
-  issueId: string,
-  kinds: readonly ActivityKind[],
-  snapshot: string,
-  before: ActivityPageKey | null,
-  limit: number,
+  { viewer, issueId, kinds, page: { snapshot, before, limit } }: {
+    viewer: Viewer;
+    issueId: string;
+    kinds: readonly ActivityKind[];
+    page: { snapshot: string; before: ActivityPageKey | null; limit: number };
+  },
 ): Promise<{ rows: ValidationIssueActivityEntry[]; olderAfter?: ActivityPageKey } | null> {
   const sources: Record<ActivityKind, { table: SQL; payload: SQL; visible?: SQL } | null> = {
     comment: {

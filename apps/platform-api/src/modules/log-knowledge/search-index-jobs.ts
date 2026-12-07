@@ -57,11 +57,11 @@ export async function backfillAll(db: Db, batchSize = BACKFILL_BATCH, log?: Anal
   try {
     for (const id of ids) {
       await db.transaction((tx) => ensureBackfill(tx, id));
-      enqueued += (await backfillWorkspace(db, id, batchSize, 10_000, log)).enqueued;
+      enqueued += (await backfillWorkspace(db, { workspaceId: id, batchSize, log })).enqueued;
       purged += await purgeRetiredGenerations(db, id);
     }
   } finally {
-    if (purged > 0) await analyzeSearchTables(db, 'search_generation_purge', log);
+    if (purged > 0) await analyzeSearchTables(db, { source: 'search_generation_purge', log });
   }
   return { workspaces: ids.length, enqueued };
 }

@@ -2,7 +2,7 @@ import { catalogMessages, commonMessages, itemMessages, searchMessages } from '.
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronUp, Pencil, Plus, X } from 'lucide-react';
 import { useI18n, useMenuQuery } from '@ap/kernel';
-import { Button, RadioGroup, RadioGroupItem, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Button, FocusTooltip, RadioGroup, RadioGroupItem, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
 import { ITEM_RELATION_LIMITS, modelSpecEndpoint } from '../../endpoints';
 import { eventsOf, eventIdentity } from '../spec/specModel';
 import { Field } from './ItemFormParts';
@@ -11,19 +11,11 @@ import { emptyRelation, type RelationRow } from './itemRelationModel';
 import { isAnswered } from '@ap/contracts';
 
 function RelationCollapseButton({ label, onCollapse }: { label: string; onCollapse: () => void }) {
-  const [open, setOpen] = useState(false);
-  return <TooltipProvider delayDuration={0}>
-    <Tooltip open={open} disableHoverableContent>
-      <TooltipTrigger asChild title={label} aria-describedby={undefined}
-        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
-        onBlur={() => setOpen(false)}>
-        <Button type="button" size="icon-sm" variant="ghost" aria-label={label} onClick={onCollapse}>
-          <ChevronUp className="size-3.5" aria-hidden />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent portal onEscapeKeyDown={() => setOpen(false)}>{label}</TooltipContent>
-    </Tooltip>
-  </TooltipProvider>;
+  return <FocusTooltip label={label}>
+    <Button type="button" size="icon-sm" variant="ghost" aria-label={label} onClick={onCollapse}>
+      <ChevronUp className="size-3.5" aria-hidden />
+    </Button>
+  </FocusTooltip>;
 }
 
 export function RelationEditor({ rows, onChange, options, errors, specReady, disabled = false }: {

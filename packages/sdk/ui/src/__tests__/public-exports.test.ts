@@ -27,6 +27,7 @@ const PUBLIC_EXPORTS = [
   'StatusBadge',
   'Table', 'TableCaption', 'TableHeader', 'TableBody', 'TableRow', 'TableHead', 'TableCell',
   'Tabs', 'TabsContent', 'TabsList', 'TabsTrigger',
+  'FocusTooltip',
   'Tooltip', 'TooltipContent', 'TooltipProvider', 'TooltipTrigger',
   'cn',
   'copyText',

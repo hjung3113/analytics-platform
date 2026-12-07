@@ -108,7 +108,7 @@ export function createValidationIssueReader(deps: { db: Db }) {
       if (!after.kind || !kinds.includes(after.kind)) throw new HttpError('validation.failed', 'cursor_invalid');
       before = { ...after, kind: after.kind };
     }
-    const result = await readIssueActivity(deps.db, viewer, issueId, kinds, snapshot, before, limit);
+    const result = await readIssueActivity(deps.db, { viewer, issueId, kinds, page: { snapshot, before, limit } });
     if (!result) return null;
     const { rows, olderAfter } = result;
     return { rows: rows.reverse(), ...(olderAfter ? { olderCursor: encodeAfter(olderAfter) } : {}) };

@@ -86,7 +86,7 @@ describe('analyzeSearchTables helper (#3441)', () => {
   it('sets a transaction-local statement budget before ANALYZE and returns true', async () => {
     const { db, calls } = makeFakeDb(() => ({ rows: [] }));
     const warn = vi.fn();
-    await expect(analyzeSearchTables(db, 'import_apply', { warn })).resolves.toBe(true);
+    await expect(analyzeSearchTables(db, { source: 'import_apply', log: { warn } })).resolves.toBe(true);
     expect(calls).toEqual([{ sql: "SET LOCAL statement_timeout = '1s'", inTx: true }, maintenanceCall]);
     expect(warn).not.toHaveBeenCalled();
   });
@@ -95,7 +95,7 @@ describe('analyzeSearchTables helper (#3441)', () => {
     const err = Object.assign(new Error('sensitive postgres://user:secret@host/db detail'), { code: '55P03' });
     const { db } = makeFakeDb(() => err);
     const warn = vi.fn();
-    await expect(analyzeSearchTables(db, 'search_backfill', { warn })).resolves.toBe(false);
+    await expect(analyzeSearchTables(db, { source: 'search_backfill', log: { warn } })).resolves.toBe(false);
     expect(warn).toHaveBeenCalledWith('knowledge.analyze_search_tables failed', { source: 'search_backfill', err_name: 'Error', err_code: '55P03' });
     expect(JSON.stringify(warn.mock.calls)).not.toContain('secret');
   });
