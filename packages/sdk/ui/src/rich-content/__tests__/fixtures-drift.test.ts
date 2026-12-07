@@ -51,11 +51,10 @@ describe('UI rich-content fixture mirror', () => {
   });
 });
 
-// Node-refusal fixtures (the fixture declares the refusal by its error code). The
-// The refused node types are those the mixed input has and its sanitized result
-// lacks. An allowed paragraph and the fixture's nodes go in together; the whole
-// result must be that paragraph plus the sanitized fixture, with every refused
-// type absent from it, on both client walkers (`sanitizeClient`, `normalizeClient`).
+// Node-refusal fixtures (the fixture declares the refusal by its error code): each one is a doc whose top-level
+// node the surface refuses. Placed after an allowed paragraph, the refused node and everything inside it must
+// disappear, so the expected result is written directly as that paragraph alone — never derived from the
+// sanitizer's own output, which would let an unwrapped node leak its child text.
 const NODE_REFUSAL_CODES: readonly string[] = [
   'rich_content.disallowed_node',
   'rich_content.external_image_forbidden',
@@ -89,16 +88,11 @@ describe('UI rich-content refused nodes are removed by client sanitize', () => {
   ));
 
   it.each(cases)('%s removes the refused node from %j', (surface, doc) => {
-    const sanitizedFixture = sanitizeClient(doc, surface);
+    const refusedType = (childrenOf(doc)[0] as { type: string }).type;
     const mixed = docWith([ALLOWED_PARAGRAPH, ...childrenOf(doc)]);
-    const sanitized = sanitizeClient(mixed, surface);
-    const keptTypes = nodeTypes(sanitized);
-    const refused = [...new Set(nodeTypes(mixed))].filter((type) => !keptTypes.includes(type));
-    expect(refused.length).toBeGreaterThan(0);
-
-    const expected = docWith([ALLOWED_PARAGRAPH, ...childrenOf(sanitizedFixture)]);
-    expect(sanitized).toEqual(expected);
-    for (const nodeType of refused) expect(nodeTypes(sanitizedFixture)).not.toContain(nodeType);
+    const expected = docWith([ALLOWED_PARAGRAPH]);
+    expect(sanitizeClient(mixed, surface)).toEqual(expected);
     expect(normalizeClient(mixed, surface).doc).toEqual(expected);
-   });
+    expect(nodeTypes(sanitizeClient(mixed, surface))).not.toContain(refusedType);
+  });
 });

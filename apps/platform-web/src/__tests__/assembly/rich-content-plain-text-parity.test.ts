@@ -3,7 +3,9 @@
 // `richContentPlainText` exists twice by rule (ADR-0016: `@ap/ui` must not import
 // `@ap/feature-shared`), and the composer's counter and the server's length rule
 // must count the same text (#3763). This loads both source copies, as the
-// allowlist parity test next to it does, and runs both over the shared fixtures.
+// allowlist parity test next to it does, runs both over the shared fixtures, and
+// holds the two executable bodies identical so a change outside the fixtures
+// cannot land in one copy only.
 
 import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
@@ -11,9 +13,6 @@ import { fileURLToPath } from 'node:url';
 import { transformWithEsbuild } from 'vite';
 import { describe, expect, it } from 'vitest';
 
-// allowlist parity test next to it, runs both over the shared fixtures, and holds
-// the two executable bodies identical so a change outside the fixtures cannot
-// land in one copy only.
 const RICH_CONTENT_ROOT = '../../../../../packages/';
 const UI_PLAIN_TEXT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/ui/src/rich-content/plain-text.ts`, import.meta.url);
 const FEATURE_PLAIN_TEXT_SOURCE = new URL(`${RICH_CONTENT_ROOT}feature/shared/src/rich-content/plain-text.ts`, import.meta.url);
