@@ -22,6 +22,12 @@ const vendorId = randomUUID();
 const modelId = randomUUID();
 const projectId = randomUUID();
 const roundId = randomUUID();
+const linkedRoundId = randomUUID();
+const linkedSoftwareId = randomUUID();
+const linkedOccurrenceId = randomUUID();
+const raceIssueId = randomUUID();
+const duplicateIssueId = randomUUID();
+const tieIssueId = randomUUID();
 const plainId = `10000000-0000-4000-8000-${randomUUID().slice(-12)}`;
 const occurrenceId = `20000000-0000-4000-8000-${randomUUID().slice(-12)}`;
 const correctionId = `30000000-0000-4000-8000-${randomUUID().slice(-12)}`;
@@ -55,6 +61,10 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue activi
     const answer = await read(params);
     expect(answer.outcome, JSON.stringify(answer)).toBe('ok');
     return defined(answer.data);
+  }
+
+  async function insertIssue(id: string, firstRoundId: string) {
+    await db.pool.query("insert into log_lifecycle.validation_issue (id,workspace_id,project_id,first_round_id,title,body,reporter_actor_id) values ($1,$2,$3,$4,'Observation','Description',$5)", [id, WORKSPACE, projectId, firstRoundId, authorId]);
   }
 
   // Delay delivery of a real query result so a concurrent commit lands at a known point in the read.
@@ -116,11 +126,12 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue activi
         await client.query('alter table log_lifecycle.validation_issue_evidence_ref enable trigger validation_issue_evidence_ref_append_only');
         for (const table of ['validation_issue_transition', 'validation_issue_occurrence', 'validation_issue_comment', 'validation_issue_event', 'validation_issue_number', 'validation_issue']) {
           await client.query(`alter table log_lifecycle.${table} disable trigger ${table}_append_only`);
-          await client.query(`delete from log_lifecycle.${table} where ${table === 'validation_issue' ? 'id' : 'issue_id'}=$1`, [issueId]);
+          await client.query(`delete from log_lifecycle.${table} where ${table === 'validation_issue' ? 'id' : 'issue_id'}=any($1)`, [[issueId, raceIssueId, duplicateIssueId, tieIssueId]]);
           await client.query(`alter table log_lifecycle.${table} enable trigger ${table}_append_only`);
         }
-        await client.query('delete from log_lifecycle.validation_round where id=$1', [roundId]);
+        await client.query('delete from log_lifecycle.validation_round where id=any($1)', [[roundId, linkedRoundId]]);
         await client.query('delete from log_lifecycle.development_project where id=$1', [projectId]);
+        await client.query('delete from knowledge.software_version where id=$1', [linkedSoftwareId]);
         await client.query('delete from knowledge.equipment_model where id=$1', [modelId]);
         await client.query('delete from knowledge.vendor where id=$1', [vendorId]);
         for (const table of ['core.audit_log', 'core.sessions', 'core.actors']) {
@@ -217,5 +228,77 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue activi
     const older = await page({ limit: 1, cursor: defined(first.olderCursor) });
     expect(older.rows.map(row => row.id)).toEqual([transitionId]);
     expect((await page({ limit: 1 })).rows.map(row => row.id)).toEqual([newId]);
+  });
+
+  it('drops an occurrence and masks citations after only the linked Round loses visibility', async () => {
+    const query = (sql: string, values: unknown[]) => db.pool.query(sql, values);
+    await query('insert into knowledge.software_version (id,workspace_id,model_id,version_label,version_key,name,created_by,updated_by) values ($1,$2,$3,$4,$4,$4,$5,$5)', [linkedSoftwareId, WORKSPACE, modelId, tag, authorId]);
+    await query('update log_lifecycle.development_project set software_id=$2,row_version=row_version+1 where id=$1', [projectId, linkedSoftwareId]);
+    try {
+      await query("insert into log_lifecycle.validation_round (id,workspace_id,project_id,seq,stage,status,sample_set,sample_manifest_digest,created_by,updated_by,closed_at,closed_by) values ($1,$2,$3,2,'registered','closed',$4,$5,$6,$6,clock_timestamp(),$6)", [linkedRoundId, WORKSPACE, projectId, JSON.stringify({ files: [{ fileRef: 'synthetic.log', order: 1, sha256: 'a'.repeat(64) }], sourceOwner: 'synthetic' }), 'a'.repeat(64), authorId]);
+    } finally {
+      await query('update log_lifecycle.development_project set software_id=null,row_version=row_version+1 where id=$1', [projectId]);
+    }
+    await insertIssue(raceIssueId, roundId);
+    await insertIssue(duplicateIssueId, linkedRoundId);
+    await query("insert into log_lifecycle.validation_issue_occurrence (id,workspace_id,project_id,issue_id,round_id,linker_actor_id,created_at) values ($1,$2,$3,$4,$5,$6,$7::timestamptz + interval '1 microsecond')", [linkedOccurrenceId, WORKSPACE, projectId, raceIssueId, linkedRoundId, authorId, newestAt]);
+    const basisCommentId = randomUUID();
+    await query("insert into log_lifecycle.validation_issue_comment (id,workspace_id,issue_id,author_actor_id,body,created_at) values ($1,$2,$3,$4,'Review basis',$5)", [basisCommentId, WORKSPACE, raceIssueId, authorId, tiedAt]);
+    const moves = [
+      ['reported', 'investigating', null, null, null],
+      ['investigating', 'fix_requested', null, null, null],
+      ['fix_requested', 'fix_verified', linkedOccurrenceId, null, null],
+      ['fix_verified', 'investigating', null, null, null],
+      ['investigating', 'on_hold', null, basisCommentId, null],
+      ['on_hold', 'investigating', null, null, null],
+      ['investigating', 'dismissed', null, null, duplicateIssueId],
+    ];
+    for (const [index, [from, to, occurrence, basis, duplicate]] of moves.entries()) {
+      await query("insert into log_lifecycle.validation_issue_transition (workspace_id,project_id,issue_id,actor_id,assignee_actor_id,seq,from_state,to_state,created_at,reason,occurrence_id,basis_comment_id,duplicate_of_issue_id) values ($1,$2,$3,$4,$4,$5,$6,$7,$8,'Fixture transition',$9,$10,$11)", [WORKSPACE, projectId, raceIssueId, authorId, index + 1, from, to, newestAt, occurrence, basis, duplicate]);
+    }
+    const oldestCorrection = randomUUID();
+    const newerCorrection = randomUUID();
+    await query(`insert into log_lifecycle.validation_issue_event (id,workspace_id,issue_id,actor_id,kind,field,body,created_at)
+      values ($1,$3,$4,$5,'field_corrected','title','Oldest correction',$6::timestamptz - interval '2 microseconds'),
+             ($2,$3,$4,$5,'field_corrected','title','Newer correction',$6::timestamptz - interval '1 microsecond')`,
+    [oldestCorrection, newerCorrection, WORKSPACE, raceIssueId, authorId, tiedAt]);
+
+    const history = { issueId: raceIssueId, categories: ['history'] } satisfies ValidationIssueActivityParams;
+    const limit = moves.length + 1;
+    const findTransition = (rows: ValidationIssueActivityPage['rows'], state: string) => rows.find(row => row.kind === 'transition' && row.to === state);
+    const before = await page(history);
+    expect(before.rows).toContainEqual(expect.objectContaining({ kind: 'occurrence', id: linkedOccurrenceId }));
+    expect(findTransition(before.rows, 'fix_verified')).toMatchObject({ occurrenceId: linkedOccurrenceId });
+    expect(findTransition(before.rows, 'dismissed')).toMatchObject({ duplicateOfIssueId: duplicateIssueId });
+    try {
+      const { rows, olderCursor } = await afterQuery(
+        row => 'entry' in row,
+        () => query("update knowledge.software_version set access_mode='restricted',row_version=row_version+1 where id=$1", [linkedSoftwareId]),
+        () => page({ ...history, limit }),
+      );
+      expect.soft(rows.map(row => row.kind)).not.toContain('occurrence');
+      expect.soft(findTransition(rows, 'fix_verified')).toMatchObject({ occurrenceId: null });
+      expect.soft(findTransition(rows, 'dismissed')).toMatchObject({ duplicateOfIssueId: null });
+      expect(findTransition(rows, 'on_hold')).toMatchObject({ basisCommentId });
+      expect(rows[0]?.id).toBe(newerCorrection);
+      const older = await page({ ...history, limit, cursor: defined(olderCursor) });
+      expect(older.rows.map(row => row.id)).toEqual([oldestCorrection]);
+      expect(older.olderCursor).toBeUndefined();
+    } finally {
+      await query("update knowledge.software_version set access_mode='internal',row_version=row_version+1 where id=$1", [linkedSoftwareId]);
+    }
+  });
+
+  it('walks both entries when their timestamps and UUIDs match across sources', async () => {
+    await insertIssue(tieIssueId, roundId);
+    const sharedId = randomUUID();
+    const values = [sharedId, WORKSPACE, tieIssueId, authorId, tiedAt];
+    await db.pool.query("insert into log_lifecycle.validation_issue_comment (id,workspace_id,issue_id,author_actor_id,created_at,body) values ($1,$2,$3,$4,$5,'Comment')", values);
+    await db.pool.query("insert into log_lifecycle.validation_issue_event (id,workspace_id,issue_id,actor_id,created_at,kind,field,body) values ($1,$2,$3,$4,$5,'field_corrected','title','Correction')", values);
+    const first = await page({ issueId: tieIssueId, limit: 1 });
+    expect(first.rows.map(row => [row.kind, row.id])).toEqual([['correction', sharedId]]);
+    const older = await page({ issueId: tieIssueId, limit: 1, cursor: defined(first.olderCursor) });
+    expect(older.rows.map(row => [row.kind, row.id])).toEqual([['comment', sharedId]]);
+    expect(older.olderCursor).toBeUndefined();
   });
 });

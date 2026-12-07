@@ -38,11 +38,12 @@ Target/filter ids are UUIDs. Unknown keys, invalid values or cursors return `out
 
 `logLifecycle.validationIssueActivity` requires a human session with `platform:view`. The strict params are
 `issueId` (UUID), `categories?`, `cursor?`, and `limit?` (integer, default 50, range 1–100). The response data is
-`{ rows, olderCursor? }` for a visible issue or `null` if the issue is missing or hidden. Visibility is rechecked on
-every page after loading the rows.
+`{ rows, olderCursor? }` for a visible issue or `null` if the issue is missing or hidden. Each page projects
+the issue, linked Rounds and transition citations under a single final visibility check.
 
-The first page selects the newest `limit` entries. Each page returns its rows in ascending `(createdAt, id)` order,
-with the timestamp exposed as `at`. Pass `olderCursor` as `cursor` to fetch the preceding page. The first-page
+The first page selects the newest `limit` entries. Each page returns its rows in ascending `(createdAt, id, kind rank)`
+order, with the timestamp exposed as `at`. Equal timestamps and IDs sort by comment, transition, correction,
+occurrence, then attachment. Pass `olderCursor` as `cursor` to fetch the preceding page. The first-page
 timestamp cutoff excludes newer writes from the walk. Authenticated cursors expire after 30 minutes and bind the
 workspace, actor, issue, limit and sorted category filter. A rejected cursor returns `outcome: error` with
 `message: cursor_invalid`.
@@ -60,7 +61,7 @@ All entries contain `kind`, `id`, `at` and `actorId`.
 | Kind | Additional fields |
 | --- | --- |
 | `comment` | `body`, `bodyRichContent` (rich document or null), `correctsCommentId` (nullable), `references: RowReference[]` |
-| `transition` | `from`, `to`, `reason`, `assigneeActorId`, `basisCommentId`, `occurrenceId`, `duplicateOfIssueId` (all except `from` and `to` are nullable). Hidden occurrence and duplicate issue citations are null. |
+| `transition` | `from`, `to`, `reason`, `assigneeActorId`, `basisCommentId`, `occurrenceId`, `duplicateOfIssueId` (all except `from` and `to` are nullable). Hidden citations are null. Basis comments inherit the issue's visibility. |
 | `correction` | `field`, `body`, `correctsEventId` (nullable) |
 | `occurrence` | `roundId`, `attemptId` (nullable), `ruleResultId` (nullable), `evidenceCount` at the cutoff. Occurrences from hidden Rounds are omitted. |
 | `attachment` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached` or `deleted`) |

@@ -12,12 +12,13 @@ import {
   type ValidationIssueActivityResponse,
 } from '@ap/feature-shared';
 import { CLOSED_ISSUE_STATES, ISSUE_STATES, OPEN_ISSUE_STATES } from './domain/validation-issue-states.js';
-import { discussionVisible, readDiscussion, readIssueActivity, readIssueDetail, readIssueHistory, readIssueList, readIssueOccurrences, readIssueStateCounts, readIssueTransitions, type DiscussionTarget, type IssueFilters, type IssuePageKey } from './repositories/validation-issue-read.js';
+import { discussionVisible, readDiscussion, readIssueActivity, readIssueDetail, readIssueHistory, readIssueList, readIssueOccurrences, readIssueStateCounts, readIssueTransitions, type ActivityPageKey, type DiscussionTarget, type IssueFilters, type IssuePageKey } from './repositories/validation-issue-read.js';
 
 type Caller = { workspace_id: string; actor_id: string };
 const id = z.string().uuid();
 const pageSchema = z.object({ cursor: z.string().min(1).max(4096).optional(), limit: z.number().int().min(1).max(L.pageMax).default(L.pageDefault) }).strict();
-interface Cursor { snapshot: string; after: IssuePageKey; expires: number }
+type CursorKey = IssuePageKey & Partial<Pick<ActivityPageKey, 'kind'>>;
+interface Cursor { snapshot: string; after: CursorKey; expires: number }
 /** Instance-scoped authenticated cursors; exact PG timestamps retain microseconds. */
 export function createValidationIssueReader(deps: { db: Db }) {
   const key = randomBytes(32);
@@ -40,18 +41,22 @@ export function createValidationIssueReader(deps: { db: Db }) {
       return v;
     } catch { throw new HttpError('validation.failed', 'cursor_invalid'); }
   }
-  async function page<T extends { id: string }>(caller: Caller, scope: unknown, options: unknown, read: (snapshot: string, after: IssuePageKey | null, limit: number) => Promise<T[]>, at: (row: T) => string, onSnapshot?: (snapshot: string) => Promise<void>) {
+  async function pageWindow(caller: Caller, scope: unknown, options: unknown) {
     const q = pageSchema.parse(options);
     const binding = Buffer.from(JSON.stringify([caller.workspace_id, caller.actor_id, scope, q.limit]));
     const prior = q.cursor ? decode(binding, q.cursor) : null;
     const now = prior ? null : await deps.db.execute(sql`select clock_timestamp()::text as snapshot`);
     const snapshot = prior?.snapshot ?? String(now?.rows[0]?.snapshot);
     const expires = prior?.expires ?? Date.now() + 30 * 60 * 1000;
-    const rows = await read(snapshot, prior?.after ?? null, q.limit + 1);
+    return { snapshot, after: prior?.after ?? null, limit: q.limit, encodeAfter: (after: CursorKey) => encode(binding, { snapshot, after, expires }) };
+  }
+  async function page<T extends { id: string }>(caller: Caller, scope: unknown, options: unknown, read: (snapshot: string, after: IssuePageKey | null, limit: number) => Promise<T[]>, at: (row: T) => string, onSnapshot?: (snapshot: string) => Promise<void>) {
+    const { snapshot, after, limit, encodeAfter } = await pageWindow(caller, scope, options);
+    const rows = await read(snapshot, after, limit + 1);
     await onSnapshot?.(snapshot);
-    const visible = rows.slice(0, q.limit);
+    const visible = rows.slice(0, limit);
     const last = visible.at(-1);
-    return { rows: visible, ...(last && rows.length > q.limit ? { nextCursor: encode(binding, { snapshot, after: { at: at(last), id: last.id }, expires }) } : {}) };
+    return { rows: visible, ...(last && rows.length > limit ? { nextCursor: encodeAfter({ at: at(last), id: last.id }) } : {}) };
   }
   async function list(caller: Caller, filters: IssueFilters = {}, options: unknown = {}) {
     const f = z.object({ projectId: id.optional(), roundId: id.optional(), states: z.array(z.enum(ISSUE_STATES)).min(1).optional() }).strict().parse(filters);
@@ -97,11 +102,16 @@ export function createValidationIssueReader(deps: { db: Db }) {
     if (!await discussionVisible(deps.db, viewer, target)) return null;
     const kinds = (categories ?? VALIDATION_ISSUE_ACTIVITY_CATEGORIES)
       .flatMap(category => VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY[category]);
-    // page() takes its continuation key from the last row in scan order, here the oldest row.
-    const { rows, nextCursor } = await page(caller, ['activity', issueId, categories ? [...categories].sort() : null], options,
-      (snapshot, after, limit) => readIssueActivity(deps.db, viewer, issueId, kinds, snapshot, after, limit), row => row.at);
-    if (!await discussionVisible(deps.db, viewer, target)) return null;
-    return { rows: rows.reverse(), ...(nextCursor ? { olderCursor: nextCursor } : {}) };
+    const { snapshot, after, limit, encodeAfter } = await pageWindow(caller, ['activity', issueId, categories ? [...categories].sort() : null], options);
+    let before: ActivityPageKey | null = null;
+    if (after) {
+      if (!after.kind || !kinds.includes(after.kind)) throw new HttpError('validation.failed', 'cursor_invalid');
+      before = { ...after, kind: after.kind };
+    }
+    const result = await readIssueActivity(deps.db, viewer, issueId, kinds, snapshot, before, limit);
+    if (!result) return null;
+    const { rows, olderAfter } = result;
+    return { rows: rows.reverse(), ...(olderAfter ? { olderCursor: encodeAfter(olderAfter) } : {}) };
   }
   return { list, comments, history, occurrences, activity, detail: (caller: Caller, issueId: string) => readIssueDetail(deps.db, viewerOf(caller), id.parse(issueId)) };
 }
