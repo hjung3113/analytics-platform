@@ -11,6 +11,7 @@ export { isChunkLoadFailure } from './error/chunkFailure';
 export { isTransientReadError, useAdapterRequest, useEndpointWatchSnapshot, useKeptAnswers, type KeptAnswers } from './query/query';
 export { type PageFocus, type PageNavigation } from './context/pageNavigation';
 export { useArrivalFocus, type ArrivalFocusOptions } from './platform/useArrivalFocus';
+export { useScreenIdentity } from './platform/useScreenIdentity';
 export { useModuleHost, type ModuleShellPorts } from './registry/module-host';
 export { BOARD_PATH, isImplementedMenu } from './registry/registry';
 export { hasDotSegment } from './context/location';

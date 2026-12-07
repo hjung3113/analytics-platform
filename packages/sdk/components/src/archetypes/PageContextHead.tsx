@@ -1,8 +1,8 @@
 import { createPortal } from 'react-dom';
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useId, useRef, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated, useMovableHost } from '@ap/ui';
 import { WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { bindInlineEditorEscape, isInlineEditor, type PageExtension } from './usePageExtension';
@@ -42,22 +42,12 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const m = useMessages(COMPONENTS_MESSAGES);
   const workspace = useContext(WorkspaceQueryBarContext);
   // Adopt one body host into either surface. Changing portal targets would remount the consumer's editor on every fold/open.
-  const [bodyHost, setBodyHost] = useState<HTMLDivElement | null>(null);
-  useLayoutEffect(() => { setBodyHost(document.createElement('div')); }, []);
-  const { adopt, captureFocus, restoreFocus, state, setState } = extension;
+  const { adopt, captureFocus, state, setState, overlayActive } = extension;
+  const { host: bodyHost, adopt: adoptBody } = useMovableHost({ enabled: true, restoreFocus: overlayActive, onRelease: captureFocus });
   const open = state === 'popover';
   const inlineOpen = isInlineEditor(state);
   const pinned = state === 'pinned';
   const pinLabel = m(pinned ? 'unpinEditor' : 'pinEditor');
-  const adoptBody = useCallback((parent: HTMLDivElement | null) => {
-    if (!bodyHost || !parent) return;
-    if (bodyHost.parentElement !== parent) {
-      captureFocus();
-      parent.appendChild(bodyHost);
-    }
-    restoreFocus();
-    return () => { if (bodyHost.parentElement === parent) captureFocus(); };
-  }, [bodyHost, captureFocus, restoreFocus]);
   const id = useId();
   const contentId = `${id}-content`;
   const summaryId = `${id}-summary`;

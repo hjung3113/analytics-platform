@@ -16,7 +16,7 @@ import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, Serve
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useArrivalFocus, useHostPlatform } from '@ap/kernel/host';
+import { useArrivalFocus, useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
 import { DataTrustIndicator } from '../state/DataTrustIndicator';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
@@ -181,7 +181,7 @@ export const PlatformPageTitleLead = createContext<ReactNode>(null);
 function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = [], layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
   const wrapBody = useContext(PlatformPageBodyBoundary);
   const titleLead = useContext(PlatformPageTitleLead);
-  const { global, equipmentAxes, route, objectLinks, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, linkTo, registry, slots, url, currentSpace, screenMode, arrivalNotice, canOpen, queryDraft, pageParams, scopeSelector, session } = useHostPlatform();
+  const { global, equipmentAxes, route, objectLinks, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, linkTo, registry, slots, url, currentSpace, screenMode, arrivalNotice, canOpen, queryDraft, pageParams, scopeSelector } = useHostPlatform();
   const detailFullscreen = useContext(DetailPanelFullscreenContext);
   const covered = detailFullscreen?.expanded === true;
   const conditionPreset = useConditionPreset();
@@ -359,7 +359,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     else if (layout === 'flow') extensionSurface = 'flow';
     else extensionSurface = workspaceCandidate && parameterTarget ? 'head' : 'inline';
   }
-  const extensionKey = JSON.stringify([session.user.id, menu.id, scope.scopeId]);
+  const extensionKey = useScreenIdentity();
   const renderExtension = headVisible && contextExtension != null && typeof contextExtension !== 'boolean';
   const pageExtension = usePageExtension(extensionSurface, extensionKey, renderExtension);
   const hasExtension = Boolean(contextExtension) && !gate;

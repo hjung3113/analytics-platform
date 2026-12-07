@@ -4,7 +4,7 @@ import { Info, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope } from '@ap/ui';
+import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
@@ -437,10 +437,9 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const compact = useCompactPageDensity();
   const pin = useRef<HTMLButtonElement>(null);
   const focusPin = useRef(false);
-  const [localHost] = useState(() => extension || typeof document === 'undefined' ? null : document.createElement('div'));
+  const { host: localHost, adopt } = useMovableHost({ enabled: !extension, restoreFocus: shown });
   const [localEvents] = useState(() => new WeakSet<Event>());
   const ownedEvents = extension?.ownedEvents ?? localEvents;
-  const host = extension ? extension.host : localHost;
   const focusOpener = () => {
     const target = opener.current?.isConnected ? opener.current : trigger.current ?? fallback.current;
     target?.focus({ preventScroll: true });
@@ -449,7 +448,6 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     setState('closed');
     focusOpener();
   };
-  const adopt = (node: HTMLDivElement | null) => { if (host && node && host.parentElement !== node) node.appendChild(host); };
   const body = <>
     <div className="mb-2 flex justify-end">
       <Button ref={pin} type="button" variant="ghost" size="toolbar" title={pinLabel}
