@@ -484,3 +484,9 @@ describe('migration journal', () => {
     ).toEqual([]);
   });
 });
+
+it('limits the knowledge Item comment table to append-only runtime grants', () => {
+  const sql = readFileSync(join(MIGRATIONS_DIR, '0155_knowledge_item_comment.sql'), 'utf8');
+  const runtimeGrants = sql.match(/GRANT [^;]+ ON knowledge\.item_comment TO platform_app;/gi);
+  expect(runtimeGrants).toEqual(['GRANT SELECT, INSERT ON knowledge.item_comment TO platform_app;']);
+});

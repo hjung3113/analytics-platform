@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import {
+  KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS,
+  KNOWLEDGE_ITEM_COMMENT_BODY_MAX,
+} from '@ap/feature-shared';
 
 import {
   ASSESSMENT_DIMENSIONS as MENU_ASSESSMENT_DIMENSIONS,
   CATALOG_MANAGE_PERMISSION,
   EVIDENCE_SOURCE_KINDS as MENU_EVIDENCE_SOURCE_KINDS,
   ITEM_LIMITS,
+  ITEM_ACTIVITY_CATEGORIES,
+  ITEM_ACTIVITY_KINDS_BY_CATEGORY,
+  ITEM_ACTIVITY_LIMITS,
+  ITEM_COMMENT_BODY_MAX,
   ITEM_PUBLISH_PERMISSION,
   SPEC_FIELD_TYPES as MENU_SPEC_FIELD_TYPES,
   SPEC_PUBLISH_PERMISSION,
@@ -164,12 +172,12 @@ describe('model reads (menu log-knowledge-models) vs the server', () => {
   });
 });
 
-// The two item reads of the `log-knowledge-items` menu (#1197 s2); the model reads are node s1's block.
+// The three item reads of the `log-knowledge-items` menu (#1197 s2); the model reads are node s1's block.
 describe('log knowledge item reads vs the server', () => {
   const serverItemReads = (server.endpoints ?? []).filter((e) => e.spec.menuId === LOG_KNOWLEDGE_ITEMS_MENU_ID && !isDraft(e.spec.id));
 
-  it('declares the same two reads on the same menu in the same order', () => {
-    expect(serverItemReads).toHaveLength(2);
+  it('declares the same three reads on the same menu in the same order', () => {
+    expect(serverItemReads).toHaveLength(3);
     expect(itemEndpointSpecs.map((s) => s.id)).toEqual(serverItemReads.map((e) => e.spec.id));
     itemEndpointSpecs.forEach((menu, i) => {
       const spec = serverItemReads[i]?.spec;
@@ -179,6 +187,13 @@ describe('log knowledge item reads vs the server', () => {
         menu.id,
       ).toEqual({ menuId: spec?.menuId, permission: spec?.permission, requiresScope: spec?.requiresScope, context: spec?.context, mergeTimeDomain: spec?.mergeTimeDomain });
     });
+  });
+
+  it('shares the activity categories and limits the mock validates', () => {
+    expect(ITEM_ACTIVITY_CATEGORIES).toEqual(KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES);
+    expect(ITEM_ACTIVITY_KINDS_BY_CATEGORY).toEqual(KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY);
+    expect(ITEM_ACTIVITY_LIMITS).toEqual(KNOWLEDGE_ITEM_ACTIVITY_LIMITS);
+    expect(ITEM_COMMENT_BODY_MAX).toEqual(KNOWLEDGE_ITEM_COMMENT_BODY_MAX);
   });
 
   it('items: same filter fields, operators, multiple, cell and enum values, and the same sort ids', () => {
@@ -236,8 +251,8 @@ describe('log knowledge model spec writes vs the server', () => {
   });
 });
 
-// The five item writes of the `log-knowledge-items` menu (#1197 s3a): ids, menu, input keys, concurrency, permission,
-// scope and the reads they invalidate. The server lists them in create, revise, assess, derive, set-archived order.
+// The six item writes of the `log-knowledge-items` menu (#1197 s3a): ids, menu, input keys, concurrency, permission,
+// scope and the reads they invalidate. The server lists them in create, revise, assess, derive, set-archived, comment order.
 describe('log knowledge item writes vs the server', () => {
   const serverItemActions = (server.actions ?? []).filter((a) => a.spec.menuId === LOG_KNOWLEDGE_ITEMS_MENU_ID && !isDraft(a.spec.id));
 
@@ -245,8 +260,8 @@ describe('log knowledge item writes vs the server', () => {
     expect(ITEM_PUBLISH_PERMISSION).toBe(ITEM_MENU_PERMISSION);
   });
 
-  it('declares the same five writes on the same menu in the same order', () => {
-    expect(serverItemActions).toHaveLength(5);
+  it('declares the same six writes on the same menu in the same order', () => {
+    expect(serverItemActions).toHaveLength(6);
     expect(itemActionSpecs.map((s) => s.id)).toEqual(serverItemActions.map((a) => a.spec.id));
     itemActionSpecs.forEach((menu, i) => {
       const spec = serverItemActions[i]?.spec;
@@ -261,7 +276,14 @@ describe('log knowledge item writes vs the server', () => {
 
   it('invalidates reads that are endpoints of the same menu', () => {
     const itemReadIds = itemEndpointSpecs.map((s) => s.id);
-    for (const menu of itemActionSpecs) expect(menu.invalidates.map((e) => e.id), menu.id).toEqual(itemReadIds);
+    const activityId = 'logKnowledge.itemActivity';
+    const narrowerInvalidations: Record<string, readonly string[]> = {
+      'logKnowledge.itemComment': [activityId],
+      'logKnowledge.itemSetArchived': itemReadIds.filter((id) => id !== activityId),
+    };
+    for (const menu of itemActionSpecs) {
+      expect(menu.invalidates.map((e) => e.id), menu.id).toEqual(narrowerInvalidations[menu.id] ?? itemReadIds);
+    }
   });
 
   it('shares the input vocabularies and limits the mock validates against', () => {

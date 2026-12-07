@@ -521,7 +521,30 @@ export const itemDetailEndpoint = defineEndpoint<ItemDetailParams, ItemDetail | 
   id: 'logKnowledge.itemDetail', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID, paramKeys: { itemId: true, revisionNo: true }, permission: 'platform:view',
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
 });
-export const itemEndpointSpecs = [itemsEndpoint, itemDetailEndpoint] as const;
+export const ITEM_ACTIVITY_CATEGORIES = ['comment', 'history', 'attachment'] as const;
+export const ITEM_ACTIVITY_LIMITS = { pageDefault: 50, pageMax: 100, cursorMax: 4096 } as const;
+export const ITEM_COMMENT_BODY_MAX = 4000;
+export type ItemActivityCategory = (typeof ITEM_ACTIVITY_CATEGORIES)[number];
+export type ItemCommentDoc = { type: 'doc'; content?: unknown[] };
+export type ItemCommentInput = { id: string; bodyRichContent: ItemCommentDoc; correctsCommentId?: string | null };
+export type ItemCommentResult = { commentId: string };
+type ActivityEntry = { id: string; at: string; actorId: string };
+export type ItemActivityEntry = ActivityEntry & (
+  | { kind: 'comment'; body: string; bodyRichContent: ItemCommentDoc; correctsCommentId: string | null }
+  | { kind: 'assessment'; axis: AssessmentDimension; from: string; to: string; rationale: string }
+  | { kind: 'revision'; revisionNo: number }
+);
+export const ITEM_ACTIVITY_KINDS_BY_CATEGORY: Readonly<Record<ItemActivityCategory, readonly ItemActivityEntry['kind'][]>> = {
+  comment: ['comment'], history: ['assessment', 'revision'], attachment: [],
+};
+export type ItemActivityParams = { itemId: string; categories?: ItemActivityCategory[]; cursor?: string; limit?: number };
+export type ItemActivityPage = { rows: ItemActivityEntry[]; olderCursor?: string };
+export const itemActivityEndpoint = defineEndpoint<ItemActivityParams, ItemActivityPage | null>({
+  id: 'logKnowledge.itemActivity', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
+  paramKeys: { itemId: true, categories: true, cursor: true, limit: true }, permission: 'platform:view',
+  requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+});
+export const itemEndpointSpecs = [itemsEndpoint, itemDetailEndpoint, itemActivityEndpoint] as const;
 
 // ---- Knowledge search (#1509 S-f; wire schema: sdk/contract-schemas/knowledge-search.ts) --------------------------
 export const LOG_KNOWLEDGE_SEARCH_MENU_ID = 'log-knowledge-search';
@@ -608,7 +631,8 @@ const itemWriteReads = [itemsEndpoint, itemDetailEndpoint];
 const itemWrite = <I, O>(name: string, inputKeys: Record<keyof I & string, true>, concurrency: 'none' | 'version') =>
   defineAction<I, O>({
     id: `logKnowledge.${name}`, menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID, inputKeys, permission: ITEM_PUBLISH_PERMISSION,
-    requiresScope: false, concurrency, invalidates: itemWriteReads,
+    requiresScope: false, concurrency,
+    invalidates: name === 'itemSetArchived' ? itemWriteReads : [...itemWriteReads, itemActivityEndpoint],
   });
 const contentKeys = { typeCode: true, title: true, observation: true, expected: true, analysisOpinion: true, improvement: true } as const;
 
@@ -618,8 +642,12 @@ export const itemAssess = itemWrite<ItemAssessInput, ItemWriteResult>('itemAsses
 export const itemDerive = itemWrite<ItemDeriveInput, ItemWriteResult>('itemDerive', { sourceItemId: true, sourceRevisionNo: true, ownerModelId: true, ownerSoftwareId: true, ...contentKeys }, 'none');
 export const itemSetArchived = itemWrite<ItemSetArchivedInput, ItemWriteResult>('itemSetArchived', { id: true, archived: true }, 'version');
 
-/** The five item writes in the server's order. */
-export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, itemSetArchived] as const;
+export const itemComment = defineAction<ItemCommentInput, ItemCommentResult>({
+  id: 'logKnowledge.itemComment', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
+  inputKeys: { id: true, bodyRichContent: true, correctsCommentId: true }, permission: 'platform:view',
+  requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint],
+});
+export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, itemSetArchived, itemComment] as const;
 
 // ---- catalog import staging (#1195 a/b, design v0.6 §6.2) -----------------------------------------------------
 // Specs only (no screen, no mock). A menu reaches the server only through `useMenuFetch` and menu actions, so the

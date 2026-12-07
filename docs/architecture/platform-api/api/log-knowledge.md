@@ -132,11 +132,29 @@ Five more `menu-action` writes (#1197 w, [ADR-0109](../../../adr/0109-log-knowle
 
 **Audit** (same transaction, non-sensitive): `knowledge.item.created`, `.revised`, `.assessed`, `.derived`, `.archived`, `.restored`; `subject_type` `knowledge_item`; detail `{ itemNo, title, revisionNo?, dimension?, priorState?, newState?, sourceItemId?, sourceRevisionNo? }`. Platform actions: created/derived → `create`, revised/assessed/restored → `update`, archived → `retire`. Migration 0083 adds `knowledge_item` and `knowledge.item.publish` to the audit projection's allowlists.
 
-**`invalidates`**: `logKnowledge.items`, `logKnowledge.itemDetail`. **Accepted limit:** the model-side counts (`exploreModels.modelItemCount`, the `modelProfile` counts) belong to menu `log-knowledge-models`, and the engine invalidates only within an action's own menu, so those reads show a stale count until they refresh on their own (backlog, not implemented).
+**`invalidates`**: `logKnowledge.items` and `logKnowledge.itemDetail` for all five publish actions. Create, revise, assess and derive also invalidate `logKnowledge.itemActivity`. **Accepted limit:** the model-side counts (`exploreModels.modelItemCount`, the `modelProfile` counts) belong to menu `log-knowledge-models`, and the engine invalidates only within an action's own menu, so those reads show a stale count until they refresh on their own (backlog, not implemented).
+
+### Item comments (#3808)
+
+`logKnowledge.itemComment` is a `menu-action` on `log-knowledge-items` with `requiresScope: false` and `concurrency: none`.
+It accepts `{ id, bodyRichContent, correctsCommentId? }` and returns `data: { commentId }, version: null`.
+A human session needs `platform:view` and the same Item visibility as `itemDetail`. Token callers are `forbidden`.
+On a fresh write, a missing or hidden Item returns `outcome: invalid` with `fieldErrors: [{ path: ['id'], code: 'not_found' }]`.
+An archived Item returns `outcome: invalid` with `id: archived`.
+Visibility is checked again on replay. A replay whose Item became hidden returns `not_found` without the previous response.
+
+The `comment` rich-content surface validates the document. Its plain-text projection is stored verbatim and must contain
+1–4,000 Unicode code points. A correction appends a row whose optional `correctsCommentId` points to the same actor's comment
+on the same Item. A missing or ineligible target produces `correctsCommentId: not_found`.
+
+`knowledge.item_comment` uses `clock_timestamp()` for creation time and gives the runtime role SELECT and INSERT.
+The write takes an Item share lock and preserves the Item's version and update time. It leaves the search outbox alone and invalidates `logKnowledge.itemActivity`.
+The same transaction records `knowledge.item.commented` on `knowledge_item`, mapped to the platform audit action `update`.
+The detail contains only `{ commentId, correctsCommentId }`. For an original comment, `correctsCommentId` is `null`.
 
 ## Item reads
 
-Four more menu-query endpoints (`modules/log-knowledge/item-endpoints.ts`), same transport, `platform:view`, `requiresScope: false`, no Context key; the workspace is the session actor's. Two owning menus: `log-knowledge-models` (explore, model profile) and `log-knowledge-items` (item list, item detail). The detail screens `log-knowledge-model` / `log-knowledge-item` are navHidden children that read their parent's endpoints (the engine allows `invalidates` only within an action's own menu). The menu package mirrors all four reads in `menus/log-dev/log-knowledge/src/endpoints.ts`; `catalog-menu-drift.test.ts` compares the menu declarations with the server declarations.
+Five more menu-query endpoints (`modules/log-knowledge/item-endpoints.ts`), same transport, `platform:view`, `requiresScope: false`, no Context key; the workspace is the session actor's. Two owning menus: `log-knowledge-models` (explore, model profile) and `log-knowledge-items` (item list, detail, activity). The detail screens `log-knowledge-model` / `log-knowledge-item` are navHidden children that read their parent's endpoints (the engine allows `invalidates` only within an action's own menu). The menu package mirrors these reads in `menus/log-dev/log-knowledge/src/endpoints.ts`; `catalog-menu-drift.test.ts` compares the menu declarations with the server declarations.
 
 The dispatch outcome set has no `not_found`: an unknown or other-workspace id answers **`ok` with `data: null`**. Actors (`createdBy`, `publishedBy`, `actorId`) are returned as ids; no approved cross-module name read exists for this module yet.
 
@@ -146,8 +164,31 @@ The dispatch outcome set has no `not_found`: an unknown or other-workspace id an
 | `logKnowledge.modelProfile` | `log-knowledge-models` | `modelId` (uuid) | `{ model, softwareVersions, truncated, modelItems }` or `null` |
 | `logKnowledge.items` | `log-knowledge-items` | the common params | `{ rows: ItemRow[], total }` |
 | `logKnowledge.itemDetail` | `log-knowledge-items` | `itemId` (uuid), optional `revisionNo` (integer ≥ 1) | `ItemDetail` or `null` (also `null` for a `revisionNo` the item does not have) |
+| `logKnowledge.itemActivity` | `log-knowledge-items` | `itemId`, `categories?`, `cursor?`, `limit?` | `{ rows, olderCursor? }` or `null` |
 
 `modelProfile` data: `model: { id, code, name, active, vendor: { id, code, name, active }, processes: { id, code, name }[], createdAt, updatedAt }`; `softwareVersions: { id, versionLabel, name, active, itemCount, updatedAt }[]` (every version, active or not, newest `createdAt` first, cut at 500 with `truncated: true`); `modelItems: { total }` (published items owned directly by the model). `itemCount` counts the version's published items.
+
+### Item activity (#3808)
+
+`logKnowledge.itemActivity` is a `menu-query` on `log-knowledge-items`. It uses the `itemDetail` read right and
+returns `null` for a missing or hidden Item. A visible archived Item still has an activity stream.
+
+Parameters are `itemId` (UUID), `categories?` (a nonempty list of distinct categories), `cursor?`, and `limit?`
+(integer 1–100, default 50). Omitting categories selects all. `comment` selects comments and `history` selects assessments
+and published Revisions. `attachment` is reserved and currently yields no entries. Archive and restore do not produce activity entries.
+
+Results have `{ rows, olderCursor? }`. The first page selects the newest entries. Pages return rows in ascending
+`(at, kind rank, id)` order, with comment, assessment, and revision in that rank order. Pass `olderCursor` as `cursor` for
+the preceding page. Cursors bind the workspace, actor, Item, limit and sorted category filter, and expire after 30 minutes.
+Each page checks current Item visibility. A rejected cursor replies with `outcome: error` and `message: cursor_invalid`.
+
+All entries carry `kind`, `id`, `at` (UTC with microsecond precision), and `actorId`.
+
+| Kind | ID | Additional fields |
+| --- | --- | --- |
+| `comment` | `comment:<uuid>` | `body`, `bodyRichContent`, `correctsCommentId` (nullable) |
+| `assessment` | `assessment:<uuid>` | `axis` (`verification` or `processing`), `from`, `to`, `rationale` |
+| `revision` | `revision:<n>` | `revisionNo` |
 
 ### Model Top View pointer (#1656)
 

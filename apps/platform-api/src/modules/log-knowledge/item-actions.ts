@@ -17,6 +17,7 @@ import {
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import { viewerOf } from './repositories/access-visibility.js';
+import { ITEM_ACTIVITY_ID } from './item-endpoints.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import { type ItemInput, parseItemInput, validateItemInput } from './domain/item-input.js';
 import { type ItemAuditType, ownerErrors, publishCreate, publishRevise, recordItemAudit } from './repositories/item-publish.js';
@@ -107,7 +108,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
     permission: ITEM_MENU_PERMISSION,
     requiresScope: false,
     concurrency,
-    invalidates: INVALIDATES,
+    invalidates: op === 'setArchived' ? INVALIDATES : [...INVALIDATES, ITEM_ACTIVITY_ID],
   });
 
   const create: MenuActionDeclaration = {

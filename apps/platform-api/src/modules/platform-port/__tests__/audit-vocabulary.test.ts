@@ -54,6 +54,7 @@ describe('audit action map vs @ap/contracts AuditAction', () => {
     ['knowledge.item.derived', 'create'],
     ['knowledge.item.revised', 'update'],
     ['knowledge.item.assessed', 'update'],
+    ['knowledge.item.commented', 'update'],
     ['knowledge.item.restored', 'update'],
     ['knowledge.item.archived', 'retire'],
     ['lifecycle.project.created', 'create'],

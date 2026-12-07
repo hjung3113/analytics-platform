@@ -25,6 +25,11 @@
 - Lock helpers take a `Viewer` and return null / not found when hidden; their callers pass `viewerOf(actor)`.
 - Managing (`access-actions.ts`, `access-endpoints.ts`, `repositories/access-write.ts`) is judged by `knowledge.access.manage`, not by visibility, and is where access changes enter the search outbox (`setAccessMode`, `insertRule`, `revokeRule`).
 
+## Item activity
+
+- **LKN-04** · `repositories/item-comment.ts` · Comment writes lock the owner chain and Item for share and rejudge visibility after waiting. Append the comment and its audit without touching the Item version, updated timestamp or search outbox · a comment must leave open revise and assess forms valid · check: `__tests__/item-comment-activity.integration.test.ts`.
+- Changes to activity ordering, cursor binding or entry shapes follow the [Item activity API](../../../../../docs/architecture/platform-api/api/log-knowledge.md#item-activity-3808).
+
 ## Search index
 
 - Derived and rebuildable: `search_document` (one row per Item per generation), `search_outbox` (payload-free «rebuild Item X»), `search_index_pointer`, `search_backfill_progress`. No ACL, excerpt or 지식 근거 ("knowledge evidence") text in any of them; visibility stays a query-time rule (ADR-0124).

@@ -18,6 +18,8 @@ describe('log knowledge item audit detail schemas (ADR-0109)', () => {
     ],
     ['knowledge.item.archived', { itemNo: 1, title: 'T' }],
     ['knowledge.item.restored', { itemNo: 1, title: 'T' }],
+    ['knowledge.item.commented', { commentId: SOURCE, correctsCommentId: null }],
+    ['knowledge.item.commented', { commentId: 'ae3c4fe2-672e-43b3-b7d9-5b553994b364', correctsCommentId: SOURCE }],
   ] as const)('%s accepts its detail', (type, detail) => {
     expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
   });
@@ -29,5 +31,15 @@ describe('log knowledge item audit detail schemas (ADR-0109)', () => {
     ['an unknown dimension', { itemNo: 1, title: 'T', dimension: 'publication' }],
   ])('rejects %s', (_label, detail) => {
     expect(AUDIT_EVENT_DETAIL_SCHEMAS['knowledge.item.created'].safeParse(detail).success).toBe(false);
+  });
+
+  it.each([
+    ['plain body', { commentId: SOURCE, correctsCommentId: null, body: 'Evidence' }],
+    ['rich body', { commentId: SOURCE, correctsCommentId: null, bodyRichContent: { type: 'doc' } }],
+    ['missing correction pointer', { commentId: SOURCE }],
+    ['invalid comment id', { commentId: 'invalid', correctsCommentId: null }],
+    ['invalid correction id', { commentId: SOURCE, correctsCommentId: 'invalid' }],
+  ])('rejects comment detail with %s', (_label, detail) => {
+    expect(AUDIT_EVENT_DETAIL_SCHEMAS['knowledge.item.commented'].safeParse(detail).success).toBe(false);
   });
 });

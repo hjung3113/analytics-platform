@@ -498,6 +498,40 @@ export const itemAssessmentEvents = knowledgeSchema.table(
   }),
 );
 
+export const itemComments = knowledgeSchema.table(
+  'item_comment',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    itemId: uuid('item_id').notNull(),
+    authorActorId: uuid('author_actor_id')
+      .notNull()
+      .references(() => actors.id),
+    body: text('body').notNull(),
+    bodyRichContent: jsonb('body_rich_content').notNull(),
+    correctsCommentId: uuid('corrects_comment_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({
+    targetUq: unique('item_comment_target_uq').on(t.workspaceId, t.itemId, t.authorActorId, t.id),
+    itemFk: foreignKey({
+      name: 'item_comment_item_fk',
+      columns: [t.workspaceId, t.itemId],
+      foreignColumns: [knowledgeItems.workspaceId, knowledgeItems.id],
+    }).onDelete('restrict'),
+    correctionFk: foreignKey({
+      name: 'item_comment_correction_fk',
+      columns: [t.workspaceId, t.itemId, t.authorActorId, t.correctsCommentId],
+      foreignColumns: [t.workspaceId, t.itemId, t.authorActorId, t.id],
+    }).onDelete('restrict'),
+    bodyCheck: check('item_comment_body_check', sql`char_length(${t.body}) between 1 and 4000`),
+    selfCheck: check('item_comment_self_check', sql`${t.correctsCommentId} <> ${t.id}`),
+    pageIdx: index('item_comment_page_idx').on(t.workspaceId, t.itemId, t.createdAt, t.id),
+  }),
+);
+
 export const itemLinks = knowledgeSchema.table(
   'item_link',
   {
