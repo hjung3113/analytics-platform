@@ -1,6 +1,6 @@
 import { ActivityStream, type ActivityStreamEntry } from '@ap/components';
 import { useI18n } from '@ap/kernel';
-import { Button, RichContentRenderer } from '@ap/ui';
+import { RichContentRenderer } from '@ap/ui';
 import { ClipboardList, File, GitBranch, History, MessageSquare, Pencil } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type ValidationIssueDetail } from '../../endpoints';
@@ -67,18 +67,14 @@ export function IssueActivity({ api, issue, actorId, roundLabels, epoch, compose
 
   const activityStatus = denied || hidden || readable ? 'ready' : first.status === 'error' ? 'error' : 'loading';
   const emptyMessage = denied ? issueText.activityDenied : hidden ? issueText.activityHidden : issueText.activityEmpty;
-  return <>
-    <ActivityStream entries={entries} categories={CATEGORIES.map(id => ({ id, label: tx(issueText[id]) }))}
-      category={category} onCategoryChange={id => {
-        const next = CATEGORIES.find(candidate => candidate === id);
-        if (next && next !== category) setFilter({ category: next, change: change + 1 });
-      }}
-      hasOlder={!!pages.cursor && !pages.error} loadingOlder={pages.loading} onLoadOlder={pages.load}
-      status={activityStatus} onRetry={pages.restart} emptyText={tx(emptyMessage)}
-      composer={denied || hidden ? null : composer} />
-    {pages.error ? <div className="flex items-center gap-2">
-      <p role="alert" className="t-caption">{tx(issueText.activityOlderError)}</p>
-      <Button size="sm" variant="outline" onClick={pages.retry}>{tx(issueText.retry)}</Button>
-    </div> : null}
-  </>;
+  return <ActivityStream entries={entries} categories={CATEGORIES.map(id => ({ id, label: tx(issueText[id]) }))}
+    category={category} onCategoryChange={id => {
+      const next = CATEGORIES.find(candidate => candidate === id);
+      if (next && next !== category) setFilter({ category: next, change: change + 1 });
+    }}
+    hasOlder={!!pages.cursor} loadingOlder={pages.loading}
+    olderError={pages.error ? tx(issueText.activityOlderError) : undefined}
+    onLoadOlder={pages.error ? pages.retry : pages.load}
+    status={activityStatus} onRetry={pages.restart} emptyText={tx(emptyMessage)}
+    composer={denied || hidden ? null : composer} />
 }

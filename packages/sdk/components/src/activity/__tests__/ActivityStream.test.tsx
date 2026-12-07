@@ -88,6 +88,23 @@ describe('ActivityStream', () => {
     expect(onLoadOlder).toHaveBeenCalledOnce();
   });
 
+  it('keeps loaded entries and retries with the same control after an older-page failure', () => {
+    const onLoadOlder = vi.fn();
+    const props = { ...options, entries: [recent], hasOlder: true, onLoadOlder };
+    const { rerender } = render(<ActivityStream {...props} loadingOlder />, { wrapper: I18nProvider });
+    const older = screen.getByRole('button', { name: '이전 활동' });
+    older.focus();
+    rerender(<ActivityStream {...props} olderError="Could not load earlier entries" />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load earlier entries');
+    expect(older).toHaveFocus();
+    expect(screen.getByRole('list')).toHaveTextContent('Recent body');
+    fireEvent.click(older);
+    expect(onLoadOlder).toHaveBeenCalledOnce();
+    rerender(<ActivityStream {...props} loadingOlder />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it.each([
     { status: 'loading', role: 'status', copy: '불러오는 중', retry: false },
     { status: 'error', role: 'alert', copy: '활동을 불러오지 못했습니다.', retry: true },

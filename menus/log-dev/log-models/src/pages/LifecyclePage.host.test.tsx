@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
+import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
@@ -86,7 +86,7 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
   }, menuAction: req => new Promise(resolve => sent.push({ request: req, resolve })) });
   window.history.replaceState(null, '', route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${ID}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
   const history = vi.spyOn(window.history, 'pushState');
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId: ID, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId: ID, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return { queries, sent, history, switchSession: () => act(() => { session = testSession(permissions, { user: { id: B } }); listeners.forEach(l => l()); }) };
 }
 const issueRow = (id: string, title: string) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0 });
@@ -706,7 +706,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       },
     });
     window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1`);
-    act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+    act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><ToastProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
     return { server, switchActor: (next: string) => act(() => { actor = next; session = testSession(['platform:view', ISSUE_CONTRIBUTE], { user: { id: next } }); listeners.forEach(l => l()); }) };
   }
   const dialog = () => element('[role="dialog"]');
@@ -951,8 +951,8 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       expect(dialog().textContent).not.toContain('Item registered');
       click(button('Older activity', dialog()));
       await waitFor(() => expect(dialog().textContent).toContain('Earlier comment'));
-      const stream = [...dialog().querySelectorAll('section[aria-labelledby]')].find(section => section.querySelector('h3')?.textContent === 'Activity');
-      expect(stream).toBeDefined();
+      const stream = dialog().querySelector('[data-detail-region="activity"]');
+      expect(stream).not.toBeNull();
       const content = [...stream!.querySelectorAll('ol > li')].map(row => row.textContent);
       expect(content).toHaveLength(3);
       expect(content[0]).toContain('Item registered');
@@ -984,7 +984,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       click(button('이전 활동', dialog()));
       await waitFor(() => expect(text('이전 활동을 읽지 못했습니다.')).toBe(true));
       expect(text('최신 페이지 1')).toBe(true);
-      click(button('다시 시도', dialog()));
+      click(button('이전 활동', dialog()));
       await waitFor(() => expect(text('최신 페이지 2')).toBe(true));
       expect(text('최신 페이지 1')).toBe(false);
       click(button('이전 활동', dialog()));
@@ -1075,6 +1075,25 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       await waitFor(() => expect(document.activeElement === replacement).toBe(true));
     } finally { extraRead = null; }
   });
+  it('returns keyboard focus to the fresh editor after sending and re-reading protected activity', async () => {
+    const t = mountIssues();
+    t.server.issues.push(issueDetail(B, '합성 항목', '합성 본문'));
+    await waitFor(() => expect(text('합성 항목')).toBe(true));
+    click(button('합성 항목'));
+    await waitFor(() => expect(commentBox()).toBeTruthy());
+    const original = commentBox();
+    pasteComment('보낼 댓글');
+    const submit = button('댓글 남기기', dialog());
+    act(() => submit.focus());
+    click(submit);
+    await waitFor(() => {
+      expect(commentBox()).not.toBe(original);
+      expect(commentBox().textContent).toBe('');
+      expect(document.activeElement).toBe(commentBox());
+    });
+    expect(text('댓글을 남겼습니다.', element('[aria-label="toasts"]'))).toBe(true);
+  });
+
   it('never lets one issue’s retry join another issue’s in-flight comment, and retries with its own idempotency key', async () => {
     const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     try {
@@ -1109,16 +1128,15 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       await act(async () => { t.sent[1]!.resolve(response('ok', { id: ID, issueId: C }, 'b-ok')); await settleQueries(); });
       expect(t.sent).toHaveLength(2);
       expect(t.sent[1]!.request).toMatchObject({ input: { issueId: C, bodyRichContent: plainDoc('초안 B') } });
-      expect(text('댓글을 남겼습니다.', dialog())).toBe(false);
-      expect(commentBox().textContent).toBe('초안 A');
+      await waitFor(() => expect(commentBox().textContent).toBe('초안 A'));
       await waitFor(() => expect(retry().disabled).toBe(false));
       click(retry());
       await waitFor(() => expect(t.sent).toHaveLength(3));
       expect(t.sent[2]!.request).toBe(t.sent[0]!.request);
       expect(t.sent[2]!.request.idempotencyKey).not.toBe(t.sent[1]!.request.idempotencyKey);
       await act(async () => { t.sent[2]!.resolve({ ...response('ok', { id: ID, issueId: B }, 'a-ok'), replayed: true }); await settleQueries(); });
-      await waitFor(() => expect(text('댓글을 남겼습니다.', dialog())).toBe(true));
-      expect(commentBox().textContent).toBe('');
+      await waitFor(() => expect(commentBox().textContent).toBe(''));
+      expect([...element('[aria-label="toasts"]').children].map(li => li.textContent)).toEqual(['댓글을 남겼습니다.', '댓글을 남겼습니다.']);
     } finally { extraRead = null; }
   });
   it('sends a double-clicked comment once and resends the same request after an unknown answer', async () => {
@@ -1144,7 +1162,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       await waitFor(() => expect(t.sent).toHaveLength(2));
       expect(t.sent[1]!.request).toBe(t.sent[0]!.request);
       await act(async () => { t.sent[1]!.resolve({ ...response('ok', { id: ID, issueId: B }, 'comment-unknown'), replayed: true }); await settleQueries(); });
-      await waitFor(() => expect(text('댓글을 남겼습니다.')).toBe(true));
+      await waitFor(() => expect(text('댓글을 남겼습니다.', element('[aria-label="toasts"]'))).toBe(true));
       expect(commentBox().textContent).toBe('');
     } finally { extraRead = null; }
   });

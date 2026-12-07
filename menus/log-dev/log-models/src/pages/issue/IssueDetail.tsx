@@ -1,7 +1,7 @@
 import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
 import { PlatformLink, useI18n, usePlatform } from '@ap/kernel';
 import { Button, StatusBadge } from '@ap/ui';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CircleAlert } from 'lucide-react';
 import type { Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { isUuid, type Round, type ValidationIssueDetail } from '../../endpoints';
@@ -20,6 +20,7 @@ type Props = IssueDetailParts & {
 export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContribute, comments, epoch, source, hostRoundId, returnFocusRef, onClose }: Props) {
   const { lang, tx } = useI18n();
   const { linkTo, route } = usePlatform();
+  const commentFocus = useRef<HTMLElement | null>(null);
   const params = { issueId };
   const [filter, setFilter] = useState<IssueFilter>({ category: 'all', change: 0 });
   const detail = api.useRead<ValidationIssueDetail>('validationIssueDetail', params);
@@ -79,7 +80,7 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
         </dl>
       </section>,
       activity: <IssueActivity api={api} issue={readable} actorId={actorId} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}
-        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} /> : null} />,
+        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} refreshFocus={commentFocus} /> : null} />,
     };
   } else {
     const denied = detail.denied || pages.blocked === 'denied';

@@ -1,13 +1,13 @@
 import { useMessages } from '@ap/kernel';
-import { Button, RichEditor, richContentPlainText, useImeEnterGuard, useMovableHost, type RichEditorSurface, type TipTapDoc, type TipTapEditor } from '@ap/ui';
-import { Bold, Code, Italic, Link, List } from 'lucide-react';
+import { Button, RichEditor, richContentPlainText, useImeEnterGuard, useMovableHost, type TipTapDoc, type TipTapEditor } from '@ap/ui';
+import { Bold, Code, Italic, Link, List, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { COMPONENTS_MESSAGES } from '../messages';
 
 export interface RichCommentComposerProps {
-  surface: RichEditorSurface;
-  ariaLabel: string;
+  surface: 'comment';
+  label: string;
   placeholder?: string;
   /** Maximum number of Unicode code points in richContentPlainText(doc), including line breaks. */
   limit: number;
@@ -29,14 +29,6 @@ const MARK_ACTIONS = [
   { mark: 'italic', label: 'commentItalic', Icon: Italic },
   { mark: 'code', label: 'commentCode', Icon: Code },
 ] as const;
-
-type RichNode = NonNullable<TipTapDoc['content']>[number];
-
-/** These meaningful leaf nodes can exist on editor surfaces that allow non-text content. */
-function hasEmbeddedContent(node: RichNode): boolean {
-  return node.type === 'image' || node.type === 'mention' || node.type === 'attachmentRef'
-    || node.content?.some(hasEmbeddedContent) === true;
-}
 
 function CommentToolbar({ editor, disabled, editorRegion, children }: {
   editor: TipTapEditor | null;
@@ -97,13 +89,14 @@ type Submission =
 
 /** Controlled rich editor with a local draft. Remount by key when the comment target changes. */
 export function RichCommentComposer({
-  surface, ariaLabel, placeholder, limit, submitLabel, onSubmit, initialDraft = null, onDraftChange,
+  surface, label, placeholder, limit, submitLabel, onSubmit, initialDraft = null, onDraftChange,
   disabled = false, disabledReason, toolbar, references,
 }: RichCommentComposerProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const [draft, setDraft] = useState(initialDraft);
   const [draftVersion, nextDraftVersion] = useReducer((version: number) => version + 1, 0);
   const [submission, setSubmission] = useState<Submission>({ status: 'idle' });
+  const root = useRef<HTMLDivElement>(null);
   const editorRegion = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const compositionActive = useRef(false);
@@ -123,7 +116,7 @@ export function RichCommentComposer({
   const readOnly = disabled || submitting;
   const count = draft ? [...richContentPlainText(draft)].length : 0;
   const params = { count, limit };
-  const blank = count === 0 && (draft === null || !hasEmbeddedContent(draft));
+  const blank = count === 0;
   const overLimit = count > limit;
   const blocked = disabled || blank || overLimit;
   let reason: string | undefined;
@@ -140,7 +133,7 @@ export function RichCommentComposer({
       const result = await onSubmit(draft);
       if (result === 'ok') {
         const region = editorRegion.current;
-        if (region?.matches(':focus-within')) region.focus({ preventScroll: true });
+        if (root.current?.matches(':focus-within')) region?.focus({ preventScroll: true });
         // A new TipTap instance starts a fresh undo stack and resets the built-in link warning.
         nextDraftVersion();
         setDraft(null);
@@ -156,8 +149,8 @@ export function RichCommentComposer({
     }
   }
 
-  return <div className="space-y-2 rounded-md border border-border-subtle bg-surface-card p-3">
-    <p className="t-card-title">{ariaLabel}</p>
+  return <div ref={root} className="space-y-2 rounded-md border border-border-subtle bg-surface-card p-3">
+    <p className="t-card-title">{label}</p>
     <div ref={editorRegion} tabIndex={-1} onCompositionStart={() => {
       compositionActive.current = true;
       ime.onCompositionStart();
@@ -172,7 +165,7 @@ export function RichCommentComposer({
       event.stopPropagation();
       void submit();
     }}>
-      <RichEditor key={draftVersion} surface={surface} ariaLabel={ariaLabel} placeholder={placeholder} value={draft}
+      <RichEditor key={draftVersion} surface={surface} ariaLabel={label} placeholder={placeholder} value={draft}
         minHeight={EDITOR_MIN_HEIGHT} disabled={readOnly}
         onChange={doc => {
           setDraft(doc);
@@ -191,9 +184,11 @@ export function RichCommentComposer({
     <div className="flex items-center gap-2">
       <span className="t-caption shrink-0 tabular-nums">{m('commentCount', params)}</span>
       {reason && <span id={reasonId} className="t-caption break-keep">{reason}</span>}
-      <Button type="button" size="sm" loading={submitting} disabled={blocked}
-        className="ml-auto shrink-0" aria-describedby={reason ? reasonId : undefined}
+      <Button type="button" size="sm" disabled={!submitting && blocked}
+        aria-busy={submitting || undefined} aria-disabled={submitting || undefined}
+        className="ml-auto shrink-0 aria-disabled:opacity-50" aria-describedby={reason ? reasonId : undefined}
         aria-keyshortcuts="Control+Enter Meta+Enter" onClick={() => { void submit(); }}>
+        {submitting && <Loader2 className="size-4 animate-spin" aria-hidden />}
         {submitLabel}
       </Button>
     </div>

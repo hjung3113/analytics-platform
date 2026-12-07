@@ -80,7 +80,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await issues.getByRole('button', { name: '종료 이벤트 순서 확인 필요' }).click();
     const drawer = page.getByRole('dialog', { name: /VI-\d+.*종료 이벤트 순서 확인 필요/ });
     await expect(drawer.getByRole('heading', { name: '속성' })).toBeVisible();
-    const activity = drawer.getByRole('region', { name: '활동' });
+    const activity = drawer.getByRole('region', { name: '대화', exact: true });
     await expect(activity.getByRole('radiogroup').getByRole('radio')).toHaveText(['전체', '댓글', '이력', '첨부']);
     const editor = activity.getByRole('textbox', { name: '댓글 작성' });
     const message = `Synthetic bold comment ${Date.now()}`;
@@ -89,6 +89,8 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await page.keyboard.insertText(message);
     await activity.getByRole('button', { name: '댓글 남기기' }).click();
     await expect(editor).toHaveText('');
+    await expect(editor).toBeFocused();
+    await expect(page.getByText('댓글을 남겼습니다.', { exact: true })).toBeVisible();
     await expect(activity.getByRole('listitem').last().locator('strong')).toHaveText(message);
     await evidence(page, testInfo, 'round-item-rich-comment');
   });
