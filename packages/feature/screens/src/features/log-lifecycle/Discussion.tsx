@@ -4,7 +4,9 @@ import { Button, Checkbox, FormField, Input, Textarea, useImeEnterGuard, useVali
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
 import { type Action, type CursorPage, type DiscussionComment, type IssueHistoryEvent, type IssueOccurrence, type LifecycleApi, type LifecycleText, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueDetail, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
-import { discussionText, formText, roundText, sharedText, useLifecycleI18n } from './messages';
+import { formText, sharedText, useLifecycleI18n } from './messages';
+import { discussionText } from './Discussion.messages';
+import { roundText } from './Round.messages';
 
 /**
  * Human validation records (#1808 N3). Issues, their threads and the Round discussion are separate targets with
@@ -96,8 +98,8 @@ export type DiscussionController = ReturnType<typeof useDiscussionController>;
  * `validationIssues` carries no visible total (N2 contract). Page lengths are never presented as one: until the server
  * supplies an ACL-filtered count the header says the total is unavailable (C7, blocker for N2).
  */
-export const ISSUE_TOTAL_UNAVAILABLE = discussionText.issueTotalUnavailable.ko;
-export function IssueCount() { const { tx } = useLifecycleI18n(); return <span>{tx(discussionText.issueTotalUnavailable)}</span>; }
+export const ISSUE_TOTAL_UNAVAILABLE = sharedText.issueTotalUnavailable.ko;
+export function IssueCount() { const { tx } = useLifecycleI18n(); return <span>{tx(sharedText.issueTotalUnavailable)}</span>; }
 
 /**
  * Plain-text composer: the count stays visible and marks oversize input at once; the form refuses blank or oversize input on

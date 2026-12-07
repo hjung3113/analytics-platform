@@ -4,7 +4,8 @@ import { Button } from '@ap/ui';
 import type { Attempt, DiagnosticItem, DiagnosticList, DiagnosticListRow, DiagnosticTable, RoundDetail, ScreenProps } from './contracts';
 import { Pager, ReadView, Section } from './presentation';
 import { usePageValue } from './usePageValue';
-import { useDiagnosticCopy } from './Diagnostics.messages';
+import { diagnosticMessages as copy, diagnosticRowCount } from './Diagnostics.messages';
+import { sharedText, useLifecycleI18n } from './messages';
 
 const CELL_PREVIEW_LENGTH = 80;
 const TABLE_PAGE_SIZE = 100;
@@ -16,15 +17,15 @@ type DiagnosticStateKind = 'no_permission' | 'erased_retention' | 'erased_admin'
 
 /** One framing for unavailable bodies; all server-provided shape metadata remains visible. */
 function DiagnosticState({ state, shape }: { state: DiagnosticStateKind; shape?: Shape }) {
-  const copy = useDiagnosticCopy();
-  const titles = { no_permission: copy.no_permission, erased_retention: copy.erased_retention, erased_admin: copy.erased_admin, empty: copy.noItems, no_attempt: copy.noAttempt, incomplete_attempt: copy.incompleteAttempt };
-  const reasons: Partial<Record<DiagnosticStateKind, string>> = { no_permission: copy.denied, erased_retention: copy.retained, erased_admin: copy.admin };
+  const { tx } = useLifecycleI18n();
+  const titles = { no_permission: tx(copy.no_permission), erased_retention: tx(copy.erased_retention), erased_admin: tx(copy.erased_admin), empty: tx(copy.noItems), no_attempt: tx(copy.noAttempt), incomplete_attempt: tx(copy.incompleteAttempt) };
+  const reasons: Partial<Record<DiagnosticStateKind, string>> = { no_permission: tx(copy.denied), erased_retention: tx(copy.retained), erased_admin: tx(copy.admin) };
   return <div role="status" className="grid min-w-0 gap-2 rounded-md border border-border-subtle bg-surface-card p-3 text-sm text-text-secondary"><p className="flex items-center gap-2 font-semibold"><Info className="size-4" aria-hidden />{titles[state]}</p><div className="grid gap-2">
     {reasons[state] ? <p>{reasons[state]}</p> : null}
-    {shape ? <dl aria-label={copy.shape} className="grid gap-1">
-      <dt>{copy.key}</dt><dd className="break-all font-mono">{shape.itemKey}</dd>
-      <dt>{copy.tables}</dt><dd>{shape.tableCount} · {shape.rowCounts.join('/')} {copy.rows}</dd>
-      <dt>{copy.evidence}</dt><dd>{shape.evidenceCount}</dd>
+    {shape ? <dl aria-label={tx(copy.shape)} className="grid gap-1">
+      <dt>{tx(copy.key)}</dt><dd className="break-all font-mono">{shape.itemKey}</dd>
+      <dt>{tx(copy.tables)}</dt><dd>{shape.tableCount} · {tx(diagnosticRowCount(shape.rowCounts))}</dd>
+      <dt>{tx(copy.evidence)}</dt><dd>{shape.evidenceCount}</dd>
     </dl> : null}
   </div></div>;
 }
@@ -35,12 +36,12 @@ export function Diagnostics(props: Props) {
   return <section className="@container flex min-w-0 flex-1 flex-col gap-3"><DiagnosticListView key={attempt.id} {...props} attempt={attempt} /></section>;
 }
 function DiagnosticListView(props: Props & { attempt: Attempt }) {
-  const copy = useDiagnosticCopy();
+  const { tx } = useLifecycleI18n();
   const { attempt } = props;
   const [filter, setFilter] = usePageValue(props, 'diagnosticRule', '', ['diagnostic']);
   const [selected, setSelected] = usePageValue(props, 'diagnostic', '', []);
   return <div className="flex min-w-0 flex-col gap-3 @5xl:flex-1">
-    {filter ? <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="rounded-md bg-surface-card px-2 py-1 text-sm">{copy.filter} · {props.ruleLabels[filter] ?? filter}</span><Button variant="link" size="toolbar" onClick={() => setFilter('')}>{copy.clearFilter}</Button></div> : null}
+    {filter ? <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="rounded-md bg-surface-card px-2 py-1 text-sm">{tx(copy.filter)} · {props.ruleLabels[filter] ?? filter}</span><Button variant="link" size="toolbar" onClick={() => setFilter('')}>{tx(copy.clearFilter)}</Button></div> : null}
     <DiagnosticListPage key={filter} {...props} attempt={attempt} filter={filter} selected={selected} onSelect={setSelected} />
   </div>;
 }
@@ -51,7 +52,7 @@ function DiagnosticListPage(props: Props & { attempt: Attempt; filter: string; s
   return <DiagnosticListReader key={listRead.generation} {...props} page={listRead.page} onPage={onPage} />;
 }
 function DiagnosticListReader(props: Props & { attempt: Attempt; filter: string; selected: string; onSelect(value: string): void; page: number; onPage(page: number): void }) {
-  const copy = useDiagnosticCopy();
+  const { tx } = useLifecycleI18n();
   const { api, ui, attempt, filter, selected, onSelect, page, onPage } = props;
   const [sourceAccess, setSourceAccess] = useState<'from_list' | 'denied'>('from_list');
   const onDenied = useCallback(() => setSourceAccess('denied'), []);
@@ -67,10 +68,10 @@ function DiagnosticListReader(props: Props & { attempt: Attempt; filter: string;
     if (denied) detail = <DiagnosticState state="no_permission" {...(selectedRow ? { shape: selectedRow } : {})} />;
     else if (identity) detail = <DiagnosticItemView key={identity} {...props} identity={identity} metadata={selectedRow} onDenied={onDenied} />;
     else if (data.documents.length === 0) detail = <DiagnosticState state="empty" />;
-    else if (filter) detail = <div role="status" className="grid gap-2 text-sm"><p>{copy.emptyFilter}</p></div>;
+    else if (filter) detail = <div role="status" className="grid gap-2 text-sm"><p>{tx(copy.emptyFilter)}</p></div>;
     const rowTitle = (row: DiagnosticListRow) => {
-      if (denied) return copy.hiddenTitle;
-      const fallback = row.bodyState === 'live' ? copy.untitled : copy[row.bodyState];
+      if (denied) return tx(copy.hiddenTitle);
+      const fallback = row.bodyState === 'live' ? tx(copy.untitled) : tx(copy[row.bodyState]);
       return row.title ?? fallback;
     };
     // The page supplies the height budget; the shared grid row stretches both frames. Natural content can grow the
@@ -78,10 +79,10 @@ function DiagnosticListReader(props: Props & { attempt: Attempt; filter: string;
     return <div className="flex min-w-0 flex-col @5xl:flex-1">
       <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 @5xl:flex-1 @5xl:grid-cols-4">
         <div data-testid="diagnostic-list-frame" className="flex min-w-0 flex-col self-stretch rounded-lg border border-border-subtle bg-surface-card elevation-panel">
-          {rows.length ? ui.table({ title: copy.list, hideTitle: true, fill: true, embedded: true, preferenceKey: 'log-lifecycle-diagnostic-list', rows, activeRowId: identity, pagination: <Pager page={page} total={data.total} onChange={onPage} />, columns: [{ id: 'title', header: copy.title, sortable: false, cell: r => <div className="grid min-w-0 gap-1 break-keep">
+          {rows.length ? ui.table({ title: tx(copy.list), hideTitle: true, fill: true, embedded: true, preferenceKey: 'log-lifecycle-diagnostic-list', rows, activeRowId: identity, pagination: <Pager page={page} total={data.total} onChange={onPage} />, columns: [{ id: 'title', header: tx(copy.title), sortable: false, cell: r => <div className="grid min-w-0 gap-1 break-keep">
           <Button variant="link" size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" onClick={() => onSelect(r.id)}>{rowTitle(r)}</Button>
           <p className="break-all font-mono text-sm text-text-secondary">{r.producer}</p>
-          <p className="text-sm text-text-secondary">{copy[r.origin]} · {copy.tables} {r.tableCount} · {r.rowCounts.join('/')} {copy.rows} · {copy.evidence} {r.evidenceCount} · {copy[r.bodyState]}</p>
+          <p className="text-sm text-text-secondary">{tx(copy[r.origin])} · {tx(copy.tables)} {r.tableCount} · {tx(diagnosticRowCount(r.rowCounts))} · {tx(copy.evidence)} {r.evidenceCount} · {tx(copy[r.bodyState])}</p>
           <p className="break-all font-mono text-sm text-text-muted">{r.itemKey}</p>
         </div> }] }) : null}</div>
         <div data-testid="diagnostic-detail-frame" className="grid min-w-0 content-start gap-3 self-stretch rounded-lg border border-border-subtle bg-surface-card elevation-panel p-3 @5xl:col-span-3">
@@ -98,7 +99,7 @@ function DiagnosticItemView(props: Props & { attempt: Attempt; identity: string;
   return <DiagnosticItemReader key={itemRead.generation} {...props} tableRead={itemRead.tableRead} onTableRead={onTableRead} />;
 }
 function DiagnosticItemReader(props: Props & { attempt: Attempt; identity: string; metadata: DiagnosticListRow | undefined; tableRead: TableRead; onTableRead(next: TableRead): void; onDenied(): void }) {
-  const copy = useDiagnosticCopy();
+  const { tx } = useLifecycleI18n();
   const { api, attempt, identity, metadata, tableRead, onTableRead, onDenied } = props;
   const separator = identity.indexOf(':');
   const producer = identity.slice(0, separator);
@@ -107,9 +108,9 @@ function DiagnosticItemReader(props: Props & { attempt: Attempt; identity: strin
   const query = api.useRead<{ item: DiagnosticItem }>('diagnosticItem', { attemptId: attempt.id, producer, itemKey, ...paging });
   useEffect(() => { if (query.denied) onDenied(); }, [query.denied, onDenied]);
   if (query.denied) return <DiagnosticState state="no_permission" {...(metadata ? { shape: metadata } : {})} />;
-  return <ReadView query={query} empty={copy.missing}>{({ item }) => {
+  return <ReadView query={query} empty={tx(copy.missing)}>{({ item }) => {
     // Never substitute the first row, including for an explicit unknown URL selection.
-    if (!item || item.producer !== producer || item.itemKey !== itemKey) return <p role="status" className="text-sm">{copy.missing}</p>;
+    if (!item || item.producer !== producer || item.itemKey !== itemKey) return <p role="status" className="text-sm">{tx(copy.missing)}</p>;
     const shape: Shape = metadata ?? { itemKey: item.itemKey, tableCount: item.tables.length, rowCounts: item.tables.map(t => t.totalRows), evidenceCount: item.evidenceRefs.length };
     const occurrences = new Map<string, number>();
     const evidenceRows = item.evidenceRefs.map(ref => {
@@ -119,29 +120,29 @@ function DiagnosticItemReader(props: Props & { attempt: Attempt; identity: strin
       return { ref, key: `${location}:${occurrence}` };
     });
     return <div className="grid min-w-0 grid-cols-1 gap-4 break-keep">
-      <div className="grid min-w-0 gap-1"><h3 className="break-words text-sm font-semibold">{item.title ?? copy.untitled}</h3><p className="break-all font-mono text-sm text-text-secondary">{item.producer}</p><p className="break-all font-mono text-sm text-text-muted">{item.itemKey}</p></div>
-      {item.origin === 'rule' && item.ruleResultId ? <Button variant="link" size="toolbar" className="justify-self-start" onClick={() => props.setState?.({ view: 'verify', rule: item.ruleResultId ?? undefined, issue: undefined })}>{props.ruleLabels[item.ruleResultId] ?? copy.openRule}</Button> : null}
-      {tableRead.kind === 'page' ? <div className="flex flex-wrap items-center gap-2 text-sm"><span className="break-all">{copy.selectedTable} · {tableRead.tableKey}</span><Button variant="link" size="toolbar" onClick={() => onTableRead({ kind: 'initial' })}>{copy.allTables}</Button></div> : null}
+      <div className="grid min-w-0 gap-1"><h3 className="break-words text-sm font-semibold">{item.title ?? tx(copy.untitled)}</h3><p className="break-all font-mono text-sm text-text-secondary">{item.producer}</p><p className="break-all font-mono text-sm text-text-muted">{item.itemKey}</p></div>
+      {item.origin === 'rule' && item.ruleResultId ? <Button variant="link" size="toolbar" className="justify-self-start" onClick={() => props.setState?.({ view: 'verify', rule: item.ruleResultId ?? undefined, issue: undefined })}>{props.ruleLabels[item.ruleResultId] ?? tx(copy.openRule)}</Button> : null}
+      {tableRead.kind === 'page' ? <div className="flex flex-wrap items-center gap-2 text-sm"><span className="break-all">{tx(copy.selectedTable)} · {tableRead.tableKey}</span><Button variant="link" size="toolbar" onClick={() => onTableRead({ kind: 'initial' })}>{tx(copy.allTables)}</Button></div> : null}
       {item.bodyState !== 'live' ? <DiagnosticState state={item.bodyState} shape={shape} /> : <>
-        {item.explanation ? <Section title={copy.explanation}><p className="whitespace-pre-wrap break-words text-sm">{item.explanation}</p></Section> : null}
+        {item.explanation ? <Section title={tx(copy.explanation)}><p className="whitespace-pre-wrap break-words text-sm">{item.explanation}</p></Section> : null}
         {item.tables.map(table => <DiagnosticTableView key={table.tableKey} ui={props.ui} table={table} onPage={page => onTableRead({ kind: 'page', tableKey: table.tableKey, rowOffset: page * TABLE_PAGE_SIZE })} />)}
       </>}
-      <Section title={copy.evidence}>{item.evidenceRefs.length ? evidenceRows.map(({ ref, key }) => {
+      <Section title={tx(copy.evidence)}>{item.evidenceRefs.length ? evidenceRows.map(({ ref, key }) => {
         const file = props.round.sampleSet.files.find(f => f.fileRef === ref.fileRef && f.sha256 === ref.fileSha256);
         const available = !!file && !!props.onOpenSource;
-        return <div key={key} className="grid min-w-0 gap-1 text-sm"><p className="break-all font-mono">{ref.fileRef}:{ref.line}</p><Button variant="link" size="toolbar" className="justify-self-start" disabled={!available} onClick={() => { if (file) props.onOpenSource?.(file.order, ref.line); }}>{copy.openSource}</Button>{!available ? <p className="text-text-secondary">{props.onOpenSource ? copy.unavailableSource : copy.sourceUnavailable}</p> : null}</div>;
-      }) : <p role="status" className="text-sm text-text-secondary">{copy.noEvidence}</p>}</Section>
+        return <div key={key} className="grid min-w-0 gap-1 text-sm"><p className="break-all font-mono">{ref.fileRef}:{ref.line}</p><Button variant="link" size="toolbar" className="justify-self-start" disabled={!available} onClick={() => { if (file) props.onOpenSource?.(file.order, ref.line); }}>{tx(sharedText.openSource)}</Button>{!available ? <p className="text-text-secondary">{props.onOpenSource ? tx(copy.unavailableSource) : tx(copy.sourceUnavailable)}</p> : null}</div>;
+      }) : <p role="status" className="text-sm text-text-secondary">{tx(copy.noEvidence)}</p>}</Section>
     </div>;
   }}</ReadView>;
 }
 function DiagnosticCell({ value }: { value: string | number | boolean | null | undefined }) {
-  const copy = useDiagnosticCopy();
+  const { tx } = useLifecycleI18n();
   const [expanded, setExpanded] = useState(false);
   if (typeof value === 'number') return <span className="block w-full text-right font-mono tabular-nums">{value}</span>;
-  if (typeof value === 'boolean') return <span>{value ? copy.yes : copy.no}</span>;
+  if (typeof value === 'boolean') return <span>{value ? tx(copy.yes) : tx(copy.no)}</span>;
   const text = value === null || value === undefined ? '—' : String(value);
   const long = text.length > CELL_PREVIEW_LENGTH;
-  return <div className="grid min-w-0 gap-1 text-sm"><span className={expanded ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 break-words'}>{long && !expanded ? `${text.slice(0, CELL_PREVIEW_LENGTH)}…` : text}</span>{long ? <Button variant="link" size="toolbar" className="justify-self-start" aria-expanded={expanded} onClick={() => setExpanded(old => !old)}>{expanded ? copy.collapse : copy.expand}</Button> : null}</div>;
+  return <div className="grid min-w-0 gap-1 text-sm"><span className={expanded ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 break-words'}>{long && !expanded ? `${text.slice(0, CELL_PREVIEW_LENGTH)}…` : text}</span>{long ? <Button variant="link" size="toolbar" className="justify-self-start" aria-expanded={expanded} onClick={() => setExpanded(old => !old)}>{expanded ? tx(copy.collapse) : tx(copy.expand)}</Button> : null}</div>;
 }
 function DiagnosticTableView({ ui, table, onPage }: Pick<ScreenProps, 'ui'> & { table: DiagnosticTable; onPage(page: number): void }) {
   const columns = useMemo(() => table.columns.map(column => ({ id: column.key, header: column.label ?? column.key, sortable: false as const, size: COLUMN_WIDTHS[column.type], ...(column.type === 'number' ? { align: 'right' as const } : {}), cell: (row: { cells: Record<string, string | number | boolean | null> }) => <DiagnosticCell value={row.cells[column.key]} /> })), [table.columns]);

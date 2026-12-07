@@ -9,7 +9,7 @@ export const lifecycleMessages = {
   invalidId: { ko: '주소의 ID가 올바르지 않습니다.', en: 'The URL contains an invalid ID.' },
   diagnosticLabel: { ko: '진단 항목', en: 'Diagnostic item' },
   diagnosticRuleLabel: { ko: '진단 출처 규칙', en: 'Diagnostic source rule' },
-  rowCount: { ko: '{count}건', en: '{count} items' },
+  rowCount: (count: number) => ({ ko: `${count}건`, en: `${count} ${count === 1 ? 'item' : 'items'}` }),
   detailTab: { ko: '상세', en: 'Detail' },
   unassigned: { ko: '미지정', en: 'Not set' },
   unknownName: { ko: '이름 확인 불가', en: 'Name unavailable' },

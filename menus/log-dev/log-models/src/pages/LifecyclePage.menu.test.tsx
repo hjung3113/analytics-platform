@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { computeAccessibleName, getRole } from 'dom-accessibility-api';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Cpu } from 'lucide-react';
@@ -100,6 +101,66 @@ describe('MEN-8 lifecycle menu assertions', () => {
   });
 });
 
+const HANGUL = /[\uAC00-\uD7A3\u3131-\u318E]/;
+const fixtureText = [
+  ['[role="cell"][data-column], [role="cell"][data-column] span, dd, dd span, .t-mono.text-text-secondary, [role="option"]', /^(한빛설비|다온장비|식각 모델|식각|박막|세정|김개발)$/],
+  ['[role="cell"][data-column="processes"]', /^식각 · 박막$/],
+  ['dd, p', /^합성 fixture$/],
+  ['[data-column="rule"] button .line-clamp-2', /^(?:· )?이벤트 순서와 해석 형식 일치$/],
+  ['[data-column="observed"] span.line-clamp-2', /^(순서 불일치|미검증|일치)$/],
+  ['[data-column="opinion"] span, [role="option"]', /^(등급 [1-4]|표식 [12])$/],
+  ['[data-column="title"] button', /^종료 이벤트 순서 확인 필요$/],
+] as const;
+
+function assertNoHangulUi() {
+  const exceptions = new Map<Text, string>();
+  const elements = [document.body, ...document.body.querySelectorAll('*')];
+  for (const el of elements) {
+    for (const node of el.childNodes) {
+      if (!(node instanceof Text)) continue;
+      const value = node.data.trim();
+      const vfTab = el.matches('[role="tab"][id$="-trigger-vf-review"]') && value === '로그 검증 항목';
+      const vfHeader = el.matches('[data-testid="result-first-workbench"] > div > button') && /^로그 검증 결정 필요 \d+ · 근거 변경 \d+( · 적용 갱신 필요)?$/.test(value);
+      const vfGate = el.matches('section[aria-label="Server decision basis"] > button') && /^로그 검증 항목 · 결정 필요 \d+ · 보류 \d+( · 적용 갱신 필요)? · Gate 결정과 별개$/.test(value);
+      if (vfTab || vfHeader || vfGate || fixtureText.some(([selector, pattern]) => el.matches(selector) && pattern.test(value))) {
+        exceptions.set(node, node.data);
+      }
+    }
+  }
+  // Computed names may include descendant text. Clear only the fixture nodes for the assertion.
+  const styleCache = new Map<Element, CSSStyleDeclaration>();
+  const nameOptions = {
+    computedStyleSupportsPseudoElements: false,
+    getComputedStyle(el: Element) {
+      const cached = styleCache.get(el);
+      if (cached) return cached;
+      const style = window.getComputedStyle(el);
+      styleCache.set(el, style);
+      return style;
+    },
+  };
+  const leaks: string[] = [];
+  const check = (el: Element, kind: string, text: string) => {
+    if (HANGUL.test(text)) leaks.push(`${kind} "${text}" on ${el.tagName}`);
+  };
+  try {
+    for (const node of exceptions.keys()) node.data = '';
+    for (const el of elements) {
+      const text = [...el.childNodes].filter(node => node instanceof Text).map(node => node.textContent).join('');
+      check(el, 'Text', text);
+      if (getRole(el) || el.hasAttribute('aria-labelledby')) {
+        check(el, 'Accessible name', computeAccessibleName(el, nameOptions));
+      }
+      for (const attr of ['aria-label', 'placeholder', 'title', 'alt']) {
+        check(el, attr, el.getAttribute(attr) ?? '');
+      }
+    }
+    expect(leaks).toEqual([]);
+  } finally {
+    for (const [node, value] of exceptions) node.data = value;
+  }
+}
+
 describe('F-1 list page ownership', () => {
   it('the model screen supplies its single PlatformPage', async () => {
     mount('models');
@@ -141,6 +202,8 @@ describe('F-1 list page ownership', () => {
       async () => {
         expect(document.querySelector('[aria-label="Stage"]')?.querySelectorAll('li')).toHaveLength(5);
         expect(button('Move to Beta')).toBeTruthy();
+        await waitFor(() => expect(button('Round 3')).toBeTruthy());
+        assertNoHangulUi();
         const historyTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('History'));
         expect(historyTab).toBeTruthy();
         act(() => { historyTab!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
@@ -153,6 +216,7 @@ describe('F-1 list page ownership', () => {
       async () => {
         expect(button('Gate decision')).toBeTruthy();
         expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.startsWith('Results · Issues')).toBe(true);
+        assertNoHangulUi();
         setRoundSourceView(() => <div data-testid="source-slot-body">source</div>);
         try {
           const sourceTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('Source'))!;
@@ -170,15 +234,6 @@ describe('F-1 list page ownership', () => {
     mount(route);
     await waitFor(() => expect(document.body.textContent).toContain(marker));
     await assertRoute();
-    let text = document.body.textContent ?? '';
-    const cScopeVf = route === 'round' ? [
-      // C-scope VF summary/tab label is excluded here until PR C localizes VfReview.messages.ts.
-      /로그 검증 (?:항목|결정 필요 \d+|근거 변경 \d+|적용 갱신 필요)/g,
-    ] : [];
-    for (const pattern of cScopeVf) text = text.replace(pattern, '');
-    for (const mockValue of ['한빛설비', '다온장비', '식각 모델', '식각', '박막', '세정', '김개발', '합성 fixture', '이벤트 순서와 해석 형식 일치', '순서 불일치', '미검증', '일치', '등급 4', '표식 2', '등급 3', '표식 1', '등급 1', '종료 이벤트 순서 확인 필요']) {
-      text = text.replaceAll(mockValue, '');
-    }
-    expect(text).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
+    assertNoHangulUi();
   });
 });

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, StatusBadge } from '@ap/ui';
 import type { Opinion, OpinionEvidence, OpinionListRow, OpinionSummary, Page, ScreenProps } from './contracts';
-import { opinionText, roundText, sharedText, useLifecycleI18n } from './messages';
+import { opinionText, sharedText, useLifecycleI18n } from './messages';
+import { roundText } from './Round.messages';
 import { Pager, ReadView } from './presentation';
 
 function OpinionChips({ opinion }: { opinion: Pick<OpinionSummary, 'grade' | 'mark'> }) {

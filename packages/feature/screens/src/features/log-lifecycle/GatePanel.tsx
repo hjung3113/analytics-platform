@@ -5,7 +5,9 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type Attempt, type CursorPage, type LifecycleText, type Page, type ValidationIssueRow, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
 import { Disclosure, GateBadge, ReadView, writeFailure, WriteError } from './presentation';
 import { decisiveReference } from './RoundExecution';
-import { formText, gateText, roundText, sharedText, useLifecycleI18n } from './messages';
+import { formText, sharedText, useLifecycleI18n } from './messages';
+import { gateText } from './Gate.messages';
+import { roundText } from './Round.messages';
 
 const GATE_DECISIONS = ['approved', 'rejected', 'exception'] as const;
 type GateFields = { reason: string; riskActor: string; scope: string };

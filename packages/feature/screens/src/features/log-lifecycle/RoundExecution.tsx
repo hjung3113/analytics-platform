@@ -1,7 +1,8 @@
 import { ReadView, StateBadge } from './presentation';
 import { IssueCount } from './Discussion';
 import { STATE_TEXT, type LifecycleApi, type Page, type RequestDetail, type RequestRow, type RoundDetail } from './contracts';
-import { roundText, sharedText, useLifecycleI18n } from './messages';
+import { sharedText, useLifecycleI18n } from './messages';
+import { roundText } from './Round.messages';
 
 /** The server's decisive attempt is Round-wide, including results from an older request. */
 export function decisiveReference(round: RoundDetail): { requestId: string; attemptId: string } | null {

@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { computeAccessibleName, getRole } from 'dom-accessibility-api';
+import { createPortal } from 'react-dom';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
@@ -29,26 +31,54 @@ const rounds: Round[] = [{ id: ID, projectId: ID, seq: 3, stage: 'alpha', status
 
 function makeProps(data: Record<string, unknown>): ScreenProps {
   const api: LifecycleApi = { useRead: <T,>(name: string): ReadState<T> => ({ status: 'done', data: (data[name] ?? null) as T | null, retry: vi.fn() }), useAction: () => ({ pending: false, run: vi.fn() }) };
-  return { api, ui: fakeUi({ sourceView: () => <p>Source view</p>, drawer: p => <section role="dialog" aria-label={String(p.title)}>{p.subtitle}{p.body}<button type="button" onClick={p.requestClose}>Close</button></section> }), canProject: true, canRound: true, actorId: ID, setSelection: vi.fn() };
+  return { api, ui: fakeUi({ sourceView: () => <p>Source view</p>, drawer: p => createPortal(<section role="dialog" aria-labelledby="test-drawer-title"><h2 id="test-drawer-title">{p.title}</h2>{p.subtitle}{p.body}<button type="button" onClick={p.requestClose}>Close</button></section>, document.body) }), canProject: true, canRound: true, actorId: ID, setSelection: vi.fn() };
 }
 
-function stripKnownMockValues(text: string): string {
-  let out = text;
-  for (const value of MOCK_VALUES) out = out.replaceAll(value, '');
-  return out;
-}
-
-function assertNoHangulUi(container: HTMLElement, allowCScopeVfTab = false) {
-  const clean = (raw: string) => {
-    const stripped = stripKnownMockValues(raw);
-    return allowCScopeVfTab ? stripped.replaceAll(vfCopy.title, '') : stripped;
-  };
-  expect(clean(document.body.textContent ?? '')).not.toMatch(HANGUL);
-  for (const el of container.querySelectorAll('[aria-label], [placeholder], [title]')) {
-    for (const attr of ['aria-label', 'placeholder', 'title'] as const) {
-      const val = el.getAttribute(attr);
-      if (val) expect(clean(val)).not.toMatch(HANGUL);
+function assertNoHangulUi(allowCScopeVfTab = false) {
+  const elements = [document.body, ...document.body.querySelectorAll('*')];
+  const exceptions = new Map<Text, string>();
+  for (const el of elements) {
+    for (const node of el.childNodes) {
+      if (!(node instanceof Text)) continue;
+      const value = node.data.trim();
+      const dataCell = el.closest('td, dd, [role="option"], [role="cell"]');
+      const opinionAuthor = el.matches('[role="dialog"] ol li .text-text-secondary > span') && value === '김개발';
+      const gateAuthor = el.matches('section[aria-label="Gate decision"] > div > p') && el.querySelector('time') && value === '김개발';
+      const mock = opinionAuthor || gateAuthor || (dataCell && MOCK_VALUES.some(mockValue => mockValue === value));
+      const vfTab = allowCScopeVfTab && el.matches('[role="tab"][id$="-trigger-vf-review"]') && value === vfCopy.title;
+      if (mock || vfTab) exceptions.set(node, node.data);
     }
+  }
+  const styleCache = new Map<Element, CSSStyleDeclaration>();
+  const nameOptions = {
+    computedStyleSupportsPseudoElements: false,
+    getComputedStyle(el: Element) {
+      const cached = styleCache.get(el);
+      if (cached) return cached;
+      const style = window.getComputedStyle(el);
+      styleCache.set(el, style);
+      return style;
+    },
+  };
+  const leaks: string[] = [];
+  const check = (el: Element, kind: string, text: string) => {
+    if (HANGUL.test(text)) leaks.push(`${kind} "${text}" on ${el.tagName}`);
+  };
+  try {
+    for (const node of exceptions.keys()) node.data = '';
+    for (const el of elements) {
+      const text = [...el.childNodes].filter(node => node instanceof Text).map(node => node.textContent).join('');
+      check(el, 'Text', text);
+      if (getRole(el) || el.hasAttribute('aria-labelledby')) {
+        check(el, 'Accessible name', computeAccessibleName(el, nameOptions));
+      }
+      for (const attr of ['aria-label', 'placeholder', 'title', 'alt']) {
+        check(el, attr, el.getAttribute(attr) ?? '');
+      }
+    }
+    expect(leaks).toEqual([]);
+  } finally {
+    for (const [node, value] of exceptions) node.data = value;
   }
 }
 
@@ -105,7 +135,7 @@ describe('Scope A screens in English mode (#3722)', () => {
     const { container } = render(<MenuQueryHost navigate={vi.fn()} time={time} lang="en">{renderScreen()}</MenuQueryHost>);
     verify();
     expect(container).toBeTruthy();
-    expect(stripKnownMockValues(document.body.textContent ?? '')).not.toMatch(HANGUL);
+    assertNoHangulUi();
   });
 
   it('re-renders RequestRegister validation errors in the new language when lang switches while open (#3722)', async () => {
@@ -180,9 +210,29 @@ function makeRoundData(): Record<string, unknown> {
 describe('Scope B screens in English mode (#3722)', () => {
   const time = { list: (at: string) => at, summary: (at: string) => at, feed: (at: string) => ({ text: at }) };
 
+  it('updates the open Round drawer title and submit button when the host language changes', async () => {
+    const user = userEvent.setup();
+    const props = makeProps(makeRoundData());
+    const navigate = vi.fn();
+    const view = (lang: 'ko' | 'en') => (
+      <MenuQueryHost navigate={navigate} time={time} lang={lang}>
+        <ProjectScreen {...props} projectId={ID} />
+      </MenuQueryHost>
+    );
+    const { rerender } = render(view('ko'));
+    await user.click(screen.getByRole('button', { name: 'Round 열기' }));
+    const dialog = screen.getByRole('dialog', { name: 'Round 열기' });
+    await user.type(within(dialog).getByRole('textbox', { name: '원본 소유자' }), 'team');
+
+    rerender(view('en'));
+    const translated = screen.getByRole('dialog', { name: 'Open Round' });
+    expect(within(translated).getByRole('button', { name: 'Open Round' })).toHaveAttribute('type', 'submit');
+    expect(within(translated).getByRole('textbox', { name: 'Source owner' })).toHaveValue('team');
+  });
+
   it('ProjectScreen and roundOpen form render without Hangul UI copy', async () => {
     const user = userEvent.setup();
-    const { container } = render(
+    render(
       <MenuQueryHost navigate={vi.fn()} time={time} lang="en">
         <ProjectScreen {...makeProps(makeRoundData())} projectId={ID} />
       </MenuQueryHost>,
@@ -190,8 +240,8 @@ describe('Scope B screens in English mode (#3722)', () => {
     expect(screen.getByRole('button', { name: 'Move to Beta' })).toBeTruthy();
     expect(screen.getByRole('list', { name: 'Stage' })).toBeTruthy();
     expect(screen.getByRole('tablist', { name: 'Development project detail' })).toBeTruthy();
-    expect(screen.getByRole('columnheader', { name: 'Latest run' })).toBeTruthy();
-    assertNoHangulUi(container);
+    expect(screen.getByRole('columnheader', { name: 'Latest execution' })).toBeTruthy();
+    assertNoHangulUi();
 
     await user.click(screen.getByRole('button', { name: 'Open Round' }));
     const dialog = screen.getByRole('dialog', { name: 'Open Round' });
@@ -201,12 +251,12 @@ describe('Scope B screens in English mode (#3722)', () => {
     expect(submit).not.toBeNull();
     if (submit) await user.click(submit);
     expect(screen.getByText('Enter a source owner.')).toBeTruthy();
-    assertNoHangulUi(container);
+    assertNoHangulUi();
   });
 
   it('RoundScreen verify tab, rule/excerpt/opinion/issue drawers render without Hangul UI copy', async () => {
     const user = userEvent.setup();
-    const { container } = render(
+    render(
       <MenuQueryHost navigate={vi.fn()} time={time} lang="en">
         <RoundScreen {...makeProps({ ...makeRoundData(), requests: { rows: [requestRow], total: 1 } })} project={bProject} roundId={ID} canGate canContribute canLink />
       </MenuQueryHost>,
@@ -217,56 +267,61 @@ describe('Scope B screens in English mode (#3722)', () => {
     expect(screen.getByRole('button', { name: 'Jump to human-reported items' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Rule · Detail' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Human-reported item · Detail' })).toBeTruthy();
-    assertNoHangulUi(container, true);
+    assertNoHangulUi(true);
 
     await user.click(screen.getByRole('button', { name: 'SYN-R001 open detail' }));
     expect(screen.getByRole('dialog', { name: /Rule detail/ })).toBeTruthy();
     expect(screen.getByText('Excerpt not loaded')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'View diagnostics for this rule' })).toBeTruthy();
-    assertNoHangulUi(container, true);
+    assertNoHangulUi(true);
 
     await user.click(screen.getByRole('button', { name: 'View excerpt' }));
     expect(screen.getByRole('dialog', { name: 'Log excerpt' })).toBeTruthy();
-    assertNoHangulUi(container, true);
+    assertNoHangulUi(true);
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+
+    await user.click(within(screen.getByRole('table', { name: 'Rule results' })).getByRole('button', { name: 'SYN-R001 opinion history' }));
+    expect(screen.getByRole('dialog', { name: 'Opinion history' })).toBeTruthy();
+    assertNoHangulUi(true);
     await user.click(screen.getByRole('button', { name: 'Close' }));
 
     await user.click(screen.getByRole('button', { name: 'Sample issue' }));
     expect(screen.getByRole('dialog', { name: /Sample issue/ })).toBeTruthy();
     expect(screen.getByRole('list', { name: 'Occurrences · Linked evidence' })).toBeTruthy();
-    assertNoHangulUi(container, true);
+    assertNoHangulUi(true);
     await user.click(screen.getByRole('button', { name: 'Close' }));
 
     await user.click(screen.getByRole('button', { name: 'Register item' }));
     expect(screen.getByRole('dialog', { name: 'Register item' })).toBeTruthy();
-    assertNoHangulUi(container, true);
+    assertNoHangulUi(true);
   });
 
   it('RoundScreen diagnostics, discussion, source, history tabs, roundClose and fixed RequestRegister render without Hangul UI copy', async () => {
     const user = userEvent.setup();
-    const { container } = render(
+    render(
       <MenuQueryHost navigate={vi.fn()} time={time} lang="en">
         <RoundScreen {...makeProps(makeRoundData())} project={bProject} roundId={ID} canGate canContribute />
       </MenuQueryHost>,
     );
     for (const tabName of ['Diagnostics', 'Round discussion', 'Source', 'Settings · History']) {
       fireEvent.mouseDown(screen.getByRole('tab', { name: tabName }), { button: 0 });
-      assertNoHangulUi(container, true);
+      assertNoHangulUi(true);
     }
     expect(screen.getByRole('table', { name: 'Attempt history' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Attempt 1' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Server verdict' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Register request' }));
-    expect(screen.getByText('Round 3 · Fixed to this Round')).toBeTruthy();
-    assertNoHangulUi(container, true);
+    expect(screen.getByText('Round 3 · Selection locked')).toBeTruthy();
+    assertNoHangulUi(true);
     await user.click(screen.getByRole('button', { name: 'Close' }));
     await user.click(screen.getByRole('button', { name: 'Close Round' }));
     expect(screen.getByText(/Closing a Round cannot be undone/)).toBeTruthy();
-    assertNoHangulUi(container, true);
+    assertNoHangulUi(true);
   });
 
   it('GatePanel renders and validates in English without Hangul UI copy', async () => {
     const user = userEvent.setup();
-    const { container } = render(
+    render(
       <MenuQueryHost navigate={vi.fn()} time={time} lang="en">
         <GatePanel {...makeProps(makeRoundData())} round={bRound} selectedAttempt={{ id: 'other', attemptNo: 2 }} />
       </MenuQueryHost>,
@@ -277,6 +332,6 @@ describe('Scope B screens in English mode (#3722)', () => {
     await user.click(screen.getByRole('radio', { name: 'Exception' }));
     await user.click(screen.getByRole('button', { name: 'Record Gate decision' }));
     expect(screen.getByText('Enter a decision reason.')).toBeTruthy();
-    assertNoHangulUi(container);
+    assertNoHangulUi();
   });
 });

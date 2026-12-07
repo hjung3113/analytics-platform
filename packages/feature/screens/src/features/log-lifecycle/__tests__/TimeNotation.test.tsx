@@ -6,7 +6,7 @@ import type { Attempt, GateDecision, LifecycleApi, Model, Project, QueueStatus, 
 import { GatePanel } from '../GatePanel';
 import { RoundScreen } from '../RoundScreen';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
-import { pageCopy } from '../messages';
+import { pageCopy } from '../Round.messages';
 import { ModelsScreen } from '../ModelsScreen';
 import { QueueWindow, RequestDrawer, RequestsScreen } from '../RequestsScreen';
 import { fakeUi } from './presentation';

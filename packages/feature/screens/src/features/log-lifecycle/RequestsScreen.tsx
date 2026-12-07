@@ -24,8 +24,8 @@ export function QueueWindow({ api, compact = false }: Pick<ScreenProps, 'api'> &
   }}</ReadView>;
 }
 const ATTEMPT_COL_SIZE = {
-  ko: { attemptNo: 96, state: 130, verdict: 110 },
-  en: { attemptNo: 112, state: 136, verdict: 136 },
+  ko: { attemptNo: 96, state: 130, verdict: 110, worker: 130, ruleSet: 190 },
+  en: { attemptNo: 108, state: 120, verdict: 128, worker: 74, ruleSet: 100 },
 } as const;
 
 export function Attempts({ attempts, selected, onSelect, ui, compact = false, RuleSetLink }: { RuleSetLink?: ScreenProps['RuleSetLink']; compact?: boolean; attempts: Attempt[]; selected?: string | undefined; onSelect?(id: string): void; ui: ScreenProps['ui'] }) {
@@ -34,8 +34,8 @@ export function Attempts({ attempts, selected, onSelect, ui, compact = false, Ru
     { id: 'attemptNo', size: ATTEMPT_COL_SIZE[lang].attemptNo, header: tx(requestsText.colAttempt), sortable: false, cell: a => onSelect ? <Button variant={a.id === selected ? 'secondary' : 'link'} size="toolbar" onClick={() => onSelect(a.id)}>{tx(requestsText.attemptLabel(a.attemptNo))}</Button> : a.attemptNo },
     { id: 'state', size: ATTEMPT_COL_SIZE[lang].state, header: tx(requestsText.colRunState), sortable: false, cell: a => <StateBadge value={a.outcome} /> },
     { id: 'verdict', size: ATTEMPT_COL_SIZE[lang].verdict, header: tx(requestsText.colServerVerdict), sortable: false, cell: a => <StateBadge value={a.verdict} /> },
-    { id: 'worker', size: 130, header: tx(requestsText.worker), sortable: false, cell: a => <span className="font-mono text-xs block truncate" title={a.workerActorId}>{a.workerActorId}</span> },
-    { id: 'ruleSet', size: 190, header: tx(requestsText.ruleSet), sortable: false, cell: a => <RuleSetCell attempt={a} RuleSetLink={RuleSetLink} truncate /> },
+    { id: 'worker', size: ATTEMPT_COL_SIZE[lang].worker, header: tx(requestsText.worker), sortable: false, cell: a => <span className="font-mono text-xs block truncate" title={a.workerActorId}>{a.workerActorId}</span> },
+    { id: 'ruleSet', size: ATTEMPT_COL_SIZE[lang].ruleSet, header: tx(requestsText.ruleSet), sortable: false, cell: a => <RuleSetCell attempt={a} RuleSetLink={RuleSetLink} truncate /> },
     { id: 'startedAt', size: 130, header: tx(requestsText.started), sortable: false, cell: a => <FeatureTimestamp at={a.startedAt} notation="list" /> },
   ] });
 }

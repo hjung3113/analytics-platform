@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
-import { PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useTimeNotation, type PageProps } from '@ap/kernel';
-import { defineEndpoint, type AuditEvent, type EndpointSpec, isAnswered } from '@ap/contracts';
+import { PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, useMessages, usePlatform, usePlatformQuery, useTimeNotation, type PageProps } from '@ap/kernel';
+import { defineEndpoint, type AuditEvent, type EndpointSpec, type Text, isAnswered } from '@ap/contracts';
 import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { actions, endpoints, isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK } from '../endpoints';
@@ -52,22 +52,39 @@ function useAction(name: string): Action {
 const api: LifecycleApi = { useRead, useAction };
 function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, hideTitle = true, embedded = false, pageControls, emptyAction, filterKey, loading }: TableParts<T>) {
   const { lang } = useI18n();
-  const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: summary ?? formatText(lifecycleMessages.rowCount, lang, { count: rows.length }), controls: pagination }} /></div>;
+  const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: summary ?? formatText(lifecycleMessages.rowCount(rows.length), lang), controls: pagination }} /></div>;
   return embedded ? <EmbeddedPane>{table}</EmbeddedPane> : table;
 }
 function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'object') return String(value);
-  return Object.entries(value).map(([key, entry]) => `${lifecycleMessages.timelineFields[key]?.[lang] ?? key}: ${key === 'stage' || key === 'targetStage' ? STAGE_TEXT[String(entry)]?.[lang] ?? entry : key === 'decision' ? GATE_TEXT[String(entry)]?.[lang] ?? entry : entry === null ? lifecycleMessages.unassigned[lang] : String(entry)}`).join(' · ');
+  return Object.entries(value).map(([key, entry]) => {
+    const field = lifecycleMessages.timelineFields[key];
+    const label = field ? formatText(field, lang) : key;
+    let text: Text | undefined;
+    switch (key) {
+      case 'stage':
+      case 'targetStage': text = STAGE_TEXT[String(entry)]; break;
+      case 'decision': text = GATE_TEXT[String(entry)]; break;
+      default: if (entry === null) text = lifecycleMessages.unassigned;
+    }
+    return `${label}: ${text ? formatText(text, lang) : String(entry)}`;
+  }).join(' · ');
 }
 function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projectId: string }) {
-  const { lang, tx } = useI18n();
-  const mapped: AuditEvent[] = events.map(e => ({ id: e.id, at: e.at, actor: e.actor.displayName || tx(lifecycleMessages.unknownName), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [lifecycleMessages.timelineEvents[e.kind]?.[lang] ?? e.kind]: [snapshot(e.before, lang), snapshot(e.after, lang)] } }));
+  const { lang } = useI18n();
+  const mapped: AuditEvent[] = events.map(e => {
+    const event = lifecycleMessages.timelineEvents[e.kind];
+    const label = event ? formatText(event, lang) : e.kind;
+    return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [snapshot(e.before, lang), snapshot(e.after, lang)] } };
+  });
   return <AuditTimeline events={mapped} />;
 }
+const roundSourceMessages = { roundSourceReadonly: lifecycleMessages.roundSourceReadonly };
+
 function RoundSourceSlot({ View, parts }: { View: NonNullable<ReturnType<typeof roundSourceView>>; parts: Parameters<NonNullable<Presentation['sourceView']>>[0] }) {
-  const { tx } = useI18n();
-  return <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="round-source-slot"><p className="shrink-0 break-keep text-xs text-text-secondary">{tx(lifecycleMessages.roundSourceReadonly)}</p><div className="min-h-0 flex-1"><View {...parts} /></div></div>;
+  const t = useMessages(roundSourceMessages);
+  return <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="round-source-slot"><p className="shrink-0 break-keep text-xs text-text-secondary">{t('roundSourceReadonly')}</p><div className="min-h-0 flex-1"><View {...parts} /></div></div>;
 }
 /** The screen declares its head; the native host owns SDK composition and links. */
 const ReplacedScreen = createContext(false);
