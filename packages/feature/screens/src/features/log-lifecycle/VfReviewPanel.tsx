@@ -172,7 +172,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
           const match = filters.find(option => option === value);
           if (match) step({ filter: match, cursors: [] });
         }}>
-          {filters.map(key => <ToggleGroupItem key={key} value={key} appearance="selected-filter">{tx(vfText.filters[key])} <strong>{counts[key]}</strong></ToggleGroupItem>)}
+          {filters.map(key => <ToggleGroupItem key={key} value={key} appearance="selected-filter"><span>{tx(vfText.filters[key])} <strong>{counts[key]}</strong></span></ToggleGroupItem>)}
         </ToggleGroup>
         <div className="flex flex-wrap items-center gap-1">
           {VF_EXCEPTIONS.map(key => <Button key={key} type="button" size="toolbar" variant={exceptions.includes(key) ? 'secondary' : 'ghost'} aria-pressed={exceptions.includes(key)}

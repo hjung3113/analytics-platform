@@ -482,6 +482,12 @@ describe('Scope C screens in English mode (#3722)', () => {
     expect(screen.getByRole('radiogroup', { name: 'Waiting reason' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'All 4' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Decision needed 2' })).toBeTruthy();
+    // A segment is an inline-flex item: a space between label and count as its direct children collapses («All4»), so both sit in one inline box.
+    for (const name of ['All 4', 'Decision needed 2']) {
+      const segment = screen.getByRole('radio', { name });
+      expect([...segment.childNodes].map(node => node.nodeType)).toEqual([Node.ELEMENT_NODE]);
+      expect(segment.firstElementChild?.textContent).toBe(name);
+    }
     expect(screen.getByRole('button', { name: 'Evidence changed 1' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'On hold 1' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Missing 1' })).toBeTruthy();
