@@ -1468,4 +1468,22 @@ describe('release-unit folder presets', () => {
     }
     expect(offenders).toEqual([]);
   }, 120_000);
+
+  // #3474: a release-unit package builds `dist/` next to `src/`; its own `eslint .` must not read the emitted files
+  // (the `.d.ts` output does not parse under the source parser, and a later build-then-lint pass failed on it; emitted
+  // `.js` would be linted with the defaults).
+  it('every release-unit package with a build ignores its dist output', async () => {
+    const linted = [];
+    for await (const manifest of glob(['packages/sdk/*/package.json', 'packages/host/*/package.json'], { cwd: REPO_ROOT })) {
+      const dir = path.join(REPO_ROOT, path.dirname(manifest));
+      const scripts = (JSON.parse(await readFile(path.join(REPO_ROOT, manifest), 'utf8')) as { scripts?: Record<string, string> }).scripts;
+      if (!scripts?.build) continue;
+      const eslint = new ESLint({ cwd: dir });
+      for (const file of ['index.d.ts', 'index.js']) {
+        linted.push([path.join(path.dirname(manifest), 'dist', file), await eslint.isPathIgnored(path.join(dir, 'dist', file))]);
+      }
+    }
+    expect(linted.length).toBeGreaterThan(0);
+    expect(linted.filter(([, ignored]) => !ignored)).toEqual([]);
+  }, 120_000);
 });

@@ -614,6 +614,7 @@ const CONTRACTS_ONLY_RESTRICTION = { allow: ['contracts'], denyReact: true, mock
 
 /** @type {import('eslint').Linter.Config[]} */
 export const httpAdapter = [
+  BUILD_OUTPUT,
   layerConfig({ restriction: CONTRACTS_ONLY_RESTRICTION }),
   // Test files compare the response guards with the wire schemas and share stored-panel fixtures.
   testEntryOverride({ ...CONTRACTS_ONLY_RESTRICTION, allow: ['contracts', 'contract-schemas'] }, ['contract-schemas/source', SAVED_VIEW_PANEL_TEST_ENTRY], ['**/*.test.ts']),  NON_NULL,
@@ -621,6 +622,7 @@ export const httpAdapter = [
 
 /** @type {import('eslint').Linter.Config[]} */
 export const mockServer = [
+  BUILD_OUTPUT,
   layerConfig({ restriction: CONTRACTS_ONLY_RESTRICTION }),
   testEntryOverride(CONTRACTS_ONLY_RESTRICTION, [SAVED_VIEW_PANEL_TEST_ENTRY], ['**/*.test.ts']),
 ];
@@ -633,6 +635,7 @@ export const mockServer = [
 // mock-server (it must judge a real server the same way) and never React.
 /** @type {import('eslint').Linter.Config[]} */
 export const serverConformance = [
+  BUILD_OUTPUT,
   layerConfig({ restriction: { allow: ['contracts'], denyReact: true, mockAllowed: false } }),
 ];
 
