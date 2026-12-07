@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-/** Keep a portal target mounted while surfaces adopt it, restoring focus only if the move left focus unclaimed. */
+/**
+ * Keep a portal target mounted while surfaces adopt it, restoring focus only if the move left focus unclaimed.
+ * An owner hidden with React `Activity` is not supported: its effect cleanup removes the host from a surface that stays alive.
+ */
 export function useMovableHost({ enabled, tag = 'div', className, restoreFocus = true, onRelease }: {
   enabled: boolean;
   tag?: 'div' | 'span';
@@ -15,7 +18,6 @@ export function useMovableHost({ enabled, tag = 'div', className, restoreFocus =
     if (enabled && !host) setHost(document.createElement(tag));
     if (!enabled && host) {
       pendingFocus.current = null;
-      host.remove();
       setHost(null);
     }
   }, [enabled, host, tag]);
