@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import type { AuditEvent } from '@ap/contracts';
 import { AuditTimeline } from '../AuditTimeline';
+import { itemAt } from '../../itemAt';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const events: readonly AuditEvent[] = [{ id: 'e1', at: '2026-11-17T00:00:00Z', actor: 'actor-1', action: 'update', source: 'user', target: { type: 'item', id: 'one', scopeId: null }, changes: { upper: ['10', '20'], lower: [null, '5'], raw: ['before', 'after'] } }];
@@ -46,7 +47,7 @@ it('resolves an actor name while retaining the raw identity in its title; undefi
 });
 
 it('label-only entries preserve values and null symbols; inherited record keys are raw fields', () => {
-  render(<I18nProvider><AuditTimeline events={[{ ...events[0], changes: { lower: [null, '5'], constructor: ['old', 'new'] as [string, string] } }]} fields={{ lower: { label: { ko: '하한', en: 'Lower bound' } } }} /></I18nProvider>);
+  render(<I18nProvider><AuditTimeline events={[{ ...itemAt(events, 0), changes: { lower: [null, '5'], constructor: ['old', 'new'] as [string, string] } }]} fields={{ lower: { label: { ko: '하한', en: 'Lower bound' } } }} /></I18nProvider>);
   expect(screen.getByRole('term', { name: '하한' })).toBeVisible();
   expect(screen.getByText('∅')).toBeVisible(); expect(screen.getByText('5')).toBeVisible();
   expect(screen.getByText('constructor')).toHaveRole('term');

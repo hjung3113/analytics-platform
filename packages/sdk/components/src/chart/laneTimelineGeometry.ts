@@ -2,6 +2,7 @@ import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { TimelineLane, TimelineSegment } from './LaneTimeline';
 import type { LaneItem, LaneModel } from './laneTimelineModel';
+import { itemAt } from '../itemAt';
 
 // The column-array model and its time index live in laneTimelineModel.ts; this file keeps the import path stable.
 export { GUTTER, ROW_HEIGHT, HEADER_HEIGHT, laneDiagnostic, prepareLanes, visibleRects, fillVisibleRects, segmentRect, laneGeometry, visibleLanes, hitTest, RectBuffer, laneWindow, FLAG_ORPHAN, FLAG_OPEN, FLAG_NEUTRAL } from './laneTimelineModel';
@@ -31,9 +32,9 @@ export function segmentText(
   formatTooltip: ((segment: TimelineSegment, lane: TimelineLane) => string) | undefined,
   lang: 'ko' | 'en',
 ) {
-  const lane = model.lanes[item.laneIndex];
+  const lane = itemAt(model.lanes, item.laneIndex);
   const formatted = formatTooltip?.(item.segment, lane);
-  return `${lane.label} · ${formatted ? `${formatted} · ` : ''}${segmentSummary(item.segment, lang, model.cols[item.laneIndex].depth[item.index - model.offsets[item.laneIndex]])}`;
+  return `${lane.label} · ${formatted ? `${formatted} · ` : ''}${segmentSummary(item.segment, lang, itemAt(itemAt(model.cols, item.laneIndex).depth, item.index - itemAt(model.offsets, item.laneIndex)))}`;
 }
 const MINUTE = 60_000; const HOUR = 3_600_000; const DAY = 86_400_000;
 // Calendar steps only: epoch ms aligns with UTC minute/hour/midnight boundaries, so every tick lands on a wall-clock unit.
@@ -50,12 +51,12 @@ export function niceTicks(view: [number, number], width: number, tickSpacing = D
     unit === DAY
       ? // Calendar day steps: 1, 2, 5, 10, 20, 50, … days.
         ((() => { const days = desired / DAY; const base = 10 ** Math.floor(Math.log10(days)); return ([1, 2, 5].map(m => m * base).find(n => n >= days) ?? 10 * base) * DAY; })())
-      : UNIT_STEPS[unit].map(n => n * unit).find(n => n >= desired)!;
+      : itemAt(UNIT_STEPS, unit).map(n => n * unit).find(n => n >= desired)!;
   // A rounded step larger than the view can put the next aligned tick beyond its end.
   // Use the largest preceding calendar step that fits, preserving aligned (not endpoint) ticks.
   const span = view[1] - view[0];
   if (step > span && span >= MINUTE) {
-    const preceding = [...UNIT_STEPS[MINUTE].map(n => n * MINUTE), ...UNIT_STEPS[HOUR].map(n => n * HOUR)];
+    const preceding = [...itemAt(UNIT_STEPS, MINUTE).map(n => n * MINUTE), ...itemAt(UNIT_STEPS, HOUR).map(n => n * HOUR)];
     for (let base = DAY; base <= span; base *= 10) preceding.push(base, 2 * base, 5 * base);
     step = preceding.filter(n => n <= span).at(-1)!;
   }
@@ -72,7 +73,7 @@ export function laneTickLabel(time: number, first: boolean) {
 }
 function lowerBound(values: number[], value: number) {
   let lo = 0; let hi = values.length;
-  while (lo < hi) { const mid = (lo + hi) >>> 1; if (values[mid] < value) lo = mid + 1; else hi = mid; }
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (itemAt(values, mid) < value) lo = mid + 1; else hi = mid; }
   return lo;
 }
 /** Input sorted once at the data boundary; each bin uses binary search on that cache. */

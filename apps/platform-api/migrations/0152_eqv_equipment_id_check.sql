@@ -1,0 +1,1 @@
+ALTER TABLE "eqv"."equipment" ADD CONSTRAINT "equipment_equipment_id_check" CHECK ("eqv"."equipment"."equipment_id" ~ '^[A-Za-z0-9]{1,10}$');

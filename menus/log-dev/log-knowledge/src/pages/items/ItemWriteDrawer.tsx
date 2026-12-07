@@ -1,26 +1,26 @@
+import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '../../messages';
 import { useEffect, useId, useLayoutEffect, useState } from 'react';
-import type { ActionResult } from '@ap/contracts';
+import type { ActionResult, FieldError, Text } from '@ap/contracts';
 import { useI18n, useMenuAction, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
 import { Button, Callout, Input, RadioGroup, RadioGroupItem, Textarea, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
-import { ITEM_LIMITS, ITEM_TYPE_CODES, ITEM_TYPE_LABEL, itemCreate, itemDerive, itemRevise, type ItemDetail, type ItemTypeCode, type ItemWriteResult } from '../../endpoints';
-import { EvidenceEditor, Field, OwnerPicker, useCloseGuard, useDirtyReport } from './ItemFormParts';
-import { useSpecWords } from '../spec/SpecControls';
+import { ITEM_LIMITS, ITEM_TYPE_CODES, itemCreate, itemDerive, itemRevise, type ItemDetail, type ItemTypeCode, type ItemWriteResult } from '../../endpoints';
+import { EvidenceEditor, Field, closeGuardCopy, OwnerPicker, useCloseGuard, useDirtyReport } from './ItemFormParts';
 import { SubjectPicker } from './ItemSubjects';
 import { ItemRelations } from './ItemRelations';
 import { relationInputs, relationRowsOf, validateRelations } from './itemRelationModel';
 import { picksOf, subjectsPayload, toSubjectInputs, subjectErrorText, type SubjectPick } from './subjectModel';
-import { itemNoLabel, ownerText } from './itemModel';
+import { itemNoLabel, ownerText, itemTypeText } from './itemModel';
 import { withFieldsSummary } from '../fieldRejection';
 import {
-  createInput, deriveForm, deriveInput, deriveNotice, emptyForm, itemErrorText, mapItemErrors, ownerLine, reviseForm, reviseInput, validateForm,
+  createInput, deriveForm, deriveInput, deriveNotice, emptyForm, itemErrorText, localErrorText, mapItemErrors, ownerLine, reviseForm, reviseInput, validateForm,
   type FormErrors, type WriteForm, type WriteMode,
 } from './itemWriteModel';
 
 const sameInput = (value: unknown, initial: unknown) => JSON.stringify(value) === JSON.stringify(initial);
 const CONTENT_FIELDS = ['typeCode', 'title', 'observation', 'expected', 'analysisOpinion', 'improvement', 'changeNote'] as const;
-type Banner = { kind: 'conflict' } | { kind: 'failed'; text: string; retry?: () => void };
-const failureText = (outcome: string) => (outcome === 'unknown' ? '저장됐는지 확인하지 못했습니다. 다시 시도하기 전에 목록을 확인해 주세요.' : outcome === 'forbidden' ? '이 작업을 할 권한이 없습니다.' : '저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
+type Banner = { kind: 'conflict' } | { kind: 'failed'; text: Text; retry?: () => void };
+const failureText = (outcome: string) => (outcome === 'unknown' ? itemMessages.checkSave : outcome === 'forbidden' ? catalogMessages.forbidden : catalogMessages.couldNotSaveRetry);
 
 export type ItemWriteTarget =
   | { mode: 'create'; ownerModelId: string }
@@ -86,7 +86,7 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
   const { setPage, navigate, linkTo, toast } = usePlatform();
   const ime = useImeEnterGuard();
   const create = useMenuAction(itemCreate), revise = useMenuAction(itemRevise), derive = useMenuAction(itemDerive);
-  const uid = useId(), w = useSpecWords();
+  const uid = useId();
   const mode: WriteMode = target.mode;
   const [initialDraft] = useState(() => initialDraftOf(target));
   const [draft, setDraft, { restored, discard }] = draftState;
@@ -102,13 +102,13 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
     setDraft(held => ({ ...held, relations: next }));
   };
   const [initialRelations] = useState(() => JSON.stringify(initialDraft.relations));
-  const { t } = useI18n();
+  const { t, tx, lang } = useI18n();
   const { setDiscard } = guard;
   useEffect(() => setDiscard(discard), [setDiscard, discard]);
   const ownerModelId = target.mode === 'revise' ? target.detail.item.owner.modelId : form.modelId;
   // Capture the detail snapshot when reload is requested so a restored v1 draft still waits for refetch before adopting v2+.
   const [reloadBaseDetail, setReloadBaseDetail] = useState<ItemDetail | null>(null);
-  const [serverErrors, setServerErrors] = useState<FormErrors>({});
+  const [rejection, setRejection] = useState<{ fields: readonly FieldError[]; evidenceCount: number } | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
   useLayoutEffect(() => {
     if (reloadBaseDetail !== null && target.mode === 'revise' && target.detail !== reloadBaseDetail && target.detail.item.version !== baseVersion) {
@@ -139,18 +139,14 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
     else guard.force();
   };
   function settle<T>(res: ActionResult<T>, onOk: (data: T | null) => void) {
-    if (res.outcome === 'ok') { discard(); setBanner(null); setServerErrors({}); guard.release(() => onOk(res.data)); return; }
+    if (res.outcome === 'ok') { discard(); setBanner(null); setRejection(null); guard.release(() => onOk(res.data)); return; }
     if (res.outcome === 'conflict') { setBanner({ kind: 'conflict' }); return; }
-    const subjectErrors = res.outcome === 'invalid' ? res.fieldErrors.filter(e => e.path[0] === 'subjects') : [];
-    const mapped = res.outcome === 'invalid' ? mapItemErrors(res.fieldErrors.filter(e => e.path[0] !== 'subjects' && e.path[0] !== 'relations'), CONTENT_FIELDS, form.evidence.length) : {};
-    if (subjectErrors.length) mapped['subjects'] = subjectErrors.map(e => w(subjectErrorText(e.code).ko, subjectErrorText(e.code).en)).join(' ');
-    if (res.outcome === 'invalid') for (const e of res.fieldErrors.filter(e => e.path[0] === 'relations')) {
-      const key = e.path[1] !== undefined ? `relations.${e.path[1]}` : 'relations';
-      mapped[key] = w('Event 관계 기록의 종류와 Event 키를 확인하세요.', 'Check the relation kind and Event keys.');
+    if (res.outcome === 'invalid' && res.fieldErrors.length > 0) {
+      setRejection({ fields: res.fieldErrors, evidenceCount: form.evidence.length });
+      setBanner(null);
+      return;
     }
-    // Like the spec drawers' problem line: one form-level alert when the server marks fields (`subjects` announces itself).
-    setServerErrors(withFieldsSummary(mapped, ['subjects']));
-    if (res.outcome === 'invalid' && Object.keys(mapped).length > 0) { setBanner(null); return; }
+    setRejection(null);
     setBanner({ kind: 'failed', text: failureText(res.outcome), ...(res.retry ? { retry: () => { const retry = res.retry; if (retry) void retry().then(next => settle(next as ActionResult<T>, onOk)).catch(() => undefined); } } : {}) });
   }
   const subjectPayloadOf = (held: SubjectPick[] = picks) => (target.mode === 'revise' ? subjectsPayload(ownerModelId, target.detail.subjects, held) : null);
@@ -160,77 +156,84 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
     validate: held => {
       const found: FormErrors = { ...validateForm(held.form, mode), ...(mode !== 'derive' ? validateRelations(held.relations) : {}) };
       const subjectPayload = subjectPayloadOf(held.picks);
-      if (subjectPayload?.send && subjectPayload.blocked.length) found['subjects'] = w('대상 목록을 바꾸려면 사라진 대상을 먼저 빼 주세요.', 'Remove missing targets before changing the subject list.');
+      if (subjectPayload?.send && subjectPayload.blocked.length) found['subjects'] = itemMessages.removeMissingTargets.ko;
       return found;
     },
     onValid: () => send(),
   });
-  const errors: FormErrors = { ...serverErrors };
-  for (const [key, message] of Object.entries(local.errors)) if (message) errors[key] = message;
+  const fields = rejection?.fields ?? [];
+  const mapped = mapItemErrors(fields.filter(e => e.path[0] !== 'subjects' && e.path[0] !== 'relations'), CONTENT_FIELDS, rejection?.evidenceCount ?? 0, lang);
+  const subjectErrors = fields.filter(e => e.path[0] === 'subjects');
+  if (subjectErrors.length) mapped['subjects'] = subjectErrors.map(e => tx(subjectErrorText(e.code))).join(' ');
+  for (const e of fields.filter(e => e.path[0] === 'relations')) {
+    const key = e.path[1] !== undefined ? `relations.${e.path[1]}` : 'relations';
+    mapped[key] = tx(itemMessages.checkRelations);
+  }
+  // Like the spec drawers' problem line: one form-level alert when the server marks fields (`subjects` announces itself).
+  const errors = withFieldsSummary(mapped, ['subjects'], lang);
+  for (const [key, message] of Object.entries(local.errors)) if (message) errors[key] = localErrorText(message, lang);
   const submitLocal = local.handleSubmit(draft);
   const send = () => {
     const subjectPayload = subjectPayloadOf();
     if (target.mode === 'create') {
-      void create.run({ ...createInput(form), subjects: toSubjectInputs(ownerModelId, picks), relations: relationInputs(relations) }).then(res => settle(res, data => { toast('기술 Item을 등록했습니다'); goToItem(data); })).catch(() => undefined);
+      void create.run({ ...createInput(form), subjects: toSubjectInputs(ownerModelId, picks), relations: relationInputs(relations) }).then(res => settle(res, data => { toast(tx(itemMessages.itemCreated)); goToItem(data); })).catch(() => undefined);
     } else if (target.mode === 'revise') {
       const { detail } = target;
       void revise.run({ ...reviseInput(detail.item.id, form), ...(subjectPayload?.send ? { subjects: subjectPayload.subjects } : {}), ...(JSON.stringify(relations) !== initialRelations ? { relations: relationInputs(relations) } : {}) }, { expectedVersion: baseVersion })
-        .then(res => settle(res, () => { toast('새 리비전을 저장했습니다'); setPage({ drawer: null, rev: null }); })).catch(() => undefined);
+        .then(res => settle(res, () => { toast(tx(itemMessages.revisionSaved)); setPage({ drawer: null, rev: null }); })).catch(() => undefined);
     } else {
       const { detail } = target;
-      void derive.run(deriveInput(detail.item.id, detail.revision.revisionNo, form)).then(res => settle(res, data => { toast('관련 Item을 작성했습니다'); goToItem(data); })).catch(() => undefined);
+      void derive.run(deriveInput(detail.item.id, detail.revision.revisionNo, form)).then(res => settle(res, data => { toast(tx(itemMessages.relatedCreated)); goToItem(data); })).catch(() => undefined);
     }
   };
 
   const latest = target.mode === 'revise' ? target.detail.item.latestRevisionNo : 0;
-  return <form className="flex min-h-full flex-col gap-4" noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onSubmit={event => { if (busy || banner?.kind === 'conflict') { event.preventDefault(); return; } setServerErrors({}); setBanner(null); submitLocal(event); }}>
+  return <form className="flex min-h-full flex-col gap-4" noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onSubmit={event => { if (busy || banner?.kind === 'conflict') { event.preventDefault(); return; } setRejection(null); setBanner(null); submitLocal(event); }}>
     {restored && <Callout tone="blue" title={t('sessionDraftRestoredTitle')}>{t('sessionDraftRestored')}</Callout>}
-    {banner?.kind === 'conflict' && <Callout tone="amber" title="다른 사람이 먼저 고쳤습니다"
-      action={<Button type="button" size="sm" variant="secondary" onClick={() => { if (target.mode === 'revise') setReloadBaseDetail(target.detail); onReload(); }}>최신 불러오기</Button>}>
-      작성 중인 입력은 유지됩니다. 최신 상태를 확인한 뒤 다시 저장하세요.
-    </Callout>}
-    {banner?.kind === 'failed' && <Callout tone="red" title="저장하지 못했습니다" action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>다시 시도</Button> : undefined}>{banner.text}</Callout>}
-    {errors['form'] && <Callout tone="red" title="입력을 확인해 주세요"><span role="alert">{errors['form']}</span></Callout>}
-    {target.mode === 'derive' && <Callout tone="blue" title="파생 작성">{deriveNotice(target.detail.item.itemNo, target.detail.revision.revisionNo)}</Callout>}
-    {target.mode === 'revise' && target.viewedRevisionNo !== null && target.viewedRevisionNo !== latest && <Callout tone="amber" title="최신 리비전을 고칩니다">
-      r{target.viewedRevisionNo}을 보고 있지만 수정은 항상 최신 리비전 r{latest}를 바탕으로 합니다.
+    {banner?.kind === 'conflict' && <Callout tone="amber" title={tx(commonMessages.changedFirst)}
+      action={<Button type="button" size="sm" variant="secondary" onClick={() => { if (target.mode === 'revise') setReloadBaseDetail(target.detail); onReload(); }}>{tx(itemMessages.loadLatest)}</Button>}>{tx(itemMessages.keepDraft)}</Callout>}
+    {banner?.kind === 'failed' && <Callout tone="red" title={tx(catalogMessages.couldNotSave)} action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>{tx(commonMessages.retry)}</Button> : undefined}>{tx(banner.text)}</Callout>}
+    {errors['form'] && <Callout tone="red" title={tx(itemMessages.checkInput)}><span role="alert">{errors['form']}</span></Callout>}
+    {target.mode === 'derive' && <Callout tone="blue" title={tx(itemMessages.derive)}>{deriveNotice(target.detail.item.itemNo, target.detail.revision.revisionNo, lang)}</Callout>}
+    {target.mode === 'revise' && target.viewedRevisionNo !== null && target.viewedRevisionNo !== latest && <Callout tone="amber" title={tx(itemMessages.editingLatest)}>
+      {tx(itemMessages.editsLatestRevision(target.viewedRevisionNo, latest))}
     </Callout>}
     {target.mode === 'revise'
-      ? <Field id={`${uid}-owner`} label="소유 대상" hint="등록 후에는 소유 대상을 바꿀 수 없습니다"><p id={`${uid}-owner`} className="text-sm">{ownerLine(target.detail.item.owner)}</p></Field>
+      ? <Field id={`${uid}-owner`} label={tx(itemMessages.ownerTarget)} hint={tx(itemMessages.ownerFixed)}><p id={`${uid}-owner`} className="text-sm">{ownerLine(target.detail.item.owner, lang)}</p></Field>
       : <OwnerPicker uid={uid} form={form} onChange={set} error={err('owner')} />}
-    <Field id={`${uid}-typeCode`} label="유형" required error={err('typeCode')}>
-      <RadioGroup appearance="segmented" aria-label="유형" value={form.typeCode} onValueChange={next => set({ typeCode: next as ItemTypeCode })}>
-        {ITEM_TYPE_CODES.map(code => <RadioGroupItem key={code} appearance="segmented" value={code}>{ITEM_TYPE_LABEL[code]}</RadioGroupItem>)}
+    <Field id={`${uid}-typeCode`} label={tx(itemMessages.type)} required error={err('typeCode')}>
+      <RadioGroup appearance="segmented" aria-label={tx(itemMessages.type)} value={form.typeCode} onValueChange={next => set({ typeCode: next as ItemTypeCode })}>
+        {ITEM_TYPE_CODES.map(code => <RadioGroupItem key={code} appearance="segmented" value={code}>{itemTypeText(code, lang)}</RadioGroupItem>)}
       </RadioGroup>
     </Field>
-    <Field id={`${uid}-title`} label="제목" required error={err('title')}>
+    <Field id={`${uid}-title`} label={tx(itemMessages.title)} required error={err('title')}>
       <Input id={`${uid}-title`} value={form.title} onChange={e => set({ title: e.target.value })} aria-invalid={err('title') !== undefined} aria-describedby={describedBy('title')} />
     </Field>
-    <Field id={`${uid}-observation`} label="관찰 사실" error={err('observation')} hint="관찰 사실과 기대·기준 중 하나는 써야 합니다 (사실만, 해석은 분석 의견에)">
+    <Field id={`${uid}-observation`} label={tx(itemMessages.observation)} error={err('observation')} hint={tx(itemMessages.observationHelp)}>
       <Textarea id={`${uid}-observation`} value={form.observation} onChange={e => set({ observation: e.target.value })} aria-invalid={err('observation') !== undefined} aria-describedby={describedBy('observation')} />
     </Field>
-    <Field id={`${uid}-expected`} label="기대·기준" error={err('expected')}>
+    <Field id={`${uid}-expected`} label={tx(itemMessages.expected)} error={err('expected')}>
       <Textarea id={`${uid}-expected`} value={form.expected} onChange={e => set({ expected: e.target.value })} aria-invalid={err('expected') !== undefined} aria-describedby={describedBy('expected')} />
     </Field>
     <div data-kind="opinion" className="grid gap-1.5 rounded-md border border-dashed border-border-strong bg-surface-sunken p-3">
-      <Field id={`${uid}-analysisOpinion`} label="분석 의견" badge="의견 · 사실 아님" error={err('analysisOpinion')}>
+      <Field id={`${uid}-analysisOpinion`} label={tx(itemMessages.analysisOpinion)} badge={tx(itemMessages.opinion)} error={err('analysisOpinion')}>
         <Textarea id={`${uid}-analysisOpinion`} value={form.analysisOpinion} onChange={e => set({ analysisOpinion: e.target.value })} aria-invalid={err('analysisOpinion') !== undefined} aria-describedby={describedBy('analysisOpinion')} />
       </Field>
     </div>
-    <Field id={`${uid}-improvement`} label="개선 방향" error={err('improvement')}>
+    <Field id={`${uid}-improvement`} label={tx(itemMessages.improvement)} error={err('improvement')}>
       <Textarea id={`${uid}-improvement`} value={form.improvement} onChange={e => set({ improvement: e.target.value })} aria-invalid={err('improvement') !== undefined} aria-describedby={describedBy('improvement')} />
     </Field>
     {target.mode === 'derive'
-      ? <p className="rounded-md bg-surface-sunken p-3 text-sm text-text-secondary">근거는 파생 작성에서 추가할 수 없습니다. 작성한 뒤 새 리비전에서 추가합니다.</p>
-      : <div className="grid gap-1.5"><h3 className="text-sm font-medium text-text-primary">근거 포인터</h3><EvidenceEditor uid={uid} rows={form.evidence} onChange={evidence => set({ evidence })} errors={errors} /></div>}
+      ? <p className="rounded-md bg-surface-sunken p-3 text-sm text-text-secondary">{tx(itemMessages.deriveEvidence)}</p>
+      : <div className="grid gap-1.5"><h3 className="text-sm font-medium text-text-primary">{tx(itemMessages.evidencePointers)}</h3><EvidenceEditor uid={uid} rows={form.evidence} onChange={evidence => set({ evidence })} errors={errors} /></div>}
     {target.mode !== 'derive' && <ItemRelations modelId={ownerModelId} softwareId={target.mode === 'revise' ? target.detail.item.owner.softwareId : form.ownerKind === 'software' ? form.softwareId || undefined : undefined} rows={relations} onChange={setRelations} errors={errors} disabled={busy} />}
     {target.mode !== 'derive' && <><SubjectPicker subjects={target.mode === 'revise' ? target.detail.subjects : undefined} modelId={ownerModelId} picks={picks} onChange={setPicks} disabled={busy} />{errors['subjects'] && <p role="alert" className="text-sm text-text-danger-label">{errors['subjects']}</p>}</>}
-    {target.mode === 'revise' && <Field id={`${uid}-changeNote`} label="변경 사유" required error={err('changeNote')} hint={`리비전 목록에 표시됩니다 (${ITEM_LIMITS.changeNote}자 이하)`}>
+    {target.mode === 'revise' && <Field id={`${uid}-changeNote`} label={tx(itemMessages.changeReason)} required error={err('changeNote')} hint={tx(itemMessages.changeNoteHint(ITEM_LIMITS.changeNote))}>
       <Input id={`${uid}-changeNote`} value={form.changeNote} onChange={e => set({ changeNote: e.target.value })} aria-invalid={err('changeNote') !== undefined} aria-describedby={describedBy('changeNote')} />
     </Field>}
     <div className="sticky bottom-0 z-10 -mx-5 mt-auto flex items-center justify-end gap-2 border-t border-border-subtle bg-surface-detail px-5 py-3">
-      <Button type="button" variant="secondary" onClick={guard.request}>취소</Button>
-      <Button type="submit" disabled={busy || banner?.kind === 'conflict'}>{busy ? '저장 중…' : target.mode === 'revise' ? '새 리비전 저장' : target.mode === 'derive' ? '관련 Item 작성' : '등록'}</Button>
+      <Button type="button" variant="secondary" onClick={guard.request}>{tx(commonMessages.cancel)}</Button>
+      <Button type="submit" disabled={busy || banner?.kind === 'conflict'}>{busy ? tx(commonMessages.saving) : target.mode === 'revise' ? tx(itemMessages.saveRevision) : target.mode === 'derive' ? tx(itemMessages.createRelated) : tx(itemMessages.register)}</Button>
     </div>
   </form>;
 }
@@ -241,15 +244,16 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
  * A conflict keeps the form and its subjects; reload advances the version only after the new detail arrives.
  */
 function ItemWriteDrawerView({ target, onClose, draftState }: { target: ItemWriteTarget; onClose: () => void; draftState: WriteDraftHandle }) {
+  const { tx } = useI18n();
   const [, , { discard }] = draftState;
-  const guard = useCloseGuard(() => { discard(); onClose(); });
+  const guard = useCloseGuard(() => { discard(); onClose(); }, closeGuardCopy(tx));
   useUnsavedGuard(guard.dirty && !guard.released, { leaves: 'address', onDiscard: discard });
-  const title = target.mode === 'create' ? '새 기술 Item' : target.mode === 'revise' ? '기술 Item 수정' : '관련 Item으로 신규 작성';
+  const title = target.mode === 'create' ? tx(modelsMessages.newItem) : target.mode === 'revise' ? tx(itemMessages.editItem) : tx(itemMessages.deriveItem);
   const id = target.mode === 'revise' ? itemNoLabel(target.detail.item.itemNo) : undefined;
-  const subtitle = target.mode === 'create' ? '전체 기술 Item' : ownerText(target.detail.item.owner);
+  const subtitle = target.mode === 'create' ? tx(itemMessages.allTechnicalItems) : ownerText(target.detail.item.owner);
   const key = target.mode === 'revise' ? `revise:${target.detail.item.id}` : target.mode === 'derive' ? `derive:${target.detail.item.id}:${target.detail.revision.revisionNo}` : 'create';
   return <>
-    <DetailDrawer key={target.mode} id={id} title={title} subtitle={subtitle} copyPage={null} onClose={guard.request} tabs={[{ id: 'form', label: '내용', content: <WriteFormBody key={key} target={target} draftState={draftState} guard={guard} onReload={() => { if (target.mode === 'revise') target.onReload(); }} /> }]} />
+    <DetailDrawer key={target.mode} id={id} title={title} subtitle={subtitle} copyPage={null} onClose={guard.request} tabs={[{ id: 'form', label: tx(commonMessages.content), content: <WriteFormBody key={key} target={target} draftState={draftState} guard={guard} onReload={() => { if (target.mode === 'revise') target.onReload(); }} /> }]} />
     {guard.dialog}
   </>;
 }

@@ -9,6 +9,7 @@ import { baselineInput } from '../__fixtures__/baselineInput';
 import { CHART_ECHARTS_THEME } from '../chartMarks';
 import { chartPointKey } from '../chartStatus';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { itemAt } from '../../itemAt';
 
 echarts.use([LineChart, GridComponent, SVGRenderer]);
 
@@ -28,8 +29,8 @@ it('draws a selected line point with the 1.5px ring in the selection colour, on 
     const rings = [...svg.matchAll(/<path[^>]*stroke="#ff0000"[^>]*>/g)].map(match => match[0]);
     expect(rings).toHaveLength(1);
     // The symbol path is unit-sized and scaled by its transform, so the drawn ring is stroke-width × scale.
-    const scale = Number(/matrix\(([\d.]+),/.exec(rings[0])![1]);
-    expect(Number(/stroke-width="([\d.]+)"/.exec(rings[0])![1]) * scale).toBeCloseTo(1.5);
+    const scale = Number(/matrix\(([\d.]+),/.exec(itemAt(rings, 0))![1]);
+    expect(Number(/stroke-width="([\d.]+)"/.exec(itemAt(rings, 0))![1]) * scale).toBeCloseTo(1.5);
     expect(rings[0]).toContain('fill="#00ff00"');
   } finally { chart.dispose(); }
 });

@@ -7,6 +7,7 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { groupId, groupPage, spaceId, type ApiResponse, type GroupedPageResult, type TableQuery } from '@ap/contracts';
 import { tableSizeLocalKey } from '../tableSize';
 import { PlatformDataTable, type PlatformColumn } from '../PlatformDataTable';
+import { itemAt } from '../../itemAt';
 
 // #556d: server row groups (ADR-0104) — opt-in `groupable` column; the table renders the server's groups, never groups or sums a page itself.
 let storage = memoryStorage();
@@ -129,15 +130,15 @@ describe('PlatformDataTable row groups (#556d)', () => {
     await choose('line');
     await waitFor(() => expect(headerRows(view.container)).toHaveLength(3));
     const [a, b, none] = headerRows(view.container);
-    expect(a.textContent).toContain('A');
-    expect(a.textContent).toContain('3행 (전체 결과)');
-    expect(b.textContent).toContain('2행 (전체 결과)');
-    expect(none.textContent).toContain('(값 없음)');
-    const subtotal = a.querySelector('[data-group-subtotal]')!;
+    expect(a?.textContent).toContain('A');
+    expect(a?.textContent).toContain('3행 (전체 결과)');
+    expect(b?.textContent).toContain('2행 (전체 결과)');
+    expect(none?.textContent).toContain('(값 없음)');
+    const subtotal = a?.querySelector('[data-group-subtotal]')!;
     expect(subtotal.getAttribute('title')).toBe('전체 결과 기준 합계');
     expect(subtotal.textContent).toContain('전체 결과 합계');
     expect(subtotal.textContent).toContain('6');
-    expect(b.querySelector('[data-group-subtotal]')!.textContent).toContain('30');
+    expect(b?.querySelector('[data-group-subtotal]')!.textContent).toContain('30');
     expect(view.container.querySelector('[role="table"]')!.getAttribute('aria-rowcount')).toBe('-1');
     const indices = [...view.container.querySelectorAll('[role="rowgroup"]:last-of-type [role="row"]')].map(r => r.getAttribute('aria-rowindex'));
     expect(indices).toEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10'].slice(0, indices.length));
@@ -192,8 +193,8 @@ describe('PlatformDataTable row groups (#556d)', () => {
     await waitFor(() => expect(headerRows(pinned.container)).toHaveLength(3));
     const [pa, pb] = headerRows(pinned.container);
     expect((pinned.container.querySelector('[role="columnheader"][data-column="qty"]') as HTMLElement).style.position).toBe('sticky'); // the preference took effect
-    expect(pa.querySelector('[data-column="qty"][data-group-subtotal]')!.textContent).toContain('6');
-    expect(pb.querySelector('[data-column="qty"][data-group-subtotal]')!.textContent).toContain('30');
+    expect(pa?.querySelector('[data-column="qty"][data-group-subtotal]')!.textContent).toContain('6');
+    expect(pb?.querySelector('[data-column="qty"][data-group-subtotal]')!.textContent).toContain('30');
     pinned.unmount();
     storage = memoryStorage(); vi.stubGlobal('localStorage', storage);
     const reordered: PlatformColumn<Row>[] = [{ id: 'qty', header: '수량', align: 'right', subtotal: true }, { id: 'line', header: '라인', groupable: true }];
@@ -202,10 +203,10 @@ describe('PlatformDataTable row groups (#556d)', () => {
     await choose('line');
     await waitFor(() => expect(headerRows(first.container)).toHaveLength(3));
     const [a, b] = headerRows(first.container);
-    const totalA = a.querySelector('[data-column="qty"][data-group-subtotal]')!;
+    const totalA = a?.querySelector('[data-column="qty"][data-group-subtotal]')!;
     expect(totalA.textContent).toContain('6');
-    expect(a.textContent).toContain('A'); // the label shares the first cell
-    expect(b.querySelector('[data-column="qty"][data-group-subtotal]')!.textContent).toContain('30');
+    expect(a?.textContent).toContain('A'); // the label shares the first cell
+    expect(b?.querySelector('[data-column="qty"][data-group-subtotal]')!.textContent).toContain('30');
   });
 
   it('the group header content is a sticky anchor at the left-pinned width, so it stays visible while the table scrolls sideways (UX-1)', async () => {
@@ -216,9 +217,9 @@ describe('PlatformDataTable row groups (#556d)', () => {
     await screen.findByText(/1\/1/);
     await choose('line');
     await waitFor(() => expect(headerRows(plain.container)).toHaveLength(3));
-    expect(leftOf(headerRows(plain.container)[0]).position).toBe('sticky');
-    expect(leftOf(headerRows(plain.container)[0]).left).toBe('0px');
-    expect(headerRows(plain.container)[0].querySelector('[data-group-lead] button')).not.toBeNull(); // the button lives in the anchor
+    expect(leftOf(itemAt(headerRows(plain.container), 0)).position).toBe('sticky');
+    expect(leftOf(itemAt(headerRows(plain.container), 0)).left).toBe('0px');
+    expect(headerRows(plain.container)[0]?.querySelector('[data-group-lead] button')).not.toBeNull(); // the button lives in the anchor
     plain.unmount();
     // (b) a left-pinned column: offset = its width
     storage = memoryStorage(); vi.stubGlobal('localStorage', storage);
@@ -229,7 +230,7 @@ describe('PlatformDataTable row groups (#556d)', () => {
     await waitFor(() => expect(headerRows(pinned.container)).toHaveLength(3));
     const widthB = pinnedWidth(pinned.container);
     expect(widthB).toBeGreaterThan(0);
-    expect(leftOf(headerRows(pinned.container)[0]).left).toBe(`${widthB}px`);
+    expect(leftOf(itemAt(headerRows(pinned.container), 0)).left).toBe(`${widthB}px`);
     pinned.unmount();
     // (c) selectable: the selection column is part of the left region
     storage = memoryStorage(); vi.stubGlobal('localStorage', storage);
@@ -242,8 +243,8 @@ describe('PlatformDataTable row groups (#556d)', () => {
     expect(selectHeader).not.toBeNull();
     // the offset follows the selection column exactly as the row cells do: its width when it is sticky, nothing when it scrolls
     expect(widthC).toBe(selectHeader.style.position === 'sticky' && selectHeader.style.left !== '' ? parseFloat(selectHeader.style.width) : 0);
-    expect(leftOf(headerRows(sel.container)[0]).left).toBe(`${widthC}px`);
-    expect(leftOf(headerRows(sel.container)[0]).position).toBe('sticky');
+    expect(leftOf(itemAt(headerRows(sel.container), 0)).left).toBe(`${widthC}px`);
+    expect(leftOf(itemAt(headerRows(sel.container), 0)).position).toBe('sticky');
   });
 
   it('collapse/expand by keyboard hides only that group\'s rows (aria-expanded + named button)', async () => {

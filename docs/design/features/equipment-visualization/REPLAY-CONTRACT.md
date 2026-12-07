@@ -29,6 +29,8 @@ SceneState(t) (Material Location, Module Activity, facet별 Evidence Level, 마�
 
 Core는 Start/End 점 이벤트를 짝짓지 않는다. Start/End만 주는 원천은 그 원천의 adapter가 짝지어 Occurrence로 넘긴다.
 
+`OccurrenceBatch`, Occurrence, Data Quality Issue의 `equipmentId`는 adapter가 넘기는 플랫폼 EquipmentID다. 설비 범위의 Mapping Scope, Mapping Version, Bindings File, Scene State와 같은 `equipmentIdSchema`(`^[A-Za-z0-9]{1,10}$`)를 적용한다(#3468). 원천 record ID와 module·slot alias는 각 필드의 계약을 따른다.
+
 ## Evidence Level — facet별 4수준
 
 | 수준 | 예 | 기본 표시 |

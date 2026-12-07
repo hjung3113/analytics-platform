@@ -10,6 +10,7 @@ import { CHART_ECHARTS_THEME } from '../chartMarks';
 import { MIN_PLOT_WIDTH } from '../chartRowGroups';
 import { rowPitchChartHeight } from '../analysisChartGeometry';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { itemAt } from '../../itemAt';
 
 echarts.use([LineChart, BarChart, CustomChart, ScatterChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
 
@@ -71,7 +72,7 @@ function draw(option: Built, width: number, height: number): Drawn {
     chart.setOption({ ...(option as object), animation: false });
     const plot = (chart as unknown as { getModel: () => Model }).getModel().getComponent('grid', 0).coordinateSystem!.getRect();
     const texts = [...chart.renderToSVGString().matchAll(/<text([^>]*)>([^<]*)<\/text>/g)].map((match): DrawnText => ({
-      text: match[2]!, anchor: /text-anchor="(\w+)"/.exec(match[1])?.[1] ?? '', x: Number(/(?:^| )x="([-\d.]+)"/.exec(match[1])?.[1] ?? /translate\(([-\d.]+)/.exec(match[1])?.[1]), y: Number(/ y="([-\d.]+)"/.exec(match[1])?.[1]),
+      text: match[2]!, anchor: /text-anchor="(\w+)"/.exec(itemAt(match, 1))?.[1] ?? '', x: Number(/(?:^| )x="([-\d.]+)"/.exec(itemAt(match, 1))?.[1] ?? /translate\(([-\d.]+)/.exec(itemAt(match, 1))?.[1]), y: Number(/ y="([-\d.]+)"/.exec(itemAt(match, 1))?.[1]),
     })).sort((a, b) => a.y - b.y);
     return { plot, groupLabels: texts.filter(text => text.anchor === 'start' && text.x < plot.x), rowLabels: texts.filter(text => text.anchor === 'end' && Number.isFinite(text.x) && text.x > 0 && text.x <= plot.x) };
   } finally { chart.dispose(); }

@@ -16,6 +16,9 @@ import { CHART_ECHARTS_THEME } from '../chartMarks';
 
 echarts.use([LineChart, BarChart, CustomChart, ScatterChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
 
+// Load the renderer with the test file so chart mount does not pay for the cold import.
+await import('../EChartImpl');
+
 // ECharts registers no pointer listeners in a Node process (zrender `env.node`). These charts prove the tooltip pipeline, so they run as
 // browser ones: the flag is off while a chart is mounted and back afterwards. `zrender` is ECharts' dependency and not this package's, so a
 // static import cannot resolve it: the module ECharts itself loads is imported at runtime through ECharts.
@@ -138,7 +141,8 @@ const hover = (chart: ChartLike, [x, y]: readonly number[]) => {
 };
 const mountScatter = async () => {
   render(declared(scatter));
-  const plot = await screen.findByRole('img', { name: /^Chart/ });
+  await act(() => vi.dynamicImportSettled());
+  const plot = screen.getByRole('img', { name: /^Chart/ });
   await waitFor(() => expect(state.options.length).toBeGreaterThan(0));
   const chart = state.charts[0]!;
   // The chart draws its points after its first commit (an entry animation starts them at scale 0); a point is hoverable once it is drawn.
@@ -211,6 +215,7 @@ describe('a long chart tooltip stays inside its chart and wraps to its width (#3
     { kind: 'histogram', spec: { kind: 'histogram', xUnit: 's', xLabel: 'Time', bins: [{ start: 0, end: 1, count: 2 }, { start: 1, end: 2, count: 3 }] } as ChartSpec },
   ])('$kind: the resolved tooltip option confines and carries the wrap rule', async ({ spec }) => {
     render(declared(spec));
+    await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(state.options.length).toBeGreaterThan(0));
     const tooltip = (state.options.at(-1) as { tooltip?: object }).tooltip;
     expect(tooltip).toEqual(expect.objectContaining(FIT));

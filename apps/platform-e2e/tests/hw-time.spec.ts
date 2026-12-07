@@ -15,7 +15,7 @@ const trendGrid = (page: Page) => defaultTrend(page).getByRole('grid');
 const showOverlay = (page: Page) => defaultTrend(page).getByRole('radio', { name: '겹쳐 보기', exact: true }).click();
 const chartMore = (page: Page, id: string) => {
   const head = workspace(page).locator(`[data-dock-group-actions][data-dock-active="${id}"]`);
-  return head.or(panel(page, id)).getByRole('button', { name: '더보기', exact: true });
+  return head.or(panel(page, id)).getByRole('button', { name: / 더보기$/ });
 };
 const node = (page: Page, id: string) => panel(page, 'tree').locator(`[role="treeitem"][data-id="${id}"]`).first();
 async function drill(page: Page, id: string) {
@@ -28,7 +28,7 @@ async function add(page: Page, title: string) {
 }
 async function selectPoint(page: Page, row: string) {
   await chartMore(page, 'current').click();
-  const tools = page.getByRole('dialog', { name: '더보기', exact: true });
+  const tools = page.getByRole('dialog', { name: / 더보기 메뉴$/ });
   const picker = tools.getByRole('combobox', { name: '차트 지점 선택' });
   const option = picker.locator('option').filter({ hasText: row }).first();
   await picker.selectOption({ value: (await option.getAttribute('value'))! });
@@ -145,7 +145,7 @@ test.describe('HW Time narrow docked chart header', () => {
     await expect(strip.getByRole('tab')).toBeVisible();
     await expect(strip.getByRole('button', { name: '표로 보기', exact: true })).toBeVisible();
     await expect(strip.getByRole('button', { name: /최대화$/ })).toBeVisible();
-    await expect(strip.getByRole('button', { name: '더보기', exact: true })).toBeVisible();
+    await expect(strip.getByRole('button', { name: / · 앞 단계 더보기$/ })).toBeVisible();
 
     await expect.poll(() => strip.evaluate(header => {
       const title = header.querySelector('[data-dock-tab="previous"]')!.getBoundingClientRect();
@@ -224,7 +224,7 @@ test.describe('HW Time analysis selection', () => {
     const more = chartMore(page, 'moduleMotions');
     await chartTab.click();
     await more.press('Enter');
-    const tools = page.getByRole('dialog', { name: '더보기', exact: true });
+    const tools = page.getByRole('dialog', { name: 'PM1 · Motion별 더보기 메뉴', exact: true });
     const picker = tools.getByRole('combobox', { name: '차트 지점 선택' });
     const addPoint = tools.getByRole('button', { name: '선택에 지점 추가', exact: true });
     const removePoint = tools.getByRole('button', { name: '선택에서 지점 빼기', exact: true });
@@ -296,7 +296,7 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
     await matrixTab.click();
     const matrix = panel(page, 'moduleMotions');
     await chartMore(page, 'moduleMotions').press('Enter');
-    const tools = page.getByRole('dialog', { name: '더보기', exact: true });
+    const tools = page.getByRole('dialog', { name: 'PM1 · Motion별 더보기 메뉴', exact: true });
     const picker = tools.getByRole('combobox', { name: '차트 지점 선택' });
     // The equipment ids depend on the mock assembly (for example PHOTO0103), so take the first point and read its id.
     const option = picker.locator('option').first();

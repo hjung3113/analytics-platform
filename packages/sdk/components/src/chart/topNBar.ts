@@ -11,6 +11,7 @@ import { barRadius, selectionRing } from './chartMarks';
 import { insideLabelStyle, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
 import { ticksForSplit, type FittedSplit } from './valueAxisTicks';
+import { itemAt } from '../itemAt';
 
 /** Top N grid margins, outside the `containLabel` axis labels. */
 const GRID = { top: 12, bottom: 12, left: 16, right: 24 } as const;
@@ -73,7 +74,7 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
         series: [{ type: 'bar', itemStyle: { borderRadius: barRadius(true) }, ...referenceMarkOptions(theme, spec.referenceMarks),
           label: { show: true, position: 'insideRight', formatter: ({ data }: { data?: { labelText: string } }) => data?.labelText ?? '' },
           data: rows.map((row, index) => ({
-            value: row.value, labelText: tableValues[index][1], label: insideLabel(row.color),
+            value: row.value, labelText: itemAt(itemAt(tableValues, index), 1), label: insideLabel(row.color),
             itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(active.includes(row.key)) },
           })) }],
       };

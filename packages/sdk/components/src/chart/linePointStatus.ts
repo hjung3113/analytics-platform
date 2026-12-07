@@ -5,6 +5,7 @@ import { token } from './EChart';
 import { toMs } from './analysisChartShared';
 import type { ChartOptionInput } from './buildChartOption';
 import { helperSeriesId } from './helperSeriesId';
+import { itemAt } from '../itemAt';
 
 /** Bars keep their existing CSV label; line statuses carry the same tone glyph as the other reading aids. Reason has its own CSV column. */
 export function frameStatusCsvLabel(series: ChartSeries, horizontal: boolean, status: ChartStatus) {
@@ -41,7 +42,7 @@ export function lineStatusSeries(i: ChartOptionInput, statuses: ReadonlyMap<stri
       const value: [string | number, number] = [i.xType === 'time' ? toMs(x) : x, stackedY];
       if (highlighted) highlights.push(value);
       if (!status) return [];
-      return [{ value, itemStyle: { color: i.palette.series[n].fill, borderColor: statusBorderColor(status, surface), borderWidth: 2 }, label: { ...statusMarker(status), position: 'top' as const } }];
+      return [{ value, itemStyle: { color: itemAt(i.palette.series, n).fill, borderColor: statusBorderColor(status, surface), borderWidth: 2 }, label: { ...statusMarker(status), position: 'top' as const } }];
     });
     const base = { type: 'scatter' as const, silent: true, animation: false, symbol: 'circle', tooltip: { show: false }, ...(i.rightAxis && s.axis === 'right' ? { yAxisIndex: 1 } : {}) };
     const overlays: ScatterSeriesOption[] = [];

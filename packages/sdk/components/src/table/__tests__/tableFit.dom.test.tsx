@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ROW_AREA_FLOOR, useTableFit } from '../tableFit';
+import { itemAt } from '../../itemAt';
 
 const deliveries = new Set<{ callback: ResizeObserverCallback; targets: Set<Element> }>();
 class Observer {
@@ -67,7 +68,7 @@ describe('table fit flow invalidation and convergence', () => {
   it('grows the cap when an upstream nested banner shrinks with fixed page/table/viewport sizes', () => {
     setup(); many = false;
     render(<Page />);
-    const before = caps()[0];
+    const before = itemAt(caps(), 0);
     banner = 0;
     deliver(el => el.id === 'banner' || el.id === 'banner-inner');
     expect(caps()[0]).toBe(before + 200);
@@ -76,7 +77,7 @@ describe('table fit flow invalidation and convergence', () => {
   it('rebinds when an upstream flow sibling is replaced', async () => {
     setup(); many = false;
     render(<Page />);
-    const before = caps()[0];
+    const before = itemAt(caps(), 0);
     const old = document.getElementById('banner')!;
     const replacement = document.createElement('div'); replacement.id = 'banner';
     await act(async () => { old.replaceWith(replacement); });
@@ -90,7 +91,7 @@ describe('table fit flow invalidation and convergence', () => {
     render(<Page count={2} />);
     const pairs: number[][] = [caps()];
     for (let i = 0; i < 8; i++) { deliver(); pairs.push(caps()); }
-    const updates = pairs.slice(1).filter((pair, i) => pair.some((cap, j) => cap !== pairs[i][j])).length;
+    const updates = pairs.slice(1).filter((pair, i) => pair.some((cap, j) => cap !== pairs[i]?.[j])).length;
     expect(updates).toBeLessThanOrEqual(2);
     expect(pairs.slice(-3)).toEqual([[760, 760], [760, 760], [760, 760]]);
   });
@@ -126,7 +127,7 @@ describe('table fit flow invalidation and convergence', () => {
   it('keeps the stretched bottom as the content end for a fill slot that does not hold the table', () => {
     setup(); many = false; banner = 0;
     render(<Page />);
-    const flow = caps()[0];
+    const flow = itemAt(caps(), 0);
     cleanup();
     render(<Page fill="after" />);
     expect(caps()[0]).toBeLessThan(flow);

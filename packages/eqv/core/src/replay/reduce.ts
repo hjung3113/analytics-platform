@@ -1,4 +1,5 @@
 import { materialKey, occurrenceKey } from './keys.js';
+import { equipmentIdSchema } from '../equipment-id.js';
 import { activeBinding } from '../mapping/binding.js';
 import type { EquipmentLayoutDocument } from '../layout/schema.js';
 import { resolveLocation } from '../mapping/resolve.js';
@@ -25,6 +26,9 @@ export function bindingLayout(input: ReplayInput, binding: Pick<Binding, 'layout
 }
 export function assertReplayInput(input: ReplayInput): void {
   const equipmentId = input.batch.equipmentId;
+  if (!equipmentIdSchema.safeParse(equipmentId).success) {
+    throw new RangeError('batch.equipmentId must be a valid EquipmentID');
+  }
   if (input.bindings.equipmentId !== equipmentId) {
     throw new RangeError(`bindings.equipmentId (${input.bindings.equipmentId}) must match batch.equipmentId (${equipmentId})`);
   }

@@ -14,6 +14,7 @@ import { assignNoteLevels } from '../annotationLayout';
 import { useAnnotationEditor } from '../useAnnotationEditor';
 import type { EChartProps } from '../EChart';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
+import { itemAt } from '../../itemAt';
 
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 // Wraps the overlap pass so a test can count how often the frame recomputes it (#399 F4).
@@ -98,7 +99,7 @@ function fixture() {
 }
 
 const series: ChartSeries[] = [{ id: 's1', name: 'S1', color: 'chart-blue', points: [['2026-09-01T00:00:00', 1], ['2026-09-02T00:00:00', 2]] }];
-const compareSeries: ChartSeries[] = [{ id: 's2', name: 'S2', color: 'chart-series-3', points: series[0].points }];
+const compareSeries: ChartSeries[] = [{ id: 's2', name: 'S2', color: 'chart-series-3', points: itemAt(series, 0).points }];
 
 function ToastProbe() {
   const toasts = useToastsForTest();
@@ -336,10 +337,10 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
     const rows = within(await screen.findByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(4);
     const cells = (row: HTMLElement) => within(row).getAllByRole('cell').map(cell => cell.textContent);
-    expect(cells(rows[1])).toEqual(['2026-10-01 00:00', '—', '20', '—']);
-    expect(cells(rows[2])).toEqual(['2026-10-02 00:00', '10', '—', '—']);
+    expect(cells(itemAt(rows, 1))).toEqual(['2026-10-01 00:00', '—', '20', '—']);
+    expect(cells(itemAt(rows, 2))).toEqual(['2026-10-02 00:00', '10', '—', '—']);
     // A null point is unknown, never 0.
-    expect(cells(rows[3])).toEqual(['2026-10-03 00:00', '—', '—', '—']);
+    expect(cells(itemAt(rows, 3))).toEqual(['2026-10-03 00:00', '—', '—', '—']);
   });
 
   it('exports the same projection with RFC 4180 cells and bare numbers', async () => {
@@ -355,8 +356,8 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
       fireEvent.click(await screen.findByRole('button', { name: '내보내기' }));
       fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
       expect(blobs).toHaveLength(1);
-      await expect(blobStartsWithBom(blobs[0])).resolves.toBe(true);
-      await expect(blobText(blobs[0])).resolves.toBe(
+      await expect(blobStartsWithBom(itemAt(blobs, 0))).resolves.toBe(true);
+      await expect(blobText(itemAt(blobs, 0))).resolves.toBe(
         '# Chart · scopeId=MEM · from= · to= · unit=ea\r\n'
         + 'x,"rate, %","say ""hi""","행\n분리"\r\n'
         + '2026-10-01T00:00:00,,20,\r\n'
@@ -383,13 +384,13 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
     expect(table).toHaveAccessibleName('Chart'); // aria-labelledby → the chart title id (06 §26 table access path)
     expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'A', 'B']);
     // 0 is a value; only null renders as —.
-    expect(within(table).getAllByRole('row')[1].textContent).toContain('0');
+    expect(within(table).getAllByRole('row')[1]?.textContent).toContain('0');
     fireEvent.click(within(screen.getByRole('group', { name: '범례' })).getByRole('checkbox', { name: 'A (ea)' }));
     await waitFor(() => expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'B']));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(3);
-    expect(within(rows[1]).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-01 00:00', '—']);
-    expect(within(rows[2]).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-02 00:00', '3']);
+    expect(within(itemAt(rows, 1)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-01 00:00', '—']);
+    expect(within(itemAt(rows, 2)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-02 00:00', '3']);
   });
 
   it('collapses duplicate axis categories to one row in categories order (F2)', async () => {
@@ -402,8 +403,8 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
     const rows = within(await screen.findByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(3);
     // Each distinct x once, in categories order; the repeated 'a' keeps its first-seen value.
-    expect(within(rows[1]).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['b', '3']);
-    expect(within(rows[2]).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['a', '2']);
+    expect(within(itemAt(rows, 1)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['b', '3']);
+    expect(within(itemAt(rows, 2)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['a', '2']);
   });
 });
 
@@ -442,12 +443,12 @@ describe('toolbar speaks the UI language (#302, #297)', () => {
   it('labels the chart actions and the popover terms in Korean in Korean mode', async () => {
     mount(fixture().adapter, on);
     const toolbar = await screen.findByRole('toolbar', { name: '차트 동작' });
-    for (const name of ['확대', '구간 선택', '초기화', '비교', '주석', '내보내기', '더보기']) {
+    for (const name of ['확대', '구간 선택', '초기화', '비교', '주석', '내보내기', 'Chart 더보기']) {
       expect(within(toolbar).getByRole('button', { name })).toBeTruthy();
     }
     // No selection yet: the annotate hint names the Brush action in Korean too.
     expect(within(toolbar).getByRole('button', { name: '주석' })).toHaveAttribute('title', '구간 선택으로 구간을 먼저 선택하세요');
-    fireEvent.click(within(toolbar).getByRole('button', { name: '더보기' }));
+    fireEvent.click(within(toolbar).getByRole('button', { name: / 더보기$/ }));
     expect(await screen.findByText(/확대·구간 선택·시리즈 표시·비교는/)).toBeTruthy();
     // The last sentence follows the same vocabulary as the toolbar (초기화), never the English term.
     expect(await screen.findByText(/초기화 후에도 유지됩니다/)).toBeTruthy();
@@ -469,7 +470,7 @@ describe('chart card sizing and toolbar wrapping (#297 FIX1 UX)', () => {
     const tail = toolbar.querySelector('[data-chart-toolbar-tail]') as HTMLElement;
     expect(tail).toBeTruthy();
     expect(within(tail).getByRole('button', { name: '내보내기' })).toBeTruthy();
-    expect(within(tail).getByRole('button', { name: '더보기' })).toBeTruthy();
+    expect(within(tail).getByRole('button', { name: / 더보기$/ })).toBeTruthy();
     // The core action row wraps in source order ahead of the bundled tail.
     const front = tail.previousElementSibling as HTMLElement;
     expect(front.className).toContain('flex-wrap');
@@ -537,7 +538,7 @@ describe('chart legend and comparison encoding (#207)', () => {
       id: `current-${index}`,
       name: `Current ${index + 1}`,
       color: 'chart-blue',
-      points: series[0].points,
+      points: itemAt(series, 0).points,
     }));
     const previous = many.slice(0, 2).map((item, index) => ({ ...item, id: `previous-${index}`, name: `Previous ${index + 1}` }));
     mount(fixture().adapter, on, '/?v=1&scopeId=MEM', { series: many, compareSeries: previous });
@@ -565,13 +566,13 @@ describe('chart legend and comparison encoding (#207)', () => {
     try {
       mount(fixture().adapter, on, '/?v=1&scopeId=MEM', {
         series: [
-          { id: 'p50', name: 'P50', color: 'chart-blue', points: series[0].points },
-          { id: 'p95', name: 'P95', color: 'chart-teal', points: series[0].points, dashed: true },
-          { id: 'runs', name: 'Run count', color: 'chart-series-3', kind: 'bar', points: series[0].points },
+          { id: 'p50', name: 'P50', color: 'chart-blue', points: itemAt(series, 0).points },
+          { id: 'p95', name: 'P95', color: 'chart-teal', points: itemAt(series, 0).points, dashed: true },
+          { id: 'runs', name: 'Run count', color: 'chart-series-3', kind: 'bar', points: itemAt(series, 0).points },
         ],
         compareSeries: [
-          { id: 'p50-prev', name: 'P50 previous', color: 'chart-series-3', points: series[0].points },
-          { id: 'p95-prev', name: 'P95 previous', color: 'cat-amber', points: series[0].points, dashed: true },
+          { id: 'p50-prev', name: 'P50 previous', color: 'chart-series-3', points: itemAt(series, 0).points },
+          { id: 'p95-prev', name: 'P95 previous', color: 'cat-amber', points: itemAt(series, 0).points, dashed: true },
         ],
         markLines: [{ y: 12, label: 'P95 reference' }],
       });
@@ -630,7 +631,7 @@ describe('chart annotations are keyed by chart and Scope (06 §16 layer 4)', () 
     fireEvent.change(screen.getByLabelText('주석 내용'), { target: { value: 'PM 작업' } });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() => expect(f.save).toHaveBeenCalledTimes(1));
-    expect(f.save.mock.calls[0][0]).toEqual({ chartId: 'chart-1', scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00', text: 'PM 작업' });
+    expect(f.save.mock.calls[0]?.[0]).toEqual({ chartId: 'chart-1', scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00', text: 'PM 작업' });
     expect(await screen.findByText(/PM 작업/)).toBeTruthy();
   });
 
@@ -1174,7 +1175,7 @@ describe('author-only annotation delete (#399, ADR-0041)', () => {
     const points: ChartSeries['points'] = Array.from({ length: 24 }, (_, hour) => [
       `2026-09-01T${String(hour).padStart(2, '0')}:00:00`, 1,
     ]);
-    mount(fixture().adapter, off, '/?v=1&scopeId=MEM', { series: [{ ...series[0], points }] });
+    mount(fixture().adapter, off, '/?v=1&scopeId=MEM', { series: [{ ...itemAt(series, 0), points }] });
     await screen.findByRole('img');
     const tickCount = () => (plotProps?.option?.xAxis as { axisTick: { customValues: number[] } }).axisTick.customValues.length;
     act(() => plotProps?.onReady?.(plotInstance(1100)));
@@ -1307,9 +1308,9 @@ it('reveals compact string descriptions on keyboard focus and retains version an
   expect(screen.getByRole('button', { name: '차트 설명' })).toHaveFocus();
   expect(await screen.findByRole('tooltip')).toHaveTextContent('String details');
   expect(screen.getByText(/Metric|지표 버전/)).toBeVisible();
-  for (const name of ['비교', '주석', '내보내기', '더보기', '구간 선택']) expect(screen.getByRole('button', { name })).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-  expect(within(screen.getByRole('dialog', { name: '더보기' })).getByRole('button', { name: 'Custom action' })).toBeVisible();
+  for (const name of ['비교', '주석', '내보내기', / 더보기$/, '구간 선택']) expect(screen.getByRole('button', { name })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
+  expect(within(screen.getByRole('dialog', { name: / 더보기 메뉴$/ })).getByRole('button', { name: 'Custom action' })).toBeVisible();
 });
 it('keeps compare, hidden series, brush selection, annotation draft and focus across size changes', async () => {
   window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
@@ -1352,8 +1353,8 @@ it('keeps a focused frame action and consumer actions mounted across size change
   const action = screen.getByRole('button', { name: 'Selected custom' }); action.focus();
   view.rerender(sizedFrame({ ...props, size: 'compact' }));
   expect(action).toHaveFocus();
-  fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-  expect(within(screen.getByRole('dialog', { name: '더보기' })).getByRole('button', { name: 'Custom' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
+  expect(within(screen.getByRole('dialog', { name: / 더보기 메뉴$/ })).getByRole('button', { name: 'Custom' })).toBeVisible();
 });
 
 
@@ -1371,7 +1372,7 @@ it.each([['Export title', 'Export title'], [<strong>Rich title</strong>, 'sized'
     fireEvent.click(await screen.findByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
     const text = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsText(blobs[0]);
+      const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsText(itemAt(blobs, 0));
     });
     expect(text.split('\r\n')[0]).toBe(`# ${expectedTitle} · scopeId=MEM · from=2026-10-01T00:00:00 · to=2026-10-02T00:00:00 · metricVersion=v2 · unit=kg`);
     // The shared download helper releases the blob URL after the click settles (#2028 SHE-19).
@@ -1480,7 +1481,7 @@ it.each([['time', 'absent'], ['time', '2026-09-01T00:00:00Z'], ['time', '2026-02
   const f = fixture();
   const row = { id: 'bad', chartId: 'chart-1', scopeId: 'MEM', from: coordinate, to: coordinate, text: 'Unresolved note', at: '2026-09-29T10:00', mine: true };
   f.rows.push(row);
-  const points: ChartSeries[] = axis === 'category' ? [{ ...series[0], points: [['Present', 1]] }] : series;
+  const points: ChartSeries[] = axis === 'category' ? [{ ...itemAt(series, 0), points: [['Present', 1]] }] : series;
   mount(f.adapter, on, '/?v=1&scopeId=MEM&from=2026-09-01T00%3A00%3A00&to=2026-09-03T00%3A00%3A00', { series: points, frame: { xType: axis } });
   expect(await screen.findByText('현재 축이나 기간에 맞지 않는 주석 1개는 차트에서 제외했습니다.')).toBeVisible();
   expect(plottedSeries.flatMap(s => s.markArea?.data ?? [])).toHaveLength(0);
@@ -1501,7 +1502,7 @@ it('keeps annotation geometry when current categories reverse', async () => {
   f.rows.push({ id: 'reorder', chartId: 'chart-1', scopeId: 'MEM', from: 'A', to: 'B', text: 'Reordered note', at: '2026-09-29T10:00', mine: true });
   const registry = registryWith(on);
   window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
-  const view = (labels: string[]) => <I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}><AnalysisChartFrame chartId="chart-1" title="Chart" unit="ea" xType="category" series={[{ ...series[0], points: labels.map(label => [label, 1]) }]} /></PlatformProvider></I18nProvider>;
+  const view = (labels: string[]) => <I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}><AnalysisChartFrame chartId="chart-1" title="Chart" unit="ea" xType="category" series={[{ ...itemAt(series, 0), points: labels.map(label => [label, 1]) }]} /></PlatformProvider></I18nProvider>;
   const mounted = render(view(['A', 'B']));
   await screen.findByText(/Reordered note/);
   mounted.rerender(view(['B', 'A']));

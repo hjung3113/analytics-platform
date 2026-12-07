@@ -116,7 +116,7 @@ it.each([1200, 320])('keeps first-error details in the head and keyboard recover
 
 it('keeps the merged chart More usable while the previous selection is inert', async () => {
   const { dockPanel, head, narrow, update } = await mount(query('done', ok), { chart: true });
-  const more = await head.findByRole('button', { name: '더보기' });
+  const more = await head.findByRole('button', { name: / 더보기$/ });
   const cancel = vi.fn();
   narrow();
   vi.useFakeTimers();
@@ -124,10 +124,10 @@ it('keeps the merged chart More usable while the previous selection is inert', a
   act(() => vi.advanceTimersByTime(10_000));
   vi.useRealTimers();
   const user = userEvent.setup();
-  expect(head.getByRole('button', { name: '더보기' })).toBe(more);
+  expect(head.getByRole('button', { name: / 더보기$/ })).toBe(more);
   act(() => more.focus());
   await user.keyboard('{Enter}');
-  const menu = within(screen.getByRole('dialog', { name: '더보기' }));
+  const menu = within(screen.getByRole('dialog', { name: / 더보기 메뉴$/ }));
   expect(menu.queryByRole('button', { name: '선택 적용' })).toBeNull();
   act(() => menu.getByRole('button', { name: '취소' }).focus());
   await user.keyboard('{Enter}');

@@ -80,7 +80,7 @@ const orderRows = () => [...screen.getByRole('dialog').querySelectorAll<HTMLElem
 async function startOrder() {
   await userEvent.click(screen.getByRole('button', { name: '컬럼' }));
   const [row] = orderRows();
-  const handle = row.querySelector<HTMLElement>('[role=presentation]')!;
+  const handle = row?.querySelector<HTMLElement>('[role=presentation]')!;
   expect(row).toHaveTextContent('First');
   fireEvent.pointerDown(handle, pointer(250));
   expect(row).toHaveClass('opacity-60');
@@ -163,7 +163,7 @@ describe('table drag lifetime (#3650)', () => {
       expect(handle.isConnected).toBe(false);
     }
     continueOrder(handle);
-    expect(row.isConnected && row.classList.contains('opacity-60')).toBe(false);
+    expect(row?.isConnected && row?.classList.contains('opacity-60')).toBe(false);
     expect(orderRows().some(item => item.classList.contains('border-t-border-control'))).toBe(false);
     expect(read()).toBeNull();
   });

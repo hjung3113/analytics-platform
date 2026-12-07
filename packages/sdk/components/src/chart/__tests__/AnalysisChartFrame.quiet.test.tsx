@@ -9,6 +9,7 @@ import { groupId, spaceId } from '@ap/contracts';
 import * as visibleArea from '../../visibleArea';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
+import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" aria-label="plot" />; } }));
@@ -125,7 +126,7 @@ it('shows the keyboard form only while brush mode is on', async () => {
   expect(summary()).toHaveTextContent('선택 구간: A – B');
 });
 it('keeps apply preview and the note editor visually present', async () => {
-  await mount({ summary: 'quiet', xType: 'time', orientation: 'vertical', series: [{ ...series[0], points: [['2026-10-01T00:00:00', 1], ['2026-10-02T00:00:00', 3]] }] });
+  await mount({ summary: 'quiet', xType: 'time', orientation: 'vertical', series: [{ ...itemAt(series, 0), points: [['2026-10-01T00:00:00', 1], ['2026-10-02T00:00:00', 3]] }] });
   brush([new Date('2026-10-01T00:00:00').getTime(), new Date('2026-10-02T00:00:00').getTime()]);
   fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
   expect(within(summary()).getByRole('group', { name: '구간 적용 확인' })).toBeVisible();
@@ -150,16 +151,16 @@ it('shows a titled zoom-only header with the legend below the title and working 
   ['조작 방법', '확대', '축소', '확대 초기화'].forEach((name, index) => {
     expect(buttons[index]).toHaveAccessibleName(name);
   });
-  expect(screen.queryByRole('button', { name: '더보기' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /(?:^| )더보기$/ })).toBeNull();
   expect(screen.queryByRole('region', { name: '선택 요약' })).toBeNull();
 
   const zoom = () => (plot.option as { dataZoom: { start: number; end: number }[] }).dataZoom[0];
-  fireEvent.click(buttons[1]);
+  fireEvent.click(itemAt(buttons, 1));
   expect(zoom()).toMatchObject({ start: 25, end: 75 });
-  fireEvent.click(buttons[2]);
+  fireEvent.click(itemAt(buttons, 2));
   expect(zoom()).toMatchObject({ start: 0, end: 100 });
-  fireEvent.click(buttons[1]);
-  fireEvent.click(buttons[3]);
+  fireEvent.click(itemAt(buttons, 1));
+  fireEvent.click(itemAt(buttons, 3));
   expect(zoom()).toMatchObject({ start: 0, end: 100 });
 });
 it('reveals the focused start field after keyboard activation of 구간 선택 on a fill chart (#3006)', async () => {

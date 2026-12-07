@@ -27,16 +27,16 @@ it.each(['batch', 'occurrence', 'issue'] as const)('rejects foreign equipment in
   const occurrenceIndex = batch.occurrences.length - 1;
   const issueIndex = batch.issues.length - 1;
   data.batch = occurrenceBatchSchema.parse({ ...batch,
-    equipmentId: foreign === 'batch' ? 'eq-other' : batch.equipmentId,
+    equipmentId: foreign === 'batch' ? 'EQOTHER' : batch.equipmentId,
     occurrences: batch.occurrences.map((record, i) => foreign === 'batch' || (foreign === 'occurrence' && i === occurrenceIndex)
-      ? { ...record, equipmentId: 'eq-other' } : record),
+      ? { ...record, equipmentId: 'EQOTHER' } : record),
     issues: batch.issues.map((record, i) => foreign === 'batch' || (foreign === 'issue' && i === issueIndex)
-      ? { ...record, equipmentId: 'eq-other' } : record),
+      ? { ...record, equipmentId: 'EQOTHER' } : record),
   });
   const message = foreign === 'batch'
-    ? `bindings.equipmentId (${data.bindings.equipmentId}) must match batch.equipmentId (eq-other)`
+    ? `bindings.equipmentId (${data.bindings.equipmentId}) must match batch.equipmentId (EQOTHER)`
     : `${foreign === 'occurrence' ? `occurrences[${occurrenceIndex}].equipmentId (record ${batch.occurrences[occurrenceIndex]!.id})`
-      : `issues[${issueIndex}].equipmentId (record ${batch.issues[issueIndex]!.id})`} (eq-other) must match batch.equipmentId (${batch.equipmentId})`;
+      : `issues[${issueIndex}].equipmentId (record ${batch.issues[issueIndex]!.id})`} (EQOTHER) must match batch.equipmentId (${batch.equipmentId})`;
   expect(() => seekSceneState(data, time('10:00:30'))).toThrow(RangeError);
   expect(() => seekSceneState(data, time('10:00:30'))).toThrow(message);
   expect(() => stepSceneState(data, 3)).toThrow(RangeError);

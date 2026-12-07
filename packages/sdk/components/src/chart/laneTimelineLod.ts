@@ -1,6 +1,7 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { fillVisibleRects, FLAG_NEUTRAL, FLAG_OPEN, FLAG_ORPHAN, GUTTER, laneGeometry, laneRowInset, laneWindow, MIN_WIDTH, ROW_HEIGHT, visibleLanes, type LaneModel, type RectBuffer } from './laneTimelineModel';
 import { outlineStyle } from './laneTimelineGeometry';
+import { itemAt } from '../itemAt';
 
 /**
  * The data-layer painter of LaneTimeline. A lane whose visible segment count reaches the plot width in pixels is painted per pixel column
@@ -36,14 +37,14 @@ export function createLaneStyle(input: LaneStyleInput): LaneStyle {
   return { model, fills, codeId, neutralId, paletteIds, rankOutline, rankOutlineId, outlineCount: keys.size, borderStrong: input.resolve('border-strong'), textPrimary: input.resolve('text-primary') };
 }
 function colorIdAt(style: LaneStyle, laneIndex: number, offset: number) {
-  const cols = style.model.cols[laneIndex]; const code = cols.color[offset];
-  return code ? style.codeId[code] : cols.flags[offset] & FLAG_NEUTRAL ? style.neutralId : style.paletteIds[laneIndex % style.paletteIds.length];
+  const cols = itemAt(style.model.cols, laneIndex); const code = itemAt(cols.color, offset);
+  return code ? itemAt(style.codeId, code) : itemAt(cols.flags, offset) & FLAG_NEUTRAL ? style.neutralId : itemAt(style.paletteIds, laneIndex % style.paletteIds.length);
 }
 
 /** Rank outline and semantic boundary glyphs of one rect. Shared by the exact path and the winners of LOD runs. */
 function decorate(ctx: CanvasRenderingContext2D, style: LaneStyle, laneIndex: number, o: number, x: number, y: number, w: number, h: number, skipEmpty = false) {
-  const cols = style.model.cols[laneIndex]; const flags = cols.flags[o];
-  const outline = style.rankOutline[cols.rank[o]];
+  const cols = itemAt(style.model.cols, laneIndex); const flags = itemAt(cols.flags, o);
+  const outline = itemAt(style.rankOutline, itemAt(cols.rank, o));
   const borderWidth = Math.min(outline.width, w, h);
   // LOD only: a rect with nothing to stroke leaves no mark, so its canvas state changes are skipped (the exact path keeps them for an identical op sequence).
   if (skipEmpty && !borderWidth && !(flags & (FLAG_ORPHAN | FLAG_OPEN))) return;
@@ -60,10 +61,10 @@ function decorate(ctx: CanvasRenderingContext2D, style: LaneStyle, laneIndex: nu
   }
 }
 function paintExact(ctx: CanvasRenderingContext2D, style: LaneStyle, buf: RectBuffer, i: number) {
-  const lane = buf.laneIndex[i]; const o = buf.offset[i];
-  ctx.fillStyle = style.fills[colorIdAt(style, lane, o)];
-  ctx.fillRect(buf.x[i], buf.y[i], buf.width[i], buf.height[i]);
-  decorate(ctx, style, lane, o, buf.x[i], buf.y[i], buf.width[i], buf.height[i]);
+  const lane = itemAt(buf.laneIndex, i); const o = itemAt(buf.offset, i);
+  ctx.fillStyle = itemAt(style.fills, colorIdAt(style, lane, o));
+  ctx.fillRect(itemAt(buf.x, i), itemAt(buf.y, i), itemAt(buf.width, i), itemAt(buf.height, i));
+  decorate(ctx, style, lane, o, itemAt(buf.x, i), itemAt(buf.y, i), itemAt(buf.width, i), itemAt(buf.height, i));
 }
 
 /** One depth of the LOD lanes: fills as runs per colour id (colours in first-seen order), and the decorations of the winning rects.
@@ -95,7 +96,7 @@ export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, fram
   if (stats) { stats.bucketBytes = 0; stats.groupBytes = 0; }
   if (lodAt !== Infinity) {
     for (let l = first; l < last; l++) {
-      const w: number[] = []; laneWindow(model.cols[l], view[0], view[1], w);
+      const w: number[] = []; laneWindow(itemAt(model.cols, l), view[0], view[1], w);
       if (w.length > 0 && w.length >= lodAt) { lodLane[l] = 1; lodLanes?.add(l); windows[l] = w; anyLod = true; }
     }
   }
@@ -103,36 +104,36 @@ export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, fram
   const passes = new Map<number, Pass>();
   if (anyLod) {
     const columns = Math.ceil(width) + 2; const scratch = allocScratch(columns, stats);
-    for (let l = first; l < last; l++) if (lodLane[l]) bucketLane(style, l, windows[l], frame, plot, columns, passes, scratch, stats);
+    for (let l = first; l < last; l++) if (lodLane[l]) bucketLane(style, l, itemAt(windows, l), frame, plot, columns, passes, scratch, stats);
   }
-  const depthAt = (i: number) => model.cols[buf.laneIndex[i]].depth[buf.offset[i]];
+  const depthAt = (i: number) => itemAt(itemAt(model.cols, itemAt(buf.laneIndex, i)).depth, itemAt(buf.offset, i));
   const lodDepths = [...passes.keys()].sort((a, b) => a - b); let nextLod = 0;
   const flush = (depth: number) => {
     const pass = passes.get(depth)!;
     for (let k = 0; k < pass.colors.length; k++) {
-      const id = pass.colors[k]; const list = pass.runs[id]!;
-      ctx.fillStyle = style.fills[id];
-      for (let r = 0; r < list.length; r += 4) ctx.fillRect(list[r], list[r + 1], list[r + 2], list[r + 3]);
+      const id = itemAt(pass.colors, k); const list = itemAt(pass.runs, id)!;
+      ctx.fillStyle = itemAt(style.fills, id);
+      for (let r = 0; r < list.length; r += 4) ctx.fillRect(itemAt(list, r), itemAt(list, r + 1), itemAt(list, r + 2), itemAt(list, r + 3));
     }
     const { deco, clips } = pass;
     for (let k = 0; k < deco.length; k += 4) {
-      const lane = deco[k]; const o = deco[k + 1]; const from = deco[k + 2]; const to = deco[k + 3];
+      const lane = itemAt(deco, k); const o = itemAt(deco, k + 1); const from = itemAt(deco, k + 2); const to = itemAt(deco, k + 3);
       const g = laneGeometry(model, o, lane, frame.view, frame.width, plot, frame.scroll);
       if (from < 0) { decorate(ctx, style, lane, o, g.x, g.y, g.width, g.height, true); continue; }
       ctx.save(); ctx.beginPath();
-      for (let r = from; r < to; r += 2) ctx.rect(clips[r], 0, clips[r + 1] - clips[r], height);
+      for (let r = from; r < to; r += 2) ctx.rect(itemAt(clips, r), 0, itemAt(clips, r + 1) - itemAt(clips, r), height);
       ctx.clip(); decorate(ctx, style, lane, o, g.x, g.y, g.width, g.height, true); ctx.restore();
     }
   };
   for (let i = 0; i < count;) {
     const depth = depthAt(i); let j = i + 1;
     while (j < count && depthAt(j) === depth) j++;
-    while (nextLod < lodDepths.length && lodDepths[nextLod] < depth) flush(lodDepths[nextLod++]);
+    while (nextLod < lodDepths.length && itemAt(lodDepths, nextLod) < depth) flush(itemAt(lodDepths, nextLod++));
     for (let k = i; k < j; k++) paintExact(ctx, style, buf, k);
-    if (nextLod < lodDepths.length && lodDepths[nextLod] === depth) flush(lodDepths[nextLod++]);
+    if (nextLod < lodDepths.length && itemAt(lodDepths, nextLod) === depth) flush(itemAt(lodDepths, nextLod++));
     i = j;
   }
-  while (nextLod < lodDepths.length) flush(lodDepths[nextLod++]);
+  while (nextLod < lodDepths.length) flush(itemAt(lodDepths, nextLod++));
 }
 
 /**
@@ -141,47 +142,47 @@ export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, fram
  */
 function groupByDepth(depthCol: ArrayLike<number>, offsets: number[], stats?: LodStats): Int32Array {
   const n = offsets.length; let min = Infinity; let max = -Infinity;
-  for (let k = 0; k < n; k++) { const d = depthCol[offsets[k]]; if (d < min) min = d; if (d > max) max = d; }
+  for (let k = 0; k < n; k++) { const d = itemAt(depthCol, itemAt(offsets, k)); if (d < min) min = d; if (d > max) max = d; }
   const out = new Int32Array(n);
   if (stats) stats.groupBytes += out.byteLength;
-  if (min === max) { for (let k = 0; k < n; k++) out[k] = offsets[k]; return out; }
+  if (min === max) { for (let k = 0; k < n; k++) out[k] = itemAt(offsets, k); return out; }
   if (max - min <= 2 * n + 64) {
     const counts = new Int32Array(max - min + 2); if (stats) stats.groupBytes += counts.byteLength;
-    for (let k = 0; k < n; k++) counts[depthCol[offsets[k]] - min + 1]++;
-    for (let d = 1; d < counts.length; d++) counts[d] += counts[d - 1];
-    for (let k = 0; k < n; k++) out[counts[depthCol[offsets[k]] - min]++] = offsets[k];
+    for (let k = 0; k < n; k++) { const c = itemAt(depthCol, itemAt(offsets, k)) - min + 1; const soFar = counts[c]; if (soFar !== undefined) counts[c] = soFar + 1; }
+    for (let d = 1; d < counts.length; d++) { const soFar = counts[d]; if (soFar !== undefined) counts[d] = soFar + itemAt(counts, d - 1); }
+    for (let k = 0; k < n; k++) { const slot = itemAt(depthCol, itemAt(offsets, k)) - min; out[itemAt(counts, slot)] = itemAt(offsets, k); const soFar = counts[slot]; if (soFar !== undefined) counts[slot] = soFar + 1; }
     return out;
   }
-  for (let k = 0; k < n; k++) out[k] = offsets[k];
-  return out.sort((a, b) => depthCol[a] - depthCol[b] || a - b);
+  for (let k = 0; k < n; k++) out[k] = itemAt(offsets, k);
+  return out.sort((a, b) => itemAt(depthCol, a) - itemAt(depthCol, b) || a - b);
 }
 
 /** One LOD lane: winner per pixel column and depth (largest coverage at full precision, ties to the highest input index), equal neighbours merged into runs. */
 function bucketLane(style: LaneStyle, lane: number, window: number[], frame: { view: [number, number]; width: number; scroll: number }, plot: number, columns: number, passes: Map<number, Pass>, sc: Scratch, stats?: LodStats) {
-  const cols = style.model.cols[lane]; const { view, width, scroll } = frame;
+  const cols = itemAt(style.model.cols, lane); const { view, width, scroll } = frame;
   // Constants of the lane (module imports are hoisted into locals: a property load per segment otherwise), in the arithmetic of `laneGeometry` (division kept so every column edge is bit-identical).
   const { start, end, depth: depthCol, color: colorCol, flags, rank: rankCol } = cols;
   const rowInset = style.model.rowInset ?? 0;
   const v0 = view[0]; const span = view[1] - view[0]; const minWidth = MIN_WIDTH; const gutter = GUTTER; const maxX = width - minWidth; const rowTop = lane * ROW_HEIGHT - scroll;
   const { cover, off, ivOffset, ivFrom, ivTo, found } = sc;
-  const { codeId, neutralId, rankOutlineId, outlineCount, rankOutline } = style; const fallback = style.paletteIds[lane % style.paletteIds.length];
+  const { codeId, neutralId, rankOutlineId, outlineCount, rankOutline } = style; const fallback = itemAt(style.paletteIds, lane % style.paletteIds.length);
   const offsets = groupByDepth(depthCol, window, stats); const n = offsets.length;
   for (let from = 0; from < n;) {
-    const depth = depthCol[offsets[from]]; let to = from + 1;
-    while (to < n && depthCol[offsets[to]] === depth) to++;
+    const depth = itemAt(depthCol, itemAt(offsets, from)); let to = from + 1;
+    while (to < n && itemAt(depthCol, itemAt(offsets, to)) === depth) to++;
     const inset = laneRowInset(depth, rowInset); const y = rowTop + inset; const h = ROW_HEIGHT - inset * 2;
     let lo = columns; let hi = -1;
     for (let k = from; k < to; k++) {
-      const o = offsets[k];
-      const x = gutter + Math.max(0, (start[o] - v0) / span * plot);
-      const endX = gutter + Math.min(plot, (end[o] - v0) / span * plot);
+      const o = itemAt(offsets, k);
+      const x = gutter + Math.max(0, (itemAt(start, o) - v0) / span * plot);
+      const endX = gutter + Math.min(plot, (itemAt(end, o) - v0) / span * plot);
       const x0 = Math.min(x, maxX); const x1 = x0 + Math.max(minWidth, endX - x);
       const c0 = Math.max(0, Math.floor(x0)); const c1 = Math.min(columns, Math.ceil(x1));
       if (c0 < lo) lo = c0; if (c1 - 1 > hi) hi = c1 - 1;
       for (let c = c0; c < c1; c++) {
         const covered = Math.min(x1, c + 1) - Math.max(x0, c);
-        const best = cover[c];
-        if (covered > best || (covered === best && o > off[c])) { cover[c] = covered; off[c] = o; }
+        const best = itemAt(cover, c);
+        if (covered > best || (covered === best && o > itemAt(off, c))) { cover[c] = covered; off[c] = o; }
       }
     }
     from = to;
@@ -189,12 +190,12 @@ function bucketLane(style: LaneStyle, lane: number, window: number[], frame: { v
     const { runs, colors } = pass;
     let runStart = lo; let runKey = -1; let runColor = -1; let prev = -1; let ivStart = lo; let intervals = 0;
     for (let c = lo; c <= hi + 1; c++) {
-      const o = c <= hi ? off[c] : -1;
+      const o = c <= hi ? itemAt(off, c) : -1;
       if (o !== prev) {
         if (prev >= 0) { ivOffset[intervals] = prev; ivFrom[intervals] = ivStart; ivTo[intervals] = c; intervals++; }
         ivStart = c;
         let key = -1; let color = -1;
-        if (o >= 0) { const code = colorCol[o]; color = code ? codeId[code] : flags[o] & FLAG_NEUTRAL ? neutralId : fallback; key = color * outlineCount + rankOutlineId[rankCol[o]]; }
+        if (o >= 0) { const code = itemAt(colorCol, o); color = code ? itemAt(codeId, code) : itemAt(flags, o) & FLAG_NEUTRAL ? neutralId : fallback; key = color * outlineCount + itemAt(rankOutlineId, itemAt(rankCol, o)); }
         if (key !== runKey) {
           if (runKey >= 0) { let list = runs[runColor]; if (!list) { list = []; runs[runColor] = list; colors.push(runColor); } list.push(runStart, y, c - runStart, h); }
           runStart = c; runKey = key; runColor = color;
@@ -205,21 +206,21 @@ function bucketLane(style: LaneStyle, lane: number, window: number[], frame: { v
     }
     // Decorations: only winners with something to stroke. Each is visible where the exact painter would leave it, i.e. not in the columns a later-painted winner of this depth takes.
     let wanted = 0;
-    for (let i = 0; i < intervals; i++) { const o = ivOffset[i]; if (rankOutline[rankCol[o]].width || flags[o] & (FLAG_ORPHAN | FLAG_OPEN)) found[wanted++] = o; }
+    for (let i = 0; i < intervals; i++) { const o = itemAt(ivOffset, i); if (itemAt(rankOutline, itemAt(rankCol, o)).width || itemAt(flags, o) & (FLAG_ORPHAN | FLAG_OPEN)) found[wanted++] = o; }
     if (!wanted) continue;
     const list = found.subarray(0, wanted).sort(); const { deco, clips } = pass;
     for (let k = 0; k < wanted; k++) {
-      const o = list[k]; if (k > 0 && o === list[k - 1]) continue;
+      const o = itemAt(list, k); if (k > 0 && o === itemAt(list, k - 1)) continue;
       const g = laneGeometry(style.model, o, lane, view, width, plot, scroll);
       const lo2 = g.x - DECO_REACH; const hi2 = g.x + Math.max(g.width, 6) + DECO_REACH;
       let a = 0; let b = intervals; // first interval ending after lo2
-      while (a < b) { const m = (a + b) >> 1; if (ivTo[m] > lo2) b = m; else a = m + 1; }
+      while (a < b) { const m = (a + b) >> 1; if (itemAt(ivTo, m) > lo2) b = m; else a = m + 1; }
       const clipFrom = clips.length; let cursor = lo2; let hidden = false;
-      for (let i = a; i < intervals && ivFrom[i] < hi2; i++) {
-        if (ivOffset[i] <= o) continue;
+      for (let i = a; i < intervals && itemAt(ivFrom, i) < hi2; i++) {
         hidden = true;
-        if (ivFrom[i] > cursor) clips.push(cursor, ivFrom[i]);
-        if (ivTo[i] > cursor) cursor = ivTo[i];
+        if (itemAt(ivOffset, i) <= o) continue;
+        if (itemAt(ivFrom, i) > cursor) clips.push(cursor, itemAt(ivFrom, i));
+        if (itemAt(ivTo, i) > cursor) cursor = itemAt(ivTo, i);
       }
       if (!hidden) { deco.push(lane, o, -1, -1); continue; }
       if (cursor < hi2) clips.push(cursor, hi2);

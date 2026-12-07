@@ -2036,7 +2036,7 @@ test.describe('쌓기 기본값과 상호작용 (#701)', () => {
     await page.keyboard.press('Enter');
     await expect(group.getByRole('button', { name: '원래 크기로' })).toBeVisible();
     await group.getByRole('tab', { name: TITLES.trend }).press('Shift+F10');
-    const more = page.getByRole('dialog', { name: '더보기', exact: true });
+    const more = page.getByRole('dialog', { name: `${TITLES.trend} 더보기 메뉴`, exact: true });
     await more.getByRole('group', { name: '배치', exact: true }).getByRole('button', { name: '원래 크기로', exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(more).toBeHidden();

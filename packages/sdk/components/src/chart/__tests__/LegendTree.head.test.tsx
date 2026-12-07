@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { LegendTree, type LegendTreeNode, type LegendTreeProps } from '../../index';
+import { itemAt } from '../../itemAt';
 
 const nodes: LegendTreeNode[] = [
   { id: 'pm', label: 'PM', children: [{ id: 'pm.pump', label: 'Pump' }, { id: 'pm.vent', label: 'Vent' }] },
@@ -67,7 +68,7 @@ describe('LegendTree head hint, current mark and name drill (#2395)', () => {
     expect(onVisibleChange).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('PM'));
     expect(onDrill).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(row('tr')).getAllByRole('checkbox')[0]);
+    fireEvent.click(itemAt(within(row('tr')).getAllByRole('checkbox'), 0));
     expect(onVisibleChange).toHaveBeenCalledWith(new Set(['pm.pump', 'pm.vent']));
   });
 

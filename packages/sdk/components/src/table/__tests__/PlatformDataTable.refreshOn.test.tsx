@@ -71,7 +71,7 @@ describe('PlatformDataTable refreshOn', () => {
     expect(t.loadPage).toHaveBeenCalledTimes(2);
     await t.write();
     expect(t.loadPage).toHaveBeenCalledTimes(3);
-    expect(t.queries[2].page).toBe(1);
+    expect(t.queries[2]?.page).toBe(1);
     expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByTestId('ids')).toHaveTextContent('p2a');
     await t.answer([{ id: 'p2a', n: 9 }, { id: 'p2c', n: 9 }]);
@@ -241,7 +241,7 @@ describe('PlatformDataTable refreshOn', () => {
     await toPageTwoWithSelection(t);
     t.rerender({ refreshOn: [list, other], invalidates: [list] });
     expect(t.loadPage).toHaveBeenCalledTimes(3);
-    expect(t.queries[2].page).toBe(1);
+    expect(t.queries[2]?.page).toBe(1);
     expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByTestId('ids')).toHaveTextContent('p2a');
     expect(screen.getByText('p2b')).toBeTruthy();

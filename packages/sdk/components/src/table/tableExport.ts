@@ -1,5 +1,6 @@
 import { formatText } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { itemAt } from '../itemAt';
 
 /**
  * Table-owned export serialization (#173, 06 §15). Internal module: index.ts does not export it, so the
@@ -40,11 +41,11 @@ export function exportHeaders<T>(columns: PlatformColumn<T>[], labels: ColumnGro
   const rows: ExportHeaderCell[][] = Array.from({ length: depth }, (_, level) => {
     const row: ExportHeaderCell[] = [];
     for (let index = 0; index < columns.length;) {
-      const id = columns[index].columnGroup?.[level];
+      const id = itemAt(columns, index).columnGroup?.[level];
       if (id === undefined) { row.push(''); index += 1; continue; }
-      const path = JSON.stringify(columns[index].columnGroup?.slice(0, level + 1));
+      const path = JSON.stringify(itemAt(columns, index).columnGroup?.slice(0, level + 1));
       let end = index + 1;
-      while (end < columns.length && JSON.stringify(columns[end].columnGroup?.slice(0, level + 1)) === path) end += 1;
+      while (end < columns.length && JSON.stringify(itemAt(columns, end).columnGroup?.slice(0, level + 1)) === path) end += 1;
       row.push({ value: columnGroupLabel(labels, id), columnSpan: end - index }, ...Array<null>(end - index - 1).fill(null));
       index = end;
     }

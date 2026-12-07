@@ -7,13 +7,14 @@ import type { EChartsCoreOption } from 'echarts/core';
 import { buildChartOption } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { itemAt } from '../../itemAt';
 
 echarts.use([BarChart, ScatterChart, GridComponent, TooltipComponent, SVGRenderer]);
 
 // The real ECharts (HTML tooltip mode, as in the app) sets a formatter's string as innerHTML (#1879): a markup-looking series name must stay text.
 const NAME = '<img src=x onerror=alert(1)><b>x</b>';
 const ROWS = ['R1', 'R2'];
-const bar = (id: string, name: string, values: (number | null)[]): ChartSeries => ({ id, name, color: 'chart-blue', kind: 'bar', points: ROWS.map((x, i) => [x, values[i]]) });
+const bar = (id: string, name: string, values: (number | null)[]): ChartSeries => ({ id, name, color: 'chart-blue', kind: 'bar', points: ROWS.map((x, i) => [x, itemAt(values, i)]) });
 const partial = () => buildChartOption(baselineInput({
   displayed: [bar('a', 'A', [5, 5]), bar('b', NAME, [5, null])], categories: ROWS, horizontal: true, stacked: true, valueLabels: 'total',
   totals: new Map([['R1', { value: 10, partial: false, missing: [] }], ['R2', { value: 5, partial: true, missing: [NAME] }]]),
@@ -49,6 +50,7 @@ it.each([false, true])('shows escaped empty category text in the axis tooltip, s
     chart.setOption({ ...buildChartOption(input), animation: false });
     const hoverRow = (index: number) => {
       const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [0, index]);
+      if (x === undefined || y === undefined) throw new TypeError('Missing pixel coordinates');
       chart.dispatchAction({ type: 'showTip', x: x + 5, y });
       chart.getZr().flush();
     };

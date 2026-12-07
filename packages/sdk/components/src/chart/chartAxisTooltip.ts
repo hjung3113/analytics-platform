@@ -40,7 +40,7 @@ function valueExtent(instance: ECharts, point: PlottedPoint, horizontal: boolean
   if (!Number.isFinite(value)) return undefined;
   const pixels = instance.convertToPixel({ seriesIndex }, horizontal ? [value, category] : [category, value]);
   const pixel = pixels?.[horizontal ? 0 : 1];
-  return Number.isFinite(pixel) ? [pixel, pixel] : undefined;
+  return typeof pixel === 'number' && Number.isFinite(pixel) ? [pixel, pixel] : undefined;
 }
 
 function nearest(extents: readonly (ValueExtent | undefined)[], coordinate: number | undefined) {

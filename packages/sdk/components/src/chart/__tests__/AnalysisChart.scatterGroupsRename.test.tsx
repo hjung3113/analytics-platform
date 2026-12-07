@@ -181,7 +181,7 @@ describe('scatter category groups keep tooltips and labels current after renames
     groupsSeries.data[0]!.name = 'Mutated';
     const item = groupsSeries.renderItem!(
       { dataIndex: 0, coordSys: { x: 48, y: 32, width: 500, height: 200 } },
-      { coord: ([x, y]: number[]) => [48 + x * 100, 232 - y], size: () => [100, 20] },
+      { coord: ([x, y]: [number, number]) => [48 + x * 100, 232 - y], size: () => [100, 20] },
     );
     expect(item.children).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'text', style: expect.objectContaining({ text: 'Mutated' }) }),

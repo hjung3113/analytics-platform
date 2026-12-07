@@ -1,9 +1,33 @@
 import { I18nProvider } from '@ap/kernel';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChartInteractionToolbar } from '../ChartInteractionToolbar';
 
 afterEach(cleanup);
+
+it.each([
+  ['ko', '이전 단계', '현재 단계', '이전 단계 더보기', '현재 단계 더보기', '현재 단계 더보기 메뉴', '더보기'],
+  ['en', 'Previous step', 'Current step', 'More for Previous step', 'More for Current step', 'More actions for Current step', 'More'],
+])('names each chart trigger and its dialog in %s', (lang, previous, current, previousName, currentName, dialogName, tooltip) => {
+  const stored = localStorage.getItem('platform:lang');
+  localStorage.setItem('platform:lang', lang);
+  try {
+    render(<I18nProvider>{[previous, current].map((title, index) => <section key={title} aria-label={title}>
+      <ChartInteractionToolbar chartTitleId={`chart-title-${index}`} heading={<h2 id={`chart-title-${index}`}><span>{title}</span></h2>}
+        secondary={<button>Action</button>} />
+    </section>)}</I18nProvider>);
+    const previousTrigger = within(screen.getByRole('region', { name: previous })).getByRole('button');
+    const currentTrigger = within(screen.getByRole('region', { name: current })).getByRole('button');
+    fireEvent.click(currentTrigger);
+    expect.soft(previousTrigger).toHaveAccessibleName(previousName);
+    expect.soft(currentTrigger).toHaveAccessibleName(currentName);
+    expect.soft(screen.getByRole('dialog')).toHaveAccessibleName(dialogName);
+    expect(currentTrigger).toHaveAttribute('title', tooltip);
+  } finally {
+    if (stored === null) localStorage.removeItem('platform:lang');
+    else localStorage.setItem('platform:lang', stored);
+  }
+});
 
 function mount() {
   render(<I18nProvider>

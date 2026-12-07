@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -173,11 +173,40 @@ function uncovered(paths: string[], globs: string[]): string[] {
   });
 }
 
+/** The `.ts` source an import specifier names (`./x`, `./x.js` or `./x.ts`), or null when there is none. */
+function sourceOf(abs: string): string | null {
+  for (const candidate of [abs.replace(/\.js$/, '.ts'), `${abs}.ts`, abs]) {
+    if (/\.ts$/.test(candidate) && existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Relative imports of an out-of-package source file, followed to the end: a menu `endpoints.ts` the tests compile
+ * may import its own siblings (`./x`), which the compile reads too. Package imports (`@ap/*`) stay out of scope.
+ */
+export function importedSiblings(entries: Iterable<string>): string[] {
+  const seen = new Set<string>();
+  const queue = [...entries].map(sourceOf).filter((f): f is string => f !== null);
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const src = readFileSync(file, 'utf8');
+    for (const m of src.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.{1,2}\/[^'"]+)\1/g)) {
+      const next = sourceOf(path.resolve(path.dirname(file), m[2] as string));
+      if (next !== null && !seen.has(next)) queue.push(next);
+    }
+  }
+  return [...seen];
+}
+
 describe('turbo inputs cover every file the package reads from outside itself', () => {
   const outside = new Set<string>();
   for (const file of listSources(path.join(PKG, 'src'))) {
     for (const abs of outsidePaths(file, readFileSync(file, 'utf8'))) outside.add(abs);
   }
+  for (const abs of importedSiblings(outside)) outside.add(abs);
 
   it('the scanner finds the known out-of-package reads', () => {
     const rel = [...outside].map((p) => path.relative(REPO, p).split(path.sep).join('/'));
@@ -185,6 +214,7 @@ describe('turbo inputs cover every file the package reads from outside itself', 
       expect.arrayContaining([
         'menus/log-dev/log-analysis/src/endpoints.js',
         'menus/log-dev/log-knowledge/src/endpoints.js',
+        'menus/log-dev/log-knowledge/src/itemStateMessages.ts',
         'tooling/scripts/validation-worker-mock.mjs',
         'docs/architecture/platform-api/api/log-knowledge.md',
         'packages/feature/screens/src',

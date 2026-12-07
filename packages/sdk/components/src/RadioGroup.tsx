@@ -1,5 +1,6 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { RadioGroup, RadioGroupItem } from '@ap/ui';
+import { itemAt } from './itemAt';
 
 export type SegmentedRadioOption<T extends string> = { value: T; label: ReactNode };
 
@@ -44,7 +45,7 @@ export function SegmentedRadio<T extends string>({ label, labelledBy, value, onC
       : key === 'End' ? last
         : key === 'ArrowRight' || key === 'ArrowDown' ? (start + 1) % options.length
           : (start - 1 + options.length) % options.length;
-    report(options[next].value);
+    report(itemAt(options, next).value);
     refs.current[next]?.focus();
   };
   return <RadioGroup

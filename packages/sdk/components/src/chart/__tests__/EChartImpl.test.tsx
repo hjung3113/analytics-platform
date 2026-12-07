@@ -93,7 +93,7 @@ describe('EChartImpl typography (#2726)', () => {
     };
     const original = JSON.stringify(input);
     render(<EChartImpl option={input} ariaLabel="plot" />);
-    const merged = state.setOption.mock.calls[0][0];
+    const merged = state.setOption.mock.calls[0]?.[0];
     const expected = { fontSize: 12, rich: { strong: { fontSize: 16 }, yielded: { fontSize: 0 } } };
     expect(merged.series.label).toEqual(expected);
     expect(merged.series.emphasis.label.fontSize).toBe(0);
@@ -178,7 +178,7 @@ describe('EChartImpl typography on compound options (#2726 review 2)', () => {
     class Base { xAxis = { type: 'category' }; series = [{ type: 'bar', data: [1] }]; }
     const base = Object.freeze(new Base());
     render(<EChartImpl option={{ baseOption: base as unknown as EChartsCore.EChartsCoreOption }} ariaLabel="frozen-plot" />);
-    const sent = state.setOption.mock.calls[0][0];
+    const sent = state.setOption.mock.calls[0]?.[0];
     expect(sent.baseOption.xAxis.axisLabel).toEqual(expect.objectContaining({ fontWeight: 400 }));
     expect(base.xAxis).toEqual({ type: 'category' });
   });
@@ -189,10 +189,10 @@ describe('EChartImpl typography on compound options (#2726 review 2)', () => {
       media: [{ query: { minWidth: 1 }, option: { yAxis: [{ id: 'left', axisLabel: { color: 'red' } }, { id: 'right', type: 'value' }] } }],
     };
     render(<EChartImpl option={input} ariaLabel="media-plot" />);
-    const [left, right] = state.setOption.mock.calls[0][0].media[0].option.yAxis;
+    const [left, right] = state.setOption.mock.calls[0]?.[0].media[0].option.yAxis;
     expect(left).toEqual({ id: 'left', axisLabel: { color: 'red' } });
     expect(right).toEqual({ id: 'right', type: 'value' });
-    expect(input.media[0].option.yAxis[1]).toEqual({ id: 'right', type: 'value' });
+    expect(input.media[0]?.option.yAxis[1]).toEqual({ id: 'right', type: 'value' });
   });
 });
 
@@ -201,7 +201,7 @@ describe('EChartImpl reduced-motion (#297, 06 §26)', () => {
     stubReducedMotion(true);
     render(<EChartImpl option={option} ariaLabel="plot" height={120} />);
     expect(state.setOption).toHaveBeenCalledTimes(1);
-    const merged = state.setOption.mock.calls[0][0];
+    const merged = state.setOption.mock.calls[0]?.[0];
     expect(merged.animation).toBe(false);
     expect(merged.series.map((s: { animation?: boolean }) => s.animation)).toEqual([false, false]);
     // Consumer content survives the override; the impl defaults still apply.
@@ -213,7 +213,7 @@ describe('EChartImpl reduced-motion (#297, 06 §26)', () => {
   it('keeps consumer animation on when motion is allowed', () => {
     stubReducedMotion(false);
     render(<EChartImpl option={option} ariaLabel="plot" height={120} />);
-    const merged = state.setOption.mock.calls[0][0];
+    const merged = state.setOption.mock.calls[0]?.[0];
     expect(merged.animation).toBe(true);
     expect(merged.series.map((s: { animation?: boolean }) => s.animation)).toEqual([true, true]);
   });
@@ -221,7 +221,7 @@ describe('EChartImpl reduced-motion (#297, 06 §26)', () => {
   it('preserves a consumer opt-out when motion is allowed', () => {
     stubReducedMotion(false);
     render(<EChartImpl option={{ animation: false, animationDuration: 0, series: [{ id: 'a', type: 'line' }] }} ariaLabel="plot" />);
-    const merged = state.setOption.mock.calls[0][0];
+    const merged = state.setOption.mock.calls[0]?.[0];
     expect(merged.animation).toBe(false);
     expect(merged.animationDuration).toBe(0);
     expect(merged.series[0]).not.toHaveProperty('animation');
@@ -233,11 +233,11 @@ describe('EChartImpl reduced-motion (#297, 06 §26)', () => {
     const { rerender } = render(<EChartImpl option={option} ariaLabel="plot" height={120} />);
     stubReducedMotion(false);
     rerender(<EChartImpl option={updated} ariaLabel="plot" height={120} />);
-    expect(state.setOption.mock.calls[1][0].animation).toBe(true);
+    expect(state.setOption.mock.calls[1]?.[0].animation).toBe(true);
     stubReducedMotion(true);
     rerender(<EChartImpl option={{ ...updated }} ariaLabel="plot" height={120} />);
-    expect(state.setOption.mock.calls[2][0].animation).toBe(false);
-    expect(state.setOption.mock.calls[2][0].animationDuration).toBe(200);
+    expect(state.setOption.mock.calls[2]?.[0].animation).toBe(false);
+    expect(state.setOption.mock.calls[2]?.[0].animationDuration).toBe(200);
   });
 });
 
@@ -248,7 +248,7 @@ describe('reduced motion holds in every accepted option shape (#297 F1, 06 §26)
       animation: true, animationDuration: 400,
       series: { id: 'a', type: 'line', animation: true, data: [1, 2] },
     }} ariaLabel="plot" height={120} />);
-    const merged = state.setOption.mock.calls[0][0];
+    const merged = state.setOption.mock.calls[0]?.[0];
     expect(merged.animation).toBe(false);
     expect(merged.series.animation).toBe(false);
     // Consumer content survives the override.
@@ -261,7 +261,7 @@ describe('reduced motion holds in every accepted option shape (#297 F1, 06 §26)
     render(<EChartImpl option={{
       baseOption: { animation: true, series: [{ id: 'a', type: 'line', animation: true, data: [1] }] },
     }} ariaLabel="plot" height={120} />);
-    const merged = state.setOption.mock.calls[0][0];
+    const merged = state.setOption.mock.calls[0]?.[0];
     expect(merged.animation).toBe(false);
     expect(merged.baseOption.animation).toBe(false);
     expect(merged.baseOption.series[0].animation).toBe(false);
@@ -278,7 +278,7 @@ describe('reduced motion holds in every accepted option shape (#297 F1, 06 §26)
         { option: { animation: true } },
       ],
     }} ariaLabel="plot" height={120} />);
-    const merged = state.setOption.mock.calls[0][0];
+    const merged = state.setOption.mock.calls[0]?.[0];
     expect(merged.animation).toBe(false);
     expect(merged.series.map((s: { animation?: boolean }) => s.animation)).toEqual([false]);
     expect(merged.media[0].option.animation).toBe(false);
@@ -295,7 +295,7 @@ describe('reduced motion holds in every accepted option shape (#297 F1, 06 §26)
       baseOption: { animation: true, series: [{ id: 'b', type: 'bar', animation: true }] },
       media: [{ option: { animation: true, series: { animation: true } } }],
     }} ariaLabel="plot" height={120} />);
-    const merged = state.setOption.mock.calls[0][0];
+    const merged = state.setOption.mock.calls[0]?.[0];
     expect(merged.animation).toBe(true);
     expect(merged.series.animation).toBe(true);
     expect(merged.baseOption.animation).toBe(true);
@@ -316,9 +316,9 @@ describe('reduced motion holds in every accepted option shape (#297 F1, 06 §26)
     render(<EChartImpl option={input} ariaLabel="plot" height={120} />);
     expect(JSON.stringify(input)).toBe(snapshot);
     expect(input.animation).toBe(true);
-    expect((input.series as { animation?: boolean }[])[0].animation).toBe(true);
+    expect((input.series as { animation?: boolean }[])[0]?.animation).toBe(true);
     expect(input.baseOption && 'animation' in input.baseOption && input.baseOption.animation).toBe(true);
-    expect(input.media && input.media[0].option.animation).toBe(true);
+    expect(input.media && input.media[0]?.option.animation).toBe(true);
   });
 });
 
@@ -342,10 +342,10 @@ describe('re-render keeps the inside dataZoom and brush (#705, #808)', () => {
   it('rebuilds the first option, then empties the series and replace-merges everything but dataZoom, grid and brush', () => {
     stubReducedMotion(false);
     const { rerender } = render(<EChartImpl option={zoomed} ariaLabel="plot" height={120} />);
-    expect(state.setOption.mock.calls[0][1]).toEqual({ notMerge: true });
+    expect(state.setOption.mock.calls[0]?.[1]).toEqual({ notMerge: true });
     rerender(<EChartImpl option={{ ...zoomed, dataZoom: [{ type: 'inside', xAxisIndex: 0, start: 20, end: 80 }] }} ariaLabel="plot" height={120} />);
     expect(state.setOption.mock.calls[1]).toEqual([{ series: [] }, { replaceMerge: ['series'], silent: true, lazyUpdate: true }]);
-    const mode = state.setOption.mock.calls[2][1] as { replaceMerge: string[] };
+    const mode = state.setOption.mock.calls[2]?.[1] as { replaceMerge: string[] };
     expect(mode.replaceMerge).toEqual(expect.arrayContaining(['series', 'xAxis', 'yAxis']));
     expect(mode.replaceMerge).not.toEqual(expect.arrayContaining(['dataZoom']));
     expect(mode.replaceMerge).not.toEqual(expect.arrayContaining(['grid']));
@@ -355,7 +355,7 @@ describe('re-render keeps the inside dataZoom and brush (#705, #808)', () => {
     stubReducedMotion(false);
     const { rerender } = render(<EChartImpl option={zoomed} ariaLabel="plot" height={120} />);
     rerender(<EChartImpl option={{ ...zoomed, dataZoom: [] }} ariaLabel="plot" height={120} />);
-    expect(state.setOption.mock.calls[1][1]).toEqual({ notMerge: true });
+    expect(state.setOption.mock.calls[1]?.[1]).toEqual({ notMerge: true });
     expect(state.setOption).toHaveBeenCalledTimes(2);
   });
 });

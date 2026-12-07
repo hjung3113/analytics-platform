@@ -111,6 +111,9 @@ const PERSONA_GRANTS = [
   // Admin roles have implicit decisions (apps/platform-api/src/modules/permissions/check-service.ts:281-292).
   // Their list scope short-circuits to all systems (apps/platform-api/src/modules/permissions/scope-service.ts:52-54), so no Admin grant rows belong here.
   { externalId: 'mock-developer-1', capability: 'workspace.read', msSlug: null },
+  // #3443: declared module menu capability (`eqv:view` / `eqv-studio:view`) not held by the developer role,
+  // so real-server previews have a revocable/re-grantable menu entry path.
+  { externalId: 'mock-developer-1', capability: 'eqv.view', msSlug: null },
   { externalId: 'mock-developer-1', capability: 'voc.read', msSlug: 'tableau' },
   { externalId: 'mock-developer-1', capability: 'voc.triage', msSlug: 'tableau' },
   { externalId: 'mock-developer-1', capability: 'finding.read', msSlug: 'tableau' },

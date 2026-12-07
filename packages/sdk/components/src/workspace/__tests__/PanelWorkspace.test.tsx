@@ -2512,6 +2512,29 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(menuQuery).toHaveBeenCalledTimes(calls);
     expect(screen.getByTestId('view-state')).toHaveTextContent('2:false');
   });
+  it('places the left rail tooltip below its trigger to clear the dock header', async () => {
+    mountWorkspace();
+    await ready();
+    await chooseFromMenu('선택기 동작', '왼쪽으로 접기');
+    await userEvent.hover(edge('selector'));
+    expect((await screen.findByRole('tooltip')).closest('[data-side]')).toHaveAttribute('data-side', 'bottom');
+  });
+  it.each([
+    { id: 'selector', offset: 44 },
+    { id: 'detail', offset: 8 },
+    { id: 'kpi', offset: 4 },
+  ])('positions the $id rail tooltip $offset px below its trigger', async ({ id, offset }) => {
+    save({ commands: [
+      { type: 'collapse', panelId: 'selector', edge: 'left' },
+      { type: 'collapse', panelId: 'detail', edge: 'left' },
+      { type: 'collapse', panelId: 'kpi', edge: 'left' },
+    ] });
+    mountWorkspace();
+    await ready();
+    await userEvent.hover(edge(id));
+    const popper = (await screen.findByRole('tooltip')).closest<HTMLElement>('[data-radix-popper-content-wrapper]');
+    await waitFor(() => expect(popper?.style.transform).toMatch(new RegExp(`, ${offset}px\\)$`)));
+  });
   it('icon-only rail uses a focus/hover tooltip, and supports monograms and roving arrows', async () => {
     mountWorkspace({ panels: PANELS.map(p => p.id === 'selector' ? { ...p, icon: House, collapse: { summary: { ko: '조건', en: 'Conditions' } } } : p) });
     await ready();
@@ -2755,10 +2778,10 @@ async function openMergedChartActions(keep?: PanelWorkspaceProps['panels'][numbe
   await ready();
   const tab = screen.getByRole('tab', { name: '선택기' });
   const strip = within(tab.closest('.dv-tabs-and-actions-container')!);
-  await strip.findByRole('button', { name: '더보기' });
+  await strip.findByRole('button', { name: / 더보기$/ });
   act(() => { tab.focus(); });
   await user.keyboard('{Shift>}{F10}{/Shift}');
-  const popup = await screen.findByRole('dialog', { name: '더보기' });
+  const popup = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
   const layoutActions = within(popup).getByRole('group', { name: '배치' });
   return { tab, user, layoutActions };
 }
@@ -2845,9 +2868,9 @@ it('returns focus to the merged chart More trigger after closing panel settings 
   await ready();
   const tab = screen.getByRole('tab', { name: title.ko });
   const strip = within(tab.closest('.dv-tabs-and-actions-container')!);
-  const trigger = await strip.findByRole('button', { name: '더보기' });
+  const trigger = await strip.findByRole('button', { name: / 더보기$/ });
   await user.click(trigger);
-  const popup = await screen.findByRole('dialog', { name: '더보기' });
+  const popup = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
   await user.click(within(popup).getByRole('button', { name: '패널 설정' }));
   const drawer = await screen.findByRole('dialog', { name: title.ko });
   expect(popup).not.toBeInTheDocument();

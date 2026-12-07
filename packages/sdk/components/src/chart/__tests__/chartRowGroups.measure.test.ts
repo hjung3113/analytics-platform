@@ -3,6 +3,7 @@ import { describe, expect, it, afterEach } from 'vitest';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
 import { MIN_PLOT_WIDTH, rowGroupLayout } from '../chartRowGroups';
+import { chartFontFamily } from '../chartMarks';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import type { ChartSeries } from '../AnalysisChartFrame';
 
@@ -115,7 +116,7 @@ describe('each row-label column uses the font it draws with', () => {
   const input = { rowGroups, categories: ['R1'], activeCategory: 'R1', markLines: [] };
   const groupingSeries = (option: Built) => option.series.find(s => s.id?.startsWith('__rowGroups'));
   const measure = (text: string, font?: string) => {
-    if (text === group) return font === '400 12px sans-serif' ? 100 : 60;
+    if (text === group) return font === `400 12px ${chartFontFamily()}` ? 100 : 60;
     if (text === name) return font?.startsWith('bold ') ? 86 : 72;
     return 0;
   };
@@ -141,7 +142,7 @@ describe('each row-label column uses the font it draws with', () => {
     expect(rowLabelSeries(optionAt(193, { activeCategory: null }))).toBeUndefined();
   });
 
-  it('measures the group in the same distinct family, size and weight used by its custom text', () => {
+  it('measures the group in the family, size and weight used by its custom text', () => {
     const fonts = new Set<string | undefined>();
     setChartTextMeasurer((text, font?: string) => {
       if (text === group) fonts.add(font);

@@ -1,3 +1,4 @@
+import { VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY } from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
 import { parseValidationIssueParams } from '../domain/validation-issue-params.js';
 
@@ -28,5 +29,25 @@ describe('human validation issue query params', () => {
     for (const states of [[], ['done'], ['reported', 'reported'], 'reported']) expect(parseValidationIssueParams('validationIssues', { states }).success).toBe(false);
     expect(parseValidationIssueParams('validationIssueHistory', { issueId: id, of: 'transitions' }).success).toBe(true);
     expect(parseValidationIssueParams('validationIssueHistory', { issueId: id, of: 'verdicts' }).success).toBe(false);
+  });
+});
+
+describe('validation issue activity params', () => {
+  it.each([
+    ['duplicate categories', { categories: ['comment', 'comment'] }],
+    ['an empty category list', { categories: [] }],
+    ['an unknown category', { categories: ['occurrence'] }],
+    ['an unknown param', { extra: true }],
+  ])('rejects %s', (_label, params) => {
+    expect(parseValidationIssueParams('validationIssueActivity', { issueId: id }).success).toBe(true);
+    expect(parseValidationIssueParams('validationIssueActivity', { issueId: id, ...params }).success).toBe(false);
+  });
+});
+
+it('maps activity categories to the wire kinds', () => {
+  expect(VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY).toEqual({
+    comment: ['comment'],
+    history: ['transition', 'correction', 'occurrence'],
+    attachment: ['attachment'],
   });
 });

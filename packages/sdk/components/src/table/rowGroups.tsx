@@ -5,6 +5,7 @@ import { formatText, useMessages, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { DisplayUnit } from './columnGroups';
+import { itemAt } from '../itemAt';
 
 /** One virtual item of a grouped table: a group header row (key `group:<key>`) or a data row (key = row id). */
 export type GroupedItem<R> =
@@ -62,7 +63,7 @@ export function groupHeaderLayout<C extends { id: string }>(input: readonly C[] 
     if (unit.kind === 'group' && start <= end && end < start + unit.leaves.length) { end = start; break; }
     start += unit.leaves.length;
   }
-  if (end === 0 && displayed.length > 0 && units[0]?.kind === 'leaf') return { leading: [displayed[0]], trailing: displayed.slice(1), leadSubtotal: subtotalIds.has(displayed[0].id) ? displayed[0] : null };
+  if (end === 0 && displayed.length > 0 && units[0]?.kind === 'leaf') { const first = itemAt(displayed, 0); return { leading: [first], trailing: displayed.slice(1), leadSubtotal: subtotalIds.has(first.id) ? first : null }; }
   return { leading: displayed.slice(0, end), trailing: displayed.slice(end), leadSubtotal: null };
 }
 

@@ -158,12 +158,12 @@ describe('1196 production fix regressions', () => {
     mount('', <ItemWriteDrawer target={{ mode: 'revise', detail, viewedRevisionNo: null, onReload: vi.fn() }} onClose={vi.fn()} />, lang);
     expect(await screen.findByText(lang === 'ko' ? '대상 사라짐' : 'Target gone')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: `ROBOT/MOVE ${lang === 'ko' ? '빼기' : 'Remove'}` }));
-    fireEvent.change(screen.getByLabelText(/변경 사유/), { target: { value: '대상 변경' } }); fireEvent.click(screen.getByRole('button', { name: '새 리비전 저장' }));
+    fireEvent.change(screen.getByLabelText(lang === 'ko' ? /변경 사유/ : /Reason for change/), { target: { value: '대상 변경' } }); fireEvent.click(screen.getByRole('button', { name: lang === 'ko' ? '새 리비전 저장' : 'Save new Revision' }));
     expect(await screen.findByText(lang === 'ko' ? '대상 목록을 바꾸려면 사라진 대상을 먼저 빼 주세요.' : 'Remove missing targets before changing the subject list.')).toBeTruthy(); expect(writes).toHaveLength(0);
   });
   it('localizes subject validation errors in English', async () => {
     writeOutcome = 'invalid'; mount('', <ItemWriteDrawer target={{ mode: 'revise', detail: { ...detail, subjects: [] }, viewedRevisionNo: null, onReload: vi.fn() }} onClose={vi.fn()} />, 'en');
-    fireEvent.change(await screen.findByLabelText(/변경 사유/), { target: { value: 'reason' } }); fireEvent.click(screen.getByRole('button', { name: '새 리비전 저장' }));
+    fireEvent.change(await screen.findByLabelText(/Reason for change/), { target: { value: 'reason' } }); fireEvent.click(screen.getByRole('button', { name: 'Save new Revision' }));
     expect(await screen.findByText('Not in the current specification.')).toBeTruthy();
   });
 });

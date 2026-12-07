@@ -27,7 +27,7 @@ describe('backend ↔ shared allowlist drift', () => {
     expect(SURFACE_EXTENSION_CAPABILITIES).toEqual(SHARED_SURFACE_EXTENSION_CAPABILITIES);
   });
 
-  it.each(['voc-description', 'reporter-reply', 'public-update', 'internal-comment'] as const)(
+  it.each(['voc-description', 'reporter-reply', 'public-update', 'internal-comment', 'comment'] as const)(
     '%s — node names, leaf node names, mark names, and attr key shape match shared',
     (surface) => {
       const be = SURFACE_ALLOWLISTS[surface];

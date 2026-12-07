@@ -9,6 +9,7 @@ import { PAGE_CONDITION_ISSUE_MESSAGES, PAGE_CONDITION_MESSAGES } from './pageCo
 import { hierarchyTreeKey } from '../hierarchy/treeKeyboard';
 import { PAGE_CONDITION_TREE_MESSAGES } from './pageConditionTreeMessages';
 import { PageConditionTreeState, type TreeLoad, type TreeSnapshot } from './pageConditionTreeState';
+import { itemAt } from '../itemAt';
 
 export type PageConditionTreeProps = Pick<PageConditionCategoriesProps, 'declaration' | 'values' | 'rawPairs' | 'issues' | 'onChange' | 'inputsKey'> & {
   category: PageConditionCategory;
@@ -31,7 +32,7 @@ function treeRows(snapshot: TreeSnapshot, expanded: ReadonlySet<string>): Row[] 
     visited.add(row.node.id); rows.push(row);
     const page = snapshot.pages.get(row.node.id);
     if (expanded.has(row.node.id) && page?.value) {
-      for (let index = page.value.nodes.length - 1; index >= 0; index--) stack.push({ node: page.value.nodes[index], depth: row.depth + 1, position: index + 1, total: page.value.totalCount });
+      for (let index = page.value.nodes.length - 1; index >= 0; index--) stack.push({ node: itemAt(page.value.nodes, index), depth: row.depth + 1, position: index + 1, total: page.value.totalCount });
     }
   }
   return rows;

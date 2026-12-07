@@ -16,6 +16,7 @@ import { IntervalTable } from './canvasChartTable';
 import { statusGlyph, statusText, type ChartStatus } from './chartStatus';
 import { projectSmallMultiples, SmallMultiplePlot, smallMultipleStatusPaint, type SmallMultiplesSeries } from './smallMultiplesPlot';
 import { releaseFocusLater } from '../state/releaseFocusLater';
+import { itemAt } from '../itemAt';
 
 export type SmallMultiplesSortOption = {
   /** Unique within the grid. `original` is reserved for input order. */
@@ -160,7 +161,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
   const { tiles: inputTiles, x, y, legend } = useMemo(() => projectSmallMultiples(series, boundLabels, lang), [series, boundLabels, lang]);
   const tiles = useMemo(() => {
     if (!sort) return inputTiles;
-    return inputTiles.map((tile, index) => ({ tile, source: series[index] }))
+    return inputTiles.map((tile, index) => ({ tile, source: itemAt(series, index) }))
       .sort((a, b) => sort.compare(a.source, b.source))
       .map(({ tile }) => tile);
   }, [inputTiles, series, sort]);
@@ -272,7 +273,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
     const scroll = scrollRef.current;
     if (!scroll) return;
     const rows = scroll.firstElementChild?.children;
-    const pitch = rows && rows.length > 1 ? rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top : 0;
+    const pitch = rows && rows.length > 1 ? itemAt(rows, 1).getBoundingClientRect().top - itemAt(rows, 0).getBoundingClientRect().top : 0;
     const pageRows = pitch > 0 ? Math.floor(scroll.clientHeight / pitch) : 1;
     const edge = event.key === 'Home' || event.key === 'End';
     const target = gridKeyTarget({ key: event.key, ctrlKey: edge || event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey },

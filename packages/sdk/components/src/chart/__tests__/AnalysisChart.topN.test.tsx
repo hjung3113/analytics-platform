@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { EChartProps } from '../EChart';
 import { topNData } from '../topNBar';
 import { groupId, spaceId } from '@ap/contracts';
+import { itemAt } from '../../itemAt';
 
 vi.mock('../analysisChartCsv', () => ({ downloadChartCsv: vi.fn() }));
 let plot: EChartProps;
@@ -19,15 +20,15 @@ const items = [2, 5, 5, 0, 1, 4, 3, 8, 7, 9].map((value, i) => ({ id: String(i),
 it('stably sorts a copy, limits to eight, preserves zero and shares the table projection', () => {
   const data = topNData({ kind: 'topNBar', items }, false, 'ea');
   expect(data.rows.map(row => row.label)).toEqual(['Item 9', 'Item 7', 'Item 8', 'Item 1', 'Item 2', 'Item 5', 'Item 6', 'Item 0']);
-  expect(items[0].value).toBe(2);
+  expect(items[0]?.value).toBe(2);
   expect(data.tableValues.map(row => row[0])).toEqual(data.rows.map(row => row.label));
-  expect(topNData({ kind: 'topNBar', items: [items[3]] }, false, '').empty).toBe(false);
+  expect(topNData({ kind: 'topNBar', items: [itemAt(items, 3)] }, false, '').empty).toBe(false);
 });
 it('leaves bar thickness to the chart theme and rounds the value end (#2725)', () => {
   const series = topNData({ kind: 'topNBar', items }, false, 'ea').option([]).series as { barMaxWidth?: number; itemStyle: { borderRadius: unknown }; data: { label: { color: string } }[] }[];
-  expect(series[0].barMaxWidth).toBeUndefined();
-  expect(series[0].itemStyle.borderRadius).toEqual([0, 2, 2, 0]);
-  expect(series[0].data[0].label.color).toBe(readColorToken('text-on-accent'));
+  expect(series[0]?.barMaxWidth).toBeUndefined();
+  expect(series[0]?.itemStyle.borderRadius).toEqual([0, 2, 2, 0]);
+  expect(itemAt(itemAt(series, 0)?.data, 0).label.color).toBe(readColorToken('text-on-accent'));
 });
 it('starts collapsed, exposes the controlled plot and uses computed height', async () => {
   mount({ kind: 'topNBar', items });
@@ -49,11 +50,11 @@ it.each([0, -1, 1.2, NaN, Infinity])('diagnoses invalid N %s and falls back to e
 });
 it.each([-1, NaN, Infinity])('drops invalid value %s', value => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  expect(topNData({ kind: 'topNBar', items: [{ ...items[0], value }] }, false, '').rows).toHaveLength(0);
+  expect(topNData({ kind: 'topNBar', items: [{ ...itemAt(items, 0), value }] }, false, '').rows).toHaveLength(0);
 });
 it('drops raw colors and duplicate IDs, filters legends by displayed tokens in caller order', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const data = topNData({ kind: 'topNBar', topN: 1, items: [items[0], { ...items[0], value: 30 }, { ...items[1], colorToken: '#000' as never }], legend: [
+  const data = topNData({ kind: 'topNBar', topN: 1, items: [itemAt(items, 0), { ...itemAt(items, 0), value: 30 }, { ...itemAt(items, 1), colorToken: '#000' as never }], legend: [
     { label: 'Unused', colorToken: 'chart-series-2' }, { label: 'Used', colorToken: 'chart-series-1' }, { label: 'Duplicate', colorToken: 'chart-series-1' }, { label: 'Invalid', colorToken: 'rgb(1,2,3)' as never },
   ] }, false, 'ea');
   expect(data.rows.map(row => row.value)).toEqual([2]);
@@ -79,7 +80,7 @@ it('keeps an empty header by default and hides the whole empty frame only when r
 });
 it('keeps item activation explicit and provides keyboard selection/details', async () => {
   const onItemClick = vi.fn();
-  mount({ kind: 'topNBar', items: [items[0]], defaultExpanded: true, onItemClick });
+  mount({ kind: 'topNBar', items: [itemAt(items, 0)], defaultExpanded: true, onItemClick });
   await screen.findByRole('img');
   plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 } as never, {} as never);
   expect(onItemClick).not.toHaveBeenCalled();
@@ -99,20 +100,20 @@ it('exports exactly the visible table projection under the manifest gate and pre
   fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
   expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['이름', '값 (ea)'], [['Item 9', 9], ['Item 7', 8]]);
   const bars = (plot.option as { series: { data: { itemStyle: { color: string } }[] }[] }).series;
-  expect(bars[0].data[0].itemStyle.color).toBe(readColorToken('chart-series-1'));
+  expect(itemAt(itemAt(bars, 0)?.data, 0).itemStyle.color).toBe(readColorToken('chart-series-1'));
   view.unmount(); mount(spec, false); expect(screen.queryByRole('button', { name: '내보내기' })).toBeNull();
 });
 it('returns focus to the toggle when a controlled collapse hides a focused table control', async () => {
   const view = mount({ kind: 'topNBar', items, expanded: true }); await screen.findByRole('img');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-  screen.getAllByRole('checkbox')[0].focus();
+  screen.getAllByRole('checkbox')[0]?.focus();
   view.update({ kind: 'topNBar', items, expanded: false });
   expect(screen.getByRole('button', { name: '표시' })).toHaveFocus();
 });
 it('grows for explicit N and applies the minimum height for a single zero-valued item', async () => {
   const view = mount({ kind: 'topNBar', items, topN: 10, defaultExpanded: true }); await screen.findByRole('img');
   expect(plot.height).toBe(304);
-  view.update({ kind: 'topNBar', items: [items[3]], defaultExpanded: true });
+  view.update({ kind: 'topNBar', items: [itemAt(items, 3)], defaultExpanded: true });
   expect(plot.height).toBe(120);
   expect(screen.queryByText('데이터 없음')).toBeNull();
 });
@@ -181,7 +182,7 @@ it('names only a valid input item as outside the top N (#2187 review C4)', async
   const view = mount({ kind: 'topNBar', items: [...items, { id: 'bad', label: 'Bad', value: -1, colorToken: 'chart-series-1' }], expanded: true, selectedId: 'bad' });
   await screen.findByRole('img');
   expect(summary()).toContain('선택 없음');
-  view.update({ kind: 'topNBar', items: [...items, { ...items[3], label: 'Duplicate label' }], expanded: true, topN: 8, selectedId: '3' });
+  view.update({ kind: 'topNBar', items: [...items, { ...itemAt(items, 3), label: 'Duplicate label' }], expanded: true, topN: 8, selectedId: '3' });
   expect(summary()).toContain('Item 3 · 상위 8개 밖');
   diagnostic.mockRestore();
 });

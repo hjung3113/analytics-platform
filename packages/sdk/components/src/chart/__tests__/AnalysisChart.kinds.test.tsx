@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ChartSpec } from '../AnalysisChart';
 import { readColorToken } from '@ap/ui/theme';
 import type { EChartProps } from '../EChart';
+import { itemAt } from '../../itemAt';
 
 await vi.hoisted(async () => (await import('../../testing-engines')).mockEchartsCanvas());
 const { default: EChartImpl } = await vi.importActual<typeof import('../EChartImpl')>('../EChartImpl');
@@ -44,9 +45,9 @@ describe('AnalysisChart box plot', () => {
     mount({ kind: 'boxPlot', whisker: 'tukey', groups: [{ id: 'a', label: 'Group A', stats: { min: 1, q1: 2, median: 3, q3: 4, max: 5, outliers: [9], n: 12 } }] });
     await screen.findByRole('img');
     const series = (plot.option as { series: { type: string; itemStyle?: { borderColor: string }; data: { value: number[] }[] }[] }).series;
-    expect(series[0].data[0].value).toEqual([1, 2, 3, 4, 5]);
-    expect(series[1].data[0].value).toEqual([0, 9]);
-    expect(series[0].itemStyle?.borderColor).toBe(readColorToken('chart-series-1-stroke'));
+    expect(itemAt(itemAt(series, 0)?.data, 0).value).toEqual([1, 2, 3, 4, 5]);
+    expect(itemAt(itemAt(series, 1)?.data, 0).value).toEqual([0, 9]);
+    expect(series[0]?.itemStyle?.borderColor).toBe(readColorToken('chart-series-1-stroke'));
     expect(screen.getByText(/수염: 1.5×IQR/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     expect(screen.getByRole('table')).toHaveTextContent('9 ea');
@@ -59,10 +60,10 @@ describe('AnalysisChart Pareto', () => {
     mount({ kind: 'pareto', items: [40, 30, 15, 10, 5].map((value, i) => ({ id: String(i), label: `P${i}`, value })), maxItems: 3, cumulativeTarget: 0.9 });
     await screen.findByRole('img');
     const series = (plot.option as { series: { data: ({ value: number } | number)[]; markLine?: { lineStyle: { color: string }; data: { yAxis: number; name: string }[] } }[] }).series;
-    expect(series[0].data).toEqual(expect.arrayContaining([expect.objectContaining({ value: 40 }), expect.objectContaining({ value: 30 })]));
-    expect(series[1].data).toEqual([40, 70, 100]);
-    expect(series[1].markLine?.data).toEqual([{ yAxis: 90, name: '90%' }]);
-    expect(series[1].markLine?.lineStyle.color).toBe(readColorToken('text-secondary'));
+    expect(series[0]?.data).toEqual(expect.arrayContaining([expect.objectContaining({ value: 40 }), expect.objectContaining({ value: 30 })]));
+    expect(series[1]?.data).toEqual([40, 70, 100]);
+    expect(series[1]?.markLine?.data).toEqual([{ yAxis: 90, name: '90%' }]);
+    expect(series[1]?.markLine?.lineStyle.color).toBe(readColorToken('text-secondary'));
     expect(screen.getByText('원본 5개 항목(화면 3행, 나머지 기타) · 합계 100 ea · 상위 4개 항목이 90% 도달')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
@@ -109,7 +110,7 @@ it.each([scatter, box, pareto])('preserves $kind selection by ID on reorder, pru
   click(0, 0); expect(selection()).toHaveTextContent('Alpha');
   const reverse: ChartSpec = spec.kind === 'scatter' ? { ...spec, points: [...spec.points].reverse() } : spec.kind === 'boxPlot' ? { ...spec, groups: [...spec.groups].reverse() } : { ...spec, items: [...spec.items].reverse() };
   view.update(reverse); expect(selection()).toHaveTextContent('Alpha');
-  const removed: ChartSpec = spec.kind === 'scatter' ? { ...spec, points: [spec.points[1]] } : spec.kind === 'boxPlot' ? { ...spec, groups: [spec.groups[1]] } : { ...spec, items: [spec.items[1]] };
+  const removed: ChartSpec = spec.kind === 'scatter' ? { ...spec, points: [itemAt(spec.points, 1)] } : spec.kind === 'boxPlot' ? { ...spec, groups: [itemAt(spec.groups, 1)] } : { ...spec, items: [itemAt(spec.items, 1)] };
   view.update(removed); expect(selection()).toHaveTextContent('선택 없음');
   click(0, 0); fireEvent.click(screen.getByRole('button', { name: '초기화' })); expect(selection()).toHaveTextContent('선택 없음');
   click(0, 0); fireEvent.click(screen.getByRole('button', { name: 'context' })); expect(selection()).toHaveTextContent('선택 없음');
@@ -127,7 +128,7 @@ it('clears pending IDs and cursor on kind change, preserving table visibility', 
 });
 
 it('maps box outliers and median marks to the single owning group', async () => {
-  mount({ ...box, groups: [{ ...box.groups[0], stats: { ...stats, outliers: [8, 9] } }, box.groups[1]] });
+  mount({ ...box, groups: [{ ...itemAt(box.groups, 0), stats: { ...stats, outliers: [8, 9] } }, itemAt(box.groups, 1)] });
   await screen.findByRole('img');
   click(1, 1); expect(selection()).toHaveTextContent('Alpha');
   click(0, 1); expect(selection()).toHaveTextContent('Beta · 1개 선택');
@@ -182,10 +183,10 @@ it('normalizes scatter groups, duplicate IDs and invalid coordinates without los
   await screen.findByRole('img');
   const option = plot.option as { series: { symbol: string; data: { itemStyle: { color: string } }[]; markLine?: { lineStyle: { color: string; type: string }; data: unknown[] } }[] };
   expect(option.series.map(s => s.symbol)).toEqual(['circle', 'rect', 'triangle', 'diamond', 'circle', 'rect']);
-  expect(option.series[0].data[0].itemStyle.color).toBe(readColorToken('chart-series-3'));
-  expect(option.series.at(-1)!.data[0].itemStyle.color).toBe(readColorToken('chart-remainder'));
-  expect(option.series[0].markLine?.lineStyle).toEqual({ color: readColorToken('text-secondary'), type: 'dashed' });
-  expect(option.series[0].markLine?.data).toEqual([{ name: 'X ref', xAxis: 2, label: { position: 'end', rotate: 0, offset: [0, 8], verticalAlign: 'top' } }, { name: 'Y ref', yAxis: 3 }]);
+  expect(itemAt(itemAt(option.series, 0)?.data, 0).itemStyle.color).toBe(readColorToken('chart-series-3'));
+  expect(option.series.at(-1)!.data[0]?.itemStyle.color).toBe(readColorToken('chart-remainder'));
+  expect(option.series[0]?.markLine?.lineStyle).toEqual({ color: readColorToken('text-secondary'), type: 'dashed' });
+  expect(option.series[0]?.markLine?.data).toEqual([{ name: 'X ref', xAxis: 2, label: { position: 'end', rotate: 0, offset: [0, 8], verticalAlign: 'top' } }, { name: 'Y ref', yAxis: 3 }]);
   expect(screen.getByRole('list', { name: '범례' }).textContent).toBe('Declared기본 그룹BCDE');
   expect(diagnostic).toHaveBeenCalledWith(expect.stringContaining('four scatter groups'));
   expect(diagnostic).toHaveBeenCalledWith(expect.stringContaining('duplicate ID'));
@@ -201,10 +202,10 @@ it('matches scatter legend shapes to their plotted group shapes and uses first-p
   const legend = screen.getByRole('list', { name: '범례' });
   expect(legend.textContent).toBe('B기본 그룹CD');
   const marks = legend.querySelectorAll('svg');
-  expect(marks[0].querySelector('circle')).toHaveAttribute('fill', readColorToken('chart-series-1'));
-  expect(marks[1].querySelector('rect')).toHaveAttribute('fill', readColorToken('chart-series-2'));
-  expect(marks[2].querySelector('path')).toHaveAttribute('d', 'M7 1 L13 13 L1 13 Z');
-  expect(marks[3].querySelector('path')).toHaveAttribute('d', 'M7 1 L13 7 L7 13 L1 7 Z');
+  expect(marks[0]?.querySelector('circle')).toHaveAttribute('fill', readColorToken('chart-series-1'));
+  expect(marks[1]?.querySelector('rect')).toHaveAttribute('fill', readColorToken('chart-series-2'));
+  expect(marks[2]?.querySelector('path')).toHaveAttribute('d', 'M7 1 L13 13 L1 13 Z');
+  expect(marks[3]?.querySelector('path')).toHaveAttribute('d', 'M7 1 L13 7 L7 13 L1 7 Z');
 });
 
 it.each([
@@ -224,8 +225,8 @@ it.each([
 it.each(['minMax', 'tukey'] as const)('uses caller-owned %s endpoints rather than substituting Tukey fences', async whisker => {
   mount({ ...box, whisker, groups: [{ id: 'a', label: 'Alpha', stats: { ...stats, min: 0, max: 6 } }] }); await screen.findByRole('img');
   const series = (plot.option as { series: { itemStyle?: { color: string }; data: { value: number[] }[] }[] }).series;
-  expect(series[0].data[0].value).toEqual([0, 2, 3, 4, 6]);
-  expect(series[2].itemStyle?.color).toBe(readColorToken('chart-median-on-fill'));
+  expect(itemAt(itemAt(series, 0)?.data, 0).value).toEqual([0, 2, 3, 4, 6]);
+  expect(series[2]?.itemStyle?.color).toBe(readColorToken('chart-median-on-fill'));
   expect(screen.getByText(whisker === 'tukey' ? /수염: 1.5×IQR/ : /수염: 최소–최대/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   expect(within(screen.getByRole('table')).getByText('미확인')).toBeVisible();
@@ -235,10 +236,10 @@ it('cycles four box fill/stroke pairs, drops duplicate group IDs and uses neutra
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   mount({ ...box, groups: [...Array.from({ length: 5 }, (_, i) => ({ id: String(i), label: `G${i}`, stats })), { id: '0', label: 'Duplicate', stats }], referenceLines: [{ value: 3, label: 'Reference' }] }); await screen.findByRole('img');
   const series = (plot.option as { series: { data: { itemStyle: { color: string; borderColor: string } }[]; markLine: { lineStyle: { color: string }; data: unknown[] } }[] }).series;
-  expect(series[0].data).toHaveLength(5);
-  expect(series[0].data[4].itemStyle).toMatchObject({ color: readColorToken('chart-series-1'), borderColor: readColorToken('chart-series-1-stroke') });
-  expect(series[0].markLine.lineStyle.color).toBe(readColorToken('text-secondary'));
-  expect(series[0].markLine.data).toEqual([{ name: 'Reference', yAxis: 3 }]);
+  expect(series[0]?.data).toHaveLength(5);
+  expect(itemAt(itemAt(series, 0)?.data, 4).itemStyle).toMatchObject({ color: readColorToken('chart-series-1'), borderColor: readColorToken('chart-series-1-stroke') });
+  expect(series[0]?.markLine.lineStyle.color).toBe(readColorToken('text-secondary'));
+  expect(series[0]?.markLine.data).toEqual([{ name: 'Reference', yAxis: 3 }]);
   expect(error).toHaveBeenCalledWith(expect.stringContaining('duplicate ID'));
 });
 
@@ -246,7 +247,7 @@ it('sorts Pareto ties stably and drops negatives, non-finite values and later du
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   mount({ kind: 'pareto', items: [{ id: 'a', label: 'A', value: 1 }, { id: 'b', label: 'B', value: 2 }, { id: 'c', label: 'C', value: 2 }, { id: 'a', label: 'Duplicate', value: 10 }, { id: 'bad', label: 'Bad', value: -1 }, { id: 'inf', label: 'Infinity', value: Infinity }] }); await screen.findByRole('img');
   expect((plot.option as { xAxis: { data: string[] } }).xAxis.data).toEqual(['B', 'C', 'A']);
-  expect((plot.option as { series: { data: number[] }[] }).series[1].data).toEqual([40, 80, 100]);
+  expect((plot.option as { series: { data: number[] }[] }).series[1]?.data).toEqual([40, 80, 100]);
   expect(error).toHaveBeenCalledWith(expect.stringContaining('duplicate ID'));
   expect(error).toHaveBeenCalledWith(expect.stringContaining('negative or non-finite'));
 });
@@ -255,15 +256,15 @@ it.each([NaN, Infinity, 0, -1, 1.1])('diagnoses invalid target %s and uses neutr
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   mount({ ...pareto, cumulativeTarget }); await screen.findByRole('img');
   const option = plot.option as { yAxis: { min: number; max?: number }[]; series: { markLine?: { data: unknown[] } }[] };
-  expect(option.yAxis[0].min).toBe(0); expect(option.yAxis[1]).toMatchObject({ min: 0, max: 100 });
-  expect(option.series[1].markLine?.data).toEqual([{ name: '80%', yAxis: 80 }]);
+  expect(option.yAxis[0]?.min).toBe(0); expect(option.yAxis[1]).toMatchObject({ min: 0, max: 100 });
+  expect(option.series[1]?.markLine?.data).toEqual([{ name: '80%', yAxis: 80 }]);
   expect(error).toHaveBeenCalledWith(expect.stringContaining('invalid Pareto target'));
 });
 
 it.each([{ cap: 2.9, length: 2 }, { cap: -1, length: 2 }, { cap: NaN, length: 10 }, { cap: Infinity, length: 10 }, { cap: 30, length: 12 }])('resolves Pareto cap $cap to $length displayed rows', async ({ cap, length }) => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mount({ kind: 'pareto', maxItems: cap, items: Array.from({ length: 12 }, (_, i) => ({ id: String(i), label: `I${i}`, value: 12 - i })) }); await screen.findByRole('img');
-  expect((plot.option as { series: { data: unknown[] }[] }).series[0].data).toHaveLength(length);
+  expect((plot.option as { series: { data: unknown[] }[] }).series[0]?.data).toHaveLength(length);
 });
 
 it('formats Pareto cumulative percentages from unrounded values', async () => {
@@ -303,7 +304,7 @@ it.each<{ spec: ChartSpec; expected: string }>([
     const table = screen.getByRole('table');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    const text = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsText(blobs[0]); });
+    const text = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsText(itemAt(blobs, 0)); });
     expect(text).toBe(expected);
     // The CSV keeps numbers as numbers with the unit in the header (#2028 SHE-19), so it has one line per table row, not the cell text.
     expect(text.trimEnd().split('\r\n').length - 2).toBe(within(table).getAllByRole('row').length - 1);
@@ -390,7 +391,7 @@ it.each(['scatter', 'pareto'] as const)('puts the count before at most three %s 
 });
 
 it.each(['ko', 'en'])('marks an unknown box slot at its category centre and uses the no-data legend swatch in %s', async lang => {
-  mount({ ...box, groups: [box.groups[0], { id: 'missing', label: 'Missing', stats: null }, box.groups[1]] });
+  mount({ ...box, groups: [itemAt(box.groups, 0), { id: 'missing', label: 'Missing', stats: null }, itemAt(box.groups, 1)] });
   await screen.findByRole('img');
   if (lang === 'en') fireEvent.click(screen.getByRole('button', { name: 'english' }));
   expect(plot.option).toMatchObject({
@@ -415,7 +416,7 @@ it.each<ChartSpec>([
   mount(spec); await screen.findByRole('img');
   await user.click(screen.getByRole('button', { name: '표로 보기' })); await user.tab();
   const checkbox = screen.getAllByRole('checkbox')[0];
-  expect(checkbox.tagName).toBe('BUTTON');
+  expect(checkbox?.tagName).toBe('BUTTON');
   expect(checkbox).toHaveAccessibleName(/^선택 /); expect(checkbox).toHaveFocus();
   await user.keyboard(' '); expect(checkbox).toBeChecked();
   expect(selection()).not.toHaveTextContent('선택 없음');

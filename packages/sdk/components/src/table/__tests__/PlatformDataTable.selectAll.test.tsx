@@ -5,6 +5,7 @@ import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId, type ApiResponse, type TableQuery } from '@ap/contracts';
 import { PlatformDataTable, type PageResult, type PlatformColumn, type TableSelection } from '../PlatformDataTable';
+import { itemAt } from '../../itemAt';
 
 // #556c: select all results (ADR-0104) — opt-in `selectAllResults`; the selection is an exclusion set, never an id list.
 void memoryStorage;
@@ -169,7 +170,7 @@ describe('PlatformDataTable select all results (#556c)', () => {
     const load = makeLoad();
     render(<Harness loadPage={load} selectAllResults bulkActions />);
     await widen();
-    fireEvent.click(screen.getAllByRole('button', { name: /^상태/ })[0]);
+    fireEvent.click(itemAt(screen.getAllByRole('button', { name: /^상태/ }), 0));
     await waitFor(() => expect(load.mock.calls.at(-1)![0].sorting).toEqual([{ id: 'status', desc: false }]));
     await screen.findByText(/1\/3/);
     expect(screen.getByTestId('selected-count').textContent).toBe('전체 54행 선택');
@@ -206,7 +207,7 @@ describe('PlatformDataTable select all results (#556c)', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: /^내보내기/ }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: '선택 53행을 CSV로 내보내기' }));
     await waitFor(() => expect(exportRows).toHaveBeenCalledTimes(1));
-    expect(exportRows.mock.calls[0][0]).toEqual({ scope: { kind: 'all', excludedIds: ['r3'] }, sorting: [] });
+    expect(exportRows.mock.calls[0]?.[0]).toEqual({ scope: { kind: 'all', excludedIds: ['r3'] }, sorting: [] });
   });
   it('keeps the same focused checkbox element while the select-all state changes (first exclusion, last re-inclusion, header clear)', async () => {
     render(<Harness loadPage={makeLoad()} selectAllResults bulkActions />);
@@ -261,7 +262,7 @@ it('passes the active filters and sorting to a select-all bulk action', async ()
   fireEvent.click(screen.getByRole('button', { name: '적용' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: '적용' })).toBeNull());
   await widen();
-  fireEvent.click(screen.getAllByRole('button', { name: /^상태/ })[0]);
+  fireEvent.click(itemAt(screen.getAllByRole('button', { name: /^상태/ }), 0));
   await waitFor(() => expect(action.mock.calls.at(-1)).toEqual([
     { kind: 'all', excludedIds: [], total: 54 },
     { filters: [{ id: 'name', op: 'contains', value: 'n' }], sorting: [{ id: 'status', desc: false }] },

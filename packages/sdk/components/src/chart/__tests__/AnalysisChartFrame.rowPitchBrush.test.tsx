@@ -13,8 +13,13 @@ import { setChartTextMeasurer } from '../chartTextMeasure';
 
 echarts.use([SVGRenderer]);
 
+// Load the renderer with the test file so chart mount does not pay for the cold import.
+await import('../EChartImpl');
+
 const CHART_WIDTH = 640;
 const CHART_HEIGHT = 240;
+// Real SVG rendering and pointer dispatch can exceed Vitest's 5 s budget when runners share CPUs.
+const CHART_TEST_TIMEOUT = 20_000;
 
 // Real ECharts engine with SVG renderer at fixed size so BrushController handles real pointer drags in jsdom.
 vi.mock('echarts/core', async importOriginal => {
@@ -57,12 +62,16 @@ const pointer = (chart: ECharts, type: 'mousedown' | 'mousemove' | 'mouseup', x:
 const gridLeftOf = (chart: ECharts) => ((chart.getOption().grid as { left: number }[])[0]!).left;
 
 afterEach(() => {
+  // Restore spies first so a throwing cleanup cannot leave the canvas stub for later tests.
+  vi.restoreAllMocks();
   cleanup();
   setChartTextMeasurer(undefined);
 });
 
 describe('AnalysisChartFrame rowPitch Brush drag survives web font arrival (#3669)', () => {
   it('completes an in-progress lineY Brush drag once with the original row range when fonts arrive mid-drag', async () => {
+    // Keep zrender's text-width fallback without jsdom logging a canvas error for each measurement.
+    const canvasContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     const originalFonts = Object.getOwnPropertyDescriptor(document, 'fonts');
     const fonts = Object.assign(new EventTarget(), { status: 'loaded', ready: Promise.resolve() });
     Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
@@ -90,7 +99,9 @@ describe('AnalysisChartFrame rowPitch Brush drag survives web font arrival (#366
         </I18nProvider>,
       );
 
-      const img = await screen.findByRole('img');
+      // Flush the lazy reveal and the engine's mount effects before using the image.
+      await act(() => vi.dynamicImportSettled());
+      const img = screen.getByRole('img');
       const chart = echarts.getInstanceByDom(img)!;
       expect(chart).toBeDefined();
 
@@ -125,10 +136,11 @@ describe('AnalysisChartFrame rowPitch Brush drag survives web font arrival (#366
         areas: [expect.objectContaining({ coordRange: [0, 2] })],
       }));
     } finally {
+      canvasContext.mockRestore();
       cleanup();
       if (originalFonts) Object.defineProperty(document, 'fonts', originalFonts);
       else Reflect.deleteProperty(document, 'fonts');
       setChartTextMeasurer(undefined);
     }
-  });
+  }, CHART_TEST_TIMEOUT);
 });

@@ -2,9 +2,10 @@ import type { ChartOptionInput } from '../buildChartOption';
 import type { ChartPoint, ChartSeries } from '../AnalysisChartFrame';
 import { pointStatuses, type ChartStatus } from '../chartStatus';
 import { seriesExtremes } from '../chartLanes';
+import { itemAt } from '../../itemAt';
 
 const ROWS = ['R1', 'R2', 'R3', 'R4'];
-const bar = (id: string, values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), color: 'chart-blue', kind: 'bar', points: ROWS.map((x, n) => [x, values[n]]) });
+const bar = (id: string, values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), color: 'chart-blue', kind: 'bar', points: ROWS.map((x, n) => [x, itemAt(values, n)]) });
 const displayed = [bar('a', [800, 20, null, 600]), bar('b', [100, 0, 200, 400])];
 /** A stacked horizontal chart with an active row, Min/Max and a reference line: the input whose option main's `buildChartOption` produced (`buildChartOption.main.json`). */
 export type BaselineOverrides = Partial<ChartOptionInput> & { pointStatus?: (point: ChartPoint) => ChartStatus | undefined };
@@ -50,6 +51,6 @@ export function barStatusRing(option: unknown, slot = 0, piece = 0) {
   const series = (option as { series: StatusRingSeries[] }).series.filter(s => s.type === 'custom' && s.z === 3)[slot];
   if (!series) return undefined;
   const row = series.data[piece];
-  const api = { value: (d: number) => row[d], coord: ([a, b]: number[]) => [a * 20, b * 20], barLayout: () => [{ width: 18, offset: -9 }], size: () => [20, 20] };
+  const api = { value: (d: number) => row?.[d], coord: ([a, b]: (number | undefined)[]) => [(a ?? NaN) * 20, (b ?? NaN) * 20], barLayout: () => [{ width: 18, offset: -9 }], size: () => [20, 20] };
   return series.renderItem({}, api).children.map(c => c.style);
 }
