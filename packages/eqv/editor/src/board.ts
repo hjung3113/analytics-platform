@@ -1,5 +1,5 @@
 import {
-  buildGenericLayout, canonicalJson, compareNatural, findMappingConflicts, matchAliasRule, proposeTemplates, resolveAliasRules, resolveRole, validateAliasRules,
+  buildGenericLayout, canonicalJson, compareNatural, equipmentIdSchema, findMappingConflicts, matchAliasRule, proposeTemplates, resolveAliasRules, resolveRole, validateAliasRules,
   type AliasResolution, type AliasRule, type AliasRulesFile, type EquipmentLayoutDocument, type MappingConflict,
   type MappingEntry, type MappingIssue, type ObservedInventory, type TemplateDocument, type TypeDictionaryFile,
 } from '@eqv/core';
@@ -77,8 +77,17 @@ const STATUS_TEXT: Record<BoardStatus, string> = {
   conflict: '⚠ 충돌', ignored: '⊘ 무시', verified: '● 확정', assumed: '◐ 자동', unmapped: '○ 미매핑',
 };
 
-const scopeOf = (equipment: BoardInput['equipment'], scope: SaveScope): AliasRulesFile['scope'] => scope === 'model'
-  ? { level: 'model', maker: equipment.maker, model: equipment.model } : { level: 'equipment', equipmentId: equipment.equipmentId };
+function assertEquipmentScopeId(equipmentId: string): void {
+  if (!equipmentIdSchema.safeParse(equipmentId).success) {
+    throw new RangeError('Equipment Scope requires a valid EquipmentID');
+  }
+}
+
+function scopeOf(equipment: BoardInput['equipment'], scope: SaveScope): AliasRulesFile['scope'] {
+  if (scope === 'model') return { level: 'model', maker: equipment.maker, model: equipment.model };
+  assertEquipmentScopeId(equipment.equipmentId);
+  return { level: 'equipment', equipmentId: equipment.equipmentId };
+}
 const emptyFile = (equipment: BoardInput['equipment'], scope: SaveScope): AliasRulesFile =>
   ({ schemaVersion: '0.4', scope: scopeOf(equipment, scope), rules: [] });
 
@@ -424,7 +433,11 @@ export function buildSavePayload(input: BoardInput, state: BoardState, saveScope
   if (view.drafts.length) dirty.add(saveScope);
   return {
     source: state.present,
-    files: SCOPES.filter((scope) => dirty.has(scope)).map((scope) => ({ scope, file: scope === saveScope ? view.saveScopeFile : state.present[scope] })),
+    files: SCOPES.filter((scope) => dirty.has(scope)).map((scope) => {
+      const file = scope === saveScope ? view.saveScopeFile : state.present[scope];
+      if (file.scope.level === 'equipment') assertEquipmentScopeId(file.scope.equipmentId);
+      return { scope, file };
+    }),
   };
 }
 export const canSave = (input: BoardInput, state: BoardState, saveScope: SaveScope): boolean =>

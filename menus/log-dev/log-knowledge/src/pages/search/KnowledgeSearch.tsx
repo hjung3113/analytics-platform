@@ -1,13 +1,13 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { PlatformLink, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useRecentVisits } from '@ap/kernel';
+import { PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useRecentVisits } from '@ap/kernel';
 import { PageKeyWarning, PlatformPage, usePageKeyRules } from '@ap/components';
 import { Button, Callout, Checkbox, EmptyState, ListToolbar, ObjectRow, RadioGroup, RadioGroupItem, SearchInput, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
 import { isAnswered, type ApiResponse } from '@ap/contracts';
 import { isUuid, itemDetailEndpoint, modelProfileEndpoint, searchEndpoint, searchSuggestEndpoint, type ItemDetail, type ModelProfileData, type SearchDirection, type SearchKind, type SearchRelation } from '../../endpoints';
 import { EventKeyPicker } from '../items/EventKeyPicker';
 import { OwnerChip, StateBadges, TypeBadge } from '../items/ItemBadges';
-import { useSpecWords } from '../spec/SpecControls';
+import { searchMessages as s } from '../../messages';
 import { parseSearchAddress, plainQuery, recentKnowledgeTargets, SEARCH_KEY_RULES, SEARCH_KIND_LABEL } from './searchModel';
 import { SearchFailure, SearchMore, SearchRows } from './SearchResults';
 function useSuggestions(text: string) {
@@ -17,27 +17,27 @@ function useSuggestions(text: string) {
   return query.response?.outcome === 'ok' ? query.response.data?.suggestions ?? [] : [];
 }
 function KindSelect({ value, onChange, compact = false }: { value: SearchKind; onChange: (kind: SearchKind) => void; compact?: boolean }) {
-  const w = useSpecWords();
-  return <Select value={value} onValueChange={next => onChange(next as SearchKind)}><SelectTrigger density={compact ? 'compact' : 'default'} aria-label={w('종류', 'Kind')}><SelectValue /></SelectTrigger>
-    <SelectContent><SelectGroup>{Object.entries(SEARCH_KIND_LABEL).map(([kind, label]) => <SelectItem key={kind} value={kind}>{w(label.ko, label.en)}</SelectItem>)}</SelectGroup></SelectContent>
+  const { tx } = useI18n();
+  return <Select value={value} onValueChange={next => onChange(next as SearchKind)}><SelectTrigger density={compact ? 'compact' : 'default'} aria-label={tx(s.kind)}><SelectValue /></SelectTrigger>
+    <SelectContent><SelectGroup>{Object.entries(SEARCH_KIND_LABEL).map(([kind, label]) => <SelectItem key={kind} value={kind}>{tx(label)}</SelectItem>)}</SelectGroup></SelectContent>
   </Select>;
 }
 function OrderSelector({ direction, kind, onSearch }: { direction: SearchDirection | null; kind: SearchKind; onSearch: (relation: SearchRelation, kind: SearchKind) => void }) {
-  const w = useSpecWords(), uid = useId();
+  const { tx } = useI18n(), uid = useId();
   const [source, setSource] = useState(direction?.source ?? ''), [target, setTarget] = useState(direction?.target ?? '');
   const [predicate, setPredicate] = useState<'before' | 'after'>('before'), [chosenKind, setKind] = useState(kind);
   const [sourceQuery, setSourceQuery] = useState(''), [targetQuery, setTargetQuery] = useState('');
   const sourceOptions = useSuggestions(sourceQuery), targetOptions = useSuggestions(targetQuery);
-  return <section aria-label={w('순서 검색', 'Event order search')} className="grid gap-2">
-    <h2 className="text-sm font-medium">{w('순서 검색', 'Event order search')}</h2><p className="text-xs text-text-secondary">{w('Event 순서를 찾을 때 선택하세요.', 'Select Events to search their order.')}</p>
+  return <section aria-label={tx(s.orderSearch)} className="grid gap-2">
+    <h2 className="text-sm font-medium">{tx(s.orderSearch)}</h2><p className="text-xs text-text-secondary">{tx(s.orderHelp)}</p>
     <form className="flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); if (source.trim() && target.trim()) onSearch({ source: source.trim(), target: target.trim(), predicate }, chosenKind); }}>
       <div className="grid min-w-0 flex-1 gap-1"><label htmlFor={`${uid}-a`} className="text-xs text-text-secondary">Event A</label><EventKeyPicker id={`${uid}-a`} compact value={source} onChange={setSource} options={sourceOptions.filter(s => s.kind === 'eventKey').map(s => s.text)} onSearchChange={setSourceQuery} /></div>
-      <RadioGroup appearance="segmented" aria-label={w('순서', 'Order')} value={predicate} onValueChange={next => setPredicate(next === 'after' ? 'after' : 'before')}>
-        <RadioGroupItem appearance="segmented" value="before">{w('먼저', 'Before')}</RadioGroupItem><RadioGroupItem appearance="segmented" value="after">{w('나중', 'After')}</RadioGroupItem>
+      <RadioGroup appearance="segmented" aria-label={tx(s.order)} value={predicate} onValueChange={next => setPredicate(next === 'after' ? 'after' : 'before')}>
+        <RadioGroupItem appearance="segmented" value="before">{tx(s.before)}</RadioGroupItem><RadioGroupItem appearance="segmented" value="after">{tx(s.after)}</RadioGroupItem>
       </RadioGroup>
       <div className="grid min-w-0 flex-1 gap-1"><label htmlFor={`${uid}-b`} className="text-xs text-text-secondary">Event B</label><EventKeyPicker id={`${uid}-b`} compact value={target} onChange={setTarget} options={targetOptions.filter(s => s.kind === 'eventKey').map(s => s.text)} onSearchChange={setTargetQuery} /></div>
       <div className="w-28"><KindSelect compact value={chosenKind} onChange={setKind} /></div>
-      <Button type="submit" size="toolbar" variant="secondary" disabled={!source.trim() || !target.trim()}>{w('순서 검색', 'Search order')}</Button>
+      <Button type="submit" size="toolbar" variant="secondary" disabled={!source.trim() || !target.trim()}>{tx(s.searchOrder)}</Button>
     </form>
   </section>;
 }
@@ -47,19 +47,19 @@ function apiFailure(response: ApiResponse<unknown>): ApiResponse<RecentOverview>
   return { ...response, data: null } as ApiResponse<RecentOverview>;
 }
 function RecentSections({ data, loading, failed }: { data: RecentOverview | null; loading: boolean; failed: boolean }) {
-  const w = useSpecWords(), { linkTo } = usePlatform();
+  const { tx } = useI18n(), { linkTo } = usePlatform();
   return <div className="grid gap-4">
-    {loading && <p role="status" className="text-sm text-text-secondary">{w('최근 본 기술 Item과 모델을 불러오는 중…', 'Loading recently viewed Items and models…')}</p>}
-    {failed && <p role="alert" className="text-sm text-text-danger-label">{w('최근 본 항목을 불러오지 못했습니다.', 'Could not load recent items.')}</p>}
-    {data && data.items.length > 0 && <section aria-label={w('최근 본 기술 Item', 'Recently viewed technical Items')} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
-      <ListToolbar title={w('최근 본 기술 Item', 'Recently viewed technical Items')} />
+    {loading && <p role="status" className="text-sm text-text-secondary">{tx(s.recentLoading)}</p>}
+    {failed && <p role="alert" className="text-sm text-text-danger-label">{tx(s.recentFailed)}</p>}
+    {data && data.items.length > 0 && <section aria-label={tx(s.recentItems)} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
+      <ListToolbar title={tx(s.recentItems)} />
       {data.items.slice(0, 5).map(detail => <ObjectRow key={detail.item.id} density="default"
         title={<PlatformLink href={linkTo('log-knowledge-item', { params: { itemId: detail.item.id }, returnTo: true })} className="hover:underline">{detail.revision.title}</PlatformLink>}
         meta={<span className="t-mono">KI-{detail.item.itemNo}</span>}
         badges={<><OwnerChip owner={detail.item.owner} /><TypeBadge code={detail.revision.typeCode} /><StateBadges item={detail.item} /></>} />)}
     </section>}
-    {data && data.models.length > 0 && <section aria-label={w('자주 보는 모델', 'Frequently viewed models')} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
-      <ListToolbar title={w('자주 보는 모델', 'Frequently viewed models')} />
+    {data && data.models.length > 0 && <section aria-label={tx(s.frequentModels)} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
+      <ListToolbar title={tx(s.frequentModels)} />
       {data.models.slice(0, 4).map(profile => <ObjectRow key={profile.model.id} density="default"
         title={<PlatformLink href={linkTo('log-knowledge-model', { params: { modelId: profile.model.id }, returnTo: true })} className="hover:underline">{profile.model.name}</PlatformLink>}
         meta={<span className="text-sm text-text-secondary"><span className="t-mono">{profile.model.code}</span> · {profile.model.vendor.name}</span>} />)}
@@ -69,7 +69,7 @@ function RecentSections({ data, loading, failed }: { data: RecentOverview | null
 
 /** Confirmed selector row (A), #1509. URL inputs and every read stay within the Kernel query lifecycle. */
 export default function KnowledgeSearch() {
-  const w = useSpecWords(), uid = useId(), { pageParam, setPage, linkTo } = usePlatform();
+  const { tx } = useI18n(), uid = useId(), { pageParam, setPage, linkTo } = usePlatform();
   const q = pageParam('q') ?? '', relation = pageParam('relation'), kind = pageParam('kind'), opposite = pageParam('opposite');
   const keys = usePageKeyRules(SEARCH_KEY_RULES);
   const address = parseSearchAddress({ q, relation, kind, opposite });
@@ -127,53 +127,53 @@ export default function KnowledgeSearch() {
   };
   const clearDirection = () => setPage({ q: plainQuery(q) || null, relation: null, opposite: null });
   const reset = () => setPage({ q: plainQuery(q) || null, relation: null, kind: null, opposite: null });
-  const resultTitle = data?.items.length ? w(`검색 결과${data.hasMore ? ' · 더 있음' : ''}`, `Search results${data.hasMore ? ' · more available' : ''}`) : undefined;
+  const resultTitle = data?.items.length ? tx(s.resultsTitle(Boolean(data.hasMore))) : undefined;
   const lag = data?.indexLag.lagSeconds !== null && data?.indexLag.lagSeconds !== undefined;
-  return <PlatformPage description={w('발행된 기술 Item을 모델·SW에 걸쳐 찾고, 일치한 이유와 Event 순서를 확인합니다.', 'Search published technical Items across models and software, with match reasons and Event order.')}>
+  return <PlatformPage description={tx(s.description)}>
     <div className="flex flex-col gap-3 break-keep">
-      {data?.indexLag.backfill.state === 'running' && <Callout tone="blue" title={w(`색인 중 ${data.indexLag.backfill.percent}%`, `Indexing ${data.indexLag.backfill.percent}%`)}>{w('검색 결과를 계속 보여 드립니다. 아직 반영되지 않은 Item이 있을 수 있습니다.', 'Results remain available. Some Items may not be indexed yet.')}</Callout>}
+      {data?.indexLag.backfill.state === 'running' && <Callout tone="blue" title={tx(s.indexing(data.indexLag.backfill.percent))}>{tx(s.indexNote)}</Callout>}
       <form className="flex items-center gap-2" onSubmit={event => { event.preventDefault(); commit(); }} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={event => {
         if (ime.isComposingEnter(event)) { event.preventDefault(); return; }
         if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'search') { event.preventDefault(); commit(); }
-      }}><SearchInput size="toolbar" className="min-w-0 flex-1" aria-label={w('통합 검색어', 'Knowledge search query')}
-        placeholder={w('예: 압력으로 검색', 'e.g. search pressure')} clearLabel={w('검색어 지우기', 'Clear query')}
+      }}><SearchInput size="toolbar" className="min-w-0 flex-1" aria-label={tx(s.queryLabel)}
+        placeholder={tx(s.queryPlaceholder)} clearLabel={tx(s.clearQuery)}
         value={draft.text} onValueChange={text => setDraft({ applied: q, text })} />
-        <Button type="submit" variant="secondary" size="toolbar" disabled={draft.text.trim().length > 200}>{w('검색', 'Search')}</Button></form>
-      {draft.text.length > 200 && <p role="alert" className="text-xs text-text-danger-label">{w('검색어는 200자 이하로 입력하세요.', 'Use a query of at most 200 characters.')}</p>}
-      {suggestions.length > 0 && <div aria-label={w('검색 제안', 'Search suggestions')} className="flex flex-wrap items-center gap-2">{suggestions.map(s => <Button type="button" variant="secondary" size="toolbar" key={`${s.kind}:${s.text}`} aria-label={w(`${s.text} 검색`, `Search ${s.text}`)} onClick={() => commit(s.text)}>{s.text}</Button>)}</div>}
-      <Button type="button" variant="secondary" size="toolbar" aria-expanded={orderOpen} aria-controls={`${uid}-order-search`} onClick={() => setOrderOpen(open => !open)}>{w('순서 검색', 'Event order search')}</Button>
+        <Button type="submit" variant="secondary" size="toolbar" disabled={draft.text.trim().length > 200}>{tx(s.search)}</Button></form>
+      {draft.text.length > 200 && <p role="alert" className="text-xs text-text-danger-label">{tx(s.queryTooLong)}</p>}
+      {suggestions.length > 0 && <div aria-label={tx(s.suggestions)} className="flex flex-wrap items-center gap-2">{suggestions.map(hit => <Button type="button" variant="secondary" size="toolbar" key={`${hit.kind}:${hit.text}`} aria-label={tx(s.suggestion(hit.text))} onClick={() => commit(hit.text)}>{hit.text}</Button>)}</div>}
+      <Button type="button" variant="secondary" size="toolbar" aria-expanded={orderOpen} aria-controls={`${uid}-order-search`} onClick={() => setOrderOpen(open => !open)}>{tx(s.orderSearch)}</Button>
       <div id={`${uid}-order-search`} hidden={!orderOpen}>{orderOpen && <OrderSelector key={JSON.stringify([direction, kind])} direction={direction} kind={address.params.kind ?? 'all'} onSearch={(next, nextKind) => {
         if (relation === JSON.stringify(next) && kind === nextKind && !opposite) query.refetch();
         else setPage({ relation: JSON.stringify(next), kind: nextKind, opposite: null });
       }} />}</div>
       {direction && <div className="flex flex-wrap items-center gap-2"><span className="inline-flex min-w-0 items-center gap-1 rounded bg-accent-primary-soft px-2 text-xs text-accent-primary">
-        <span className="py-1">{w('방향으로 해석:', 'Interpreted direction:')} <span className="break-all">{direction.source} → {direction.target}</span> ({w(SEARCH_KIND_LABEL[direction.kind].ko, SEARCH_KIND_LABEL[direction.kind].en)})</span>
-        <Button type="button" variant="ghost" size="icon-xs" aria-label={w('방향 해석 끄기', 'Turn off direction interpretation')} onClick={clearDirection}><X className="size-3" aria-hidden /></Button>
-      </span><Button type="button" variant="link" size="sm" onClick={reset}>{w('필터 초기화', 'Reset filters')}</Button></div>}
+        <span className="py-1">{tx(s.interpreted)} <span className="break-all">{direction.source} → {direction.target}</span> ({tx(SEARCH_KIND_LABEL[direction.kind])})</span>
+        <Button type="button" variant="ghost" size="icon-xs" aria-label={tx(s.turnOffDirection)} onClick={clearDirection}><X className="size-3" aria-hidden /></Button>
+        </span><Button type="button" variant="link" size="sm" onClick={reset}>{tx(s.resetFilters)}</Button></div>}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : !address.active ? <>
         <RecentSections data={history.response?.outcome === 'ok' ? history.response.data : null} loading={hasHistoryTargets && history.status === 'loading'} failed={hasHistoryTargets && history.response !== null && history.response.outcome !== 'ok'} />
-        <section aria-label={w('모델 탐색', 'Model exploration')} className="rounded-md border border-border-subtle bg-surface-card p-4">
-          <p className="text-sm text-text-secondary">{w('모델 기준으로 기술 정보를 살펴봅니다.', 'Browse knowledge by model.')}</p>
-          <Button asChild variant="link" size="sm"><PlatformLink href={linkTo('log-knowledge-models')}>{w('모델 탐색', 'Explore models')}</PlatformLink></Button>
+        <section aria-label={tx(s.modelBrowser)} className="rounded-md border border-border-subtle bg-surface-card p-4">
+          <p className="text-sm text-text-secondary">{tx(s.browseByModel)}</p>
+          <Button asChild variant="link" size="sm"><PlatformLink href={linkTo('log-knowledge-models')}>{tx(s.modelBrowser)}</PlatformLink></Button>
         </section>
       </> : <>
-      <section aria-label={w('검색 결과', 'Search results')} aria-busy={query.status === 'loading' || query.status === 'refreshing'} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
+      <section aria-label={tx(s.results)} aria-busy={query.status === 'loading' || query.status === 'refreshing'} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
         <ListToolbar title={resultTitle} action={<div className="flex flex-wrap items-center gap-3">
-          {data?.capped && <span className="text-xs text-text-secondary">{w('100건 이상', '100+ matches')}</span>}
-          <Button type="button" variant="secondary" size="toolbar" aria-expanded={filtersOpen} aria-controls={`${uid}-filters`} onClick={() => setFiltersOpen(open => !open)}>{w('필터', 'Filters')}</Button>
-          {direction && <label className="flex items-center gap-2 text-xs text-text-secondary"><Checkbox checked={address.params.includeOpposite === true} onCheckedChange={checked => setPage({ opposite: checked === true ? 'true' : null })} />{w('반대 방향도 보기', 'Include opposite direction')}</label>}
+          {data?.capped && <span className="text-xs text-text-secondary">{tx(s.manyMatches)}</span>}
+          <Button type="button" variant="secondary" size="toolbar" aria-expanded={filtersOpen} aria-controls={`${uid}-filters`} onClick={() => setFiltersOpen(open => !open)}>{tx(s.filters)}</Button>
+          {direction && <label className="flex items-center gap-2 text-xs text-text-secondary"><Checkbox checked={address.params.includeOpposite === true} onCheckedChange={checked => setPage({ opposite: checked === true ? 'true' : null })} />{tx(s.includeOpposite)}</label>}
         </div>} />
-        {filtersOpen && <div id={`${uid}-filters`} className="flex flex-wrap items-end gap-3 border-b border-border-subtle p-3"><div className="w-28"><KindSelect compact value={address.params.kind ?? 'all'} onChange={next => setPage({ kind: next })} /></div>{!direction && <Button type="button" size="sm" variant="link" onClick={reset}>{w('필터 초기화', 'Reset filters')}</Button>}</div>}
-        {!response ? <p role="status" className="p-6 text-center text-sm text-text-secondary">{w('검색 중…', 'Searching…')}</p>
+        {filtersOpen && <div id={`${uid}-filters`} className="flex flex-wrap items-end gap-3 border-b border-border-subtle p-3"><div className="w-28"><KindSelect compact value={address.params.kind ?? 'all'} onChange={next => setPage({ kind: next })} /></div>{!direction && <Button type="button" size="sm" variant="link" onClick={reset}>{tx(s.resetFilters)}</Button>}</div>}
+        {!response ? <p role="status" className="p-6 text-center text-sm text-text-secondary">{tx(s.searching)}</p>
           : !data ? <SearchFailure retry={query.refetch} />
-          : data.items.length === 0 ? <EmptyState size="sm" title={w('일치하는 기술 Item을 찾지 못했습니다', 'No matching technical Items')} body={w('방금 발행한 Item은 잠시 뒤 검색됩니다', 'Recently published Items will appear shortly')} />
+          : data.items.length === 0 ? <EmptyState size="sm" title={tx(s.noMatch)} body={tx(s.noMatchBody)} />
           : <><SearchRows items={data.items} lag={lag} />{query.status === 'done' && <SearchMore key={JSON.stringify([address.params, query.completedAt])} params={address.params} data={data} restart={query.refetch} />}</>}
       </section>
-      {direction && address.params.includeOpposite && data?.opposite && <section aria-label={w('반대 방향', 'Opposite direction')} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
-        <ListToolbar title={w('반대 방향', 'Opposite direction')} />
-        <p className="px-5 py-3 text-xs text-text-secondary">{w('검색한 방향과 반대인 기록입니다. 같은 방향 결과와 구분해 확인하세요.', 'These records have the reverse order of your search.')}</p>
-        {data.opposite.length > 0 ? <SearchRows items={data.opposite} lag={lag} /> : <EmptyState size="sm" title={w('반대 방향 기록이 없습니다', 'No opposite-direction records')} />}
-        {data.oppositeHasMore && <p className="px-5 py-3 text-xs text-text-secondary">{w('반대 방향 결과가 더 있습니다. 순서를 바꿔 검색하세요.', 'More opposite-direction results exist. Reverse the order to search them.')}</p>}
+      {direction && address.params.includeOpposite && data?.opposite && <section aria-label={tx(s.opposite)} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
+        <ListToolbar title={tx(s.opposite)} />
+        <p className="px-5 py-3 text-xs text-text-secondary">{tx(s.oppositeNote)}</p>
+        {data.opposite.length > 0 ? <SearchRows items={data.opposite} lag={lag} /> : <EmptyState size="sm" title={tx(s.noOpposite)} />}
+        {data.oppositeHasMore && <p className="px-5 py-3 text-xs text-text-secondary">{tx(s.oppositeMore)}</p>}
       </section>}
       </>}
     </div>

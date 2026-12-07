@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { equipmentIdSchema } from '../equipment-id.js';
 import { idSchema } from '../layout/schema.js';
 import { siteWallClockSchema } from '../site-wall-clock.js';
 
@@ -7,7 +8,7 @@ export const mappingScopeSchema = z.discriminatedUnion('level', [
   z.strictObject({ level: z.literal('global') }),
   z.strictObject({ level: z.literal('maker'), maker: text }),
   z.strictObject({ level: z.literal('model'), maker: text, model: text }),
-  z.strictObject({ level: z.literal('equipment'), equipmentId: text }),
+  z.strictObject({ level: z.literal('equipment'), equipmentId: equipmentIdSchema }),
 ]);
 export const typeDictionaryFileSchema = z.strictObject({
   schemaVersion: z.literal('0.4'), scope: mappingScopeSchema,
@@ -45,7 +46,7 @@ const mappingEntrySchema = z.strictObject({
   rule: z.strictObject({ scope: mappingScopeSchema, ruleId: idSchema }),
 });
 export const mappingVersionSchema = z.strictObject({
-  schemaVersion: z.literal('0.4'), equipmentId: text, layoutId: idSchema,
+  schemaVersion: z.literal('0.4'), equipmentId: equipmentIdSchema, layoutId: idSchema,
   entries: z.array(mappingEntrySchema), hash: hashSchema,
 });
 const bindingSchema = z.strictObject({
@@ -53,7 +54,7 @@ const bindingSchema = z.strictObject({
   effectiveFrom: siteWallClockSchema, effectiveTo: siteWallClockSchema.optional(),
 });
 export const bindingsFileSchema = z.strictObject({
-  schemaVersion: z.literal('0.4'), equipmentId: text, bindings: z.array(bindingSchema),
+  schemaVersion: z.literal('0.4'), equipmentId: equipmentIdSchema, bindings: z.array(bindingSchema),
 });
 export type MappingScope = z.infer<typeof mappingScopeSchema>;
 export type TypeDictionaryFile = z.infer<typeof typeDictionaryFileSchema>;

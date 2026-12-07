@@ -1,22 +1,20 @@
 /** Client-safe snapshot declarations. Server mirror: log-rules/{catalog,coverage}-endpoints.ts (ADR-0122). */
-import { defineAction, menuPermission, type EndpointSpec, type ActionSpec, defineEndpoint, type ColumnFilter, type ColumnFilterSpec, type PageResult, type PageSort } from '@ap/contracts';
+import { defineAction, menuPermission, type EndpointSpec, type ActionSpec, defineEndpoint, type ColumnFilter, type ColumnFilterSpec, type PageResult, type PageSort, type Text } from '@ap/contracts';
+import { rulesMessages } from './messages';
+
+/** The Korean face of a bilingual table: the wire-time declarations and the Korean tests read it; screens read `rulesMessages` through `useI18n()` (#3761). */
+const koOf = <T extends Record<string, { readonly ko: string }>>(texts: T) => Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, text.ko])) as { [K in keyof T]: string };
 
 export const LOG_RULES_MENU_ID = 'log-rules';
 export const SUPPORTS = ['supported', 'partial', 'unsupported', 'unknown'] as const;
 export type Support = typeof SUPPORTS[number];
-export const SUPPORT_LABEL: Record<Support, string> = { supported: '지원', partial: '일부', unsupported: '미지원', unknown: '확인 불가' };
+export const SUPPORT_LABEL: Record<Support, string> = koOf(rulesMessages.support);
 export const COVERAGE_STATES = ['no_rule', 'unsupported', 'unknown', 'partial', 'covered'] as const;
 export type CoverageState = typeof COVERAGE_STATES[number];
-export const COVERAGE_LABEL: Record<CoverageState, string> = { no_rule: '규칙 없음', unsupported: '미지원', unknown: '확인 불가', partial: '일부', covered: '규칙 있음' };
+export const COVERAGE_LABEL: Record<CoverageState, string> = koOf(rulesMessages.coverage);
 export const NOT_COMPUTABLE_REASONS = ['model_unknown', 'ambiguous_key', 'no_spec', 'no_catalog', 'no_requirement_ids'] as const;
 export type CoverageReason = typeof NOT_COMPUTABLE_REASONS[number];
-export const REASON_COPY: Record<CoverageReason, string> = {
-  model_unknown: '모델 또는 SW 버전을 찾을 수 없습니다. 선택한 ID를 확인해 주세요.',
-  ambiguous_key: '명세 요구사항 키가 비어 있거나 구분자와 겹쳐 짝을 확인할 수 없습니다.',
-  no_spec: '이 모델에 발행된 명세가 없습니다.',
-  no_catalog: '카탈로그를 아직 받지 못했습니다. Validator 보고가 필요합니다.',
-  no_requirement_ids: 'Validator가 요구사항 ID를 주지 않았습니다.',
-};
+export const REASON_COPY: Record<CoverageReason, string> = koOf(rulesMessages.reason);
 export { isUuid } from '@ap/contracts';
 export const isCatalogKey = (s: string): boolean => s.length > 0 && s.length <= 200 && s === s.trim() && !/[\u0000-\u001f\u007f-\u009f]/.test(s);
 export const RULE_SET_SORT_IDS = ['ruleSetKey', 'sourceSystem', 'revisionCount', 'ruleCount', 'reportedAt'] as const;

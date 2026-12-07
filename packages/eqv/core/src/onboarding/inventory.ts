@@ -1,9 +1,13 @@
+import { equipmentIdSchema } from '../equipment-id.js';
 import type { AliasMetadataFile, InventoryAlias, ObservedInventory } from '../inventory/schema.js';
 import type { OccurrenceBatch } from '../occurrence/schema.js';
 import { assertBatchRecords } from '../occurrence/validate.js';
 import { compareSlots, compareText } from './order.js';
 
 export function buildInventory(batch: OccurrenceBatch, metadata?: AliasMetadataFile): ObservedInventory {
+  if (!equipmentIdSchema.safeParse(batch.equipmentId).success) {
+    throw new RangeError('batch.equipmentId must be a valid EquipmentID');
+  }
   assertBatchRecords(batch);
   if (metadata && metadata.equipmentId !== batch.equipmentId) {
     throw new RangeError(`metadata.equipmentId (${metadata.equipmentId}) must match batch.equipmentId (${batch.equipmentId})`);

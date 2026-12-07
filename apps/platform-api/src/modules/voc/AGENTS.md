@@ -15,7 +15,7 @@
   - `isVocVisibleToActor` (already-loaded rows with a loaded scope)
   - `canReadVocAsSource` (one subject through `CheckService`; the only source-VOC read for Findings, Task Requests and Entity Links, exported from `index.ts`)
   - They must change together. `__tests__/voc-visibility-predicate.integration.test.ts` pins the first two, including an SQL/object agreement matrix, and the callers' route tests pin the third. Do not add a fourth.
-- The VOC public-read rule (ADR-0110 decision 3: reporter, or `voc.read_public ∪ voc.read ∪ voc.triage` scope, or the 「플랫폼」 system) is a separate rule in `public-read/` with its own SQL and object faces (`publicVocVisibilityPredicate`, `isVocPubliclyVisible`; `__tests__/public-read-predicate.integration.test.ts` pins them).
+- The VOC public-read rule (ADR-0110 decision 3: reporter, or `voc.read_public ∪ voc.read ∪ voc.triage` scope, or the 「플랫폼」 system) is a separate rule in `public-read/` with its own SQL and object faces (`publicVocVisibilityPredicate`, `isVocPubliclyVisible`).
   - Do not merge it into the FO ADR-0031 faces above, and do not add `voc.read_public` to `actorEffectiveScope`: that would open every operator, peer, recommendation, cluster and dashboard path.
   - Public responses are built from the allowlist in `@ap/feature-shared` (`vocs/public-view.ts`), never by deleting fields from an operator object.
 

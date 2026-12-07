@@ -112,6 +112,73 @@ it.each(['floating', 'pinned'])('keeps the %s live editor open and focused after
   expect(line.getByRole('button', { name: /^팀 T1.*설비 기준/ })).toBeVisible();
 });
 
+it('puts the live Context pin and period control in one row on both surfaces', async () => {
+  mount();
+  const user = userEvent.setup();
+  await user.click(period());
+  const floating = within(screen.getByRole('dialog', { name: '전역 Context' }));
+  const pin = floating.getByRole('button', { name: '편집기 고정' });
+  expect(pin.closest('.grid')).toContainElement(floating.getByRole('button', { name: /^기간/ }));
+  const floatingRow = pin.parentElement?.parentElement;
+  expect(floatingRow).toHaveClass('grid-cols-[minmax(0,1fr)_auto]');
+  expect(floatingRow?.firstElementChild).toContainElement(floating.getByRole('button', { name: /^기간/ }));
+  expect(floatingRow?.lastElementChild).toBe(pin.parentElement);
+  await user.click(pin);
+  const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
+  const pinned = within(unpin.closest<HTMLElement>('[data-context-editor-pinned]')!);
+  expect(unpin.closest('.grid')).toContainElement(pinned.getByRole('button', { name: /^기간/ }));
+  const pinnedRow = unpin.parentElement?.parentElement;
+  expect(pinnedRow).toHaveClass('grid-cols-[minmax(0,1fr)_auto]');
+  expect(pinnedRow?.firstElementChild).toContainElement(pinned.getByRole('button', { name: /^기간/ }));
+  expect(pinnedRow?.lastElementChild).toBe(unpin.parentElement);
+});
+
+it('closes the focused period popover on the first Escape while hovering the live pin', async () => {
+  mount();
+  const user = userEvent.setup();
+  await user.click(period());
+  const editor = screen.getByRole('dialog', { name: '전역 Context' });
+  await user.click(within(editor).getByRole('button', { name: '편집기 고정' }));
+  const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
+  const pinned = within(unpin.closest<HTMLElement>('[data-context-editor-pinned]')!);
+  const periodTrigger = pinned.getByRole('button', { name: /^기간/ });
+  await user.click(periodTrigger);
+  const periodEditor = await screen.findByRole('dialog', { name: '기간' });
+  const start = within(periodEditor).getByLabelText('시작일');
+  await user.click(start);
+  await user.hover(unpin);
+  const hoverTooltip = document.querySelector('[role="tooltip"]');
+  expect(start).toHaveFocus();
+
+  await user.keyboard('{Escape}');
+
+  expect(periodEditor).not.toBeInTheDocument();
+  await waitFor(() => expect(periodTrigger).toHaveFocus());
+  expect(unpin).toBeVisible();
+  expect(unpin).toHaveAttribute('title', '편집기 고정 해제');
+  expect(hoverTooltip).toBeNull();
+});
+
+it('closes the pinned live editor on the first Escape with its focused pin tooltip visible', async () => {
+  mount();
+  const user = userEvent.setup();
+  const opener = period();
+  act(() => { opener.focus(); });
+  await user.keyboard('{Enter}');
+  const editor = await screen.findByRole('dialog', { name: '전역 Context' });
+  const pin = within(editor).getByRole('button', { name: '편집기 고정' });
+  act(() => { pin.focus(); });
+  await user.keyboard('{Enter}');
+  const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
+  expect(unpin).toHaveFocus();
+  expect(screen.getByRole('tooltip')).toHaveTextContent('편집기 고정 해제');
+
+  await user.keyboard('{Escape}');
+
+  expect(unpin).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
+});
+
 it('announces only the excluded axis when a saved custom group is selected', async () => {
   const savedViews = createFakeSavedViewStore([
     testSavedView({ id: 'g1', kind: 'custom-group', name: 'Photo set', savedScopeId: 'MEM', target: { fixed: ['E1'] } }),

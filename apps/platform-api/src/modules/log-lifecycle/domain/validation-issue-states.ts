@@ -40,10 +40,20 @@ export interface TransitionInput {
   duplicateOfIssueId: string | null;
 }
 export type TransitionField = keyof TransitionInput;
+export type TransitionRequirement = 'required' | 'optional' | 'forbidden';
+export type TransitionCapability = 'lifecycle.issue.triage' | 'lifecycle.gate.decide';
+export interface ViewerTransitionRights {
+  capabilities: Readonly<Record<TransitionCapability, boolean>>;
+  isHuman: boolean;
+}
+export interface AllowedTransition {
+  toState: IssueState;
+  requirements: Record<TransitionField, TransitionRequirement>;
+}
 export interface TransitionRefusal { path: TransitionField | 'toState'; code: 'illegal_transition' | 'required' | 'not_allowed' }
 
 /** Which inputs a move needs or forbids. `seq` is the new transition's sequence (1 = the first transition). */
-export function transitionRequirements(from: IssueState, to: IssueState, seq: number): Record<TransitionField, 'required' | 'optional' | 'forbidden'> {
+export function transitionRequirements(from: IssueState, to: IssueState, seq: number): Record<TransitionField, TransitionRequirement> {
   return {
     // Every transition except the first (reported -> investigating) carries a reason; dismissed always does.
     reason: seq === 1 && to !== 'dismissed' ? 'optional' : 'required',
@@ -73,8 +83,30 @@ export function judgeTransition(from: IssueState, to: IssueState, seq: number, i
  * `lifecycle.issue.triage`; `waived` additionally needs `lifecycle.gate.decide` held by an `internal_member` human in a
  * session. `on_hold` needs triage only. Flip the rule here and nowhere else.
  */
-export function transitionPolicy(to: IssueState): { capabilities: readonly ('lifecycle.issue.triage' | 'lifecycle.gate.decide')[]; humanOnly: boolean } {
+export function transitionPolicy(to: IssueState): { capabilities: readonly TransitionCapability[]; humanOnly: boolean } {
   return to === 'waived'
     ? { capabilities: ['lifecycle.issue.triage', 'lifecycle.gate.decide'], humanOnly: true }
     : { capabilities: ['lifecycle.issue.triage'], humanOnly: false };
+}
+
+/**
+ * Transitions this viewer may take from `(current, currentSeq)`, with each target's input requirements for `currentSeq + 1`.
+ * `currentSeq` is the last transition's sequence (`0` before the first transition). Display projection only; the action re-judges.
+ */
+export function allowedTransitionsFor(
+  current: IssueState,
+  currentSeq: number,
+  rights: ViewerTransitionRights,
+): AllowedTransition[] {
+  const nextSeq = currentSeq + 1;
+  return LEGAL_ISSUE_PAIRS[current]
+    .filter((to) => {
+      const policy = transitionPolicy(to);
+      if (policy.humanOnly && !rights.isHuman) return false;
+      return policy.capabilities.every((capability) => rights.capabilities[capability]);
+    })
+    .map((toState) => ({
+      toState,
+      requirements: transitionRequirements(current, toState, nextSeq),
+    }));
 }

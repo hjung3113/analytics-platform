@@ -4,15 +4,18 @@
 // persona-free, then layers personas over it. It intentionally uses the
 // permission decision service instead of treating grant rows as access proof.
 
+import { randomUUID } from 'node:crypto';
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createCheckService } from '../../modules/permissions/check-service.js';
-import { runSeed } from '../../seed/index.js';
+import { cleanupSeededWorkspace, runSeedInWorkspace } from '../../test-support/seeded-workspace.js';
 import { type DbHandle, createDb } from '../client.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
+const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
-const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
+const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
 
 const PERSONA_ACTORS = [
   {
@@ -85,61 +88,42 @@ type HumanActorRow = {
 // (by design — see the rate-limit case in post-reporter-reply) do not remove
 // them. So this suite must never assert an exact set over the whole table; it
 // asserts over the set *difference* it causes. See #304.
-async function readHumanActors(handle: DbHandle): Promise<HumanActorRow[]> {
+async function readHumanActors(handle: DbHandle, workspaceId: string): Promise<HumanActorRow[]> {
   const { rows } = await handle.pool.query<HumanActorRow>(
     `select external_id, display_name, role_level, actor_type, email
        from core.actors
       where workspace_id = $1
         and actor_type <> 'system'
       order by external_id`,
-    [WORKSPACE_ID],
+    [workspaceId],
   );
   return rows;
 }
 
-async function runWithSeedMode<T>(mode: 'core' | 'personas', action: () => Promise<T>): Promise<T> {
-  const previous = process.env.SEED_MODE;
-  process.env.SEED_MODE = mode;
-  try {
-    return await action();
-  } finally {
-    // Reflect.deleteProperty rather than `delete` — process.env treats an
-    // assigned `undefined` as the string "undefined", so the key must go.
-    if (previous === undefined) Reflect.deleteProperty(process.env, 'SEED_MODE');
-    else process.env.SEED_MODE = previous;
-  }
-}
-
 describe.skipIf(!runIntegration)('persona seed layer', () => {
+  const workspaceId = randomUUID();
   let handle: DbHandle;
+  let migrate: DbHandle;
 
   beforeAll(() => {
     handle = createDb(APP_URL);
+    migrate = createDb(MIGRATE_URL);
   });
   afterAll(async () => {
-    await handle?.pool.query(
-      `delete from permission.permission_grants
-        where workspace_id = $1
-          and actor_id in (
-            select id from core.actors
-             where workspace_id = $1
-               and external_id = any($2::text[])
-          )`,
-      [WORKSPACE_ID, PERSONA_GRANT_EXTERNAL_IDS],
-    );
-    await handle?.pool.query(
-      `delete from core.actors
-        where workspace_id = $1
-          and external_id = any($2::text[])`,
-      [WORKSPACE_ID, PERSONA_ACTORS.map((actor) => actor.external_id)],
-    );
-    await handle?.close();
+    try {
+      if (migrate) {
+        await cleanupSeededWorkspace(migrate, workspaceId);
+      }
+    } finally {
+      await handle?.close();
+      await migrate?.close();
+    }
   });
 
   it('keeps core seed persona-free, then adds exactly the four persona actors', async () => {
-    await runWithSeedMode('core', () => runSeed(handle));
+    await runSeedInWorkspace(handle, workspaceId, 'core');
 
-    const beforeActors = await readHumanActors(handle);
+    const beforeActors = await readHumanActors(handle, workspaceId);
 
     // Core seed owns exactly these two, and no persona.
     expect(
@@ -156,13 +140,13 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
          join core.actors a on a.id = g.actor_id
         where g.workspace_id = $1
           and a.external_id = any($2::text[])`,
-      [WORKSPACE_ID, PERSONA_GRANT_EXTERNAL_IDS],
+      [workspaceId, PERSONA_GRANT_EXTERNAL_IDS],
     );
     expect(beforeGrants.rows[0]?.count).toBe('0');
 
-    const result = await runWithSeedMode('personas', () => runSeed(handle));
+    const result = await runSeedInWorkspace(handle, workspaceId, 'personas');
 
-    const afterActors = await readHumanActors(handle);
+    const afterActors = await readHumanActors(handle, workspaceId);
     const beforeExternalIds = new Set(beforeActors.map((actor) => actor.external_id));
 
     // What the persona seed added — set difference, not an exact set over a
@@ -181,7 +165,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
     // Counts last: the set assertions above name the offending actor, these
     // only report an arity.
     expect(result.personaActorsInserted).toBe(4);
-    expect(result.personaGrantsInserted).toBe(13);
+    expect(result.personaGrantsInserted).toBe(14);
   });
 
   it('is idempotent and keeps developer Managed System scopes disjoint', async () => {
@@ -191,9 +175,9 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
          join core.actors a on a.id = g.actor_id
         where g.workspace_id = $1
           and a.external_id = any($2::text[])`,
-      [WORKSPACE_ID, PERSONA_GRANT_EXTERNAL_IDS],
+      [workspaceId, PERSONA_GRANT_EXTERNAL_IDS],
     );
-    const result = await runWithSeedMode('personas', () => runSeed(handle));
+    const result = await runSeedInWorkspace(handle, workspaceId, 'personas');
     expect(result.personaActorsInserted).toBe(0);
     expect(result.personaGrantsInserted).toBe(0);
 
@@ -203,7 +187,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
          join core.actors a on a.id = g.actor_id
         where g.workspace_id = $1
           and a.external_id = any($2::text[])`,
-      [WORKSPACE_ID, PERSONA_GRANT_EXTERNAL_IDS],
+      [workspaceId, PERSONA_GRANT_EXTERNAL_IDS],
     );
     expect(afterGrantCount.rows[0]?.count).toBe(beforeGrantCount.rows[0]?.count);
 
@@ -219,8 +203,8 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
          left join core.managed_systems m on m.id = g.managed_system_id
         where g.workspace_id = $1
           and a.external_id in ('mock-developer-1', 'mock-developer-2')
-        order by a.external_id, m.slug`,
-      [WORKSPACE_ID],
+        order by a.external_id, m.slug, g.capability`,
+      [workspaceId],
     );
     const scopeByDeveloper = new Map<string, Set<string>>();
     for (const row of rows) {
@@ -246,7 +230,11 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
     const workspaceWide = rows
       .filter((row) => row.managed_system_id === null)
       .map(({ external_id, capability }) => ({ external_id, capability }));
-    expect(workspaceWide, 'Only workspace.read may be workspace-wide for Developers.').toEqual([
+    expect(
+      workspaceWide,
+      'Only workspace.read and the seeded eqv.view menu capability may be workspace-wide for Developers.',
+    ).toEqual([
+      { external_id: 'mock-developer-1', capability: 'eqv.view' },
       { external_id: 'mock-developer-1', capability: 'workspace.read' },
       { external_id: 'mock-developer-2', capability: 'workspace.read' },
     ]);
@@ -259,7 +247,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
          join core.actors a on a.id = g.actor_id
         where g.workspace_id = $1
           and a.external_id in ('mock-admin-1', 'mock-admin-2')`,
-      [WORKSPACE_ID],
+      [workspaceId],
     );
     expect(adminGrants[0]?.count).toBe('0');
 
@@ -274,13 +262,13 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
         where workspace_id = $1
           and external_id in ('mock-admin-2', 'mock-admin-1')
         order by external_id`,
-      [WORKSPACE_ID],
+      [workspaceId],
     );
     const { rows: systems } = await handle.pool.query<{ id: string; slug: string }>(
       `select id, slug from core.managed_systems
         where workspace_id = $1 and archived_at is null
         order by slug`,
-      [WORKSPACE_ID],
+      [workspaceId],
     );
     const check = createCheckService({ db: handle.db });
     expect(actors.map((actor) => actor.external_id)).toEqual(['mock-admin-1', 'mock-admin-2']);
@@ -289,14 +277,14 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
       for (const system of systems) {
         await expect(
           check.checkCapability(actor, 'voc.triage', {
-            workspace_id: WORKSPACE_ID,
+            workspace_id: workspaceId,
             managed_system_id: system.id,
           }),
           `${actor.external_id} must triage ${system.slug}`,
         ).resolves.toMatchObject({ allow: true });
         await expect(
           check.checkCapability(actor, 'workspace.admin', {
-            workspace_id: WORKSPACE_ID,
+            workspace_id: workspaceId,
             managed_system_id: system.id,
           }),
           `${actor.external_id} must administer ${system.slug}`,
@@ -316,13 +304,13 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
          from core.actors
         where workspace_id = $1
           and external_id in ('mock-developer-1', 'mock-developer-2')`,
-      [WORKSPACE_ID],
+      [workspaceId],
     );
     const { rows: systems } = await handle.pool.query<{ id: string; slug: string }>(
       `select id, slug from core.managed_systems
         where workspace_id = $1 and archived_at is null
         order by slug`,
-      [WORKSPACE_ID],
+      [workspaceId],
     );
     const actorByExternalId = new Map(actors.map((actor) => [actor.external_id, actor]));
     const check = createCheckService({ db: handle.db });
@@ -338,7 +326,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
 
     await expect(
       check.checkCapability(developerOne, 'finding.read', {
-        workspace_id: WORKSPACE_ID,
+        workspace_id: workspaceId,
         managed_system_id: powerBi.id,
       }),
       'mock-developer-1 must not read Findings in power-bi',
@@ -346,7 +334,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
     for (const system of systems) {
       await expect(
         check.checkCapability(developerTwo, 'finding.manage', {
-          workspace_id: WORKSPACE_ID,
+          workspace_id: workspaceId,
           managed_system_id: system.id,
         }),
         `mock-developer-2 must not manage Findings in ${system.slug}`,
@@ -355,13 +343,13 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
   });
 
   it('persona seed excludes superseded grant history from its existence check', async () => {
-    await runWithSeedMode('personas', () => runSeed(handle));
+    await runSeedInWorkspace(handle, workspaceId, 'personas');
     const old = await handle.pool.query<{ id: string; actor_id: string; capability: string }>(
       `select g.id, g.actor_id, g.capability from permission.permission_grants g
        join core.actors a on a.id = g.actor_id where a.workspace_id = $1
        and a.external_id = 'mock-developer-1' and g.capability = 'voc.read'
        and g.revoked_at is null and g.superseded_at is null limit 1`,
-      [WORKSPACE_ID],
+      [workspaceId],
     );
     const predecessor = old.rows[0];
     if (!predecessor) throw new Error('persona voc.read grant missing');
@@ -370,7 +358,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
       [predecessor.id],
     );
     try {
-      await runWithSeedMode('personas', () => runSeed(handle));
+      await runSeedInWorkspace(handle, workspaceId, 'personas');
       const current = await handle.pool.query<{ id: string }>(
         `select id from permission.permission_grants where actor_id = $1 and capability = $2
          and revoked_at is null and superseded_at is null`,

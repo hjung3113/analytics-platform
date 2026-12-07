@@ -195,7 +195,7 @@ const prng = (seed: number) => () => {
   x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
   return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
 };
-const EQUIPMENT = 'eq-rand';
+const EQUIPMENT = 'EQRAND';
 const mappingFiles = readdirSync(new URL('onboarding/mappings/eqsynth01/', root)).sort();
 const randomInput = (seed: number): ReplayInput => {
   const rnd = prng(seed);

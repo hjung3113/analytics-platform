@@ -15,10 +15,10 @@ const rule = (id: string, match: AliasRule['match'], target: AliasRule['target']
   ({ id, match, target, certainty: 'assumed' });
 const file = (rules: AliasRule[], s: MappingScope = scope): AliasRulesFile => ({ schemaVersion: '0.4', scope: s, rules });
 const publish = (ruleFiles: AliasRulesFile[], aliases = ['PM1']) => publishMapping({
-  equipmentId: 'eq-1', maker: 'synthetic', model: 'cluster', ruleFiles, aliases, layout: clusterTemplate(),
+  equipmentId: 'EQ1', maker: 'synthetic', model: 'cluster', ruleFiles, aliases, layout: clusterTemplate(),
 });
 const bindings = (mapping: MappingVersion): BindingsFile => ({
-  schemaVersion: '0.4', equipmentId: 'eq-1', bindings: [{ layoutId: mapping.layoutId, mappingHash: mapping.hash, effectiveFrom: at }],
+  schemaVersion: '0.4', equipmentId: 'EQ1', bindings: [{ layoutId: mapping.layoutId, mappingHash: mapping.hash, effectiveFrom: at }],
 });
 function resolve(mapping: MappingVersion, alias: string, slot?: string) {
   return resolveLocation({ bindings: bindings(mapping), mappings: [mapping], alias, slot, at });
@@ -27,14 +27,32 @@ const split = { offset: 0, assign: [
   { from: 1, to: 2, holdingSiteId: 'slot-1' }, { from: 3, to: 4, holdingSiteId: 'slot-2' },
 ] };
 
+const globalRules = file([{ ...rule('verified', { exact: ['PM1'] }, { componentId: 'pm-a' }), certainty: 'verified' }], { level: 'global' });
+
 it.each([
-  { name: 'matching tuple', equipmentId: 'eq-a', layoutId: 'cluster-single', compatible: true },
-  { name: 'foreign equipment', equipmentId: 'eq-b', layoutId: 'cluster-single', compatible: false },
-  { name: 'foreign layout', equipmentId: 'eq-a', layoutId: 'other-layout', compatible: false },
-])('enforces the Binding tuple: $name', async ({ equipmentId, layoutId, compatible }) => {
+  { name: 'empty', ruleFiles: [] },
+  { name: 'global', ruleFiles: [globalRules] },
+])('refuses an invalid EquipmentID with $name rules', async ({ ruleFiles }) => {
   const result = await publishMapping({ equipmentId: 'eq-a', maker: 'synthetic', model: 'cluster',
+    layout: clusterTemplate(), aliases: ['PM1'], ruleFiles,
+  });
+  expect(result).toMatchObject({ ok: false, issues: [{ code: 'schema', path: ['equipmentId'] }] });
+});
+
+it('publishes a Mapping Version that matches its schema', async () => {
+  const result = await publish([globalRules]);
+  if (!result.ok) throw new Error(JSON.stringify(result.issues));
+  expect(mappingVersionSchema.parse(result.mapping)).toEqual(result.mapping);
+});
+
+it.each([
+  { name: 'matching tuple', equipmentId: 'EQA', layoutId: 'cluster-single', compatible: true },
+  { name: 'foreign equipment', equipmentId: 'EQB', layoutId: 'cluster-single', compatible: false },
+  { name: 'foreign layout', equipmentId: 'EQA', layoutId: 'other-layout', compatible: false },
+])('enforces the Binding tuple: $name', async ({ equipmentId, layoutId, compatible }) => {
+  const result = await publishMapping({ equipmentId: 'EQA', maker: 'synthetic', model: 'cluster',
     layout: clusterTemplate(), aliases: ['PM1'],
-    ruleFiles: [file([{ ...rule('verified', { exact: ['PM1'] }, { componentId: 'pm-a' }), certainty: 'verified' }], { level: 'global' })],
+    ruleFiles: [globalRules],
   });
   if (!result.ok) throw new Error(JSON.stringify(result.issues));
   expect(await verifyMappingHash(result.mapping)).toBe(true);
@@ -91,7 +109,7 @@ it.each([
 it.each([true, false])('uses scope first and then exact over pattern (equipment=%s)', async (equipment) => {
   const result = await publish([
     file([rule('exact', { exact: ['PM1'] }, { componentId: 'pm-a' })]),
-    file([rule('pattern', { pattern: 'PM{n}' }, { componentId: 'pm-b' })], equipment ? { level: 'equipment', equipmentId: 'eq-1' } : scope),
+    file([rule('pattern', { pattern: 'PM{n}' }, { componentId: 'pm-b' })], equipment ? { level: 'equipment', equipmentId: 'EQ1' } : scope),
   ]);
   expect(result.ok).toBe(true);
   if (result.ok) expect(result.mapping.entries[0]?.target).toEqual({ componentId: equipment ? 'pm-b' : 'pm-a' });
@@ -121,7 +139,7 @@ it('publishes deterministic versions and verifies their content hash', async () 
 it('never treats matching component ids or labels as evidence', async () => {
   const layout = clusterTemplate();
   layout.components.find((component) => component.id === 'pm-a')!.label = 'PM1';
-  const result = await publishMapping({ equipmentId: 'eq-1', maker: 'synthetic', model: 'cluster', ruleFiles: [], aliases: ['pm-a', 'PM1'], layout });
+  const result = await publishMapping({ equipmentId: 'EQ1', maker: 'synthetic', model: 'cluster', ruleFiles: [], aliases: ['pm-a', 'PM1'], layout });
   expect(result.ok).toBe(true);
   if (!result.ok) return;
   expect(result.mapping.entries).toEqual([]);
@@ -167,14 +185,14 @@ it.each(['overlap', 'equal', 'reverse', 'open-before-latest'])('rejects invalid 
   const rows = kind === 'equal' || kind === 'reverse'
     ? [{ ...binding, effectiveTo: kind === 'equal' ? at : '2025-01-01T00:00:00.000' }]
     : [{ ...binding, ...(kind === 'overlap' ? { effectiveTo: '2026-03-01T00:00:00.000' } : {}) }, { ...binding, effectiveFrom: later }];
-  const result = validateBindings({ schemaVersion: '0.4', equipmentId: 'eq-1', bindings: rows });
+  const result = validateBindings({ schemaVersion: '0.4', equipmentId: 'EQ1', bindings: rows });
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.issues.some((issue) => issue.code === (kind === 'overlap' ? 'binding-overlap' : 'binding-order'))).toBe(true);
 });
 
 it('accepts an optional layoutRevision on a binding and rejects a malformed one', () => {
   const binding = { layoutId: 'cluster-single', mappingHash: `sha256:${'0'.repeat(64)}`, effectiveFrom: at };
-  const parse = (layoutRevision: string) => validateBindings({ schemaVersion: '0.4', equipmentId: 'eq-1', bindings: [{ ...binding, layoutRevision }] });
+  const parse = (layoutRevision: string) => validateBindings({ schemaVersion: '0.4', equipmentId: 'EQ1', bindings: [{ ...binding, layoutRevision }] });
   expect(parse(`sha256:${'1'.repeat(64)}`).ok).toBe(true);
   const bad = parse('sha256:xyz');
   expect(bad.ok).toBe(false);
@@ -182,7 +200,7 @@ it('accepts an optional layoutRevision on a binding and rejects a malformed one'
 });
 
 it('resolves the most specific dictionary and detects duplicate entries', () => {
-  const dictionaries = [scope, { level: 'equipment' as const, equipmentId: 'eq-1' }].map((scope, i) => ({ schemaVersion: '0.4' as const, scope, entries: [{ moduleType: 'PROCESS', role: i ? 'chamber' : 'pm' }] }));
+  const dictionaries = [scope, { level: 'equipment' as const, equipmentId: 'EQ1' }].map((scope, i) => ({ schemaVersion: '0.4' as const, scope, entries: [{ moduleType: 'PROCESS', role: i ? 'chamber' : 'pm' }] }));
   expect(resolveRole(dictionaries, 'PROCESS')).toBe('chamber');
   expect(resolveRole(dictionaries, 'missing')).toBe('unknown');
   expect(validateTypeDictionary({ ...dictionaries[0], entries: [dictionaries[0]!.entries[0], dictionaries[0]!.entries[0]] })).toMatchObject({ ok: false, issues: [{ code: 'duplicate-entry', path: ['entries', 1, 'moduleType'] }] });
@@ -230,7 +248,7 @@ it('treats glob literals literally and preserves captured digits verbatim', asyn
   const layout = clusterTemplate();
   const component = layout.components.find((component) => component.id === 'pm-a')!;
   component.id = 'pm-01';
-  const result = await publishMapping({ equipmentId: 'eq-1', maker: 'synthetic', model: 'cluster', layout,
+  const result = await publishMapping({ equipmentId: 'EQ1', maker: 'synthetic', model: 'cluster', layout,
     ruleFiles: [file([rule('literal', { pattern: 'PM.+[{n}]' }, { componentId: 'pm-{n}' })])], aliases: ['PM.+[01]', 'PMxx01'] });
   expect(result.ok).toBe(true);
   if (result.ok) expect(result.mapping.entries.map(({ alias, target }) => ({ alias, target }))).toEqual([
@@ -241,6 +259,6 @@ it('treats glob literals literally and preserves captured digits verbatim', asyn
 it('hashes canonical JSON using an independently computed SHA-256 vector', async () => {
   const result = await publish([], []);
   expect(result).toMatchObject({ ok: true, mapping: {
-    hash: 'sha256:79e02fb9a9756c3fbcf9f6410a5b97c3602ca81732c90a6afbbec1eb0a3e9358',
+    hash: 'sha256:c8cb6053d93821190b6299150a6ef64d3b279c038e01727e454969bdbaf3937d',
   } });
 });

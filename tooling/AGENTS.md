@@ -20,9 +20,7 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 
 ## gen-menu/ (`@ap/gen-menu`, `pnpm gen:menu`)
 
-- When you create a group folder, add its group line to `.github/CODEOWNERS` yourself; `repo-invariants` catches a missing line and a line pointing at a missing folder. The generator adds no sidebar group.
-- Never edit generator marker regions by hand.
-- Change the `--page-type` slots (`PAGE_SLOTS`) together with 06 §12.
+Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 ## sdk/ tools
 

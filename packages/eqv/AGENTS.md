@@ -22,6 +22,7 @@ Equipment-visualization (EV) domain packages: a reusable semantic equipment Top 
 - Geometry and connectivity are different data. Never infer a physical port or robot trajectory from visual adjacency (EV ADR-0004, EV ADR-0006).
 - Robot arm count and blade count are independent; uncertain kinematics is `unknown`.
 - Preserve stable IDs, units, layers, ports, semantic groupings, schema versions and data provenance.
+- Public DTO producers validate EquipmentID with the shared schema or accept it from an already validated boundary · check: `packages/eqv/core/test/equipment-id.test.ts`
 - Replay labels every facet (location, material identity, start, end) `observed`, `derived`, `illustrative` or `unknown` (EV ADR-0003). Visual interpolation is never log evidence.
 - Replay consumes source-paired Occurrences ordered by Record Sequence and never pairs Start/End itself (EV ADR-0002).
 - Site Wall-clock is exactly `YYYY-MM-DDTHH:mm:ss.fff`; other precision is rejected, never truncated (EV ADR-0009).
