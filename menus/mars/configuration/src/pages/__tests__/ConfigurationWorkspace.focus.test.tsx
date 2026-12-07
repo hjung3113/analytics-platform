@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Settings } from 'lucide-react';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, spaceId, type ApiResponse, type GlobalContext } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useMenuQuery, type LentPanelProps } from '@ap/kernel';
@@ -175,6 +175,42 @@ describe('Configuration trend body close focus return (#3705 item 1)', () => {
 
     expect(host.querySelector('[data-configuration-trend]')).toBeNull();
     expect(document.activeElement).toBe(cell);
+  });
+
+  it('keeps the HW Time target when closing the trend returns focus to a different row', async () => {
+    await mountPage(BASE_URL);
+    const cell = host.querySelector<HTMLElement>('[data-matrix-row="cfg-000001"] [data-matrix-column="PHOTO0108"]');
+    assert(cell);
+    await act(async () => { cell.focus(); cell.click(); });
+    await act(async () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('hwTrendItem', 'cfg-000000');
+      window.history.replaceState(window.history.state, '', url);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await settleQueries();
+    await vi.waitFor(() => expect(host.querySelector('[data-test-source-result]')?.textContent).toBe('linked motion'));
+    expect(cell.getAttribute('aria-selected')).toBe('true');
+
+    const close = host.querySelector<HTMLButtonElement>('button[aria-label="추세 닫기"]');
+    assert(close);
+    const previousAddress = window.location.pathname + window.location.search;
+    const push = vi.spyOn(window.history, 'pushState');
+    const replace = vi.spyOn(window.history, 'replaceState');
+    try {
+      await act(async () => { close.focus(); close.click(); });
+
+      expect(document.activeElement).toBe(cell);
+      const page = new URLSearchParams(window.location.search);
+      expect(page.has('trendItem')).toBe(false);
+      expect(page.get('hwTrendItem')).toBe('cfg-000000');
+      expect(push).toHaveBeenCalledTimes(1);
+      // The first push stamps the previous entry without changing its URL.
+      expect(replace).toHaveBeenCalledExactlyOnceWith(expect.anything(), '', previousAddress);
+    } finally {
+      push.mockRestore();
+      replace.mockRestore();
+    }
   });
 
   it('falls back to page content when closing the trend with no selected matrix cell', async () => {
