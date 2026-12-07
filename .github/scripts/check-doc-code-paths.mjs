@@ -16,7 +16,13 @@
 // A path passes when git tracks it (a file, or a directory with tracked files) or when .gitignore ignores it (a generated output such as a
 //   report folder; only the repo's .gitignore files count, not a user's global excludes). There is no exception list: a line that names a path that must not exist is written without backticks.
 //
-// Exit status: 0 = clean, 1 = at least one missing path, 2 = usage / git error.
+// Guide rules (#3744): the `## Invariants` section of every folder `AGENTS.md` holds at most 25 non-empty lines. A bullet that starts
+//   with `- **<ID>**` is a rule and must read `- **<ID>** · `<repo path>` · <what must hold> · check: `<test path or command>``; other
+//   bullets are free text until they are rewritten as rules. An ID (`KRN-03`) is unique across the repo; the rule path and a check that is a
+//   path (no whitespace) must exist like any other path. Reviewers and implementers cite these IDs, so a renamed or deleted guard test fails
+//   here instead of leaving a rule nobody can check.
+//
+// Exit status: 0 = clean, 1 = at least one missing path or broken review rule, 2 = usage / git error.
 
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
@@ -68,6 +74,53 @@ export function findMissing(documents, exists) {
     }
   }
   return missing;
+}
+
+export const REVIEW_SECTION_MAX_LINES = 25;
+const RULE_START = /^- \*\*[A-Z][A-Z0-9]*-\d/;
+const RULE = /^- \*\*([A-Z][A-Z0-9]*-\d{2,})\*\* · `([^`]+)` · (.+?) · check: `([^`]+)`\s*$/;
+
+/** Broken `## Invariants` rules in folder guides (`AGENTS.md`): format, duplicate IDs, missing paths, section length. */
+export function findRuleProblems(documents, exists) {
+  const problems = [];
+  const seen = new Map(); // ID -> "file:line"
+  for (const { file, text } of documents) {
+    if (path.posix.basename(file) !== 'AGENTS.md') continue;
+    let inSection = false;
+    let sectionLine = 0;
+    let count = 0;
+    const close = () => {
+      if (inSection && count > REVIEW_SECTION_MAX_LINES) {
+        problems.push({ file, line: sectionLine, problem: `## Invariants has ${count} lines; the cap is ${REVIEW_SECTION_MAX_LINES}` });
+      }
+    };
+    for (const { line, text: content, inFence } of scanLines(text)) {
+      if (!inFence && /^#{1,2} /.test(content)) {
+        close();
+        inSection = /^## Invariants\s*$/.test(content);
+        sectionLine = line;
+        count = 0;
+        continue;
+      }
+      if (!inSection) continue;
+      if (content.trim()) count += 1;
+      if (inFence || !RULE_START.test(content)) continue;
+      const match = RULE.exec(content);
+      if (!match) {
+        problems.push({ file, line, problem: 'broken rule line: - **<ID>** · `<path>` · <what must hold> · check: `<test or command>`' });
+        continue;
+      }
+      const [, id, target, , check] = match;
+      if (seen.has(id)) problems.push({ file, line, problem: `rule ID ${id} is also used at ${seen.get(id)}` });
+      else seen.set(id, `${file}:${line}`);
+      if (!exists(target.replace(/:\d+(?:[-:]\d+)*$/, ''))) problems.push({ file, line, problem: `${id}: rule path \`${target}\` does not exist` });
+      if (!/\s/.test(check) && !exists(check.replace(/:\d+(?:[-:]\d+)*$/, ''))) {
+        problems.push({ file, line, problem: `${id}: check \`${check}\` does not exist` });
+      }
+    }
+    close();
+  }
+  return problems;
 }
 
 export function git(root, args, input) {
@@ -123,6 +176,34 @@ function selfTest() {
   assert(exists('apps/platform-e2e/contract-report'), 'an ignored generated folder passes even when absent');
   assert(!exists('packages/sdk/ui/src/__missing__.ts'), 'a missing path fails');
   assert(pathOf('`x`') === null && pathOf('.github/scripts/x.mjs') === '.github/scripts/x.mjs', 'root prefixes only');
+  // Guide rules: format, duplicate IDs across guides, missing rule path or check path, a command check, free text, the section cap.
+  const guide = [
+    '# Guide', '', '## Invariants', '',
+    '- **KRN-01** · `packages/sdk/a.ts` · keys clear on Context change · check: `packages/sdk/a.test.ts`',
+    '- **KRN-02** · `packages/sdk/a.ts` · no gone test · check: `packages/sdk/gone.test.ts`',
+    '- **KRN-03** · `packages/sdk/moved.ts` · path gone · check: `pnpm --filter @ap/kernel test a`',
+    '- **KRN-04** · free text without the format',
+    '- Free-text invariant, not yet a rule: ignored.',
+    '', '## Other', '', '- **KRN-05** · not a rule section, ignored',
+  ].join('\n');
+  const other = ['## Invariants', '', '- **KRN-01** · `packages/sdk/a.ts` · duplicate · check: `pnpm test`'].join('\n');
+  const rulesPresent = new Set(['packages/sdk/a.ts', 'packages/sdk/a.test.ts']);
+  const problems = findRuleProblems([
+    { file: 'packages/sdk/AGENTS.md', text: guide },
+    { file: 'menus/x/AGENTS.md', text: other },
+    { file: 'docs/README.md', text: other },
+  ], (target) => rulesPresent.has(target));
+  const said = problems.map((item) => `${item.file}:${item.line} ${item.problem}`);
+  assert(problems.length === 4, `four rule problems, got ${JSON.stringify(said)}`);
+  assert(said.some((item) => item.startsWith('packages/sdk/AGENTS.md:6 KRN-02: check')), 'a missing check path fails');
+  assert(said.some((item) => item.startsWith('packages/sdk/AGENTS.md:7 KRN-03: rule path')), 'a missing rule path fails, a command check passes');
+  assert(said.some((item) => item.startsWith('packages/sdk/AGENTS.md:8 broken rule line')), 'a malformed rule fails, free text passes');
+  assert(said.some((item) => item.startsWith('menus/x/AGENTS.md:3 rule ID KRN-01 is also used at packages/sdk/AGENTS.md:5')), 'duplicate IDs across guides fail');
+  const long = ['## Invariants', ...Array.from({ length: REVIEW_SECTION_MAX_LINES + 1 }, (_, i) => `line ${i}`)].join('\n');
+  const capped = findRuleProblems([{ file: 'a/AGENTS.md', text: long }], () => true);
+  assert(capped.length === 1 && capped[0].problem.includes('cap is 25'), 'a section over the cap fails');
+  const atCap = ['## Invariants', ...Array.from({ length: REVIEW_SECTION_MAX_LINES }, (_, i) => `line ${i}`)].join('\n');
+  assert(findRuleProblems([{ file: 'a/AGENTS.md', text: atCap }], () => true).length === 0, 'a section at the cap passes');
   console.log('check-doc-code-paths self-test passed');
 }
 
@@ -138,13 +219,18 @@ function main() {
     .filter((file) => !excluded(file, (f) => isVendored(f, root)))
     .filter((file) => { try { return !lstatSync(path.join(root, file)).isSymbolicLink(); } catch { return false; } });
   const documents = files.map((file) => ({ file, text: readFileSync(path.join(root, file), 'utf8') }));
-  const missing = findMissing(documents, repoExists(root));
-  if (json) console.log(JSON.stringify({ documents: files.length, missing }, null, 2));
-  else if (missing.length) {
+  const exists = repoExists(root);
+  const missing = findMissing(documents, exists);
+  const rules = findRuleProblems(documents, exists);
+  if (json) console.log(JSON.stringify({ documents: files.length, missing, rules }, null, 2));
+  else {
     for (const item of missing) console.error(`${item.file}:${item.line}: \`${item.path}\` does not exist`);
-    console.error(`\n${missing.length} missing code path(s) in ${new Set(missing.map((item) => item.file)).size} document(s). Fix the path, move a finished record to its area's history/, or write a deliberate non-path without backticks.`);
-  } else console.log(`check-doc-code-paths passed: ${files.length} document(s)`);
-  process.exit(missing.length ? 1 : 0);
+    if (missing.length) console.error(`\n${missing.length} missing code path(s) in ${new Set(missing.map((item) => item.file)).size} document(s). Fix the path, move a finished record to its area's history/, or write a deliberate non-path without backticks.`);
+    for (const item of rules) console.error(`${item.file}:${item.line}: ${item.problem}`);
+    if (rules.length) console.error(`\n${rules.length} broken review rule(s). Fix the rule so a reviewer can check it, or delete it.`);
+    if (!missing.length && !rules.length) console.log(`check-doc-code-paths passed: ${files.length} document(s)`);
+  }
+  process.exit(missing.length || rules.length ? 1 : 0);
 }
 
 main();
